@@ -195,6 +195,8 @@ def normalize_run(db, run):
 def sync(db, client, fetch, *, bootstrap_version=BASELINE_VERSION, recover_retained=False, legacy=()):
     with write(db):
         previous = read_state(db)
+        recover_default = previous is None and bootstrap_version is None
+        bootstrap_version = bootstrap_version or (previous["baseline_version"] if previous else BASELINE_VERSION)
         if previous and (recover_retained or bootstrap_version != previous["baseline_version"]):
             raise RuntimeError("This private index already has a baseline")
         until = client.server_time()
@@ -216,7 +218,7 @@ def sync(db, client, fetch, *, bootstrap_version=BASELINE_VERSION, recover_retai
             baseline = list(max(baseline_keys)) if baseline_keys else None
 
         coverage_start = (previous["coverage_start_ms"] if previous else
-                          floor if recover_retained or baseline is None else baseline[0])
+                          floor if recover_default or recover_retained or baseline is None else baseline[0])
         since = max(floor, coverage_start)
         rows = checked_window(client, since, until)
         # The server lists ready records only. A pending record can become visible
@@ -312,7 +314,8 @@ def handoff_snapshot(db, facts, state):
               for r in db.execute("SELECT summary FROM runs ORDER BY id DESC LIMIT 5")]
     notes = [dict(r) for r in db.execute("SELECT * FROM round_notes ORDER BY id DESC LIMIT 5")]
     review = [g["id"] for g in groups if not g["owner"] and g["supported_reports"]
-              and g["status"] in ("pending", "investigate", "regression")
+              and (g["status"] in ("pending", "investigate", "regression")
+                   or g["status"] == "deferred" and g["latest_run_reports"])
               and g["disposition"] in ("bug", "investigate")]
     categories = {}
     for group in groups:

@@ -225,7 +225,7 @@ def main():
             p.add_argument('--' + key)
     sub.add_parser('summary')
     p = sub.add_parser('pull-new', help='Synchronize new feedback into the private local index')
-    p.add_argument('--bootstrap-version', default=feedback_sync.BASELINE_VERSION)
+    p.add_argument('--bootstrap-version', help='Set an explicit first baseline version for this index')
     p.add_argument('--recover-retained', action='store_true', help='Recover the full retained window on a fresh index')
     sub.add_parser('handoff', help='Read the private checkpoint, Git state and issue assignments')
     p = sub.add_parser('issue-claim')

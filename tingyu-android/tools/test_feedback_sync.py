@@ -135,6 +135,14 @@ class FeedbackSyncTests(unittest.TestCase):
         self.assertEqual(result["backfill"], 1)
         self.assertEqual(result["coverage_start_ms"], NOW - sync.RETENTION)
 
+    def test_fresh_workspace_without_explicit_baseline_recovers_older_versions(self):
+        older = report(1, NOW - DAY, version="1.5.98", build=314)
+        baseline = report(2, NOW - 3)
+        result = self.pull(Server([older, baseline]), bootstrap_version=None)
+        self.assertEqual(result["baseline_count"], 1)
+        self.assertEqual(result["backfill"], 1)
+        self.assertEqual(result["coverage_start_ms"], NOW - sync.RETENTION)
+
     def test_expired_gap_is_preserved_and_reported(self):
         server = Server([report(6, NOW - DAY)])
         self.pull(server)
