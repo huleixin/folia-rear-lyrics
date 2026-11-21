@@ -5,3 +5,7 @@
 
 # 构建脚本暂存旧 dist 的目录
 /.trash-old/
+
+# Private feedback state if a local migration snapshot is ever staged near the repository.
+feedback-sync-v1/
+.feedback-state/

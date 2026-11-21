@@ -1,8 +1,8 @@
 # Project Skills
 
 云端日志排查：用户要求检查云端日志、最近 Bug、播放失败、闪退或验证修复时，先遵循
-[docs/CLOUD-FEEDBACK-WORKFLOW.md](docs/CLOUD-FEEDBACK-WORKFLOW.md)。默认运行
-python tools/feedback.py pull --hours 24 和 summary，只读凭据由本机系统安全存储提供。
+[docs/CLOUD-FEEDBACK-WORKFLOW.md](docs/CLOUD-FEEDBACK-WORKFLOW.md)。默认先运行 `python tools/feedback.py handoff`，再运行 `python tools/feedback.py pull-new`，随后根据本轮新证据和既存待办复核交接。
+只读凭据由本机系统安全存储提供。手动 `pull --id/--version/--issue/--hours` 独立于增量进度。
 反馈 API 优先使用 https://feedback.20262000.xyz；固定备用入口为
 https://tingyu-feedback-api.2473297053.workers.dev，两者使用同一个 Worker、D1 和私有 R2。
 工具仅在只读网络请求失败时尝试一次备用入口；不跟随重定向，不自动重放管理写入。
@@ -13,6 +13,14 @@ https://tingyu-feedback-api.2473297053.workers.dev，两者使用同一个 Worke
 反馈上传失败参见 [docs/FEEDBACK-STABILITY-P0-20261114.md](docs/FEEDBACK-STABILITY-P0-20261114.md)。
 先读取复制的安全错误详情；需要且已授权时用 tools/feedback_tail.py 有界脱敏追踪。
 1.5.44-feedback-test.1是独立预发布，不得自动升为正式版或更新稳定渠道。
+
+反馈接力使用受保护的本机索引和源码路径认领。先检查 HEAD、未提交内容和所有未解除认领；
+新会话由记录的所有者接续，其他 AI 通过交接接管，先核对工作区。并行修改使用独立 worktree，合并前核对代码归属及测试。
+LX（洛雪）专属导入、脚本、解析、兼容和播放问题仅收集归组，永久排除自动修复。非 LX 独立证据支持的公共根因可另行建组。
+首次基线以 1.5.105 的最后一条真实服务端记录为锚，跨版本回补。常规同步成功提交后才更新复合检查点。
+按优先级及证据挑 3～5 项或更少，保留原有播放器转场、跟手手势、底部导航、歌词舞台、Media3 与 Compose/WebView 归属。
+问题认领、验证和轮次记录只修改私有索引，禁止写生产反馈状态、部署 Worker、修改 D1 或发布 APK。
+
 
 软件内更新与开发者管理中心：当涉及版本打包、CNB 分发、候选版本准备、更新策略、紧急解除强制更新、下载节点巡检、官方下载次数同步、轻量化匿名运营统计或开发者管理中心维护时，先阅读
 [docs/DEVELOPER-CONSOLE-ARCHITECTURE.md](docs/DEVELOPER-CONSOLE-ARCHITECTURE.md)、
