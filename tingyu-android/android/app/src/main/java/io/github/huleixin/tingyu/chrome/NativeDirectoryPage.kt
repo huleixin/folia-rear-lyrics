@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -140,6 +141,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
     var fieldRect by remember { mutableStateOf<Rect?>(null) }
     var searchExpanded by remember(page.key) { mutableStateOf(false) }
     val searchSection = if (footprint) null else page.sections.firstOrNull { it.layout == "input" }
+    val focusManager = LocalFocusManager.current
 
     BackHandler(enabled = !LocalWebOverlayActive.current && searchExpanded) {
         searchExpanded = false
@@ -194,6 +196,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
         val glass = rememberTyTopGlassState(estimateHeaderBottomDp = page.safeTop + currentHeaderDp)
         val localListTop by animateDpAsState(if (isLocalLibrary && searchExpanded) NativeSearchBarHeight + 16.dp else 0.dp, tween(if (reduced) 0 else 240), label = "dir-list-top")
         val contentTop = if (isUnifiedLibrary) (page.safeTop + expandedHeaderDp).dp else glass.contentTop + localListTop
+        val localSongs = if (page.key.startsWith("library:local:")) rowSections.firstOrNull { it.id == "local-songs" } else null
 
         val accordionStates = remember(scrollKey) { mutableStateMapOf<String, GroupAccordionState>() }
         page.sections.filter { library && it.more.startsWith("toggle-group:") }.forEach { sec ->
@@ -550,6 +553,18 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                     }
                 }
             }
+            if (localSongs != null) {
+                // The local directory renders its category tabs, folder rows and songs heading before the tracks.
+                val prefix = (if (page.sections.any { it.id == "local-sections" }) 1 else 0) +
+                    (rowSections.firstOrNull { it.id == "directory" }?.total ?: 0) +
+                    (if (localSongs.title.isNotBlank()) 1 else 0)
+                NativeTrackLocateOverlay(page, localSongs, list, prefix, (glass.headerBottomDp + TyTopGlass.TailDp + 12).dp, action) {
+                    if (localSongs.activeIndex < 0) {
+                        focusManager.clearFocus()
+                        searchExpanded = false
+                    }
+                }
+            }
         }
     }
 }
@@ -772,7 +787,11 @@ internal fun LazyListScope.pagedNativeRows(
         val item = cache.get(section, index)
         Box(Modifier.padding(horizontal = horizontalPadding)) {
             if (item != null) NativePageRow(
-                if (page.id == "search" && section.id == "songs") item.copy(selected = item.id == section.activeKey) else item,
+                when {
+                    page.id == "search" && section.id == "songs" -> item.copy(selected = item.id == section.activeKey)
+                    section.id == "local-songs" && page.key.startsWith("library:local:") -> item.copy(selected = index == section.activeIndex)
+                    else -> item
+                },
                 height.dp, art ?: 40.dp, if (plain) 14 else 15, if (plain) 11 else 12,
                 divider = plain, playing = section.playing, alwaysArt = !plain || section.id == "songs", pending = item.id == section.pendingKey
             ) { action(it, "", 0.0) }

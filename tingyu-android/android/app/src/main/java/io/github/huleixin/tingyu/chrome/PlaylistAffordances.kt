@@ -4,11 +4,17 @@ import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.shadow
@@ -17,8 +23,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlin.math.sin
 
@@ -39,6 +48,60 @@ internal fun playlistBarHeight(phase: Float, bar: Int): Float =
             repeat(4) { drawArc(accent,it*90f+16f,58f,false,
                 Offset(inset,inset),Size(size.width-inset*2,size.height-inset*2),style=stroke) }
             drawCircle(accent,size.width*.14f,center)
+        }
+    }
+}
+
+/** The bridge publishes a loaded song window and an explicit, one-shot scroll request. */
+@Composable
+internal fun BoxScope.NativeTrackLocateOverlay(
+    page: NativePage,
+    tracks: NativePageSection?,
+    list: LazyListState,
+    firstTrackIndex: Int,
+    coveredTop: Dp,
+    action: PageAction,
+    onLocate: () -> Unit = {},
+) {
+    val locator = page.sections.firstOrNull { it.id == "toolbar" }?.items?.firstOrNull { it.id == "locateCurrent" }
+    val row = tracks?.let { section -> section.activeIndex.takeIf { it in 0 until section.total } }?.plus(firstTrackIndex)
+    val density = LocalDensity.current
+    val hostBottom = with(density) { LocalNativePageBottomPx.current.toDp() }
+    val topPx by rememberUpdatedState(with(density) { coveredTop.roundToPx() })
+    val bottomPx = with(density) { maxOf((page.safeBottom + 62).dp, hostBottom).roundToPx() }
+    val targetVisible by remember(list, row, bottomPx) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            row != null && info.visibleItemsInfo.any { item ->
+                item.index == row && item.offset + item.size > info.viewportStartOffset + topPx &&
+                    item.offset < info.viewportEndOffset - bottomPx
+            }
+        }
+    }
+    val dataKey = tracks?.dataKey.orEmpty()
+    val revision = tracks?.locateRevision ?: 0L
+    var previousDataKey by rememberSaveable { mutableStateOf(dataKey) }
+    var consumedRevision by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(list, dataKey, revision, tracks?.activeKey) {
+        val dataChanged = previousDataKey != dataKey
+        previousDataKey = dataKey
+        if (row != null && revision > consumedRevision) {
+            consumedRevision = revision
+            // Let a filter change replace the LazyColumn items before resolving the destination.
+            withFrameNanos { }
+            val layout = snapshotFlow { list.layoutInfo }.first { it.totalItemsCount > row }
+            val clearance = (topPx - layout.beforeContentPadding).coerceAtLeast(0)
+            list.animateScrollToItem(row, -clearance)
+        } else if (dataChanged) {
+            list.scrollToItem(0)
+        }
+    }
+    if (locator != null && !targetVisible) {
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = maxOf((page.safeBottom + 74).dp, hostBottom + 6.dp))) {
+            PlaylistLocateButton(locator.title) {
+                onLocate()
+                action(locator.action, "", 0.0)
+            }
         }
     }
 }

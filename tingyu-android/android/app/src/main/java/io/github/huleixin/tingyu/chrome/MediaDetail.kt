@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,7 +29,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import kotlin.math.roundToInt
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/MediaDetail.kt
 // 统一原生音乐集合详情模板（阶段 E）：歌单/专辑/每日推荐/收藏/自建/本地文件夹共用，
@@ -47,11 +45,6 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
     fun label(id:String)=toolbar.firstOrNull{it.id==id}?.title?:""
     val cache=rememberNativeRows(page.key,tracks)
     val list=rememberLazyListState()
-    // Returning from the player re-enters the composition, which used to re-run an unconditional
-    // scrollToItem(0) and throw away the position the saveable list state had just restored.
-    // Reset only when the row identity really changes (sort, filter, in-collection search).
-    var previousTracksKey by rememberSaveable { mutableStateOf(tracks.dataKey) }
-    LaunchedEffect(tracks.dataKey){if(previousTracksKey!=tracks.dataKey){list.scrollToItem(0);previousTracksKey=tracks.dataKey}}
     // 沉浸式毛玻璃顶栏（TopGlassBar）：歌曲列表全幅滚动进入固定返回栏的玻璃后方；
     // 随滚动的封面/信息区不是顶栏，玻璃范围只由返回栏测量决定。玻璃底色含封面氛围层副本
     // （内容层绘制，页面级原件在能力具备时移除以免重复采样）。
@@ -64,14 +57,6 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
     fun closeSearch(){focusManager.clearFocus();searchExpanded=false}
     LaunchedEffect(filterSection!=null){searchExpanded=filterSection!=null}
     BackHandler(enabled=!LocalWebOverlayActive.current&&searchExpanded){closeSearch()}
-    val headerItems=1
-    val currentVisible by remember(tracks.activeIndex,headerItems){derivedStateOf{list.layoutInfo.visibleItemsInfo.any{it.index==tracks.activeIndex+headerItems}}}
-    val pageDensity=LocalDensity.current
-    LaunchedEffect(tracks.locateRevision){if(tracks.locateRevision>0&&tracks.activeIndex>=0){
-        // 定位落到玻璃顶栏下方 12dp（视口改为全幅后，原来的 -100 会把当前行留在玻璃后面）。
-        val clearPx=with(pageDensity){(glass.headerBottomDp+TyTopGlass.TailDp+12).dp.toPx()}.roundToInt()
-        list.animateScrollToItem(tracks.activeIndex+headerItems,-clearPx)
-    }}
     BoxWithConstraints(modifier){
         val short=maxHeight<500.dp;val width=maxWidth.value
         // BoxWithConstraintsScope 带 @LayoutScopeMarker：Column 作用域里不能再隐式读 maxHeight，
@@ -87,7 +72,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
                 }
                 items(tracks.total,key={index->"${tracks.dataKey}:$index"}){index->
                     val item=cache.get(tracks,index)
-                    if(item!=null)MediaDetailTrack(item.copy(selected=item.id.substringAfter(':')==tracks.activeKey),tracks.playing,maxOf(tracks.total.toString().length,item.number.length),action)
+                    if(item!=null)MediaDetailTrack(item.copy(selected=index==tracks.activeIndex),tracks.playing,maxOf(tracks.total.toString().length,item.number.length),action)
                     else {Spacer(Modifier.height(52.dp));LaunchedEffect(page.key,page.session,tracks.dataKey,index/100){if(cache.request(index,page.session))action(tracks.request,"",(index/100*100).toDouble())}}
                 }
                 page.sections.filter{it.layout=="message"&&it.id!="songHeading"}.forEach{section->item(section.id){Column(Modifier.padding(18.dp)){
@@ -113,9 +98,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
                 }
             }
         }
-        if(toolbar.any{it.id=="locateCurrent"}&&(!currentVisible||tracks.activeIndex<0))Box(Modifier.align(Alignment.BottomEnd).padding(end=18.dp,bottom=(page.safeBottom+74).dp)){
-            PlaylistLocateButton(label("locateCurrent")){action("locateCurrent","",0.0)}
-        }
+        NativeTrackLocateOverlay(page,tracks,list,1,(glass.headerBottomDp+TyTopGlass.TailDp+12).dp,action)
     }
 }
 

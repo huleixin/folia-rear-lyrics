@@ -95,6 +95,14 @@ export const getPlaybackSongKey = (song: SongResult): string => {
     return `${sourceRef.kind}:${sourceRef.mediaId}`;
 };
 
+// A local row and a restored queue entry can expose the stable ID through different references.
+export const getTrackLocatorSongKey = (song: SongResult): string => {
+    if (song.sourceRef && song.sourceRef.kind !== 'local') return getPlaybackSongKey(song);
+    const localId = isLocalPlaybackSong(song) ? song.localRef?.songId : undefined;
+    const stableId = localId || song.sourceRef?.mediaId;
+    return stableId ? `local:${stableId}` : isLocalPlaybackSong(song) ? '' : getPlaybackSongKey(song);
+};
+
 export const isSamePlaybackSong = (
     first: SongResult | null | undefined,
     second: SongResult | null | undefined,

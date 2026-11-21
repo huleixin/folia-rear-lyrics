@@ -107,6 +107,7 @@ export function useMobileCollection(props: LibraryCollectionSurfaceProps) {
         sessionKey,
         snapshot,
         query,
+        committedQuery,
         setQuery,
         view,
         actions,

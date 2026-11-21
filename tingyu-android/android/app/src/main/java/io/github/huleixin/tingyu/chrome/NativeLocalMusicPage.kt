@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.sp
 // 独立二级「本地音乐」页面：单滚动容器 + 56dp紧凑顶栏 + 曲库概览卡 + 48dp吸顶分类栏 + 68dp高歌曲/分组列表。
 
 private val savedLocalMusicScroll = mutableMapOf<String, Pair<Int, Int>>()
+private val LocalCategoryHeight = 44.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -89,15 +91,22 @@ internal fun NativeLocalMusicPage(
     }
 
     val activeCategoryId = categoriesSection?.items?.firstOrNull { it.selected }?.id ?: "songs"
-    val scrollKey = "local-music:$activeCategoryId"
+    val scrollKey = "local-music:${subheaderSection?.dataKey?.ifBlank { activeCategoryId } ?: activeCategoryId}"
     val initialScroll = remember(scrollKey) { savedLocalMusicScroll[scrollKey] ?: (0 to 0) }
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second,
-    )
-    LaunchedEffect(scrollKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
-        savedLocalMusicScroll[scrollKey] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+    val listState = key(scrollKey) { rememberLazyListState(initialScroll.first, initialScroll.second) }
+    DisposableEffect(scrollKey, listState) {
+        onDispose {
+            savedLocalMusicScroll.remove(scrollKey)
+            savedLocalMusicScroll[scrollKey] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            if (savedLocalMusicScroll.size > 64) savedLocalMusicScroll.remove(savedLocalMusicScroll.keys.first())
+        }
     }
+    val showOverview = overviewSection != null && !searchExpanded
+    val folderRows = folderGroupsSection?.items.orEmpty()
+    val showSongsHeading = localSongsSection != null && localSongsSection.total > 0 && localSongsSection.title.isNotBlank()
+    val firstSongIndex = (if (showOverview) 1 else 0) + (if (categoriesSection != null) 1 else 0) +
+        (if (subheaderSection != null) 1 else 0) + folderRows.size + (if (showSongsHeading) 1 else 0)
+    val focusManager = LocalFocusManager.current
 
     val horizontalMargin = 20.dp
     val topBarHeight = 56.dp
@@ -115,7 +124,7 @@ internal fun NativeLocalMusicPage(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = headerTotalDp.dp, bottom = bottomClearance),
         ) {
-            if (overviewSection != null && !searchExpanded) {
+            if (overviewSection != null && showOverview) {
                 item(key = "local-overview") {
                     LocalMusicOverviewCard(
                         section = overviewSection,
@@ -153,9 +162,9 @@ internal fun NativeLocalMusicPage(
                 }
             }
 
-            if (folderGroupsSection != null && folderGroupsSection.items.isNotEmpty()) {
+            if (folderRows.isNotEmpty()) {
                 items(
-                    items = folderGroupsSection.items,
+                    items = folderRows,
                     key = { "folder-row:${it.id}" },
                 ) { item ->
                     LocalMusicEntityRow(
@@ -167,7 +176,7 @@ internal fun NativeLocalMusicPage(
             }
 
             if (localSongsSection != null && songsCache != null && localSongsSection.total > 0) {
-                if (localSongsSection.title.isNotBlank()) {
+                if (showSongsHeading) {
                     item(key = "local-folder-songs-heading") {
                         Text(
                             text = localSongsSection.title,
@@ -179,7 +188,7 @@ internal fun NativeLocalMusicPage(
                                 .padding(
                                     start = horizontalMargin,
                                     end = horizontalMargin,
-                                    top = if (folderGroupsSection?.items?.isNotEmpty() == true) 16.dp else 4.dp,
+                                    top = if (folderRows.isNotEmpty()) 16.dp else 4.dp,
                                     bottom = 6.dp,
                                 ),
                         )
@@ -192,7 +201,7 @@ internal fun NativeLocalMusicPage(
                     val item = songsCache.get(localSongsSection, index)
                     if (item != null) {
                         LocalMusicSongRow(
-                            item = item,
+                            item = item.copy(selected = index == localSongsSection.activeIndex),
                             playing = localSongsSection.playing,
                             horizontalMargin = horizontalMargin,
                             action = action,
@@ -258,6 +267,19 @@ internal fun NativeLocalMusicPage(
                 onBack = { action("back", "", 0.0) },
                 onSearch = { searchExpanded = true },
                 onManage = { action("manage", "", 0.0) },
+            )
+        }
+        key(scrollKey) {
+            NativeTrackLocateOverlay(
+                page, localSongsSection, listState, firstSongIndex,
+                headerTotalDp.dp + (if (categoriesSection != null) LocalCategoryHeight else 0.dp) + 8.dp,
+                action,
+                onLocate = {
+                    if (localSongsSection?.activeIndex == -1) {
+                        focusManager.clearFocus()
+                        searchExpanded = false
+                    }
+                },
             )
         }
     }
@@ -549,7 +571,7 @@ private fun LocalMusicCategoryBar(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(LocalCategoryHeight)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = horizontalMargin),
         verticalAlignment = Alignment.CenterVertically,

@@ -15,8 +15,8 @@ import { catalogBadgePageFields } from '../../../../utils/catalogAudioLabels';
 import { useLibraryTrackPlayback } from '../../../../hooks/useLibraryTrackPlayback';
 import { useLocalTrackSortStore } from '../../../core/state/useLocalTrackSortStore';
 import { sortLocalFolderSongs, type LocalSongFolderSortField } from '../../../../utils/localSongSorting';
-import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
-import { PlayerState, type LocalSong, type SongResult } from '../../../../types';
+import type { LocalSong, SongResult } from '../../../../types';
+import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
 import { getFavoriteLocalPlaylist, setLocalSongIdFavorite } from '../../../../services/localPlaylistService';
 import { openAddToPlaylistForSong } from '../../../../stores/useAddToPlaylistStore';
 import { LOCAL_MUSIC_UPDATED_EVENT } from '../../../../services/localMusicService';
@@ -37,6 +37,7 @@ import { hydrateNativeSongs } from '../../../../services/nativeLocalMetadata';
 import OperationPanel from '../../../../components/shared/OperationPanel';
 import type { NativePanelActionRow } from '../../../../types/nativePanels';
 import LocalSongActionSheet, { type LocalSongMenu } from './LocalSongActionSheet';
+import { NATIVE_TRACK_WINDOW, useNativeTrackLocator } from './useNativeTrackLocator';
 
 // src/library/suites/mobile/native/NativeLocalMusicSubpage.tsx
 
@@ -100,7 +101,6 @@ export default function NativeLocalMusicSubpage({
     const [tab, setTab] = useState<LocalHomeSectionKey>('songs');
     const [path, setPath] = useState('');
     const [query, setQuery] = useState('');
-    const [songOffset, setSongOffset] = useState(0);
     const [manageOpen, setManageOpen] = useState(false);
     const [menu, setMenu] = useState<LocalSongMenu | null>(null);
     const [menuLiked, setMenuLiked] = useState<boolean | null>(null);
@@ -153,21 +153,20 @@ export default function NativeLocalMusicSubpage({
     );
 
     const play = useLibraryTrackPlayback(props.onPlaySong, props.onTogglePlayback);
-    const currentSongId = (usePlaybackStore(s => s.currentSong) as unknown as { localRef?: { songId?: string } } | null)?.localRef?.songId;
-    const playing = usePlaybackStore(s => s.playerState === PlayerState.PLAYING);
-
     const normalizedQuery = query.trim().toLocaleLowerCase();
-    const filteredSongs = useMemo(() => {
-        if (!normalizedQuery) return scopeTracks;
-        return scopeTracks.filter(song => {
+    const matchIndexes = useMemo(() => {
+        if (!normalizedQuery) return undefined;
+        return scopeTracks.flatMap((song, index) => {
             const album = song.album?.name ?? '';
-            return `${song.name} ${getSongArtistLabel(song)} ${album}`.toLocaleLowerCase().includes(normalizedQuery);
+            return `${song.name} ${getSongArtistLabel(song)} ${album}`.toLocaleLowerCase().includes(normalizedQuery) ? [index] : [];
         });
     }, [scopeTracks, normalizedQuery]);
-
-    useEffect(() => {
-        setSongOffset(0);
-    }, [tab, path, normalizedQuery, sortField, sortDirection]);
+    const filteredSongs = useMemo(() => matchIndexes?.map(index => scopeTracks[index]) ?? scopeTracks, [scopeTracks, matchIndexes]);
+    const listScope = `${tab}:${folder.path}`;
+    const dataKey = JSON.stringify([listScope, normalizedQuery, sortField, sortDirection]);
+    const { offset: songOffset, activeKey, activeIndex, playing, locateRevision, canLocate, locate, requestRange } = useNativeTrackLocator({
+        tracks: scopeTracks, matchIndexes, scope: `local-music:${listScope}`, dataKey, clearFilter: () => setQuery(''),
+    });
 
     const handleBack = useCallback(() => {
         if (tab === 'folders' && folder.path) {
@@ -208,8 +207,9 @@ export default function NativeLocalMusicSubpage({
         back: handleBack,
         exit: onClose,
         manage: () => setManageOpen(true),
-        filter: e => { setQuery(e.text ?? ''); setSongOffset(0); },
-        songRange: e => setSongOffset(Math.max(0, Math.floor((e.value ?? 0) / 100) * 100)),
+        filter: e => setQuery(e.text ?? ''),
+        songRange: e => requestRange(e.value ?? 0),
+        locateCurrent: locate,
         'play-all': () => {
             if (activePlayableQueue.length > 0) play(activePlayableQueue[0], activePlayableQueue);
         },
@@ -306,6 +306,7 @@ export default function NativeLocalMusicSubpage({
 
         sections.push({
             id: 'subheader',
+            key: listScope,
             layout: 'chips',
             title: countLabel,
             description: isFoldersTab && folder.path ? folder.path : '',
@@ -336,25 +337,31 @@ export default function NativeLocalMusicSubpage({
             });
         }
 
-        if (filteredSongs.length > 0) {
+        if (canLocate) sections.push({ id: 'toolbar', layout: 'chips', items: [
+            { id: 'locateCurrent', title: t('mobileLibrary.locateCurrent'), action: 'locateCurrent' },
+        ] });
+        if (filteredSongs.length > 0 || canLocate) {
             sections.push({
                 id: 'local-songs',
                 title: isFoldersTab ? `当前目录歌曲 · ${filteredSongs.length}` : '',
                 layout: 'rows',
-                key: `${tab}:${path}:${normalizedQuery}:${sortField}:${sortDirection}`,
+                key: dataKey,
+                activeKey,
+                activeIndex,
+                locateRevision,
                 playing,
                 total: filteredSongs.length,
                 offset: songOffset,
                 request: 'songRange',
-                items: filteredSongs.slice(songOffset, songOffset + 100).map((song, localIdx) => {
+                items: filteredSongs.slice(songOffset, songOffset + NATIVE_TRACK_WINDOW).map((song, localIdx) => {
                     const absIndex = songOffset + localIdx;
                     const artist = getSongArtistLabel(song);
                     const album = song.album?.name?.trim();
                     const subtitle = album && album !== artist ? `${artist} · ${album}` : artist;
-                    const localSongId = (song as unknown as { localRef?: { songId?: string } }).localRef?.songId;
+                    const rowId = `${absIndex}:${getPlaybackSongKey(song)}`;
                     return {
                         ...catalogBadgePageFields(song, t, true),
-                        id: `local-song:${absIndex}:${song.id}`,
+                        id: rowId,
                         title: song.name,
                         subtitle,
                         duration: formatPageDuration(
@@ -362,14 +369,15 @@ export default function NativeLocalMusicSubpage({
                             ?? (song as unknown as { duration?: number }).duration,
                         ),
                         image: absolutePageImage(getSongCoverUrl(song)),
-                        action: `play-song:${absIndex}`,
-                        secondary: `menu-song:${absIndex}`,
+                        action: `play-song:${rowId}`,
+                        secondary: `menu-song:${rowId}`,
                         secondaryLabel: '更多操作',
-                        selected: Boolean(currentSongId && localSongId === currentSongId),
+                        selected: absIndex === activeIndex,
                     };
                 }),
             });
-        } else if (!isFoldersTab || childFolders.length === 0) {
+        }
+        if (filteredSongs.length === 0 && (!isFoldersTab || childFolders.length === 0)) {
             sections.push({
                 id: 'empty',
                 layout: 'message',
@@ -402,6 +410,7 @@ export default function NativeLocalMusicSubpage({
 
         sections.push({
             id: 'subheader',
+            key: listScope,
             layout: 'chips',
             title: unitMap[tab] ?? `共 ${indexedGroups.length} 项`,
             items: [],
@@ -454,17 +463,11 @@ export default function NativeLocalMusicSubpage({
         : null;
 
     const boundActions = pageRowActions(actions, id => {
-        const playMatch = /^play-song:(\d+)$/.exec(id);
-        if (playMatch) {
-            const song = filteredSongs[Number(playMatch[1])];
-            return song ? () => play(song, filteredSongs) : undefined;
-        }
-        const menuMatch = /^menu-song:(\d+)$/.exec(id);
-        if (menuMatch) {
-            const song = filteredSongs[Number(menuMatch[1])];
-            return song ? () => openSongMenu(song) : undefined;
-        }
-        return undefined;
+        const match = /^(play|menu)-song:(\d+):(.*)$/.exec(id);
+        if (!match) return;
+        const song = filteredSongs[Number(match[2])];
+        if (!song || getPlaybackSongKey(song) !== match[3]) return;
+        return () => match[1] === 'play' ? play(song, filteredSongs) : openSongMenu(song);
     });
 
     useNativePage(anchorRef, 'collection', interactive, model, boundActions);

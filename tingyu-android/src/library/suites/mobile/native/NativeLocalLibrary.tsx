@@ -18,14 +18,15 @@ import { useLibraryTrackPlayback } from '../../../../hooks/useLibraryTrackPlayba
 import { useLocalTrackSortStore } from '../../../core/state/useLocalTrackSortStore';
 import { sortLocalFolderSongs } from '../../../../utils/localSongSorting';
 import type { LocalSongFolderSortField } from '../../../../utils/localSongSorting';
-import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
-import { PlayerState, type LocalSong, type SongResult } from '../../../../types';
+import type { LocalSong, SongResult } from '../../../../types';
+import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
 import { getFavoriteLocalPlaylist, setLocalSongIdFavorite } from '../../../../services/localPlaylistService';
 import { openAddToPlaylistForSong } from '../../../../stores/useAddToPlaylistStore';
 import { LOCAL_MUSIC_UPDATED_EVENT } from '../../../../services/localMusicService';
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import LocalSongActionSheet, { type LocalSongMenu } from './LocalSongActionSheet';
 import { useLibraryInsights } from './useLibraryInsights';
+import { NATIVE_TRACK_WINDOW, useNativeTrackLocator } from './useNativeTrackLocator';
 
 // 时长（毫秒）→ h:mm:ss / mm:ss；未知或非法值返回 '--:--' 占位，不写死。
 const formatPageDuration=(ms:number|undefined):string=>{
@@ -45,7 +46,7 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
     const [tools,setTools]=useState(false),[path,setPath]=useState('');
     const tree=useMemo(()=>buildMusicFolders(props.localSongs),[props.localSongs]);
     const folder=useMemo(()=>folderAt(tree,path),[tree,path]);
-    const [query,setQuery]=useState(''),[songOffset,setSongOffset]=useState(0);
+    const [query,setQuery]=useState('');
     const isSongs=local.activeSection.key==='songs';
     // 排序沿用全局那份选择（与「打开的集合页」同一个 store），两处顺序不会打架。
     const sortField=useLocalTrackSortStore(state=>state.field);
@@ -56,12 +57,15 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
     ),[folder.songs,isSongs,props.localSongs,sortDirection,sortField]);
     const tracks=useMemo(()=>buildLocalQueue(sortSongs,undefined,props.localLibraryCatalog,LIST_ROW_COVER_SIZE),[sortSongs,props.localLibraryCatalog]);
     const play=useLibraryTrackPlayback(props.onPlaySong,props.onTogglePlayback);
-    // 当前播放标识与轻量均衡器动画：直接读全局播放状态，不建第二套状态管理。
-    const currentSongId=(usePlaybackStore(s=>s.currentSong) as unknown as {localRef?:{songId?:string}}|null)?.localRef?.songId;
-    const playing=usePlaybackStore(s=>s.playerState===PlayerState.PLAYING);
     const [menu,setMenu]=useState<LocalSongMenu|null>(null),[menuLiked,setMenuLiked]=useState<boolean|null>(null);
-    const filtered=useMemo(()=>tracks.filter(song=>`${song.name} ${getSongArtistLabel(song)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())),[tracks,query]);
-    useEffect(()=>{setSongOffset(0);setQuery('')},[path,local.activeSection.key]);
+    const matchIndexes=useMemo(()=>query?tracks.flatMap((song,index)=>`${song.name} ${getSongArtistLabel(song)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())?[index]:[]):undefined,[tracks,query]);
+    const filtered=useMemo(()=>matchIndexes?.map(index=>tracks[index])??tracks,[matchIndexes,tracks]);
+    const scope=`local:${local.activeSection.key}:${path}`;
+    const dataKey=JSON.stringify([scope,query,sortField,sortDirection]);
+    const {offset:songOffset,activeKey,activeIndex,playing,locateRevision,canLocate,locate,requestRange}=useNativeTrackLocator({
+        tracks,matchIndexes,scope,dataKey,clearFilter:()=>setQuery(''),
+    });
+    useEffect(()=>{setQuery('')},[path,local.activeSection.key]);
     useEffect(()=>{
         const back=(event:KeyboardEvent)=>{
             if(event.key!=='Escape'||!props.isInteractive||local.activeSection.key!=='folders'||!folder.path||hasBlockingWindow())return;
@@ -104,7 +108,11 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
     }
     // 「歌曲」与「文件夹」都要在页面上直接列歌；其余分区只出集合卡片。
     if(isSongs||local.activeSection.key==='folders'){
-        actions.songRange=e=>setSongOffset(Math.max(0,Math.floor((e.value??0)/100)*100));
+        actions.songRange=e=>requestRange(e.value??0);
+        if(canLocate){
+            sections.push({id:'toolbar',layout:'chips',items:[{id:'locateCurrent',title:t('mobileLibrary.locateCurrent'),action:'locateCurrent'}]});
+            actions.locateCurrent=locate;
+        }
         const openSongMenu=(song:SongResult)=>{
             setMenu({song,queue:tracks});
             const songId=(song as unknown as {localRef?:{songId?:string}}).localRef?.songId;
@@ -112,31 +120,33 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
             void getFavoriteLocalPlaylist().then(favorite=>{setMenuLiked(favorite.songIds.includes(songId));});
         };
         filtered.forEach(song=>{
-            actions[`local-song:${song.id}`]=()=>play(song,tracks);
+            const key=getPlaybackSongKey(song);
+            actions[`local-song:${key}`]=()=>play(song,tracks);
             // 三点菜单：复用首页同款歌曲操作菜单；行点击仍是播放，事件分发互不影响。
-            actions[`local-song-menu:${song.id}`]=()=>openSongMenu(song);
+            actions[`local-song-menu:${key}`]=()=>openSongMenu(song);
         });
         const title=isSongs?`${local.activeSection.label} · ${filtered.length}`:`当前文件夹的歌曲 · ${filtered.length}`;
-        tailSections.push({id:'local-songs',title,layout:'rows',key:`${path}:${query}:${sortField}:${sortDirection}`,
-            playing,
-            total:filtered.length,offset:songOffset,request:'songRange',items:filtered.slice(songOffset,songOffset+100).map(song=>{
+        tailSections.push({id:'local-songs',title,layout:'rows',key:dataKey,
+            activeKey,activeIndex,playing,locateRevision,
+            total:filtered.length,offset:songOffset,request:'songRange',items:filtered.slice(songOffset,songOffset+NATIVE_TRACK_WINDOW).map((song,index)=>{
                 const artist=getSongArtistLabel(song);
+                const key=getPlaybackSongKey(song);
                 // 本地歌的音质标注（无损/HQ，同集合页推导规则）；没有档位就不带字段。
                 return{
                     ...catalogBadgePageFields(song,t,true),
-                    id:`local-song:${song.id}`,title:song.name,
+                    id:`local-song:${key}`,title:song.name,
                     subtitle:artist,
                     // 时长（mm:ss / h:mm:ss）与三点菜单；当前播放行 selected=青绿标题+封面叠加标识。
                     duration:formatPageDuration((song as unknown as {durationMs?:number;duration?:number}).durationMs??(song as unknown as {duration?:number}).duration),
-                    image:absolutePageImage(getSongCoverUrl(song)),action:`local-song:${song.id}`,
-                    secondary:`local-song-menu:${song.id}`,secondaryLabel:'⋯',
-                    selected:currentSongId===(song as unknown as {localRef?:{songId?:string}}).localRef?.songId,
+                    image:absolutePageImage(getSongCoverUrl(song)),action:`local-song:${key}`,
+                    secondary:`local-song-menu:${key}`,secondaryLabel:'⋯',
+                    selected:songOffset+index===activeIndex,
                 };
             })});
     }
     return <>
-        <NativeDirectoryPage {...args} key={`${local.activeSection.key}:${path}`} route={`local:${local.activeSection.key}:${path}`} cards={cards}
-            onOpen={open} sections={sections} tailSections={[...tailSections,...insights.sections]} onFilter={value=>{setQuery(value);setSongOffset(0)}} extraActions={{...actions,...insights.actions}} emptyMessage={local.activeSection.emptyMessage}
+        <NativeDirectoryPage {...args} key={scope} route={scope} cards={cards}
+            onOpen={open} sections={sections} tailSections={[...tailSections,...insights.sections]} filterQuery={query} onFilter={setQuery} extraActions={{...actions,...insights.actions}} emptyMessage={local.activeSection.emptyMessage}
             headingTrailing="tools" headingTrailingLabel={t('mobileLibrary.more')}/>
         {insights.panels}
         <AnimatePresence>{tools&&<MobileSheet title={t('mobileLibrary.importMusic')} onClose={()=>setTools(false)}><MobileLocalTools homeResources={props.homeResources}/></MobileSheet>}</AnimatePresence>
