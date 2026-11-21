@@ -30,7 +30,6 @@ import android.util.Base64;
 import android.webkit.MimeTypeMap;
 
 import androidx.activity.result.ActivityResult;
-import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.PermissionState;
@@ -1861,14 +1860,28 @@ public class FoliaNativePlugin extends Plugin {
         intent.putExtra("position", position == null ? 0L : position.longValue());
         intent.putExtra("capturedAtMs", call.getData().optLong("capturedAtMs", System.currentTimeMillis()));
         intent.putExtra("duration", duration == null ? 0L : duration.longValue());
-        ContextCompat.startForegroundService(getContext(), intent);
-        call.resolve();
+        Context context = getContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                FoliaPlaybackService.dispatchPlaybackUpdate(context, intent);
+                call.resolve();
+            } catch (RuntimeException error) {
+                call.reject("Playback service update failed", error);
+            }
+        });
     }
 
     @PluginMethod
     public void clearPlaybackState(PluginCall call) {
-        getContext().stopService(new Intent(getContext(), FoliaPlaybackService.class));
-        call.resolve();
+        Context context = getContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                FoliaPlaybackService.clearPlaybackUpdate(context);
+                call.resolve();
+            } catch (RuntimeException error) {
+                call.reject("Playback service stop failed", error);
+            }
+        });
     }
 
     @PermissionCallback

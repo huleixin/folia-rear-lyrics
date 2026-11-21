@@ -22,6 +22,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 
 import java.util.Collections;
 import java.util.Set;
@@ -79,6 +80,33 @@ public class FoliaPlaybackService extends Service {
     private long lastSystemSeekAt;
     private static volatile boolean running = false;
     private static volatile FoliaPlaybackService activeService;
+    private static final String ACTION_START_PLAYBACK = "io.github.huleixin.tingyu.action.START_PLAYBACK";
+    private static final String ACTION_CLEAR_PLAYBACK = "clear";
+    private static final PlaybackServiceStartQueue<Intent> playbackStart = new PlaybackServiceStartQueue<>();
+
+    // The Capacitor bridge delivers updates and clears on the same main queue as
+    // service lifecycle callbacks. Only a cold start acquires an Android FGS deadline.
+    static void dispatchPlaybackUpdate(Context context, Intent update) {
+        if (playbackStart.replacePending(update)) return;
+        FoliaPlaybackService service = activeService;
+        if (service != null && service.foregroundStarted && running) {
+            service.applyPlaybackUpdate(update);
+            return;
+        }
+        playbackStart.begin(update);
+        try {
+            ContextCompat.startForegroundService(context, new Intent(update).setAction(ACTION_START_PLAYBACK));
+        } catch (RuntimeException error) {
+            playbackStart.take();
+            throw error;
+        }
+    }
+
+    static void clearPlaybackUpdate(Context context) {
+        // Android must see the requested service promote before it may be stopped.
+        if (playbackStart.replacePending(new Intent().setAction(ACTION_CLEAR_PLAYBACK))) return;
+        if (context.stopService(new Intent(context, FoliaPlaybackService.class))) running = false;
+    }
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private static volatile String powerDiagnostic = "inactive";
@@ -503,8 +531,13 @@ public class FoliaPlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.initialize(this);
-        if ("clear".equals(intent == null ? null : intent.getAction())) {
+        if (intent != null && ACTION_START_PLAYBACK.equals(intent.getAction())) {
+            Intent latest = playbackStart.take();
+            if (latest != null) intent = latest;
+        }
+        if (ACTION_CLEAR_PLAYBACK.equals(intent == null ? null : intent.getAction())) {
             recordServiceLifecycle("service-stop-command", "Stop command received");
+            running = false;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -545,6 +578,11 @@ public class FoliaPlaybackService extends Service {
             return START_STICKY;
         }
 
+        applyPlaybackUpdate(intent);
+        return START_STICKY;
+    }
+
+    private void applyPlaybackUpdate(Intent intent) {
         String title = intent.getStringExtra("title");
         String artist = intent.getStringExtra("artist");
         String album = intent.getStringExtra("album");
@@ -572,7 +610,7 @@ public class FoliaPlaybackService extends Service {
         long[] nativeClock = io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaClock(songKey);
         if(io.github.huleixin.tingyu.playback.NativeAudioEngine.isActive() && nativeClock==null){
             ensureForegroundStarted();
-            return START_STICKY;
+            return;
         }
         PlaybackSessionClock state = PlaybackSessionClock.resolve(intent.getBooleanExtra("playing", false),
             intent.getLongExtra("position", 0L), nativeClock);
@@ -627,7 +665,7 @@ public class FoliaPlaybackService extends Service {
             mediaSession.setPlaybackState(buildPlaybackState(cachedPlaying, cachedPositionMs, cachedSongKey));
             refreshArtwork();
             noteSessionSample("publish");
-            return START_STICKY;
+            return;
         }
         publishedPlayback = true;
         lastPlaying = cachedPlaying;
@@ -654,8 +692,8 @@ public class FoliaPlaybackService extends Service {
         FoliaNativePlugin.notePlaybackArtworkApplied(retainedArtwork != null);
 
         Notification notification = buildNotification(cachedTitle, cachedArtist, cachedPlaying, retainedArtwork);
-        foregroundStarted = true;
         startForeground(NOTIFICATION_ID, notification);
+        foregroundStarted = true;
         updatePlaybackLocks(cachedPlaying);
         RearLyricsCoordinator.get(this).playback(cachedPlaying);
         refreshArtwork();
@@ -670,7 +708,6 @@ public class FoliaPlaybackService extends Service {
                 ensureLyricPublished("transition-retry");
             }, 1_500L);
         }
-        return START_STICKY;
     }
 
     private void refreshArtwork() {
