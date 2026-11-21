@@ -2,12 +2,13 @@ package io.github.huleixin.tingyu.update
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.huleixin.tingyu.BuildConfig
 import java.util.UUID
 
 // android/app/src/main/java/io/github/huleixin/tingyu/update/AnnouncementStore.kt
 // 运营公告本地持久化：Feed 防回滚版本号、已读/已弹窗记录、全局捐赠冷却时间与匿名统计去重键。
 
-class AnnouncementStore(context: Context) {
+class AnnouncementStore(context: Context, private val installedVersionCode: Int = BuildConfig.VERSION_CODE) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -22,16 +23,20 @@ class AnnouncementStore(context: Context) {
     fun getHighestFeedRevision(channel: String): Long =
         prefs.getLong("feed_rev_$channel", 0L)
 
+    fun verifiedForInstalledVersion(channel: String): Boolean =
+        prefs.getInt("feed_app_version_$channel", 0) == installedVersionCode
+
     fun saveVerifiedFeed(channel: String, feed: AnnouncementFeed) {
         val prev = getHighestFeedRevision(channel)
         prefs.edit()
             .putString("feed_json_$channel", feed.rawJson)
             .putLong("feed_rev_$channel", maxOf(prev, feed.feedRevision))
+            .putInt("feed_app_version_$channel", installedVersionCode)
             .apply()
     }
 
     fun clearCachedBetaFeed() {
-        prefs.edit().remove("feed_json_private_beta").apply()
+        prefs.edit().remove("feed_json_private_beta").remove("feed_app_version_private_beta").apply()
     }
 
     fun loadCachedFeed(channel: String): AnnouncementFeed? {
@@ -67,11 +72,13 @@ class AnnouncementStore(context: Context) {
     fun getLastDonationShownAtMs(): Long =
         prefs.getLong(KEY_LAST_DONATION_SHOWN_AT, 0L)
 
-    fun getLastFetchAtMs(): Long =
+    // The old install's polling interval must not defer the first fetch after an upgrade.
+    fun getLastFetchAtMs(): Long = if (prefs.getInt(KEY_LAST_FETCH_APP_VERSION, 0) == installedVersionCode) {
         prefs.getLong(KEY_LAST_FETCH_AT, 0L)
+    } else 0L
 
     fun setLastFetchAtMs(atMs: Long) {
-        prefs.edit().putLong(KEY_LAST_FETCH_AT, atMs).apply()
+        prefs.edit().putLong(KEY_LAST_FETCH_AT, atMs).putInt(KEY_LAST_FETCH_APP_VERSION, installedVersionCode).apply()
     }
 
     companion object {
@@ -79,5 +86,6 @@ class AnnouncementStore(context: Context) {
         private const val KEY_ANON_KEY = "ann_anon_key"
         private const val KEY_LAST_DONATION_SHOWN_AT = "last_donation_shown_at"
         private const val KEY_LAST_FETCH_AT = "last_fetch_at"
+        private const val KEY_LAST_FETCH_APP_VERSION = "last_fetch_app_version"
     }
 }

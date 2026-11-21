@@ -40,7 +40,8 @@ class AnnouncementManager(
         val ch = updateManager.state.value.channel
         val feedChannel = if (ch == "private_beta") "private_beta" else "public"
         store.loadCachedFeed(feedChannel)?.takeIf { it.expiresAtEpochMs > System.currentTimeMillis() }?.let { cached ->
-            latestVerifiedFeed = cached
+            // Cached announcements remain readable. Automatic delivery after an upgrade starts with a fresh feed.
+            if (store.verifiedForInstalledVersion(feedChannel)) latestVerifiedFeed = cached
             val betaId = betaAuth.getAuthorizationSnapshot()?.deviceId
             val visible = filterVisibleItems(cached.items, ch, betaId, System.currentTimeMillis())
             _state.update {
