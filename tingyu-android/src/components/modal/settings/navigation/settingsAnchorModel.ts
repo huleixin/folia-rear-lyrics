@@ -56,6 +56,7 @@ export const SETTINGS_ANCHOR_DEFINITIONS = {
     cacheDetails: { section: 'storage', labelKey: 'options.cacheDetails' },
     r2Sync: { section: 'storage', labelKey: 'options.r2Sync' },
     localLibraryWatch: { section: 'storage', labelKey: 'options.localLibraryWatch' },
+    localMusicScan: { section: 'storage', labelKey: 'localMusicScanSettings.title' },
     mediaCache: { section: 'storage', labelKey: 'options.mediaCache' },
 
     // DesktopSettingsSubview

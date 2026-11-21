@@ -43,5 +43,53 @@ for (const name of [...names].sort()) {
     definitions[data.name] = geom;
     if (kebab !== data.name) definitions[kebab] = geom;
 }
+// Expand compact SVG arc flags (e.g. `a1.5 1.5 0 00-2.474` or `a.5.5 0 01.471.666`) so
+// AndroidX `PathParser.createPathFromPathData` never throws `Error in parsing`.
+function normalizeSvgPathForAndroid(d) {
+    return String(d).replace(/([Aa])([^AaMmLlHhVvCcSsQqTtZz]*)/g, (_match, cmd, rawArgs) => {
+        const tokens = [];
+        let i = 0;
+        const n = rawArgs.length;
+        const skipSep = () => { while (i < n && /[\s,]/.test(rawArgs[i])) i++; };
+        const readNumber = () => {
+            skipSep();
+            const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(rawArgs.slice(i));
+            if (!m) return null;
+            i += m[0].length;
+            return m[0];
+        };
+        const readFlag = () => {
+            skipSep();
+            if (i < n && (rawArgs[i] === '0' || rawArgs[i] === '1')) {
+                return rawArgs[i++];
+            }
+            return null;
+        };
+        while (i < n) {
+            skipSep();
+            if (i >= n) break;
+            const rx = readNumber();
+            const ry = readNumber();
+            const rot = readNumber();
+            const large = readFlag();
+            const sweep = readFlag();
+            const x = readNumber();
+            const y = readNumber();
+            if (!rx || !ry || !rot || !large || !sweep || !x || !y) {
+                return `${cmd}${rawArgs}`;
+            }
+            tokens.push(rx, ry, rot, large, sweep, x, y);
+        }
+        return tokens.length ? `${cmd}${tokens.join(' ')}` : `${cmd}${rawArgs}`;
+    });
+}
+
+for (const geom of Object.values(definitions)) {
+    for (const node of geom) {
+        if (node[0] === 'path' && node[1]?.d) {
+            node[1].d = normalizeSvgPathForAndroid(node[1].d);
+        }
+    }
+}
 fs.writeFileSync(target, `${JSON.stringify(definitions)}\n`);
 console.log(`Exported ${Object.keys(definitions).length} native Lucide definitions`);

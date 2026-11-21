@@ -6,17 +6,24 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.nio.charset.StandardCharsets
+import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
+import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import org.json.JSONObject
 
 // android/app/src/main/java/io/github/huleixin/tingyu/update/BetaAuthStore.kt
 // 私有内测设备凭据与密钥存储：
@@ -55,6 +62,64 @@ class BetaAuthStore(context: Context) {
     @Synchronized
     fun getOrCreateDevicePublicKeySpki(): String {
         return getOrCreateEcKeyPair().spkiBase64
+    }
+
+    @Synchronized
+    fun getOrCreateDeviceEncPublicKeySpki(): String {
+        val existingPub = prefs.getString(KEY_ENC_PUB_SPKI, null)?.trim().orEmpty()
+        val existingPriv = prefs.getString(KEY_ENC_PRIV_ENC, null)?.trim().orEmpty()
+        if (existingPub.isNotEmpty() && existingPriv.isNotEmpty() && decryptToken(existingPriv) != null) {
+            return existingPub
+        }
+        val gen = KeyPairGenerator.getInstance("EC")
+        gen.initialize(ECGenParameterSpec("secp256r1"))
+        val kp = gen.generateKeyPair()
+        val pubB64 = Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
+        val privB64 = Base64.encodeToString(kp.private.encoded, Base64.NO_WRAP)
+        prefs.edit()
+            .putString(KEY_ENC_PUB_SPKI, pubB64)
+            .putString(KEY_ENC_PRIV_ENC, encryptToken(privB64))
+            .apply()
+        return pubB64
+    }
+
+    fun decryptBetaVaultEnvelope(rawJson: String): JSONObject? = try {
+        val envObj = JSONObject(rawJson)
+        if (envObj.optString("status") == "revoked") {
+            JSONObject().put("status", "revoked")
+        } else {
+            val encPriv = prefs.getString(KEY_ENC_PRIV_ENC, null) ?: return null
+            val privB64 = decryptToken(encPriv) ?: return null
+            val privBytes = Base64.decode(privB64, Base64.NO_WRAP)
+            val kf = KeyFactory.getInstance("EC")
+            val privKey = kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
+            val ephBytes = Base64.decode(envObj.getString("ephemeralPublicKeySpki"), Base64.NO_WRAP)
+            val ephPub = kf.generatePublic(X509EncodedKeySpec(ephBytes))
+
+            val ka = KeyAgreement.getInstance("ECDH")
+            ka.init(privKey)
+            ka.doPhase(ephPub, true)
+            val sharedSecret = ka.generateSecret()
+
+            // HKDF-SHA256 (RFC 5869, empty salt, info = "tingyu-beta-vault-v1", length = 32)
+            val prkMac = Mac.getInstance("HmacSHA256")
+            prkMac.init(SecretKeySpec(ByteArray(32), "HmacSHA256"))
+            val prk = prkMac.doFinal(sharedSecret)
+            val expMac = Mac.getInstance("HmacSHA256")
+            expMac.init(SecretKeySpec(prk, "HmacSHA256"))
+            expMac.update("tingyu-beta-vault-v1".toByteArray(StandardCharsets.UTF_8))
+            expMac.update(byteArrayOf(0x01))
+            val aesKey = expMac.doFinal().copyOf(32)
+
+            val iv = Base64.decode(envObj.getString("ivB64"), Base64.NO_WRAP)
+            val ctWithTag = Base64.decode(envObj.getString("ciphertextWithTagB64"), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(128, iv))
+            val pt = cipher.doFinal(ctWithTag)
+            JSONObject(String(pt, StandardCharsets.UTF_8))
+        }
+    } catch (_: Throwable) {
+        null
     }
 
     @Synchronized
@@ -214,6 +279,8 @@ class BetaAuthStore(context: Context) {
         private const val KEY_ACTIVATED_AT = "beta_activated_at"
         private const val KEY_EXPIRES_AT = "beta_expires_at"
         private const val KEY_LAST_VERIFIED_AT = "beta_last_verified_at"
+        private const val KEY_ENC_PUB_SPKI = "beta_enc_pub_spki"
+        private const val KEY_ENC_PRIV_ENC = "beta_enc_priv_enc"
 
         private val UUID_V4_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
     }

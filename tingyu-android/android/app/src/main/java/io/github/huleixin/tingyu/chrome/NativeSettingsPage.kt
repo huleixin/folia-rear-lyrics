@@ -45,6 +45,7 @@ private val SettingIcons = mapOf(
     "guide" to "info",
     "coffee" to "coffee",
     "community" to "messages-square",
+    "announcements" to "info",
 )
 
 internal val SettingsGroupIcons = mapOf(
@@ -125,6 +126,32 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                             )
                                         }
                                         NativeSettingsRow(item, action = action)
+                                    }
+                                    if (section.id == "system") {
+                                        val annMgr = remember(context) { io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(context) }
+                                        val annState by annMgr.state.collectAsState()
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 62.dp, end = 14.dp)
+                                                .height(0.8.dp)
+                                                .background(LocalInterfacePalette.current.settingsDivider)
+                                        )
+                                        val unreadCount = annState.unreadIds.size
+                                        NativeSettingsRow(
+                                            item = NativePageItem(
+                                                id = "announcements",
+                                                title = "公告中心",
+                                                subtitle = if (unreadCount > 0) "有 $unreadCount 条未读公告" else "查看历史官方公告、活动说明与双节点状态",
+                                                image = "",
+                                                action = "open_announcement_center",
+                                                secondary = "",
+                                                secondaryLabel = "",
+                                                disabled = false,
+                                                selected = false,
+                                            ),
+                                            action = { _, _, _ -> annMgr.openCenter() },
+                                        )
                                     }
                                 } else {
                                     Text(section.text, color = PageMuted, fontSize = 12.sp)

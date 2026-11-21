@@ -9,6 +9,7 @@ import {
 } from '../services/onlineMusic/fmModes';
 import { usePersonalFmModeStore } from '../stores/usePersonalFmModeStore';
 import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
+import { endPersonalFmPlaybackSession, tagFmSongsWithSession } from '../services/onlineMusic/personalFmSession';
 import type { SongResult, StatusMessage } from '../types';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
 
@@ -59,18 +60,21 @@ export function usePersonalFmModeController({
         }
 
         try {
-            const songs = await omni.getPersonalFm(toPersonalFmRequestOptions(applied));
+            const requestOptions = toPersonalFmRequestOptions(applied);
+            const songs = await omni.getPersonalFm(requestOptions);
             if (songs.length === 0) {
                 setStatusMsg({ type: 'error', text: t('personalFmMode.statusEmpty', 'This Personal FM mode returned nothing') });
                 return;
             }
 
+            const taggedSongs = tagFmSongsWithSession(songs, activeProviderId, requestOptions);
+            endPersonalFmPlaybackSession();
             // Announced before handing over, because playSong clears any non-persistent status of
             // its own as it starts.
             setStatusMsg({ type: 'info', text: `${t('personalFmMode.statusApplied', 'Personal FM switched to')} ${label}` });
             // The whole queue is replaced and playback jumps to the head: a new mode means a new
             // stream, so keeping the old one's leftovers around would only muddy it.
-            void playSong(songs[0], songs, true);
+            void playSong(taggedSongs[0], taggedSongs, true);
         } catch (error) {
             console.error('[PersonalFm] Failed to refresh queue for mode', error);
             setStatusMsg({ type: 'error', text: t('personalFmMode.statusFailed', 'Failed to switch the Personal FM mode') });

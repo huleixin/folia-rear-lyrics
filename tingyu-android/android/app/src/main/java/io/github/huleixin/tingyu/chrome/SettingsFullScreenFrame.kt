@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
     onClose:()->Unit,
     splitPane:Boolean=false,
     showBack:Boolean=!splitPane,
+    actions:@Composable RowScope.()->Unit={},
     content:@Composable ColumnScope.()->Unit,
 ){
     BackHandler(enabled = !splitPane){onClose()}
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.sp
                     Text(title,color=theme.text,fontSize=22.sp)
                     if(subtitle.isNotBlank())Text(subtitle,color=theme.muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))
                 }
+                actions()
             }
         }
     }

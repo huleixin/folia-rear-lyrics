@@ -2,6 +2,17 @@ import type { LocalSong } from '../types';
 import { saveLocalSongs, getLocalSongs } from './db';
 import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
 import { noteLibraryStep } from '../nativeBridge/api/libraryTrace.js';
+import {
+    buildNativeScanConfig,
+    filterVisibleLocalSongs,
+    isManualLocalSong,
+    type LocalMusicScanProgress,
+    type LocalMusicScanStats,
+    type LocalScanFolderEntry,
+    type LocalScanFolderStatus,
+    type NativeScanConfigPayload,
+} from './localMusicScanFilter';
+import { useLocalMusicScanSettingsStore } from '../stores/useLocalMusicScanSettingsStore';
 
 // src/services/nativeLocalMusic.ts
 /**
@@ -58,7 +69,42 @@ type NativeScanResponse = {
     needsAllFilesAccess?: boolean;
     /** 当前是否已授予「所有文件访问」。 */
     allFilesAccess?: boolean;
+    cancelled?: boolean;
+    emptyIncludeFolders?: boolean;
+    folderStatuses?: Array<{
+        id?: string;
+        uri?: string;
+        persisted?: boolean;
+        status?: LocalScanFolderStatus;
+    }>;
+    stats?: {
+        discoveredCount?: number;
+        passedCount?: number;
+        filteredCount?: number;
+        inaccessibleCount?: number;
+        unknownDurationCount?: number;
+        unknownSizeCount?: number;
+        durationFilteredCount?: number;
+        sizeFilteredCount?: number;
+        excludedFolderCount?: number;
+        systemAudioCount?: number;
+        scopeFilteredCount?: number;
+    };
 };
+
+export type NativePickedScanDirectory = {
+    cancelled: boolean;
+    folder?: LocalScanFolderEntry;
+};
+
+export interface AndroidScanExecutionResult {
+    songs: LocalSong[];
+    visibleSongs: LocalSong[];
+    cancelled: boolean;
+    emptyIncludeFolders: boolean;
+    needsAllFilesAccess: boolean;
+    stats: LocalMusicScanStats;
+}
 
 type NativeByteChunk = {
     /** base64。Capacitor 的桥只能传 JSON，二进制必须自己编码。 */
@@ -68,7 +114,35 @@ type NativeByteChunk = {
 };
 
 type NativePlugin = {
-    scanLocalAudio?: () => Promise<NativeScanResponse>;
+    scanLocalAudio?: (options?: { config?: NativeScanConfigPayload }) => Promise<NativeScanResponse>;
+    cancelLocalAudioScan?: () => Promise<{ cancelled?: boolean }>;
+    pickScanDirectory?: (options?: { initialUri?: string }) => Promise<{
+        cancelled?: boolean;
+        id?: string;
+        uri?: string;
+        authority?: string;
+        treeDocumentId?: string;
+        volumeKey?: string;
+        relativePath?: string;
+        displayName?: string;
+        readablePath?: string;
+        persisted?: boolean;
+        status?: LocalScanFolderStatus;
+    }>;
+    inspectScanDirectories?: (options: {
+        folders: Array<{ id: string; uri: string; treeDocumentId?: string }>;
+    }) => Promise<{
+        folders?: Array<{
+            id?: string;
+            uri?: string;
+            persisted?: boolean;
+            status?: LocalScanFolderStatus;
+        }>;
+    }>;
+    addListener?: (
+        eventName: string,
+        listenerFunc: (event: Record<string, unknown>) => void
+    ) => Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
     pickAudioFiles?: () => Promise<NativePickResponse>;
     pickAudioFolder?: () => Promise<NativePickResponse>;
     deleteImportedAudio?: (options: { refs: string[] }) => Promise<{
@@ -220,128 +294,420 @@ export const requestAndroidAllFilesAccess = async (): Promise<boolean> => {
     }
 };
 
+let activeScanPromise: Promise<AndroidScanExecutionResult> | null = null;
+
+function emitScanProgressUiEvent(detail: {
+    active: boolean;
+    processed: number;
+    total: number;
+    currentFile: string;
+    phase?: LocalMusicScanProgress['phase'];
+}): void {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('folia-local-music-scan-progress', { detail }));
+}
+
+function emitLocalMusicUpdatedEvent(): void {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('folia-local-music-updated'));
+}
+
+export const pickAndroidScanDirectory = async (): Promise<NativePickedScanDirectory> => {
+    const plugin = getPlugin();
+    if (!plugin?.pickScanDirectory) {
+        throw new Error('Android directory picker is unavailable');
+    }
+    const response = await plugin.pickScanDirectory();
+    if (response?.cancelled || !response?.uri) {
+        return { cancelled: true };
+    }
+    return {
+        cancelled: false,
+        folder: {
+            id: response.id || response.uri,
+            uri: response.uri,
+            authority: response.authority,
+            treeDocumentId: response.treeDocumentId,
+            volumeKey: response.volumeKey || 'primary',
+            relativePath: response.relativePath || '',
+            displayName: response.displayName || response.readablePath || response.uri,
+            readablePath: response.readablePath || response.relativePath || response.displayName || response.uri,
+            persisted: response.persisted !== false,
+            status: response.status || 'accessible',
+            addedAt: Date.now(),
+        },
+    };
+};
+
+export const inspectAndroidScanDirectories = async (
+    folders: LocalScanFolderEntry[],
+): Promise<Array<{ id: string; uri: string; persisted: boolean; status: LocalScanFolderStatus }>> => {
+    const plugin = getPlugin();
+    if (!plugin?.inspectScanDirectories || folders.length === 0) return [];
+    try {
+        const response = await plugin.inspectScanDirectories({
+            folders: folders.map(folder => ({
+                id: folder.id,
+                uri: folder.uri,
+                treeDocumentId: folder.treeDocumentId,
+            })),
+        });
+        return (response?.folders || []).map(item => ({
+            id: item.id || item.uri || '',
+            uri: item.uri || '',
+            persisted: item.persisted !== false,
+            status: item.status || 'inaccessible',
+        }));
+    } catch {
+        return [];
+    }
+};
+
+export const cancelAndroidLocalAudioScan = async (): Promise<boolean> => {
+    const store = useLocalMusicScanSettingsStore.getState();
+    store.setScanCancelling(true);
+    const plugin = getPlugin();
+    if (!plugin?.cancelLocalAudioScan) return false;
+    try {
+        const res = await plugin.cancelLocalAudioScan();
+        return res?.cancelled === true;
+    } catch {
+        return false;
+    }
+};
+
 /**
- * 扫描设备音乐库（MediaStore）导入。
+ * 扫描设备音频并依据统一的扫描设置执行非破坏性入库。
  *
- * 这是文件选择器之外的备用入口：选择器需要用户在系统文件管理器里自己找到文件，
- * 而音乐库扫描直接把系统已经收录的音频全部读进来，不需要逐首挑选。
- * 因此它依赖 READ_MEDIA_AUDIO 权限，插件会自行申请。
- *
- * 媒体库一首都没有时（有的 ROM 收录不全），原生会在没开"所有文件访问"的
- * 情况下置 needsAllFilesAccess —— 这里带用户去开一次，然后重扫（这次原生
- * 会按目录走文件系统兜底）；用户拒绝就按空结果收场，不再反复打扰。
+ * - 同一时间只允许一个有效扫描任务（防连击并发写入）；
+ * - 取消或失败时保留上一次有效曲库；
+ * - 被新过滤规则排除的已有自动扫描歌曲仅置 `scanHidden: true`，不删除歌曲或歌单/历史/收藏关联。
  */
-export const scanAndroidDeviceMusic = async (): Promise<LocalSong[]> => {
+export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExecutionResult> => {
+    if (activeScanPromise) {
+        return activeScanPromise;
+    }
+
     const plugin = getPlugin();
     if (!plugin?.scanLocalAudio) {
         noteLibraryStep('local', 'scan:no-plugin');
         throw new Error('Android media scan is unavailable');
     }
 
-    noteLibraryStep('local', 'scan:start');
-    try {
-        let response = await plugin.scanLocalAudio();
-        if (response.needsAllFilesAccess) {
-            noteLibraryStep('local', 'scan:needs-all-files');
-            if (await requestAndroidAllFilesAccess()) {
-                noteLibraryStep('local', 'scan:all-files-granted');
-                response = await plugin.scanLocalAudio();
-            } else {
-                noteLibraryStep('local', 'scan:all-files-denied');
-            }
+    const store = useLocalMusicScanSettingsStore.getState();
+    const runPromise = (async (): Promise<AndroidScanExecutionResult> => {
+        const settings = await store.initialize();
+        if (settings.newFilterRulesEnabled && settings.scopeMode === 'folders' && settings.includeFolders.length === 0) {
+            const visibleCount = filterVisibleLocalSongs(await getLocalSongs()).length;
+            const stats: LocalMusicScanStats = {
+                discoveredCount: 0,
+                addedCount: 0,
+                existingCount: 0,
+                filteredCount: 0,
+                hiddenExistingCount: 0,
+                restoredCount: 0,
+                inaccessibleCount: 0,
+                libraryCount: visibleCount,
+                unknownDurationCount: 0,
+                unknownSizeCount: 0,
+                durationFilteredCount: 0,
+                sizeFilteredCount: 0,
+                excludedFolderCount: 0,
+                systemAudioCount: 0,
+                scopeFilteredCount: 0,
+                completedAt: Date.now(),
+            };
+            return {
+                songs: [],
+                visibleSongs: [],
+                cancelled: false,
+                emptyIncludeFolders: true,
+                needsAllFilesAccess: false,
+                stats,
+            };
         }
-        const now = Date.now();
-        const existing = new Map((await getLocalSongs()).map(song => [song.id, song]));
-        const songs = (response.tracks || []).map((track): LocalSong => {
-            const fileName = track.fileName || `track-${track.id}`;
-            const title = track.title || titleFromFileName(fileName);
-            const previous = existing.get(`android-media-${track.id}`);
-            if (previous) {
-                // 重扫时只刷新能变的字段：标题/封面/歌词这些是解析出来的，
-                // 覆盖成媒体库的值反而会把上一次的解析成果冲掉。
+
+        const config = buildNativeScanConfig(settings);
+        let listenerHandle: { remove: () => Promise<void> } | null = null;
+        store.setScanRunning(true, {
+            phase: 'preparing',
+            discoveredCount: 0,
+            processedCount: 0,
+            totalCount: 0,
+            currentFolder: '',
+        });
+        emitScanProgressUiEvent({ active: true, processed: 0, total: 0, currentFile: '', phase: 'preparing' });
+        noteLibraryStep('local', 'scan:start', { scopeMode: config.scopeMode });
+
+        try {
+            if (plugin.addListener) {
+                const maybeHandle = await plugin.addListener('localAudioScanProgress', (raw) => {
+                    const phase = (typeof raw.phase === 'string' ? raw.phase : 'scanning_mediastore') as LocalMusicScanProgress['phase'];
+                    const discoveredCount = Number(raw.discoveredCount) || 0;
+                    const processedCount = Number(raw.processedCount) || 0;
+                    const totalCount = Number(raw.totalCount) || 0;
+                    const currentFolder = typeof raw.currentFolder === 'string' ? raw.currentFolder : '';
+                    useLocalMusicScanSettingsStore.getState().setScanProgress({
+                        phase,
+                        discoveredCount,
+                        processedCount,
+                        totalCount,
+                        currentFolder,
+                    });
+                    emitScanProgressUiEvent({
+                        active: true,
+                        processed: processedCount || discoveredCount,
+                        total: totalCount,
+                        currentFile: currentFolder,
+                        phase,
+                    });
+                });
+                listenerHandle = maybeHandle ?? null;
+            }
+
+            let response = await plugin.scanLocalAudio!({ config });
+            if (!response.cancelled && response.needsAllFilesAccess && config.scopeMode === 'all') {
+                noteLibraryStep('local', 'scan:needs-all-files');
+                if (await requestAndroidAllFilesAccess()) {
+                    noteLibraryStep('local', 'scan:all-files-granted');
+                    response = await plugin.scanLocalAudio!({ config });
+                } else {
+                    noteLibraryStep('local', 'scan:all-files-denied');
+                }
+            }
+
+            if (Array.isArray(response.folderStatuses) && response.folderStatuses.length > 0) {
+                useLocalMusicScanSettingsStore.getState().applyInspectedFolderStatuses(
+                    response.folderStatuses.map(item => ({
+                        id: item.id || item.uri || '',
+                        uri: item.uri || '',
+                        persisted: item.persisted !== false,
+                        status: item.status || 'inaccessible',
+                    }))
+                );
+            }
+
+            if (response.cancelled) {
+                const allExisting = await getLocalSongs();
+                const visibleExisting = filterVisibleLocalSongs(allExisting);
+                const cancelledStats: LocalMusicScanStats = {
+                    discoveredCount: response.stats?.discoveredCount ?? 0,
+                    addedCount: 0,
+                    existingCount: visibleExisting.length,
+                    filteredCount: response.stats?.filteredCount ?? 0,
+                    hiddenExistingCount: 0,
+                    restoredCount: 0,
+                    inaccessibleCount: response.stats?.inaccessibleCount ?? 0,
+                    libraryCount: visibleExisting.length,
+                    unknownDurationCount: response.stats?.unknownDurationCount ?? 0,
+                    unknownSizeCount: response.stats?.unknownSizeCount ?? 0,
+                    durationFilteredCount: response.stats?.durationFilteredCount ?? 0,
+                    sizeFilteredCount: response.stats?.sizeFilteredCount ?? 0,
+                    excludedFolderCount: response.stats?.excludedFolderCount ?? 0,
+                    systemAudioCount: response.stats?.systemAudioCount ?? 0,
+                    scopeFilteredCount: response.stats?.scopeFilteredCount ?? 0,
+                    completedAt: Date.now(),
+                };
+                useLocalMusicScanSettingsStore.getState().setScanRunning(false, null);
                 return {
-                    ...previous,
-                    fileName,
-                    folderName: track.folderPath || previous.folderName || ANDROID_MEDIA_FOLDER_NAME,
-                    nativeAudioRef: track.id,
-                    duration: Number(track.duration) || previous.duration,
-                    fileSize: Number(track.fileSize) || previous.fileSize,
-                    ...(track.dateModified ? { fileLastModified: track.dateModified } : {}),
+                    songs: [],
+                    visibleSongs: visibleExisting,
+                    cancelled: true,
+                    emptyIncludeFolders: false,
+                    needsAllFilesAccess: false,
+                    stats: cancelledStats,
                 };
             }
-            return {
-                id: `android-media-${track.id}`,
-                fileName,
-                filePath: `Android/MediaStore/${track.id}`,
-                // 只记 ref：端口每次启动都变，存 URL 重启后就播不了。
-                nativeAudioRef: track.id,
-                duration: Number(track.duration) || 0,
-                fileSize: Number(track.fileSize) || 0,
-                fileLastModified: track.dateModified || now,
-                mimeType: track.mimeType || 'audio/*',
-                addedAt: now,
-                title,
-                titleOrigin: 'import',
-                importedMetadata: buildImportedMetadataSnapshot({
-                    fileName,
-                    fallbackTitle: title,
-                    fallbackArtist: track.artist || '',
-                    fallbackAlbum: track.album || '',
-                }),
-                // 媒体库已经给出了曲序/碟号，先用着；内嵌标签解析出来再说。
-                ...(track.trackNumber ? { trackNumber: track.trackNumber } : {}),
-                ...(track.discNumber ? { discNumber: track.discNumber } : {}),
-                folderName: track.folderPath || ANDROID_MEDIA_FOLDER_NAME,
-                hasManualLyricSelection: false,
-                noAutoMatch: false,
-            };
-        });
 
-        if (songs.length > 0) {
-            await saveLocalSongs(songs);
+            if (response.emptyIncludeFolders) {
+                const allExisting = await getLocalSongs();
+                const visibleExisting = filterVisibleLocalSongs(allExisting);
+                useLocalMusicScanSettingsStore.getState().setScanRunning(false, null);
+                return {
+                    songs: [],
+                    visibleSongs: visibleExisting,
+                    cancelled: false,
+                    emptyIncludeFolders: true,
+                    needsAllFilesAccess: false,
+                    stats: {
+                        discoveredCount: 0,
+                        addedCount: 0,
+                        existingCount: visibleExisting.length,
+                        filteredCount: 0,
+                        hiddenExistingCount: 0,
+                        restoredCount: 0,
+                        inaccessibleCount: 0,
+                        libraryCount: visibleExisting.length,
+                        unknownDurationCount: 0,
+                        unknownSizeCount: 0,
+                        durationFilteredCount: 0,
+                        sizeFilteredCount: 0,
+                        excludedFolderCount: 0,
+                        systemAudioCount: 0,
+                        scopeFilteredCount: 0,
+                        completedAt: Date.now(),
+                    },
+                };
+            }
+
+            useLocalMusicScanSettingsStore.getState().setScanProgress({
+                phase: 'committing',
+                discoveredCount: response.stats?.discoveredCount ?? (response.tracks || []).length,
+                processedCount: (response.tracks || []).length,
+                totalCount: (response.tracks || []).length,
+                currentFolder: '',
+            });
+
+            const now = Date.now();
+            const existingList = await getLocalSongs();
+            const existingById = new Map(existingList.map(song => [song.id, song]));
+            const matchedExistingIds = new Set<string>();
+            const toSave: LocalSong[] = [];
+            let addedCount = 0;
+            let existingCount = 0;
+            let restoredCount = 0;
+
+            for (const track of response.tracks || []) {
+                const songId = `android-media-${track.id}`;
+                const fileName = track.fileName || `track-${track.id}`;
+                const title = track.title || titleFromFileName(fileName);
+                const previous = existingById.get(songId);
+                if (previous) {
+                    matchedExistingIds.add(songId);
+                    existingCount += 1;
+                    if (previous.scanHidden === true) {
+                        restoredCount += 1;
+                    }
+                    toSave.push({
+                        ...previous,
+                        fileName,
+                        folderName: track.folderPath || previous.folderName || ANDROID_MEDIA_FOLDER_NAME,
+                        nativeAudioRef: track.id,
+                        duration: Number(track.duration) || previous.duration,
+                        fileSize: Number(track.fileSize) > 0 ? Number(track.fileSize) : previous.fileSize,
+                        ...(track.dateModified ? { fileLastModified: track.dateModified } : {}),
+                        importOrigin: isManualLocalSong(previous) ? 'manual' : 'auto',
+                        scanHidden: false,
+                        scanHiddenReasons: undefined,
+                    });
+                } else {
+                    addedCount += 1;
+                    toSave.push({
+                        id: songId,
+                        fileName,
+                        filePath: `Android/MediaStore/${track.id}`,
+                        nativeAudioRef: track.id,
+                        duration: Number(track.duration) || 0,
+                        fileSize: Number(track.fileSize) || 0,
+                        fileLastModified: track.dateModified || now,
+                        mimeType: track.mimeType || 'audio/*',
+                        addedAt: now,
+                        title,
+                        titleOrigin: 'import',
+                        importedMetadata: buildImportedMetadataSnapshot({
+                            fileName,
+                            fallbackTitle: title,
+                            fallbackArtist: track.artist || '',
+                            fallbackAlbum: track.album || '',
+                        }),
+                        ...(track.trackNumber ? { trackNumber: track.trackNumber } : {}),
+                        ...(track.discNumber ? { discNumber: track.discNumber } : {}),
+                        folderName: track.folderPath || ANDROID_MEDIA_FOLDER_NAME,
+                        hasManualLyricSelection: false,
+                        noAutoMatch: false,
+                        importOrigin: 'auto',
+                        scanHidden: false,
+                    });
+                }
+            }
+
+            // Preserve existing songs on legacy users until they enable the new filter rules;
+            // once new rules are active, hide unmatched auto-scanned rows non-destructively.
+            let hiddenExistingCount = 0;
+            if (settings.newFilterRulesEnabled) {
+                for (const song of existingList) {
+                    if (matchedExistingIds.has(song.id) || isManualLocalSong(song)) continue;
+                    if (song.scanHidden !== true) {
+                        hiddenExistingCount += 1;
+                        toSave.push({
+                            ...song,
+                            importOrigin: 'auto',
+                            scanHidden: true,
+                        });
+                    }
+                }
+            }
+
+            if (toSave.length > 0) {
+                await saveLocalSongs(toSave);
+            }
+
+            const finalAllSongs = await getLocalSongs();
+            const visibleSongs = filterVisibleLocalSongs(finalAllSongs);
+            const nativeStats = response.stats;
+            const stats: LocalMusicScanStats = {
+                discoveredCount: nativeStats?.discoveredCount ?? (response.tracks || []).length,
+                addedCount,
+                existingCount,
+                filteredCount: nativeStats?.filteredCount ?? 0,
+                hiddenExistingCount,
+                restoredCount,
+                inaccessibleCount: nativeStats?.inaccessibleCount ?? 0,
+                libraryCount: visibleSongs.length,
+                unknownDurationCount: nativeStats?.unknownDurationCount ?? 0,
+                unknownSizeCount: nativeStats?.unknownSizeCount ?? 0,
+                durationFilteredCount: nativeStats?.durationFilteredCount ?? 0,
+                sizeFilteredCount: nativeStats?.sizeFilteredCount ?? 0,
+                excludedFolderCount: nativeStats?.excludedFolderCount ?? 0,
+                systemAudioCount: nativeStats?.systemAudioCount ?? 0,
+                scopeFilteredCount: nativeStats?.scopeFilteredCount ?? 0,
+                completedAt: Date.now(),
+            };
+            useLocalMusicScanSettingsStore.getState().recordScanCompleted(stats);
+            emitLocalMusicUpdatedEvent();
+            noteLibraryStep('local', 'scan:done', {
+                songs: toSave.length,
+                added: addedCount,
+                filtered: stats.filteredCount,
+                visibleLibrary: visibleSongs.length,
+            });
+            return {
+                songs: toSave.filter(song => song.scanHidden !== true),
+                visibleSongs,
+                cancelled: false,
+                emptyIncludeFolders: false,
+                needsAllFilesAccess: response.needsAllFilesAccess === true,
+                stats,
+            };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            useLocalMusicScanSettingsStore.getState().setScanError(message);
+            noteLibraryStep('local', 'scan:error', { message });
+            throw error;
+        } finally {
+            emitScanProgressUiEvent({ active: false, processed: 0, total: 0, currentFile: '', phase: 'done' });
+            if (listenerHandle) {
+                void listenerHandle.remove().catch(() => {});
+            }
         }
-        noteLibraryStep('local', 'scan:done', { songs: songs.length });
-        return songs;
-    } catch (error) {
-        noteLibraryStep('local', 'scan:error', {
-            message: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
+    })();
+
+    activeScanPromise = runPromise;
+    try {
+        return await runPromise;
+    } finally {
+        if (activeScanPromise === runPromise) {
+            activeScanPromise = null;
+        }
     }
 };
 
-/**
- * 用系统文件管理器（Storage Access Framework）挑选音频文件。
- *
- * 优先挑整个文件夹（用户一次选一张专辑 / 一个目录），原生侧递归扫出里面的音频；
- * 旧设备上没有这个方法时退回逐个挑文件。
- *
- * 选中的文件由原生侧复制进 App 私有目录，之后通过本机回环地址流式播放，
- * 所以不依赖 MediaStore 是否收录过这些文件，也不需要整盘存储权限。
- */
-export const pickAndroidLocalMusic = async (): Promise<LocalSong[]> => {
-    const plugin = getPlugin();
-    const source = plugin?.pickAudioFolder ? 'folder' : 'files';
-    const picker = plugin?.pickAudioFolder ?? plugin?.pickAudioFiles;
-    if (!picker) {
-        noteLibraryStep('local', 'pick:no-plugin', {
-            hasPlugin: Boolean(plugin),
-            methods: plugin ? Object.keys(plugin).join(',') : 'none',
-        });
-        throw new Error('Android audio picker is unavailable');
-    }
+export const scanAndroidDeviceMusic = async (): Promise<LocalSong[]> => {
+    const result = await scanAndroidDeviceMusicWithStats();
+    return result.songs;
+};
 
-    noteLibraryStep('local', 'pick:start', { source });
-    let response: NativePickResponse;
-    try {
-        response = await picker();
-    } catch (error) {
-        noteLibraryStep('local', 'pick:error', {
-            message: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
-    }
-
+async function commitPickedAudioTracksResponse(response: NativePickResponse): Promise<LocalSong[]> {
     const failures = Array.isArray(response.failures) ? response.failures : [];
     noteLibraryStep('local', 'pick:result', {
         cancelled: response.cancelled === true,
@@ -364,9 +730,6 @@ export const pickAndroidLocalMusic = async (): Promise<LocalSong[]> => {
     for (const track of response.tracks || []) {
         const fileName = track.fileName || `track-${track.id}`;
         const fallbackTitle = titleFromFileName(fileName);
-        // 这里以前会把整首音频 fetch 回来解析内嵌标签 —— 一首 200MB 的 FLAC 为了抽
-        // 一个封面就要在 WebView 里驻留 200MB，几十首一起导就是 OOM。
-        // 现在只建基础记录，标签由 nativeLocalMetadata 按「读文件头部几 MB」补全。
         songs.push({
             id: `android-imported-${track.id}`,
             fileName,
@@ -388,6 +751,8 @@ export const pickAndroidLocalMusic = async (): Promise<LocalSong[]> => {
             folderName: track.folderPath || ANDROID_IMPORTED_FOLDER_NAME,
             hasManualLyricSelection: false,
             noAutoMatch: false,
+            importOrigin: 'manual',
+            scanHidden: false,
         });
     }
 
@@ -395,14 +760,56 @@ export const pickAndroidLocalMusic = async (): Promise<LocalSong[]> => {
         await saveLocalSongs(songs);
         noteLibraryStep('local', 'pick:saved', { songs: songs.length });
     } else if (failures.length > 0) {
-        // 选了文件却一个都没进来：把原生侧的原因抛出去，界面至少会报错，
-        // 而不是像以前那样静默什么都不做。
         throw new Error(`Imported 0 of ${failures.length} picked file(s): ${failures[0]?.message || 'unknown error'}`);
     } else if (response.error) {
-        // RESULT_OK 却没给出任何可读的 uri：这是原生侧明确的异常，同样要报出来。
         throw new Error(response.error);
     }
     return songs;
+}
+
+/**
+ * 用系统文件管理器（Storage Access Framework）挑选文件夹或音频文件并标记为手动导入（不受自动扫描过滤限制）。
+ */
+export const pickAndroidLocalMusic = async (): Promise<LocalSong[]> => {
+    const plugin = getPlugin();
+    const source = plugin?.pickAudioFolder ? 'folder' : 'files';
+    const picker = plugin?.pickAudioFolder ?? plugin?.pickAudioFiles;
+    if (!picker) {
+        noteLibraryStep('local', 'pick:no-plugin', {
+            hasPlugin: Boolean(plugin),
+            methods: plugin ? Object.keys(plugin).join(',') : 'none',
+        });
+        throw new Error('Android audio picker is unavailable');
+    }
+
+    noteLibraryStep('local', 'pick:start', { source });
+    try {
+        const response = await picker();
+        return await commitPickedAudioTracksResponse(response);
+    } catch (error) {
+        noteLibraryStep('local', 'pick:error', {
+            message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+    }
+};
+
+/** 从系统文件选择器主动挑选单个或多个音频文件导入（绕过自动扫描过滤规则）。 */
+export const pickAndroidLocalFiles = async (): Promise<LocalSong[]> => {
+    const plugin = getPlugin();
+    if (!plugin?.pickAudioFiles) {
+        throw new Error('Android file picker is unavailable');
+    }
+    noteLibraryStep('local', 'pick:start', { source: 'files' });
+    try {
+        const response = await plugin.pickAudioFiles();
+        return await commitPickedAudioTracksResponse(response);
+    } catch (error) {
+        noteLibraryStep('local', 'pick:error', {
+            message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+    }
 };
 
 /**

@@ -18,7 +18,7 @@ import {
 } from '../../../../../services/discovery/ranking';
 import { useLibraryInsightsData } from '../../../../core/bindings/useLibraryInsightsData';
 import { getNativeIdentityFailCount } from '../../../../../hooks/useDiscoveryListening';
-import { discoveryDay, discoverySources, readDiscovery } from '../../../../../services/discovery/service';
+import { discoveryDay, discoverySources, readDiscovery, readLivePersonalFm } from '../../../../../services/discovery/service';
 import { useDiscoveryRoaming, switchRoamingMode, endDiscoveryRoaming, type RoamingFetchMore } from '../../../../../services/discovery/roaming';
 import { useMobileLibraryStore } from '../../../../../stores/useMobileLibraryStore';
 import { buildLocalQueue, LIST_ROW_COVER_SIZE } from '../../../../../services/playbackAdapters';
@@ -27,6 +27,11 @@ import { getSongArtistLabel, getSongCoverUrl } from '../../../../../services/onl
 import { absolutePageImage } from '../../../../../services/nativePages';
 import { omni } from '../../../../../services/onlineMusic/omni';
 import { visibleDiscoverySection } from '../../../../../services/discovery/visibility';
+import {
+    formatDiscoveryCollectionSubtitle,
+    getDiscoveryCollectionsMoreTitle,
+    getDiscoveryCollectionsSectionTitle,
+} from '../../../../../services/discovery/collectionPresentation';
 import { catalogBadgePageFields } from '../../../../../utils/catalogAudioLabels';
 import type { NativePageModel, PageActions, PageSection } from '../../../../../types/nativePages';
 import type { SongResult } from '../../../../../types';
@@ -245,7 +250,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         const timer = setTimeout(() => controller.abort(), 8000);
         try {
             const tasks = enabledProviders.flatMap(providerId => [
-                readDiscovery(providerId, 'fm', controller.signal).catch(() => null),
+                readLivePersonalFm(providerId, controller.signal).catch(() => null),
                 readDiscovery(providerId, 'daily', controller.signal).catch(() => null),
             ]);
             const results = await Promise.all(tasks);
@@ -305,6 +310,13 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         return { id: action, title, selected: effectiveSource === source.providerId, action };
     });
     const activePlatformLabel = effectiveSource === 'all' ? '' : effectiveSource === 'local' ? '本地音乐' : omni.getProviderLabel(effectiveSource);
+    const discoveryCollections = useMemo(
+        () => scopedResults.flatMap(result => result.collections).filter(collection => collection.id && collection.name && collection.trackCount !== 0),
+        [scopedResults],
+    );
+    const homeCollectionLimit = effectiveSource === 'qishui' ? 12 : 24;
+    const collectionsTitle = getDiscoveryCollectionsSectionTitle(effectiveSource, discoveryCollections);
+    const collectionsMoreLabel = effectiveSource === 'qishui' || discoveryCollections.length > homeCollectionLimit ? '查看更多' : '全部';
     const rows = (list: SongResult[], prefix: string) => list.map(song => {
         const key = prefix + getPlaybackSongKey(song), source = getPlaybackSourceRef(song);
         const reason = ranked.find(item => getPlaybackSongKey(item.song) === getPlaybackSongKey(song))?.reason;
@@ -443,10 +455,11 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
                 more: 'openLocalSubpage',
                 moreLabel: '全部',
             }
-            : { id: 'discovery-collections', title: '为你精选歌单', layout: 'cards', items: scopedResults.flatMap(result => result.collections).filter(collection => collection.id && collection.name && collection.trackCount !== 0).slice(0, 24).map(collection => {
+            : { id: 'discovery-collections', title: collectionsTitle, layout: 'cards', items: discoveryCollections.slice(0, homeCollectionLimit).map(collection => {
                 const action = 'collection:' + collection.providerId + ':' + collection.id; actions[action] = () => controls.openCollection(collection);
-                return { id: action, title: collection.name, subtitle: omni.getProviderLabel(collection.providerId) + (collection.trackCount != null ? ' · ' + collection.trackCount + '首' : ''), image: absolutePageImage(collection.coverUrl), action };
-            }), more: 'allCollections', moreLabel: '全部' },
+                const subtitle = formatDiscoveryCollectionSubtitle(collection, omni.getProviderLabel(collection.providerId), effectiveSource);
+                return { id: action, title: collection.name, ...(subtitle ? { subtitle } : {}), image: absolutePageImage(collection.coverUrl), action };
+            }), more: 'allCollections', moreLabel: collectionsMoreLabel },
         recent: { id: 'recent', title: t('mobileLibrary.recent'), layout: 'cards', more: 'recentAll', moreLabel: '全部', items: rows((isLocalSource ? localRecentTracks : recent).slice(0, 12), 'recent:') },
         playlists: isLocalSource
             ? {
@@ -543,8 +556,11 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         }}/>
         <OperationPanel id="discovery-radars" panel={radarOpen ? { title: '听屿雷达', blocks: [{ kind: 'actions', id: 'radars', items: (['heart','style','explore','time','local'] as RadarKind[]).map(kind => ({ id: kind, label: radarNames[kind], hint: kind === 'local' ? '离线曲库' : '最多30首 · 真实推荐依据' })) }] } : null} onClose={() => setRadarOpen(false)} onAction={id => { setRadarOpen(false); openRadar(id as RadarKind); }}/>
         <DiscoveryHistoryPanel open={historyOpen} sources={selectedSources} onClose={() => setHistoryOpen(false)} onSongs={(title, list) => { setHistoryOpen(false); controls.openSongs(title, list); }}/>
-        <OperationPanel id="discovery-collections" panel={collectionsOpen ? { title: '全部推荐歌单', blocks: [{ kind: 'actions', id: 'collections', items: scopedResults.flatMap(result => result.collections).map(collection => ({ id: 'pick:' + collection.providerId + ':' + collection.id, label: collection.name, hint: omni.getProviderLabel(collection.providerId) })) }] } : null} onClose={() => setCollectionsOpen(false)} onAction={id => {
-            const collection = scopedResults.flatMap(result => result.collections).find(item => id === 'pick:' + item.providerId + ':' + item.id);
+        <OperationPanel id="discovery-collections" panel={collectionsOpen ? { title: getDiscoveryCollectionsMoreTitle(effectiveSource), blocks: [{ kind: 'actions', id: 'collections', items: discoveryCollections.map(collection => {
+            const hint = formatDiscoveryCollectionSubtitle(collection, omni.getProviderLabel(collection.providerId), effectiveSource);
+            return { id: 'pick:' + collection.providerId + ':' + collection.id, label: collection.name, ...(hint ? { hint } : {}), image: absolutePageImage(collection.coverUrl) };
+        }) }] } : null} onClose={() => setCollectionsOpen(false)} onAction={id => {
+            const collection = discoveryCollections.find(item => id === 'pick:' + item.providerId + ':' + item.id);
             setCollectionsOpen(false); if (collection) controls.openCollection(collection);
         }}/>
         <OperationPanel id="discovery-track" panel={controls.menu ? { title: controls.menu.song.name, subtitle: controls.menu.reason, blocks: [{ kind: 'actions', id: 'track', items: [{ id: 'play', label: '播放', icon: 'play' }, { id: 'enqueue', label: '添加到队列', icon: 'plus' }, ...(getPlaybackSourceRef(controls.menu.song).kind === 'online' ? [{ id: 'like', label: omni.isSongLiked(controls.menu.song) ? '取消收藏' : '收藏', icon: 'heart' }] : []), { id: 'dislike', label: '不感兴趣' }] }] } : null} onClose={() => controls.setMenu(null)} onAction={id => { void controls.menuAction(id); }}/>

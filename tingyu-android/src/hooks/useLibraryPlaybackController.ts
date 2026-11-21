@@ -58,6 +58,8 @@ import { buildLocalSongLyricMatchContext, shouldRefreshLocalSongLyricsFromMetada
 import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
 import { markLocalLibraryHydrated } from '../services/localLibraryHydration';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
+import { filterVisibleLocalSongs, isLocalSongVisibleInLibrary } from '../services/localMusicScanFilter';
+import { useLocalMusicScanSettingsStore } from '../stores/useLocalMusicScanSettingsStore';
 import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
 import { setActiveLocalLyricsSource, setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setPlayQueue, setPlayerState } from '../stores/usePlaybackStore';
 import { useStableActionSurface } from './useStableCallbacks';
@@ -217,7 +219,8 @@ export function useLibraryPlaybackController({
     const loadLocalSongs = useCallback(async () => {
         try {
             const songs = await getLocalSongs();
-            setLocalSongs(songs);
+            setLocalSongs(filterVisibleLocalSongs(songs));
+            void useLocalMusicScanSettingsStore.getState().initialize();
         } catch (error) {
             console.error('Failed to load local songs:', error);
         } finally {
@@ -235,12 +238,24 @@ export function useLibraryPlaybackController({
         const recordsById = new Map(records.map(record => [record.id, record]));
         setLocalSongs(previous => {
             let changed = false;
-            const next = previous.map(song => {
+            const next: LocalSong[] = [];
+            for (const song of previous) {
                 const record = recordsById.get(song.id);
-                if (!record || isSameLocalSongRecord(record, song)) return song;
-                changed = true;
-                return record;
-            });
+                if (!record) {
+                    next.push(song);
+                    continue;
+                }
+                if (!isLocalSongVisibleInLibrary(record)) {
+                    changed = true;
+                    continue;
+                }
+                if (!isSameLocalSongRecord(record, song)) {
+                    changed = true;
+                    next.push(record);
+                } else {
+                    next.push(song);
+                }
+            }
             return changed ? next : previous;
         });
     }, []);
@@ -260,7 +275,9 @@ export function useLibraryPlaybackController({
             getLocalLibraryCatalogSnapshot(),
             loadLocalPlaylists(),
         ]);
-        setLocalSongs(songs);
+        // Only expose scan-visible songs in the library view, while keeping scanHidden songs
+        // in songsById so active playback and the current queue are never interrupted.
+        setLocalSongs(filterVisibleLocalSongs(songs));
         const songsById = new Map(songs.map(song => [song.id, song]));
         const rebuild = (snapshot: SongResult): SongResult | null => {
             if (!isLocalPlaybackSong(snapshot)) return snapshot;

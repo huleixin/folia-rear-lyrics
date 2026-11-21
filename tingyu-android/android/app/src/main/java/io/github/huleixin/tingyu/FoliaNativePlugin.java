@@ -44,6 +44,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -61,6 +62,8 @@ import java.util.UUID;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.io.RandomAccessFile;
 
 import okhttp3.Headers;
@@ -117,6 +120,8 @@ public class FoliaNativePlugin extends Plugin {
     private boolean isAudioPickerOpen = false;
     private boolean isSourcePickerOpen = false;
     private boolean isSettingsFilePickerOpen = false;
+    private boolean isScanDirectoryPickerOpen = false;
+    private final AtomicReference<AtomicBoolean> activeScanCancel = new AtomicReference<>(null);
     private final Map<String, File> pendingSettingsFiles = new ConcurrentHashMap<>();
     private static final int SHIZUKU_REQUEST_CODE = 0xF017;
 
@@ -722,12 +727,102 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void scanLocalAudio(PluginCall call) {
+        LocalScanFilterEngine.ScanConfig config = LocalScanFilterEngine.ScanConfig.fromJson(call.getObject("config"));
+        if (LocalScanFilterEngine.SCOPE_FOLDERS.equals(config.scopeMode)) {
+            resolveLocalAudioScan(call);
+            return;
+        }
         String alias = audioPermissionAlias();
         if (getPermissionState(alias) != PermissionState.GRANTED) {
             requestPermissionForAlias(alias, call, "audioPermissionCallback");
             return;
         }
         resolveLocalAudioScan(call);
+    }
+
+    @PluginMethod
+    public void cancelLocalAudioScan(PluginCall call) {
+        AtomicBoolean current = activeScanCancel.get();
+        boolean cancelled = false;
+        if (current != null) {
+            current.set(true);
+            cancelled = true;
+        }
+        call.resolve(new JSObject().put("cancelled", cancelled));
+    }
+
+    @PluginMethod
+    public void pickScanDirectory(PluginCall call) {
+        if (isScanDirectoryPickerOpen) {
+            call.reject("Directory picker is already open");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        );
+        String initialUri = call.getString("initialUri", "");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && initialUri != null && !initialUri.trim().isEmpty()) {
+            try {
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(initialUri));
+            } catch (Exception ignored) {
+            }
+        }
+        isScanDirectoryPickerOpen = true;
+        try {
+            startActivityForResult(call, intent, "handlePickedScanDirectory");
+        } catch (Exception error) {
+            isScanDirectoryPickerOpen = false;
+            call.reject("Cannot open system directory picker", error);
+        }
+    }
+
+    @ActivityCallback
+    private void handlePickedScanDirectory(PluginCall call, ActivityResult result) {
+        isScanDirectoryPickerOpen = false;
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.resolve(new JSObject().put("cancelled", true));
+            return;
+        }
+        Uri treeUri = data.getData();
+        int flags = data.getFlags();
+        new Thread(() -> {
+            try {
+                JSObject described = LocalAudioScanner.describePickedDirectory(getContext(), treeUri, flags);
+                Activity activity = getActivity();
+                if (activity != null) activity.runOnUiThread(() -> call.resolve(described));
+                else call.resolve(described);
+            } catch (Exception error) {
+                Activity activity = getActivity();
+                String message = error.getMessage() == null ? error.toString() : error.getMessage();
+                if (activity != null) activity.runOnUiThread(() -> call.reject(message, error));
+                else call.reject(message, error);
+            }
+        }, "tingyu-scan-dir-pick").start();
+    }
+
+    @PluginMethod
+    public void inspectScanDirectories(PluginCall call) {
+        JSArray rawFolders = call.getArray("folders");
+        new Thread(() -> {
+            try {
+                JSONArray foldersJson = rawFolders == null ? new JSONArray() : rawFolders;
+                JSArray inspected = LocalAudioScanner.inspectDirectories(getContext(), foldersJson);
+                JSObject result = new JSObject().put("folders", inspected);
+                Activity activity = getActivity();
+                if (activity != null) activity.runOnUiThread(() -> call.resolve(result));
+                else call.resolve(result);
+            } catch (Exception error) {
+                Activity activity = getActivity();
+                String message = error.getMessage() == null ? error.toString() : error.getMessage();
+                if (activity != null) activity.runOnUiThread(() -> call.reject(message, error));
+                else call.reject(message, error);
+            }
+        }, "tingyu-scan-dir-inspect").start();
     }
 
     /**
@@ -1881,41 +1976,37 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     /**
-     * 比 20 秒短的音频一律不当成音乐。
-     *
-     * 系统媒体库的 IS_MUSIC 标记并不可靠：铃声、通知音、录音、语音备忘常常带着它一起进来，
-     * 用户扫描完看到曲库里混进一百条「录音 001」是很糟的体验。旧播放器用的是 30 秒，
-     * 这里取 20 秒 —— 足够挡掉绝大多数提示音，又不会误伤真正的短曲（interlude、skit）。
+     * 执行本地音频扫描：同一时间仅允许一个有效扫描任务，并把扫描规则统一交由 LocalAudioScanner 执行。
      */
-    private static final long MIN_MUSIC_DURATION_MS = 20_000L;
-
-    /** 兜底扫描最多走这么多层目录，避免在异常目录结构上转不出来。 */
-    private static final int FALLBACK_SCAN_MAX_DEPTH = 8;
-    /** 兜底扫描最多收这么多首，防止把整个存储读一遍。 */
-    private static final int FALLBACK_SCAN_MAX_FILES = 20_000;
-
     private void resolveLocalAudioScan(PluginCall call) {
+        AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        if (!activeScanCancel.compareAndSet(null, cancelFlag)) {
+            call.reject("SCAN_IN_PROGRESS");
+            return;
+        }
         try {
             if (localAudioServer == null) {
                 localAudioServer = LocalAudioServer.shared(getContext());
             }
             final int port = localAudioServer.start();
-            final JSArray tracks = new JSArray();
+            final LocalScanFilterEngine.ScanConfig config = LocalScanFilterEngine.ScanConfig.fromJson(call.getObject("config"));
             new Thread(() -> {
                 try {
-                    int mediaCount = collectMediaStoreTracks(tracks, port);
-                    boolean allFiles = LocalAudioAccess.hasAllFilesAccess();
-                    if (mediaCount == 0 && allFiles) {
-                        // 媒体库一首都没有（有的 ROM 收录不全、或者刚恢复出厂），
-                        // 已授权「所有文件访问」时直接按目录走文件系统兜底。
-                        collectFileSystemTracks(tracks, port);
-                    }
-                    JSObject result = new JSObject();
-                    result.put("tracks", tracks);
-                    // 媒体库为空且没开「所有文件访问」：界面据此带用户去开一次，再重扫。
-                    // 以前这个标记从来没人写过，JS 里整条兜底链路是死的。
-                    result.put("needsAllFilesAccess", tracks.length() == 0 && !allFiles);
-                    result.put("allFilesAccess", allFiles);
+                    JSObject result = LocalAudioScanner.executeScan(
+                        getContext(),
+                        config,
+                        port,
+                        cancelFlag,
+                        (phase, discoveredCount, processedCount, totalCount, currentFolder) -> {
+                            JSObject event = new JSObject();
+                            event.put("phase", phase);
+                            event.put("discoveredCount", discoveredCount);
+                            event.put("processedCount", processedCount);
+                            event.put("totalCount", totalCount);
+                            event.put("currentFolder", currentFolder);
+                            notifyListeners("localAudioScanProgress", event);
+                        }
+                    );
                     Activity activity = getActivity();
                     if (activity != null) activity.runOnUiThread(() -> call.resolve(result));
                     else call.resolve(result);
@@ -1924,168 +2015,13 @@ public class FoliaNativePlugin extends Plugin {
                     Activity activity = getActivity();
                     if (activity != null) activity.runOnUiThread(() -> call.reject(message, error));
                     else call.reject(message, error);
+                } finally {
+                    activeScanCancel.compareAndSet(cancelFlag, null);
                 }
             }, "tingyu-media-scan").start();
         } catch (Exception error) {
+            activeScanCancel.compareAndSet(cancelFlag, null);
             call.reject(error.getMessage(), error);
-        }
-    }
-
-    /** 读系统媒体库，返回收录到的条数（过滤后）。 */
-    private int collectMediaStoreTracks(JSArray tracks, int port) {
-        List<String> projection = new ArrayList<>();
-        projection.add(MediaStore.Audio.Media._ID);
-        projection.add(MediaStore.Audio.Media.DISPLAY_NAME);
-        projection.add(MediaStore.Audio.Media.TITLE);
-        projection.add(MediaStore.Audio.Media.ARTIST);
-        projection.add(MediaStore.Audio.Media.ALBUM);
-        projection.add(MediaStore.Audio.Media.DURATION);
-        projection.add(MediaStore.Audio.Media.SIZE);
-        projection.add(MediaStore.Audio.Media.MIME_TYPE);
-        projection.add(MediaStore.Audio.Media.TRACK);
-        projection.add(MediaStore.Audio.Media.DATE_MODIFIED);
-        // 27 列里的 RELATIVE_PATH 从 29 才开始有，低版本退到 DATA。
-        projection.add(Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.Audio.Media.DATA);
-        projection.add(Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.VOLUME_NAME : MediaStore.Audio.Media.DATA);
-        if (Build.VERSION.SDK_INT >= 30) projection.add(MediaStore.Audio.Media.DISC_NUMBER);
-
-        int count = 0;
-        try (Cursor cursor = getContext().getContentResolver().query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            projection.toArray(new String[0]),
-            MediaStore.Audio.Media.IS_MUSIC + " != 0",
-            null,
-            MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC"
-        )) {
-            if (cursor == null) return 0;
-            // 全部用 getColumnIndex：某台设备的 ROM 少一列时只是那一个字段为空，
-            // 不会像 getColumnIndexOrThrow 那样让整次扫描直接抛异常、一首歌都进不来。
-            int idColumn = cursor.getColumnIndex(MediaStore.Audio.Media._ID);
-            int nameColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
-            int titleColumn = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE);
-            int artistColumn = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST);
-            int albumColumn = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
-            int durationColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
-            int sizeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
-            int mimeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
-            int trackColumn = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK);
-            int modifiedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED);
-            int locationColumn = cursor.getColumnIndex(Build.VERSION.SDK_INT >= 29
-                ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.Audio.Media.DATA);
-            int volumeColumn = cursor.getColumnIndex(Build.VERSION.SDK_INT >= 29
-                ? MediaStore.MediaColumns.VOLUME_NAME : MediaStore.Audio.Media.DATA);
-            int discColumn = Build.VERSION.SDK_INT >= 30 ? cursor.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER) : -1;
-            if (idColumn < 0) return 0;
-
-            while (cursor.moveToNext()) {
-                try {
-                    long duration = durationColumn < 0 ? 0 : cursor.getLong(durationColumn);
-                    if (duration > 0 && duration < MIN_MUSIC_DURATION_MS) continue;
-                    String location = locationColumn < 0 ? null : cursor.getString(locationColumn);
-                    if (isToneDirectory(location)) continue;
-                    long id = cursor.getLong(idColumn);
-                    JSObject track = new JSObject();
-                    track.put("id", String.valueOf(id));
-                    track.put("source", "media");
-                    String volume = volumeColumn < 0 || cursor.isNull(volumeColumn) ? "" : cursor.getString(volumeColumn);
-                    track.put("folderPath", NativeAudioFolders.mediaFolder(location, volume, Build.VERSION.SDK_INT >= 29));
-                    track.put("location", location);
-                    track.put("fileName", nameColumn < 0 ? null : cursor.getString(nameColumn));
-                    track.put("title", titleColumn < 0 ? null : cursor.getString(titleColumn));
-                    track.put("artist", artistColumn < 0 ? null : cursor.getString(artistColumn));
-                    track.put("album", albumColumn < 0 ? null : cursor.getString(albumColumn));
-                    track.put("duration", duration);
-                    track.put("fileSize", sizeColumn < 0 ? 0 : cursor.getLong(sizeColumn));
-                    track.put("mimeType", mimeColumn < 0 ? null : cursor.getString(mimeColumn));
-                    if (trackColumn >= 0 && !cursor.isNull(trackColumn)) {
-                        // MediaStore 的 TRACK 把碟号塞在高位（disc * 1000 + track）。
-                        int packed = cursor.getInt(trackColumn);
-                        if (packed > 0) {
-                            track.put("trackNumber", packed % 1000);
-                            if (packed / 1000 > 0) track.put("discNumber", packed / 1000);
-                        }
-                    }
-                    if (discColumn >= 0 && !cursor.isNull(discColumn)) track.put("discNumber", cursor.getInt(discColumn));
-                    if (modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) {
-                        track.put("dateModified", cursor.getLong(modifiedColumn) * 1000L);
-                    }
-                    track.put("url", "http://127.0.0.1:" + port + "/audio/" + id);
-                    tracks.put(track);
-                    count += 1;
-                } catch (Exception ignored) {
-                    // 单行读失败（坏文件、列类型异常）不该让整次扫描白跑。
-                }
-            }
-        } catch (Exception ignored) {
-            // 媒体库查询失败（权限刚被回收）时退回文件系统兜底，见调用方。
-        }
-        return count;
-    }
-
-    /** 铃声 / 通知音 / 闹钟目录里的一律不当音乐。 */
-    private static boolean isToneDirectory(String location) {
-        if (location == null) return false;
-        String lower = location.replace('\\', '/').toLowerCase(Locale.ROOT);
-        return lower.contains("/ringtones/") || lower.contains("/notifications/")
-            || lower.contains("/alarms/") || lower.contains("/ui/");
-    }
-
-    /**
-     * 文件系统兜底扫描：媒体库不认识的文件按目录直接找出来。
-     *
-     * 只在「媒体库一首都没有 + 已授予所有文件访问」时走，所以不需要为它再申请任何权限。
-     * 产出 `file-<编码后绝对路径>` 这种 ref，交给 LocalAudioServer 的 file- 路由流式播放。
-     */
-    private void collectFileSystemTracks(JSArray tracks, int port) {
-        File root = Environment.getExternalStorageDirectory();
-        if (root == null || !root.isDirectory()) return;
-        String[] standardDirs = {"Music", "Download", "Documents", "Podcasts", "Audiobooks", "Recorder", "netease", "kgmusic", "qqmusic"};
-        List<File> queue = new ArrayList<>();
-        for (String name : standardDirs) {
-            File dir = new File(root, name);
-            if (dir.isDirectory()) queue.add(dir);
-        }
-        int[] budget = {FALLBACK_SCAN_MAX_FILES};
-        for (File dir : queue) collectAudioFiles(dir, 0, tracks, port, budget);
-    }
-
-    private void collectAudioFiles(File dir, int depth, JSArray tracks, int port, int[] budget) {
-        if (dir == null || depth > FALLBACK_SCAN_MAX_DEPTH || budget[0] <= 0) return;
-        File[] children;
-        try {
-            children = dir.listFiles();
-        } catch (Exception error) {
-            return;
-        }
-        if (children == null) return;
-        for (File child : children) {
-            if (budget[0] <= 0) return;
-            String name = child.getName();
-            if (name.startsWith(".")) continue;
-            if (child.isDirectory()) {
-                collectAudioFiles(child, depth + 1, tracks, port, budget);
-                continue;
-            }
-            if (!LocalAudioServer.isAudioFileName(name)) continue;
-            long size = child.length();
-            if (size <= 0) continue;
-            try {
-                String path = child.getAbsolutePath();
-                JSObject track = new JSObject();
-                track.put("id", LocalAudioAccess.FILE_PREFIX + LocalAudioAccess.encodePath(path));
-                track.put("source", "file");
-                track.put("fileName", name);
-                track.put("folderPath", dir.getAbsolutePath());
-                track.put("location", dir.getAbsolutePath());
-                track.put("fileSize", size);
-                track.put("mimeType", LocalAudioServer.guessMimeType(name));
-                track.put("dateModified", child.lastModified());
-                track.put("url", "http://127.0.0.1:" + port + "/audio/" + track.getString("id"));
-                tracks.put(track);
-                budget[0] -= 1;
-            } catch (Exception ignored) {
-                // 单个文件读不了就跳过，不影响其余结果。
-            }
         }
     }
 
@@ -2230,6 +2166,10 @@ public class FoliaNativePlugin extends Plugin {
                 if (LocalAudioAccess.isMediaStoreId(ref)) {
                     retriever.setDataSource(getContext(), Uri.withAppendedPath(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ref));
+                } else if (LocalAudioAccess.isSafRef(ref)) {
+                    Uri safUri = LocalAudioAccess.safUri(getContext(), ref);
+                    if (safUri == null) throw new IOException("saf uri unavailable: " + ref);
+                    retriever.setDataSource(getContext(), safUri);
                 } else {
                     String path = LocalAudioAccess.absolutePath(getContext(), ref);
                     if (path == null) throw new IOException("audio path unavailable: " + ref);

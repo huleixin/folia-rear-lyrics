@@ -418,6 +418,7 @@ const createKugouRecommendationCollection = (
         trackCount: songs.length,
         providerData: {
             virtualRecommendation: true,
+            recommendationKind: 'dynamic_card',
             cardId: card.id,
         },
     };

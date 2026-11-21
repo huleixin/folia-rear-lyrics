@@ -20,6 +20,8 @@ export type NativePanelActionRow = {
     hint?: string;
     /** res/raw/native_page_icons.json 里的图标名；不填=纯文字行。 */
     icon?: string;
+    /** 可选左侧缩略图（如场景电台封面）。 */
+    image?: string;
     tone?: NativePanelTone;
     disabled?: boolean;
     /** 选中态（音源当前项这类）。 */

@@ -7,6 +7,7 @@ import MobileSettingsLanding from '../../modal/settings/MobileSettingsLanding';
 import PlatformAccountsPage from '../../modal/settings/PlatformAccountsPage';
 import DiscoverySettingsPage from '../../modal/settings/DiscoverySettingsPage';
 import SearchSettingsPage from '../../modal/settings/SearchSettingsPage';
+import LocalMusicScanSettingsPage from '../../modal/settings/LocalMusicScanSettingsPage';
 import type SettingsModalType from '../../modal/SettingsModal';
 import { NATIVE_FIRST } from '../../../services/nativePages';
 import { loadSettingsModule, peekSettingsModule, scheduleSettingsWarmup } from './settingsModule';
@@ -38,6 +39,8 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
             underlay = <DiscoverySettingsPage onClose={props.onClose}/>;
         } else if (parent?.initialSubview === 'search') {
             underlay = <SearchSettingsPage onClose={props.onClose}/>;
+        } else if (parent?.initialSubview === 'localMusicScan') {
+            underlay = <LocalMusicScanSettingsPage onClose={props.onClose}/>;
         } else if (returnToIndex && (!parent || (parent.initialTab === 'options' && !parent.initialSubview)) && suite === 'mobile' && (!wide || NATIVE_FIRST)) {
             underlay = <MobileSettingsLanding onClose={props.onClose} />;
         }
@@ -50,6 +53,7 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
     }
     if (props.initialSubview === 'search') return <SearchSettingsPage onClose={props.onClose}/>;
     if (props.initialSubview === 'discovery') return <DiscoverySettingsPage onClose={props.onClose}/>;
+    if (props.initialSubview === 'localMusicScan') return <LocalMusicScanSettingsPage onClose={props.onClose}/>;
     return index ? <MobileSettingsLanding onClose={props.onClose} />
         : <Suspense fallback={NATIVE_FIRST?<NativeSettingsLoading section={props.initialSubview} onClose={props.onClose}/>:suite === 'mobile' ? <MobileSettingsLanding onClose={props.onClose} /> : null}>
             <ResolvedSettingsModal {...props} />

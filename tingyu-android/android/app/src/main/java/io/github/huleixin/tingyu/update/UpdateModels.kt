@@ -10,6 +10,9 @@ data class DownloadMirror(
     val label: String,
     val url: String,
     val priority: Int,
+    val encoding: String = "",
+    val assetKeyB64: String = "",
+    val ivB64: String = "",
 )
 
 data class UpdateManifest(
@@ -25,6 +28,7 @@ data class UpdateManifest(
     val releaseId: String,
     val gitCommit: String,
     val releaseNotes: String,
+    val richNotes: RichTextDoc? = null,
     val publishedAt: String,
     val publishedAtEpochMs: Long,
     val policyExpiresAt: String,
@@ -96,6 +100,7 @@ data class ReleaseHistoryEntry(
     val gitCommit: String = "",
     val publishedAt: String = "",
     val releaseNotes: String,
+    val richNotes: RichTextDoc? = null,
     val isCurrentInstalled: Boolean = false,
 )
 
@@ -146,3 +151,91 @@ sealed class ApkVerifyResult {
     data class Valid(val apkFile: File, val packageName: String, val versionCode: Long, val sha256: String) : ApkVerifyResult()
     data class Invalid(val code: String, val message: String) : ApkVerifyResult()
 }
+
+data class RichRun(
+    val text: String,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val color: String = "default",
+    val highlight: Boolean = false,
+    val link: String = "",
+)
+
+sealed class RichBlock {
+    data class Heading(val level: Int, val runs: List<RichRun>) : RichBlock()
+    data class Paragraph(val runs: List<RichRun>) : RichBlock()
+    data class Callout(val tone: String, val runs: List<RichRun>) : RichBlock()
+    data class ListBlock(val ordered: Boolean, val items: List<List<RichRun>>) : RichBlock()
+    data object Divider : RichBlock()
+    data class Image(
+        val assetId: String,
+        val cnbUrl: String,
+        val cfUrl: String,
+        val sha256: String = "",
+        val width: Int = 0,
+        val height: Int = 0,
+        val isQr: Boolean = false,
+        val caption: String = "",
+    ) : RichBlock()
+}
+
+data class RichTextDoc(
+    val schemaVersion: Int = 1,
+    val blocks: List<RichBlock> = emptyList(),
+)
+
+data class AnnouncementButton(
+    val label: String,
+    val action: String, // "close" | "open_donate" | "open_qr" | "open_url" | "open_center" | "open_route"
+    val target: String = "",
+    val qrAssetId: String = "",
+    val qrCnbUrl: String = "",
+    val qrCfUrl: String = "",
+)
+
+data class AnnouncementItem(
+    val id: String,
+    val revision: Int,
+    val title: String,
+    val summary: String,
+    val kind: String, // "notice" | "donation" | "feature" | "maintenance"
+    val richContent: RichTextDoc,
+    val scope: String, // "all" | "stable" | "private_beta" | "version_range" | "specific_beta_devices"
+    val minVersionCode: Long = 0L,
+    val maxVersionCode: Long = 0L,
+    val targetDeviceIds: List<String> = emptyList(),
+    val frequencyCap: String = "once_per_device", // "once_per_device" | "once_per_day" | "center_only"
+    val notifyAgain: Boolean = false,
+    val priority: Int = 100,
+    val startsAtEpochMs: Long = 0L,
+    val endsAtEpochMs: Long = 0L,
+    val publishedAtEpochMs: Long = 0L,
+    val primaryButton: AnnouncementButton? = null,
+    val secondaryButton: AnnouncementButton? = null,
+)
+
+data class AnnouncementFeed(
+    val schemaVersion: Int,
+    val appId: String,
+    val channel: String,
+    val feedRevision: Long,
+    val publishedAtEpochMs: Long,
+    val expiresAtEpochMs: Long,
+    val items: List<AnnouncementItem>,
+    val keyId: String,
+    val signature: String,
+    val rawJson: String = "",
+)
+
+data class AnnouncementUiState(
+    val loading: Boolean = false,
+    val activeNodeId: String = "",
+    val activeNodeLabel: String = "",
+    val items: List<AnnouncementItem> = emptyList(),
+    val unreadIds: Set<String> = emptySet(),
+    val popupItem: AnnouncementItem? = null,
+    val centerVisible: Boolean = false,
+    val selectedDetailItem: AnnouncementItem? = null,
+    val statusMessage: String = "",
+)

@@ -156,6 +156,7 @@ internal fun NativePage.isDeeperSettingsSubpage(): Boolean {
     if (key.startsWith("settings:rear:") && key != "settings:rear:control") return true
     if (key.startsWith("settings:document:rear-")) return true
     if (key.startsWith("settings:document:accounts:")) return true
+    if (key.startsWith("settings:document:localMusicScan")) return true
     if (document?.flow?.modal != null) return true
     if (key.startsWith("settings:document:options:") || key.startsWith("settings:document:help:")) {
         val parts = key.removePrefix("settings:document:").split(':')

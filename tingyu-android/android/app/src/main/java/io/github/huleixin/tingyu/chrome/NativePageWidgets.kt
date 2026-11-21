@@ -75,6 +75,10 @@ internal val PageAccent:Color @Composable get()=topGlassForegroundColor(LocalInt
     var lastKnown by remember { mutableStateOf("") }
     val effective = if (url.isBlank()) lastKnown else url
     SideEffect { if (url.isNotBlank() && url != lastKnown) lastKnown = url }
+    if (isSceneCoverUrl(effective)) {
+        SceneRadioArtwork(effective, modifier, radius, sharedAction)
+        return
+    }
     Box(modifier.liquidCover(sharedAction,radius).background(LocalInterfacePalette.current.surface), contentAlignment = Alignment.Center) {
         if (effective.isBlank()) PageIcon("music2", PageMuted, Modifier.size(21.dp))
         else AsyncImage(pageImage(effective), null, Modifier.fillMaxSize(), contentScale = contentScale)

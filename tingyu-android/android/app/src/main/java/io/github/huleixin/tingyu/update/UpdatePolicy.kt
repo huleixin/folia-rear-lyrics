@@ -149,6 +149,7 @@ object UpdatePolicy {
         }
         val gitCommit = root.optString("gitCommit", "").trim()
         val releaseNotes = root.optString("releaseNotes", "")
+        val richNotes = RichTextParser.parse(root.optJSONObject("richNotes"))
         val publishedAt = root.optString("publishedAt", "")
         val publishedAtEpochMs = root.optLong("publishedAtEpochMs", -1L)
         val policyExpiresAt = root.optString("policyExpiresAt", "")
@@ -194,7 +195,17 @@ object UpdatePolicy {
                 if (id.isEmpty() || label.isEmpty() || (!url.startsWith("https://") && !allowedLocalHttp)) {
                     return ManifestVerifyResult.Invalid("invalid_download_url_entry")
                 }
-                downloadUrls.add(DownloadMirror(id, label, url, priority))
+                downloadUrls.add(
+                    DownloadMirror(
+                        id = id,
+                        label = label,
+                        url = url,
+                        priority = priority,
+                        encoding = item.optString("encoding", "").trim(),
+                        assetKeyB64 = item.optString("assetKeyB64", "").trim(),
+                        ivB64 = item.optString("ivB64", "").trim(),
+                    )
+                )
             }
         }
         downloadUrls.sortBy { it.priority }
@@ -258,6 +269,7 @@ object UpdatePolicy {
                 releaseId = releaseId,
                 gitCommit = gitCommit,
                 releaseNotes = releaseNotes,
+                richNotes = richNotes,
                 publishedAt = publishedAt,
                 publishedAtEpochMs = publishedAtEpochMs,
                 policyExpiresAt = policyExpiresAt,

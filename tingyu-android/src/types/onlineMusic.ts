@@ -506,6 +506,7 @@ export interface OnlineCatalogProvider {
 export interface PersonalFmRequestOptions {
     mode?: string;
     submode?: string | null;
+    limit?: number;
 }
 
 export interface OnlineRecommendationProvider {

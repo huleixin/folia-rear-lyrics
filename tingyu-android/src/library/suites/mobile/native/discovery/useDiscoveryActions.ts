@@ -5,7 +5,7 @@ import type { NativeHomeProps } from '../NativeHomeOverview';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../../../utils/appPlaybackGuards';
 import { getSongCoverUrl } from '../../../../../services/onlineMusic/songMetadata';
 import { omni } from '../../../../../services/onlineMusic/omni';
-import { readDiscovery, discoveryOwner } from '../../../../../services/discovery/service';
+import { readDiscovery, discoveryOwner, discoverySources, requiresAccountForDiscovery } from '../../../../../services/discovery/service';
 import { useDiscoverySettingsStore } from '../../../../../stores/useDiscoverySettingsStore';
 import { recordDiscoveryFeedback } from '../../../../../services/discovery/preferences';
 import { startDiscoveryRoaming, switchRoamingMode, endDiscoveryRoaming, type RoamingFetchMore } from '../../../../../services/discovery/roaming';
@@ -34,11 +34,35 @@ export function useDiscoveryActions(props: NativeHomeProps['props']) {
         pending.current = true; setBusy(true); setNotice('');
         const owner = discoveryOwner(providerId), selection = useDiscoverySettingsStore.getState().source;
         try {
+            if (kind === 'fm') {
+                const source = discoverySources().find(item => item.providerId === providerId);
+                if (!source || !omni.getRecommendationCapabilities(providerId).fm) {
+                    setNotice('该平台暂不支持私人 FM。');
+                    return;
+                }
+                if (requiresAccountForDiscovery(providerId, 'fm', Boolean(source.requiresAccount)) && source.status !== 'authenticated') {
+                    void props.account.startLogin(providerId);
+                    return;
+                }
+                if (owner !== discoveryOwner(providerId) || selection !== useDiscoverySettingsStore.getState().source) return;
+                // 私人 FM 必须进入真实电台集合（type: 'radio', id: 'personal_fm'），
+                // 绝不走 15 分钟首页缓存或伪装为固定歌单，确保即开即播 + 增量补满 + 后台无限续播。
+                props.onOpenGridView({
+                    source: 'online',
+                    providerId,
+                    type: 'radio',
+                    id: 'personal_fm',
+                    name: `${omni.getProviderLabel(providerId)} · 私人 FM`,
+                    description: '持续发现与自动续播',
+                    isOwned: false,
+                });
+                return;
+            }
             const result = await readDiscovery(providerId, kind);
             if (owner !== discoveryOwner(providerId) || selection !== useDiscoverySettingsStore.getState().source) return;
             if (result.status === 'login') { void props.account.startLogin(providerId); return; }
             if (result.status === 'error') { setNotice('推荐暂时无法加载，请稍后重试。'); return; }
-            openSongs(omni.getProviderLabel(providerId) + (kind === 'daily' ? ' · 每日推荐' : ' · 私人 FM'), result.songs);
+            openSongs(omni.getProviderLabel(providerId) + ' · 每日推荐', result.songs);
         } catch { setNotice('推荐来源已变化，请重新打开。'); }
         finally { pending.current = false; setBusy(false); }
     };

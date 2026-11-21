@@ -1351,6 +1351,11 @@ export interface LocalSong {
   embeddedLyricsContent?: string;
   hasEmbeddedTranslationLyrics?: boolean;
   embeddedTranslationLyricsContent?: string;
+
+  // Auto-scan visibility & provenance (non-destructive filtering keeps playlists/history intact)
+  importOrigin?: 'auto' | 'manual';
+  scanHidden?: boolean;
+  scanHiddenReasons?: string[];
 }
 
 export interface LocalLibrarySnapshotFile {

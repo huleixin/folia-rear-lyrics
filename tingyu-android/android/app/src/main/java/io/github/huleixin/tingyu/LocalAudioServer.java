@@ -355,6 +355,10 @@ public final class LocalAudioServer {
                 streamExternalFile(output, requestParts, headers, token.substring(FILE_PREFIX.length()));
                 return;
             }
+            if (LocalAudioAccess.isSafRef(token)) {
+                streamSafFile(output, requestParts, headers, token);
+                return;
+            }
             streamMediaStoreFile(output, requestParts, headers, token);
         } catch (Exception error) {
             if (isClientDisconnect(error)) {
@@ -445,6 +449,25 @@ public final class LocalAudioServer {
             cur = cur.getCause();
         }
         return false;
+    }
+
+    private void streamSafFile(
+        BufferedOutputStream output,
+        String[] requestParts,
+        Map<String, String> headers,
+        String ref
+    ) throws IOException {
+        Uri docUri = LocalAudioAccess.safUri(context, ref);
+        if (docUri == null) {
+            Log.w(TAG, "saf audio refused or unauthorized: " + ref);
+            writeStatus(output, 404, "Not Found");
+            return;
+        }
+        ContentResolver resolver = context.getContentResolver();
+        long size = LocalAudioAccess.length(context, ref);
+        String mime = resolver.getType(docUri);
+        if (mime == null || mime.isEmpty()) mime = "audio/*";
+        writeResponse(output, requestParts, headers, size, mime, () -> resolver.openInputStream(docUri));
     }
 
     private void streamExternalFile(

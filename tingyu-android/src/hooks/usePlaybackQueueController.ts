@@ -27,7 +27,11 @@ import {
     replacePlaybackSongInQueue,
     resolveNavidromePlaybackCarrier,
 } from '../utils/appPlaybackGuards';
-import { freshFmSongs } from '../utils/fmQueue';
+import {
+    checkAndSchedulePersonalFmReplenish,
+    endPersonalFmPlaybackSession,
+    ensurePersonalFmNextTracks,
+} from '../services/onlineMusic/personalFmSession';
 import { applyQueueAddBehavior } from '../utils/queueAddBehavior';
 import { moveQueueItem } from '../utils/queueReorder';
 import { buildStagePlayerSnapshot, resolveStagePlayerQueueItemIndex } from '../utils/stagePlayerSnapshot';
@@ -241,6 +245,27 @@ export function usePlaybackQueueController({
         if (currentSong && !isFmMode && !isNowPlayingStageActive)
             invalidateAndRefetch(currentSong, playQueue, audioQuality, userId);
     }, [shuffleEnabled, currentSong, isFmMode, isNowPlayingStageActive, playQueue, audioQuality, userId]);
+
+    useEffect(() => {
+        if (!isFmMode || !currentSong || playQueue.length === 0) {
+            endPersonalFmPlaybackSession();
+            return;
+        }
+        checkAndSchedulePersonalFmReplenish({
+            isFmMode,
+            currentSong,
+            playQueue,
+            setPlayQueue,
+            getLiveState: () => {
+                const live = usePlaybackStore.getState();
+                return {
+                    isFmMode: live.isFmMode,
+                    currentSong: live.currentSong,
+                    playQueue: live.playQueue,
+                };
+            },
+        });
+    }, [isFmMode, currentSong, playQueue, setPlayQueue]);
 
     const [pendingUnavailableReplacement, setPendingUnavailableReplacement] = useState<UnavailableReplacementRequest | null>(null);
 
@@ -1134,25 +1159,45 @@ export function usePlaybackQueueController({
             else if (options?.allowStopOnMissing) stopAtQueueEnd();
             return;
         }
-        if (isFmMode && currentIndex >= playQueue.length - 2) {
-            try {
-                // 只接队列里还没有的歌：重复的歌会让按歌曲键找当前曲目时跳回前一次的位置。整批都重复就当这次没续上，
-                // 照常往下走，下一首时再续。
-                const fmProvider = getOnlineProviderIdForSong(heldSong ?? options?.fromSong ?? currentSong);
-                const fmSongs = freshFmSongs(playQueue, fmProvider ? await omni.getProviderPersonalFm(fmProvider) : []);
-                if (fmSongs.length > 0) {
-                    const nextQueue = [...playQueue, ...fmSongs];
-                    setPlayQueue(nextQueue);
-                    void playSong(nextQueue[currentIndex + 1], nextQueue, true, {
-                        shouldNavigateToPlayer,
-                        unavailableSkipCount: options?.unavailableSkipCount,
-                        isAutomixAdvance: options?.isAutomixAdvance,
-                        transition: options?.transition,
-                    });
-                    return;
+        if (isFmMode) {
+            const fmContext = {
+                isFmMode,
+                currentSong,
+                playQueue,
+                setPlayQueue,
+                getLiveState: () => {
+                    const live = usePlaybackStore.getState();
+                    return {
+                        isFmMode: live.isFmMode,
+                        currentSong: live.currentSong,
+                        playQueue: live.playQueue,
+                    };
+                },
+            };
+            const activeFmSong = heldSong ?? options?.fromSong ?? currentSong;
+            if (currentIndex >= playQueue.length - 1) {
+                try {
+                    const appended = await ensurePersonalFmNextTracks(fmContext, activeFmSong);
+                    const freshState = usePlaybackStore.getState();
+                    if (!freshState.isFmMode) return;
+                    if (appended.length > 0) {
+                        const freshIdx = freshState.playQueue.findIndex(s => getPlaybackSongKey(s) === currentSongKey);
+                        const targetNext = freshIdx >= 0 ? freshState.playQueue[freshIdx + 1] : appended[0];
+                        if (targetNext) {
+                            void playSong(targetNext, freshState.playQueue, true, {
+                                shouldNavigateToPlayer,
+                                unavailableSkipCount: options?.unavailableSkipCount,
+                                isAutomixAdvance: options?.isAutomixAdvance,
+                                transition: options?.transition,
+                            });
+                            return;
+                        }
+                    }
+                } catch (error) {
+                    console.error('Failed to fetch FM tracks', error);
                 }
-            } catch (error) {
-                console.error('Failed to fetch FM tracks', error);
+            } else {
+                checkAndSchedulePersonalFmReplenish(fmContext);
             }
         }
 

@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import io.github.huleixin.tingyu.minimal.style.PlayerStyle
 import android.os.Build
 import android.os.SystemClock
@@ -385,6 +387,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         key.startsWith("settings:document:accounts") -> "settings:accounts"
         key == "settings:document:discovery" -> "discovery:settings"
         key == "settings:document:search" -> "search:settings"
+        key == "settings:document:localMusicScan" -> "settings:storage"
         key.startsWith("settings:rear:") || key.startsWith("settings:document:rear-") -> "rear:open"
         key.startsWith("settings:document:help:") -> "help"
         key.startsWith("settings:document:options:") -> {
@@ -924,6 +927,25 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         val brandAlpha = brandLaunchAlpha(brandLaunch, (page != null || minimalOwns) && startupWarmupDone,
             reducedMotion || brandLaunch.reduced, web,
             webContentReady = webOverlay || destination=="web" || destination=="stage"&&!composeOwnsMinimalEntry)
+        val announcementMgr = remember(web.context) { io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context) }
+        val announcementVisibility = remember(announcementMgr) {
+            announcementMgr.state.map { it.centerVisible }.distinctUntilChanged()
+        }
+        val announcementCenterVisible by announcementVisibility.collectAsState(initial = announcementMgr.state.value.centerVisible)
+        LaunchedEffect(announcementCenterVisible) {
+            if (announcementCenterVisible) showNativeSettings(NativeSettingsDestination("announcements"))
+            else if (nativeSettings?.kind == "announcements") closeNativeSettings()
+        }
+        val onAnnouncementRoute: (String) -> Unit = { route ->
+            when (route) {
+                "support_coffee", "support_group" -> {
+                    val copy = pages["settings"]?.sections?.firstOrNull { it.id == "support" }?.text ?: supportCopyJson
+                    showNativeSettings(NativeSettingsDestination(route.removePrefix("support_"), copy))
+                }
+                "update_check" -> io.github.huleixin.tingyu.update.UpdateManager.getInstance(web.context).checkNowManual()
+                "announcement_center" -> announcementMgr.openCenter()
+            }
+        }
         val settingsRoot = !nativeSettingsLayerHeld&&NativeFooterLayout.settingsRoot(destination,pageTarget,settingsRootRequested)
         // pendingStageEntry 不再抽走底栏：极简入场时它们会被页面自然覆盖；
         // 经典 WebView 舞台入场仍在 commit 时按路由规则收起。
@@ -1207,7 +1229,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     val nativeKind=NativeSettingsDestination.fromKey(shown.key)
                     if(nativeKind!=null){
                         CompositionLocalProvider(LocalSettingsSafeInsets provides SettingsSafeInsets(safeTop,safeBottom)){
-                            NativeSettingsContent(nativeKind,web.context as android.app.Activity,shown.subtitle){closeNativeSettings()}
+                            if (nativeKind == "announcements") {
+                                io.github.huleixin.tingyu.update.AnnouncementCenterPage(announcementMgr, onAnnouncementRoute)
+                            } else {
+                                NativeSettingsContent(nativeKind,web.context as android.app.Activity,shown.subtitle){closeNativeSettings()}
+                            }
                         }
                     }else{
                     val coverRoute=NativeMotionPolicy.pageRouteKey(shown.key)
@@ -1838,12 +1864,20 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
             }
             // 原生软件内更新弹窗与强制更新业务拦截门（UpdateGate）：独立于 WebView，置于最高层级。
+            val updateMgr = remember(web.context) { io.github.huleixin.tingyu.update.UpdateManager.getInstance(web.context) }
             io.github.huleixin.tingyu.update.UpdateOverlayHost(
-                manager = remember(web.context) { io.github.huleixin.tingyu.update.UpdateManager.getInstance(web.context) },
+                manager = updateMgr,
                 activity = activity,
                 safeTopDp = safeTop,
                 safeBottomDp = safeBottom,
                 modifier = Modifier.fillMaxSize().zIndex(50f),
+            )
+            io.github.huleixin.tingyu.update.AnnouncementOverlayHost(
+                manager = announcementMgr,
+                safeTopDp = safeTop,
+                safeBottomDp = safeBottom,
+                onActionRoute = onAnnouncementRoute,
+                modifier = Modifier.fillMaxSize().zIndex(49f),
             )
             }
         }

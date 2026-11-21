@@ -31,6 +31,8 @@ data class TyPanelAction(
     val selected: Boolean,
     /** 行尾补充信息（如曲目数、日期、错误摘要）。 */
     val badge: String,
+    /** 左侧缩略图（可选，如场景电台封面）。 */
+    val image: String = "",
 )
 
 data class TyPanelOption(val value: String, val label: String)
@@ -225,6 +227,7 @@ data class TyPanel(
                     disabled = o.optBoolean("disabled"),
                     selected = o.optBoolean("selected"),
                     badge = o.optString("badge").take(80),
+                    image = o.optString("image").take(500),
                 )
             }
     }

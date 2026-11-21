@@ -28,7 +28,7 @@ const normalizeBodianDiscoverCollection = (detail: BodianDiscoverDetail, index: 
         coverUrl: firstSong?.album.coverUrl || '',
         description: String(detail.subTitle || '「为你量身打造的专属歌单」'),
         trackCount: songs.length,
-        providerData: { discoverIndex: index },
+        providerData: { discoverIndex: index, recommendationKind: 'ai_playlist' },
     };
 };
 
@@ -119,7 +119,10 @@ export const bodianProvider: OnlineMusicProvider = {
         async getRecommendedCollections(limit) {
             const results = await Promise.allSettled([
                 requestBodian<any>('recommendations').then(data => (
-                    (data.lists || []).flatMap((group: any) => group.playLists || []).map((item: unknown) => normalizeBodianCollection(item))
+                    (data.lists || []).flatMap((group: any) => group.playLists || []).map((item: unknown) => {
+                        const collection = normalizeBodianCollection(item);
+                        return { ...collection, providerData: { ...collection.providerData, recommendationKind: 'playlist' } };
+                    })
                 )),
                 getBodianDiscoverCollections(),
             ]);

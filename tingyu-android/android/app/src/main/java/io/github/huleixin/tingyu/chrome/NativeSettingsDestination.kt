@@ -12,7 +12,7 @@ internal data class NativeSettingsDestination(val kind:String,val copyJson:Strin
     fun page(base:NativePage,width:Float,height:Float)=base.copy(id="settings",key=key,
         rect=ChromeRect(0f,0f,width,height,1f),viewport=width,document=null,home=false,subtitle=copyJson.orEmpty(),sections=emptyList(),bottomClearance=0f)
     companion object{
-        private val kinds=setOf("desktop","bluetooth","coffee","group","licenses")
+        private val kinds=setOf("desktop","bluetooth","coffee","group","licenses","announcements")
         fun fromKey(key:String):String?=key.removePrefix("settings:native:").takeIf{key.startsWith("settings:native:")&&it in kinds}
         fun returning(from:String,to:String,back:Boolean)=if(fromKey(to)!=null)false else if(fromKey(from)!=null)true else back
     }

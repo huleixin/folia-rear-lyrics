@@ -396,13 +396,25 @@ internal fun UpdateDialogSurface(
                         )
                     }
                 }
-                noteParagraphs.forEach { line ->
-                    Text(
-                        text = line,
-                        color = colors.ink.copy(alpha = 0.92f),
-                        fontSize = 14.sp,
-                        lineHeight = 22.sp,
+                val richDoc = manifest.richNotes
+                if (richDoc != null && richDoc.blocks.isNotEmpty()) {
+                    AnnouncementRichTextView(
+                        doc = richDoc,
+                        textColor = colors.ink.copy(alpha = 0.92f),
+                        mutedColor = colors.muted,
+                        accentColor = colors.primaryBtnBg,
+                        surfaceSubtle = colors.cardBg,
+                        dividerColor = colors.border,
                     )
+                } else {
+                    noteParagraphs.forEach { line ->
+                        Text(
+                            text = line,
+                            color = colors.ink.copy(alpha = 0.92f),
+                            fontSize = 14.sp,
+                            lineHeight = 22.sp,
+                        )
+                    }
                 }
             }
 
@@ -763,18 +775,30 @@ internal fun UpdateHistoryDialogSurface(
                                     Text(rightMeta, color = colors.muted, fontSize = 11.5.sp)
                                 }
                             }
-                            entry.releaseNotes
-                                .lines()
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                                .forEach { line ->
-                                    Text(
-                                        text = line,
-                                        color = colors.ink.copy(alpha = 0.92f),
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 21.sp,
-                                    )
-                                }
+                            val histRich = entry.richNotes
+                            if (histRich != null && histRich.blocks.isNotEmpty()) {
+                                AnnouncementRichTextView(
+                                    doc = histRich,
+                                    textColor = colors.ink.copy(alpha = 0.92f),
+                                    mutedColor = colors.muted,
+                                    accentColor = colors.primaryBtnBg,
+                                    surfaceSubtle = colors.cardBg,
+                                    dividerColor = colors.border,
+                                )
+                            } else {
+                                entry.releaseNotes
+                                    .lines()
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+                                    .forEach { line ->
+                                        Text(
+                                            text = line,
+                                            color = colors.ink.copy(alpha = 0.92f),
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 21.sp,
+                                        )
+                                    }
+                            }
                         }
                     }
                 }

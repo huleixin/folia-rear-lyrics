@@ -174,6 +174,7 @@ class UpdateManager internal constructor(
             delay(1_800L)
             checkIfDue(reason = "cold-start")
         }
+        getAnnouncementManager(appContext).onAppColdStart()
     }
 
     fun onAppForegroundResume(activity: Activity?) {
@@ -189,9 +190,11 @@ class UpdateManager internal constructor(
 
         checkIfDue(reason = "foreground-resume")
         startPeriodicLowFrequencyLoop()
+        getAnnouncementManager(appContext).onAppForegroundResume()
     }
 
     fun onAppBackgroundPause() {
+        getAnnouncementManager(appContext).onAppBackgroundPause()
         periodicJob?.cancel()
         periodicJob = null
     }
@@ -268,7 +271,12 @@ class UpdateManager internal constructor(
                         )
                         val m = selection.manifest
                         if (m != null && selection.selectedNodeId != null) {
-                            UpdateApi.FetchOutcome.Success(selection.selectedNodeId, m, selection.rejections)
+                            val mergedMirrors = if (betaRes.extraPrimaryMirror != null && m.updateEnabled) {
+                                listOf(betaRes.extraPrimaryMirror) + m.downloadUrls.filter { it.id != betaRes.extraPrimaryMirror.id }
+                            } else {
+                                m.downloadUrls
+                            }
+                            UpdateApi.FetchOutcome.Success(selection.selectedNodeId, m.copy(downloadUrls = mergedMirrors), selection.rejections)
                         } else {
                             val rejCode = selection.rejections.firstOrNull()?.second ?: "invalid_private_beta_policy"
                             UpdateApi.FetchOutcome.Failure(rejCode, selection.rejections)
@@ -924,10 +932,23 @@ class UpdateManager internal constructor(
         @Volatile
         private var instance: UpdateManager? = null
 
+        @Volatile
+        private var announcementInstance: AnnouncementManager? = null
+
         @JvmStatic
         fun getInstance(context: Context): UpdateManager {
             return instance ?: synchronized(this) {
                 instance ?: UpdateManager(context.applicationContext).also { instance = it }
+            }
+        }
+
+        @JvmStatic
+        fun getAnnouncementManager(context: Context): AnnouncementManager {
+            val upd = getInstance(context)
+            return announcementInstance ?: synchronized(this) {
+                announcementInstance ?: AnnouncementManager(context.applicationContext, upd, upd.betaAuth).also {
+                    announcementInstance = it
+                }
             }
         }
 

@@ -50,7 +50,7 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
                 pageTarget: rearPageKey(settings.rearPage ?? 'index'),
             };
         }
-        if (parent.initialSubview === 'discovery' || parent.initialSubview === 'search') {
+        if (parent.initialSubview === 'discovery' || parent.initialSubview === 'search' || parent.initialSubview === 'localMusicScan') {
             return {
                 settingsOwnsRoute: true,
                 settingsIndex: false,
@@ -80,7 +80,7 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
             pageTarget: rearPageKey(settings.rearPage ?? 'index'),
         };
     }
-    if (settings.initialSubview === 'discovery' || settings.initialSubview === 'search') {
+    if (settings.initialSubview === 'discovery' || settings.initialSubview === 'search' || settings.initialSubview === 'localMusicScan') {
         return {
             settingsOwnsRoute: true,
             settingsIndex: false,

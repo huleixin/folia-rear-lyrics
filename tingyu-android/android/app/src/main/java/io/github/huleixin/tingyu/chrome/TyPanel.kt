@@ -400,7 +400,10 @@ internal fun TyActionRow(
             .alpha(if (item.disabled) 0.55f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (item.icon.isNotBlank()) {
+        if (item.image.isNotBlank()) {
+            PageArtwork(item.image, Modifier.size(40.dp), radius = 9.dp)
+            Spacer(Modifier.size(12.dp))
+        } else if (item.icon.isNotBlank()) {
             Box(Modifier.size(19.dp)) { PageIcon(item.icon, ink, Modifier.fillMaxSize()) }
             Spacer(Modifier.size(12.dp))
         }

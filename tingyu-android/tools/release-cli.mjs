@@ -6,7 +6,7 @@
 // 2. prepare / upload / verify 仅处理候选包与预发布附件，绝不将正式渠道 updateEnabled 置为 true。
 // 3. 正式推送策略必须经人工审核（approved_digest 绑定）并显式提供独立发布确认权限。
 
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createECDH, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import {
     existsSync,
     mkdirSync,
@@ -30,6 +30,7 @@ import {
     DEFAULT_OFFLINE_GRACE_HOURS,
     signUpdateManifest,
     verifyUpdateManifest,
+    verifyAnnouncementFeed,
 } from '../shared/updateProtocol.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -313,10 +314,14 @@ function pushStaticManifestsToCnbGit(manifestsByRelPath, commitMessage) {
         spawnSync('git', ['config', 'user.name', 'Tingyu Release Bot'], { cwd: tmpRepo });
         spawnSync('git', ['config', 'user.email', 'tingyu-release@noreply.cnb.cool'], { cwd: tmpRepo });
 
-        for (const [relPath, jsonString] of Object.entries(manifestsByRelPath)) {
+        for (const [relPath, content] of Object.entries(manifestsByRelPath)) {
             const target = path.join(tmpRepo, relPath);
             mkdirSync(path.dirname(target), { recursive: true });
-            writeFileSync(target, jsonString.endsWith('\n') ? jsonString : jsonString + '\n', 'utf8');
+            if (Buffer.isBuffer(content) || content instanceof Uint8Array) {
+                writeFileSync(target, content);
+            } else {
+                writeFileSync(target, content.endsWith('\n') ? content : content + '\n', 'utf8');
+            }
         }
 
         spawnSync('git', ['add', '.'], { cwd: tmpRepo });
@@ -974,6 +979,277 @@ async function cmdSyncManifests(flags) {
     console.log(JSON.stringify({ ok: true, cnbPushed: pushRes.changed, syncedChannels }, null, 2));
 }
 
+async function verifyCnbAnnouncementFiles(files) {
+    const base = 'https://cnb.cool/' + CNB_REPO + '/-/git/raw/main/';
+    for (const [path, content] of Object.entries(files)) {
+        const expected = typeof content === 'string' ? Buffer.from(content.endsWith('\n') ? content : content + '\n') : content;
+        let matched = false;
+        for (let attempt = 0; attempt < 3 && !matched; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+            const url = new URL(path, base);
+            url.searchParams.set('verify', createHash('sha256').update(expected).digest('hex').slice(0, 16));
+            const response = await fetch(url, { signal: AbortSignal.timeout(15000) }).catch(() => null);
+            matched = response?.ok && Buffer.from(await response.arrayBuffer()).equals(expected);
+        }
+        if (!matched) throw new Error('CNB 文件回读与已推送内容不一致');
+    }
+}
+
+async function cmdSyncAnnouncements() {
+    const trusted = loadTrustedPublicKeys();
+    const bundle = await consoleRequest('/api/admin/announcements/cnb-bundle', { slot: 'admin' });
+    const filesToPush = {};
+    const syncedImageFilenames = [];
+
+    if (bundle.publicFeed) {
+        const check = await verifyAnnouncementFeed(bundle.publicFeed, trusted);
+        if (!check.ok) {
+            throw new Error(`拒绝同步公开公告 Feed：签名校验失败 (${check.error})`);
+        }
+        filesToPush['announcements/public.json'] = JSON.stringify(bundle.publicFeed, null, 2);
+    }
+
+    for (const img of bundle.images || []) {
+        const res = await fetch(img.fetchUrl);
+        if (!res.ok) throw new Error(`拉取公告图片失败 (${img.filename}): HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        const actualSha = createHash('sha256').update(buf).digest('hex');
+        if (actualSha !== img.sha256) {
+            throw new Error(`公告图片 SHA-256 不一致: ${img.filename}`);
+        }
+        filesToPush[img.cnbPath] = buf;
+        syncedImageFilenames.push(img.filename);
+    }
+
+    if (bundle.history?.stable) {
+        filesToPush['history/stable.json'] = JSON.stringify(bundle.history.stable, null, 2);
+    }
+    if (bundle.history?.testing) {
+        filesToPush['history/testing.json'] = JSON.stringify(bundle.history.testing, null, 2);
+    }
+
+    if (Object.keys(filesToPush).length === 0) {
+        console.log(JSON.stringify({ ok: true, synced: false, note: '无待同步公告或历史记录' }, null, 2));
+        return;
+    }
+
+    let pushRes;
+    try {
+        pushRes = pushStaticManifestsToCnbGit(
+            filesToPush,
+            `chore(announcements): sync public feed#rev${bundle.feedRevision || 0} & ${syncedImageFilenames.length} images`,
+        );
+        await verifyCnbAnnouncementFiles(Object.fromEntries(Object.entries(filesToPush).filter(([name]) => name.startsWith('announcements/'))));
+        if (bundle.feedRevision) await consoleRequest('/api/admin/announcements/sync-report', {
+            method: 'POST',
+            slot: 'admin',
+            body: { ok: true, feedRevision: bundle.feedRevision, syncedImageFilenames },
+        });
+    } catch (err) {
+        await consoleRequest('/api/admin/announcements/sync-report', {
+            method: 'POST',
+            slot: 'admin',
+            body: { ok: false, feedRevision: bundle.feedRevision },
+        }).catch(() => {});
+        throw err;
+    }
+
+    console.log(JSON.stringify({
+        ok: true,
+        cnbPushed: pushRes.changed,
+        feedRevision: bundle.feedRevision,
+        syncedImages: syncedImageFilenames,
+    }, null, 2));
+}
+
+function spkiBase64ToRawEcPublicKey(spkiB64) {
+    // P-256 SubjectPublicKeyInfo (DER) ends with the 65-byte uncompressed point (0x04 || X || Y)
+    const der = Buffer.from(spkiB64, 'base64');
+    if (der.length < 65 || der[der.length - 65] !== 0x04) {
+        throw new Error('invalid_p256_spki_key');
+    }
+    return der.subarray(der.length - 65);
+}
+
+function rawEcPublicKeyToSpkiBase64(rawPoint) {
+    // ASN.1 SPKI header for EC P-256 (prime256v1)
+    const header = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
+    return Buffer.concat([header, rawPoint]).toString('base64');
+}
+
+function encryptEnvelopeForDevice(deviceSpkiB64, plaintextObj) {
+    const recipientPubRaw = spkiBase64ToRawEcPublicKey(deviceSpkiB64);
+    const eph = createECDH('prime256v1');
+    eph.generateKeys();
+    const sharedSecret = eph.computeSecret(recipientPubRaw);
+    const aesKey = Buffer.from(hkdfSync('sha256', sharedSecret, Buffer.alloc(0), Buffer.from('tingyu-beta-vault-v1'), 32));
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', aesKey, iv);
+    const pt = Buffer.from(JSON.stringify(plaintextObj), 'utf8');
+    const ct = Buffer.concat([cipher.update(pt), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+        schemaVersion: 1,
+        alg: 'ECDH-P256-HKDF-SHA256-AES-256-GCM',
+        ephemeralPublicKeySpki: rawEcPublicKeyToSpkiBase64(eph.getPublicKey()),
+        ivB64: iv.toString('base64'),
+        ciphertextWithTagB64: Buffer.concat([ct, tag]).toString('base64'),
+    };
+}
+
+async function cmdSyncBetaVault(flags) {
+    const source = await consoleRequest('/api/admin/beta/vault-source', { slot: 'admin' });
+    const announcementsOnly = Boolean(flags['announcements-only']);
+    const envelopeDir = announcementsOnly ? 'beta-vault/announcement-envelopes/' : 'beta-vault/envelopes/';
+    const manifest = source.manifest;
+    let cnbMirror = null;
+
+    if (!announcementsOnly && manifest && manifest.updateEnabled && source.apkObject) {
+        const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
+        let localApkPath = flags.apk ? path.resolve(String(flags.apk)) : '';
+        if (!localApkPath && existsSync(draftPath)) {
+            const d = JSON.parse(readFileSync(draftPath, 'utf8'));
+            if (d.sha256 === manifest.sha256 && existsSync(d.apkLocalPath)) {
+                localApkPath = d.apkLocalPath;
+            }
+        }
+        if (!localApkPath || !existsSync(localApkPath)) {
+            throw new Error('同步私有内测加密仓需要当前已发布内测版本的本地 APK，以保留 CNB 下载节点');
+        }
+        if (localApkPath && existsSync(localApkPath)) {
+            const apkBytes = readFileSync(localApkPath);
+            const actualSha = createHash('sha256').update(apkBytes).digest('hex');
+            if (actualSha !== manifest.sha256) {
+                throw new Error(`本地内测 APK SHA256 (${actualSha}) 与线上策略 (${manifest.sha256}) 不一致`);
+            }
+            const assetKey = randomBytes(32);
+            const iv = randomBytes(16);
+            const cipher = createCipheriv('aes-256-ctr', assetKey, iv);
+            const encBytes = Buffer.concat([cipher.update(apkBytes), cipher.final()]);
+            const encName = 'private-beta-' + manifest.latestVersionCode + '-' + manifest.sha256.slice(0, 12)
+                + '-' + createHash('sha256').update(encBytes).digest('hex').slice(0, 12) + '.enc';
+            const vaultTag = 'beta-vault';
+            let releaseObj = null;
+            try {
+                releaseObj = runCnbJson(['releases', 'get-release-by-tag', '--repo', CNB_REPO, '--tag', vaultTag]);
+            } catch {
+                releaseObj = null;
+            }
+            if (!releaseObj?.id) {
+                const notesFile = path.join(WORK_DIR, 'beta-vault-notes.md');
+                mkdirSync(WORK_DIR, { recursive: true });
+                writeFileSync(notesFile, 'Encrypted private beta vault assets (authorized devices only).\n', 'utf8');
+                releaseObj = runCnbJson([
+                    'releases', 'post-release', '--repo', CNB_REPO,
+                    '--tag-name', vaultTag, '--target-commitish', 'main',
+                    '--name', 'Beta Vault', '--body-file', notesFile,
+                    '--prerelease', '--make-latest', 'false',
+                ]);
+            }
+            const uploadMeta = runCnbJson([
+                'releases', 'post-release-asset-upload-url', '--repo', CNB_REPO,
+                '--release-id', String(releaseObj.id), '--asset-name', encName,
+                '--size', String(encBytes.byteLength), '--overwrite',
+            ]);
+            const putRes = await fetch(uploadMeta.upload_url, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(encBytes.byteLength) },
+                body: encBytes,
+            });
+            if (!putRes.ok) throw new Error(`上传加密内测包至 CNB 失败: HTTP ${putRes.status}`);
+            if (uploadMeta.verify_url) {
+                const parsedVerify = new URL(uploadMeta.verify_url, 'https://api.cnb.cool');
+                const segMatch = /\/asset-upload-confirmation\/([^/]+)\/(.+)$/.exec(parsedVerify.pathname);
+                const tokenParam = parsedVerify.searchParams.get('upload_token') || parsedVerify.searchParams.get('token') || (segMatch ? decodeURIComponent(segMatch[1]) : '');
+                const assetPathParam = parsedVerify.searchParams.get('asset_path') || (segMatch ? decodeURIComponent(segMatch[2]) : '');
+                runCnbJson([
+                    'releases', 'post-release-asset-upload-confirmation', '--repo', CNB_REPO,
+                    '--release-id', String(releaseObj.id), '--upload-token', tokenParam, '--asset-path', assetPathParam,
+                ]);
+            }
+            const refreshed = runCnbJson(['releases', 'get-release-by-tag', '--repo', CNB_REPO, '--tag', vaultTag]);
+            const asset = (refreshed.assets || []).find(a => a.name === encName);
+            const encUrl = asset?.browser_download_url || `https://cnb.cool/${CNB_REPO}/-/releases/download/${vaultTag}/${encName}`;
+            cnbMirror = {
+                id: 'cnb-beta-primary',
+                label: 'CNB 国内加速',
+                url: encUrl,
+                priority: 1,
+                encoding: 'aes-256-ctr',
+                assetKeyB64: assetKey.toString('base64'),
+                ivB64: iv.toString('base64'),
+            };
+        }
+    }
+
+    const trusted = loadTrustedPublicKeys();
+    const filesToPush = {};
+    const cred = readDpapiSlot('admin');
+    for (const img of source.announcementImages || []) {
+        const response = await fetch(CONSOLE_API_BASE + '/api/admin/announcements/encrypted-images/' + encodeURIComponent(img.filename), {
+            headers: { Authorization: 'Bearer ' + cred.token }, redirect: 'error',
+        });
+        if (!response.ok) throw new Error('读取加密公告图片失败');
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (createHash('sha256').update(bytes).digest('hex') !== img.sha256) throw new Error('加密公告图片校验失败');
+        filesToPush[img.cnbPath] = bytes;
+    }
+    for (const dev of source.activeDevices || []) {
+        if (source.announcementFeedRevision && !dev.announcementsFeed) throw new Error('缺少设备专用公告签名');
+        if (dev.announcementsFeed) {
+            const verified = await verifyAnnouncementFeed(dev.announcementsFeed, trusted);
+            if (!verified.ok || dev.announcementsFeed.channel !== 'private_beta'
+                || dev.announcementsFeed.items.some(item => item.scope === 'specific_beta_devices'
+                    && (item.targetDeviceIds.length !== 1 || item.targetDeviceIds[0] !== dev.id))) {
+                throw new Error('拒绝同步未通过验签或包含其他设备定向内容的私有公告');
+            }
+        }
+        const devHash = createHash('sha256').update(dev.id).digest('hex');
+        const payload = {
+            status: 'active',
+            deviceId: dev.id,
+            role: dev.role,
+            note: dev.note,
+            expiresAtMs: dev.expiresAt || 0,
+            generatedAtMs: Date.now(),
+            ...(!announcementsOnly && { policy: dev.policy || manifest, cnbMirror }),
+            announcementsFeed: dev.announcementsFeed || null,
+        };
+        filesToPush[envelopeDir + devHash + '.json'] = JSON.stringify(encryptEnvelopeForDevice(dev.encPublicKeySpki, payload), null, 2);
+    }
+    for (const revId of source.revokedDeviceIds || []) {
+        const devHash = createHash('sha256').update(revId).digest('hex');
+        filesToPush[envelopeDir + devHash + '.json'] = JSON.stringify({ status: 'revoked', revokedAtMs: Date.now() }, null, 2);
+    }
+
+    let pushChanged = false;
+    const report = ok => source.announcementFeedRevision ? consoleRequest('/api/admin/announcements/sync-report', {
+        method: 'POST', slot: 'admin',
+        body: { ok, channel: 'private_beta', feedRevision: source.announcementFeedRevision },
+    }) : Promise.resolve();
+    try {
+        if (Object.keys(filesToPush).length > 0) {
+            const pushRes = pushStaticManifestsToCnbGit(filesToPush, announcementsOnly
+                ? 'chore(announcements): sync encrypted private beta announcements' : 'chore(beta-vault): sync encrypted private beta envelopes');
+            pushChanged = pushRes.changed;
+            await verifyCnbAnnouncementFiles(filesToPush);
+        }
+        if (source.devicesMissingEncryptionKey) throw new Error('部分已授权设备尚未注册加密公钥，无法完成私有公告的 CNB 同步');
+        await report(true);
+    } catch (err) {
+        await report(false).catch(() => {});
+        throw err;
+    }
+
+    console.log(JSON.stringify({
+        ok: true,
+        activeDeviceEnvelopes: (source.activeDevices || []).length,
+        revokedEnvelopes: (source.revokedDeviceIds || []).length,
+        cnbEncryptedApkUrl: cnbMirror?.url || null,
+        cnbPushed: pushChanged,
+    }, null, 2));
+}
+
 async function cmdApprove(flags) {
     if (!flags.confirm) {
         throw new Error('安全拦截：审核通过候选版本必须显式传入 --confirm 参数确认！');
@@ -1214,6 +1490,8 @@ async function main() {
         case 'verify': await cmdVerify(flags); break;
         case 'init-cnb-manifests': await cmdInitCnbManifests(); break;
         case 'sync-manifests': await cmdSyncManifests(flags); break;
+        case 'sync-announcements': await cmdSyncAnnouncements(); break;
+        case 'sync-beta-vault': await cmdSyncBetaVault(flags); break;
         case 'approve': await cmdApprove(flags); break;
         case 'upload-extra': await cmdUploadExtraAsset(flags); break;
         case 'publish': await cmdPublish(flags); break;

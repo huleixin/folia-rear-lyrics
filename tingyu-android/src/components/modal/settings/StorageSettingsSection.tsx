@@ -2,7 +2,7 @@ import { isCapacitorAndroid } from '../../../platform/runtime';
 import AudioCacheSettings from './AudioCacheSettings';
 import SmartResourceCacheSettings from './SmartResourceCacheSettings';
 import React from 'react';
-import { AudioWaveform, Check, ChevronDown, Cloud, Command, Database, Disc3, Download, FolderOpen, HardDrive, Layers, Loader2, Pencil, PlayCircle, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { AudioWaveform, Check, ChevronDown, ChevronRight, Cloud, Command, Database, Disc3, Download, FolderOpen, HardDrive, Layers, Loader2, Pencil, PlayCircle, RefreshCw, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../../types';
 import { getSyncConfig, getSyncStatus, saveSyncConfig, setSyncStatus, subscribeSyncConfig, subscribeSyncStatus } from '../../../services/sync/syncConfig';
@@ -16,7 +16,8 @@ import LocalLibraryWatchSection from './LocalLibraryWatchSection';
 import { SettingsAnchor } from './navigation/SettingsAnchorContext';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { openCommandPaletteCommand } from '../../../stores/useAppViewStore';
-import { closeSettings } from '../../../stores/useSettingsModalStore';
+import { closeSettings, useSettingsModalStore } from '../../../stores/useSettingsModalStore';
+import { useLocalMusicScanSettingsStore } from '../../../stores/useLocalMusicScanSettingsStore';
 import { LYRIC_EXPORT_COMMAND_ID } from '../../command-palette/commands/lyricExportCommands';
 
 // src/components/modal/settings/StorageSettingsSection.tsx
@@ -74,6 +75,7 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
     useInsetCacheRows = false,
 }) => {
     const { t } = useTranslation();
+    const scanSettings = useLocalMusicScanSettingsStore(state => state.settings);
     const [syncConfig, setSyncConfig] = React.useState<SyncProviderConfig>(() => getSyncConfig());
     const [draftSyncConfig, setDraftSyncConfig] = React.useState<SyncProviderConfig>(() => getSyncConfig());
     const [syncStatus, setSyncStatusState] = React.useState<SyncRuntimeStatus>(() => getSyncStatus());
@@ -291,6 +293,36 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
                 theme={theme}
                 toggleOffBackgroundClass={toggleOffBackgroundClass}
             />
+
+            <SettingsAnchor anchorId="localMusicScan" label={t('localMusicScanSettings.title') || '本地音乐扫描设置'} nativeLayout={{"kind":"column"}}>
+                <SettingsSectionHeading icon={SlidersHorizontal} label={t('localMusicScanSettings.title') || '本地音乐扫描设置'} />
+                <div className="storage-sync-card" data-settings-style='{"padding":[16,16,16,16],"gap":12,"radius":20,"border":true}' data-settings-layout="card">
+                    <div className="storage-sync-summary" data-settings-style='{"gap":12,"align":"between"}' data-settings-layout="row">
+                        <div data-settings-style='{"grow":true}' data-settings-layout="column">
+                            <h4 data-settings-style='{"font":14,"weight":600}' data-settings-layout="wrap">{t('localMusicScanSettings.storageEntryTitle') || '扫描范围与音频过滤'}</h4>
+                            <p data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">
+                                {(() => {
+                                    const dur = scanSettings.minDurationSec ? `${scanSettings.minDurationSec}s` : (t('localMusicScanSettings.unlimited') || '不限制');
+                                    const scope = scanSettings.scopeMode === 'folders'
+                                        ? (t('localMusicScanSettings.scopeFoldersSummary', { count: scanSettings.includeFolders.length }) || `指定 ${scanSettings.includeFolders.length} 个目录`)
+                                        : (t('localMusicScanSettings.scopeAll') || '全部可访问音频');
+                                    return `${scope} · ≥${dur}${scanSettings.needsRescan ? ` · ${t('localMusicScanSettings.pendingRescanBadge') || '待重扫'}` : ''}`;
+                                })()}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            className="storage-button"
+                            onClick={() => useSettingsModalStore.getState().pushSettingsSubview('localMusicScan')}
+                            data-settings-layout="row"
+                            data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":6,"font":13}'
+                        >
+                            {t('localMusicScanSettings.openSettingsAction') || '扫描设置'}
+                            <ChevronRight size={15} />
+                        </button>
+                    </div>
+                </div>
+            </SettingsAnchor>
 
             {!isCapacitorAndroid()&&<SettingsAnchor anchorId="mediaCache" label={t('options.mediaCache') || 'Media Cache'} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Database} label={t('options.mediaCache') || 'Media Cache'} />

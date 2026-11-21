@@ -20,11 +20,17 @@ type PlaybackSurface = Pick<
     | 'localSongs'
 >;
 
+const isRadioQueueCollection = (collection?: LibraryCollectionDescriptor | null): boolean => (
+    collection?.source === 'online'
+    && collection.type === 'radio'
+    && (collection.id === 'personal_fm' || String(collection.id).startsWith('scene-'))
+);
+
 export const createLibraryPlaybackPort = (surface: PlaybackSurface, collection?: LibraryCollectionDescriptor | null): LibraryPlaybackPort => ({
-    playTrack: (track, queue) => collection?.source === 'online' && collection.type === 'radio' && collection.id === 'personal_fm'
+    playTrack: (track, queue) => isRadioQueueCollection(collection)
         ? surface.onPlaySong(track, queue, true) : surface.onPlaySong(track, queue),
     playAll: tracks => {
-        if (collection?.source === 'online' && collection.type === 'radio' && collection.id === 'personal_fm') {
+        if (isRadioQueueCollection(collection)) {
             if (tracks.length) surface.onPlaySong(tracks[0], tracks, true);
         } else surface.onPlayAll?.(tracks);
     },

@@ -78,7 +78,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
         // 需要先在根作用域提升为局部值（玻璃内容层的氛围层视口高度要用）。
         val detailMaxHeight=maxHeight
         Box(Modifier.fillMaxSize()){
-            TyTopGlassContentLayer(glass,colors,ambientImage=if(splitPane)null else cover.image,ambientViewportHeight=detailMaxHeight,modifier=Modifier.fillMaxSize()){
+            TyTopGlassContentLayer(glass,colors,ambientImage=if(splitPane||isSceneCoverUrl(cover.image))null else cover.image,ambientViewportHeight=detailMaxHeight,modifier=Modifier.fillMaxSize()){
             val listTop=if(short)8.dp else 18.dp
             LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(top=glass.contentTop+listTop,bottom=(page.bottomClearance+page.safeBottom).dp)){
                 item("header"){
@@ -130,6 +130,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
             Box(Modifier.size(art).liquidCover("",12.dp,destination=true).shadow(8.dp,RoundedCornerShape(12.dp),clip=false).background(LocalInterfacePalette.current.surface), contentAlignment = Alignment.Center){
                 // 封面阴影与 WebView .ml-playlist-cover（0 8px 24px）对齐；空封面时展示统一图标兜底。
                 if (cover.image.isBlank()) PageIcon("clock", PageMuted, Modifier.size(36.dp))
+                else if (isSceneCoverUrl(cover.image)) SceneRadioArtwork(cover.image, Modifier.fillMaxSize(), radius = 12.dp)
                 else AsyncImage(pageImage(cover.image),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
             }
             Column(Modifier.weight(1f).liquidDetailContent(.12f)){
