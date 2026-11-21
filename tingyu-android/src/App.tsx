@@ -2126,12 +2126,13 @@ export default function App() {
         if (audioRef.current) {
             audioRef.current.currentTime = time;
             if (audioRef.current.paused) {
-                void audioRef.current.play();
-                setPlayerState(PlayerState.PLAYING);
+                // A source can still be resolving when a stage seek arrives.
+                // Use the same readiness, intent and decoder error handling as Play.
+                void resumePlayback().catch(() => undefined);
             }
             void publishStagePlayerPlaybackUpdate();
         }
-    }, [publishStagePlayerPlaybackUpdate]);
+    }, [publishStagePlayerPlaybackUpdate, resumePlayback]);
 
     const handleMonetLyricLineSeek = useCallback((lyricTimeSec: number) => {
         if (isNowPlayingControlDisabled) {
