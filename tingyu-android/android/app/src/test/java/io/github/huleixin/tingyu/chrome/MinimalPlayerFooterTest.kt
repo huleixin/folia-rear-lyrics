@@ -2,6 +2,8 @@ package io.github.huleixin.tingyu.chrome
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
@@ -83,6 +85,37 @@ class MinimalPlayerFooterTest {
 
     private fun bounds(label: String): Rect =
         compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    fun footerOnlyRecomposesAtPresenceBoundaries() {
+        val progress = mutableFloatStateOf(0f)
+        val rawValues = mutableListOf<Float>()
+        val phases = mutableListOf<FooterPresencePhase>()
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                RawFooterProbe(progress, rawValues)
+                FooterPhaseProbe(progress, phases)
+            }
+        }
+        for (step in 1..60) {
+            compose.runOnIdle { progress.floatValue = step / 60f }
+            compose.waitForIdle()
+        }
+        assertEquals(61, rawValues.size)
+        assertEquals(listOf(FooterPresencePhase.HIDDEN, FooterPresencePhase.MOVING, FooterPresencePhase.SETTLED), phases)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun RawFooterProbe(progress: androidx.compose.runtime.State<Float>, commits: MutableList<Float>) {
+        val value = progress.value
+        SideEffect { commits.add(value) }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun FooterPhaseProbe(progress: androidx.compose.runtime.State<Float>, commits: MutableList<FooterPresencePhase>) {
+        val phase = rememberFooterPresencePhase(progress).value
+        SideEffect { commits.add(phase) }
+    }
 
     @Test
     fun artistNameAndWholeRowBothReachTheExistingArtistActionOnce() {

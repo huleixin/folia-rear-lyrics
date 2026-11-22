@@ -1,5 +1,11 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
+
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativeFooterLayout.kt
 // Footer placement is route state, never a measured pose of an invisible HTML animation.
 // `detail` = 集合详情（非歌手）按页面层级判定：隐藏一级导航、迷你条上提；宽屏（≥840dp）保留侧边导航。
@@ -17,6 +23,22 @@ internal data class NativeFooterRoute(val route:String="home",val detail:Boolean
         if(route in setOf("home","collection","search"))
             NativeFooterRoute(route,detail,pageTarget.startsWith("collection:artist:")) else this
 }
+
+internal enum class FooterPresencePhase { HIDDEN, MOVING, SETTLED }
+
+/** Only boundary changes invalidate the footer composition. Layer transforms read the actual motion value. */
+@Composable
+internal fun rememberFooterPresencePhase(presence: State<Float>): State<FooterPresencePhase> =
+    remember(presence) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val value = presence.value
+            when {
+                value <= .001f -> FooterPresencePhase.HIDDEN
+                value >= .999f -> FooterPresencePhase.SETTLED
+                else -> FooterPresencePhase.MOVING
+            }
+        }
+    }
 
 internal object NativeFooterLayout {
     fun bottomBar(id:String,width:Float)=id!="nav"||width<840f

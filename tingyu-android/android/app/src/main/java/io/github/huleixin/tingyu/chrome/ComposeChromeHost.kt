@@ -1034,7 +1034,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 webOverlay = webOverlay,
                 imeHidden = footerHiddenForIme,
             )
-            val navPresence by animateFloatAsState(
+            val navPresence = animateFloatAsState(
                 targetValue = if (navTarget) 1f else 0f,
                 animationSpec = if (motionReduced || navTarget && stageExit.active) snap()
                     else if (navTarget) tween(
@@ -1053,7 +1053,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             fun navVisualPresence() = when {
                 minimalBase -> if (NativeFooterLayout.visible("nav", browsingRoute, footerDetail, width, artist = isArtistRoute)) 1f - playerPanel.progress else 0f
                 stageExit.active -> exitProgress.value
-                else -> navPresence
+                else -> navPresence.value
             }
             // Same endpoint handoff as the mini bar: the nav's own presence still starts at
             // zero on the route commit, which would drop it 20dp and fade it back in.
@@ -1064,10 +1064,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 if (stageExit.lastFinished) navStageHandoff = navTarget
                 else if (destination == "stage") navStageHandoff = false
             }
-            LaunchedEffect(navStageHandoff, navPresence) {
-                if (navStageHandoff && !stageExit.active && navPresence >= .999f) navStageHandoff = false
+            val navPhase = rememberFooterPresencePhase(navPresence)
+            LaunchedEffect(navStageHandoff, navPhase.value, stageExit.active) {
+                if (navStageHandoff && !stageExit.active && navPhase.value == FooterPresencePhase.SETTLED) navStageHandoff = false
             }
-            val miniPresence by animateFloatAsState(
+            val miniPresence = animateFloatAsState(
                 targetValue = if (miniTarget || playerPanel.dragging) 1f else 0f,
                 animationSpec = if (motionReduced) snap()
                     else if (miniTarget) tween(
@@ -1082,10 +1083,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             )
             // During a pull, let the mini bar enter only in the last part of the travel.
             // It must not overlap the still-moving lyric shell.
-            val pullMiniPresence by remember(playerPanel,miniPresence) { derivedStateOf {
-                if (!playerPanel.initialized) miniPresence
-                else miniPresence * ((1f - playerPanel.progress) / .22f).coerceIn(0f, 1f)
-            } }
+            val miniPhase = rememberFooterPresencePhase(miniPresence)
+            fun pullMiniPresence() = if (!playerPanel.initialized) miniPresence.value
+                else miniPresence.value * ((1f - playerPanel.progress) / .22f).coerceIn(0f, 1f)
             // The stage owns the mini-player pixels during its exit. Drive that
             // incoming footer from the same exit clock instead of starting from
             // miniPresence's zero stage target and making the footer pop in.
@@ -1100,16 +1100,19 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             }
             // Release the handoff only after the footer's own presence has caught up, so
             // the next ordinary footer transition keeps its original slide.
-            LaunchedEffect(miniStageHandoff, miniPresence, playerPanel.initialized) {
-                if (miniStageHandoff && !stageExit.active && !playerPanel.initialized && miniPresence >= .999f) miniStageHandoff = false
+            LaunchedEffect(miniStageHandoff, miniPhase.value, playerPanel.initialized, stageExit.active) {
+                if (miniStageHandoff && !stageExit.active && !playerPanel.initialized && miniPhase.value == FooterPresencePhase.SETTLED) miniStageHandoff = false
             }
             fun miniVisualPresence() = when {
                 minimalBase -> minimalMorph?.miniAlpha() ?: immersiveMorph.miniAlpha()
                 stageExit.active -> miniExitPresence()
                 miniStageHandoff -> 1f
-                playerPanel.dragging -> pullMiniPresence
-                else -> miniPresence
+                playerPanel.dragging -> pullMiniPresence()
+                else -> miniPresence.value
             }
+            val miniVisibleDuringWebExit by remember(exitProgress) { derivedStateOf(structuralEqualityPolicy()) {
+                stageExit.active && !stageExit.minimal && miniExitPresence() > 0.001f
+            } }
             val pageFooterTops=if(footerHiddenForIme)emptyList()else listOf("nav","mini").mapNotNull{id->
                 if(!NativeFooterLayout.bottomBar(id,width))return@mapNotNull null
                 val footerRoute = if (stageRoute) browsingRoute else destination
@@ -1466,9 +1469,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 } }
                 val miniStageVisible by remember(miniStageOpacity) { derivedStateOf { miniStageOpacity.value > .001f } }
                 val retainFooter = when(id) {
-                    "nav" -> navTarget || navPresence > 0.001f
+                    "nav" -> navTarget || navPhase.value != FooterPresencePhase.HIDDEN
                     "mini" -> playerPanel.dragging ||
-                        (miniTarget || miniPresence > 0.001f || stageExit.active && !stageExit.minimal && miniVisualPresence() > 0.001f) &&
+                        (miniTarget || miniPhase.value != FooterPresencePhase.HIDDEN || miniVisibleDuringWebExit) &&
                         (minimalBase || destination != "stage" || miniStageVisible || stageExit.active || playerEntering)
                     else -> false
                 }
@@ -1515,7 +1518,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             val navScale = 0.96f + 0.04f * presence
                             scaleX = navScale; scaleY = navScale
                         } else if(id=="mini" && destination != "stage" && !pendingStageEntry && !stageExit.active && !miniStageHandoff) {
-                            translationY = with(density) { (NativeFooterLayout.MiniSlideOffsetDp * (1f - pullMiniPresence)).dp.toPx() }
+                            translationY = with(density) { (NativeFooterLayout.MiniSlideOffsetDp * (1f - pullMiniPresence())).dp.toPx() }
                         }
                     }
                     val actions: (String,Double)->Unit = actions@ { action,value ->
@@ -1524,7 +1527,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         if(NativeFooterLayout.imeHides(id,width,footerHiddenForIme))return@actions
                         if(id=="nav"&&destination=="settings"&&!settingsRoot&&width<840f)return@actions
                         if(id=="nav"&&(!navTarget||navVisualPresence()<0.85f))return@actions
-                        if(id=="mini"&&(!miniTarget||miniPresence<0.85f||destination=="stage"||pendingStageEntry||stageExit.active))return@actions
+                        if(id=="mini"&&(!miniTarget||miniPresence.value<0.85f||destination=="stage"||pendingStageEntry||stageExit.active))return@actions
                         val activeLive = live ?: surfaces[id]?.takeIf { it.enabled }
                         // seed 不是 live 控制条：只接受启动期导航，
                         // 缓存快照绝不触发业务命令（其余一律丢弃）。
