@@ -43,6 +43,7 @@ public class BackgroundContinuationTest {
         long lastRearmDelay;
         int rejectedAdoptionsLeft;
         boolean throwOnAdopt;
+        String lastUri;
 
         void offerInitial(String... songKeys) {
             for (String key : songKeys) queue.add(key);
@@ -60,6 +61,7 @@ public class BackgroundContinuationTest {
         @Override public boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation) {
             if (throwOnAdopt) throw new IllegalStateException("simulated queue failure");
             if (rejectedAdoptionsLeft > 0) { rejectedAdoptionsLeft--; return false; }
+            lastUri = uri;
             adopted.add(track.songKey);
             queue.add(track.songKey);
             if (ended) {
@@ -204,7 +206,16 @@ public class BackgroundContinuationTest {
         assertTrue("a live WebView must keep answering, not be raced by native", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.WAIT_FOR_JS,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, false, 500L, true, true, true)));
+                1, false, false, 500L, true, true, true)));
+    }
+
+    @Test public void aFreshButEmptyWindowDoesNotDelayNativeRecoveryAtEof() {
+        startBackgroundSession(6, 1);
+        engine.msSinceJsWindow = 25L;
+        engine.drain();
+        continuation.consider(engine, "empty-window");
+        assertEquals("song-1", engine.currentSongKey());
+        assertFalse(engine.ended());
     }
 
     @Test
@@ -429,8 +440,21 @@ public class BackgroundContinuationTest {
         for(Runnable action:engine.pendingMain)action.run();
         assertTrue(engine.adopted.isEmpty());
     }
+    @Test public void reorderingWhileResolvingSelectsTheNewSuccessorEvenIfTheOldOneStillExists() {
+        startBackgroundSession(6, 1);
+        engine.deferMain = true;
+        engine.drain();
+        continuation.consider(engine, "drained");
+        List<NativePlaylist.Track> reordered = ledger(6);
+        java.util.Collections.swap(reordered, 1, 2);
+        NativePlaylist.get().replace(reordered, NativePlaylist.Mode.SEQUENCE, false, 0L, "reorder");
+        engine.deferMain = false;
+        engine.pendingMain.remove(0).run();
+        assertEquals(java.util.List.of("song-2"), engine.adopted);
+        assertFalse(engine.ended());
+    }
     @Test public void tenThirtyAndFiftyTracksContinueWithNoJsCallbacks() throws Exception {
-        for(int total:new int[]{10,30,50}) {
+        for(int total:new int[]{10,20,30,50}) {
             setUp();startBackgroundSession(total,1);
             for(int i=0;i<total-1;i++){engine.drain();continuation.consider(engine,"drained");assertFalse(engine.ended());}
             assertEquals(total-1,engine.adopted.size());

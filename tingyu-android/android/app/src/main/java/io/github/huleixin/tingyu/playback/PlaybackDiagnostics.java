@@ -65,8 +65,28 @@ public final class PlaybackDiagnostics {
         } catch (Exception ignored) {
             // The trail is best effort; a failure here must never block app start.
         }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            final Context application = app;
+            final int processEpoch = epoch;
+            new Thread(() -> notePreviousProcessExit(application, processEpoch), "tingyu-playback-exit").start();
+        }
     }
 
+    /** Ask Android once per process and record only the system classification for our own process. */
+    private static void notePreviousProcessExit(Context context, int processEpoch) {
+        try {
+            android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+            if (manager == null) return;
+            for (android.app.ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 8)) {
+                if (!android.app.Application.getProcessName().equals(exit.getProcessName())) continue;
+                note("previous-process-exit", new JSONObject().put("epoch", processEpoch)
+                    .put("reason", exit.getReason()).put("exitTimestampMs", exit.getTimestamp()));
+                return;
+            }
+        } catch (Exception ignored) {
+            // Some devices do not expose exit history.
+        }
+    }
     /** Callers must only pass anonymous fields; URLs/credentials are never accepted here. */
     public static synchronized void note(String type, JSONObject data) {
         if (prefs == null || lanes == null) return;

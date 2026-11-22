@@ -66,6 +66,7 @@ public class NativeCachedContinuationTest {
         player.setMediaItem(new MediaItem.Builder().setMediaId("song-0").setUri("https://cdn.example/current.flac").build());
         engineField("sourceId", "background-fixture"); engineField("songKey", "song-0");
         engineField("desiredPaused", false);
+        player.setPlayWhenReady(true);
     }
 
     @After public void tearDown() throws Exception {
@@ -93,6 +94,11 @@ public class NativeCachedContinuationTest {
         assertEquals(file, cache.lookup(key));
         assertEquals(-1L, engine.msSinceJsWindow());
         int before = continuation.takeoversForTest();
+        player.setPlayWhenReady(false);
+        continuation.consider(engine, "paused-output");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, player.getMediaItemCount());
+        player.setPlayWhenReady(true);
         continuation.consider(engine, "background-tick");
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(2, player.getMediaItemCount());

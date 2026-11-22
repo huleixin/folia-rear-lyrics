@@ -93,6 +93,29 @@ describe('nativePlaylistSync', () => {
         resetNativePlaylistSyncForTest();
     });
 
+    it('keeps the entire sequential order when starting in the middle of a looping queue', async () => {
+        const queue = [song('a'), song('b'), song('c')];
+        await syncNativePlaylist({ song: queue[1], queue, loop: 'all', shuffle: false, quality: 'high' });
+        expect(lastPlaylist().tracks.map(item => item.songKey)).toEqual(['online:qq:a', 'online:qq:b', 'online:qq:c']);
+        expect(lastPlaylist().mode).toBe('all');
+    });
+
+    it('resyncs Android local handles as library data loads without giving online songs local resources', async () => {
+        const localId = 'android-media-42';
+        const local = { ...Object(song(localId)), sourceRef: { kind: 'local', mediaId: localId } };
+        const queue = [local, song(localId)];
+        const options = { song: local, queue, loop: 'off', shuffle: false, quality: 'high' } as const;
+        await syncNativePlaylist(options);
+        expect(lastPlaylist().tracks[0]).not.toHaveProperty('providerData');
+        await syncNativePlaylist({ ...options, localSongs: [{ id: localId, nativeAudioRef: '42' }] as never });
+        expect(setNativePlaylist).toHaveBeenCalledTimes(2);
+        expect(lastPlaylist().tracks[0]).toMatchObject({
+            songKey: `local:${localId}`, mediaId: localId, providerId: 'local',
+            providerData: { localAudioRef: '42' },
+        });
+        expect(lastPlaylist().tracks[1].providerData).not.toHaveProperty('localAudioRef');
+    });
+
     it('hands the current track plus its successors, in order', async () => {
         const queue = [song('a'), song('b'), song('c')];
         await syncNativePlaylist({ song: queue[0], queue, loop: 'off', shuffle: false, quality: 'high' });

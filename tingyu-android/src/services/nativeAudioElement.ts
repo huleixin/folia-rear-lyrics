@@ -116,7 +116,16 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         }
         if(value.status===3){ready=4;if(!metadata){metadata=true;event('loadedmetadata');event('loadeddata');event('canplay');}}
         if(value.type==='seeked'){event('seeked');event('timeupdate');}
-        if(value.status===4){const finished=!ended;ended=true;paused=true;playing=false;if(finished)event('ended');return;}
+        if(value.status===4){
+            if(value.awaitingNext||value.continuationUnavailable){
+                // Native still owns this boundary. The normal ended handler would start a second JS advance.
+                ended=false;playing=false;
+                if(value.continuationUnavailable){if(!paused){paused=true;event('pause');}}
+                else if(!value.paused){paused=false;if(wasPlaying)event('waiting');}
+                return;
+            }
+            const finished=!ended;ended=true;paused=true;playing=false;if(finished)event('ended');return;
+        }
         if(value.sequence>=lastIntent||value.external){
             if(value.external)requestedPlaying=!value.paused;
             const previous=paused;paused=value.paused;

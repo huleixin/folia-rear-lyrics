@@ -23,6 +23,7 @@ public final class ResolverRegistry {
     private ResolverRegistry() {
         // 顺序即优先级：先洛雪脚本（用户真正在用的音源），再平台原版解析器，最后是
         // 没有原生等价物的兜底说明。
+        resolvers.add(new AndroidLocalResolver());
         resolvers.add(new LxNativeResolver());
         resolvers.add(QqResolver.fromCredentials());
         resolvers.add(NeteaseResolver.fromCredentials());
@@ -40,6 +41,7 @@ public final class ResolverRegistry {
     public synchronized void refresh() {
         fallback = new OriginalPlaybackFallback(new BackupCatalog()::search);
         resolvers.clear();
+        resolvers.add(new AndroidLocalResolver());
         resolvers.add(new LxNativeResolver());
         resolvers.add(QqResolver.fromCredentials());
         resolvers.add(NeteaseResolver.fromCredentials());
@@ -81,6 +83,7 @@ public final class ResolverRegistry {
      */
     public synchronized SourceResolver forTrack(NativePlaylist.Track track) {
         if (track == null) return null;
+        if ("local".equals(track.providerId)) return forProvider("local");
         SourceRouting.Kind kind = SourceRouting.kindOf(track.sourceId);
         if (kind == SourceRouting.Kind.LX) {
             // 用户选了洛雪：只有洛雪能答。脚本没装时它明确回 SCRIPT_NOT_INSTALLED，
@@ -214,6 +217,7 @@ public final class ResolverRegistry {
         if (track == null) return false;
         SourceResolver resolver = forTrack(track);
         if (resolver == null) return false;
+        if (resolver instanceof AndroidLocalResolver) return !AndroidLocalResolver.audioRef(track).isEmpty();
         // LxScriptResolver 是"明确没有原生等价物"的说明，不是可执行解析器。
         if (resolver instanceof LxScriptResolver) return false;
         // 洛雪链路：脚本没装就别接管，让它在诊断里说出 SCRIPT_NOT_INSTALLED。
@@ -245,6 +249,7 @@ public final class ResolverRegistry {
         // Fake primary resolvers must never accidentally start live catalog requests.
         fallback = new OriginalPlaybackFallback((provider, query) -> List.of());
         resolvers.clear();
+        resolvers.add(new AndroidLocalResolver());
         resolvers.add(new LxNativeResolver());
         resolvers.add(new LxScriptResolver());
     }

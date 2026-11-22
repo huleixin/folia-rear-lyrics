@@ -66,7 +66,7 @@ export function useNativeQueuedPlayback(
     // 所以必须在前台每次渲染都保持最新；同步签名未变时不会重复下发。
     useEffect(() => {
         if (!enabled || context !== 'main') return;
-        void syncNativePlaylist({ song, queue, loop, shuffle, quality });
+        void syncNativePlaylist({ song, queue, loop, shuffle, quality, localSongs });
         void syncResolverCredentials();
         void syncNeteaseResolverCredentials();
         void syncKugouResolverCredentials();
@@ -74,7 +74,7 @@ export function useNativeQueuedPlayback(
         void syncQishuiResolverCredentials();
         // 阶段 B（洛雪）：脚本本身也要交给原生，否则后台没人能跑它。
         void syncLxScriptToNative();
-    }, [enabled, context, song, queue, loop, shuffle, quality, lx]);
+    }, [enabled, context, song, queue, loop, shuffle, quality, lx, localSongs]);
 
     // 只改模式也要单独同步：换代次会作废在飞的原生解析，避免"已切单曲循环还去取下一首"。
     useEffect(() => {

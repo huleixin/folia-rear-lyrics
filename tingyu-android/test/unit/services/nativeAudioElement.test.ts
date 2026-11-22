@@ -49,6 +49,23 @@ it('restores selected formats from native snapshots and discards the previous so
         await f.adapter.dispose();
     }
 });
+it('lets the native queue finish a drained handoff without starting browser autoplay', async () => {
+    const f = await fixture(), ended = vi.fn(), waiting = vi.fn(), pause = vi.fn();
+    f.element.addEventListener('ended', ended);
+    f.element.addEventListener('waiting', waiting);
+    f.element.addEventListener('pause', pause);
+    try {
+        f.state({ playing: true, paused: false });
+        f.state({ status: 4, paused: false, awaitingNext: true });
+        expect(waiting).toHaveBeenCalledOnce();
+        expect(f.element.ended).toBe(false);
+        f.state({ status: 4, paused: false, continuationUnavailable: true });
+        expect(ended).not.toHaveBeenCalled();
+        expect(pause).toHaveBeenCalledOnce();
+        f.state({ status: 4 });
+        expect(ended).toHaveBeenCalledOnce();
+    } finally { await f.adapter.dispose(); }
+});
 it('reconciles a native auto-transition once without ending, seeking or restarting the old track',async()=>{
     const f=await fixture(),transition=vi.fn(),ended=vi.fn();
     window.addEventListener('tingyu-native-queue-track',transition);f.element.addEventListener('ended',ended);

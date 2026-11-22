@@ -129,6 +129,15 @@ public final class LocalAudioServer {
 
     public int ensureStarted()throws IOException{return start();}
 
+    /** Rebuild the same loopback URL used by foreground local playback from an Android handle. */
+    public String resolveLocalAudio(String ref) throws IOException {
+        // Validate the existing MediaStore, imported-file or SAF grant before giving Media3 a URL.
+        try (InputStream stream = LocalAudioAccess.open(context, ref)) {
+            return "http://127.0.0.1:" + start() + AUDIO_PATH_PREFIX
+                + java.net.URLEncoder.encode(ref, "UTF-8");
+        }
+    }
+
     int getPort() {
         return port;
     }

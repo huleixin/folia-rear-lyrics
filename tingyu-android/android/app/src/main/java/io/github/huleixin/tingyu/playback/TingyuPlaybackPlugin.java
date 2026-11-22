@@ -306,6 +306,7 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             String anchor=NativeAudioEngine.currentKey();
             recovery.io.execute(() -> {try{recovery.store.nativeOrder(savedOrder,savedMode,call.getData().optBoolean("loopAll"),anchor);}catch(Exception error){PlaybackSessionPersistence.note("save-failed","");}});
             call.resolve(new JSObject().put("generation",generation).put("size",tracks.size()));
+            NativeAudioEngine.logicalPlaylistChanged();
             prefetchAfterPlaylistSync(tracks);
         }
         catch(Exception error){call.reject("同步逻辑歌单失败："+error.getClass().getSimpleName());}
@@ -392,6 +393,7 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 if(state!=null)persistence.observe(state.optString("songKey"),Math.round(state.optDouble("position")*1000),state.optBoolean("paused"),"mode");
             });
             call.resolve(new JSObject().put("generation",generation));
+            NativeAudioEngine.logicalPlaylistChanged();
         }
         catch(Exception error){call.reject("设置播放模式失败："+error.getClass().getSimpleName());}
     }

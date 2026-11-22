@@ -13,7 +13,7 @@ import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import { primeNativeLyricsForSongs, LYRIC_PRIME_AHEAD } from './nativeLyricPriming';
 import { resolveNativePlayerArtwork, subscribeNativePlayerArtwork } from './nativeCoverThumbnail';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
-import type { SongResult } from '../types';
+import type { LocalSong, SongResult } from '../types';
 import type { AudioQualityPreference } from '../types/onlineMusic';
 
 // src/services/nativePlaylistSync.ts
@@ -127,13 +127,15 @@ const trackPayload = (song: SongResult, warm = false): NativePlaylistTrackPayloa
     if (!songKey) return null;
     const ref = getPlaybackSourceRef(song);
     const online = ref?.kind === 'online' ? ref : null;
-    const providerId = online?.providerId ?? '';
-    const sourceId=selectedSourceId(providerId);
+    const localId = ref.kind === 'local' ? ref.mediaId : '';
+    const localAudioRef = localRefs.get(localId);
+    const providerId = online?.providerId ?? (localId ? 'local' : '');
+    const sourceId=localId ? '' : selectedSourceId(providerId);
     const lxAudio=sourceId.startsWith('lx:')||providerId.startsWith('lx-');
     return {
         songKey,
         providerId,
-        mediaId: online?.mediaId ?? '',
+        mediaId: online?.mediaId ?? localId,
         title: titleOf(song),
         artist: artistOf(song),
         album: albumOf(song),
@@ -147,7 +149,7 @@ const trackPayload = (song: SongResult, warm = false): NativePlaylistTrackPayloa
             audioCacheRoute:getAudioCacheRoute(),
             audioCacheKeys:Object.fromEntries((['standard','high','lossless','hires'] as const).map(q=>[q,getPersistentAudioKey(song,q)])),
             fallbackArtists: (song.artists ?? []).map(artist => artist.name).filter(Boolean),
-        } as Record<string, unknown> } : {}),
+        } as Record<string, unknown> } : localAudioRef ? { providerData: { localAudioRef } } : {}),
     };
 };
 
@@ -201,6 +203,8 @@ const previousSong = (
 };
 
 let lastSignature = '';
+let lastLocalSongs: readonly LocalSong[] | undefined;
+let localRefs = new Map<string, string>();
 let activeArtwork = new Set<string>();
 let artworkTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -215,8 +219,16 @@ export const syncNativePlaylist = async (options: {
     loop: 'off' | 'all' | 'one';
     shuffle: boolean;
     quality: AudioQualityPreference;
+    localSongs?: readonly LocalSong[];
 }): Promise<void> => {
-    const { song, queue, loop, shuffle, quality } = options;
+    const { song, queue, loop, shuffle, quality, localSongs } = options;
+    if (localSongs && localSongs !== lastLocalSongs) {
+        lastLocalSongs = localSongs;
+        localRefs = new Map();
+        for (const local of localSongs) {
+            if (local.nativeAudioRef) localRefs.set(local.id, local.nativeAudioRef);
+        }
+    }
     if(!recoveryReady())return;
     if(song&&keepLiveQueue(queue,getPlaybackSongKey(song),resolveMode(loop,shuffle)))return;
     if (!song) return;
@@ -227,18 +239,25 @@ export const syncNativePlaylist = async (options: {
     const byKey = new Map(queue.map(item => [getPlaybackSongKey(item), item]));
     const complete = shuffle && shufflePlayback.active()
         ? shufflePlayback.recoveryOrder().map(key => byKey.get(key)).filter((item): item is SongResult => !!item)
-        : [song, ...ordered];
+        : byKey.has(currentKey) ? queue : [song];
     // 当前曲目本身也要在列表里，原生才能用它做锚点找到位置。
     const previous = previousSong(queue, currentKey, shuffle, loop);
     const warmSongs = [song, ...ordered.slice(0, 2), ...(previous ? [previous] : [])];
     const warmKeys = new Set(warmSongs.map(getPlaybackSongKey));
     activeArtwork = new Set(warmSongs.map(item => artworkOf(item)).filter(Boolean));
     const tracks: NativePlaylistTrackPayload[] = [];
+    const seen = new Set<string>();
     const head = trackPayload(song, true);
-    if (head && !complete.some(item => getPlaybackSongKey(item) === currentKey)) tracks.push(head);
+    if (head && !complete.some(item => getPlaybackSongKey(item) === currentKey)) {
+        tracks.push(head);
+        seen.add(head.songKey);
+    }
     for (const next of complete) {
         const payload = trackPayload(next, warmKeys.has(getPlaybackSongKey(next)));
-        if (payload && !tracks.some(item => item.songKey === payload.songKey)) tracks.push(payload);
+        if (payload && !seen.has(payload.songKey)) {
+            tracks.push(payload);
+            seen.add(payload.songKey);
+        }
     }
     const mode = resolveMode(loop, shuffle);
     // 上一首：封面堆叠右滑要放入的那张，以及"能不能往右滑"的判定。
@@ -248,7 +267,7 @@ export const syncNativePlaylist = async (options: {
         String(shuffle),
         quality,
         currentKey,
-        tracks.map(item => item.songKey).join('>'),
+        JSON.stringify(tracks.map(item => [item.songKey, item.sourceId, item.providerData?.localAudioRef])),
         previousPayload?.songKey ?? '',
         ...tracks.filter(item => warmKeys.has(item.songKey)).map(item => item.artwork),
         previousPayload?.artwork ?? '',
@@ -277,6 +296,7 @@ export const syncNativePlaylist = async (options: {
         // LYRIC_PRIME_AHEAD 首，不发网络请求，失败静默。
         void primeNativeLyricsForSongs(ordered.slice(0, LYRIC_PRIME_AHEAD), quality);
     } catch {
+        if (lastSignature === signature) lastSignature = '';
         // 同步是增强：失败时原生只是拿不到逻辑歌单，原有 JS 通道照旧。
     }
 };
@@ -405,6 +425,8 @@ export const syncQishuiResolverCredentials = async (): Promise<void> => {
 /** 测试用：忘掉上一次的签名，强制下一次同步真的下发。 */
 export const resetNativePlaylistSyncForTest = (): void => {
     lastSignature = '';
+    lastLocalSongs = undefined;
+    localRefs.clear();
     activeArtwork.clear();
     clearTimeout(artworkTimer);
     artworkTimer = undefined;

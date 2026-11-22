@@ -956,7 +956,9 @@ public class FoliaPlaybackService extends Service {
         // session: report buffering so the system panel does not tear the session down while
         // the next resolved items are on their way.
         boolean bridging = !playing && io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForNext();
+        boolean continuationUnavailable = io.github.huleixin.tingyu.playback.NativeAudioEngine.isContinuationUnavailable();
         int state = playing ? PlaybackState.STATE_PLAYING
+            : continuationUnavailable ? PlaybackState.STATE_ERROR
             : bridging ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED;
         PlaybackState.Builder builder = new PlaybackState.Builder()
             .setActiveQueueItemId(queueId(songKey))
@@ -969,6 +971,7 @@ public class FoliaPlaybackService extends Service {
                     | PlaybackState.ACTION_SEEK_TO
             )
             .setState(state, position, playing ? io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaSpeed(songKey) : 0f);
+        if (continuationUnavailable) builder.setErrorMessage("暂时无法加载下一首，可重试播放");
         if (ColorOsLyricBridge.isSupported() && ColorOsLyricBridge.hasTranslationFor(songKey)) {
             builder.addCustomAction(new PlaybackState.CustomAction.Builder(
                 ColorOsLyricBridge.ACTION_TOGGLE_TRANSLATION,

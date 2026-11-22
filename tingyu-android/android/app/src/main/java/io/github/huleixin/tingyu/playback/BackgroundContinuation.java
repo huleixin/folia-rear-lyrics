@@ -140,6 +140,8 @@ public final class BackgroundContinuation {
         if (!facts.ledgerCanDecide) return Decision.FALLBACK_TO_JS;
         if (!facts.ledgerHasNext) return Decision.STOP;
         if (!facts.resolvableNatively) return Decision.FALLBACK_TO_JS;
+        // A drained Media3 window needs a successor now. A recent bridge reply may have added zero items.
+        if (facts.ended || facts.remaining == 0) return Decision.TAKE_OVER;
         // JS 刚答过话就别抢。msSinceJsWindow == -1 表示从没答过，视作沉默。
         boolean jsQuiet = facts.msSinceJsWindow < 0 || facts.msSinceJsWindow >= JS_GRACE_MS;
         return jsQuiet ? Decision.TAKE_OVER : Decision.WAIT_FOR_JS;
@@ -428,9 +430,16 @@ public final class BackgroundContinuation {
             if (requestId == activeRequestId) resolving = false;
             // Main-loop delivery is another async boundary: Pause/Next may have cancelled us meanwhile.
             if (!isCurrentRequest(requestId, track.songKey) || host.desiredPaused()
-                    || !anchor.equals(host.currentSongKey()) || !NativePlaylist.get().contains(track.songKey)) {
+                    || !anchor.equals(host.currentSongKey())) {
                 PlaybackDiagnostics.note("continuation-stale-delivery", new com.getcapacitor.JSObject()
                     .put("requestId", requestId).put("song", PlaybackDiagnostics.anonKey(track.songKey)));
+                return;
+            }
+            if (!isPlannedSuccessor(anchor, track) || !quality.equals(QualityPreference.get())) {
+                PlaybackDiagnostics.note("continuation-stale-delivery", new com.getcapacitor.JSObject()
+                    .put("requestId", requestId).put("song", PlaybackDiagnostics.anonKey(track.songKey))
+                    .put("reason", "order-source-or-quality-changed"));
+                consider(host, "plan-changed");
                 return;
             }
             if (host.queueContains(track.songKey)) {
@@ -457,6 +466,17 @@ public final class BackgroundContinuation {
             long backoff = noteFailure(budgetKey, SourceResolution.Status.FAILURE, "adopt");
             if (backoff >= 0) host.rearmSupervision(backoff);
         });
+    }
+
+    /** Metadata-only generations preserve the lookup; order or source changes invalidate it. */
+    static boolean isPlannedSuccessor(String anchor, NativePlaylist.Track resolved) {
+        NativePlaylist.Step next = NativePlaylist.get().advance(anchor);
+        return next.outcome == NativePlaylist.Outcome.ADVANCE && next.hasTrack()
+            && next.track.songKey.equals(resolved.songKey)
+            && next.track.sourceId.equals(resolved.sourceId)
+            && next.track.providerId.equals(resolved.providerId)
+            && next.track.mediaId.equals(resolved.mediaId)
+            && next.track.providerData.equals(resolved.providerData);
     }
 
     // ------------------------------------------------------------------ budget internals
