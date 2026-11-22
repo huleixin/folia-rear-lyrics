@@ -149,6 +149,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     public boolean isReleased(){return released;}
     private volatile String songKey="";
     private volatile String songUri="";
+    private MediaItem formatItem;
+    private androidx.media3.common.Tracks sourceTracks;
     private final PowerManager.WakeLock handoffWake;
     private boolean endedHandoff;
     private long sequence,fadeGeneration,eventRevision;
@@ -295,6 +297,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             @Override public void onTracksChanged(androidx.media3.common.Tracks tracks){
                 // 音轨规格变化（换歌 / 换质 / 解码器切换）立刻把最新快照递给 JS：
                 // 上一首歌的规格不允许残留到下一首的标签上。
+                formatItem=player.getCurrentMediaItem();sourceTracks=tracks;
                 if(decoderClaimed||sourceId.isEmpty())return;
                 emit("audio-spec",false);
             }
@@ -554,6 +557,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     outgoing.player.addListener(engineListener);throw error;
                 }
                 activeDeck=incoming;player=incoming.player;spectrum=incoming.spectrum;
+                formatItem=player.getCurrentMediaItem();sourceTracks=player.getCurrentTracks();
                 spectrum.enabled=analysisRequested;
                 player.addListener(engineListener);attachSleepTimer();
                 engineListener.onMediaItemTransition(player.getCurrentMediaItem(),Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);
@@ -632,7 +636,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     .put("remaining",Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1)));
                 return new JSObject().put("accepted",true);
             }
-            mixer.cancel();sourceId="";songKey=wantKey;endedHandoff=false;sequence=seq;failure=null;networkRetries=0;urlRefreshRetries=0;urlRefreshInFlight=false;retryGeneration++;desiredPaused=true;cancelFade();player.pause();
+            mixer.cancel();sourceId="";songKey=wantKey;songUri=url;endedHandoff=false;sequence=seq;failure=null;networkRetries=0;urlRefreshRetries=0;urlRefreshInFlight=false;retryGeneration++;desiredPaused=true;cancelFade();player.pause();
         BackgroundContinuation.get().cancel();
             // A new source starts a new continuation story; the window command that follows
             // re-declares it. The generation is never invented here - JS owns that counter.
@@ -1727,7 +1731,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             if (type.equals("clock")) shuffleClockKey = songKey;
         }
         // 只读的当前音轨规格快照：随 state 帧走（状态变化即携带），换轨/换质不残留。
-        if(type.equals("state")||type.equals("audio-spec")){
+        if(type.equals("state")||type.equals("audio-spec")||type.equals("snapshot")
+                ||type.equals("session-reuse")||type.equals("queue-transition")||type.equals("load")){
             JSObject spec=audioSpecSnapshot();
             if(spec!=null)value.put("audioSpec",spec);
         }
@@ -1766,31 +1771,23 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
      */
     private JSObject audioSpecSnapshot(){
         try{
-            androidx.media3.common.Tracks tracks=player.getCurrentTracks();
+            MediaItem current=player.getCurrentMediaItem();
+            if(decoderClaimed||failure!=null||sourceId.isEmpty()||current==null||current!=formatItem
+                    ||!songKey.equals(current.mediaId))return null;
+            androidx.media3.common.Tracks tracks=sourceTracks;
             if(tracks==null)return null;
             androidx.media3.common.Format selected=null;
             for(androidx.media3.common.Tracks.Group group:tracks.getGroups()){
                 if(group.getType()!=C.TRACK_TYPE_AUDIO)continue;
                 for(int i=0;i<group.length;i++){
-                    if(group.isTrackSelected(i)){selected=group.getTrackFormat(i);break;}
+                    if(group.isTrackSelected(i)){
+                        if(selected!=null)return null; // An adaptive selection can contain several distinct formats.
+                        selected=group.getTrackFormat(i);
+                    }
                 }
-                if(selected!=null)break;
             }
-            if(selected==null||selected.sampleMimeType==null)return null;
-            JSObject spec=new JSObject();
-            spec.put("songKey",songKey).put("sourceId",sourceId).put("confirmed",true);
-            spec.put("mime",selected.sampleMimeType);
-            spec.put("codecs",selected.codecs==null?"":selected.codecs);
-            spec.put("sampleRate",selected.sampleRate).put("channels",selected.channelCount);
-            if(selected.bitrate!=androidx.media3.common.Format.NO_VALUE&&selected.bitrate>0)spec.put("bitrate",selected.bitrate);
-            // 原始位深：Media3 的 Format 不暴露 bitsPerSample（pcmEncoding 是解码后 PCM，不能混用），
-            // 所以快照里没有位深字段 —— 无法可靠获得的信息一律不给，JS 侧判定只用电量充分的证据。
-            spec.put("capturedAtMs",System.currentTimeMillis());
-            android.util.Log.i("TingyuQuality","audio-spec mime="+selected.sampleMimeType
-                +" codecs="+selected.codecs+" sr="+selected.sampleRate+" ch="+selected.channelCount
-                +" bitrate="+(selected.bitrate==androidx.media3.common.Format.NO_VALUE?-1:selected.bitrate)
-                +" song="+PlaybackDiagnostics.anonKey(songKey));
-            return spec;
+            JSObject spec=SourceAudioFormat.fromSelectedTrack(selected);
+            return spec==null?null:spec.put("songKey",songKey).put("sourceId",sourceId).put("confirmed",true);
         }catch(Exception ignored){return null;}
     }
     private void putQueueSupervision(JSObject value){        value.put("queueItems",player.getMediaItemCount()).put("queueIndex",player.getCurrentMediaItemIndex())

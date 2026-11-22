@@ -11,10 +11,8 @@ import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore
 import { openSettings, useSettingsModalStore } from '../stores/useSettingsModalStore';
 import i18n from '../i18n/config';
 import { flushNativeShellRoute, scheduleNativeShellRoute } from '../services/nativeShellCommit';
-import { resolveQualityBadges } from '../components/app/overlays/minimal-stage/minimalQuality';
 import { resolvePlayingQualityLevel } from '../components/app/overlays/minimal-stage/qualityBadgeSpecs';
-import { getCatalogBadges } from '../utils/catalogAudioLabels';
-import { nativeAudioSpecStore } from '../services/nativeAudioElement';
+import { selectPlayingAudioFormat, usePlayingAudioFormat } from '../services/playingAudioFormat';
 import {
     isWebManagedArtworkUrl,
     prewarmNativePlayerArtwork,
@@ -155,6 +153,8 @@ export function useNativeMinimalPlayer({
     const publishedTrackKey = useRef('');
     const publishRef = useRef<() => void>(() => undefined);
 
+    useEffect(() => usePlayingAudioFormat.subscribe(() => publishRef.current()), []);
+
     useEffect(() => usePlayerViewModeStore.subscribe((state, previous) => {
         if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition) publishRef.current();
     }), []);
@@ -176,17 +176,8 @@ export function useNativeMinimalPlayer({
             ? getPlaybackSongKey(song.track)
             : currentControls.trackNavigation?.currentTrackKey ?? '';
         const position = currentControls.currentTime?.get?.() ?? 0;
-        const badges = resolveQualityBadges(song?.track?.catalogAudioSpecs, currentControls.audioSrc);
-        const quality = badges
-            .map(badge => (badge.id === 'spec' ? i18n.t(`catalogAudioSpecs.${badge.value}`) : badge.value))
-            .join(' · ');
-        // 音质等级：Media3 所选音轨的源 Format 优先（真实编码/采样率/位深/码率），
-        // URL 扩展名只是兼容通道兜底；目录声明永远不升级播放页。
-        const playingQuality = resolvePlayingQualityLevel(
-            song?.track?.catalogAudioSpecs,
-            currentControls.audioSrc,
-            nativeAudioSpecStore.value,
-        );
+        const playingQuality = resolvePlayingQualityLevel(selectPlayingAudioFormat(song?.track, currentControls.audioSrc));
+        const quality = playingQuality?.labelOverride ?? '';
         const qualityLevel = playingQuality?.level ?? '';
         const likeContext = currentControls.slotContext;
         return {
@@ -211,12 +202,10 @@ export function useNativeMinimalPlayer({
             // the same state is 'off'. One mapping, in one direction.
             mode: toNativeMode(resolvePlaybackMode(currentControls.shuffleEnabled, currentControls.loopMode)),
             quality,
-            qualityGold: badges.some(badge => badge.tone === 'gold'),
+            qualityGold: qualityLevel === 'flac' || qualityLevel === 'hires',
             qualityLevel,
             qualityLabelOverride: playingQuality?.labelOverride ?? '',
-            catalogVersions: getCatalogBadges(song?.track ?? {}, i18n.t)
-                .filter(badge => badge.id === 'dolby' || badge.id === 'dts' || badge.id === 'jyeffect' || badge.id === 'sky')
-                .map(badge => badge.label).join(','),
+            catalogVersions: '',
             qualityMode: QUALITY_LABELS[useAudioSettingsStore.getState().audioQuality],
             effectsOn: useAudioSettingsStore.getState().audioEqualizerSettings.enabled,
             // 和 palette 用同一个 light：页面主题只有一个来源。

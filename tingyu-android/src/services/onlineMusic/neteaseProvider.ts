@@ -55,6 +55,16 @@ const mapQuality = (quality: AudioQualityPreference): string => {
     return quality;
 };
 
+function returnedNeteaseQuality(level: unknown): AudioQualityPreference | undefined {
+    switch (level) {
+        case 'standard': return 'standard';
+        case 'higher': case 'exhigh': return 'high';
+        case 'lossless': return 'lossless';
+        case 'hires': return 'hires';
+        default: return undefined;
+    }
+}
+
 /** 诊断只回报主机名：播放地址带着签名与 token，整条写进报告没必要。 */
 const mediaHostOf = (url: string): string => {
     try {
@@ -435,7 +445,8 @@ export const neteaseProvider: OnlineMusicProvider = {
             return {
                 url: await proxyNativeRemoteAudioUrl(url),
                 fetchedAt: Date.now(),
-                quality,
+                quality: returnedNeteaseQuality(raw?.level) ?? quality,
+                qualityVerified: false,
                 ...(trackGain === undefined ? {} : { replayGain: { trackGain } }),
             };
         },

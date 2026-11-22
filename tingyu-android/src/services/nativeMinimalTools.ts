@@ -3,7 +3,8 @@ import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
-import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { selectPlayingAudioFormat } from './playingAudioFormat';
+import { describePlayingAudioFormat } from '../utils/actualAudioFormat';
 import { readLyricFile } from '../utils/lyrics/lyricFileDecoding';
 import { pickNativeSettingsFiles } from './nativeSettingsFilePicker';
 import { canUseComposeChrome, chromeNative } from './nativeChrome';
@@ -143,11 +144,9 @@ export async function openNativeToolPage(page: NativeToolPage): Promise<boolean>
 function buildQualitySnapshot() {
     const tools = useAudioToolsStore.getState();
     const settings = useAudioSettingsStore.getState();
-    const song = usePlaybackStore.getState().currentSong;
+    const { currentSong: song, audioSrc } = usePlaybackStore.getState();
     const local = song ? isLocalPlaybackSong(song) || !!resolveNavidromePlaybackCarrier(song) : false;
-    const actual = tools.actual && song && tools.actual.key === getPlaybackSongKey(song)
-        ? (tools.actual.verified===false ? `音源请求 ${QUALITY_LABELS[tools.actual.quality]}（实际未验证）` : QUALITY_LABELS[tools.actual.quality] ?? tools.actual.quality)
-        : local ? '原文件' : '未确认（可能来自缓存）';
+    const actual = describePlayingAudioFormat(selectPlayingAudioFormat(song, audioSrc));
     return {
         current: settings.audioQuality,
         currentLabel: QUALITY_LABELS[settings.audioQuality] ?? settings.audioQuality,

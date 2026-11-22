@@ -812,6 +812,7 @@ describe('qqProvider', () => {
             url: 'https://audio.example.test/song.mp3',
             fetchedAt: expect.any(Number),
             quality: 'high',
+            qualityVerified: false,
         });
         expect(requestMock.mock.calls).toEqual([
             ['song_info', { songmid: '003rJSwm3TechU' }],
@@ -947,6 +948,7 @@ describe('qqProvider', () => {
                 url: 'https://audio.example.test/song.mp3',
                 fetchedAt: expect.any(Number),
                 quality: 'lossless',
+                qualityVerified: false,
             });
             expect(requestMock).toHaveBeenCalledTimes(2);
         });

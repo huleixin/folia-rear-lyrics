@@ -117,15 +117,15 @@ internal fun MinimalPlayerTools(
 }
 
 /** 只读真实流信息，偏好档位 qualityMode 不能冒充当前播放音质。 */
-internal fun currentQualityLabel(controls: MinimalControls): String = when (QualityLevel.fromWire(controls.qualityLevel)) {
+internal fun currentQualityLabel(controls: MinimalControls): String = controls.qualityLabelOverride.ifBlank { when (QualityLevel.fromWire(controls.qualityLevel)) {
     QualityLevel.STANDARD -> "标准"
     QualityLevel.HQ -> "HQ"
-    QualityLevel.FLAC -> controls.qualityLabelOverride.ifBlank { "FLAC" }
+    QualityLevel.FLAC -> "FLAC"
     QualityLevel.HIRES -> "Hi-Res"
     QualityLevel.MASTER -> "臻品母带"
     QualityLevel.SPATIAL -> "空间音频"
     null -> controls.quality.ifBlank { "音质" }
-}
+} }
 
 private fun modeLabel(mode: String): String = when (mode) {
     "all" -> "列表循环"

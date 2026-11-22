@@ -5,7 +5,7 @@ import { catalogBadgePageFields, getCatalogBadges } from '../../../utils/catalog
 // src/library/suites/mobile/MobileSongSubtitle.tsx
 // 歌单 / 搜索 / 歌手详情等移动端歌曲行的副标题。
 // Compact catalog badges share their semantic model with native Compose song rows.
-export default function MobileSongSubtitle({ artist, song, t }: { artist: string; song: Pick<SongResult, 'catalogAudioSpecs' | 'catalogAccess'>; t: TFunction }) {
+export default function MobileSongSubtitle({ artist, song, t }: { artist: string; song: Pick<SongResult, 'catalogAudioSpecs' | 'catalogAccess' | 'fileAudioFormat'>; t: TFunction }) {
     const badges = getCatalogBadges(song, t);
     const description = catalogBadgePageFields(song, t).audioSpecsLabel;
     return <small className="ml-song-subtitle">

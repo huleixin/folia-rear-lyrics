@@ -96,7 +96,7 @@ export function QualityBadge({
 }) {
     const visual = QUALITY_BADGE_PARAMS[level];
     const geometry = GEOMETRY[size];
-    const label = level === 'flac' && labelOverride ? labelOverride : visual[geometry.labelKey];
+    const label = labelOverride || visual[geometry.labelKey];
     return (
         <span
             className={className}

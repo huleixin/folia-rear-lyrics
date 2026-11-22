@@ -86,6 +86,16 @@ describe('neteaseProvider', () => {
         });
     });
 
+    it('preserves a reported fallback tier without claiming that it verifies the audio bytes', async () => {
+        vi.mocked(neteaseApi.getSongUrl).mockResolvedValue({
+            data: [{ url: 'https://music.test/media', level: 'exhigh' }],
+        } as any);
+        await expect(neteaseProvider.playback!.getAudioSource(song, 'lossless')).resolves.toMatchObject({
+            quality: 'high', qualityVerified: false,
+        });
+        expect(neteaseApi.getSongUrl).toHaveBeenCalledWith(42, 'lossless');
+    });
+
     it('does not create ReplayGain metadata when NetEase omits gain', async () => {
         vi.mocked(neteaseApi.getSongUrl).mockResolvedValue({
             data: [{ url: 'https://music.test/song.mp3' }],

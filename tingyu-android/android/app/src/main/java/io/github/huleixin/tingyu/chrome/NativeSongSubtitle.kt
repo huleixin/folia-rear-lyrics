@@ -37,7 +37,9 @@ internal fun catalogBadges(specs: List<String>): List<CatalogBadge> {
 
 /** Static catalog metadata; width budgeting reserves at least 40% of the subtitle for the artist. */
 @Composable internal fun NativeSongSubtitle(item: NativePageItem, size: Int = 11, lineHeight: TextUnit = TextUnit.Unspecified, modifier: Modifier = Modifier) {
-    val badges = catalogBadges(item.audioSpecs)
+    val badges = if (item.audioFormatLabel.isNotBlank()) {
+        listOf(CatalogBadge(item.audioSpecs.firstOrNull() ?: "standard", item.audioFormatLabel))
+    } else catalogBadges(item.audioSpecs)
     if (badges.isEmpty()&&!item.audioCached) {
         Text(item.subtitle, color = PageMuted, fontSize = size.sp, lineHeight = lineHeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
         return

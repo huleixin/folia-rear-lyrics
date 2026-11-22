@@ -152,7 +152,7 @@ fun MinimalQualityBadge(
         QualityBadgeSize.MICRO -> visual.microLabel
     }
     // 文案覆盖只用于无损层级（真实格式替换 "FLAC · 无损"），其余层级一律用规范文案。
-    val label = if (level == QualityLevel.FLAC && !labelOverride.isNullOrBlank()) labelOverride else specLabel
+    val label = labelOverride?.takeIf { it.isNotBlank() } ?: specLabel
     Row(
         modifier
             .height(size.heightDp.dp)

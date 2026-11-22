@@ -1,19 +1,12 @@
 import {bindOutputIdentity} from './playbackOutputIdentity';
 import { notePlaybackTest,playbackTestUriInfo } from './playbackTestLog';
 import { prepareNativeAudioSource, type NativeAudioSource } from './nativeAudioCache';
-import type { NativeAudioOptions, NativeAudioPort, NativeAudioState, NativeAudioSpec, NativeQueueTrack, NativeQueueWindow } from '../types/nativeAudio';
+import type { NativeAudioOptions, NativeAudioPort, NativeAudioState, NativeQueueTrack, NativeQueueWindow } from '../types/nativeAudio';
+import { claimNativeFormat, receiveNativeFormat, releaseNativeFormat } from './playingAudioFormat';
 
 // src/services/nativeAudioElement.ts
 // Preserve the existing DOM media-event contract while Media3 owns fetching/decoding/output.
 
-/**
- * 当前播放音轨的最新规格快照（Media3 所选音轨的源 Format）。
- *
- * 模块级单例：`useNativeMinimalPlayer` 的 buildFrame 每秒发布一帧，读这个存储即可，
- * 音质标签在规格变化后 ≤1 个发布节拍内更新。`null` = 兼容播放通道或规格不可得——
- * 兼容通道无法读取完整规格，调用方必须如实回退到 URL 容器判断，不许套用 Media3 数据。
- */
-export const nativeAudioSpecStore:{value:NativeAudioSpec|null}={value:null};
 let blocked=false;
 /** Latches out stale queued commands while the transport changes hands; only an explicit switch calls this. */
 export function setNativeAudioCommandsBlocked(value:boolean){blocked=value;}
@@ -32,7 +25,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
     let source='',track='',id='',sequence=0,lastIntent=0,position=0,duration=0,buffered=0,anchor=performance.now(),sourceAttempt:unknown;
     let paused=true,playing=false,ended=false,ready=0,volume=element.volume,muted=element.muted,disposed=false,metadata=false;
     let requestedPlaying=false,ownedId='',uncertainId='',ownedSequence=0,uncertainSequence=0;
-    let lastEventRevision=-1,engineSession='',trackGeneration=-1;
+    let lastEventRevision=-1,engineSession='',trackGeneration=-1,formatUri:string|undefined;
     const retiredSessions:string[]=[];
     let rate=1;
     let lastSample=-Infinity,seekTarget:number|null=null,seekUntil=0,announcedTrack='';
@@ -48,18 +41,18 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             if(engineSession)retiredSessions.push(engineSession);
             if(retiredSessions.length>4)retiredSessions.shift();
             engineSession=value.engineSessionId;lastEventRevision=-1;lastSample=-Infinity;
+            receiveNativeFormat(id, track, source, undefined, null);formatUri=undefined;
         }
         if(value.eventRevision!==undefined){
             if(value.eventRevision<=lastEventRevision)return;
             lastEventRevision=value.eventRevision;
         }
         if(value.songKey===track&&value.trackGeneration!==undefined)trackGeneration=value.trackGeneration;
-        // 音轨规格快照：只接受**当前这首**的（换歌瞬间旧规格必须作废，不允许残留）。
-        if(value.audioSpec){
-            nativeAudioSpecStore.value=value.songKey===track?value.audioSpec:null;
-        } else if(value.songKey&&value.songKey!==track){
-            // 换到了另一首歌且这条帧没有新规格：上一首的规格立即作废。
-            nativeAudioSpecStore.value=null;
+        const reportsFormat = value.type==='audio-spec'||value.type==='state'||value.type==='snapshot'||value.type==='session-reuse'||value.type==='queue-transition'||value.type==='load';
+        if (reportsFormat || value.errorCode || value.endedBySleep || (value.uri && formatUri !== value.uri)) {
+            formatUri = value.uri || formatUri;
+            const spec = value.songKey===track&&!value.errorCode&&!value.endedBySleep?value.audioSpec??null:null;
+            receiveNativeFormat(id, track, source, formatUri, spec);
         }
         if(value.type==='decoder-offer'&&!value.endedBySleep){
             // Only native can confirm that a queued fault still belongs to the audible track.
@@ -230,7 +223,10 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             if(uri===source&&key===track&&sourceAttempt===sourceMetadata.playbackAttempt)return;
             sourceAttempt=sourceMetadata.playbackAttempt;
             if(!uri&&id)void send('detach').catch(()=>{});
+            releaseNativeFormat(id);
             rejectPending(abort());source=uri;track=key;id=uri?crypto.randomUUID():'';sequence=0;lastIntent=0;lastEventRevision=-1;
+            formatUri=undefined;trackGeneration=-1;
+            if(id)claimNativeFormat(id);
             requestedPlaying=false;
             position=0;duration=0;buffered=0;lastSample=-Infinity;seekTarget=null;anchor=performance.now();paused=true;playing=false;ended=false;error=null;ready=1;metadata=false;bands.spectrum.fill(0);
             event('loadstart');if(!uri)return;
@@ -238,13 +234,13 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             const {playbackAttempt:_attempt,...nativeMetadata}=sourceMetadata;
             const allowSimultaneous = typeof localStorage !== 'undefined' && localStorage.getItem('folia_allow_simultaneous_playback') === 'true';
             void send('prepare',{...nativeMetadata,uri,songKey:key,adopt:adoptions.delete(key),volume:muted?0:volume,allowSimultaneous,...options}).catch(reason=>{
-                if(disposed||preparing!==id)return;error=Object.assign({code:4,message:String(reason)} as MediaError,{nativeCacheFailure:(reason as {nativeCacheFailure?:boolean})?.nativeCacheFailure});rejectPending(reason);event('error');
+                if(disposed||preparing!==id)return;releaseNativeFormat(id);error=Object.assign({code:4,message:String(reason)} as MediaError,{nativeCacheFailure:(reason as {nativeCacheFailure?:boolean})?.nativeCacheFailure});rejectPending(reason);event('error');
             });
         },
         configure(next:NativeAudioOptions){options=next;if(id)void send('configure',next).catch(()=>{});},
         snapshot:()=>({position:time(),paused,source,track,volume,muted,requestedPlaying}),
         dispose(){
-            if(disposed)return Promise.resolve();disposed=true;rejectPending(abort());elements.delete(element);bindOutputIdentity(element);document.removeEventListener('visibilitychange',refresh);
+            if(disposed)return Promise.resolve();disposed=true;releaseNativeFormat(id);rejectPending(abort());elements.delete(element);bindOutputIdentity(element);document.removeEventListener('visibilitychange',refresh);
             for(const [name,descriptor] of original){if(descriptor)Object.defineProperty(element,name,descriptor);else delete (element as unknown as Record<string,unknown>)[name];}
             element.volume=volume;element.muted=muted;
             const stop=(id||ownedId||uncertainId)?send('detach'):work.catch(()=>{});

@@ -427,6 +427,7 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
                     url,
                     fetchedAt: Date.now(),
                     quality: candidate.resolvedQuality,
+                    qualityVerified: false,
                 };
             }
             if (entry && typeof entry === 'object') {

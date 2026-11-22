@@ -1239,6 +1239,8 @@ export interface SongResult {
   sourceRef?: PlaybackSourceRef;
   /** Platform-declared catalog specifications; distinct from the stream actually being played. */
   catalogAudioSpecs?: readonly CatalogAudioSpec[];
+  /** Local file-header metadata used only for this file's playback. */
+  fileAudioFormat?: import('./types/nativeAudio').AudioTrackFormat;
   /** Catalog access requirement, not the current account's entitlement or availability. */
   catalogAccess?: 'vip' | 'paid';
   /** Identity of the concrete bytes selected for playback; used to reject stale derived media. */
@@ -1301,6 +1303,8 @@ export interface LocalSong {
   sampleRate?: number;
   bitDepth?: number;
   codec?: string;
+  container?: string;
+  channels?: number;
   lossless?: boolean;
   addedAt: number; // timestamp
 

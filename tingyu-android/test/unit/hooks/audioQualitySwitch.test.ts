@@ -24,7 +24,7 @@ function Harness() { useAudioQualitySwitch(recover); return null; }
 const song = (id: string) => ({ id } as SongResult);
 beforeEach(() => {
     recover.mockReset(); setQuality.mockClear();
-    tools.setState({ request: null, switching: false, error: '', actual: null });
+    tools.setState({ request: null, switching: false, error: '' });
     playback.setState({ currentSong: song('one') });
     root = createRoot(document.createElement('div'));
     act(() => root.render(createElement(Harness)));
@@ -48,16 +48,14 @@ it('keeps the original quality and permits retry on rejection', async () => {
     expect(tools.getState().switching).toBe(false);
     expect(setQuality).not.toHaveBeenCalled();
 });
-it('does not restore old metadata over a newly selected song', async () => {
+it('does not report the old song’s failed switch on a newly selected song', async () => {
     let finish!: (r: OnlineRecoveryResult) => void;
     recover.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     await pick();
     await act(async () => {
         playback.setState({ currentSong: song('two') });
-        tools.setState({ actual: { key: 'two', quality: 'standard' } });
         finish({ status: 'failed', failure: { reason: 'network', stage: 'refresh' } });
     });
-    expect(tools.getState().actual?.key).toBe('two');
     expect(tools.getState().error).toBe('');
     expect(tools.getState().switching).toBe(false);
 });

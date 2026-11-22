@@ -4,6 +4,7 @@ import { attachNativeAudioElement, isNativeAudioElement, nativeAudioSpectrum, se
 import type { NativeAudioState } from '@/types/nativeAudio';
 import * as cacheSource from '@/services/nativeAudioCache';
 import {setNativeAudioCommandsBlocked} from '@/services/nativeAudioElement';
+import { usePlayingAudioFormat } from '@/services/playingAudioFormat';
 
 // test/unit/services/nativeAudioElement.test.ts
 afterEach(()=>vi.useRealTimers());
@@ -25,6 +26,28 @@ it('a cache source never accepted by native does not invent a failing detach lea
 });
 it('blocking new commands never blocks acknowledged retirement of the old output',async()=>{
     const f=await fixture();setNativeAudioCommandsBlocked(true);try{await f.adapter.dispose();expect(f.commands.at(-1)?.action).toBe('detach');}finally{setNativeAudioCommandsBlocked(false);}
+});
+it('restores selected formats from native snapshots and discards the previous source of the same song', async () => {
+    const f = await fixture();
+    const songKey = 'original-platform:song-1';
+    const first = f.commands.at(-1)!;
+    const spec = { sourceId: first.id, songKey, confirmed: true, mime: 'audio/mpeg', bitrate: 320000 };
+    const selected = () => usePlayingAudioFormat.getState().native?.source?.format;
+    try {
+        f.state({ type: 'snapshot', songKey, audioSpec: spec });
+        expect(selected()).toMatchObject({ mime: 'audio/mpeg', bitrate: 320000 });
+        f.adapter.setSource('https://music.example/fallback', songKey, { playbackAttempt: 2 });
+        await f.flush();
+        f.state({ type: 'audio-spec', id: first.id, songKey, audioSpec: spec });
+        expect(selected()).toBeUndefined();
+        const second = f.commands.at(-1)!;
+        f.state({ type: 'audio-spec', songKey, audioSpec: { ...spec, sourceId: second.id, mime: 'audio/flac', bitrate: 900000 } });
+        expect(selected()).toMatchObject({ mime: 'audio/flac' });
+        f.state({ type: 'snapshot', songKey, audioSpec: null });
+        expect(selected()).toBeUndefined();
+    } finally {
+        await f.adapter.dispose();
+    }
 });
 it('reconciles a native auto-transition once without ending, seeking or restarting the old track',async()=>{
     const f=await fixture(),transition=vi.fn(),ended=vi.fn();

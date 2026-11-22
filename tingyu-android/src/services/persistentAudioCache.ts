@@ -3,18 +3,23 @@ import type { AudioQualityPreference, OmniAudioSource } from '../types/onlineMus
 import { isCapacitorAndroid } from '../platform/runtime';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import { getAudioCacheRoute, getPersistentAudioKey } from './onlineMusic/resourceKeys';
+import type { AudioTrackFormat } from '../types/nativeAudio';
+import { cleanFormat } from '../utils/actualAudioFormat';
 
 // Persistent files stay native; no base64 or complete Blob crosses the bridge on replay.
-export async function readPersistentAudio(song:SongResult,quality:AudioQualityPreference):Promise<{url:string;originalRecording:boolean}|null>{
+export async function readPersistentAudio(song:SongResult,quality:AudioQualityPreference):Promise<{url:string;originalRecording:boolean;format?:AudioTrackFormat}|null>{
     if(!isCapacitorAndroid())return null;
     const route=getAudioCacheRoute(),ref=song.sourceRef;
     try{
-        const result=await getTingyuPlayback<{audioOffline(data:object):Promise<{url:string;info?:{actualSource?:string}}>}>().audioOffline({action:'lookup',key:getPersistentAudioKey(song,quality)});
+        const result=await getTingyuPlayback<{audioOffline(data:object):Promise<{url:string;info?:(Partial<AudioTrackFormat>&{actualSource?:string;audioFormat?:AudioTrackFormat})}>}>().audioOffline({action:'lookup',key:getPersistentAudioKey(song,quality)});
         if(!result.url||route!==getAudioCacheRoute())return null;
         const actual=result.info?.actualSource??'';
         // A matched backup can have different mastering; never reuse the original recording's gain.
         const originalRecording=ref?.kind==='online'&&(actual===ref.providerId||actual===ref.providerId+':'+ref.mediaId);
-        return {url:result.url,originalRecording};
+        // The legacy fields were also produced by MediaExtractor before the completed file was committed.
+        const info=result.info;
+        const format=info?cleanFormat(info.audioFormat??{mime:info.mime??'',sampleRate:info.sampleRate,bitrate:info.bitrate}):null;
+        return {url:result.url,originalRecording,...(format?{format}:{})};
     }catch{return null;}
 }
 export async function bindPersistentAudio(song:SongResult,quality:AudioQualityPreference,source:OmniAudioSource|null){

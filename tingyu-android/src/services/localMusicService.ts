@@ -45,7 +45,7 @@ import { isNetworkOnline, withTimeout } from '../utils/networkReachability';
 
 type EmbeddedMetadata = EmbeddedMetadataResult;
 
-export const EMBEDDED_METADATA_VERSION = 7;
+export const EMBEDDED_METADATA_VERSION = 8;
 
 /** 自动匹配歌词/封面的等待上限。断网或后端慢时到点就放弃，不阻塞播放界面。 */
 const LYRIC_MATCH_TIMEOUT_MS = 12_000;
@@ -930,6 +930,8 @@ async function buildImportedSong(
         sampleRate: embeddedMetadata.sampleRate,
         bitDepth: embeddedMetadata.bitDepth,
         codec: embeddedMetadata.codec,
+        container: embeddedMetadata.container,
+        channels: embeddedMetadata.channels,
         lossless: embeddedMetadata.lossless,
         addedAt: existingSong?.addedAt || Date.now(),
         title: titleOrigin === 'import' ? importedMetadata.title : existingSong?.title || importedMetadata.title,
@@ -1017,6 +1019,8 @@ async function hydrateSongMetadata(song: LocalSong): Promise<LocalSong> {
         song.sampleRate = embeddedMetadata.sampleRate;
         song.bitDepth = embeddedMetadata.bitDepth;
         song.codec = embeddedMetadata.codec;
+        song.container = embeddedMetadata.container;
+        song.channels = embeddedMetadata.channels;
         song.lossless = embeddedMetadata.lossless;
         const filenameMetadata = extractMetadataFromFilename(file.name);
         song.importedMetadata = buildImportedMetadataSnapshot({

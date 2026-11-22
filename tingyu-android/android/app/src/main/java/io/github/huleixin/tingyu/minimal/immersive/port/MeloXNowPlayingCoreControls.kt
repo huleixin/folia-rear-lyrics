@@ -83,6 +83,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.huleixin.tingyu.minimal.ui.MinimalQualityBadge
+import io.github.huleixin.tingyu.minimal.ui.QualityBadgeSize
+import io.github.huleixin.tingyu.minimal.ui.QualityLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,7 +180,6 @@ internal fun MeloXNowPlayingCoreControls(
         else -> MeloXNowPlayingControlsHeight - 53
     }
     val transportGap = if (compact) 14.dp else 19.dp
-    val volumeGap = if (compact) 22.dp else 31.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -192,9 +194,11 @@ internal fun MeloXNowPlayingCoreControls(
         )
         Spacer(Modifier.height(transportGap))
         SceneTransportControls(state, compact = compact)
-        Box(Modifier.fillMaxWidth().height(if (compact) 22.dp else 31.dp), contentAlignment = Alignment.Center) {
-            SceneQualityChip(state, onShowQuality)
-        }
+        if (state.qualityLabel.isNotBlank()) {
+            Box(Modifier.fillMaxWidth().height(if (compact) 22.dp else 31.dp), contentAlignment = Alignment.Center) {
+                SceneQualityChip(state, onShowQuality)
+            }
+        } else if (!carHeadUnit) Spacer(Modifier.height(8.dp))
         // ★ 车机档跳过音量条：高度预算全让给封面（见 [MeloXCarHeadUnitControlsHeight]）。
         if (!carHeadUnit) {
 
@@ -1398,6 +1402,8 @@ internal val MeloXCompactPageSelectorHPadding = 18.dp
 @Composable
 private fun SceneQualityChip(state: MeloXPlaybackUiState, onShowQuality: () -> Unit, modifier: Modifier = Modifier) {
     val label = state.qualityLabel
-    if (label.isNotBlank()) Text(label, modifier.clickable(onClick = onShowQuality).padding(horizontal = 12.dp, vertical = 4.dp),
-        color = Color.White.copy(alpha = .72f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    val level = QualityLevel.fromWire(state.controls.qualityLevel) ?: return
+    if (label.isNotBlank()) Box(modifier.clickable(onClick = onShowQuality).padding(horizontal = 4.dp, vertical = 2.dp)) {
+        MinimalQualityBadge(level, QualityBadgeSize.FULL, labelOverride = label)
+    }
 }

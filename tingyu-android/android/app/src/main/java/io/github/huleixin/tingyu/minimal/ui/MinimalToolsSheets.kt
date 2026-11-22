@@ -309,7 +309,7 @@ fun MinimalQualitySheet(
             }
             Text(
                 text = "首选：" + quality.currentLabel.ifBlank { "未选择" } +
-                    " · 当前：" + quality.actual.ifBlank { "未确认（可能来自缓存）" },
+                    " · 当前：" + quality.actual.ifBlank { "未知" },
                 color = theme.muted,
                 fontSize = 12.sp,
             )
