@@ -845,9 +845,8 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
   const mediaIds = [];
   if (fileMediaMid) mediaIds.push(fileMediaMid);
   if (songmid && !mediaIds.includes(songmid)) mediaIds.push(songmid);
-  const fileCandidates = mediaIds.flatMap((mediaId) =>
-    qualityCandidatesFrom(requestedQuality, QQ_QUALITY_CANDIDATE_TEMPLATES)
-      .map((item) => ({ ...item, mediaId, filename: item.prefix + mediaId + item.ext })),
+  const fileCandidates = qualityCandidatesFrom(requestedQuality, QQ_QUALITY_CANDIDATE_TEMPLATES).flatMap((item) =>
+    mediaIds.map((mediaId) => ({ ...item, mediaId, filename: item.prefix + mediaId + item.ext })),
   );
   const filenames = fileCandidates.map((item) => item.filename);
   const param = {
@@ -869,7 +868,8 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
     const rows = response && response.req_0 && response.req_0.data && Array.isArray(response.req_0.data.midurlinfo)
       ? response.req_0.data.midurlinfo
       : [];
-    return { data: response && response.req_0 && response.req_0.data, rows, info: rows.find((item) => item && item.purl) || rows[0] };
+    const preferred = fileCandidates.map(candidate => rows.find(row => row?.purl && row.filename === candidate.filename)).find(Boolean);
+    return { data: response && response.req_0 && response.req_0.data, rows, info: preferred || rows.find((item) => item && item.purl) || rows[0] };
   };
   let json = await qqMusicRequest(vkeyPayload, cookieHeader);
   let { data, rows: infos, info } = readVkey(json);
@@ -916,7 +916,7 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
       url: sip + purl,
       trial: false,
       playable: true,
-      level: fileMeta.level || info.filename || '',
+      level: fileMeta.level || '',
       quality: fileMeta.label || info.filename || '',
       filename: info.filename || '',
       requestedQuality,

@@ -31,6 +31,7 @@ export interface PlaybackSourceOptions {
     isCurrent?: () => boolean;
     excludedUrls?: ReadonlySet<string>;
     skipPrimary?: boolean;
+    sameProvider?: boolean;
 }
 
 /** A deadline also covers providers whose transport does not implement AbortSignal. */

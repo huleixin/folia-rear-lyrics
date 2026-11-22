@@ -351,25 +351,26 @@ async function handleSongUrlV1(url, cookie) {
   if (!ids.length) return { code: 200, data: [] };
   const data = await Promise.all(ids.map(async (id) => {
     const result = await handleSongUrl(id, cookie, level);
-    const format = String(result?.format || (/^(lossless|hires|jymaster)$/.test(String(result?.level || level)) ? 'flac' : 'mp3'));
+    const format = String(result?.format || '');
     return {
       id,
       url: result?.url || null,
       br: result?.br || 0,
       size: 0,
       md5: null,
-      code: result?.url ? 200 : 404,
+      code: result?.url ? 200 : result?.lastCode || 404,
       expi: 1200,
       type: format,
       gain: 0,
       peak: 0,
-      fee: 0,
+      fee: result?.fee || 0,
       uf: null,
       payed: 0,
       flag: 0,
       canExtend: false,
       freeTrialInfo: result?.trial ? { start: 0, end: 0 } : null,
-      level: result?.level || level,
+      level: result?.level || null,
+      qualityFallbackReason: result?.qualityFallbackReason || null,
       encodeType: format,
       channelLayout: null,
       freeTrialPrivilege: result?.restriction ? { resConsumable: false, userConsumable: false } : null,
@@ -381,7 +382,7 @@ async function handleSongUrlV1(url, cookie) {
       time: 0,
     };
   }));
-  return { code: 200, data };
+  return { code: 200, data, qualityChainComplete: true };
 }
 
 async function handleLyricNew(url, cookie) {
@@ -788,6 +789,7 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
         playUrl: {
           [songmid]: {
             url: result?.url || '',
+            level: result?.level || null,
             error: result?.error || '',
             message: result?.message || '',
           },

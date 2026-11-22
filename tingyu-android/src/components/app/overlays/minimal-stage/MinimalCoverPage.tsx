@@ -4,9 +4,6 @@ import type { AppOverlaysModel } from '../buildAppOverlaysModel';
 import MinimalArtistLink from './MinimalArtistLink';
 import MinimalLiveLyric from './MinimalLiveLyric';
 import { MinimalArtworkFrame } from './MinimalArtwork';
-import { resolvePlayingQualityLevel } from './qualityBadgeSpecs';
-import { QualityBadge } from './QualityBadge';
-import { selectPlayingAudioFormat, usePlayingAudioFormat } from '../../../../services/playingAudioFormat';
 import PlayerControlIcon from '../../icons/PlayerControlIcon';
 import type { LyricData } from '../../../../types';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
@@ -61,8 +58,6 @@ function CoverMetadata({
     metaRef?: React.Ref<HTMLDivElement>;
 }) {
     const { t } = useTranslation();
-    const formatState = usePlayingAudioFormat();
-    const playingQuality = resolvePlayingQualityLevel(selectPlayingAudioFormat(snapshot.song?.track, snapshot.audioSrc, formatState));
     const title = snapshot.song?.title || t('mobileLibrary.nothingPlaying');
     const artist = snapshot.song?.artist || '';
 
@@ -71,7 +66,6 @@ function CoverMetadata({
             <h2 className="min-cover__title" title={title}>{title}</h2>
             <MinimalArtistLink label={artist} track={snapshot.song?.track ?? null} className="min-cover__artist" onOpen={onOpenArtist} />
             <div className="min-cover__foot">
-                {playingQuality && <QualityBadge level={playingQuality.level} size="full" labelOverride={playingQuality.labelOverride} />}
                 <PlayingMeter playing={playing} />
             </div>
         </div>

@@ -289,7 +289,7 @@ fun MinimalQualitySheet(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                    enabled = !quality.local && !quality.switching && !selected,
+                                    enabled = !quality.local && !quality.switching,
                                     onClick = { actions.send("qualityPick", index.toDouble()) },
                                 ),
                             contentAlignment = Alignment.Center,
@@ -313,6 +313,12 @@ fun MinimalQualitySheet(
                 color = theme.muted,
                 fontSize = 12.sp,
             )
+            for (detail in listOfNotNull(
+                quality.source.takeIf { it.isNotBlank() }?.let { "音源 · $it" },
+                quality.reported.takeIf { it.isNotBlank() }?.let { "平台返回 · $it" },
+                quality.specs.takeIf { it.isNotBlank() }?.let { "源音轨 · $it" },
+                quality.status.takeIf { it.isNotBlank() },
+            )) Text(detail, color = theme.muted, fontSize = 12.sp)
             if (quality.error.isNotBlank()) {
                 Text(quality.error, color = theme.danger, fontSize = 12.sp)
             }

@@ -261,8 +261,19 @@ describe('neteaseProvider', () => {
             code,
             providerId: 'netease',
         });
-        // 只请求一次：不做客户端音质回退。
-        expect(neteaseApi.getSongUrl).toHaveBeenCalledTimes(1);
+        const shouldTryStandard = ['membership-required','purchase-required','preview-only','not-playable'].includes(String(code));
+        expect(neteaseApi.getSongUrl).toHaveBeenCalledTimes(shouldTryStandard ? 2 : 1);
+    });
+
+    it('asks for Hi-Res first and falls through an explicit restriction and preview to a full lower tier', async () => {
+        vi.mocked(neteaseApi.getSongUrl)
+            .mockResolvedValueOnce({code:200,data:[{url:null,code:-110,fee:1}]} as any)
+            .mockResolvedValueOnce({code:200,data:[{url:'https://music.test/clip',freeTrialInfo:{start:0,end:30}}]} as any)
+            .mockResolvedValueOnce({code:200,data:[{url:'https://music.test/full',level:'exhigh'}]} as any);
+        await expect(neteaseProvider.playback!.getAudioSource(song,'hires')).resolves.toMatchObject({
+            url:'https://music.test/full',reportedQuality:'high',qualityFallbackReason:'entitlement',qualityVerified:false,
+        });
+        expect(vi.mocked(neteaseApi.getSongUrl).mock.calls.map(([,level]) => level)).toEqual(['hires','lossless','exhigh']);
     });
 
     it('decides availability from the privilege itself, not from isSongMarkedUnavailable', () => {

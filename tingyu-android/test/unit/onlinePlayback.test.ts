@@ -149,6 +149,7 @@ describe('online audio ReplayGain plumbing', () => {
     it('reuses prefetched metadata without asking the provider again', async () => {
         const prefetched = {
             audioUrl: 'https://audio.test/prefetched.flac',
+            audioUrlQuality: 'high',
             audioUrlFetchedAt: Date.now(),
             replayGain: { trackGain: -3.2 },
         } as any;
@@ -161,6 +162,13 @@ describe('online audio ReplayGain plumbing', () => {
             replayGain: { trackGain: -3.2 },
         });
         expect(sourceMock).not.toHaveBeenCalled();
+    });
+
+    it('does not reuse a prefetched lower-tier URL after selecting Hi-Res', async () => {
+        sourceMock.mockResolvedValueOnce({url:'https://audio.test/hires'});
+        const prefetched = {audioUrl:'https://audio.test/old',audioUrlQuality:'lossless',audioUrlFetchedAt:Date.now()} as any;
+        await expect(loadOnlineSongAudioSource(song,'hires',prefetched)).resolves.toMatchObject({audioSrc:'https://audio.test/hires'});
+        expect(sourceMock).toHaveBeenCalledWith(song,'hires',expect.any(Object));
     });
 
     it('leaves ReplayGain absent when the provider has no metadata', async () => {

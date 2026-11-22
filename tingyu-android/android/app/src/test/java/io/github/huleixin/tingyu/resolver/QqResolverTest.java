@@ -8,6 +8,15 @@ import org.junit.Test;
 
 /** QQ 解析器的纯协议部分：请求体构造、响应解析、通道可用性判定。不发真实网络请求。 */
 public class QqResolverTest {
+
+    @Test public void authenticatedResponseRespectsRequestedTierOrderAcrossMediaIds() {
+        String body = "{\"req_0\":{\"data\":{\"sip\":[\"https://stream.example/\"],\"midurlinfo\":["
+            + "{\"filename\":\"F000MEDIA.flac\",\"purl\":\"ordinary\"},"
+            + "{\"filename\":\"RS01SONG.flac\",\"purl\":\"hi-res\"}]}}}";
+        String[] result = QqResolver.parseAuthedMusicu(body, QqResolver.authedFilenameCandidates("MEDIA", "SONG", "hires"));
+        assertEquals("https://stream.example/hi-res", result[0]);
+        assertEquals("RS01SONG.flac", result[1]);
+    }
     @org.junit.Test public void missingAddressDoesNotInventExpiredAuthentication() {
         String reason=QqResolver.missingAuthedAddressReason("{\"code\":0,\"req_0\":{\"code\":0,\"data\":{\"midurlinfo\":[]}}}");
         org.junit.Assert.assertTrue(reason.contains("code=0"));

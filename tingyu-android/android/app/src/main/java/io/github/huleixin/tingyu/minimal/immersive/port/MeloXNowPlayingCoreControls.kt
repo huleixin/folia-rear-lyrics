@@ -83,9 +83,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.huleixin.tingyu.minimal.ui.MinimalQualityBadge
-import io.github.huleixin.tingyu.minimal.ui.QualityBadgeSize
-import io.github.huleixin.tingyu.minimal.ui.QualityLevel
+import io.github.huleixin.tingyu.minimal.ui.PlayerAudioQualityChip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -190,15 +188,11 @@ internal fun MeloXNowPlayingCoreControls(
             onShowQuality,
             Modifier.padding(horizontal = barsInset),
             scrubPreviewState = scrubPreviewState,
-            showQuality = false,
+            showQuality = true,
         )
         Spacer(Modifier.height(transportGap))
         SceneTransportControls(state, compact = compact)
-        if (state.qualityLabel.isNotBlank()) {
-            Box(Modifier.fillMaxWidth().height(if (compact) 22.dp else 31.dp), contentAlignment = Alignment.Center) {
-                SceneQualityChip(state, onShowQuality)
-            }
-        } else if (!carHeadUnit) Spacer(Modifier.height(8.dp))
+        if (!carHeadUnit) Spacer(Modifier.height(if (compact) 22.dp else 31.dp))
         // ★ 车机档跳过音量条：高度预算全让给封面（见 [MeloXCarHeadUnitControlsHeight]）。
         if (!carHeadUnit) {
 
@@ -384,10 +378,10 @@ internal fun SceneProgressControl(
                 fontWeight = FontWeight.Medium,
             )
 
-            if (showQuality && true) {
-                SceneQualityChip(
-                    state = state,
-                    onShowQuality = onShowQuality,
+            if (showQuality) {
+                PlayerAudioQualityChip(
+                    label = state.controls.quality,
+                    onClick = onShowQuality,
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
@@ -1397,13 +1391,3 @@ private fun Modifier.meloXVolumeAreaBlocksPageCollapse(): Modifier = this.pointe
  *   `MeloXLandscapeLyricsStartInset`。调用点不要再写死 18.dp。
  */
 internal val MeloXCompactPageSelectorHPadding = 18.dp
-
-
-@Composable
-private fun SceneQualityChip(state: MeloXPlaybackUiState, onShowQuality: () -> Unit, modifier: Modifier = Modifier) {
-    val label = state.qualityLabel
-    val level = QualityLevel.fromWire(state.controls.qualityLevel) ?: return
-    if (label.isNotBlank()) Box(modifier.clickable(onClick = onShowQuality).padding(horizontal = 4.dp, vertical = 2.dp)) {
-        MinimalQualityBadge(level, QualityBadgeSize.FULL, labelOverride = label)
-    }
-}

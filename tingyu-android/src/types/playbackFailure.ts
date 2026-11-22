@@ -70,6 +70,7 @@ export type OnlineAudioSourceResult =
 
 export interface OnlineRecoveryOptions {
     qualityOverride?: import('./onlineMusic').AudioQualityPreference;
+    sameProvider?: boolean;
     failedSrc?: string | null;
     resumeAt?: number;
     autoplay: boolean;

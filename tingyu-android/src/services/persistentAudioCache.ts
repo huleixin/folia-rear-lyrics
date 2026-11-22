@@ -7,7 +7,7 @@ import type { AudioTrackFormat } from '../types/nativeAudio';
 import { cleanFormat } from '../utils/actualAudioFormat';
 
 // Persistent files stay native; no base64 or complete Blob crosses the bridge on replay.
-export async function readPersistentAudio(song:SongResult,quality:AudioQualityPreference):Promise<{url:string;originalRecording:boolean;format?:AudioTrackFormat}|null>{
+export async function readPersistentAudio(song:SongResult,quality:AudioQualityPreference):Promise<{url:string;originalRecording:boolean;format?:AudioTrackFormat;providerId?:string}|null>{
     if(!isCapacitorAndroid())return null;
     const route=getAudioCacheRoute(),ref=song.sourceRef;
     try{
@@ -19,7 +19,11 @@ export async function readPersistentAudio(song:SongResult,quality:AudioQualityPr
         // The legacy fields were also produced by MediaExtractor before the completed file was committed.
         const info=result.info;
         const format=info?cleanFormat(info.audioFormat??{mime:info.mime??'',sampleRate:info.sampleRate,bitrate:info.bitrate}):null;
-        return {url:result.url,originalRecording,...(format?{format}:{})};
+        let providerId: string | undefined;
+        if (actual.startsWith('{')) {
+            try { const value: unknown = JSON.parse(actual).providerId; if (typeof value === 'string') providerId = value; } catch {/* Old metadata. */}
+        } else providerId = actual.split(':', 1)[0];
+        return {url:result.url,originalRecording,...(format?{format}:{}),...(providerId?{providerId}:{})};
     }catch{return null;}
 }
 export async function bindPersistentAudio(song:SongResult,quality:AudioQualityPreference,source:OmniAudioSource|null){

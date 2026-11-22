@@ -225,12 +225,6 @@ fun MinimalCoverPage(
 
             Spacer(Modifier.height(clampDp(6f, vh.value * 0.009f, 8f)))
             Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                // 全局音质标签：只按**真实播放音质**显示（Media3 所选音轨的源 Format 优先，
-                // 兼容通道按 URL 容器兜底）。没有可靠信息就整个隐藏 —— 正式播放页绝不
-                // 回退到旧版半透明金色 QualityChip：那套外观可能把未知音质渲染成金色，造成误导。
-                if (!previewing) QualityLevel.fromWire(state.controls.qualityLevel)?.let { level ->
-                    MinimalQualityBadge(level, QualityBadgeSize.FULL, labelOverride = state.controls.qualityLabelOverride.ifBlank { null })
-                }
                 // Catalog versions are provider facts, kept visually separate from current-stream quality.
                 if (!previewing) state.controls.catalogVersions.split(',').filter { it.isNotBlank() }.take(2).forEach { version ->
                     Spacer(Modifier.width(5.dp))

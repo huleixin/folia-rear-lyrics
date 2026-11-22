@@ -39,6 +39,14 @@ const KNOWN_CODECS: Record<string, string> = {
     'audio/mpeg-l2': 'MP2',
 };
 
+export function audioCodecName(format?: AudioTrackFormat | null): string {
+    if (!format) return '';
+    const mime = format.mime.toLowerCase().replace(/^audio\/x-/, 'audio/');
+    if (mime === 'audio/raw' && /^(?:wave|wav|riff\/wave)$/i.test(format.container ?? '')) return 'WAV';
+    if (mime === 'audio/eac3-joc') return '杜比全景声';
+    return LOSSLESS[mime] ?? KNOWN_CODECS[mime] ?? '';
+}
+
 export function resolvePlayingQualityLevel(format?: AudioTrackFormat | null): { level: QualityLevel; labelOverride: string } | null {
     if (!format) return null;
     const mime = format.mime.toLowerCase().replace(/^audio\/x-/, 'audio/');

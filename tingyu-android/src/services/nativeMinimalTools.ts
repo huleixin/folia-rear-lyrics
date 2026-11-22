@@ -3,8 +3,8 @@ import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
-import { selectPlayingAudioFormat } from './playingAudioFormat';
-import { describePlayingAudioFormat } from '../utils/actualAudioFormat';
+import { playbackQualityDetails } from './playingAudioFormat';
+import { omni } from './onlineMusic/omni';
 import { readLyricFile } from '../utils/lyrics/lyricFileDecoding';
 import { pickNativeSettingsFiles } from './nativeSettingsFilePicker';
 import { canUseComposeChrome, chromeNative } from './nativeChrome';
@@ -60,6 +60,10 @@ export type NativeToolsSnapshot = {
         current: string;
         currentLabel: string;
         actual: string;
+        specs: string;
+        status: string;
+        source: string;
+        reported: string;
         switching: boolean;
         error: string;
         local: boolean;
@@ -146,11 +150,16 @@ function buildQualitySnapshot() {
     const settings = useAudioSettingsStore.getState();
     const { currentSong: song, audioSrc } = usePlaybackStore.getState();
     const local = song ? isLocalPlaybackSong(song) || !!resolveNavidromePlaybackCarrier(song) : false;
-    const actual = describePlayingAudioFormat(selectPlayingAudioFormat(song, audioSrc));
+    const details = playbackQualityDetails(song, audioSrc, settings.audioQuality);
     return {
         current: settings.audioQuality,
         currentLabel: QUALITY_LABELS[settings.audioQuality] ?? settings.audioQuality,
-        actual,
+        actual: details.actual,
+        specs: details.specs,
+        status: details.status,
+        source: details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
+            : local ? resolveNavidromePlaybackCarrier(song) ? 'Navidrome' : '本地音乐' : '',
+        reported: details.reportedLabel,
         switching: tools.switching,
         error: tools.error,
         local,

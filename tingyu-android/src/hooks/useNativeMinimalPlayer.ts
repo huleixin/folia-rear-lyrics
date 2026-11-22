@@ -11,8 +11,7 @@ import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore
 import { openSettings, useSettingsModalStore } from '../stores/useSettingsModalStore';
 import i18n from '../i18n/config';
 import { flushNativeShellRoute, scheduleNativeShellRoute } from '../services/nativeShellCommit';
-import { resolvePlayingQualityLevel } from '../components/app/overlays/minimal-stage/qualityBadgeSpecs';
-import { selectPlayingAudioFormat, usePlayingAudioFormat } from '../services/playingAudioFormat';
+import { playbackQualityDetails, usePlayingAudioFormat } from '../services/playingAudioFormat';
 import {
     isWebManagedArtworkUrl,
     prewarmNativePlayerArtwork,
@@ -153,7 +152,11 @@ export function useNativeMinimalPlayer({
     const publishedTrackKey = useRef('');
     const publishRef = useRef<() => void>(() => undefined);
 
-    useEffect(() => usePlayingAudioFormat.subscribe(() => publishRef.current()), []);
+    useEffect(() => usePlayingAudioFormat.subscribe((next, previous) => {
+        const url = latest.current.controls?.audioSrc;
+        if (next.native !== previous.native || (url && (next.cached.get(url) !== previous.cached.get(url)
+            || next.resolutions.get(url) !== previous.resolutions.get(url)))) publishRef.current();
+    }), []);
 
     useEffect(() => usePlayerViewModeStore.subscribe((state, previous) => {
         if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition) publishRef.current();
@@ -176,9 +179,9 @@ export function useNativeMinimalPlayer({
             ? getPlaybackSongKey(song.track)
             : currentControls.trackNavigation?.currentTrackKey ?? '';
         const position = currentControls.currentTime?.get?.() ?? 0;
-        const playingQuality = resolvePlayingQualityLevel(selectPlayingAudioFormat(song?.track, currentControls.audioSrc));
-        const quality = playingQuality?.labelOverride ?? '';
-        const qualityLevel = playingQuality?.level ?? '';
+        const playingQuality = playbackQualityDetails(song?.track, currentControls.audioSrc, useAudioSettingsStore.getState().audioQuality);
+        const quality = playingQuality.shortLabel;
+        const qualityLevel = playingQuality.level ?? '';
         const likeContext = currentControls.slotContext;
         return {
             session,
@@ -202,9 +205,9 @@ export function useNativeMinimalPlayer({
             // the same state is 'off'. One mapping, in one direction.
             mode: toNativeMode(resolvePlaybackMode(currentControls.shuffleEnabled, currentControls.loopMode)),
             quality,
-            qualityGold: qualityLevel === 'flac' || qualityLevel === 'hires',
+            qualityGold: false,
             qualityLevel,
-            qualityLabelOverride: playingQuality?.labelOverride ?? '',
+            qualityLabelOverride: quality ? playingQuality.actual : '',
             catalogVersions: '',
             qualityMode: QUALITY_LABELS[useAudioSettingsStore.getState().audioQuality],
             effectsOn: useAudioSettingsStore.getState().audioEqualizerSettings.enabled,

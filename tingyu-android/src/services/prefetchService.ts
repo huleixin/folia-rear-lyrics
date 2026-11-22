@@ -201,6 +201,7 @@ export const resolvePrefetchAudioUrl = async (
         if (signal.aborted) return null;
         const url = toPlayableAudioUrl(audioSource?.url);
         if (!url) return null;
+        registerPlaybackResolution(song, url, audioSource);
         console.log(`[Prefetch] Got audio URL for: ${song.name} (quality: ${audioQuality})`);
         return { audioUrl: url, replayGain: audioSource?.replayGain };
     } catch (e) {
@@ -652,3 +653,4 @@ export const invalidateAndRefetch = async (
 };
 
 useLxSourceStore.subscribe((state, previous) => { if (state.revision !== previous.revision) clearPrefetchRuntime(); });
+import { registerPlaybackResolution } from './playingAudioFormat';

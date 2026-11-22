@@ -41,6 +41,7 @@ export function useAudioQualitySwitch(recover: (options: OnlineRecoveryOptions) 
         void recover({ autoplay: usePlaybackStore.getState().playerState === PlayerState.PLAYING,
             shouldAutoplay: () => usePlaybackStore.getState().playerState === PlayerState.PLAYING,
             force: true, bypassMediaCache: true, qualityOverride: request.quality,
+            ...(request.reason !== 'source' ? {sameProvider:true} : {}),
         }).then(result => {
             diagnosticEvent('audio', result.status === 'failed' ? 'warn' : 'info', 'quality-switch-result', { quality: request.quality, status: result.status, requestId: request.id });
             if (!alive || useAudioToolsStore.getState().request !== request || !isCurrentSong()) return;

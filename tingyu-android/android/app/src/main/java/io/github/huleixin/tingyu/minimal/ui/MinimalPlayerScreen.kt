@@ -419,6 +419,7 @@ fun MinimalPlayerScreen(
                             skipTransaction=skipTransaction,onOpenLyrics={},onAudioTools={onOpenTools("quality")},
                             onOpenArtist={commands.openArtist(it)},coverGesture=Modifier.coverStackDrag(coverStackState,coverController),modifier=Modifier.weight(1f),visiblePage=true)
                         MinimalTransport(playback=playback,controls=state.controls,clock=clock,ink=ink,accent=Color(palette.accent),commands=sheetCommands,light=!dark,
+                            onOpenQuality={onOpenTools("quality")},
                             onOpenSleep=onOpenSleep,sleepActive=sleepActive,sleepLabel=sleepLabel,onSleepAnchor=onSleepAnchor,
                             onOpenMore={menuOpen=true;menuClosing=false},onMoreAnchor={moreAnchor=it},moreMenu={},onPrevious={coverController.skip(DragDirection.PREV)},onNext={coverController.skip(DragDirection.NEXT)})
                     }
@@ -494,6 +495,7 @@ fun MinimalPlayerScreen(
                 accent = Color(palette.accent),
                 commands = sheetCommands,
                 light = !dark,
+                onOpenQuality = { onOpenTools("quality") },
                 onOpenSleep = onOpenSleep,
                 sleepActive = sleepActive,
                 sleepLabel = sleepLabel,

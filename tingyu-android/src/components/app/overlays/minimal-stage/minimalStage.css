@@ -1238,3 +1238,16 @@
 .min-transport[data-render-active] .min-play-loading { animation: min-loading-turn 900ms linear infinite; }
 @keyframes min-loading-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .min-transport[data-render-active] .min-play-loading { animation: none; } }
+.min-transport-quality { height: 26px; display: flex; justify-content: center; align-items: center; }
+.min-transport-quality button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 8px;
+    color: var(--min-fill);
+    border: 1px solid color-mix(in srgb, currentColor 23%, transparent);
+    background: linear-gradient(color-mix(in srgb, currentColor 20%, transparent), color-mix(in srgb, currentColor 9%, transparent));
+    font-size: 11px;
+}

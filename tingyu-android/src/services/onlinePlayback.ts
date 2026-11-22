@@ -1,6 +1,6 @@
 import { readPersistentAudio } from './persistentAudioCache';
 import { readSharedLyricRecord } from './sharedSongResources';
-import { registerCachedAudioFormat } from './playingAudioFormat';
+import { registerCachedAudioFormat, registerPlaybackResolution } from './playingAudioFormat';
 import { fileAudioFormat } from '../utils/actualAudioFormat';
 import { parseEmbeddedMetadataAsync } from '../utils/localMetadataWorkerClient';
 import { selectedLxScript } from './lxSource/selection';
@@ -33,6 +33,7 @@ import { isCachedSongAudioDistrusted } from './playbackRecovery/mediaCacheGuard'
 export interface LoadOnlineAudioSourceOptions {
     stage?: 'resolve-url' | 'refresh' | 'restore';
     bypassMediaCache?: boolean;
+    sameProvider?: boolean;
     excludedUrls?: ReadonlySet<string>;
     isCurrent?: () => boolean;
     retry?: {
@@ -62,6 +63,7 @@ export async function loadOnlineSongAudioSource(
         if (!(options.isCurrent?.() ?? options.retry?.isCurrent?.() ?? true)) return {kind:'failed',failure:{reason:'unknown',stage:options.stage??'resolve-url'}};
         if(persistent){
             registerCachedAudioFormat(song,persistent.url,persistent.format??null);
+            registerPlaybackResolution(song,persistent.url,null,true,persistent.providerId);
             return {kind:'ok',audioSrc:persistent.url,replayGain:persistent.originalRecording?(song.replayGain??prefetched?.replayGain??await getCachedSongReplayGain(song)):undefined};
         }
         let cachedAudioBlob: Blob | null = null;
@@ -73,6 +75,7 @@ export async function loadOnlineSongAudioSource(
         if (cachedAudioBlob) {
             const blobUrl = createSafeObjectUrl(cachedAudioBlob);
             if (blobUrl) {
+                registerPlaybackResolution(song,blobUrl,null,true);
                 if (typeof Worker !== 'undefined') void parseEmbeddedMetadataAsync(new File([cachedAudioBlob], 'cached-audio'))
                     .then(metadata => registerCachedAudioFormat(song, blobUrl, metadata ? fileAudioFormat(metadata) : null)).catch(() => {});
                 // Nothing on this path ever asks the provider again, so the stored gain is the only
@@ -87,7 +90,7 @@ export async function loadOnlineSongAudioSource(
         }
     }
 
-    if (!options.excludedUrls?.size && !options.bypassMediaCache && prefetched?.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
+    if (!options.excludedUrls?.size && !options.bypassMediaCache && prefetched?.audioUrlQuality === audioQuality && prefetched.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
         return {
             kind: 'ok',
             audioSrc: prefetched.audioUrl,
@@ -127,6 +130,7 @@ export async function loadOnlineSongAudioSource(
                 excludedUrls: options.excludedUrls,
                 isCurrent: options.isCurrent ?? options.retry?.isCurrent,
                 skipPrimary: !!cooldown && !lxSelected,
+                ...(options.sameProvider ? {sameProvider:true} : {}),
             });
             if (!source && cooldown && !lxSelected) failure = { reason: 'rate-limited', stage: 'cooldown', providerId, retryAfterMs: cooldown.remainingMs };
         } catch (error) {
@@ -144,6 +148,7 @@ export async function loadOnlineSongAudioSource(
         if (!failure) {
             const url = toPlayableAudioUrl(source?.url);
             if (url) {
+                registerPlaybackResolution(song, url, source);
                 const replayGain = applyOnlineAudioSourceMetadata(song, source?.replayGain).replayGain;
                 // 预取条目只在成功时更新；失败永不回写。
                 updatePrefetchedAudioUrl(song, url, audioQuality, replayGain);

@@ -87,6 +87,24 @@ class MinimalPlayerFooterTest {
         compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
 
     @Test
+    fun audioChipOpensDetailsWithoutMovingSeekOrTransportAcrossFormats() {
+        controls.value = controls.value.copy(quality = "FLAC")
+        start()
+        val seek = bounds("播放进度")
+        val play = bounds("播放")
+        val chip = compose.onNodeWithText("FLAC").fetchSemanticsNode().boundsInRoot
+        assertTrue(chip.center.y > seek.center.y && chip.center.y < play.center.y)
+        compose.onNodeWithText("FLAC").performClick()
+        assertEquals(listOf("nativeTools:quality"), events)
+        for (label in listOf("Hi-Res", "超清母带", "")) {
+            compose.runOnIdle { controls.value = controls.value.copy(quality = label) }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(seek, bounds("播放进度"))
+            assertEquals(play, bounds("播放"))
+        }
+    }
+
+    @Test
     fun footerOnlyRecomposesAtPresenceBoundaries() {
         val progress = mutableFloatStateOf(0f)
         val rawValues = mutableListOf<Float>()

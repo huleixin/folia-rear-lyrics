@@ -314,22 +314,35 @@ public final class NeteaseResolver implements SourceResolver {
 
     /** 单档音质的 eapi 请求；v1 失败时按前台同构回落 legacy 接口。 */
     private Attempt viaEapi(String songKey, String songId, String level) {
-        Attempt v1 = viaEapiPath(songKey, songId, level, URL_V1_PATH, "flac");
+        Attempt v1 = viaEapiPath(songKey, songId, level, URL_V1_PATH);
         if (v1.ok() || !v1.url.isEmpty()) return v1;
-        Attempt legacy = viaEapiPath(songKey, songId, level, URL_LEGACY_PATH, "");
+        if ("flac".equals(encodeTypeFor(level))) return v1;
+        Attempt legacy = viaEapiPath(songKey, songId, level, URL_LEGACY_PATH);
         return legacy.ok() || !legacy.url.isEmpty() ? legacy : v1;
     }
 
-    private Attempt viaEapiPath(String songKey, String songId, String level, String apiPath, String encodeType) {
+    static String encodeTypeFor(String level) {
+        return "standard".equals(level) || "exhigh".equals(level) ? "mp3" : "flac";
+    }
+
+    static Map<String, Object> songUrlPayload(String songId, String level, String apiPath, Map<String, String> header) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("ids", "[" + songId + "]");
+        if (URL_LEGACY_PATH.equals(apiPath)) payload.put("br", brFor(level));
+        else {
+            payload.put("level", level);
+            payload.put("encodeType", encodeTypeFor(level));
+        }
+        payload.put("header", header);
+        return payload;
+    }
+
+    private Attempt viaEapiPath(String songKey, String songId, String level, String apiPath) {
         String uri = apiPath;
         String eapiPath = uri.substring("/api".length()); // /eapi/song/enhance/...
         Map<String, String> header = buildEapiHeader(cookie, "");
         try {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("ids", "[" + songId + "]");
-            if (!encodeType.isEmpty()) payload.put("encodeType", encodeType);
-            if (URL_LEGACY_PATH.equals(apiPath)) payload.put("br", brFor(level));
-            payload.put("header", header);
+            Map<String, Object> payload = songUrlPayload(songId, level, apiPath, header);
             String text = new org.json.JSONObject(payload).toString();
             String params = eapiEncrypt(uri, text);
             if (params.isEmpty()) return Attempt.fail("eapi encrypt failed");

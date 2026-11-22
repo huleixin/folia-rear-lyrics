@@ -710,12 +710,18 @@ export const omni = {
         const customSource = lx.extensionEnabled && !!lx.activeId && lx.policy.routing !== 'original-first';
         let originalError: unknown;
         try {
-            const source = options.skipPrimary && !customSource ? null : await this.getPrimaryAudioSource(song, quality);
+            const source = options.skipPrimary && (!customSource || options.sameProvider) ? null
+                : options.sameProvider ? await this.getPrimaryAudioSource(song, quality, true)
+                    : await this.getPrimaryAudioSource(song, quality);
             if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
             if (customSource || (toPlayableAudioUrl(source?.url) && !options.excludedUrls?.has(playbackUrlIdentity(source!.url)))) return source;
         } catch (error) {
             if (customSource || (error as Error)?.name === 'AbortError') throw error;
             originalError = error;
+        }
+        if (options.sameProvider) {
+            if (originalError) throw originalError;
+            return null;
         }
         if (lx.extensionEnabled && lx.activeId && lx.policy.routing === 'original-first' && canUseLxFallback(originalError)) {
             const { resolveLxSource } = await import('../lxSource/playback');
@@ -734,10 +740,10 @@ export const omni = {
     },
 
     /** Resolve only the song's selected source. Cross-provider callers use this to avoid recursion. */
-    async getPrimaryAudioSource(song: SongResult, quality: AudioQualityPreference): Promise<OmniAudioSource | null> {
+    async getPrimaryAudioSource(song: SongResult, quality: AudioQualityPreference, sameProvider = false): Promise<OmniAudioSource | null> {
         const bind = captureAudioSourceBinding(song, quality);
         const lxState = useLxSourceStore.getState();
-        if (lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first') {
+        if (!sameProvider && lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first') {
             const { resolveLxSource } = await import('../lxSource/playback');
             const lxSource = await resolveLxSource(song, quality);
             if (lxSource) return bind(lxSource);
@@ -754,7 +760,7 @@ export const omni = {
             // The provider refused (network, auth, entitlement...). An installed audio hook may still
             // supply a URL; without one, or when it has none, rethrow the very same error instance so
             // the caller classifies the provider's evidence. Nothing is saved on this path.
-            const rescued = await applyOmniAudioHook(song, null);
+            const rescued = sameProvider ? null : await applyOmniAudioHook(song, null);
             if (rescued?.url) {
                 noteOnlinePlaybackOutcome({
                     stage: 'resolve', outcome: 'ok', providerId: provider.id, mediaId, quality,
@@ -774,7 +780,10 @@ export const omni = {
         // otherwise: the URL is never fetched again once the bytes are cached.
         if (source?.replayGain) void saveSongReplayGain(song, source.replayGain);
         // Extension layers (Folium omni hooks) may swap the URL; the ReplayGain above stays the provider's.
-        const resolved = await applyOmniAudioHook(song, source);
+        const result = sameProvider ? source : await applyOmniAudioHook(song, source);
+        const resolved = result && result.url !== source?.url
+            ? {...result, reportedQuality:undefined, qualityFallbackReason:undefined}
+            : result;
         noteOnlinePlaybackOutcome({
             stage: 'resolve',
             outcome: resolved?.url ? 'ok' : 'no-source',

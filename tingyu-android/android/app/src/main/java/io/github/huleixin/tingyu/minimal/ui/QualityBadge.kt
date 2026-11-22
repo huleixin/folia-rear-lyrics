@@ -2,6 +2,7 @@ package io.github.huleixin.tingyu.minimal.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,6 +66,26 @@ enum class QualityLevel { STANDARD, HQ, FLAC, HIRES, MASTER, SPATIAL;
             "high" -> HQ
             else -> null
         }
+    }
+}
+
+/** One translucent treatment for the live audio source, blended over the player's current artwork palette. */
+@Composable
+internal fun PlayerAudioQualityChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ink: Color = Color.White) {
+    if (label.isBlank()) return
+    val shape = remember { RoundedCornerShape(8.dp) }
+    val frost = remember(ink) { Brush.verticalGradient(listOf(ink.copy(alpha = .20f), ink.copy(alpha = .09f))) }
+    Row(
+        modifier.height(26.dp)
+            .background(frost, shape)
+            .border(1.dp, ink.copy(alpha = .23f), shape)
+            .clickable(role = Role.Button, onClickLabel = "查看音质详情", onClick = onClick)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QualityBadgeGlyph(QualityGlyph.BARS, ink.copy(alpha = .83f), Modifier.size(11.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

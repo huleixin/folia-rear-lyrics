@@ -7,12 +7,13 @@ const clearSessionMock = vi.hoisted(() => vi.fn());
 const writeSessionValueMock = vi.hoisted(() => vi.fn());
 const searchQQLyricsMock = vi.hoisted(() => vi.fn());
 const fetchQQLyricsMock = vi.hoisted(() => vi.fn());
-const transportState = vi.hoisted(() => ({ hasSession: true }));
+const transportState = vi.hoisted(() => ({ hasSession: true, bundled: false }));
 
 vi.mock('@/services/onlineMusic/qqTransport', () => ({
     getQqTransportAvailability: () => ({ configured: true }),
     getQqRemoteApiBase: () => 'https://qq.example.test',
     hasQqSession: () => transportState.hasSession,
+    hasQqExtensionSession: () => transportState.bundled,
     clearQqSession: clearSessionMock,
     requestQq: requestMock,
 }));
@@ -819,6 +820,20 @@ describe('qqProvider', () => {
             ['music_play', { songmid: '003rJSwm3TechU', mediaId: '001MediaMidFixture', quality: 'flac' }],
             ['music_play', { songmid: '003rJSwm3TechU', mediaId: '001MediaMidFixture', quality: '320' }],
         ]);
+    });
+
+    it('requests Hi-Res from the bundled route and uses its declared playable fallback', async () => {
+        transportState.bundled = true;
+        try {
+            const song = normalizeQqSong(SEARCH_ITEM);
+            requestMock.mockResolvedValueOnce({data:{playUrl:{[song.qqMid!]:{url:'https://audio.example.test/fallback',level:'lossless'}}}});
+            await expect(qqProvider.playback!.getAudioSource(song,'hires')).resolves.toMatchObject({
+                reportedQuality:'lossless',quality:'lossless',qualityVerified:false,
+            });
+            expect(requestMock).toHaveBeenCalledExactlyOnceWith('music_play', expect.objectContaining({quality:'hires'}));
+        } finally {
+            transportState.bundled = false;
+        }
     });
 
     describe('audio source failures', () => {

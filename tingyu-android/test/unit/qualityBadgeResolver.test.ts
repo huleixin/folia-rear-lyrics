@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveCatalogQualityLevel, resolvePlayingQualityLevel } from '../../src/components/app/overlays/minimal-stage/qualityBadgeSpecs';
 import { describePlayingAudioFormat, fileAudioFormat } from '../../src/utils/actualAudioFormat';
-import { claimNativeFormat, receiveNativeFormat, registerCachedAudioFormat, releaseNativeFormat, selectPlayingAudioFormat } from '../../src/services/playingAudioFormat';
+import { claimNativeFormat, playbackQualityDetails, receiveNativeFormat, registerCachedAudioFormat, registerPlaybackResolution, releaseNativeFormat, selectPlayingAudioFormat } from '../../src/services/playingAudioFormat';
 import type { SongResult } from '../../src/types';
 
 // test/unit/qualityBadgeResolver.test.ts
@@ -28,6 +28,32 @@ describe('identified playback formats', () => {
         expect(fileAudioFormat({codec:'ADPCM',container:'WAVE'})).toBeNull();
         const wav=fileAudioFormat({codec:'PCM',container:'WAVE',bitDepth:16,sampleRate:44100,channels:2});
         expect(describePlayingAudioFormat(wav)).toBe('WAV · 16bit/44.1kHz · 2 声道');
+    });
+
+    it('separates a reported tier, an ordinary FLAC stream and a verifiable provider master', () => {
+        const song = track('tier-proof');
+        const url = 'https://audio.example/verified';
+        const key = 'online:netease:tier-proof';
+        const spec = {sourceId:'tier-owner',songKey:key,confirmed:true,mime:'audio/flac',sampleRate:44100,bitsPerSample:16,channels:2};
+        claimNativeFormat('tier-owner');
+        try {
+            registerPlaybackResolution(song,url,{url,quality:'hires',reportedQuality:'hires',fetchedAt:1});
+            receiveNativeFormat('tier-owner',key,url,url,spec);
+            expect(playbackQualityDetails(song,url,'hires')).toMatchObject({
+                shortLabel:'FLAC', actual:'FLAC · 16bit/44.1kHz · 2 声道', reportedLabel:'Hi-Res',
+                status:'已降级 · 原因未确认',
+            });
+            registerPlaybackResolution(song,url,{url,quality:'hires',reportedQuality:'master',fetchedAt:1});
+            expect(playbackQualityDetails(song,url,'hires').shortLabel).toBe('FLAC');
+            receiveNativeFormat('tier-owner',key,url,url,{...spec,sampleRate:96000,bitsPerSample:24});
+            expect(playbackQualityDetails(song,url,'hires').shortLabel).toBe('超清母带');
+            receiveNativeFormat('tier-owner',key,url,'https://audio.example/replaced',spec);
+            expect(playbackQualityDetails(song,url,'hires').shortLabel).toBe('FLAC');
+            registerPlaybackResolution(song,url,null,true);
+            expect(playbackQualityDetails(song,url,'hires').status).toBe('已降级 · 使用已缓存音频');
+        }finally{
+            releaseNativeFormat('tier-owner');
+        }
     });
 
     it('binds cached and selected formats to this URL, this song and the active output owner', () => {

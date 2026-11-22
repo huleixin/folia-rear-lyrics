@@ -12,6 +12,8 @@ import type {
 export type MediaId = string | number;
 export type OnlineProviderId = 'netease' | (string & {});
 export type AudioQualityPreference = 'standard' | 'high' | 'lossless' | 'hires';
+export type ReportedAudioQuality = AudioQualityPreference | 'master';
+export type AudioQualityFallbackReason = 'unsupported' | 'entitlement' | 'request-failed' | 'unconfirmed';
 export type ProviderCatalogEntityKind = 'album' | 'artist' | 'playlist';
 
 export interface ProviderCatalogRef {
@@ -93,6 +95,9 @@ export interface ProviderAudioSource {
     backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
     /** False when a custom source only negotiated a quality without inspecting decoded media. */
     qualityVerified?: boolean;
+    /** Explicit playable response tier, independent of the decoded audio format. */
+    reportedQuality?: ReportedAudioQuality;
+    qualityFallbackReason?: AudioQualityFallbackReason;
     url: string;
     fetchedAt: number;
     expiresAt?: number;

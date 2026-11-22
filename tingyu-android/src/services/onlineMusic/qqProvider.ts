@@ -18,7 +18,7 @@ import { toSafePlaybackUrl } from '../../utils/appPlaybackHelpers';
 import { fetchQQLyrics, searchQQLyrics } from '../../utils/lyrics/providers/qqLyricProvider';
 import { writeProviderSessionValue } from './providerStorage';
 import { normalizeQqCollection, normalizeQqSong, normalizeQqUser } from './qqNormalize';
-import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqSession, requestQq } from './qqTransport';
+import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqExtensionSession, hasQqSession, requestQq } from './qqTransport';
 import { attemptChainDecision, attemptFromError, emptyAttempt, summarizePlaybackAttempts } from './playbackAttempts';
 import { collectLoginBackendDiagnostics } from './loginBackendDiagnostics';
 import { canRunLoginSelfCheck, runLoginSelfCheck } from './loginSelfCheck';
@@ -409,7 +409,9 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             return await requestQq<any>('music_play', params);
         }
     };
-    for (const candidate of QQ_QUALITY_FALLBACKS[quality]) {
+    const bundled = hasQqExtensionSession();
+    const candidates = bundled ? [{apiQuality: quality, resolvedQuality: quality}] : QQ_QUALITY_FALLBACKS[quality];
+    for (const candidate of candidates) {
         try {
             const response = await requestPlay({
                 songmid,
@@ -423,11 +425,16 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             const entry = direct ?? fallback;
             const url = toSafePlaybackUrl(String(direct?.url || fallback?.url || ''));
             if (url) {
+                const level = String(entry?.level ?? '');
+                const reportedQuality: AudioQualityPreference | undefined = level === 'exhigh' ? 'high' : level === 'aac' ? 'standard'
+                    : level === 'hires' || level === 'lossless' || level === 'standard' ? level : undefined;
                 return {
                     url,
                     fetchedAt: Date.now(),
-                    quality: candidate.resolvedQuality,
+                    quality: reportedQuality ?? candidate.resolvedQuality,
                     qualityVerified: false,
+                    ...(reportedQuality ? {reportedQuality} : {}),
+                    ...(!bundled && quality === 'hires' ? {qualityFallbackReason:'unsupported' as const} : {}),
                 };
             }
             if (entry && typeof entry === 'object') {

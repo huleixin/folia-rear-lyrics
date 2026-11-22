@@ -79,7 +79,8 @@ export const bodianProvider: OnlineMusicProvider = {
             });
             // Full-track caches and timing must never ingest a 30-second preview as the complete song.
             if (audio.preview) throw new OnlineProviderError('preview-only', 'Bodian only offers a preview; sign in with an eligible account', 'bodian');
-            return { ...audio, url: await proxyNativeRemoteAudioUrl(audio.url) };
+            return { ...audio, url: await proxyNativeRemoteAudioUrl(audio.url),
+                ...(quality === 'hires' ? {qualityFallbackReason:'unsupported' as const} : {}) };
         },
         // 只有下架信号会给 unavailable / taken-down；播放限制交给运行时。缓存里旧的布尔 `unavailable`
         // 分不清下架还是限制（缓存歌曲在 normalizeBodianSong 原样放行），一律按 unknown。

@@ -23,6 +23,7 @@ import { hasRenderableLyrics } from '../../utils/lyrics/validity';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { decibelsToLinearPeak, toFiniteNumber } from '../../utils/replayGain';
 import { createProviderSongMetadata } from '../../utils/songMetadata';
+import { isAndroidNativeRuntime } from '../../utils/platform';
 import {
     buildKugouLyricSearchQuery,
     normalizeSongTitleForLyricSearch,
@@ -1145,7 +1146,9 @@ export const kugouProvider: OnlineMusicProvider = {
         async getAudioSource(song, quality) {
             const sourceRef = song.sourceRef?.kind === 'online' ? song.sourceRef : null;
             const hash = String(sourceRef?.providerData?.hash || sourceRef?.mediaId || song.kgHash || song.id).toUpperCase();
-            const qualities = sourceRef?.variant === 'cloud' ? [quality] : qualityFallbacks(quality);
+            // The Android gateway has SQ, HQ and standard hashes. Its "high" alias is 320k, not Hi-Res.
+            const limitedToSq = isAndroidNativeRuntime() && quality === 'hires' && sourceRef?.variant !== 'cloud';
+            const qualities = sourceRef?.variant === 'cloud' ? [quality] : qualityFallbacks(limitedToSq ? 'lossless' : quality);
             const albumId = String(sourceRef?.providerData?.albumId || '');
             const albumAudioId = String(sourceRef?.providerData?.albumAudioId || '');
             // 每档音质最多两种请求变体，桥侧单次请求最坏也要十几秒：不加总预算的话，一首取不到
@@ -1225,6 +1228,7 @@ export const kugouProvider: OnlineMusicProvider = {
                                 url,
                                 fetchedAt: Date.now(),
                                 quality: candidateQuality,
+                                ...(limitedToSq ? {qualityFallbackReason:'unsupported' as const} : {}),
                                 ...(replayGain ? { replayGain } : {}),
                             };
                         }
@@ -1300,6 +1304,7 @@ export const kugouProvider: OnlineMusicProvider = {
                             url: legacyUrl,
                             fetchedAt: Date.now(),
                             quality: 'standard',
+                            ...(limitedToSq ? {qualityFallbackReason:'unsupported' as const} : {}),
                         };
                     }
                     const legacyStatus = valueOf(legacyResponse, 'status') ?? valueOf(dataOf(legacyResponse), 'status');

@@ -3,6 +3,8 @@ import { neteaseCatalogAudioFields } from './catalogAudioSpecs';
 import { OnlineProviderError } from '../../types/onlineMusic';
 import type {
     AudioQualityPreference,
+    AudioQualityFallbackReason,
+    ReportedAudioQuality,
     MediaId,
     OnlineMusicProvider,
     ProviderCollection,
@@ -55,12 +57,13 @@ const mapQuality = (quality: AudioQualityPreference): string => {
     return quality;
 };
 
-function returnedNeteaseQuality(level: unknown): AudioQualityPreference | undefined {
+function returnedNeteaseQuality(level: unknown): ReportedAudioQuality | undefined {
     switch (level) {
         case 'standard': return 'standard';
         case 'higher': case 'exhigh': return 'high';
         case 'lossless': return 'lossless';
         case 'hires': return 'hires';
+        case 'jymaster': return 'master';
         default: return undefined;
     }
 }
@@ -415,15 +418,24 @@ export const neteaseProvider: OnlineMusicProvider = {
             return raw ? normalizeNeteaseSong(raw) : null;
         },
         async getAudioSource(song, quality) {
+            const tiers = ['hires','lossless','high','standard'] as const;
             let response: any;
-            try {
-                response = await neteaseApi.getSongUrl(toNeteaseId(song.id), mapQuality(quality));
-            } catch (error) {
-                throw toNeteaseRequestError(error, 'song-url');
+            let fallbackReason: AudioQualityFallbackReason | undefined;
+            let requested = quality;
+            for (const tier of tiers.slice(tiers.indexOf(quality))) {
+                requested = tier;
+                try {
+                    response = await neteaseApi.getSongUrl(toNeteaseId(song.id), mapQuality(tier));
+                } catch (error) {
+                    throw toNeteaseRequestError(error, 'song-url');
+                }
+                const failure = classifyNeteaseSongUrlResponse(response);
+                if (!failure) break;
+                const denied = ['entitlement-required','membership-required','purchase-required'].includes(failure.code);
+                const unavailableTier = denied || failure.code === 'preview-only' || failure.code === 'not-playable';
+                if (!unavailableTier || tier === 'standard' || response?.qualityChainComplete) throw failure;
+                if (denied) fallbackReason = 'entitlement';
             }
-            // 没给出可播 URL（或只给了试听片段）时按响应形态抛出 OmniError；不在客户端换音质重试。
-            const failure = classifyNeteaseSongUrlResponse(response);
-            if (failure) throw failure;
             const raw = response?.data?.[0];
             const rawUrl = raw?.url;
             if (!rawUrl) return null;
@@ -433,7 +445,7 @@ export const neteaseProvider: OnlineMusicProvider = {
             // 只记元数据与主机名，签名路径与 token 不进报告。
             notePlaybackStreamInfo({
                 provider: 'netease',
-                requestedLevel: mapQuality(quality),
+                requestedLevel: mapQuality(requested),
                 resolvedLevel: String(raw?.level ?? 'unknown'),
                 // 网易云的 br 是比特每秒（320000 = 320kbps），报告里统一按 kbps 记。
                 bitrateKbps: Number(raw?.br) ? Number(raw.br) / 1000 : null,
@@ -442,11 +454,15 @@ export const neteaseProvider: OnlineMusicProvider = {
                 sizeMb: Number(raw?.size) ? Number(raw.size) / 1048576 : null,
                 trial: Boolean(raw?.freeTrialInfo),
             });
+            const reportedQuality = returnedNeteaseQuality(raw?.level);
+            const qualityFallbackReason = fallbackReason ?? (raw?.qualityFallbackReason === 'entitlement' || raw?.qualityFallbackReason === 'request-failed' ? raw.qualityFallbackReason as AudioQualityFallbackReason : undefined);
             return {
                 url: await proxyNativeRemoteAudioUrl(url),
                 fetchedAt: Date.now(),
-                quality: returnedNeteaseQuality(raw?.level) ?? quality,
+                quality: reportedQuality === 'master' ? 'hires' : reportedQuality ?? requested,
                 qualityVerified: false,
+                ...(reportedQuality ? {reportedQuality} : {}),
+                ...(qualityFallbackReason ? {qualityFallbackReason} : {}),
                 ...(trackGain === undefined ? {} : { replayGain: { trackGain } }),
             };
         },
