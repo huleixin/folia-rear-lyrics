@@ -67,6 +67,23 @@ describe('useSearchNavigationStore', () => {
         expect(resolveCommandPaletteSearchSource(null, 'aggregate', 'qq')).toBe('aggregate');
     });
 
+    it('keeps an in-flight search attached to its original query during player history restoration', async () => {
+        let finish!: (value: unknown) => void;
+        cloudSearchMock.mockImplementationOnce(() => new Promise(resolve => {finish=resolve;}));
+        const state = useSearchNavigationStore.getState();
+        const pending = state.submitSearch({query:'late',sourceTab:'netease',deps});
+        await vi.waitFor(() => expect(cloudSearchMock).toHaveBeenCalledOnce());
+        state.selectResultTab('artist');
+        const requestId = useSearchNavigationStore.getState().requestId;
+        state.restoreSearch({query:'late',sourceTab:'netease'});
+        expect(useSearchNavigationStore.getState()).toMatchObject({resultTab:'artist',requestId,isSearching:true});
+        finish({result:{songs:[{id:39,name:'late',artists:[],album:{id:1,name:'album'},durationMs:8000}],songCount:1}});
+        await expect(pending).resolves.toBe(true);
+        expect(useSearchNavigationStore.getState()).toMatchObject({resultTab:'artist',requestId,isSearching:false,searchResults:[{id:39}]});
+        state.restoreSearch({query:'other',sourceTab:'netease'});
+        expect(useSearchNavigationStore.getState()).toMatchObject({resultTab:'overview',searchQuery:'other'});
+    });
+
     it('submits a local search and opens the overlay', async () => {
         const didSearch = await useSearchNavigationStore.getState().submitSearch({
             query: 'world',

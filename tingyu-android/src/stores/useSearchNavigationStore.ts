@@ -45,12 +45,15 @@ type SearchCacheEntry = {
     scrollTop: number;
 };
 
+export type SearchResultTab = 'overview' | 'song' | 'artist' | 'playlist' | 'album';
+
 interface SearchNavigationState {
     homeViewTab: HomeViewTab;
     searchQuery: string;
     preferredSearchSource: SearchSource;
     searchSourceTab: SearchSource;
     searchResults: UnifiedSong[] | null;
+    resultTab: SearchResultTab;
     searchReturnView: SearchReturnView;
     isSearchOpen: boolean;
     isSearching: boolean;
@@ -65,6 +68,7 @@ interface SearchNavigationState {
     sourcePages: SourcePages<UnifiedSong>;
     setHomeViewTab: (tab: HomeViewTab) => void;
     setSearchQuery: (query: string) => void;
+    selectResultTab: (tab: SearchResultTab) => void;
     selectSearchSource: (source: SearchSource) => void;
     setSearchScrollTop: (scrollTop: number) => void;
     restoreSearch: (payload: { query: string; sourceTab: SearchSource; returnView?: SearchReturnView; }) => void;
@@ -265,6 +269,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     preferredSearchSource: initialSource,
     searchSourceTab: resolveEffectiveSearchSource(initialSource),
     searchResults: null,
+    resultTab: 'overview',
     searchReturnView: 'home',
     isSearchOpen: false,
     isSearching: false,
@@ -285,8 +290,9 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     setSearchQuery: (query) => { if(query !== get().searchQuery) cancelSearch(); set(state => query === state.searchQuery ? state : ({
         searchQuery: query, requestId: state.requestId + 1,
         isSearching: false, isLoadingMore: false, searchError: null,
-        searchResults: null, hasMore: false, offset: 0, scrollTop: 0, sourcePages: {},
+        searchResults: null, resultTab: 'overview', hasMore: false, offset: 0, scrollTop: 0, sourcePages: {},
     })); },
+    selectResultTab: (tab) => set(state => state.resultTab === tab ? state : { resultTab: tab }),
     selectSearchSource: (source) => {
         const normalized = resolveSearchSource(source);
         persistSearchSourceTab(normalized);
@@ -296,7 +302,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         set(state => ({
             preferredSearchSource: normalized,
             searchSourceTab: effective, requestId: state.requestId + 1,
-            searchResults: null, isSearching: false, isLoadingMore: false,
+            searchResults: null, resultTab: 'overview', isSearching: false, isLoadingMore: false,
             searchError: null, offset: 0, hasMore: false, scrollTop: 0, sourcePages: {},
         }));
     },
@@ -313,14 +319,22 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                 : state.searchCache,
         };
     }),
-    restoreSearch: ({ query, sourceTab, returnView = 'home' }) => { cancelSearch(); set(state => {
+    restoreSearch: ({ query, sourceTab, returnView = 'home' }) => {
         const effectiveSource = resolveEffectiveSearchSource(sourceTab);
+        const state = get();
+        // A player visit reuses the exact search entry. Its in-flight pages, tabs and scroll are still live.
+        if (state.isSearchOpen && query === state.searchQuery && effectiveSource === state.searchSourceTab) {
+            if (state.searchReturnView !== returnView) set({ searchReturnView: returnView });
+            return;
+        }
+        cancelSearch();
         const cached = cacheEntry(state.searchCache[getSearchCacheKey(query, effectiveSource)]);
-        return {
+        set({
             searchQuery: query,
             requestId: state.requestId + 1,
             searchSourceTab: effectiveSource,
             searchReturnView: returnView,
+            resultTab: 'overview',
             searchResults: cached?.results ?? null, sourcePages: cached?.pages ?? {},
             offset: cached?.offset ?? 0,
             hasMore: cached?.hasMore ?? false,
@@ -329,15 +343,16 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             isSearching: false,
             isLoadingMore: false,
             isSearchOpen: true,
-        };
-    }); },
-    hideSearchOverlay: () => { cancelSearch(); set(state => ({ isSearchOpen: false, searchReturnView: 'home', requestId: state.requestId + 1, isSearching: false, isLoadingMore: false })); },
+        });
+    },
+    hideSearchOverlay: () => { cancelSearch(); set(state => ({ isSearchOpen: false, resultTab: 'overview', searchReturnView: 'home', requestId: state.requestId + 1, isSearching: false, isLoadingMore: false })); },
     resetRuntime: (_onlineProviderId) => { cancelSearch(); set(state => ({
         searchQuery: '',
         // 切换音乐平台账号或浏览平台绝不覆盖搜索来源偏好（含首次默认的综合搜索及用户主动选择的任何平台）。
         preferredSearchSource: state.preferredSearchSource,
         searchSourceTab: resolveEffectiveSearchSource(state.preferredSearchSource),
         searchResults: null,
+        resultTab: 'overview',
         searchReturnView: 'home',
         isSearchOpen: false,
         isSearching: false,
@@ -359,7 +374,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         const sources = searchSourcesFor(effectiveTab), scope = providerSearchScopeKey(sources);
         const key = getSearchCacheKey(trimmed, effectiveTab);
         useSearchHistoryStore.getState().remember(effectiveTab, trimmed);
-        set({ searchQuery: trimmed, searchSourceTab: effectiveTab, searchReturnView: returnView,
+        set({ searchQuery: trimmed, searchSourceTab: effectiveTab, searchReturnView: returnView, resultTab: 'overview',
             isSearchOpen: true, isSearching: true, isLoadingMore: false, searchError: null, requestId,
             searchResults: null, sourcePages: {}, offset: 0, hasMore: false, scrollTop: 0 });
         const valid = () => get().requestId === requestId && providerSearchScopeKey(sources) === scope && !signal.aborted;

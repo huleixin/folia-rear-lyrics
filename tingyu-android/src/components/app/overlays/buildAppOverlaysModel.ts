@@ -15,6 +15,7 @@ import { focusLatticeCurrentSong } from '../../../stores/useLatticeControlsStore
 import { setIsDevDebugOverlayVisible, setIsMemoryMonitorVisible } from '../../../stores/useAppChromeStore';
 import type { SlotContextFromApp } from '../../FloatingPlayerControls';
 import type { PlayerControlSlotActionId } from '../../../types/playerControlSlots';
+import { NATIVE_FIRST } from '../../../services/nativePages';
 
 // src/components/app/overlays/buildAppOverlaysModel.ts
 
@@ -245,7 +246,7 @@ export const buildAppOverlaysModel = ({
                     : stageTrackPillOpenSongCardLabel,
         }
         : null,
-    searchOverlay: currentView === 'home'
+    searchOverlay: currentView === 'home' || (NATIVE_FIRST && currentView === 'player' && isSearchOpen)
         ? {
             theme,
             isDaylight,

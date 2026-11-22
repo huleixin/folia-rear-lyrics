@@ -14,6 +14,7 @@ import { useStableNativeData } from './useStableNativeData';
 import { sameNativeEnvelope } from '../utils/nativePacketData';
 import {flushNativeShellRoute} from '../services/nativeShellCommit';
 import { refreshNativeSettingsDocument, settingsDiagnostic } from '../services/settingsDiagnostics';
+import { useAppViewStore } from '../stores/useAppViewStore';
 
 /**
  * 跨挂载单调 revision（2026-11-05 入场错位专项）：原生 ChromeFrameOrder 的墓碑按
@@ -78,10 +79,12 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             setReady(value); latest.current.onReady?.(value);
         };
         const remove = () => nativePages.pageRemove({ id, session }).catch(() => {});
+        const searchBehindPlayer = () => NATIVE_FIRST && id === 'search' && useAppViewStore.getState().view === 'player';
         const measure = () => {
             const measuredAt=performance.timeOrigin+performance.now();
             frame = 0; if (disposed || !started) return;
-            if(!isMainStageActive())return;
+            // The live Compose search stays underneath the player. Retain its bridge session and list.
+            if(!isMainStageActive() || searchBehindPlayer())return;
             flushNativeShellRoute();
             // 极简入场窗口（路由已指向 stage、呈现为 minimal）：首页此刻正被原生页整块举着，
             // 等极简页 360ms 上滑盖住。这里任何 ownership 翻转都会把 WebView 回退副本挂回来
@@ -148,7 +151,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             // Register actions before exposing new controls; a first tap must have a listener.
             listener = await nativePages.addListener('pageAction', event => {
                 const current = latest.current;
-                if(disposed||!current.active||event.id!==id)return;
+                if(disposed||!current.active||event.id!==id||searchBehindPlayer())return;
                 if(event.action==='__refresh'){
                     last=undefined;refreshNativeSettingsDocument(event.text??'native-stale-presentation');schedule();return;
                 }

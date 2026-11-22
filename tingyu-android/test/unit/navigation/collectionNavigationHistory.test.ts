@@ -109,6 +109,24 @@ afterEach(async () => {
     Reflect.deleteProperty(window, 'Capacitor');
 });
 
+it.each(['song','artist','overview','playlist','album'] as const)('preserves the %s results across top and Android Back',async(tab)=>{
+    run(()=>navigation.navigateToSearch({query:'播放返回测试',sourceTab:'local'}));
+    const results: []=[];
+    useSearchNavigationStore.setState({searchResults:results,scrollTop:1640});
+    useSearchNavigationStore.getState().selectResultTab(tab);
+    const requestId=useSearchNavigationStore.getState().requestId;
+    for(const back of [()=>navigation.navigateBackFromPlayer(),()=>nativeBack(),()=>window.history.back()]){
+        run(()=>navigation.navigateToPlayer());
+        expect(useAppViewStore.getState().view).toBe('player');
+        run(back);
+        await settle();
+        expect(useAppViewStore.getState().view).toBe('home');
+        const state=useSearchNavigationStore.getState();
+        expect(state).toMatchObject({resultTab:tab,searchQuery:'播放返回测试',searchSourceTab:'local',scrollTop:1640,requestId});
+        expect(state.searchResults).toBe(results);
+    }
+});
+
 /** 首页 → 根歌单 → Skyline → Polaris。 */
 const openThreeLayers = () => {
     run(() => navigation.navigateToCollection(root, 'home'));

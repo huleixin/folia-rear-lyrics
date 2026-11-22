@@ -1023,7 +1023,7 @@ export function usePlaybackQueueController({
         }
         const sourceTab = requestedSource ?? liveSearch.searchSourceTab;
 
-        const didSearch = await searchDeps.submitSearch({
+        const search = searchDeps.submitSearch({
             query: trimmedQuery,
             sourceTab,
             deps: {
@@ -1034,15 +1034,14 @@ export function usePlaybackQueueController({
             returnView: searchReturnView,
         });
 
-        if (didSearch && useSearchNavigationStore.getState().searchQuery === trimmedQuery
-            && useSearchNavigationStore.getState().searchSourceTab === sourceTab) {
-            navigateToSearch({
-                query: trimmedQuery,
-                sourceTab,
-                replace: Boolean(window.history.state?.search),
-                returnView: searchReturnView,
-            });
-        }
+        // Commit the search entry with the user action; a late provider response must never navigate.
+        navigateToSearch({
+            query: trimmedQuery,
+            sourceTab,
+            replace: Boolean(window.history.state?.search),
+            returnView: searchReturnView,
+        });
+        await search;
     }, [
         localLibraryCatalog,
         localSongs,

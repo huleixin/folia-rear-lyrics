@@ -85,7 +85,10 @@ export function installNativeShellRouting() {
         }).catch(error=>console.warn('[NativeShell] Route update failed',error));
     };
     setNativeShellPublisher(publish);
-    [useAppViewStore,useSettingsModalStore,useSearchNavigationStore,useCollectionNavigationStore,useMobileLibraryStore,useMotionSettingsStore,usePlayerViewModeStore,useAndroidLayoutSettingsStore].forEach(store=>store.subscribe(scheduleNativeShellRoute));
+    [useAppViewStore,useSettingsModalStore,useCollectionNavigationStore,useMobileLibraryStore,useMotionSettingsStore,usePlayerViewModeStore,useAndroidLayoutSettingsStore].forEach(store=>store.subscribe(scheduleNativeShellRoute));
+    useSearchNavigationStore.subscribe((state, previous) => {
+        if (state.isSearchOpen !== previous.isSearchOpen) scheduleNativeShellRoute();
+    });
     const observer=new MutationObserver(records=>{if(records.some(record=>record.type==='attributes'||[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&
         (node.matches('[data-folia-keyboard-window],[data-native-accounts-qr-modal]')||node.querySelector('[data-folia-keyboard-window],[data-native-accounts-qr-modal]')))))scheduleNativeShellRoute()});
     observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-folia-keyboard-window','data-native-page','data-native-settings-key','data-native-accounts-qr-modal']});

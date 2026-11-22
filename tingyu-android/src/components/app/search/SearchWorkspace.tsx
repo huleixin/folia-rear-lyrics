@@ -15,7 +15,8 @@ import type { LocalLibraryCatalogSnapshot } from '../../../hooks/useLocalLibrary
 import type { MediaId } from '../../../types/onlineMusic';
 import type { GridViewCollectionDescriptor } from '../../../library/core/contracts/collection';
 import type { SearchAlbumHit, SearchArtistHit, SearchPlaylistHit, SearchSuggestions } from '../../../types/search';
-import { type SearchSource, useSearchNavigationStore } from '../../../stores/useSearchNavigationStore';
+import { type SearchResultTab, type SearchSource, useSearchNavigationStore } from '../../../stores/useSearchNavigationStore';
+import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { exploreCapabilities, useSearchExploreStore, type ExploreKind } from '../../../stores/useSearchExploreStore';
 import SearchResultsList from './SearchResultsList';
 import SearchLanding from './SearchLanding';
@@ -68,9 +69,8 @@ type SearchWorkspaceProps = {
     account?: LibraryAccountController;
 };
 
-type ResultTab = 'overview' | 'song' | ExploreKind;
 
-const TAB_LABEL: Record<ResultTab, string> = {
+const TAB_LABEL: Record<SearchResultTab, string> = {
     overview: 'search.tabOverview',
     song: 'search.tabSong',
     artist: 'search.tabArtist',
@@ -104,7 +104,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const { t } = useTranslation();
     const {
         searchQuery, searchSourceTab, searchResults, isSearchOpen, isSearching,
-        isLoadingMore, searchError, hasMore, scrollTop, setSearchQuery, setSearchScrollTop, sourcePages,
+        isLoadingMore, searchError, hasMore, scrollTop, setSearchQuery, setSearchScrollTop, sourcePages, resultTab, selectResultTab: setTab,
     } = useSearchNavigationStore(useShallow(state => ({
         searchQuery: state.searchQuery,
         searchSourceTab: state.searchSourceTab,
@@ -118,11 +118,14 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         scrollTop: state.scrollTop,
         setSearchQuery: state.setSearchQuery,
         setSearchScrollTop: state.setSearchScrollTop,
+        resultTab: state.resultTab,
+        selectResultTab: state.selectResultTab,
     })));
     const { artists, albums, playlists } = useSearchExploreStore(useShallow(state => ({
         artists: state.artists, albums: state.albums, playlists: state.playlists,
     })));
     const hasCollection = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
+    const coveredByPlayer = useAppViewStore(state => NATIVE_FIRST && state.view === 'player');
     const registryVersion = useSyncExternalStore(omni.subscribeProviders, omni.getProviderRegistryVersion, () => 0);
     const sources = useMemo<SearchSource[]>(() => ['aggregate', ...searchableSources(), 'navidrome'], [registryVersion]);
     // 当原保存的扩展音源暂未注册或被停用时，仅做运行时临时回退至综合搜索，绝不篡改用户已持久化的真实偏好。
@@ -137,7 +140,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const [mode, setMode] = useState<'landing' | 'suggest' | 'results'>(
         searchResults && searchQuery.trim() ? 'results' : searchQuery.trim() ? 'suggest' : 'landing',
     );
-    const [tab, setTab] = useState<ResultTab>('overview');
     const [composing, setComposing] = useState(false);
     const [floatingMenuSong, setFloatingMenuSong] = useState<UnifiedSong | null>(null);
     const menuAccount = useOnlineProviderAccountStore(state => {
@@ -151,7 +153,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         if (!isSearchOpen) { useSearchExploreStore.getState().reset(); setFloatingMenuSong(null); setClearHistorySource(null); return; }
         const snapshot = useSearchNavigationStore.getState();
         setMode(!snapshot.searchQuery.trim() ? 'landing' : snapshot.searchResults || snapshot.isSearching ? 'results' : 'suggest');
-        setTab('overview');
     }, [isSearchOpen]);
 
     const results = useMemo(() => {
@@ -183,7 +184,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         const nextSource = sources.includes(rawSource) ? rawSource : 'aggregate';
         if (!nextQuery) return;
         setMode('results');
-        setTab('overview');
         setSearchQuery(nextQuery);
         onSubmitSearch(nextSource);
         if (nextSource !== 'navidrome' || getNavidromeConfig()) void useSearchExploreStore.getState().submit({ query: nextQuery, source: nextSource, deps });
@@ -197,7 +197,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         const query = current.searchQuery.trim();
         current.selectSearchSource(source);
         useSearchExploreStore.getState().reset();
-        setTab('overview');
         if (!query || mode !== 'results') return;
         onSubmitSearch(source);
         if (source !== 'navidrome' || getNavidromeConfig()) void useSearchExploreStore.getState().submit({ query, source, deps });
@@ -215,17 +214,15 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         return omni.getProviderLabel(source);
     };
 
-    const visibleTabs = useMemo<ResultTab[]>(() => [
+    const visibleTabs = useMemo<SearchResultTab[]>(() => [
         'overview', 'song',
         ...(['artist', 'playlist', 'album'] as const).filter(kind => !sourceNeedsSetup && capabilities[kind]),
     ], [capabilities, sourceNeedsSetup]);
 
-    useEffect(() => {
-        if (!visibleTabs.includes(tab)) setTab('overview');
-    }, [tab, visibleTabs]);
+    const tab = visibleTabs.includes(resultTab) ? resultTab : 'overview';
 
     useEffect(() => {
-        if (!isSearchOpen || hasCollection) return;
+        if (!isSearchOpen || hasCollection || coveredByPlayer) return;
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape' && !event.defaultPrevented && !hasBlockingWindow()) {
                 event.preventDefault();
@@ -234,7 +231,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [hasCollection, isSearchOpen, onClose]);
+    }, [coveredByPlayer, hasCollection, isSearchOpen, onClose]);
 
     const exploreCategory = tab === 'artist' ? artists : tab === 'album' ? albums : playlists;
     const loadMoreExplore = () => {
@@ -516,8 +513,8 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         </div>
                     )}
                     </>}
-                    <OperationPanel panel={searchMenuPanel} onAction={handleSearchMenuAction} onClose={() => setFloatingMenuSong(null)} id="search-track-menu" />
-                    <OperationPanel id="search-history-confirm" panel={clearHistorySource?{title:t('mobileEnhancements.clearHistory'),kind:'dialog',blocks:[{id:'confirm',kind:'confirm',message:t('searchSettings.clearHint'),confirmLabel:t('searchSettings.confirm'),cancelLabel:t('searchSettings.cancel')}]}:null}
+                    <OperationPanel panel={coveredByPlayer ? null : searchMenuPanel} onAction={handleSearchMenuAction} onClose={() => setFloatingMenuSong(null)} id="search-track-menu" />
+                    <OperationPanel id="search-history-confirm" panel={!coveredByPlayer&&clearHistorySource?{title:t('mobileEnhancements.clearHistory'),kind:'dialog',blocks:[{id:'confirm',kind:'confirm',message:t('searchSettings.clearHint'),confirmLabel:t('searchSettings.confirm'),cancelLabel:t('searchSettings.cancel')}]}:null}
                         onClose={()=>setClearHistorySource(null)} onAction={id=>{if(id==='confirm'&&clearHistorySource)useSearchHistoryStore.getState().clear(clearHistorySource);setClearHistorySource(null)}}/>
                 </motion.section>
             )}
