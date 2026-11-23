@@ -43,6 +43,7 @@ public class BackgroundContinuationTest {
         long lastRearmDelay;
         int rejectedAdoptionsLeft;
         boolean throwOnAdopt;
+        BackgroundContinuation.Decision network = BackgroundContinuation.Decision.TAKE_OVER;
         String lastUri;
 
         void offerInitial(String... songKeys) {
@@ -54,6 +55,7 @@ public class BackgroundContinuationTest {
         @Override public int remaining() { return Math.max(0, queue.size() - cursor - 1); }
         @Override public boolean ended() { return ended; }
         @Override public long msSinceJsWindow() { return msSinceJsWindow; }
+        @Override public BackgroundContinuation.Decision networkDecision(NativePlaylist.Track track) { return network; }
         @Override public boolean queueContains(String songKey) {
             for (int i = cursor; i < queue.size(); i++) if (queue.get(i).equals(songKey)) return true;
             return false;
@@ -216,6 +218,17 @@ public class BackgroundContinuationTest {
         continuation.consider(engine, "empty-window");
         assertEquals("song-1", engine.currentSongKey());
         assertFalse(engine.ended());
+    }
+
+    @Test public void aDrainedNativeQueueWaitsAndRecoversWithoutPassingOffToBrowser() {
+        startBackgroundSession(6, 1);
+        engine.drain();
+        engine.network = BackgroundContinuation.Decision.WAIT_FOR_NETWORK;
+        assertEquals(BackgroundContinuation.Decision.WAIT_FOR_NETWORK, continuation.consider(engine, "lost"));
+        assertTrue(resolver.asked.isEmpty());
+        engine.network = BackgroundContinuation.Decision.TAKE_OVER;
+        assertEquals(BackgroundContinuation.Decision.TAKE_OVER, continuation.consider(engine, "restored"));
+        assertEquals("song-1", engine.currentSongKey());
     }
 
     @Test public void reusesNativeLookaheadAcrossTwentyBoundariesWithoutWaitingForBrowser() {

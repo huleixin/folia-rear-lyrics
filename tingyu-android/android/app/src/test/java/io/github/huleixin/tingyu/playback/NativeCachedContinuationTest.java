@@ -82,6 +82,19 @@ public class NativeCachedContinuationTest {
         return new NativePlaylist.Track(key, "demo", key, "T", "A", "B", 100_000L, "", providerData);
     }
 
+    @Test public void changingNativeTrackDoesNotInheritExhaustedNetworkOrRefreshBudgets() throws Exception {
+        player.setPlayWhenReady(false);
+        engineField("networkRetries", 2);
+        engineField("urlRefreshRetries", 2);
+        engineField("urlRefreshInFlight", true);
+        player.setMediaItem(new MediaItem.Builder().setMediaId("song-1").setUri("https://cdn.example/next.flac")
+            .setTag(new com.getcapacitor.JSObject()).build());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(Integer.valueOf(0), org.robolectric.util.ReflectionHelpers.<Integer>getField(engine, "networkRetries"));
+        assertEquals(Integer.valueOf(0), org.robolectric.util.ReflectionHelpers.<Integer>getField(engine, "urlRefreshRetries"));
+        assertFalse(org.robolectric.util.ReflectionHelpers.<Boolean>getField(engine, "urlRefreshInFlight"));
+    }
+
     @Test public void committedCacheFileIsAdoptedByTheRealNativeEngine() throws Exception {
         NativePlaylist.Track first = track("song-0"), next = track("song-1");
         NativePlaylist.get().replace(Arrays.asList(first, next), NativePlaylist.Mode.SEQUENCE, false, 0L, "test");

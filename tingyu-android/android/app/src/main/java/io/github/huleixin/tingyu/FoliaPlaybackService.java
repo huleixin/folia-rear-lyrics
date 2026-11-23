@@ -103,9 +103,16 @@ public class FoliaPlaybackService extends Service {
     }
 
     static void clearPlaybackUpdate(Context context) {
+        if (ignoreRendererClearWhilePlaying()) return;
         // Android must see the requested service promote before it may be stopped.
         if (playbackStart.replacePending(new Intent().setAction(ACTION_CLEAR_PLAYBACK))) return;
         if (context.stopService(new Intent(context, FoliaPlaybackService.class))) running = false;
+    }
+    private static boolean ignoreRendererClearWhilePlaying() {
+        if (!io.github.huleixin.tingyu.playback.NativeAudioEngine.isPlaybackActive()) return false;
+        io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("service-clear-ignored",
+            new com.getcapacitor.JSObject().put("reason", "native-playback-intent"));
+        return true;
     }
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -383,7 +390,8 @@ public class FoliaPlaybackService extends Service {
 
     /** Publish the new item's lock-screen metadata without waiting for a WebView round trip. */
     public static void publishQueuedTrack(android.content.Context context, JSONObject track, boolean playing) {
-        if(!running)return;
+        FoliaPlaybackService service=activeService;
+        if(!running||service==null)return;
         Intent intent=new Intent(context,FoliaPlaybackService.class);
         for(String key:new String[]{"title","artist","album","songKey"})intent.putExtra(key,track.optString(key));
         // 封面字段有**两个**名字：JS 播放插件推当前曲时叫 coverUrl，原生队列项（以及续播接管项）
@@ -397,7 +405,9 @@ public class FoliaPlaybackService extends Service {
         if(duration<=0L)duration=track.optLong("durationMs",0L);
         intent.putExtra("duration",duration).putExtra("position",0L)
             .putExtra("capturedAtMs",System.currentTimeMillis()).putExtra("playing",playing);
-        context.startService(intent);
+        service.mainHandler.post(()->{
+            if(activeService==service&&running)service.applyPlaybackUpdate(intent);
+        });
     }
 
     /**
@@ -536,6 +546,11 @@ public class FoliaPlaybackService extends Service {
             if (latest != null) intent = latest;
         }
         if (ACTION_CLEAR_PLAYBACK.equals(intent == null ? null : intent.getAction())) {
+            if (ignoreRendererClearWhilePlaying()) {
+                restoreFromEngine();
+                applyCachedMetadata();
+                return START_STICKY;
+            }
             recordServiceLifecycle("service-stop-command", "Stop command received");
             running = false;
             stopSelf();
@@ -955,10 +970,12 @@ public class FoliaPlaybackService extends Service {
         // A drained native window with playlist left is a gap being bridged, not a finished
         // session: report buffering so the system panel does not tear the session down while
         // the next resolved items are on their way.
-        boolean bridging = !playing && io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForNext();
+        boolean bridging = !playing && (io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForNext()
+            || io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForPlaybackRecovery(songKey));
         boolean continuationUnavailable = io.github.huleixin.tingyu.playback.NativeAudioEngine.isContinuationUnavailable();
+        boolean playbackFailure = io.github.huleixin.tingyu.playback.NativeAudioEngine.hasPlaybackFailure(songKey);
         int state = playing ? PlaybackState.STATE_PLAYING
-            : continuationUnavailable ? PlaybackState.STATE_ERROR
+            : continuationUnavailable || playbackFailure ? PlaybackState.STATE_ERROR
             : bridging ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED;
         PlaybackState.Builder builder = new PlaybackState.Builder()
             .setActiveQueueItemId(queueId(songKey))
@@ -972,6 +989,7 @@ public class FoliaPlaybackService extends Service {
             )
             .setState(state, position, playing ? io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaSpeed(songKey) : 0f);
         if (continuationUnavailable) builder.setErrorMessage("暂时无法加载下一首，可重试播放");
+        else if (playbackFailure) builder.setErrorMessage("播放中断，可重试播放");
         if (ColorOsLyricBridge.isSupported() && ColorOsLyricBridge.hasTranslationFor(songKey)) {
             builder.addCustomAction(new PlaybackState.CustomAction.Builder(
                 ColorOsLyricBridge.ACTION_TOGGLE_TRANSLATION,

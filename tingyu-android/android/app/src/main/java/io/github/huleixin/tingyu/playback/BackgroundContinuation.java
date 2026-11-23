@@ -30,6 +30,8 @@ public final class BackgroundContinuation {
         FALLBACK_TO_JS,
         /** A native resolver exhausted its own bounded recovery. */
         NATIVE_UNAVAILABLE,
+        /** The Android service is waiting for the default network to be usable again. */
+        WAIT_FOR_NETWORK,
         /** 逻辑歌单到头，或者用户主动暂停。 */
         STOP
     }
@@ -134,6 +136,7 @@ public final class BackgroundContinuation {
         long msSinceJsWindow();
         /** Media3 队列里（当前位置之后）是否已经有这首歌。 */
         boolean queueContains(String songKey);
+        default Decision networkDecision(NativePlaylist.Track track) { return Decision.TAKE_OVER; }
         /** 主线程执行：加入 Media3 并在需要时恢复播放；真正入队或已在队列里才返回 true。 */
         boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation);
         /** 让监督器在 delayMs 之后重新排程（失败后退避再试，而不是每 1.5 秒一次）。 */
@@ -266,6 +269,13 @@ public final class BackgroundContinuation {
                 .put("reason", blockReason(budgetKey))
                 .put("reason0", "budget exhausted / not supported"));
             return Decision.NATIVE_UNAVAILABLE;
+        }
+        if (!hasAudioCache(step.track)) {
+            Decision network = host.networkDecision(step.track);
+            if (network != Decision.TAKE_OVER) {
+                lastOutcome = network.name().toLowerCase(java.util.Locale.US);
+                return network;
+            }
         }
         // 退避窗口内不重复取；下一次排程由失败时的 rearm 决定。
         if (now() < nextAttemptAt(budgetKey)) return Decision.TAKE_OVER;

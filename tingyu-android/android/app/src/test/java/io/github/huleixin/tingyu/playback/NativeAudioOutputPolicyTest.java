@@ -5,6 +5,12 @@ import static org.junit.Assert.*;
 
 // android/app/src/test/java/io/github/huleixin/tingyu/playback/NativeAudioOutputPolicyTest.java
 public class NativeAudioOutputPolicyTest {
+    @Test public void disconnectingHandsFreeProfileAloneDoesNotCountAsLosingHeadphoneOutput(){
+        assertFalse(NativeAudioEngine.privateMediaDevice(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO));
+        assertFalse(NativeAudioEngine.privateMediaDevice(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
+        assertTrue(NativeAudioEngine.privateMediaDevice(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP));
+        assertTrue(NativeAudioEngine.privateMediaDevice(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES));
+    }
     @Test public void communicationRoutingDoesNotMasqueradeAsATelephonyInterruption(){
         assertFalse(NativeAudioEngine.isCallOrRingtoneMode(android.media.AudioManager.MODE_IN_COMMUNICATION));
         assertFalse(NativeAudioEngine.isCallOrRingtoneMode(android.media.AudioManager.MODE_NORMAL));
