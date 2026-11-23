@@ -313,6 +313,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private NativeAudioEngine(Context context){
         this.context=context;
         listeningTracker.attachContext(context, snapshot -> main.post(() -> {
+            io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(context)
+                .onListeningProgress(listeningTracker.snapshotDailyEffectiveSeconds(), true);
             if (listener != null && !sourceId.isEmpty()) {
                 JSObject event = new JSObject();
                 event.put("type", "listening-session");

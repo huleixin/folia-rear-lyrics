@@ -140,4 +140,42 @@ class TelemetryManagerTest {
         assertEquals(0, sent.size)
         assertNotNull(upgradedManager.toBridgeJson())
     }
+
+    @Test
+    fun `listening duration telemetry queues offline, sends minimal anonymous payload, and respects opt-out`() {
+        val sent = mutableListOf<Pair<String, JSONObject>>()
+        var failNetwork = true
+        val manager = TelemetryManager(
+            appContext = context,
+            currentVersionName = "1.5.124",
+            currentVersionCode = 340,
+            transport = { url, body ->
+                if (failNetwork) null else {
+                    sent.add(url to body)
+                    JSONObject().put("ok", true)
+                }
+            },
+        )
+        manager.onListeningProgress(mapOf("2026-11-23" to 420L), flushNow = true)
+        assertEquals(0, sent.size)
+
+        // Network recovers: pending day flushes with strictly anonymous schema
+        failNetwork = false
+        assertTrue(manager.flushPendingListeningDaysForTest())
+        assertEquals(1, sent.size)
+        val (url, body) = sent.single()
+        assertTrue(url.endsWith("/api/public/telemetry/listening"))
+        assertEquals("2026-11-23", body.getString("day"))
+        assertEquals(420L, body.getLong("effectiveSeconds"))
+        assertEquals(1, body.getInt("schemaVersion"))
+        assertFalse(body.has("song"))
+        assertFalse(body.has("artist"))
+
+        // Opt-out clears pending and blocks future uploads
+        sent.clear()
+        manager.setEnabled(false)
+        manager.onListeningProgress(mapOf("2026-11-23" to 900L), flushNow = true)
+        assertFalse(manager.flushPendingListeningDaysForTest())
+        assertEquals(0, sent.size)
+    }
 }

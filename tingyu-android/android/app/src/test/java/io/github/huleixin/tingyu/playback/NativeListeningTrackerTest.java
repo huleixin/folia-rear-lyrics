@@ -61,4 +61,24 @@ public final class NativeListeningTrackerTest {
         tracker.onEndedOrStopped(10_000L, 11_000L);
         assertTrue(tracker.drainPending().isEmpty());
     }
+
+    @Test
+    public void shortSongsMeetProportionalThresholdAndAccumulateDailyTotals() {
+        NativeListeningTracker tracker = new NativeListeningTracker();
+        long wall = 1_732_000_000_000L;
+        long elapsed = 0L;
+        // 15s short song: threshold is 12s (80%)
+        tracker.onTrackOrPlayState(true, elapsed, wall, track("short15", 15_000L));
+        for (int i = 0; i < 3; i++) {
+            elapsed += 4_000L;
+            wall += 4_000L;
+            tracker.onTick(true, elapsed, wall);
+        }
+        tracker.onEndedOrStopped(elapsed, wall);
+        List<NativeListeningTracker.SessionSnapshot> drained = tracker.drainPending();
+        assertEquals(1, drained.size());
+        assertEquals("short15", drained.get(0).meta.songKey);
+        assertEquals(12.0, drained.get(0).seconds, 0.01);
+        assertFalse(tracker.snapshotDailyEffectiveSeconds().isEmpty());
+    }
 }

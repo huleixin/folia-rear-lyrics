@@ -42,3 +42,50 @@ export function parseDay(value?: string): Date | null {
     return Number.isFinite(date.getTime()) && date.getFullYear() === Number(value.slice(0,4))
         && date.getMonth() + 1 === Number(value.slice(5,7)) && date.getDate() === Number(value.slice(8,10)) ? date : null;
 }
+
+export function dayRange(dayStr: string, now = Date.now()): { from: number; to: number; isToday: boolean; isFuture: boolean; day: string } | null {
+    const start = parseDay(dayStr);
+    if (!start) return null;
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    const todayStr = new Date(now).toLocaleDateString('sv-SE');
+    const isToday = dayStr === todayStr;
+    const isFuture = dayStr > todayStr;
+    return {
+        day: dayStr,
+        from: start.getTime(),
+        to: isToday ? Math.min(end.getTime(), now + 1) : end.getTime(),
+        isToday,
+        isFuture,
+    };
+}
+
+export function monthRange(year: number, month: number, now = Date.now()): {
+    year: number;
+    month: number;
+    from: number;
+    to: number;
+    daysInMonth: number;
+    days: string[];
+    isCurrentMonth: boolean;
+} {
+    const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+    const nextMonth = new Date(year, month, 1, 0, 0, 0, 0);
+    const nowDate = new Date(now);
+    const isCurrentMonth = nowDate.getFullYear() === year && nowDate.getMonth() + 1 === month;
+    const daysInMonth = Math.round((nextMonth.getTime() - start.getTime()) / 86_400_000);
+    const days: string[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+        const dt = new Date(year, month - 1, d, 0, 0, 0, 0);
+        days.push(dt.toLocaleDateString('sv-SE'));
+    }
+    return {
+        year,
+        month,
+        from: start.getTime(),
+        to: isCurrentMonth ? Math.min(nextMonth.getTime(), now + 1) : nextMonth.getTime(),
+        daysInMonth,
+        days,
+        isCurrentMonth,
+    };
+}

@@ -33,6 +33,7 @@ import { pageRowActions } from '../../../../utils/nativePageActions';
 import { getSongCoverUrl } from '../../../../services/onlineMusic/songMetadata';
 import { privateLibrarySongs } from '../../../core/model/privateLibrarySongs';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
+import { formatOverviewDuration, useFootprintOverview } from './useFootprintOverview';
 import type { SongResult } from '../../../../types';
 import { useLibraryInsights } from './useLibraryInsights';
 import { useSheetThemeTokens } from './sheetThemeTokens';
@@ -459,6 +460,8 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
 
     actions.likes = () => openSongs('likes', t('libraryV2.likes'), privateSongs.liked, t('libraryV2.likesScope'));
     actions.recent = () => openSongs('recent', t('libraryV2.recent'), privateSongs.recent, t('libraryV2.recentScope'));
+    actions.footprint = () => footprint.open();
+    const footprintOverview = useFootprintOverview(props.isInteractive && !footprint.opened);
     sections.splice(3, 0, {
         id: 'personal-shortcuts',
         layout: 'quickLinks',
@@ -468,6 +471,17 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             ...(localVisible
                 ? [{ id: 'local', title: t('libraryV2.localMusic'), subtitle: t('libraryV2.tracks', { count: props.localSongs.length }), image: 'smartphone', action: 'local' }]
                 : []),
+        ],
+    }, {
+        id: 'footprint-overview',
+        title: '听歌足迹',
+        layout: 'footprintCard',
+        more: 'footprint',
+        moreLabel: '查看报告',
+        items: [
+            { id: 'today-duration', title: '今日时长', subtitle: formatOverviewDuration(footprintOverview.todaySeconds) },
+            { id: 'today-songs', title: '今日歌曲', subtitle: `${footprintOverview.todaySongs} 首` },
+            { id: 'month-duration', title: '本月时长', subtitle: formatOverviewDuration(footprintOverview.monthSeconds) },
         ],
     });
 

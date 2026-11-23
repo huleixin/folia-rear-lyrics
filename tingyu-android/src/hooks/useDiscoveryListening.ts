@@ -8,7 +8,12 @@ import { PlaybackListenTracker } from '../utils/playbackListenTracker';
 import { hydratePreferences, recordDiscoveryFeedback } from '../services/discovery/preferences';
 import { useDiscoverySettingsStore } from '../stores/useDiscoverySettingsStore';
 import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
-import { LISTENING_STATISTICS_CLEARED, LISTENING_STATISTICS_SYNC, storeListeningSession } from '../services/listeningStatistics';
+import {
+    isEffectiveListeningSeconds,
+    LISTENING_STATISTICS_CLEARED,
+    LISTENING_STATISTICS_SYNC,
+    storeListeningSession,
+} from '../services/listeningStatistics';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
 
 import type { OnlineProviderId } from '../types/onlineMusic';
@@ -147,9 +152,9 @@ export function useDiscoveryListening() {
         const checkpointActive = () => {
             if (!song || !useDiscoverySettingsStore.getState().record) return;
             const listened = tracker.getListenedSeconds();
-            if (listened < 30) return;
             const totalSeconds = song.durationMs / 1000;
             const completed = totalSeconds > 0 && listened >= totalSeconds * .95;
+            if (!isEffectiveListeningSeconds(listened, song.durationMs, completed)) return;
             void storeListeningSession({ id: session, songKey: getPlaybackSongKey(song), providerId, accountKey,
                 startedAt, endedAt: Date.now(), seconds: listened, completed, song });
         };

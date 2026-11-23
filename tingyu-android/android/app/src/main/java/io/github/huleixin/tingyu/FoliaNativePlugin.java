@@ -1206,6 +1206,115 @@ public class FoliaNativePlugin extends Plugin {
         }
     }
 
+    private static byte[] decodeBase64ImagePayload(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        String clean = raw;
+        int comma = raw.indexOf(',');
+        if (raw.startsWith("data:") && comma >= 0) {
+            clean = raw.substring(comma + 1);
+        }
+        return android.util.Base64.decode(clean, android.util.Base64.DEFAULT);
+    }
+
+    @PluginMethod
+    public void saveImageToGallery(PluginCall call) {
+        String rawName = call.getString("filename", "tingyu-footprint.png");
+        String base64 = call.getString("base64", "");
+        byte[] bytes = decodeBase64ImagePayload(base64);
+        if (bytes == null || bytes.length == 0) {
+            call.reject("Invalid image payload");
+            return;
+        }
+        String safeName = sanitizeDiagnosticFileName(rawName);
+        if (!safeName.endsWith(".png")) safeName = safeName + ".png";
+        try {
+            android.content.ContentResolver resolver = getContext().getContentResolver();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Tingyu");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    call.reject("Could not create MediaStore image entry");
+                    return;
+                }
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new java.io.IOException("Failed to open output stream");
+                    out.write(bytes);
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Tingyu");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    call.reject("Could not create Pictures directory");
+                    return;
+                }
+                File target = new File(dir, safeName);
+                try (FileOutputStream out = new FileOutputStream(target)) {
+                    out.write(bytes);
+                }
+                android.media.MediaScannerConnection.scanFile(getContext(), new String[]{target.getAbsolutePath()}, new String[]{"image/png"}, null);
+            }
+            JSObject result = new JSObject();
+            result.put("ok", true);
+            result.put("filename", safeName);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Could not save image: " + error.getMessage(), error);
+        }
+    }
+
+    @PluginMethod
+    public void shareImageFile(PluginCall call) {
+        String rawName = call.getString("filename", "tingyu-footprint.png");
+        String base64 = call.getString("base64", "");
+        String title = call.getString("title", "分享听歌足迹");
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity is not available");
+            return;
+        }
+        byte[] bytes = decodeBase64ImagePayload(base64);
+        if (bytes == null || bytes.length == 0) {
+            call.reject("Invalid image payload");
+            return;
+        }
+        String safeName = sanitizeDiagnosticFileName(rawName);
+        if (!safeName.endsWith(".png")) safeName = safeName + ".png";
+        try {
+            File directory = new File(getContext().getCacheDir(), "diagnostics");
+            if (!directory.exists() && !directory.mkdirs()) {
+                call.reject("Could not create share directory");
+                return;
+            }
+            File target = new File(directory, safeName);
+            try (FileOutputStream output = new FileOutputStream(target)) {
+                output.write(bytes);
+            }
+            Uri uri = FileProvider.getUriForFile(
+                getContext(),
+                getContext().getPackageName() + ".fileprovider",
+                target
+            );
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, title);
+            send.setClipData(ClipData.newUri(getContext().getContentResolver(), target.getName(), uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, title);
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(chooser);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not share image: " + error.getMessage(), error);
+        }
+    }
+
     /** 「删除诊断」：清掉之前导出到缓存目录的诊断 txt，返回实际删除的文件数。 */
     @PluginMethod
     public void deleteDiagnosticFiles(PluginCall call) {

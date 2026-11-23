@@ -187,6 +187,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
         val sortSection = page.sections.firstOrNull { it.id == "sort" || it.id == "song-sort" }
         val viewSection = page.sections.firstOrNull { it.id == "library-view" }
         val shortcutsSection = page.sections.firstOrNull { it.id == "personal-shortcuts" }
+        val footprintOverviewSection = page.sections.firstOrNull { it.id == "footprint-overview" }
 
         // 计算顶部栏实时高度以定位吸顶工具栏或 LazyColumn 内容起始位置
         val expandedHeaderDp = if (isUnifiedLibrary) 72f else if (isLocalLibrary) 240f else 52f
@@ -248,6 +249,15 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                                 )
                             }
                         }
+                        if (footprintOverviewSection != null && footprintOverviewSection.items.isNotEmpty()) {
+                            item(key = "footprint-overview") {
+                                LibraryFootprintOverviewCard(
+                                    footprintOverviewSection,
+                                    Modifier.padding(start = start, end = end, top = 2.dp, bottom = 8.dp),
+                                    action = action
+                                )
+                            }
+                        }
                         if (categoriesSection != null) {
                             stickyHeader(key = "library-toolbar-sticky") {
                                 val toolbarPinned = list.firstVisibleItemIndex >= 2
@@ -270,7 +280,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                     }
 
                     val skipIds = if (isUnifiedLibrary) {
-                        setOf("library-sources", "personal-shortcuts", "library-categories", "sort", "song-sort", "library-view", "filter", "library-tools")
+                        setOf("library-sources", "personal-shortcuts", "footprint-overview", "library-categories", "sort", "song-sort", "library-view", "filter", "library-tools")
                     } else if (isLocalLibrary) {
                         setOf("library-tools", "filter", "sort", "song-sort")
                     } else {
@@ -597,6 +607,77 @@ private fun LibraryShortcutCards(section: NativePageSection, modifier: Modifier 
                 if (item.subtitle.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(item.subtitle, color = PageMuted, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
+    val palette = LocalInterfacePalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.985f else 1f, tween(120), label = "lib-footprint-card")
+    Column(
+        modifier
+            .fillMaxWidth()
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (pressed) 0.90f else 1f }
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.homeQuickCard)
+            .clickable(interactionSource = interaction, indication = null) {
+                action(section.more.ifBlank { "footprint" }, "", 0.0)
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                section.title.ifBlank { "听歌足迹" },
+                color = PageInk,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (section.moreLabel.isNotBlank()) "${section.moreLabel} ›" else "查看报告 ›",
+                color = palette.accent,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            section.items.take(3).forEach { item ->
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        item.subtitle.ifBlank { "0分钟" },
+                        color = PageInk,
+                        fontSize = 15.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        item.title,
+                        color = PageMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
