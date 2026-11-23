@@ -176,26 +176,27 @@ public class CrossSourceContinuationTest {
         assertTrue(ResolverRegistry.get().canResolveNatively(track("n2", "netease", "netease-original")));
     }
 
-    /** 连续 12 首未缓存的在线曲目在后台（无缓存命中）必须全部由原生续播接管完成。 */
+    /** 模拟四个平台连续 20 次切歌，资源未缓存，WebView 不执行任何回调。 */
     @Test
-    public void twelveUncachedOnlineTracksContinueContinuouslyInBackground() {
+    public void twentyUncachedTransitionsAcrossOriginalSourcesWithNoBrowserCallbacks() {
         ResolverRegistry.get().resetForTest();
-        ResolverRegistry.get().registerForTest(new PlatformResolver("netease"));
-        ResolverRegistry.get().registerForTest(new PlatformResolver("qq"));
-        NativePlaylist.Track[] tracks = new NativePlaylist.Track[12];
-        for (int i = 0; i < 12; i++) {
-            String provider = (i % 2 == 0) ? "netease" : "qq";
+        String[] providers = {"netease", "qq", "kugou", "qishui"};
+        for (String provider : providers) ResolverRegistry.get().registerForTest(new PlatformResolver(provider));
+        NativePlaylist.Track[] tracks = new NativePlaylist.Track[21];
+        for (int i = 0; i < tracks.length; i++) {
+            String provider = providers[i % providers.length];
             tracks[i] = track("u" + i, provider, provider + "-original");
         }
         seedPlaylist(tracks);
+        int fallbacksBefore = continuation.fallbacksForTest();
         engine.drain();
-        for (int i = 0; i < 11; i++) {
-            continuation.consider(engine, "drained");
-            assertEquals("track " + (i + 1) + " should be adopted", i + 1, engine.adopted.size());
+        for (int i = 1; i < tracks.length; i++) {
+            assertEquals(BackgroundContinuation.Decision.TAKE_OVER, continuation.consider(engine, "drained"));
+            assertEquals("track " + i + " should be adopted", i, engine.adopted.size());
+            assertEquals(tracks[i].songKey, engine.currentSongKey());
             engine.drain();
         }
-        assertEquals(11, engine.adopted.size());
-        assertEquals(0, continuation.fallbacksForTest());
+        assertEquals(fallbacksBefore, continuation.fallbacksForTest());
     }
 
     @Test public void missingPrimaryCredentialsCanStillUseAnAvailableBackupPlatform() {
