@@ -50,7 +50,7 @@ export const libraryV2Zh = {
   "management": "听歌管理",
   "customSmart": "自定义智能歌单",
   "automatic": "按条件自动更新",
-  "footprint": "音乐足迹",
+  "footprint": "听歌足迹",
   "footprintHint": "查看真实收听记录",
   "preparing": "正在整理本机收听记录…",
   "truncated": "当前基于最近50,000条有效收听记录，较早记录仍保存在本机。",

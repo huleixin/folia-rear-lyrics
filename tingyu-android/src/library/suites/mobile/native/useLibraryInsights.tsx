@@ -386,7 +386,7 @@ export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: strin
                     {
                         id: 'confirm-clear',
                         kind: 'confirm',
-                        message: '将清空本机有效收听时长、次数与音乐足迹报表，并同步影响「百听不厌」「好久不见」智能歌单及依赖收听记录的时光雷达；不会删除最近播放、收藏、原始歌单、本地音乐文件或音频缓存。',
+                        message: '将清空本机有效收听时长、次数与听歌足迹报表，并同步影响「百听不厌」「好久不见」智能歌单及依赖收听记录的时光雷达；不会删除最近播放、收藏、原始歌单、本地音乐文件或音频缓存。',
                         confirmLabel: t('libraryV2.confirmClear'),
                         cancelLabel: '取消',
                         tone: 'danger',

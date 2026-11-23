@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ListPlus, SlidersHorizontal, TrendingUp, ArrowUpDown, RefreshCw,
+    ListPlus, SlidersHorizontal, ArrowUpDown, RefreshCw,
     LayoutGrid, Smartphone, RotateCcw, ChevronUp, ChevronDown, GripVertical,
 } from 'lucide-react';
 import { useNativePage } from '../../../../hooks/useNativePage';
@@ -498,12 +498,12 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             : setMenu(item);
     });
 
-    // 关键修复：显示全屏 React 二级页（音乐足迹 / 本地目录管理）时必须将 active 置为 false，
-    // 否则 useNativePage 会继续将 Compose 原生页保留在屏幕上遮挡 WebView 二级页面。
+    // 保持底层 Compose 资料库页面实例活跃：当「听歌足迹」通过 data-folia-keyboard-window 覆盖层打开时，
+    // Compose 仅让位显隐而不销毁页面，从而完好保留滚动位置、平台筛选与歌单状态。
     useNativePage(
         root,
         'home',
-        props.isInteractive && !footprint.opened && !localManageOpen,
+        props.isInteractive && !localManageOpen,
         sources.online.accountView === 'resolving' || !orgHydrated ? null : {
             key: 'library:unified:' + feed.owner,
             title: t('libraryV2.library'),
@@ -578,13 +578,6 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             subtitle: '查看、编辑规则、更新或删除智能歌单',
             icon: <SlidersHorizontal size={20} />,
             onClick: () => { setManageOpen(false); sharedInsights.openManageSmart(); },
-        },
-        {
-            id: 'footprint',
-            title: '音乐足迹',
-            subtitle: '查看真实有效收听时长、趋势与来源占比',
-            icon: <TrendingUp size={20} />,
-            onClick: () => { setManageOpen(false); sharedInsights.openFootprint(); },
         },
         {
             id: 'platform-order',

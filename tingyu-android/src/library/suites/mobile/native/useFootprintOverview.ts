@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+    formatListeningDurationCn,
     LISTENING_STATISTICS_CHANGED,
+    LISTENING_STATISTICS_SYNC,
     readListeningSessions,
     summarizeListening,
 } from '../../../../services/listeningStatistics';
@@ -15,14 +17,7 @@ export interface FootprintOverviewData {
 }
 
 export function formatOverviewDuration(seconds: number): string {
-    const sec = Math.max(0, Math.round(seconds));
-    if (sec === 0) return '0分钟';
-    if (sec < 60) return `${sec}秒`;
-    const mins = Math.floor(sec / 60);
-    if (mins < 60) return `${mins}分钟`;
-    const hours = Math.floor(mins / 60);
-    const rem = mins % 60;
-    return rem > 0 ? `${hours}小时${rem}分钟` : `${hours}小时`;
+    return formatListeningDurationCn(seconds);
 }
 
 /** All-source listening overview for the Library home card, invariant to the active source filter. */
@@ -42,6 +37,7 @@ export function useFootprintOverview(active: boolean): FootprintOverviewData {
         if (!active) return;
         const onChanged = () => setRevision(v => v + 1);
         window.addEventListener(LISTENING_STATISTICS_CHANGED, onChanged);
+        window.dispatchEvent(new Event(LISTENING_STATISTICS_SYNC));
         return () => window.removeEventListener(LISTENING_STATISTICS_CHANGED, onChanged);
     }, [active]);
 

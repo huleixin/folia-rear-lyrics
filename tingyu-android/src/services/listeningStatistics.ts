@@ -240,12 +240,16 @@ export function computeNewDiscoveries(
 
 export function formatListeningDurationCn(totalSeconds: number): string {
     const sec = Math.max(0, Math.round(totalSeconds));
+    if (sec === 0) return '0分钟';
     if (sec < 60) return `${sec}秒`;
     const mins = Math.floor(sec / 60);
     if (mins < 60) return `${mins}分钟`;
     const hours = Math.floor(mins / 60);
     const remMins = mins % 60;
-    return remMins > 0 ? `${hours}小时${remMins}分钟` : `${hours}小时`;
+    if (hours >= 10) {
+        return `${(sec / 3600).toFixed(1).replace(/\.0$/, '')}小时`;
+    }
+    return remMins > 0 ? `${hours}小时${remMins}分` : `${hours}小时`;
 }
 
 /** Deterministic rule-based Chinese monthly recap copy (no AI, no mood/personality speculation). */

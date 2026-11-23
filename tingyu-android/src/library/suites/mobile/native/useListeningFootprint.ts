@@ -4,6 +4,7 @@ import {
     computeLongestContinuousListeningSeconds,
     computeNewDiscoveries,
     LISTENING_STATISTICS_CHANGED,
+    LISTENING_STATISTICS_SYNC,
     readListeningSessions,
     summarizeListening,
 } from '../../../../services/listeningStatistics';
@@ -76,6 +77,7 @@ export function useListeningFootprint(
         if (!opened || !active) return;
         const onChanged = () => setRevision(v => v + 1);
         window.addEventListener(LISTENING_STATISTICS_CHANGED, onChanged);
+        window.dispatchEvent(new Event(LISTENING_STATISTICS_SYNC));
         return () => window.removeEventListener(LISTENING_STATISTICS_CHANGED, onChanged);
     }, [opened, active]);
 

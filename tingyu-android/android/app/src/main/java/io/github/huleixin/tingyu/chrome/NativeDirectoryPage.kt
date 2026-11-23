@@ -12,6 +12,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -260,7 +262,8 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                         }
                         if (categoriesSection != null) {
                             stickyHeader(key = "library-toolbar-sticky") {
-                                val toolbarPinned = list.firstVisibleItemIndex >= 2
+                                val hasFootprint = footprintOverviewSection != null && footprintOverviewSection.items.isNotEmpty()
+                                val toolbarPinned = list.firstVisibleItemIndex >= (if (hasFootprint) 3 else 2)
                                 Column(
                                     Modifier
                                         .fillMaxWidth()
@@ -619,12 +622,15 @@ private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: M
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.985f else 1f, tween(120), label = "lib-footprint-card")
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier
             .fillMaxWidth()
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (pressed) 0.90f else 1f }
-            .clip(RoundedCornerShape(14.dp))
+            .testTag("library-footprint-overview-card")
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (pressed) 0.88f else 1f }
+            .clip(shape)
             .background(palette.homeQuickCard)
+            .border(0.75.dp, palette.homeQuickBorder, shape)
             .clickable(interactionSource = interaction, indication = null) {
                 action(section.more.ifBlank { "footprint" }, "", 0.0)
             }
@@ -658,7 +664,7 @@ private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: M
             section.items.take(3).forEach { item ->
                 Column(
                     Modifier.weight(1f),
-                    horizontalAlignment = Alignment.Start,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         item.subtitle.ifBlank { "0分钟" },

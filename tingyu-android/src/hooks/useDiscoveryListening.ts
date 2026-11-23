@@ -103,7 +103,8 @@ export function useDiscoveryListening() {
         const recordedNativeIds = new Set<string>();
         const webSettledAt = new Map<string, number>();
         const ingestNativeSession = (raw: NativeSessionPayload | null | undefined) => {
-            if (!raw || !raw.id || !raw.songKey || !Number.isFinite(raw.seconds) || (raw.seconds ?? 0) < 30) return;
+            if (!raw || !raw.id || !raw.songKey || !Number.isFinite(raw.seconds)) return;
+            if (!isEffectiveListeningSeconds(raw.seconds ?? 0, Number(raw.durationMs) || 0, Boolean(raw.completed))) return;
             if (!useDiscoverySettingsStore.getState().record) return;
             const resolved = resolveSongForNativeSession(raw);
             if (!resolved) {

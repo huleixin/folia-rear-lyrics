@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
 import {
     Calendar,
     ChevronLeft,
@@ -16,36 +17,9 @@ import {
     User,
     X,
 } from 'lucide-react';
-import { useThemeSettingsStore } from '../../../../stores/useThemeSettingsStore';
-import { interfaceThemes, resolveInterfaceTheme } from '../../../../theme/interfaceThemes.generated';
-
-function argbToCss(hex8: string): string {
-    const clean = hex8.replace(/^#/, '');
-    if (clean.length !== 8) return `#${clean}`;
-    const a = parseInt(clean.slice(0, 2), 16) / 255;
-    const r = parseInt(clean.slice(2, 4), 16);
-    const g = parseInt(clean.slice(4, 6), 16);
-    const b = parseInt(clean.slice(6, 8), 16);
-    return a >= 0.99 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`;
-}
-
-function useFootprintThemeTokens() {
-    const isDaylight = useThemeSettingsStore(state => state.isDaylight);
-    const interfaceTheme = useThemeSettingsStore(state => state.interfaceTheme);
-    const id = resolveInterfaceTheme(interfaceTheme);
-    const mode = isDaylight ? 'light' : 'dark';
-    const native = interfaceThemes[id][mode].native;
-    return {
-        bg: argbToCss(native.surface.hex),
-        cardBg: argbToCss(native.card.hex),
-        border: argbToCss(native.border.hex),
-        text: argbToCss(native.ink.hex),
-        muted: argbToCss(native.muted.hex),
-        accent: argbToCss(native.accent.hex),
-        accentSoft: argbToCss(native.selected.hex),
-        isDark: !isDaylight,
-    };
-}
+import { useSheetThemeTokens } from './sheetThemeTokens';
+import { useLiquidReduced } from '../../../../components/shared/useLiquidReduced';
+import { useModalBackHandler } from '../../../../hooks/useModalBackHandler';
 import {
     formatListeningDurationCn,
     type ListeningEntitySummary,
@@ -102,7 +76,8 @@ function formatMonthLabel(year: number, month: number): string {
 }
 
 export default function ListeningFootprintPage(props: ListeningFootprintPageProps) {
-    const tokens = useFootprintThemeTokens();
+    const tokens = useSheetThemeTokens();
+    const reduced = useLiquidReduced();
     const [calendarOpen, setCalendarOpen] = useState(false);
     const [activeHour, setActiveHour] = useState<number | null>(null);
     const [activeDayIdx, setActiveDayIdx] = useState<number | null>(null);
@@ -110,6 +85,9 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
     const [shareBusy, setShareBusy] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
+
+    useModalBackHandler(props.open && calendarOpen, () => setCalendarOpen(false));
+    useModalBackHandler(props.open && Boolean(sharePreviewUrl), () => setSharePreviewUrl(null));
 
     const showToast = (msg: string) => {
         setToast(msg);
@@ -174,14 +152,14 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                 dailyValues,
                 recapLines: props.recapLines,
                 theme: {
-                    bg: tokens.bg,
+                    bg: tokens.pageBg,
                     cardBg: tokens.cardBg,
                     border: tokens.border,
                     text: tokens.text,
                     muted: tokens.muted,
                     accent: tokens.accent,
                     accentSoft: tokens.accentSoft,
-                    isDark: tokens.isDark,
+                    isDark: !tokens.isLight,
                 },
             });
             setSharePreviewUrl(dataUrl);
@@ -207,18 +185,26 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
     const firstWeekday = new Date(props.calendarMonth.year, props.calendarMonth.month - 1, 1).getDay();
 
     return createPortal(
-        <div
+        <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="听歌足迹"
+            data-folia-keyboard-window="true"
+            data-testid="listening-footprint-page"
+            initial={{ opacity: reduced ? 1 : 0, y: reduced ? 0 : 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="fixed inset-0 flex flex-col overflow-hidden"
-            style={{ zIndex: 132, background: tokens.bg, color: tokens.text }}
+            style={{ zIndex: 132, background: tokens.pageBg, color: tokens.text }}
         >
             {/* Top Bar */}
             <header
                 className="flex items-center justify-between px-3 shrink-0"
                 style={{
-                    paddingTop: 'max(10px, env(safe-area-inset-top))',
+                    paddingTop: 'max(14px, var(--folia-main-inset-top, env(safe-area-inset-top, 14px)))',
                     paddingBottom: 10,
                     borderBottom: `1px solid ${tokens.border}`,
-                    background: tokens.bg,
+                    background: tokens.pageBg,
                 }}
             >
                 <button
@@ -273,8 +259,8 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                                 style={{
                                     fontSize: 14,
                                     fontWeight: selected ? 600 : 500,
-                                    background: selected ? tokens.accent : 'transparent',
-                                    color: selected ? '#ffffff' : tokens.muted,
+                                    background: selected ? tokens.primaryBtnBg : 'transparent',
+                                    color: selected ? tokens.primaryBtnText : tokens.muted,
                                 }}
                             >
                                 {key === 'today' ? '今日回响' : '月度回响'}
@@ -287,7 +273,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
             {/* Main Scrollable Content */}
             <main
                 className="flex-1 overflow-y-auto px-4 pb-10"
-                style={{ paddingBottom: 'max(36px, env(safe-area-inset-bottom))' }}
+                style={{ paddingBottom: 'max(36px, var(--folia-main-inset-bottom, env(safe-area-inset-bottom, 36px)))' }}
             >
                 {/* Period Title + Share CTA */}
                 <div className="flex items-center justify-between py-2.5">
@@ -334,7 +320,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                             type="button"
                             onClick={props.onRetry}
                             className="flex items-center gap-1.5 rounded-xl px-4 py-2"
-                            style={{ background: tokens.accent, color: '#fff', fontSize: 13, fontWeight: 600 }}
+                            style={{ background: tokens.primaryBtnBg, color: tokens.primaryBtnText, fontSize: 13, fontWeight: 600 }}
                         >
                             <RotateCcw size={14} />
                             <span>重试</span>
@@ -356,7 +342,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                             type="button"
                             onClick={props.onGoDiscover}
                             className="mt-1 rounded-xl px-5 py-2.5"
-                            style={{ background: tokens.accent, color: '#fff', fontSize: 13, fontWeight: 600 }}
+                            style={{ background: tokens.primaryBtnBg, color: tokens.primaryBtnText, fontSize: 13, fontWeight: 600 }}
                         >
                             去发现音乐
                         </button>
@@ -712,7 +698,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                 >
                     <div
                         className="w-full max-w-md rounded-3xl p-4"
-                        style={{ background: tokens.bg, border: `1px solid ${tokens.border}` }}
+                        style={{ background: tokens.pageBg, border: `1px solid ${tokens.border}` }}
                         onClick={e => e.stopPropagation()}
                     >
                         <div className="flex items-center justify-between mb-3">
@@ -787,8 +773,8 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                                                 }}
                                                 className="flex flex-col items-center justify-center rounded-xl py-1.5 disabled:opacity-30"
                                                 style={{
-                                                    background: isSelected ? tokens.accent : 'transparent',
-                                                    color: isSelected ? '#fff' : tokens.text,
+                                                    background: isSelected ? tokens.primaryBtnBg : 'transparent',
+                                                    color: isSelected ? tokens.primaryBtnText : tokens.text,
                                                     fontSize: 13,
                                                     fontWeight: isSelected ? 700 : 500,
                                                 }}
@@ -798,7 +784,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                                                     className="w-1 h-1 rounded-full mt-0.5"
                                                     style={{
                                                         background: hasData
-                                                            ? (isSelected ? '#fff' : tokens.accent)
+                                                            ? (isSelected ? tokens.primaryBtnText : tokens.accent)
                                                             : 'transparent',
                                                     }}
                                                 />
@@ -846,8 +832,8 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                                                 }}
                                                 className="rounded-xl py-3 disabled:opacity-30"
                                                 style={{
-                                                    background: isSelected ? tokens.accent : tokens.cardBg,
-                                                    color: isSelected ? '#fff' : tokens.text,
+                                                    background: isSelected ? tokens.primaryBtnBg : tokens.cardBg,
+                                                    color: isSelected ? tokens.primaryBtnText : tokens.text,
                                                     border: `1px solid ${tokens.border}`,
                                                     fontSize: 14,
                                                     fontWeight: isSelected ? 600 : 500,
@@ -926,7 +912,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                                     }
                                 }}
                                 className="flex items-center justify-center gap-1.5 rounded-2xl py-3"
-                                style={{ background: tokens.accent, color: '#fff', fontSize: 14, fontWeight: 600 }}
+                                style={{ background: tokens.primaryBtnBg, color: tokens.primaryBtnText, fontSize: 14, fontWeight: 600 }}
                             >
                                 <Share2 size={16} />
                                 <span>系统分享</span>
@@ -945,7 +931,7 @@ export default function ListeningFootprintPage(props: ListeningFootprintPageProp
                     {toast}
                 </div>
             )}
-        </div>,
+        </motion.div>,
         document.body,
     );
 }
