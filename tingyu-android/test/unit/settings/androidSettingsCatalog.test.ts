@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
+import React, { act, createElement as h } from 'react';
+import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ANDROID_SETTINGS_CATALOG, availableCatalogEntries, getCategoryInlineScopes, searchAndroidSettings } from '@/components/modal/settings/navigation/androidSettingsCatalog';
+import { useAndroidSettingsCatalog } from '@/components/modal/settings/navigation/useAndroidSettingsCatalog';
 import { captureSemanticSettings } from '@/services/nativeSettingsSemantic';
+import * as sleepService from '@/services/nativePlayerSleep';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { resolveSettingsOverlayBacking } from '@/utils/nativeShellState';
 
@@ -116,5 +120,46 @@ describe('Android settings catalogue', () => {
         expect(localStorage.getItem('settings-fixture-autoskip')).toBe('true');
         root.remove();
         localStorage.removeItem('settings-fixture-autoskip');
+    });
+
+    it('renders six common shortcuts in a 2x3 quickLinks section and routes accounts and sleep timer directly', () => {
+        const sleepSpy = vi.spyOn(sleepService, 'openNativeSleepTimer').mockResolvedValue(true);
+        const store = useSettingsModalStore.getState();
+        store.openSettings('options');
+        const captured: { current: ReturnType<typeof useAndroidSettingsCatalog> | null } = { current: null };
+        const Probe = () => {
+            captured.current = useAndroidSettingsCatalog(true, false, false, []);
+            return null;
+        };
+        const host = document.createElement('div');
+        const root = createRoot(host);
+        act(() => { root.render(h(Probe)); });
+
+        const latest = captured.current;
+        const shortcutsSection = latest?.model?.sections.find(section => section.id === 'catalog-shortcuts');
+        expect(shortcutsSection?.layout).toBe('quickLinks');
+        expect(shortcutsSection?.items?.map(item => item.id)).toEqual([
+            'effects',
+            'stage-editor',
+            'shortcut-playback',
+            'rear-entry',
+            'accounts',
+            'sleep',
+        ]);
+        expect(latest?.model?.sections.find(section => section.id === 'catalog-rear')).toBeUndefined();
+
+        act(() => { latest?.actions['catalog:open:accounts']?.({}); });
+        expect(useSettingsModalStore.getState().settingsModalState.initialSubview).toBe('accounts');
+        act(() => { store.returnSettingsToIndex(); });
+
+        act(() => { latest?.actions['catalog:open:sleep']?.({}); });
+        expect(sleepSpy).toHaveBeenCalledOnce();
+
+        act(() => { latest?.actions['catalog:open:rear-entry']?.({}); });
+        expect(useSettingsModalStore.getState().settingsModalState.rearPage).toBe('control');
+
+        act(() => { root.unmount(); });
+        sleepSpy.mockRestore();
+        store.closeSettings();
     });
 });

@@ -147,14 +147,22 @@ export function useAndroidSettingsCatalog(enabled: boolean, rear: boolean, rearA
             store().setSettingsCatalogQuery('');
             store().pushSettingsDestination({ catalogPage: 'search' });
         };
-        const find = (id: string) =>
-            ANDROID_SETTINGS_CATALOG.flatMap(cat => availableCatalogEntries(cat, caps).map(item => ({ cat, item }))).find(pair => pair.item.id === id);
-        const shortcuts = [find('effects'), find('stage-editor')].flatMap(pair => (pair ? [rowFor(pair.item, '', pair.cat)] : []));
-        shortcuts.push(row('shortcut-playback', copy('播放设置', 'Playback settings'), '', () => openCategory('playback-queue')));
+        const findAny = (id: string) =>
+            ANDROID_SETTINGS_CATALOG.flatMap(cat => cat.entries.map(item => ({ cat, item }))).find(pair => pair.item.id === id);
+        const shortcutFor = (id: string): PageItem[] => {
+            const pair = findAny(id);
+            return pair ? [rowFor(pair.item, '', pair.cat)] : [];
+        };
+        const shortcuts: PageItem[] = [
+            ...shortcutFor('effects'),
+            ...shortcutFor('stage-editor'),
+            row('shortcut-playback', copy('播放设置', 'Playback settings'), '', () => openCategory('playback-queue')),
+            ...shortcutFor('rear-entry'),
+            ...shortcutFor('accounts'),
+            ...shortcutFor('sleep'),
+        ];
         model.sections.push({ id: 'catalog-search-entry', layout: 'input', placeholder: prompt, action: 'catalog:search' });
-        model.sections.push({ id: 'catalog-shortcuts', title: copy('常用功能', 'Shortcuts'), layout: 'rows', items: shortcuts });
-        const rearEntry = find('rear-entry');
-        if (rearEntry) model.sections.push({ id: 'catalog-rear', layout: 'rows', items: [rowFor(rearEntry.item, '', rearEntry.cat)] });
+        model.sections.push({ id: 'catalog-shortcuts', title: copy('常用功能', 'Shortcuts'), layout: 'quickLinks', items: shortcuts });
         model.sections.push({
             id: 'catalog-categories',
             title: copy('全部设置', 'All settings'),

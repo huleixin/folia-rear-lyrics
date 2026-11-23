@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.android.awaitFrame
@@ -62,8 +63,8 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
             ) {
                 page.sections.filterNot { it.id == "catalog-input" }.forEach { section ->
                     item(section.id) {
-                        when (section.layout) {
-                            "input" -> Row(
+                        when {
+                            section.layout == "input" -> Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
                                     .background(palette.card).chromeClickable(role = Role.Button) { action(section.action, "", 0.0) }
                                     .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -73,7 +74,8 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
                                 PageIcon("search", palette.settingsIcon, Modifier.size(19.dp))
                                 Text(section.placeholder, color = palette.settingsMuted, fontSize = 14.sp)
                             }
-                            "rows" -> Column {
+                            section.id == "catalog-shortcuts" || section.layout == "quickLinks" -> CatalogShortcutGridSection(section, action)
+                            section.layout == "rows" -> Column {
                                 if (section.title.isNotBlank()) {
                                     Text(section.title, Modifier.padding(start = 4.dp, bottom = 5.dp), color = palette.settingsGroup,
                                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -92,6 +94,83 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CatalogShortcutGridSection(section: NativePageSection, action: PageAction) {
+    val palette = LocalInterfacePalette.current
+    Column(Modifier.fillMaxWidth()) {
+        if (section.title.isNotBlank()) {
+            Text(
+                section.title,
+                Modifier.padding(start = 4.dp, bottom = 5.dp),
+                color = palette.settingsGroup,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            section.items.chunked(2).forEach { rowItems ->
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rowItems.forEach { item ->
+                        CatalogShortcutCard(
+                            item = item,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            action = action,
+                        )
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modifier, action: PageAction) {
+    val palette = LocalInterfacePalette.current
+    Row(
+        modifier
+            .heightIn(min = 54.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.card)
+            .chromeClickable(
+                enabled = item.action.isNotBlank() && !item.disabled,
+                corner = 16.dp,
+                role = Role.Button,
+            ) { action(item.action, "", 0.0) }
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(palette.settingsIconSurface),
+            contentAlignment = Alignment.Center,
+        ) {
+            PageIcon(SettingIcons[item.id] ?: "settings2", palette.settingsIcon, Modifier.size(18.dp))
+        }
+        Text(
+            text = item.title,
+            modifier = Modifier.weight(1f),
+            color = palette.settingsInk,
+            fontSize = 13.5.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
