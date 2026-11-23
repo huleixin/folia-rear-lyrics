@@ -51,7 +51,7 @@ import MobileSettingsHeader from './settings/MobileSettingsHeader';
 import RearLyricsGuide from './settings/RearLyricsGuide';
 import { useActiveLibrarySuiteId } from '../../library/app/librarySuiteChoice';
 import SettingsSidebarWide from './settings/navigation/SettingsSidebarWide';
-import { settingsAnchorSubview } from './settings/navigation/settingsAnchorModel';
+import { isSettingsAnchorAvailable, settingsAnchorSubview } from './settings/navigation/settingsAnchorModel';
 import SettingsSectionHeader from './settings/SettingsSectionHeader';
 import MobilePlaybackHelp from './help/MobilePlaybackHelp';
 import { buildSettingsNavGroups, findSettingsNavItem, type SettingsSectionId } from './settings/navigation/settingsNavModel';
@@ -466,6 +466,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const isWideSettingsLayout = !NATIVE_FIRST && useMediaQuery('(min-width: 768px)') && !phoneFitEnabled;
     const isMobileSettings = useActiveLibrarySuiteId() === 'mobile' && (NATIVE_FIRST || !isWideSettingsLayout);
     const subviewBackStackLen = useSettingsModalStore(state => state.settingsModalState.subviewBackStack?.length ?? 0);
+    const catalogScopes = useSettingsModalStore(state => state.settingsModalState.catalogScopes);
+    const catalogTitle = useSettingsModalStore(state => state.settingsModalState.catalogTitle);
+    const documentScopes = useMemo(() => catalogScopes ??
+        (NATIVE_FIRST && initialAnchor && isSettingsAnchorAvailable(initialAnchor.id) ? [initialAnchor.id] : undefined),
+    [catalogScopes, initialAnchor]);
     const returnFromMobileSection = () => {
         handleSettingsPaneBack(useSettingsModalStore.getState().settingsModalState.returnToIndex, onClose);
     };
@@ -1204,7 +1209,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
     const closeAllSubviews = () => {
         if (shouldCloseModalOnSubviewBack) {
-            onClose();
+            if (NATIVE_FIRST && subviewBackStackLen > 0) returnFromMobileSection();
+            else onClose();
             return;
         }
         setShowVisPlayground(false);
@@ -1242,7 +1248,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isAnySubviewOpen, showStageTheme, shouldCloseModalOnSubviewBack, onClose, isMobileSettings, activeTab, mobileSettingsIndex]);
+    }, [isAnySubviewOpen, showStageTheme, shouldCloseModalOnSubviewBack, onClose, isMobileSettings, activeTab, mobileSettingsIndex, subviewBackStackLen]);
 
     useEffect(() => {
         // Route depth is shared with the native footer. A category/help/editor page is
@@ -1361,7 +1367,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const closeSubviewOrModal = (closeSubview: () => void) => {
         if(showStageTheme){setShowStageTheme(false);return;}
         if (shouldCloseModalOnSubviewBack) {
-            onClose();
+            if (NATIVE_FIRST && subviewBackStackLen > 0) returnFromMobileSection();
+            else onClose();
             return;
         }
 
@@ -1448,8 +1455,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // All categories and nested editors now expose semantic forms through the shared hook.
     // Their mounted React components retain the existing handlers, not browser placement.
     useNativeSettingsDocument(nativeDocumentRef,NATIVE_FIRST,
-        `${activeTab}:${activeSettingsSection}:${showVisPlayground}:${showStageTheme}:${showThemePark}:${showLyricFilterSettings}:${showGlobalLyricOffset}:${showAiHelpPrompt}:${showReleaseNotes}:${subviewBackStackLen > 0}`,
-        showVisPlayground?t(showStageTheme?'rearAppearance.theme':'rearAppearance.edit'):activeTab==='help'?t('mobileSettings.about'):activeSettingsNavItem?.label??t('ui.options'));
+        `${activeTab}:${activeSettingsSection}:${showVisPlayground}:${showStageTheme}:${showThemePark}:${showLyricFilterSettings}:${showGlobalLyricOffset}:${showAiHelpPrompt}:${showReleaseNotes}:${subviewBackStackLen > 0}:${documentScopes?.join('.') ?? ''}`,
+        showVisPlayground?t(showStageTheme?'rearAppearance.theme':'rearAppearance.edit'):activeTab==='help'?t('mobileSettings.about'):activeSettingsNavItem?.label??t('ui.options'),
+        undefined, undefined, undefined, documentScopes, catalogTitle);
 
 
     return (
@@ -1651,6 +1659,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                         className="flex flex-col items-center text-center select-none"
                                         data-tingyu-attribution="true"
                                         data-testid="about-brand-signature"
+                                        data-settings-anchor="helpVersion"
                                         data-settings-style='{"center":true,"gap":7,"padding":[0,0,0,0]}'
                                         data-settings-layout="column"
                                     >

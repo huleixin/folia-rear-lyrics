@@ -54,6 +54,7 @@ export const SETTINGS_ANCHOR_DEFINITIONS = {
 
     // StorageSettingsSection (LocalLibraryWatchSection renders inside it)
     cacheDetails: { section: 'storage', labelKey: 'options.cacheDetails' },
+    androidOffline: { section: 'storage', labelKey: 'audioCache.title', androidOnly: true },
     r2Sync: { section: 'storage', labelKey: 'options.r2Sync' },
     localLibraryWatch: { section: 'storage', labelKey: 'options.localLibraryWatch' },
     localMusicScan: { section: 'storage', labelKey: 'localMusicScanSettings.title' },

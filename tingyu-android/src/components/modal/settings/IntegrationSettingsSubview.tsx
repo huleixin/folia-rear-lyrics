@@ -100,7 +100,7 @@ const IntegrationSettingsSubview: React.FC<IntegrationSettingsSubviewProps> = ({
     const navidromeFolderCount=navidromeServerProfile?.musicFolders.length??0;
     const navidromeServerLabel=navidromeServerProfile?.serverVersion||navidromeServerProfile?.serverType||t('navidrome.serverProfileUnavailable');
     return (<>
-        <SourceExtensionSettings/>
+        <div data-settings-anchor="sourceExtensions"><SourceExtensionSettings/></div>
             {isAndroid && (
                 <SettingsAnchor anchorId="colorOsLyrics" label={t('options.colorOsLyrics') || 'ColorOS lock-screen lyrics'} nativeLayout={{"kind":"column"}}>
                     <SettingsSectionHeading icon={Activity} label={t('options.colorOsLyrics') || 'ColorOS lock-screen lyrics'} />

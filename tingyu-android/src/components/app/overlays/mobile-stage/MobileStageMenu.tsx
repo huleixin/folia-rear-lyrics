@@ -13,7 +13,8 @@ import { openNativeToolPage } from '../../../../services/nativeMinimalTools';
 import { openNativeSleepTimer } from '../../../../services/nativePlayerSleep';
 import { useSleepTimerStore } from '../../../../stores/useSleepTimerStore';
 import { warmSettingsModule } from '../../dialogs/settingsModule';
-import { openSettings } from '../../../../stores/useSettingsModalStore';
+import { openSettings, useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
+import { isAndroidNativeRuntime } from '../../../../utils/platform';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../../../../stores/useAudioToolsStore';
 
@@ -23,10 +24,12 @@ export default function MobileStageMenu({
     /** true = 正在播 160ms 退场动画；播完回调 onClosed，由宿主摘除。 */
     closing = false,
     onClosed,
+    hasFixedQueue = false,
 }: {
     onClose: () => void;
     closing?: boolean;
     onClosed?: () => void;
+    hasFixedQueue?: boolean;
 }) {
     const { t } = useTranslation();
     const reduced = useLiquidReduced();
@@ -82,6 +85,11 @@ export default function MobileStageMenu({
     }, [closing]);
     const run = (action: () => void) => {
         if (closing || pendingAction.current) return;
+        if (!onClosed) {
+            onClose();
+            action();
+            return;
+        }
         pendingAction.current = action;
         onClose();
     };
@@ -123,10 +131,6 @@ export default function MobileStageMenu({
                 if (typeof target === 'object' && !Array.isArray(target) && target.opacity === 0) finishClose();
             }}
         >
-            <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => openSettings('options', 'visualizer', 'visualizer'))}>
-                <Palette size={18} />
-                {t('mobileStage.stageAppearance')}
-            </button>
             <button role="menuitem" onClick={() => runNative('quality', () => useAudioToolsStore.getState().show())}>
                 <AudioLines size={18} />
                 <span className="mps-menu-label">{t('mobileStage.audioQuality')}</span>
@@ -137,22 +141,30 @@ export default function MobileStageMenu({
                 <span className="mps-menu-label">{t('mobileStage.audioEffects')}</span>
                 <span className="mps-menu-value">{t(effectsEnabled ? 'mobileStage.effectsOn' : 'mobileStage.effectsOff')}</span>
             </button>
+            <div className="mps-menu-divider" role="separator" />
+            <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => openSettings('options', 'visualizer', 'visualizer'))}>
+                <Palette size={18} />
+                {t('mobileStage.stageAppearance')}
+            </button>
             <button role="menuitem" onClick={() => runNative('lyrics', () => { const state=useAppViewStore.getState();state.setPanelTab('onlineLyrics');state.setIsPanelOpen(true); })}>
                 <Captions size={18} />
                 {t('mobileStage.lyricsTools')}
             </button>
-            {/* Both player views open the existing shared queue panel. */}
+            <div className="mps-menu-divider" role="separator" />
             <button role="menuitem" onClick={() => run(() => { void openNativeSleepTimer().then(handled => {
                 if (!handled) useSleepTimerStore.setState({ sleepTimerSheetOpen: true });
             }); })}>
                 <AlarmClock size={18} />
                 {t('mobileStage.sleepTimer')}
             </button>
-            <button role="menuitem" onClick={() => run(() => { void openNativeQueueSheet().then(handled => { if (handled) return; const state=useAppViewStore.getState();state.setPanelTab('queue');state.setIsPanelOpen(true); }); })}>
+            {!hasFixedQueue && <button role="menuitem" onClick={() => run(() => { void openNativeQueueSheet().then(handled => { if (handled) return; const state=useAppViewStore.getState();state.setPanelTab('queue');state.setIsPanelOpen(true); }); })}>
                 <PlayerControlIcon kind="queue" size={18} />
                 {t('mobileStage.queueMenu')}
-            </button>
-            <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => openSettings('options', 'playback'))}>
+            </button>}
+            <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => {
+                if (isAndroidNativeRuntime()) useSettingsModalStore.getState().openPlaybackCatalog();
+                else openSettings('options', 'playback');
+            })}>
                 <Settings2 size={18} />
                 {t('mobileStage.playbackSettings')}
             </button>

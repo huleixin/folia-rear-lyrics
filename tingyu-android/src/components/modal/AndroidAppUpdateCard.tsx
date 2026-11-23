@@ -287,7 +287,7 @@ export default function AndroidAppUpdateCard() {
                 >
                     <button
                         type="button"
-                        data-testid="help-current-version-card"
+                        data-testid="help-current-version-card" data-settings-anchor="helpCurrentVersion"
                         onClick={handleVersionCardTap}
                         className="w-full text-left"
                         data-settings-style='{"gap":10}'
@@ -380,7 +380,7 @@ export default function AndroidAppUpdateCard() {
             ) : (
                 <button
                     type="button"
-                    data-testid="help-current-version-card"
+                    data-testid="help-current-version-card" data-settings-anchor="helpCurrentVersion"
                     onClick={handleVersionCardTap}
                     className="w-full rounded-2xl p-4 text-left"
                     style={{
@@ -397,7 +397,7 @@ export default function AndroidAppUpdateCard() {
             {/* 2. 检查更新 */}
             <button
                 type="button"
-                data-testid="help-check-update"
+                data-testid="help-check-update" data-settings-anchor="helpUpdates"
                 disabled={isChecking}
                 onClick={() => void handleCheckUpdate()}
                 className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors disabled:opacity-60"
@@ -423,7 +423,7 @@ export default function AndroidAppUpdateCard() {
             {/* 3. 版本更新日志（仅展示听屿自身真实发布记录） */}
             <button
                 type="button"
-                data-testid="help-android-release-notes"
+                data-testid="help-android-release-notes" data-settings-anchor="helpReleaseNotes"
                 onClick={() => void handleOpenReleaseHistory()}
                 className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors"
                 style={{
@@ -449,6 +449,7 @@ export default function AndroidAppUpdateCard() {
             <button
                 type="button"
                 data-testid="help-open-source-licenses"
+                data-settings-anchor="helpAttribution"
                 onClick={handleOpenLicenses}
                 className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors"
                 style={{
@@ -472,7 +473,7 @@ export default function AndroidAppUpdateCard() {
 
             {/* 5. 匿名使用统计开关（默认开启，可随时关闭并立即停止上报，升级保留用户选择） */}
             <div
-                data-testid="help-anonymous-telemetry-card"
+                data-testid="help-anonymous-telemetry-card" data-settings-anchor="helpAnonymousTelemetry"
                 className="flex w-full items-center justify-between gap-4 rounded-2xl p-4"
                 style={{
                     color: 'var(--text-primary)',

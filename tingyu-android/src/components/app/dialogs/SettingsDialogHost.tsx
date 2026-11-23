@@ -28,12 +28,12 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
         && !props.initialSubview && !props.initialAnchor && !props.initialVisualizerSection;
     const ResolvedSettingsModal = peekSettingsModule()?.default ?? SettingsModal;
     if (props.initialSubview === 'accounts') {
+        const parent = subviewBackStack?.at(-1);
         const subviewStackLen = subviewBackStack?.length ?? 0;
-        const nativeAccountsSplitPane = NATIVE_FIRST && dualPane && (Boolean(returnToIndex) || subviewStackLen > 0);
+        const nativeAccountsSplitPane = NATIVE_FIRST && (Boolean(parent?.catalogPage) || dualPane && (Boolean(returnToIndex) || subviewStackLen > 0));
         if (nativeAccountsSplitPane) {
             return <PlatformAccountsPage onClose={props.onClose} />;
         }
-        const parent = subviewBackStack?.at(-1);
         let underlay: React.ReactNode = null;
         if (parent?.initialSubview === 'discovery') {
             underlay = <DiscoverySettingsPage onClose={props.onClose}/>;

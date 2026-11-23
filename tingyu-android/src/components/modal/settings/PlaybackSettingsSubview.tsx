@@ -201,6 +201,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
             <SettingsAnchor anchorId="queueSettings" label={t('options.queueSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={PlayCircle} label={t('options.queueSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
+                    <div data-settings-anchor="queueAddition" data-settings-layout="column" data-settings-style='{"gap":8}'>
                     <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
                         <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                             {t('options.queueDefaultBehavior')}
@@ -234,7 +235,8 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                             );
                         })}
                     </div>
-                    <div className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
+                    </div>
+                    <div data-settings-anchor="autoSkipUnplayable" className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.autoSkipUnplayable')}
@@ -245,7 +247,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         {renderToggle(autoSkipUnplayable, () => onToggleAutoSkipUnplayable(!autoSkipUnplayable))}
                     </div>
-                    <div className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
+                    <div data-settings-anchor="allowSimultaneousPlayback" className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.allowSimultaneousPlayback')}
@@ -325,7 +327,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
             <SettingsAnchor anchorId="lyrics" label={t('options.lyrics')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Settings2} label={t('options.lyrics')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
-                    <div className="p-4 flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
+                    <div data-settings-anchor="autoUseBestLyric" className="p-4 flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
                                 <Settings2 size={14} />
@@ -337,7 +339,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         {renderToggle(autoUseBestLyric, () => onToggleAutoUseBestLyric(!autoUseBestLyric))}
                     </div>
-                    <div className="p-4 flex items-center justify-between gap-4 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
+                    <div data-settings-anchor="lyricVariantSimplified" className="p-4 flex items-center justify-between gap-4 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
                                 {t('options.lyricVariantSimplified')}
@@ -348,7 +350,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         {renderToggle(lyricVariant === 't2s', () => onLyricVariantChange(lyricVariant === 't2s' ? 'off' : 't2s'))}
                     </div>
-                    <div className="p-4 space-y-3 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
+                    <div data-settings-anchor="localLyricPriority" className="p-4 space-y-3 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
                         <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.localLyricsPriority')}
@@ -383,8 +385,8 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                             })}
                         </div>
                     </div>
-                    <LocalLyricFormatOrderSetting getOptionStyle={getAccentOptionStyle} />
-                    <div className="p-4 space-y-3 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
+                    <div data-settings-anchor="lyricFormatOrder"><LocalLyricFormatOrderSetting getOptionStyle={getAccentOptionStyle} /></div>
+                    <div data-settings-anchor="lyricMatchPriority" className="p-4 space-y-3 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
                             <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
                                 <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                     {t('settings.lyricMatchPriority')}
@@ -463,7 +465,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
             <SettingsAnchor anchorId="audioOutputSettings" label={t('options.audioOutputSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Monitor} label={t('options.audioOutputSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
-                    <div className="flex items-start justify-between gap-3 border-b border-current/10 pb-4" data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}' data-settings-layout="row">
+                    <div data-settings-anchor="playbackFade" className="flex items-start justify-between gap-3 border-b border-current/10 pb-4" data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.playbackFade')}
@@ -487,7 +489,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                             {renderToggle(enableTranscodeFallback, () => onToggleTranscodeFallback(!enableTranscodeFallback))}
                         </div>
                     )}
-                    <div className="flex items-start justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
+                    <div data-settings-anchor="audioOutputDevice" className="flex items-start justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.audioOutputDevice')}
@@ -508,7 +510,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </button>
                     </div>
 
-                    {!supportsAudioOutputSelection ? (
+                    <div data-settings-anchor="audioOutputSelection">{!supportsAudioOutputSelection ? (
                         <div className="text-xs opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
                             {t('options.audioOutputUnsupported')}
                         </div>
@@ -547,7 +549,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                                 </div>
                             )}
                         </div>
-                    )}
+                    )}</div>
                 </div>
             </SettingsAnchor>
         </div>

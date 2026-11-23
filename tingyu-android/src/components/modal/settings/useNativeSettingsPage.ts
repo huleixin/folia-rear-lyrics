@@ -9,6 +9,9 @@ import type { NativePageModel, PageActions, PageSection, PageItem } from '../../
 import { nativeLyricsAvailable, openNativeLyricsSettings } from '../../../services/nativeLyrics';
 import { dispatchSettingsSplitAction } from './settingsSplitNavigation';
 import { isTabletSettingsDualPane } from '../../../utils/nativeShellState';
+import { isAndroidNativeRuntime } from '../../../utils/platform';
+import { useAndroidSettingsCatalog } from './navigation/useAndroidSettingsCatalog';
+import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 
 // src/components/modal/settings/useNativeSettingsPage.ts
 // Same index groups and rear-display controls as MobileSettingsNavigation / AndroidRearLyricsSetting.
@@ -16,7 +19,11 @@ export function useNativeSettingsPage(root:RefObject<HTMLElement|null>,page:Rear
     groups:SettingsNavGroup[],onSelect:(section:SettingsSectionId)=>void,onHelp:()=>void,rear:RearSettingsController,onBack:()=>void,
     onDiscovery?:()=>void,onSearch?:()=>void,onAccounts?:()=>void) {
     const {t}=useTranslation();
-    const actions:PageActions={close:onClose,help:onHelp,...rearControlActions(rear,onPage,onBack),__splitSelect:event=>{if(event?.text)dispatchSettingsSplitAction(event.text);}};
+    const rearVisible=rear.available && shouldShowRearLyricsEntry(rear.snapshot, isTabletSettingsDualPane());
+    const rearAwake=rearVisible&&rear.snapshot?.backendMode==='lsp'&&rear.snapshot.nativeCardKeepAwakeAvailable===true;
+    const catalog=useAndroidSettingsCatalog(page==='index'&&isAndroidNativeRuntime(),rearVisible,rearAwake,groups);
+    const rearScopes=useSettingsModalStore(state=>state.settingsModalState.catalogScopes);
+    const actions:PageActions={close:onClose,back:onBack,help:onHelp,...rearControlActions(rear,onPage,onBack),...catalog.actions,__splitSelect:event=>{if(event?.text)dispatchSettingsSplitAction(event.text);}};
     const sections:PageSection[]=[];
     if (onAccounts) {
         actions['settings:accounts'] = onAccounts;
@@ -73,6 +80,12 @@ export function useNativeSettingsPage(root:RefObject<HTMLElement|null>,page:Rear
         {id:'coffee',title:t('mobileSettings.supportCoffee'),subtitle:t('mobileSettings.supportCoffeeDescription'),action:'support:coffee'},
         {id:'community',title:t('mobileSettings.supportCommunity'),subtitle:t('mobileSettings.supportCommunityDescription'),action:'support:group'},
     ]});
-    const model:NativePageModel=page==='control'||page==='advanced'?buildRearControlPage(page,rear,t):{key:'settings:index',title:t('ui.settingsNav')==='ui.settingsNav'?'设置':t('ui.settingsNav'),bottomClearance:74,sections};
+    const support = sections.at(-1)!;
+    const catalogModel = catalog.model && {...catalog.model, sections:catalog.model.key==='settings:index'
+        ? [...catalog.model.sections,support] : catalog.model.sections};
+    const rearModel=page==='control'||page==='advanced'?buildRearControlPage(page,rear,t):null;
+    const rearSections=rearModel?.sections.filter(section=>rearScopes?.includes(section.id))??[];
+    const model:NativePageModel=rearModel ? {...rearModel,sections:rearSections.length?rearSections:rearModel.sections}
+        : catalogModel??{key:'settings:index',title:t('ui.settingsNav')==='ui.settingsNav'?'设置':t('ui.settingsNav'),bottomClearance:74,sections};
     return useNativePage(root,'settings',page!=='guide'&&page!=='diagnostics'&&!page.startsWith('appearance'),model,actions);
 }

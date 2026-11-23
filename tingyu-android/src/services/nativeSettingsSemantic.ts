@@ -13,7 +13,8 @@ const visible = (element: HTMLElement) => !element.matches('[hidden],[aria-hidde
 const navigationButton = (element: Element) => element.matches('button') && Boolean(element.querySelector('svg.lucide-chevron-left,svg.lucide-arrow-left,svg.lucide-x'));
 
 /** Capture the active editor and modal, retaining the original callbacks and current values. */
-export function captureSemanticSettings(root: HTMLElement, key: string, fallbackTitle: string) {
+export function captureSemanticSettings(root: HTMLElement, key: string, fallbackTitle: string,
+    scopes?: readonly string[], catalogTitle?: string) {
     const actions: PageActions = {};
     const editors = [...root.querySelectorAll<HTMLElement>('[data-native-settings-editor], [data-front-stage-settings]')].filter(visible);
     const active = editors.at(-1) ?? root;
@@ -21,11 +22,17 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         .filter(node => node !== root && node !== active && !node.contains(active) && visible(node)
             && !node.matches('[data-folia-settings-panel]') && !node.parentElement?.closest('[data-folia-themed-dialog]'));
     const modal = portals.at(-1);
+    const anchors = active === root && scopes?.length ? [...root.querySelectorAll<HTMLElement>('[data-settings-anchor]')] : [];
+    const scopeRoots = scopes?.flatMap(scope => {
+        const element = anchors.find(node => node.dataset.settingsAnchor === scope && visible(node));
+        return element ? [element] : [];
+    }) ?? [];
     const read = (source: HTMLElement, modalPage = false): NativeSettingsFlow => {
         const nodes: NativeSettingsFlowNode[] = [];
         const header = source.querySelector<HTMLElement>('[data-native-settings-header],header');
         const titleNode = header?.querySelector('h1,h2,[data-settings-page-title]') ?? source.querySelector('h1,h2');
-        const title = settingText(titleNode) || source.getAttribute('aria-label') || fallbackTitle;
+        const scoped = !modalPage && scopeRoots.length > 0;
+        const title = scoped && catalogTitle ? catalogTitle : settingText(titleNode) || source.getAttribute('aria-label') || fallbackTitle;
         const back = header?.querySelector<HTMLElement>('button') ?? [...source.querySelectorAll<HTMLElement>('button')].find(navigationButton);
         const backAction = modalPage ? 'dismiss' : 'back';
         if (back && navigationButton(back)) { const node = semanticControl(back, actions); actions[backAction] = actions[`act:${node.id}`]; }
@@ -69,12 +76,16 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
                 else if (child instanceof Text && child.data.trim()) nodes.push({ id: `${settingId(element)}:text:${nodes.length}`, kind: 'note', title: child.data.trim() });
             }
         };
-        visit(source);
+        if (scoped) scopeRoots.forEach(visit);
+        else visit(source);
         const headerActions=header?[...header.querySelectorAll<HTMLElement>(settingControlSelector)].filter(control=>control!==back&&!control.closest('[data-settings-toolbar]')).map(control=>{
             const node=semanticControl(control,actions);node.icon=[...(control.querySelector('svg')?.classList??[])].find(name=>name.startsWith('lucide-')&&!name.endsWith('-icon'))?.slice(7);
             const existing=nodes.find(item=>item.id===node.id);if(existing)existing.icon=node.icon;else nodes.push(node);return node.id;
         }):[];
-        const layout=captureSettingsPageLayout(source,nodes,actions,[...excludedSetForLayout(source,header,titleNode),...(modal?[modal]:[]),...(back&&navigationButton(back)?[back]:[])]);
+        const excludedLayout = [...excludedSetForLayout(source,header,titleNode),...(modal?[modal]:[]),...(back&&navigationButton(back)?[back]:[])];
+        const layout = scoped
+            ? { id: `catalog:${key}`, kind: 'column' as const, style: {gap: 16,padding:[22,0,22,0]}, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true)) }
+            : captureSettingsPageLayout(source,nodes,actions,excludedLayout);
         if(modalPage)layout.style={gap:layout.style?.gap,padding:[0,0,0,0]};
         return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}`, title, nodes, layout, headerActions };
     };

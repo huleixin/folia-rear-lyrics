@@ -117,8 +117,9 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const providers = omni.getProviderSummaries();
     const fromIndex = useSettingsModalStore(s => s.settingsModalState.returnToIndex);
     const subviewStackLen = useSettingsModalStore(s => s.settingsModalState.subviewBackStack?.length ?? 0);
+    const catalogParent = useSettingsModalStore(s => s.settingsModalState.subviewBackStack?.at(-1)?.catalogPage);
     const dualPane = useTabletSettingsDualPane();
-    const nativeSplitPane = NATIVE_FIRST && dualPane && (Boolean(fromIndex) || subviewStackLen > 0);
+    const nativeSplitPane = NATIVE_FIRST && (Boolean(catalogParent) || dualPane && (Boolean(fromIndex) || subviewStackLen > 0));
     const rootRef = useRef<HTMLDivElement>(null);
     const [closing, setClosing] = useState(false);
     const closingRef = useRef(false);

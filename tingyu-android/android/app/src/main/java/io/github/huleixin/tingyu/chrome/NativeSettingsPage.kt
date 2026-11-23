@@ -24,6 +24,16 @@ import androidx.compose.ui.unit.sp
 // 设置页：统一可折叠顶部栏(72dp->56dp)、16dp圆角分组卡片、64dp最小行高及语义化图标。
 
 private val SettingIcons = mapOf(
+    "playback-queue" to "list-music",
+    "audio" to "sliders-horizontal",
+    "lyrics-stage" to "captions",
+    "appearance-interaction" to "palette",
+    "sources-library" to "library",
+    "storage-sync" to "database",
+    "system-about" to "settings2",
+    "effects" to "sliders-horizontal",
+    "stage-editor" to "palette",
+    "shortcut-playback" to "play-circle",
     "platform-accounts" to "user-round",
     "desktop-lyrics" to "monitor",
     "bluetooth-lyrics" to "car",

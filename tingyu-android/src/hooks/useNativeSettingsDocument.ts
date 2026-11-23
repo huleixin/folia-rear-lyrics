@@ -35,7 +35,9 @@ function flowOnlyDocument(flow: NativeSettingsFlow): NativeSettingsDocument {
 export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabled:boolean,key:string,title:string,
     flow?:NativeSettingsFlow|null,
     onFlowAction?:(nodeId:string,event:{text?:string;value?:number})=>void,
-    onFlowBack?:()=>void){
+    onFlowBack?:()=>void,
+    scopes?: readonly string[],
+    catalogTitle?: string){
     const [snapshot,setSnapshot]=useState<{key:string;document:NativeSettingsDocument;actions:PageActions}>();
     const hasFlow=Boolean(flow);
     useLayoutEffect(()=>{
@@ -57,7 +59,9 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
         window.document.documentElement.dataset.nativeSettingsDocument='true';
         window.document.documentElement.dataset.nativeSettingsSemantic='true';
         let timer=0,disposed=false,last:NativeSettingsDocument|undefined;
-        const capture=()=>{timer=0;if(disposed)return;const snapshot=captureSemanticSettings(element,key,title);
+        const capture=()=>{timer=0;if(disposed)return;const snapshot=scopes?.length
+            ? captureSemanticSettings(element,key,title,scopes,catalogTitle)
+            : captureSemanticSettings(element,key,title);
             // Always replace closures after a DOM update; unchanged display data can still
             // refer to replaced input elements. This is event driven, never preview-frame driven.
             last=snapshot.document;setSnapshot({key,document:last,actions:snapshot.actions})};
@@ -99,7 +103,7 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
             window.document.querySelectorAll<HTMLElement>('[data-native-live-carrier]').forEach(carrier=>delete carrier.dataset.nativeLiveCarrier);
             window.document.querySelectorAll<HTMLElement>('[data-native-settings-portal]').forEach(portal=>{delete portal.dataset.nativeSettingsPortal;delete portal.dataset.nativePage});
         };
-    },[root,enabled,key,hasFlow]);
+    },[root,enabled,key,hasFlow,scopes,catalogTitle]);
     const flowHandlers:PageActions={};
     if(flow&&onFlowAction){
         // 语义化控件的动作名（与 Kotlin 侧 TySettingEvent 一一对应）。控件只报 id，

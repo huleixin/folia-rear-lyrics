@@ -525,7 +525,7 @@ fun MinimalPlayerScreen(
                         0 -> sheetCommands.openAudioQuality()
                         1 -> sheetCommands.openAudioEffects()
                         2 -> sheetCommands.openLyricsPanel()
-                        3 -> sheetCommands.openQueue()
+                        3 -> onOpenSleep()
                         else -> commands.openPlaybackSettings()
                     }
                 },
@@ -709,13 +709,15 @@ internal fun MoreMenuPanel(
             .padding(7.dp),
     ) {
         listOf(
-            Triple("播放器风格", "当前：经典极简", MenuGlyph.Tune),
             Triple("音质选择", qualityMode, MenuGlyph.AudioLines),
             Triple("均衡器与音效", if (effectsOn) "已开启" else "已关闭", MenuGlyph.Sliders),
+            Triple("播放器风格", "当前：经典极简", MenuGlyph.Tune),
             Triple("歌词工具", "", MenuGlyph.Captions),
-            Triple("播放队列", "", MenuGlyph.Queue),
+            Triple("睡眠定时", "", MenuGlyph.Tune),
             Triple("播放设置", "", MenuGlyph.Tune),
         ).forEachIndexed { index, (label, value, glyph) ->
+            if (index == 2 || index == 4) Spacer(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 3.dp)
+                .height(1.dp).background(MenuInkColor.copy(alpha = 0.10f)))
             // 按压反馈（第 15 轮，与 WebView 菜单的 :active 同一语言）：淡墨底 + 微缩 + 微降透明度。
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
@@ -725,7 +727,7 @@ internal fun MoreMenuPanel(
                     .heightIn(min = 47.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(if (pressed) MenuInkColor.copy(alpha = 0.07f) else Color.Transparent)
-                    .clickable(interactionSource = interaction, indication = null) { onPick(index - 1) }
+                    .clickable(interactionSource = interaction, indication = null) { onPick(listOf(0, 1, -1, 2, 3, 4)[index]) }
                     .graphicsLayer {
                         val scale = if (pressed) 0.98f else 1f
                         scaleX = scale

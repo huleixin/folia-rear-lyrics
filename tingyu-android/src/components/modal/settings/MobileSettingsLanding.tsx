@@ -31,8 +31,19 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
     const lightInterface=useInterfaceLight();
     const rear=useRearSettingsController();
     const page=useSettingsModalStore(s=>s.settingsModalState.rearPage)??'index';
+    const catalogPage=useSettingsModalStore(s=>s.settingsModalState.catalogPage);
+    const rearScopes=useSettingsModalStore(s=>s.settingsModalState.catalogScopes);
     const openPage=(next:RearSettingsPage)=>useSettingsModalStore.getState().openRearSettings(next);
-    const back=()=>{if(page==='index')onClose();else if(rearPageBack(page)==='index'){if(isTabletSettingsDualPane())onClose();else useSettingsModalStore.getState().returnSettingsToIndex();}else openPage(rearPageBack(page) as RearSettingsPage);};
+    const back=()=>{
+        const store=useSettingsModalStore.getState();
+        const stacked=Boolean(store.settingsModalState.subviewBackStack?.length);
+        if(page==='index') {
+            if (catalogPage && stacked) store.returnSettingsToIndex();
+            else onClose();
+        } else if(rearPageBack(page)==='index'||Boolean(rearScopes?.length)){
+            if(isTabletSettingsDualPane()&&!stacked)onClose();else store.returnSettingsToIndex();
+        } else openPage(rearPageBack(page) as RearSettingsPage);
+    };
     const appearance=page.startsWith('appearance');
     const editor=page==='appearance-editor'||page==='appearance-theme';
     const appearanceTitle=page==='appearance-backup'?'rearAppearance.backup':page==='appearance-editor'?'rearAppearance.edit':page==='appearance-theme'?'rearAppearance.theme':'rearAppearance.title';
@@ -53,7 +64,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
         };
         window.addEventListener('keydown', key, true);
         return () => { window.removeEventListener('keydown', key, true); before?.isConnected && before.focus(); };
-    }, [page, onClose]);
+    }, [page, catalogPage, rearScopes, onClose]);
     const select = (section: SettingsSectionId) => {
         writeLastSettingsSection(section, { isElectron: false });
         useSettingsModalStore.getState().openSettingsFromIndex(section);

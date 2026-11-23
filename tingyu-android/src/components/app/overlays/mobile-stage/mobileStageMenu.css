@@ -26,6 +26,7 @@
     background: var(--mps-track);
 }
 .mps-menu-label { flex: 1; min-width: 0; }
+.mps-menu-divider { height: 1px; margin: 4px 8px; background: var(--mps-border); }
 .mps-menu-value { font-size: 12px; opacity: 0.65; white-space: nowrap; }
 .mps-menu button > svg { flex: none; }
 

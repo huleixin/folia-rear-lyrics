@@ -1289,7 +1289,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             LocalSettingsTraceIdentity provides SettingsTraceIdentity(destination,shown.session,shown.key,navigation,!pendingStageEntry&&destination=="settings")) {
                         val shownLibrary=if(selectedTab==1)pages["home"]?.takeIf{it.enabled&&it.key.startsWith("library:")&&pageNavigations["home"]==navigation}
                             ?:retained.find("home",1,"") else null
-                        if (shown.id == "settings" && shown.enabled && shown.document == null && !shown.key.startsWith("settings:rear:")) {
+                        if (shown.id == "settings" && shown.enabled && shown.key == "settings:index") {
                             retainedSettingsRoot = shown
                         }
                         val padSettingsDual = LocalPadWindow.current.settingsDualPane
@@ -1311,6 +1311,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             shown.id == "settings" &&
                             shown.document == null &&
                             !shown.key.startsWith("settings:rear:") &&
+                            !shown.isSettingsCatalogPage() &&
                             splitLyricsMode == null &&
                             lastSettingsDetailPage != null
                         ) {
@@ -1325,6 +1326,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             shown.id == "settings" &&
                             shown.document == null &&
                             !shown.key.startsWith("settings:rear:") &&
+                            !shown.isSettingsCatalogPage() &&
                             liveSettingsRoot?.session == shown.session &&
                             pageNavigations["settings"] == navigation
                         LaunchedEffect(destination, isLiveSettingsIndexReady, shown.session, padSettingsDual) {
@@ -1422,6 +1424,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 return@NativePageView
                             }
                             coverSelection.acceptAction(shownRoute,action)
+                            if(action=="catalog:announcements"){
+                                io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).openCenter()
+                                return@NativePageView
+                            }
                             // Support sheets are fully native: intercept before the JS action bus.
                             if(action.startsWith("support:")){
                                 supportCopyJson=pages[shown.id]?.sections?.firstOrNull{it.id=="support"}?.text

@@ -135,6 +135,7 @@ const SettingsHelpActions: React.FC<SettingsHelpActionsProps> = ({
         <button
             type="button"
             data-testid="help-feedback"
+            data-settings-anchor="helpDiagnostics"
             onClick={() => setFeedbackOpen(true)}
             className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors"
             style={{

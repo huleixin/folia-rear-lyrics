@@ -1,6 +1,7 @@
 import { rearPageKey } from '../components/modal/settings/rearControlModel';
 import { resolveInitialSettingsSection } from '../components/modal/settings/navigation/settingsLastSection';
 import type { SettingsModalState } from '../stores/useSettingsModalStore';
+import { settingsCatalogKey } from '../components/modal/settings/navigation/settingsCatalogRoute';
 
 // src/utils/nativeShellState.ts
 export function isTabletSettingsDualPane(): boolean {
@@ -19,12 +20,15 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
     if (!settings.isOpen) {
         return { settingsOwnsRoute: false, settingsIndex: false, pageTarget: '' };
     }
+    if (settings.catalogPage) {
+        return { settingsOwnsRoute: true, settingsIndex: false, pageTarget: settingsCatalogKey(settings.catalogPage) };
+    }
 
     // 「音乐平台账号」在手机端或无设置上下文时为 WebView 覆盖层：底板保持来源页；
     // 平板分栏（dualPane=true）下在右侧设置容器内以原生详情页直接呈现。
     if (settings.initialSubview === 'accounts') {
         const parent = settings.subviewBackStack?.at(-1);
-        if (dualPane && (settings.returnToIndex || Boolean(parent))) {
+        if (parent?.catalogPage || dualPane && (settings.returnToIndex || Boolean(parent))) {
             return {
                 settingsOwnsRoute: true,
                 settingsIndex: false,
@@ -46,8 +50,8 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
         if (parentIsIndex) {
             return {
                 settingsOwnsRoute: true,
-                settingsIndex: true,
-                pageTarget: rearPageKey(settings.rearPage ?? 'index'),
+                settingsIndex: !parent.catalogPage,
+                pageTarget: parent.catalogPage ? settingsCatalogKey(parent.catalogPage) : rearPageKey(settings.rearPage ?? 'index'),
             };
         }
         if (parent.initialSubview === 'discovery' || parent.initialSubview === 'search' || parent.initialSubview === 'localMusicScan') {

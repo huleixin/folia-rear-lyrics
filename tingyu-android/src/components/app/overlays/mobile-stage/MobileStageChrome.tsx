@@ -184,6 +184,7 @@ export default function MobileStageChrome({
                         closing={!menuOpen}
                         onClosed={() => setMenuRendered(false)}
                         onClose={closeMenu}
+                        hasFixedQueue={Boolean(controls && !controls.hideControlBar)}
                     />
                 )}
             </header>

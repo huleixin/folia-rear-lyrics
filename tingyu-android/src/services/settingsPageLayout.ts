@@ -9,7 +9,7 @@ import { absolutePageImage } from './nativePages';
 // Preserve each page's declared cards/rows/grids and text roles. Undeclared wrappers
 // are transparent; they cannot invent a card or convert a choice grid into a list.
 const excluded='script,style,[hidden],[data-native-decoration]';
-export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSettingsFlowNode[],actions:PageActions,skip:Element[]=[]):SettingsLayoutNode {
+export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSettingsFlowNode[],actions:PageActions,skip:Element[]=[],includeRoot=false):SettingsLayoutNode {
     let sequence=0;
     const excludedSet=new Set(skip);
     const styleOf=(element:Element):SettingsLayoutStyle=>{
@@ -73,6 +73,7 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
         return kind?[{id,kind,style,children,text:swatch??undefined}]:children;
     };
     const body=source.querySelector<HTMLElement>('[data-settings-page-body]')??source;
-    const children=(body!==source?[...source.querySelectorAll('[data-settings-toolbar]')].flatMap(visit):[]).concat(childrenOf(body));
-    return {id:`page:${settingId(source)}`,kind:'column',style:{padding:[22,0,22,0],...styleOf(body)},children};
+    const children=includeRoot ? visit(source)
+        : (body!==source?[...source.querySelectorAll('[data-settings-toolbar]')].flatMap(visit):[]).concat(childrenOf(body));
+    return {id:`page:${settingId(source)}`,kind:'column',style:includeRoot ? undefined : {padding:[22,0,22,0],...styleOf(body)},children};
 }

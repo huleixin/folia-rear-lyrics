@@ -249,17 +249,17 @@ const GeneralSettingsSubview: React.FC<GeneralSettingsSubviewProps> = ({
                 theme={theme}
             />}
 
-            <AndroidKeepScreenOnSetting
+            <div data-settings-anchor="androidKeepScreenOn"><AndroidKeepScreenOnSetting
                 isDaylight={isDaylight}
                 settingsCardClass={settingsCardClass}
                 theme={theme}
-            />
+            /></div>
 
-            <AndroidPhoneFitSetting
+            <div data-settings-anchor="androidPhoneFit"><AndroidPhoneFitSetting
                 isDaylight={isDaylight}
                 settingsCardClass={settingsCardClass}
                 theme={theme}
-            />
+            /></div>
 
             {!isAndroidNativeRuntime() && <CommandPaletteButtonSetting
                 isDaylight={isDaylight}

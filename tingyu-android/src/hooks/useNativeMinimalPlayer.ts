@@ -8,7 +8,7 @@ import { useAppViewStore } from '../stores/useAppViewStore';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
-import { openSettings, useSettingsModalStore } from '../stores/useSettingsModalStore';
+import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import i18n from '../i18n/config';
 import { flushNativeShellRoute, scheduleNativeShellRoute } from '../services/nativeShellCommit';
 import { playbackQualityDetails, usePlayingAudioFormat } from '../services/playingAudioFormat';
@@ -353,7 +353,7 @@ export function useNativeMinimalPlayer({
                     view.setPanelTab('onlineLyrics');
                     view.setIsPanelOpen(true);
                 },
-                openPlaybackSettings: () => openSettings('options', 'playback'),
+                openPlaybackSettings: () => useSettingsModalStore.getState().openPlaybackCatalog(),
                 // 顺访舞台：交给 store 的既有语义（detour），退出由舞台自己 closeStage。
                 openStage: () => usePlayerViewModeStore.getState().openStage(),
             });

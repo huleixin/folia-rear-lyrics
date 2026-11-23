@@ -5,6 +5,7 @@ import {Download,Trash2} from 'lucide-react';
 import {useAudioCacheStatus} from './useAudioCacheStatus';
 import {useResourceCacheStatus} from './useResourceCacheStatus';
 import AudioCacheTasks from './AudioCacheTasks';
+import {SettingsAnchor} from './navigation/SettingsAnchorContext';
 import './resourceCacheSettings.css';
 
 // Unified cache controls keep audio and shared resources distinct while sharing network policy.
@@ -12,14 +13,15 @@ export default function AudioCacheSettings(){
     const {t}=useTranslation(),audio=useAudioCacheStatus(),resources=useResourceCacheStatus();
     const [tasks,setTasks]=useState(false),[clean,setClean]=useState('');
     const s=audio.status,r=resources.status;
-    if(!s||!r)return <section className="resource-card"><h3>{t('audioCache.title')}</h3><p>{audio.error||resources.error?t('audioCache.error'):t('mobileLibrary.loading')}</p><button type="button" onClick={()=>{void audio.update();void resources.update();}}>{t('resourceCache.refresh')}</button></section>;
+    if(!s||!r)return <SettingsAnchor anchorId="androidOffline" label={t('audioCache.title')} className="resource-card"><h3>{t('audioCache.title')}</h3><p>{audio.error||resources.error?t('audioCache.error'):t('mobileLibrary.loading')}</p><button type="button" onClick={()=>{void audio.update();void resources.update();}}>{t('resourceCache.refresh')}</button></SettingsAnchor>;
     const text=(key:string)=>t('audioCache.'+key),busy=audio.busy||resources.busy;
     const update=async(next:object)=>{await audio.update('configure',next);await resources.update();};
     const control=async(action:string)=>{await Promise.all([audio.update(action),resources.update(action)]);};
     const hasWork=s.pending+s.running+s.incompleteCatalogs+r.pending+r.platformPending>0,paused=!!s.paused||r.paused;
     const mode=s.autoPlaylist?'all':r.enabled?'resources':'off';
     const switchRow=(key:'enabled'|'wifiOnly')=><div className="resource-setting" data-settings-layout="row" data-settings-style='{"align":"between","gap":16,"font":13}'><span data-settings-layout="wrap" data-settings-style='{"grow":true}'>{text(key)}</span><button type="button" role="switch" aria-label={text(key)} aria-checked={s[key]} disabled={busy} className="resource-switch" onClick={()=>void update({[key]:!s[key]})} data-settings-layout="row"><span data-settings-layout="wrap"/></button></div>;
-    return <section className="resource-card offline-cache-card" aria-label={text('title')} data-settings-layout="card" data-settings-style='{"padding":[20,20,20,20],"gap":18,"radius":22,"border":true}'>
+    return <SettingsAnchor anchorId="androidOffline" label={text('title')} className="resource-card offline-cache-card"
+        nativeLayout={{kind:'card',padding:[20,20,20,20],gap:18,radius:22,border:true}}>
         <header className="resource-heading" data-settings-layout="row" data-settings-style='{"gap":12}'><Download size={20}/><div data-settings-layout="column"><h3 data-settings-layout="wrap">{text('title')}</h3><p data-settings-layout="wrap">{text('hint')}</p></div></header>
         {switchRow('enabled')}
         <label className="resource-setting" data-settings-layout="column" data-settings-style='{"gap":8}'>{text('automatic')}<select aria-label={text('automatic')} value={mode} disabled={busy} onChange={e=>void update({autoPlaylist:e.target.value==='all',resourceEnabled:e.target.value!=='off'})}><option value="off">{text('modeOff')}</option><option value="resources">{text('modeResources')}</option><option value="all">{text('modeAll')}</option></select></label>
@@ -43,5 +45,5 @@ export default function AudioCacheSettings(){
             <button data-settings-layout="row" className="storage-text-button" onClick={()=>setClean('')}>{text('back')}</button>
         </div>}
         {tasks&&<AudioCacheTasks resources={r} collections={s.collections??[]} onClose={()=>setTasks(false)}/>}
-    </section>;
+    </SettingsAnchor>;
 }

@@ -42,14 +42,16 @@ internal typealias PageAction = (String, String, Double) -> Unit
         // Match CSS viewport pixels, independent of Android system text magnification.
         val scheme = interfaceMaterialScheme(LocalInterfacePalette.current, MaterialTheme.colorScheme)
         MaterialTheme(colorScheme=scheme) {
-        CompositionLocalProvider(LocalDensity provides Density(cssScale ?: density.density, 1f)) {
+        CompositionLocalProvider(LocalDensity provides Density(cssScale ?: density.density, if (page.isSettingsCatalogPage()) density.fontScale else 1f)) {
             val padWindow = LocalPadWindow.current
+            val legacySettingsSplit = padWindow.settingsDualPane && settingsRootPage?.isSettingsCatalogPage() != true
             val libraryPaneWidth = when {
                 padWindow.contentWidth >= 1200f -> 340.dp
                 padWindow.contentWidth >= 960f -> 320.dp
                 else -> 280.dp
             }
             when {
+                page.isSettingsCatalogPage() -> NativeSettingsCatalogPage(page, Modifier.fillMaxSize(), action)
                 padWindow.splitPlayer&&page.key.startsWith("library:") -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
                     NativeDirectoryPage(page.copy(bottomClearance=100f),Modifier.width(libraryPaneWidth).fillMaxHeight(),action)
                     Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=androidx.compose.ui.Alignment.Center){Text("选择歌单、专辑或电台查看内容",color=PageMuted)}
@@ -65,14 +67,14 @@ internal typealias PageAction = (String, String, Double) -> Unit
                     }
                 }
                 // Fullscreen stage / theme editors remain standalone exceptions on tablet.
-                padWindow.settingsDualPane && page.id == "settings" && page.isFullscreenSettingsEditor() -> {
+                legacySettingsSplit && page.id == "settings" && page.isFullscreenSettingsEditor() -> {
                     when {
                         page.document?.flow != null -> SettingsFlowPage(page.document.flow, page, Modifier.fillMaxSize(), action = action)
                         page.document != null -> NativeSettingsDocumentView(page.document, Modifier.fillMaxSize(), action)
                         else -> NativeRearControlPage(page, Modifier.fillMaxSize(), density.fontScale, action = action)
                     }
                 }
-                padWindow.settingsDualPane && page.id == "settings" && splitLyricsMode != null && settingsRootPage != null -> {
+                legacySettingsSplit && page.id == "settings" && splitLyricsMode != null && settingsRootPage != null -> {
                     val activity = LocalContext.current as? android.app.Activity
                     PadSettingsPage(
                         settingsRootPage,
@@ -92,7 +94,7 @@ internal typealias PageAction = (String, String, Double) -> Unit
                         },
                     )
                 }
-                padWindow.settingsDualPane && page.id == "settings" && settingsRootPage != null && (page.document != null || page.key.startsWith("settings:rear:")) -> {
+                legacySettingsSplit && page.id == "settings" && settingsRootPage != null && (page.document != null || page.key.startsWith("settings:rear:")) -> {
                     val isDeeper = page.isDeeperSettingsSubpage()
                     PadSettingsPage(
                         settingsRootPage,
@@ -113,7 +115,7 @@ internal typealias PageAction = (String, String, Double) -> Unit
                         },
                     )
                 }
-                padWindow.settingsDualPane && page.id == "settings" ->
+                legacySettingsSplit && page.id == "settings" ->
                     PadSettingsPage(
                         settingsRootPage ?: page,
                         Modifier.fillMaxSize(),
