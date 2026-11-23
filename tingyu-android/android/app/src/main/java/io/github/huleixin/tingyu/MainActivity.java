@@ -543,6 +543,7 @@ public class MainActivity extends BridgeActivity {
         io.github.huleixin.tingyu.lyrics.DesktopLyricsController.setAppVisible(true);
         getStageOrientation().resume();
         io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("resume", true);
+        io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.onForeground(this);
         if (nativeShell != null) nativeShell.resume();
         updateStageActivity(true);
         if (getBridge() != null) {
@@ -588,7 +589,8 @@ public class MainActivity extends BridgeActivity {
             io.github.huleixin.tingyu.diagnostics.StartupGuard.noteUserExit();
         }
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.initialize(getApplicationContext());
-        io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("stop", false);
+        io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("stop", true);
+        io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.onBackground(this);
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("activity-stop", new com.getcapacitor.JSObject()
             .put("finishing", isFinishing()).put("changingConfigurations", isChangingConfigurations()));
         if (nativeShell != null) nativeShell.suspend();

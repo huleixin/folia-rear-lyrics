@@ -1,12 +1,14 @@
 package io.github.huleixin.tingyu.playback;
 
 import android.content.Context;
+import android.os.SystemClock;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -24,6 +26,10 @@ final class NativeAudioDeck {
     final ExoPlayer player;
     final PlaybackSpectrumProcessor spectrum;
     final PcmEqualizerProcessor processing=new PcmEqualizerProcessor();
+    boolean focusManaged;
+    boolean audioTrackInitialized;
+    long audioPositionStartedAt;
+    int underruns, sinkErrors, codecErrors;
     NativeAudioDeck(ExoPlayer player){this.player=player;spectrum=new PlaybackSpectrumProcessor(bins->{});}
     NativeAudioDeck(Context context,boolean focus,Consumer<int[]> sink){
         spectrum=new PlaybackSpectrumProcessor(sink);
@@ -39,9 +45,28 @@ final class NativeAudioDeck {
                 .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
                 .setDefaultRequestProperties(java.util.Collections.singletonMap("Referer","https://y.qq.com/")).createDataSource(),AudioCacheStore.get(context)))))
             .setAudioAttributes(ATTRIBUTES,focus).setHandleAudioBecomingNoisy(focus).setWakeMode(C.WAKE_MODE_LOCAL).build();
+        focusManaged = focus;
+        player.addAnalyticsListener(new AnalyticsListener() {
+            @Override public void onAudioTrackInitialized(EventTime time, AudioSink.AudioTrackConfig config) {
+                audioTrackInitialized = true;
+                audioPositionStartedAt = 0;
+            }
+            @Override public void onAudioTrackReleased(EventTime time, AudioSink.AudioTrackConfig config) {
+                audioTrackInitialized = false;
+                audioPositionStartedAt = 0;
+            }
+            @Override public void onAudioPositionAdvancing(EventTime time, long playoutStartTimeMs) {
+                audioPositionStartedAt = SystemClock.elapsedRealtime();
+            }
+            @Override public void onAudioUnderrun(EventTime time, int bytes, long bufferMs, long sinceFeedMs) {
+                underruns++;
+            }
+            @Override public void onAudioSinkError(EventTime time, Exception error) { sinkErrors++; }
+            @Override public void onAudioCodecError(EventTime time, Exception error) { codecErrors++; }
+        });
     }
     void focus(boolean enabled){configureFocus(enabled,enabled);}
-    void configureFocus(boolean handleAudioFocus,boolean handleBecomingNoisy){player.setAudioAttributes(ATTRIBUTES,handleAudioFocus);player.setHandleAudioBecomingNoisy(handleBecomingNoisy);}
+    void configureFocus(boolean handleAudioFocus,boolean handleBecomingNoisy){focusManaged=handleAudioFocus;player.setAudioAttributes(ATTRIBUTES,handleAudioFocus);player.setHandleAudioBecomingNoisy(handleBecomingNoisy);}
     void pcm(){player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setAudioOffloadPreferences(
         new TrackSelectionParameters.AudioOffloadPreferences.Builder().setAudioOffloadMode(0).build()).build());}
     void close(){player.release();spectrum.close();}

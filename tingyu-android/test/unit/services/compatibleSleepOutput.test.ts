@@ -19,6 +19,23 @@ beforeEach(()=>{
 afterEach(async()=>{await releaseCompatibleSleepOutput();element.remove();usePlaybackStore.setState(saved);});
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const lease=()=>port.compatiblePlayback.mock.calls.find(([o])=>o.action==='claim')![0].lease;
+it('reads the leased HTMLAudioElement directly without sending a command or including its URL', async () => {
+    element.src = 'blob:audio';
+    element.currentTime = 14;
+    element.muted = true;
+    element.volume = 0.4;
+    await ensureCompatibleSleepOutput(() => attempt);
+    await flush();
+    const probe = window.__tingyuCompatiblePlaybackProbe!;
+    const calls = port.compatiblePlayback.mock.calls.length;
+    expect(probe('retired')).toBeNull();
+    const snapshot = probe(lease());
+    expect(snapshot).toMatchObject({ positionMs: 14000, paused: false, muted: true, volume: 0.4 });
+    expect(JSON.stringify(snapshot)).not.toContain('blob:audio');
+    expect(port.compatiblePlayback).toHaveBeenCalledTimes(calls);
+    await releaseCompatibleSleepOutput();
+    expect(probe(lease())).toBeNull();
+});
 it('forwards event anchors for seek, pause and speed without retaining listeners after release',async()=>{
     element.src='blob:audio';element.currentTime=12;element.playbackRate=1.5;
     Object.defineProperty(element,'duration',{value:200});

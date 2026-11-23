@@ -26,7 +26,12 @@ self.onmessage=async ({data:{id,action,input}})=>{let sending=false;try{
     const native=(input.nativeEvents??'').split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
     const frontend=(input.frontendEvents??'').split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
     const events=[...native,...frontend,...(input.events??[])].sort((a,b)=>a.t-b.t);
-    const seen=new Set();const unique=events.filter(e=>{const k=JSON.stringify(e);if(seen.has(k))return false;seen.add(k);return true;});
+    const seen=new Set();const unique=events.filter(e=>{
+      // The background sample is emitted to both the durable playback trace and the live event ring.
+      const k=e.e==='background-playback-summary'
+        ? `background:${e.f?.epoch}:${e.f?.attempt}:${e.f?.phase}` : JSON.stringify(e);
+      if(seen.has(k))return false;seen.add(k);return true;
+    });
     let nativeCrashes=[];try{nativeCrashes=JSON.parse(input.nativeCrashes??'[]');}catch{}
     const crashes=[...nativeCrashes,...(input.crashes??[])].map(c=>({...c,at:typeof c.at==='string'?Date.parse(c.at):c.at,commit:String(c.commit??'').split('@').at(-1).replace(/-dirty$/,'')}));
     const payload=validateFeedback(sanitizeFeedback({...input,diagnostics:input.includeDiagnostics?{events:unique,crashes,performance:input.performance??{}}:null}));

@@ -80,6 +80,21 @@ public class FoliaPlaybackService extends Service {
     private long lastSystemSeekAt;
     private static volatile boolean running = false;
     private static volatile FoliaPlaybackService activeService;
+    public static boolean playingCacheForDiagnostics() {
+        FoliaPlaybackService service = activeService;
+        return service != null && service.cachedPlaying;
+    }
+
+    public static String backgroundDiagnosticState() {
+        FoliaPlaybackService service = activeService;
+        if (service == null) return "service:absent";
+        boolean foreground = Build.VERSION.SDK_INT >= 29
+            ? (service.getForegroundServiceType() & android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) != 0
+            : service.foregroundStarted;
+        return "service:" + (running ? "running" : "stopping") + " fgs:" + foreground
+            + " wake:" + (service.wakeLock != null && service.wakeLock.isHeld())
+            + " cachePlaying:" + service.cachedPlaying + " cachePositionMs:" + service.cachedPositionMs;
+    }
     private static final String ACTION_START_PLAYBACK = "io.github.huleixin.tingyu.action.START_PLAYBACK";
     private static final String ACTION_CLEAR_PLAYBACK = "clear";
     private static final PlaybackServiceStartQueue<Intent> playbackStart = new PlaybackServiceStartQueue<>();
@@ -1173,6 +1188,7 @@ public class FoliaPlaybackService extends Service {
     }
 
     private void emit(String action) {
+        io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.noteTransport("media-session", action);
         FoliaNativePlugin.emitMediaAction(action);
     }
 

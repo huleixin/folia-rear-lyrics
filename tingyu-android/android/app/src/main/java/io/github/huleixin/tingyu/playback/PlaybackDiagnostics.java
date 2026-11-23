@@ -30,9 +30,12 @@ public final class PlaybackDiagnostics {
     private static final String KEY_CRITICAL = "critical";
     private static final String KEY_ROUTINE = "routine";
     private static final String KEY_EPOCH = "epoch";
+    private static final String KEY_BACKGROUND = "background";
+    private static final int MAX_BACKGROUND = 24;
 
     private static SharedPreferences prefs;
     private static DiagnosticLanes lanes;
+    private static JSONArray background;
     private static int epoch;
     private static Context appContext;
 
@@ -56,6 +59,7 @@ public final class PlaybackDiagnostics {
         prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         lanes = new DiagnosticLanes(load(KEY_CRITICAL, DiagnosticLanes.MAX_CRITICAL),
             load(KEY_ROUTINE, DiagnosticLanes.MAX_ROUTINE));
+        background = load(KEY_BACKGROUND, MAX_BACKGROUND);
         epoch = prefs.getInt(KEY_EPOCH, 0) + 1;
         prefs.edit().putInt(KEY_EPOCH, epoch).apply();
         // One record per process start, so a report can tell whether the trail spans a restart.
@@ -91,10 +95,15 @@ public final class PlaybackDiagnostics {
     public static synchronized void note(String type, JSONObject data) {
         if (prefs == null || lanes == null) return;
         boolean routine = DiagnosticLanes.isRoutine(type);
-        lanes.record(type, data);
         try {
-            if (routine) prefs.edit().putString(KEY_ROUTINE, lanes.routine().toString()).apply();
-            else persistCritical();
+            if (BackgroundPlaybackDiagnostics.EVENT.equals(type)) {
+                DiagnosticLanes.append(background, DiagnosticLanes.newEntry(type, data), MAX_BACKGROUND);
+                prefs.edit().putString(KEY_BACKGROUND, background.toString()).apply();
+            } else {
+                lanes.record(type, data);
+                if (routine) prefs.edit().putString(KEY_ROUTINE, lanes.routine().toString()).apply();
+                else persistCritical();
+            }
         } catch (Exception ignored) {
             // Diagnostics must never break playback.
         }
@@ -133,11 +142,15 @@ public final class PlaybackDiagnostics {
      * failure record.
      */
     public static synchronized JSONArray snapshot() {
-        return merge(lanes == null ? null : lanes.critical(), lanes == null ? null : lanes.routine());
+        return merge(mergedCritical(), lanes == null ? null : lanes.routine());
     }
 
     public static synchronized JSONArray snapshotCritical() {
-        return copy(lanes == null ? null : lanes.critical());
+        return mergedCritical();
+    }
+
+    private static JSONArray mergedCritical() {
+        return merge(lanes == null ? null : lanes.critical(), background);
     }
 
     public static synchronized JSONArray snapshotRoutine() {
@@ -150,8 +163,9 @@ public final class PlaybackDiagnostics {
 
     public static synchronized void clear() {
         lanes = new DiagnosticLanes();
+        background = new JSONArray();
         if (prefs != null) {
-            prefs.edit().putString(KEY_CRITICAL, "[]").putString(KEY_ROUTINE, "[]").apply();
+            prefs.edit().putString(KEY_CRITICAL, "[]").putString(KEY_ROUTINE, "[]").remove(KEY_BACKGROUND).apply();
         }
     }
 

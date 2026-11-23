@@ -27,6 +27,7 @@ export async function prepareCloudFeedback(draft:{category:string;description:st
       commit:env.buildId?.split('@')[1]?.replace(/-dirty$/,'')??'',buildDirty:env.buildId?.endsWith('-dirty')===true,model:env.model??'',manufacturer:env.manufacturer??'',os:env.release??'',sdk:env.sdk??0,
       webview:env.webview??'',width:screen.width,height:screen.height,pad:Math.min(screen.width,screen.height)>=600},
     frontendEvents:draft.includeDiagnostics?diagnosticEventsJsonl():'',
-    events:trace.map(e=>({t:e.at,m:'media3',l:/error|fail|stall|buffer/i.test(e.type)?'error':'info',e:e.type,f:e.data})),
+    events:trace.map(e=>({t:e.at,m:e.type==='background-playback-summary'?'playback':'media3',
+      l:/error|fail|stall|buffer/i.test(e.type)?'error':'info',e:e.type,f:e.data})),
     nativeEvents:native?.events??'',nativeCrashes:native?.crashes??'[]',crashes,performance});
 }

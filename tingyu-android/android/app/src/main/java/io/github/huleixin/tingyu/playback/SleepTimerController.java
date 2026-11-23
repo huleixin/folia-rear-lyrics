@@ -16,6 +16,9 @@ public final class SleepTimerController {
     public static SleepTimerController get(Context context){
         if(instance==null)instance=new SleepTimerController(context.getApplicationContext());return instance;
     }
+    static CompatibleSleepOutput compatibleForDiagnostics() {
+        return instance == null ? null : instance.compatible;
+    }
     private final SleepTimerState state=new SleepTimerState();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final android.content.SharedPreferences prefs;
@@ -76,11 +79,13 @@ public final class SleepTimerController {
         }
         if("release".equals(action)){
             if(!message.optBoolean("paused"))throw new IllegalStateException("Compatible output not paused");
+            BackgroundPlaybackDiagnostics.noteTransport("compatible-bridge", "release");
             io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(lease);compatible.barrier(false);output.detach(compatible);compatible=null;return new JSObject().put("accepted",true);
         }
         long revision=message.optLong("revision");
         if(revision<compatible.revision)return new JSObject().put("accepted",false);
         compatible.revision=revision;compatible.songKey=message.optString("songKey");compatible.playing=message.optBoolean("playing");
+        compatible.lastBridgeUpdateAt = SystemClock.elapsedRealtime();
         io.github.huleixin.tingyu.RearNativeTrack.compatible(lease,compatible.songKey,message.optString("playbackAttempt"));
         io.github.huleixin.tingyu.RearNativeTrack.onCompatibleClock(lease,compatible.songKey,message.optString("playbackAttempt"),message);
         if("resume".equals(action))pauseAttempts=0;

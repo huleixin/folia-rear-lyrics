@@ -25,6 +25,20 @@ function fields(input={}) {
   for(const key of SYMBOLS) {const s=symbol(input[key]);if(s) out[key]=s;}
   return out;
 }
+const MAX_EVENTS = 500;
+const BACKGROUND_EVENT_LIMIT = 24;
+function feedbackEventWindow(events) {
+  if (events.length <= MAX_EVENTS) return events;
+  // Keep enough samples for the online/local comparison even if UI events flood the tail.
+  // The records still use the deployed /1 event whitelist and preserve their original order.
+  const retained = new Set();
+  for (let index = events.length - 1; index >= 0 && retained.size < BACKGROUND_EVENT_LIMIT; index--) {
+    const event = events[index];
+    if (event?.m === 'playback' && event.e === 'background-playback-summary') retained.add(index);
+  }
+  for (let index = events.length - 1; index >= 0 && retained.size < MAX_EVENTS; index--) retained.add(index);
+  return [...retained].sort((a,b) => a-b).map(index => events[index]);
+}
 // Keep stack locations; arbitrary exception messages, URLs and private paths are removed.
 export function safeStack(stack) {
   return String(stack??'').split('\n').slice(0,512).flatMap(line=>{
@@ -42,7 +56,7 @@ export function safeStack(stack) {
 export function sanitizeDiagnostics(input) {
   if(!input) return null;
   return {schema:'tingyu-cloud-diagnostic/1',
-    events:(Array.isArray(input.events)?input.events:[]).slice(-500).flatMap(event=>{
+    events:feedbackEventWindow(Array.isArray(input.events)?input.events:[]).flatMap(event=>{
       if(!MODULES.includes(event?.m))return [];const e=symbol(event.e,80);if(!e)return [];
       return [{t:Number.isFinite(event.t)?event.t:0,m:event.m,l:['debug','info','warn','error','fatal'].includes(event.l)?event.l:'info',e,f:fields(event.f)}];}),
     crashes:(Array.isArray(input.crashes)?input.crashes:[]).slice(-10).map(c=>({at:Number.isFinite(c.at)?c.at:0,

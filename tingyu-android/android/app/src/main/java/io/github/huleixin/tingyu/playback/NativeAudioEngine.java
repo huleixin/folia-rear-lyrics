@@ -34,6 +34,34 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private static NativeAudioEngine instance;
     public static NativeAudioEngine get(Context context){if(instance==null)instance=new NativeAudioEngine(context.getApplicationContext());return instance;}
     public static boolean isActive(){return instance!=null&&!instance.sourceId.isEmpty();}
+    /** Main-thread sample of the player itself. The service clock is collected separately. */
+    static boolean readBackgroundDiagnostics(JSObject fields, long now) {
+        NativeAudioEngine engine = instance;
+        if (engine == null || engine.released || engine.sourceId.isEmpty()) return false;
+        ExoPlayer live = engine.player;
+        NativeAudioDeck deck = engine.activeDeck;
+        PlaybackException error = live.getPlayerError();
+        int state = live.getPlaybackState();
+        fields.put("engine", "media3").put("playing", live.isPlaying()).put("ready", state == Player.STATE_READY)
+            .put("buffering", state == Player.STATE_BUFFERING).put("positionMs", live.getCurrentPosition())
+            .put("bufferMs", live.getBufferedPosition()).put("errorCode", error == null ? 0 : error.errorCode);
+        fields.put("state", "live playbackState:" + state + " playWhenReady:" + live.getPlayWhenReady()
+            + " volume:" + live.getVolume() + " audioSessionId:" + live.getAudioSessionId());
+        fields.put("quality", "focusManaged:" + deck.focusManaged + " suppression:" + live.getPlaybackSuppressionReason()
+            + " readyChangeReason:" + engine.backgroundReadyChangeReason + " offloadSleeping:" + live.isSleepingForOffload());
+        fields.put("type", "audioTrack:" + deck.audioTrackInitialized
+            + " outputStartAgeMs:" + BackgroundPlaybackDiagnostics.age(now, deck.audioPositionStartedAt)
+            + " underruns:" + deck.underruns + " sinkErrors:" + deck.sinkErrors + " codecErrors:" + deck.codecErrors);
+        androidx.media3.exoplayer.DecoderCounters counters = live.getAudioDecoderCounters();
+        if (counters != null) {
+            counters.ensureUpdated();
+            fields.put("count", counters.renderedOutputBufferCount);
+        }
+        fields.put("connected", engine.hasUsableNetwork());
+        fields.put("provider", engine.songKey.startsWith("local:") ? "local"
+            : engine.songKey.startsWith("online:") || engine.songKey.startsWith("navidrome:") ? "online" : "unknown");
+        return true;
+    }
     /** True while the engine holds a source and the user has not paused it; lets the service survive a sticky restart with playback intact. */
     public static boolean isPlaybackActive(){return instance!=null&&!instance.sourceId.isEmpty()&&!instance.desiredPaused;}
     /**
@@ -171,6 +199,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private ExoPlayer player;
     private NativeAudioDeck activeDeck;
     private Player.Listener engineListener;
+    private int backgroundReadyChangeReason = -1;
     private NativeMixController mixer;
     private JSObject equalizerSettings=new JSObject();
     private double replayGain=1;
@@ -499,6 +528,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 syncRearTrack();
             }
             @Override public void onPlayWhenReadyChanged(boolean playWhenReady,int reason){
+                backgroundReadyChangeReason = reason;
                 if(!playWhenReady&&mixer!=null)mixer.cancel();
                 if(!playWhenReady&&reason==Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)SleepTimerController.get(context).boundary();
                 // The reason field distinguishes user pause from focus loss / noisy output /
@@ -2076,6 +2106,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         }
     }
     private void transport(String action,boolean external){
+        BackgroundPlaybackDiagnostics.noteTransport(sleepStopped ? "native-sleep-timer"
+            : external ? "native-external" : "native-bridge", action);
         if(!action.equals("play")){mixer.cancel();pausedByCall=false;}cancelFade();
         boolean wasPaused=desiredPaused;
         desiredPaused=!action.equals("play");
