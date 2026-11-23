@@ -7,7 +7,7 @@ import type { SettingsSubviewId } from '../../../../stores/useSettingsModalStore
 type Copy = readonly [zh: string, en: string];
 type Capability = 'rear' | 'rearAwake' | 'lyricsOutput' | 'colorOs' | 'localWatch' | 'suiteChoice' | 'bravais';
 export type CatalogTarget =
-    | { subview: SettingsSubviewId | 'help'; scopes?: string[]; visualizer?: 'visualizer' }
+    | { subview: SettingsSubviewId | 'help'; scopes?: string[]; visualizer?: 'visualizer'; standalone?: boolean }
     | { action: 'rear' | 'rear-awake' | 'desktop' | 'bluetooth' | 'effects' | 'quality' | 'sleep' | 'announcements' };
 export type CatalogEntry = {
     id: string;
@@ -18,86 +18,264 @@ export type CatalogEntry = {
     search?: boolean;
     controls?: readonly CatalogEntry[];
 };
-type Category = { id: string; title: Copy; description: Copy; icon: string; entries: readonly CatalogEntry[] };
+export type CatalogCategoryId =
+    | 'playback-queue'
+    | 'audio'
+    | 'lyrics-stage'
+    | 'appearance-interaction'
+    | 'sources-library'
+    | 'storage-sync'
+    | 'system-about';
+export type Category = {
+    id: CatalogCategoryId;
+    title: Copy;
+    description: Copy;
+    icon: string;
+    primarySubview: SettingsSubviewId;
+    inlineScopes: readonly string[];
+    entries: readonly CatalogEntry[];
+};
+
 const section = (subview: SettingsSubviewId | 'help', ...scopes: string[]): CatalogTarget => ({ subview, scopes });
+const standalone = (subview: SettingsSubviewId | 'help', extra?: Partial<Extract<CatalogTarget, { subview: unknown }>>): CatalogTarget =>
+    ({ subview, standalone: true, ...extra });
 const action = (name: Extract<CatalogTarget, { action: unknown }>['action']): CatalogTarget => ({ action: name });
 const entry = (id: string, label: CatalogEntry['label'], target: CatalogTarget, aliases?: string, extra?: Partial<CatalogEntry>): CatalogEntry =>
     ({ id, label, target, aliases, ...extra });
 
 export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
-    { id: 'playback-queue', title: ['播放与队列', 'Playback & queue'], description: ['启动、切歌、混音与睡眠定时', 'Startup, tracks, mixing and sleep timer'], icon: 'list-music', entries: [
-        entry('playback-basics', ['播放基础', 'Playback basics'], section('playback', 'playbackStartup', 'playbackFade'), '自动播放 恢复播放 fade autoplay', { controls: [
-            entry('playback-startup', 'mobileSettings.playbackStartup', section('playback', 'playbackStartup'), '自动播放 autoplay'),
-            entry('playback-fade', 'options.playbackFade', section('playback', 'playbackFade'), '淡入淡出 fade'),
-        ] }),
-        entry('queue-behavior', ['队列与切歌', 'Queue & tracks'], section('playback', 'queueSettings'), 'queue next', { controls: [
-            entry('queue-add', 'options.queueDefaultBehavior', section('playback', 'queueAddition'), '加入队列 append next'),
-            entry('queue-auto-skip', 'options.autoSkipUnplayable', section('playback', 'autoSkipUnplayable'), '自动跳过 无法播放 skip'),
-            entry('simultaneous-playback', 'options.allowSimultaneousPlayback', section('playback', 'allowSimultaneousPlayback'), '音频焦点 共存 audio focus simultaneous'),
-        ] }),
-        entry('mixing', ['过渡与混音', 'Transitions & mixing'], section('playback', 'transitionSettings'), 'automix crossfade 交叉淡化 混音时长'),
-        entry('sleep', 'mobileStage.sleepTimer', action('sleep'), '倒计时 定时关闭 sleep timer'),
-        entry('scrobble', ['播放记录回传', 'Playback reporting'], section('playback', 'scrobbleSettings'), '网易云 scrobble'),
-    ] },
-    { id: 'audio', title: ['音质与音效', 'Quality & effects'], description: ['音质、均衡器、响度与输出设备', 'Quality, equalizer, loudness and output'], icon: 'sliders-horizontal', entries: [
-        entry('quality', ['音质偏好与当前歌曲', 'Quality preference & current track'], action('quality'), '音质选择 无损 FLAC HiRes Dolby quality'),
-        entry('effects', ['均衡器与听屿音效', 'Equalizer & effects'], action('effects'), 'EQ 均衡器 预设 听屿音效 声场 宽度 动态增强 高低通 equalizer sound effects'),
-        entry('loudness', ['音量与响度', 'Loudness'], section('playback', 'replayGainSettings'), 'ReplayGain 响度均衡'),
-        entry('output', 'options.audioOutputSettings', section('playback', 'audioOutputDevice', 'audioOutputSelection'), 'USB DAC 耳机 输出设备 刷新'),
-    ] },
-    { id: 'lyrics-stage', title: ['歌词与舞台', 'Lyrics & stage'], description: ['歌词来源、同步与各类歌词界面', 'Sources, timing and lyric displays'], icon: 'captions', entries: [
-        entry('lyric-match', ['歌词获取与匹配', 'Lyric sources & matching'], section('playback', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority', 'lyricFormatOrder', 'lyricMatchPriority'), '歌词来源 priority format matching', { controls: [
-            entry('best-lyric', 'options.autoUseBestLyric', section('playback', 'autoUseBestLyric'), '最佳歌词'),
-            entry('simplified-lyric', 'options.lyricVariantSimplified', section('playback', 'lyricVariantSimplified'), '简体 繁体'),
-            entry('local-lyric-priority', 'options.localLyricsPriority', section('playback', 'localLyricPriority'), '本地歌词 在线歌词'),
-            entry('lyric-formats', ['歌词格式顺序', 'Lyric format order'], section('playback', 'lyricFormatOrder'), 'LRC ASS TTML YRC format'),
-            entry('lyric-source-priority', 'settings.lyricMatchPriority', section('playback', 'lyricMatchPriority'), '歌词来源 优先级'),
-        ] }),
-        entry('lyric-offset', ['歌词时间偏移', 'Lyric timing offset'], section('globalLyricOffset'), '歌词偏移 同步 offset'),
-        entry('lyric-filter', ['歌词过滤', 'Lyric filters'], section('lyricFilter'), '过滤 filter'),
-        entry('stage-editor', ['歌词舞台', 'Lyric stage'], {subview:'visualizer',visualizer:'visualizer'}, '舞台外观 动画背景 visualizer stage'),
-        entry('stage-renderer', 'options.lyricsRenderer', section('appearance', 'lyricsRenderer', 'randomStyleRange', 'videoLayerSettings'), '随机风格 视频图层 renderer'),
-        entry('minimal-lyrics', ['极简歌词', 'Minimal lyrics'], section('appearance', 'mobilePlayerDisplay'), '极简 播放器样式 minimal'),
-        entry('rear-entry', 'rearControl.title', action('rear'), '后屏 Shizuku LSP rear', {capability:'rear'}),
-        entry('rear-awake', 'rearControl.keepAwake', action('rear-awake'), '背屏常亮 背屏AOD AOD', {capability:'rearAwake'}),
-        entry('desktop-lyrics', 'lyricsOutput.desktop', action('desktop'), '桌面歌词 悬浮 floating', {capability:'lyricsOutput'}),
-        entry('bluetooth-lyrics', 'lyricsOutput.bluetooth', action('bluetooth'), '车载 蓝牙 bluetooth', {capability:'lyricsOutput'}),
-        entry('coloros', 'options.colorOsLyrics', section('integration', 'colorOsLyrics'), '系统歌词 灵动岛 ColorOS', {capability:'colorOs'}),
-    ] },
-    { id: 'appearance-interaction', title: ['外观与交互', 'Appearance & interaction'], description: ['界面主题、布局与动效', 'Themes, layout and motion'], icon: 'palette', entries: [
-        entry('interface-theme', ['主题与外观', 'Interface theme'], section('appearance', 'interfaceAppearance'), '冰川 经典 浅色 深色 跟随系统 glacier theme'),
-        entry('theme-management', ['主题管理', 'Theme management'], section('appearance', 'themePresets', 'mobileAiProvider', 'importExportTitle'), 'AI主题 自定义主题 导入导出 主题备份 theme'),
-        entry('theme-editor', ['主题编辑器', 'Theme editor'], section('themePark'), '自定义 theme editor'),
-        entry('interface-layout', ['界面布局', 'Interface layout'], section('general', 'playbackEntryView'), '播放后去哪 点击歌曲 播放器显示 layout'),
-        entry('motion', ['动画与性能', 'Motion & performance'], section('graphics', 'graphicsPerformance', 'graphicsMotion'), '帧率 FPS 静态模式 减少动态效果 原生模糊 性能'),
-    ] },
-    { id: 'sources-library', title: ['音乐来源与资料库', 'Music sources & library'], description: ['平台账号、本地音乐与发现偏好', 'Accounts, local music and discovery'], icon: 'library', entries: [
-        entry('accounts', ['音乐平台账号', 'Music platform accounts'], section('accounts'), 'QQ 网易云 汽水 酷狗 登录 account'),
-        entry('navidrome', 'navidrome.settings', section('integration', 'navidrome'), '服务器 Subsonic 自建'),
-        entry('local-scan', 'localMusicScanSettings.title', section('localMusicScan'), '本地音乐 导入 文件夹 扫描 过滤 local scan'),
-        entry('local-watch', 'options.localLibraryWatch', section('storage', 'localLibraryWatch'), '自动监控 文件夹 watch', {capability:'localWatch'}),
-        entry('library-display', ['资料库显示', 'Library display'], section('general', 'homeTabsVisibility'), '歌单 专辑 电台 本地分类 library'),
-        entry('library-suite', 'options.librarySuite', section('general', 'librarySuite'), '', {capability:'suiteChoice'}),
-        entry('bravais', 'options.bravaisSettings', section('general', 'bravaisSettings'), '', {capability:'bravais'}),
-        entry('discovery', ['推荐设置', 'Discovery preferences'], section('discovery'), '推荐来源 推荐封面 discovery'),
-        entry('search-preferences', 'searchSettings.title', section('search'), '音乐搜索来源 搜索结果偏好'),
-        entry('advanced-source', ['高级来源管理', 'Advanced source management'], section('integration', 'sourceExtensions'), '', {search:false}),
-    ] },
-    { id: 'storage-sync', title: ['存储与同步', 'Storage & sync'], description: ['缓存、备份与跨设备同步', 'Cache, backups and device sync'], icon: 'database', entries: [
-        entry('cache', ['缓存与离线数据', 'Cache & offline data'], section('storage', 'cacheDetails', 'androidOffline'), '缓存管理 离线 歌词 封面 音乐 分析 cache offline'),
-        entry('sync', ['数据同步', 'Data sync'], section('storage', 'syncEnable', 'syncConfiguration', 'syncActions', 'syncStatus'), 'R2 同步服务器 立即同步 sync'),
-        entry('data-backup', ['导入导出', 'Import & export'], section('storage', 'libraryBackup'), '数据备份 恢复 ZIP backup'),
-    ] },
-    { id: 'system-about', title: ['系统与关于', 'System & about'], description: ['语言、设备适配、反馈与更新', 'Language, compatibility, feedback and updates'], icon: 'settings2', entries: [
-        entry('language', 'options.languageSettings', section('general', 'languageSettings'), '应用语言 language'),
-        entry('compatibility', ['显示与兼容', 'Display & compatibility'], section('general', 'androidPhoneFit', 'androidKeepScreenOn'), '手机适配 屏幕方向 屏幕常亮 orientation'),
-        entry('immersive', ['系统栏与沉浸显示', 'System bars & immersive display'], section('appearance', 'androidImmersive'), '全屏 状态栏 沉浸 immersive'),
-        entry('diagnostics', ['诊断与反馈', 'Diagnostics & feedback'], section('help', 'helpDiagnostics'), '问题反馈 日志 导出 feedback diagnostics'),
-        entry('version', ['版本与更新', 'Version & updates'], section('help', 'helpCurrentVersion', 'helpUpdates', 'helpReleaseNotes', 'helpVersion'), '升级 更新日志 内测 update beta'),
-        entry('about', ['关于与开源', 'About & open source'], section('help', 'helpAttribution'), 'Folia 许可证 署名 license'),
-        entry('privacy', ['匿名使用统计', 'Anonymous usage statistics'], section('help', 'helpAnonymousTelemetry'), 'telemetry 运营统计 隐私'),
-        entry('announcements', ['公告中心', 'Announcements'], action('announcements')),
-    ] },
+    {
+        id: 'playback-queue',
+        title: ['播放与队列', 'Playback & queue'],
+        description: ['启动、切歌、混音与睡眠定时', 'Startup, tracks, mixing and sleep timer'],
+        icon: 'list-music',
+        primarySubview: 'playback',
+        inlineScopes: [
+            'playbackStartup',
+            'playbackFade',
+            'queueSettings',
+            'transitionSettings',
+            'sleepTimerQuick',
+            'scrobbleSettings',
+        ],
+        entries: [
+            entry('playback-basics', ['播放基础', 'Playback basics'], section('playback', 'playbackStartup', 'playbackFade'), '自动播放 恢复播放 fade autoplay 播放引擎 media3', {
+                controls: [
+                    entry('playback-startup', 'mobileSettings.playbackStartup', section('playback', 'playbackStartup'), '自动播放 启动播放 autoplay launch'),
+                    entry('playback-fade', 'options.playbackFade', section('playback', 'playbackFade'), '淡入淡出 暂停淡出 fade'),
+                ],
+            }),
+            entry('queue-behavior', ['队列与切歌', 'Queue & tracks'], section('playback', 'queueSettings'), 'queue next 队列切歌', {
+                controls: [
+                    entry('queue-add', 'options.queueDefaultBehavior', section('playback', 'queueAddition'), '加入队列 下一首 队尾 append next'),
+                    entry('queue-auto-skip', 'options.autoSkipUnplayable', section('playback', 'autoSkipUnplayable'), '自动跳过 无法播放 灰色歌曲 skip'),
+                    entry('simultaneous-playback', 'options.allowSimultaneousPlayback', section('playback', 'allowSimultaneousPlayback'), '音频焦点 共存 同时播放 audio focus simultaneous'),
+                ],
+            }),
+            entry('mixing', ['过渡与混音', 'Transitions & mixing'], section('playback', 'transitionSettings'), 'automix crossfade 交叉淡化 混音时长 无缝切歌 过渡动画'),
+            entry('sleep', 'mobileStage.sleepTimer', action('sleep'), '倒计时 定时关闭 播完当前歌曲 sleep timer'),
+            entry('scrobble', ['播放记录回传', 'Playback reporting'], section('playback', 'scrobbleSettings'), '网易云 听歌排行 播放打卡 scrobble'),
+        ],
+    },
+    {
+        id: 'audio',
+        title: ['音质与音效', 'Quality & effects'],
+        description: ['音质、均衡器、响度与输出设备', 'Quality, equalizer, loudness and output'],
+        icon: 'sliders-horizontal',
+        primarySubview: 'playback',
+        inlineScopes: [
+            'audioQualityQuick',
+            'audioEffectsQuick',
+            'replayGainSettings',
+            'audioOutputDevice',
+            'audioOutputSelection',
+        ],
+        entries: [
+            entry('quality', ['音质偏好与当前歌曲', 'Quality preference & current track'], action('quality'), '音质选择 无损 FLAC HiRes Dolby 标准 高品 解码规格 quality'),
+            entry('effects', ['均衡器与听屿音效', 'Equalizer & effects'], action('effects'), 'EQ 均衡器 预设 听屿音效 声场 宽度 空间 混响 动态增强 高低通 低音 人声 equalizer sound effects'),
+            entry('loudness', ['音量与响度', 'Loudness'], section('playback', 'replayGainSettings'), 'ReplayGain 响度均衡 音量平衡 单曲响度 专辑响度'),
+            entry('output', 'options.audioOutputSettings', section('playback', 'audioOutputDevice', 'audioOutputSelection'), 'USB DAC 耳机 扬声器 蓝牙 输出设备 刷新 output'),
+        ],
+    },
+    {
+        id: 'lyrics-stage',
+        title: ['歌词与舞台', 'Lyrics & stage'],
+        description: ['歌词来源、同步与各类歌词界面', 'Sources, timing and lyric displays'],
+        icon: 'captions',
+        primarySubview: 'appearance',
+        inlineScopes: [
+            'autoUseBestLyric',
+            'lyricVariantSimplified',
+            'localLyricPriority',
+            'lyricFormatOrder',
+            'lyricMatchPriority',
+            'globalLyricOffset',
+            'lyricFilter',
+            'mobilePlayerDisplay',
+            'minimalLyricsKeepOnQuick',
+            'lyricsRenderer',
+            'randomStyleRange',
+            'videoLayerSettings',
+            'rearLyricsQuick',
+            'externalLyricsQuick',
+            'colorOsLyrics',
+        ],
+        entries: [
+            entry('lyric-match', ['歌词获取与匹配', 'Lyric sources & matching'], section('playback', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority', 'lyricFormatOrder', 'lyricMatchPriority'), '歌词来源 priority format matching', {
+                controls: [
+                    entry('best-lyric', 'options.autoUseBestLyric', section('playback', 'autoUseBestLyric'), '最佳歌词 自动匹配 best lyric'),
+                    entry('simplified-lyric', 'options.lyricVariantSimplified', section('playback', 'lyricVariantSimplified'), '简体 繁体 简繁转换 t2s'),
+                    entry('local-lyric-priority', 'options.localLyricsPriority', section('playback', 'localLyricPriority'), '本地歌词 在线歌词 优先级'),
+                    entry('lyric-formats', ['歌词格式顺序', 'Lyric format order'], section('playback', 'lyricFormatOrder'), 'LRC ASS TTML YRC QRC KRC 逐字歌词 format'),
+                    entry('lyric-source-priority', 'settings.lyricMatchPriority', section('playback', 'lyricMatchPriority'), '歌词来源 备选歌词源 网易云 QQ 酷狗 汽水 优先级'),
+                ],
+            }),
+            entry('lyric-offset', ['歌词时间偏移', 'Lyric timing offset'], standalone('globalLyricOffset'), '歌词偏移 同步 时间轴 延迟 提前 校准 offset'),
+            entry('lyric-filter', ['歌词过滤', 'Lyric filters'], standalone('lyricFilter'), '过滤 正则 演职员 作词 作曲 制作人 filter regex'),
+            entry('stage-editor', ['歌词舞台', 'Lyric stage'], standalone('visualizer', { visualizer: 'visualizer' }), '舞台外观 动画背景 字体 翻译 音译 罗马音 字号 字重 visualizer stage'),
+            entry('stage-renderer', 'options.lyricsRenderer', section('appearance', 'lyricsRenderer', 'randomStyleRange', 'videoLayerSettings'), '随机风格 视频图层 透明背景 renderer', {
+                controls: [
+                    entry('transparent-stage-bg', 'options.transparentPlayerBackground', section('appearance', 'lyricsRenderer'), '透明播放器背景 transparent background'),
+                    entry('random-stage-style', 'options.randomStyleRange', section('appearance', 'randomStyleRange'), '每首歌随机切换风格 随机舞台 random style'),
+                    entry('video-layer', 'options.videoLayerSettings', section('appearance', 'videoLayerSettings'), '视频图层 视频背景 本地视频 MP4 video layer'),
+                ],
+            }),
+            entry('minimal-lyrics', ['极简歌词', 'Minimal lyrics'], section('appearance', 'mobilePlayerDisplay', 'minimalLyricsKeepOnQuick'), '极简 播放器样式 经典极简 沉浸画布 翻译副标题 极简歌词常亮 minimal', {
+                controls: [
+                    entry('minimal-lyrics-keep-on', 'options.minimalLyricsKeepOn', section('appearance', 'minimalLyricsKeepOnQuick'), '极简歌词常亮 歌词页常亮 minimal keep awake'),
+                ],
+            }),
+            entry('rear-entry', 'rearControl.title', action('rear'), '后屏 背屏 Shizuku LSP rear', { capability: 'rear' }),
+            entry('rear-awake', 'rearControl.keepAwake', action('rear-awake'), '背屏常亮 背屏AOD AOD', { capability: 'rearAwake' }),
+            entry('desktop-lyrics', 'lyricsOutput.desktop', action('desktop'), '桌面歌词 悬浮窗 状态栏 歌词颜色 描边 floating', { capability: 'lyricsOutput' }),
+            entry('bluetooth-lyrics', 'lyricsOutput.bluetooth', action('bluetooth'), '车载 蓝牙 车机 仪表盘 歌词投送 bluetooth', { capability: 'lyricsOutput' }),
+            entry('coloros', 'options.colorOsLyrics', section('integration', 'colorOsLyrics'), '系统歌词 灵动岛 流体云 锁屏歌词 ColorOS', { capability: 'colorOs' }),
+        ],
+    },
+    {
+        id: 'appearance-interaction',
+        title: ['外观与交互', 'Appearance & interaction'],
+        description: ['界面主题、布局与动效', 'Themes, layout and motion'],
+        icon: 'palette',
+        primarySubview: 'appearance',
+        inlineScopes: [
+            'interfaceAppearance',
+            'playbackEntryView',
+            'graphicsPerformance',
+            'graphicsMotion',
+            'themePresets',
+            'themeEditorQuick',
+            'mobileAiProvider',
+            'importExportTitle',
+        ],
+        entries: [
+            entry('interface-theme', ['主题与外观', 'Interface theme'], section('appearance', 'interfaceAppearance'), '冰川 经典 浅色 深色 跟随系统 明暗模式 glacier theme'),
+            entry('interface-layout', ['界面布局', 'Interface layout'], section('general', 'playbackEntryView'), '播放后去哪 点击歌曲 播放器显示 留在列表 进入播放页 layout'),
+            entry('motion', ['动画与性能', 'Motion & performance'], section('graphics', 'graphicsPerformance', 'graphicsMotion'), '帧率 FPS 静态模式 减少动态效果 渲染画质 分辨率 抗锯齿 原生模糊 性能', {
+                controls: [
+                    entry('stage-quality', 'options.labPerformanceSection', section('graphics', 'graphicsPerformance'), '舞台画质 渲染分辨率 抗锯齿 静态模式 帧率限制 FPS'),
+                    entry('reduce-motion', 'options.reduceMotionSection', section('graphics', 'graphicsMotion'), '降低动态效果 减少动画 微动效 莫奈背景 motion'),
+                ],
+            }),
+            entry('theme-management', ['主题管理', 'Theme management'], section('appearance', 'themePresets', 'mobileAiProvider', 'importExportTitle'), 'AI主题 自定义主题 导入导出 主题备份 封面取色 Gemini OpenAI DeepSeek theme', {
+                controls: [
+                    entry('stage-theme-presets', 'options.themePresets', section('appearance', 'themePresets'), '舞台配色预设 封面提取 自动切换主题'),
+                    entry('ai-theme-provider', 'ui.aiTheme', section('appearance', 'mobileAiProvider'), 'AI主题 API密钥 Gemini OpenAI DeepSeek'),
+                    entry('appearance-import-export', 'options.importExportTitle', section('appearance', 'importExportTitle'), '外观配置 导入导出 短码 JSON 配置分享'),
+                ],
+            }),
+            entry('theme-editor', ['主题编辑器', 'Theme editor'], standalone('themePark'), '自定义色板 主题公园 双主题 调色盘 theme editor park'),
+        ],
+    },
+    {
+        id: 'sources-library',
+        title: ['音乐来源与资料库', 'Music sources & library'],
+        description: ['平台账号、本地音乐与发现偏好', 'Accounts, local music and discovery'],
+        icon: 'library',
+        primarySubview: 'general',
+        inlineScopes: [
+            'accountsQuick',
+            'navidrome',
+            'localMusicQuick',
+            'localLibraryWatch',
+            'homeTabsVisibility',
+            'librarySuite',
+            'bravaisSettings',
+            'discoveryQuick',
+            'searchQuick',
+            'sourceExtensions',
+        ],
+        entries: [
+            entry('accounts', ['音乐平台账号', 'Music platform accounts'], standalone('accounts'), 'QQ 网易云 汽水 酷狗 波点 扫码登录 账号同步 account'),
+            entry('navidrome', 'navidrome.settings', section('integration', 'navidrome'), '服务器 Subsonic 自建 NAS 私有云音乐'),
+            entry('local-scan', 'localMusicScanSettings.title', standalone('localMusicScan'), '本地音乐 导入 文件夹 扫描 过滤 忽略系统音 最短时长 文件大小 local scan'),
+            entry('local-watch', 'options.localLibraryWatch', section('storage', 'localLibraryWatch'), '自动监控 文件夹 自动重扫 watch', { capability: 'localWatch' }),
+            entry('library-display', ['资料库显示', 'Library display'], section('general', 'homeTabsVisibility'), '歌单 专辑 电台 本地分类 标签显隐 library'),
+            entry('library-suite', 'options.librarySuite', section('general', 'librarySuite'), '资料库界面套件 suite', { capability: 'suiteChoice' }),
+            entry('bravais', 'options.bravaisSettings', section('general', 'bravaisSettings'), 'Bravais 墙面 叠页边 透光', { capability: 'bravais' }),
+            entry('discovery', ['推荐设置', 'Discovery preferences'], standalone('discovery'), '推荐来源 推荐封面 个性化记录 漫游 雷达 首页模块 探索比例 discovery'),
+            entry('search-preferences', 'searchSettings.title', standalone('search'), '音乐搜索来源 搜索结果偏好 搜索历史 搜索排序 优先音源'),
+            entry('advanced-source', ['高级来源管理', 'Advanced source management'], section('integration', 'sourceExtensions'), '', { search: false }),
+        ],
+    },
+    {
+        id: 'storage-sync',
+        title: ['存储与同步', 'Storage & sync'],
+        description: ['缓存、备份与跨设备同步', 'Cache, backups and device sync'],
+        icon: 'database',
+        primarySubview: 'storage',
+        inlineScopes: [
+            'androidOffline',
+            'cacheDetails',
+            'syncEnable',
+            'syncConfiguration',
+            'syncActions',
+            'libraryBackup',
+            'syncStatus',
+        ],
+        entries: [
+            entry('cache', ['缓存与离线数据', 'Cache & offline data'], section('storage', 'androidOffline', 'cacheDetails'), '缓存管理 离线下载 仅WiFi 歌词缓存 封面缓存 音频缓存 分析数据 清理缓存 cache offline'),
+            entry('sync', ['数据同步', 'Data sync'], section('storage', 'syncEnable', 'syncConfiguration', 'syncActions', 'syncStatus'), 'R2 同步服务器 跨设备同步 立即同步 Worker Token sync'),
+            entry('data-backup', ['导入导出', 'Import & export'], section('storage', 'libraryBackup'), '数据备份 恢复 本地备份 同步库 ZIP backup'),
+        ],
+    },
+    {
+        id: 'system-about',
+        title: ['系统与关于', 'System & about'],
+        description: ['语言、设备适配、反馈与更新', 'Language, compatibility, feedback and updates'],
+        icon: 'info',
+        primarySubview: 'general',
+        inlineScopes: [
+            'languageSettings',
+            'androidPhoneFit',
+            'globalKeepScreenOn',
+            'androidImmersive',
+            'helpCurrentVersion',
+            'helpUpdates',
+            'announcementsQuick',
+            'helpReleaseNotes',
+            'helpDiagnostics',
+            'helpAnonymousTelemetry',
+            'helpAttribution',
+            'mobilePlaybackHelp',
+            'helpVersion',
+        ],
+        entries: [
+            entry('language', 'options.languageSettings', section('general', 'languageSettings'), '应用语言 中文 English 印尼语 language'),
+            entry('compatibility', ['显示与兼容', 'Display & compatibility'], section('general', 'androidPhoneFit', 'globalKeepScreenOn'), '手机适配 紧凑布局 屏幕方向 横屏 竖屏 屏幕常亮 orientation', {
+                controls: [
+                    entry('phone-fit', 'options.phoneFit', section('general', 'androidPhoneFit'), '手机适配 紧凑布局 屏幕方向 横屏 竖屏'),
+                    entry('keep-screen-on', 'options.keepScreenOn', section('general', 'globalKeepScreenOn'), '播放期间屏幕常亮 防息屏 keep screen on'),
+                ],
+            }),
+            entry('immersive', ['系统栏与沉浸显示', 'System bars & immersive display'], section('appearance', 'androidImmersive'), '全屏 状态栏 导航栏 自动隐藏 沉浸 immersive'),
+            entry('diagnostics', ['诊断与反馈', 'Diagnostics & feedback'], section('help', 'helpDiagnostics'), '问题反馈 故障上报 日志 导出 feedback diagnostics'),
+            entry('version', ['版本与更新', 'Version & updates'], section('help', 'helpCurrentVersion', 'helpUpdates', 'helpReleaseNotes', 'helpVersion'), '升级 检查更新 更新日志 内测通道 版本号 update beta'),
+            entry('about', ['关于与开源', 'About & open source'], section('help', 'helpAttribution'), 'Folia 开源声明 许可证 第三方许可 署名 AGPL license'),
+            entry('privacy', ['匿名使用统计', 'Anonymous usage statistics'], section('help', 'helpAnonymousTelemetry'), 'telemetry 运营统计 匿名统计 隐私'),
+            entry('announcements', ['公告中心', 'Announcements'], action('announcements'), '系统公告 通知 维护说明 历史公告 announcement'),
+        ],
+    },
 ];
 
 export const SETTINGS_CATALOG_EDITOR_ONLY = 'advanced-audio-entitlements';
@@ -109,8 +287,25 @@ export const availableCatalogEntries = (category: Category, capabilities: Catalo
 export const catalogLabel = (entry: CatalogEntry, t: (key: string) => string, locale: string) =>
     typeof entry.label === 'string' ? t(entry.label) : catalogCopy(entry.label, locale);
 
-export function searchAndroidSettings(query: string, locale: string, t: (key: string) => string,
-    capabilities: CatalogCapabilities, legacy: SettingsNavGroup[]) {
+export function getCategoryInlineScopes(category: Category, capabilities: CatalogCapabilities): string[] {
+    return category.inlineScopes.filter(scope => {
+        if (scope === 'rearLyricsQuick') return Boolean(capabilities.rear);
+        if (scope === 'externalLyricsQuick') return Boolean(capabilities.lyricsOutput);
+        if (scope === 'colorOsLyrics') return Boolean(capabilities.colorOs);
+        if (scope === 'localLibraryWatch') return Boolean(capabilities.localWatch);
+        if (scope === 'librarySuite') return Boolean(capabilities.suiteChoice);
+        if (scope === 'bravaisSettings') return Boolean(capabilities.bravais);
+        return true;
+    });
+}
+
+export function searchAndroidSettings(
+    query: string,
+    locale: string,
+    t: (key: string) => string,
+    capabilities: CatalogCapabilities,
+    legacy: SettingsNavGroup[],
+) {
     const normalized = normalizeSearchText(query);
     if (!normalized) return [];
     const matchedLegacy = searchSettingsNav(legacy, query, locale).groups.flatMap(group => group.items);
@@ -118,21 +313,21 @@ export function searchAndroidSettings(query: string, locale: string, t: (key: st
     function matches(text: string) {
         if (normalizeSearchText(text).includes(normalized)) return true;
         return /[\u3400-\u9fff]/.test(text) && /^[a-z ]+$/.test(normalized)
-            && [pinyin(text, {toneType:'none'}), pinyin(text, {pattern:'first',toneType:'none'})]
-                .some(value => normalizeSearchText(value).replace(/\s/g,'').includes(normalized.replace(/\s/g,'')));
+            && [pinyin(text, { toneType: 'none' }), pinyin(text, { pattern: 'first', toneType: 'none' })]
+                .some(value => normalizeSearchText(value).replace(/\s/g, '').includes(normalized.replace(/\s/g, '')));
     }
     return ANDROID_SETTINGS_CATALOG.flatMap(category => {
         const title = catalogCopy(category.title, locale);
         const entries = availableCatalogEntries(category, capabilities).filter(item => item.search !== false);
         return [
-            ...(matches(title) ? [{category, item: null, title, breadcrumb: ''}] : []),
+            ...(matches(title) ? [{ category, item: null, title, breadcrumb: '' }] : []),
             ...entries.flatMap(item => {
                 const label = catalogLabel(item, t, locale);
                 return [item, ...(item.controls ?? [])].flatMap(candidate => {
                     const candidateTitle = catalogLabel(candidate, t, locale);
                     const scopes = 'scopes' in candidate.target ? candidate.target.scopes : undefined;
                     return matches(`${candidateTitle} ${candidate.aliases ?? ''}`) || scopes?.some(scope => matchedAnchors.has(scope))
-                        ? [{category, item: candidate, title: candidateTitle, breadcrumb: candidate === item ? title : `${title} / ${label}`}]
+                        ? [{ category, item: candidate, title: candidateTitle, breadcrumb: candidate === item ? title : `${title} / ${label}` }]
                         : [];
                 });
             }),

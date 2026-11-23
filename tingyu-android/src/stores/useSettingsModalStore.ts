@@ -32,7 +32,9 @@ export type SettingsSubviewHistoryEntry = {
     initialAnchor?: SettingsModalState['initialAnchor'];
     initialVisualizerSection?: VisualizerSettingsSection | null;
     catalogPage?: string;
+    catalogCategory?: string;
     catalogScopes?: readonly string[];
+    catalogFocusScope?: string;
     catalogTitle?: string;
     rearPage?: RearSettingsPage;
 };
@@ -52,7 +54,9 @@ export type SettingsModalState = {
     subviewBackStack?: SettingsSubviewHistoryEntry[];
     rearPage?:RearSettingsPage;
     catalogPage?: string;
+    catalogCategory?: string;
     catalogScopes?: readonly string[];
+    catalogFocusScope?: string;
     catalogTitle?: string;
     catalogQuery?: string;
     origin?: { view: AppView; mode: PlayerViewMode; modeRevision:number; page: MinimalPlayerPage; detour: boolean };
@@ -148,7 +152,9 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
                 initialAnchor: cur.initialAnchor,
                 initialVisualizerSection: cur.initialVisualizerSection,
                 catalogPage: cur.catalogPage,
+                catalogCategory: cur.catalogCategory,
                 catalogScopes: cur.catalogScopes,
+                catalogFocusScope: cur.catalogFocusScope,
                 catalogTitle: cur.catalogTitle,
                 rearPage: cur.rearPage,
                 returnToIndex: cur.returnToIndex,
@@ -176,7 +182,7 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
         if (stack.length > 0) {
             const prev = stack[stack.length - 1];
             set({
-                isSubSettingsViewOpen: prev.initialTab !== 'options' || prev.initialSubview !== null || Boolean(prev.catalogPage || prev.rearPage),
+                isSubSettingsViewOpen: prev.initialTab !== 'options' || prev.initialSubview !== null || Boolean(prev.catalogPage || prev.catalogCategory || prev.rearPage),
                 settingsModalState: {
                     ...cur,
                     isOpen: true,
@@ -185,7 +191,9 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
                     initialVisualizerSection: prev.initialVisualizerSection ?? null,
                     initialAnchor: prev.initialAnchor ?? null,
                     catalogPage: prev.catalogPage,
+                    catalogCategory: prev.catalogCategory,
                     catalogScopes: prev.catalogScopes,
+                    catalogFocusScope: prev.catalogFocusScope,
                     catalogTitle: prev.catalogTitle,
                     rearPage: prev.rearPage,
                     returnToIndex: prev.returnToIndex,
@@ -197,7 +205,13 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
         get().openSettings('options');
     },
     openPlaybackCatalog: () => set({isSubSettingsViewOpen:true,settingsModalState:{
-        isOpen:true,initialTab:'options',initialSubview:null,catalogPage:'playback-queue',origin:settingsOrigin(),
+        isOpen:true,
+        initialTab:'options',
+        initialSubview:'playback',
+        catalogCategory:'playback-queue',
+        catalogScopes:['playbackStartup','playbackFade','queueSettings','transitionSettings','sleepTimerQuick','scrobbleSettings'],
+        catalogTitle:i18n.resolvedLanguage?.startsWith('zh') === false ? 'Playback & queue' : '播放与队列',
+        origin:settingsOrigin(),
     }}),
     setSettingsCatalogQuery: catalogQuery => set(state => ({settingsModalState:{...state.settingsModalState,catalogQuery}})),
     openRearSettings:(rearPage='control')=>set(state=>{

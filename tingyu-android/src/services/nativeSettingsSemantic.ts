@@ -14,7 +14,7 @@ const navigationButton = (element: Element) => element.matches('button') && Bool
 
 /** Capture the active editor and modal, retaining the original callbacks and current values. */
 export function captureSemanticSettings(root: HTMLElement, key: string, fallbackTitle: string,
-    scopes?: readonly string[], catalogTitle?: string) {
+    scopes?: readonly string[], catalogTitle?: string, focusScope?: string) {
     const actions: PageActions = {};
     const editors = [...root.querySelectorAll<HTMLElement>('[data-native-settings-editor], [data-front-stage-settings]')].filter(visible);
     const active = editors.at(-1) ?? root;
@@ -27,6 +27,11 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         const element = anchors.find(node => node.dataset.settingsAnchor === scope && visible(node));
         return element ? [element] : [];
     }) ?? [];
+    const focusElement = focusScope && active === root
+        ? anchors.find(node => node.dataset.settingsAnchor === focusScope && visible(node))
+            ?? root.querySelector<HTMLElement>(`[data-settings-anchor="${focusScope}"]`)
+        : null;
+    if (focusElement) focusElement.dataset.settingsFocusTarget = 'true';
     const read = (source: HTMLElement, modalPage = false): NativeSettingsFlow => {
         const nodes: NativeSettingsFlowNode[] = [];
         const header = source.querySelector<HTMLElement>('[data-native-settings-header],header');
@@ -84,12 +89,13 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         }):[];
         const excludedLayout = [...excludedSetForLayout(source,header,titleNode),...(modal?[modal]:[]),...(back&&navigationButton(back)?[back]:[])];
         const layout = scoped
-            ? { id: `catalog:${key}`, kind: 'column' as const, style: {gap: 16,padding:[22,0,22,0]}, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true)) }
+            ? { id: `catalog:${key}`, kind: 'column' as const, style: {gap: 14,padding:[14,0,18,0]}, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true)) }
             : captureSettingsPageLayout(source,nodes,actions,excludedLayout);
         if(modalPage)layout.style={gap:layout.style?.gap,padding:[0,0,0,0]};
         return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}`, title, nodes, layout, headerActions };
     };
     const flow = read(active);
+    if (focusElement) delete focusElement.dataset.settingsFocusTarget;
     if (modal) { modal.dataset.nativeSettingsPortal = 'true'; modal.dataset.nativePage = 'true'; flow.modal = read(modal, true); }
     if (!actions.back) actions.back = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     if (!actions.dismiss) actions.dismiss = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

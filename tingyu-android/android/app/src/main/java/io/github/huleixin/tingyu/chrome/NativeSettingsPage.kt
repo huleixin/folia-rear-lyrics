@@ -30,14 +30,75 @@ private val SettingIcons = mapOf(
     "appearance-interaction" to "palette",
     "sources-library" to "library",
     "storage-sync" to "database",
-    "system-about" to "settings2",
+    "system-about" to "info",
+    "playback-basics" to "play-circle",
+    "playback-startup" to "play-circle",
+    "playback-fade" to "audio-waveform",
+    "queue-behavior" to "list-music",
+    "queue-add" to "list-ordered",
+    "queue-auto-skip" to "chevron-right",
+    "simultaneous-playback" to "layers",
+    "mixing" to "blend",
+    "sleep" to "timer",
+    "scrobble" to "radio",
+    "quality" to "audio-lines",
     "effects" to "sliders-horizontal",
+    "loudness" to "audio-waveform",
+    "output" to "monitor",
+    "lyric-match" to "captions",
+    "best-lyric" to "sparkles",
+    "simplified-lyric" to "languages",
+    "local-lyric-priority" to "file-music",
+    "lyric-formats" to "list-ordered",
+    "lyric-source-priority" to "layers",
+    "lyric-offset" to "clock",
+    "lyric-filter" to "list-filter",
     "stage-editor" to "palette",
-    "shortcut-playback" to "play-circle",
-    "platform-accounts" to "user-round",
+    "stage-renderer" to "monitor-play",
+    "transparent-stage-bg" to "layers",
+    "random-stage-style" to "wand-sparkles",
+    "video-layer" to "film",
+    "minimal-lyrics" to "captions",
+    "minimal-lyrics-keep-on" to "sun",
+    "rear-entry" to "smartphone",
+    "rear-awake" to "sun",
     "desktop-lyrics" to "monitor",
     "bluetooth-lyrics" to "car",
-    "rear-entry" to "captions",
+    "coloros" to "activity",
+    "interface-theme" to "palette",
+    "interface-layout" to "layout-grid",
+    "motion" to "gauge",
+    "stage-quality" to "monitor-cog",
+    "reduce-motion" to "gauge",
+    "theme-management" to "sparkles",
+    "stage-theme-presets" to "palette",
+    "ai-theme-provider" to "wand-sparkles",
+    "appearance-import-export" to "download",
+    "theme-editor" to "palette",
+    "accounts" to "user-round",
+    "navidrome" to "server",
+    "local-scan" to "folder-search",
+    "local-watch" to "folder-open",
+    "library-display" to "layout-list",
+    "library-suite" to "library",
+    "bravais" to "layout-grid",
+    "discovery" to "compass",
+    "search-preferences" to "search",
+    "advanced-source" to "blocks",
+    "cache" to "database",
+    "sync" to "cloud",
+    "data-backup" to "archive",
+    "language" to "languages",
+    "compatibility" to "smartphone",
+    "phone-fit" to "smartphone",
+    "keep-screen-on" to "sun",
+    "immersive" to "eye-off",
+    "diagnostics" to "message-square-plus",
+    "version" to "refresh-cw",
+    "about" to "shield-check",
+    "privacy" to "shield-check",
+    "shortcut-playback" to "play-circle",
+    "platform-accounts" to "user-round",
     "discovery-settings" to "compass",
     "search-settings" to "search",
     "appearance" to "sparkles",
@@ -49,7 +110,6 @@ private val SettingIcons = mapOf(
     "graphics" to "gauge",
     "lab" to "flask-conical",
     "developer" to "terminal",
-    "about" to "circle-help",
     "adaptation" to "smartphone",
     "state" to "activity",
     "guide" to "info",
@@ -218,20 +278,20 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 56.dp)
             .chromeClickable(enabled=item.action.isNotBlank()&&!item.disabled,corner=12.dp) { action(item.action, "", 0.0) }
-            .padding(horizontal = inset, vertical = 12.dp),
+            .padding(horizontal = inset, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .size(34.dp)
+                .clip(RoundedCornerShape(17.dp))
                 .background(palette.settingsIconSurface),
             contentAlignment = Alignment.Center
         ) {
-            PageIcon(SettingIcons[item.id] ?: "settings2", iconColor, Modifier.size(20.dp))
+            PageIcon(SettingIcons[item.id] ?: "settings2", iconColor, Modifier.size(19.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
@@ -246,8 +306,8 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
                     item.subtitle,
                     color = if (item.selected) LocalInterfacePalette.current.settingsAccentSurface else LocalInterfacePalette.current.settingsMuted,
                     fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(top = 4.dp)
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
         }
@@ -256,7 +316,7 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
                 item.secondaryLabel,
                 color = LocalInterfacePalette.current.settingsAccentSurface,
                 fontSize = 12.sp,
-                modifier = Modifier.chromeClickable(corner = 8.dp) { action(item.secondary, "", 0.0) }.padding(vertical = 10.dp)
+                modifier = Modifier.chromeClickable(corner = 8.dp) { action(item.secondary, "", 0.0) }.padding(vertical = 8.dp)
             )
         } else if (item.action.isNotBlank()) {
             PageIcon("chevron-right", LocalInterfacePalette.current.settingsChevron, Modifier.size(16.dp))

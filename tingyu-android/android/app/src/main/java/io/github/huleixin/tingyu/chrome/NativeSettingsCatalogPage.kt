@@ -57,8 +57,8 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = maxOf(bottom, (page.safeBottom + 16).dp)),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = maxOf(bottom, (page.safeBottom + 16).dp)),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 page.sections.filterNot { it.id == "catalog-input" }.forEach { section ->
                     item(section.id) {
@@ -75,13 +75,13 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
                             }
                             "rows" -> Column {
                                 if (section.title.isNotBlank()) {
-                                    Text(section.title, Modifier.padding(start = 4.dp, bottom = 6.dp), color = palette.settingsGroup,
+                                    Text(section.title, Modifier.padding(start = 4.dp, bottom = 5.dp), color = palette.settingsGroup,
                                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 SettingsCard {
                                     section.items.forEachIndexed { index, item ->
-                                        if (index > 0) Spacer(Modifier.fillMaxWidth().padding(start = 60.dp, end = 14.dp)
-                                            .height(1.dp).background(palette.settingsDivider))
+                                        if (index > 0) Spacer(Modifier.fillMaxWidth().padding(start = 58.dp, end = 14.dp)
+                                            .height(0.8.dp).background(palette.settingsDivider))
                                         NativeSettingsRow(item, action = action)
                                     }
                                 }

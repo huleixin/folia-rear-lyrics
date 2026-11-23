@@ -33,6 +33,7 @@ import DeveloperSettingsSubview from './settings/DeveloperSettingsSubview';
 import PlaybackSettingsSubview from './settings/PlaybackSettingsSubview';
 import InteractionSettingsSubview from './settings/InteractionSettingsSubview';
 import StorageSettingsSection from './settings/StorageSettingsSection';
+import AndroidCategoryQuickAnchors from './settings/AndroidCategoryQuickAnchors';
 import { AiHelpPromptModal } from './AiHelpPromptModal';
 import SettingsHelpActions from './SettingsHelpActions';
 import { buildDiagnosticReport } from '../../utils/buildDiagnosticReport';
@@ -467,6 +468,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const isMobileSettings = useActiveLibrarySuiteId() === 'mobile' && (NATIVE_FIRST || !isWideSettingsLayout);
     const subviewBackStackLen = useSettingsModalStore(state => state.settingsModalState.subviewBackStack?.length ?? 0);
     const catalogScopes = useSettingsModalStore(state => state.settingsModalState.catalogScopes);
+    const catalogFocusScope = useSettingsModalStore(state => state.settingsModalState.catalogFocusScope);
     const catalogTitle = useSettingsModalStore(state => state.settingsModalState.catalogTitle);
     const documentScopes = useMemo(() => catalogScopes ??
         (NATIVE_FIRST && initialAnchor && isSettingsAnchorAvailable(initialAnchor.id) ? [initialAnchor.id] : undefined),
@@ -1455,9 +1457,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // All categories and nested editors now expose semantic forms through the shared hook.
     // Their mounted React components retain the existing handlers, not browser placement.
     useNativeSettingsDocument(nativeDocumentRef,NATIVE_FIRST,
-        `${activeTab}:${activeSettingsSection}:${showVisPlayground}:${showStageTheme}:${showThemePark}:${showLyricFilterSettings}:${showGlobalLyricOffset}:${showAiHelpPrompt}:${showReleaseNotes}:${subviewBackStackLen > 0}:${documentScopes?.join('.') ?? ''}`,
+        `${activeTab}:${activeSettingsSection}:${showVisPlayground}:${showStageTheme}:${showThemePark}:${showLyricFilterSettings}:${showGlobalLyricOffset}:${showAiHelpPrompt}:${showReleaseNotes}:${subviewBackStackLen > 0}:${documentScopes?.join('.') ?? ''}:${catalogFocusScope ?? ''}`,
         showVisPlayground?t(showStageTheme?'rearAppearance.theme':'rearAppearance.edit'):activeTab==='help'?t('mobileSettings.about'):activeSettingsNavItem?.label??t('ui.options'),
-        undefined, undefined, undefined, documentScopes, catalogTitle);
+        undefined, undefined, undefined, documentScopes, catalogTitle, catalogFocusScope);
 
 
     return (
@@ -1922,258 +1924,343 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                     />
                                     </div>
                                     <div className="space-y-8" data-settings-style='{"gap":32}' data-settings-layout="column">
-                                        {activeSettingsSection === 'appearance' && (
-                                            <AppearanceSettingsSubview
-                                                accentOutlineColor={accentOutlineColor}
-                                                bgMode={bgMode}
-                                                hasCustomTheme={hasCustomTheme}
-                                                isCustomThemePreferred={isCustomThemePreferred}
-                                                isDaylight={isDaylight}
-                                                followSystemTheme={followSystemTheme}
-                                                onApplyCustomTheme={onApplyCustomTheme}
-                                                onApplyDefaultTheme={onApplyDefaultTheme}
-                                                onOpenThemePark={() => setShowThemePark(true)}
-                                                onOpenVisPlayground={() => setShowVisPlayground(true)}
-                                                onToggleSongThemeAutoGenerate={onToggleSongThemeAutoGenerate}
-                                                onToggleFollowSystemTheme={onSetFollowSystemTheme}
-                                                onToggleCustomThemePreferred={onToggleCustomThemePreferred}
-                                                onToggleSongThemeAutoSwitch={onToggleSongThemeAutoSwitch}
-                                                themeGenerationSource={themeGenerationSource}
-                                                onChangeThemeGenerationSource={onChangeThemeGenerationSource}
-                                                aiApiKeyStatus={aiApiKeyStatus}
-                                                onOpenAiSettings={() => useSettingsModalStore.getState().openSettings('options', 'desktop', null, 'electronSettings')}
-                                                onToggleTransparentPlayerBackground={resolvedToggleTransparentPlayerBackground}
-                                                onToggleAutoHidePlayerChrome={onToggleAutoHidePlayerChrome}
-                                                onToggleAutoHideCursorWithPlayerChrome={onToggleAutoHideCursorWithPlayerChrome}
-                                                onSaveCustomTheme={onSaveCustomTheme}
-                                                settingsCardClass={settingsCardClass}
-                                                songThemeAutoSwitchEnabled={songThemeAutoSwitchEnabled}
-                                                songThemeAutoGenerateEnabled={songThemeAutoGenerateEnabled}
-                                                theme={theme}
-                                                themeParkInitialTheme={themeParkInitialTheme}
-                                                toggleOffBackgroundClass={toggleOffBackgroundClass}
-                                                transparentPlayerBackground={transparentPlayerBackground}
-                                                autoHidePlayerChrome={autoHidePlayerChrome}
-                                                autoHideCursorWithPlayerChrome={autoHideCursorWithPlayerChrome}
-                                                stageTrackPillMode={stageTrackPillMode}
-                                                stageTrackPillTimeoutSec={stageTrackPillTimeoutSec}
-                                                stageTrackPillOnHome={stageTrackPillOnHome}
-                                                onChangeStageTrackPillMode={onChangeStageTrackPillMode}
-                                                onChangeStageTrackPillTimeoutSec={onChangeStageTrackPillTimeoutSec}
-                                                onToggleStageTrackPillOnHome={onToggleStageTrackPillOnHome}
-                                                utilityGhostButtonClass={utilityGhostButtonClass}
-                                                grid3dCardStyle={grid3dCardStyle}
-                                                onChangeGrid3dCardStyle={onChangeGrid3dCardStyle}
-                                                aiTheme={aiTheme}
-                                                customTheme={customTheme}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'general' && (
-                                            <GeneralSettingsSubview
-                                                isDaylight={isDaylight}
-                                                settingsCardClass={settingsCardClass}
-                                                theme={theme}
-                                                utilityGhostButtonClass={utilityGhostButtonClass}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'playback' && (
-                                            <PlaybackSettingsSubview
-                                                isDaylight={isDaylight}
-                                                onAudioOutputDeviceChange={onAudioOutputDeviceChange}
-                                                onOpenGlobalLyricOffsetSettings={() => setShowGlobalLyricOffset(true)}
-                                                onOpenLyricFilterSettings={() => setShowLyricFilterSettings(true)}
-                                                replayGainMode={replayGainMode}
-                                                onReplayGainModeChange={onReplayGainModeChange}
-                                                settingsCardClass={settingsCardClass}
-                                                theme={theme}
-                                                utilityGhostButtonClass={utilityGhostButtonClass}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'interaction' && (
-                                            <InteractionSettingsSubview
-                                                isDaylight={isDaylight}
-                                                settingsCardClass={settingsCardClass}
-                                                theme={theme}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'integration' && (
-                                            <IntegrationSettingsSubview
-                                                chrome={{
-                                                    errorBgColor,
-                                                    errorTextColor,
-                                                    getAccentOptionStyle,
-                                                    isElectron,
-                                                    settingsCardClass,
-                                                    successBgColor,
-                                                    successTextColor,
-                                                    theme,
-                                                    toggleOffBackgroundClass,
-                                                }}
-                                                navidrome={{
-                                                    navidromeConfigured,
-                                                    navidromeEnabled,
-                                                    navidromePassword,
-                                                    navidromeServerProfile,
-                                                    navidromeTestStatus,
-                                                    navidromeUrl,
-                                                    navidromeUsername,
-                                                    navidromeCanRestorePreset: navidromePresetAvailable && !navidromeUsesPreset,
-                                                    navidromeRestoreFailed,
-                                                    navidromeRestoring,
-                                                    navidromeUsesPreset,
-                                                    onClearNavidrome: handleClearNavidrome,
-                                                    onRestoreNavidromePreset: handleRestoreNavidromePreset,
-                                                    onToggleNavidrome: handleToggleNavidromeEnabled,
-                                                    setNavidromePassword,
-                                                    setNavidromeUrl,
-                                                    setNavidromeUsername,
-                                                    testNavidromeConnection,
-                                                }}
-                                                discord={{
-                                                    enabled: electronSettings.DISCORD_RICH_PRESENCE_ENABLED,
-                                                    onToggle: handleToggleDiscordPresence,
-                                                    status: discordPresenceStatus,
-                                                }}
-                                                lyricApi={{
-                                                    status: lyricApiStatus,
-                                                    onToggle: onToggleLyricApi,
-                                                }}
-                                                stage={{
-                                                    nowPlayingConnectionStatus,
-                                                    playerCapConnectionStatus,
-                                                    playerCapPlayers,
-                                                    obsBrowserSourceStatus,
-                                                    onCopyText: copyTextToClipboard,
-                                                    onRegenerateObsBrowserSourceToken,
-                                                    onRegenerateStageToken,
-                                                    onStageSourceChange,
-                                                    onToggleObsBrowserSource,
-                                                    onToggleStageMode,
-                                                    setStageActionStatus,
-                                                    setStageAddressCopied,
-                                                    stageActionStatus,
-                                                    stageAddressCopied,
-                                                    stageSource,
-                                                    stageStatus,
-                                                }}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'storage' && (
-                                            <StorageSettingsSection
-                                                cacheDirectory={cacheDirectory}
-                                                cacheDirectoryIsDefault={cacheDirectoryIsDefault}
-                                                cacheDirectoryStatus={cacheDirectoryStatus}
-                                                cacheSizes={cacheSizes}
-                                                enableMediaCache={enableMediaCache}
-                                                errorTextColor={errorTextColor}
-                                                isCleaning={isCleaning}
-                                                isDaylight={isDaylight}
-                                                isElectron={isElectron}
-                                                mediaCacheLimitGb={mediaCacheLimitGb}
-                                                mediaCount={mediaCount}
-                                                onChooseCacheDirectory={handleChooseCacheDirectory}
-                                                onClear={handleClear}
-                                                onClearAll={handleClearAllCache}
-                                                onSetMediaCacheLimitGb={onSetMediaCacheLimitGb}
-                                                onToggleMediaCache={onToggleMediaCache}
-                                                settingsCardClass={settingsCardClass}
-                                                settingsIconClass={settingsIconClass}
-                                                theme={theme}
-                                                toggleOffBackgroundClass={toggleOffBackgroundClass}
-                                                useInsetCacheRows
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'desktop' && isElectron && (
-                                            <DesktopSettingsSubview
-                                                chrome={{
-                                                    isDaylight,
-                                                    isElectron,
-                                                    settingsCardClass,
-                                                    successTextColor,
-                                                    theme,
-                                                    toggleOffBackgroundClass,
-                                                }}
-                                                model={{
-                                                    canDownloadUpdate,
-                                                    canEnableAutoUpdate,
-                                                    electronSaveStatus,
-                                                    electronSettings,
-                                                    onCheckForUpdates: handleCheckForUpdates,
-                                                    onDownloadUpdate: handleDownloadUpdate,
-                                                    onInstallUpdate: handleInstallUpdate,
-                                                    onOpenBaiduDownload: handleOpenBaiduDownload,
-                                                    onOpenChinaDownload: handleOpenChinaDownload,
-                                                    onUpdateChannelChange: handleUpdateChannelChange,
-                                                    onSaveElectronSettings: saveElectronSettings,
-                                                    onClearAiApiKey: handleClearAiApiKey,
-                                                    savedAiApiKeys: {
-                                                        GEMINI_API_KEY: savedElectronAiCredentials.GEMINI_API_KEY,
-                                                        OPENAI_API_KEY: savedElectronAiCredentials.OPENAI_API_KEY,
-                                                    },
-                                                    savedOpenAIKeyEndpoint: savedElectronAiCredentials.OPENAI_API_KEY_ENDPOINT,
-                                                    onToggleAutoUpdate: handleToggleAutoUpdate,
-                                                    onToggleUpdateCheck: handleToggleUpdateCheck,
-                                                    setElectronSettings,
-                                                    updateBadgeIcon,
-                                                    updateBadgeLabel,
-                                                    updateStatus,
-                                                }}
-                                                preferences={{
-                                                    hideTaskbarIcon,
-                                                    hideRemoteControlTaskbarIcon,
-                                                    hideRemoteControlTitlebar,
-                                                    remoteControlClickThrough,
-                                                    minimizeToTray,
-                                                    closeToTray,
-                                                    onToggleHideTaskbarIcon,
-                                                    onToggleHideRemoteControlTaskbarIcon,
-                                                    onToggleHideRemoteControlTitlebar,
-                                                    onToggleRemoteControlClickThrough,
-                                                    onToggleMinimizeToTray,
-                                                    onToggleCloseToTray,
-                                                    onToggleOpenPlayerOnLaunch,
-                                                    openPlayerOnLaunch,
-                                                    wallpaperMode,
-                                                    onToggleWallpaperMode,
-                                                    wallpaperMacAutohideDock,
-                                                    onToggleWallpaperMacAutohideDock,
-                                                }}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'graphics' && (
-                                            <GraphicsSettingsSubview
-                                                isDaylight={isDaylight}
-                                                settingsCardClass={settingsCardClass}
-                                                toggleOffBackgroundClass={toggleOffBackgroundClass}
-                                                utilityGhostButtonClass={utilityGhostButtonClass}
-                                                rangeInputClass={rangeInputClass}
-                                                theme={theme}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'mods' && isElectron && (
-                                            <ModsSettingsSubview isDaylight={isDaylight} theme={theme} />
-                                        )}
-                                        {activeSettingsSection === 'lab' && (
-                                            <LabSettingsModal
-                                                isOpen={true}
-                                                onClose={() => { }}
-                                                theme={theme}
-                                                embedded={true}
-                                                voiceInputPause={{
-                                                    enabled: voiceInputPauseEnabled,
-                                                    supported: isElectron && typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('win'),
-                                                    onToggle: () => onToggleVoiceInputPause(!voiceInputPauseEnabled),
-                                                }}
-                                            />
-                                        )}
-                                        {activeSettingsSection === 'developer' && (
-                                            <DeveloperSettingsSubview
-                                                isDaylight={isDaylight}
-                                                settingsCardClass={settingsCardClass}
-                                                theme={theme}
-                                                toggleOffBackgroundClass={toggleOffBackgroundClass}
-                                            />
-                                        )}
+                                        {(() => {
+                                            const scopedSet = new Set(documentScopes ?? []);
+                                            const hasScoped = NATIVE_FIRST && scopedSet.size > 0;
+                                            const shouldMountSection = (section: SettingsSectionId, sectionAnchors: readonly string[]) => (
+                                                activeSettingsSection === section || (hasScoped && sectionAnchors.some(anchor => scopedSet.has(anchor)))
+                                            );
+                                            const shouldMountHelp = hasScoped && ['helpCurrentVersion', 'helpUpdates', 'helpReleaseNotes', 'helpAttribution', 'helpAnonymousTelemetry', 'helpDiagnostics', 'helpVersion', 'mobilePlaybackHelp'].some(anchor => scopedSet.has(anchor));
+                                            const shouldMountQuickAnchors = hasScoped && ['sleepTimerQuick', 'audioQualityQuick', 'audioEffectsQuick', 'minimalLyricsKeepOnQuick', 'rearLyricsQuick', 'externalLyricsQuick', 'themeEditorQuick', 'accountsQuick', 'localMusicQuick', 'discoveryQuick', 'searchQuick', 'announcementsQuick'].some(anchor => scopedSet.has(anchor));
+                                            return (
+                                                <>
+                                                    {shouldMountSection('appearance', ['interfaceAppearance', 'androidImmersive', 'mobilePlayerDisplay', 'randomStyleRange', 'lyricsRenderer', 'themePresets', 'mobileAiProvider', 'videoLayerSettings', 'importExportTitle']) && (
+                                                        <AppearanceSettingsSubview
+                                                            accentOutlineColor={accentOutlineColor}
+                                                            bgMode={bgMode}
+                                                            hasCustomTheme={hasCustomTheme}
+                                                            isCustomThemePreferred={isCustomThemePreferred}
+                                                            isDaylight={isDaylight}
+                                                            followSystemTheme={followSystemTheme}
+                                                            onApplyCustomTheme={onApplyCustomTheme}
+                                                            onApplyDefaultTheme={onApplyDefaultTheme}
+                                                            onOpenThemePark={() => setShowThemePark(true)}
+                                                            onOpenVisPlayground={() => setShowVisPlayground(true)}
+                                                            onToggleSongThemeAutoGenerate={onToggleSongThemeAutoGenerate}
+                                                            onToggleFollowSystemTheme={onSetFollowSystemTheme}
+                                                            onToggleCustomThemePreferred={onToggleCustomThemePreferred}
+                                                            onToggleSongThemeAutoSwitch={onToggleSongThemeAutoSwitch}
+                                                            themeGenerationSource={themeGenerationSource}
+                                                            onChangeThemeGenerationSource={onChangeThemeGenerationSource}
+                                                            aiApiKeyStatus={aiApiKeyStatus}
+                                                            onOpenAiSettings={() => useSettingsModalStore.getState().openSettings('options', 'desktop', null, 'electronSettings')}
+                                                            onToggleTransparentPlayerBackground={resolvedToggleTransparentPlayerBackground}
+                                                            onToggleAutoHidePlayerChrome={onToggleAutoHidePlayerChrome}
+                                                            onToggleAutoHideCursorWithPlayerChrome={onToggleAutoHideCursorWithPlayerChrome}
+                                                            onSaveCustomTheme={onSaveCustomTheme}
+                                                            settingsCardClass={settingsCardClass}
+                                                            songThemeAutoSwitchEnabled={songThemeAutoSwitchEnabled}
+                                                            songThemeAutoGenerateEnabled={songThemeAutoGenerateEnabled}
+                                                            theme={theme}
+                                                            themeParkInitialTheme={themeParkInitialTheme}
+                                                            toggleOffBackgroundClass={toggleOffBackgroundClass}
+                                                            transparentPlayerBackground={transparentPlayerBackground}
+                                                            autoHidePlayerChrome={autoHidePlayerChrome}
+                                                            autoHideCursorWithPlayerChrome={autoHideCursorWithPlayerChrome}
+                                                            stageTrackPillMode={stageTrackPillMode}
+                                                            stageTrackPillTimeoutSec={stageTrackPillTimeoutSec}
+                                                            stageTrackPillOnHome={stageTrackPillOnHome}
+                                                            onChangeStageTrackPillMode={onChangeStageTrackPillMode}
+                                                            onChangeStageTrackPillTimeoutSec={onChangeStageTrackPillTimeoutSec}
+                                                            onToggleStageTrackPillOnHome={onToggleStageTrackPillOnHome}
+                                                            utilityGhostButtonClass={utilityGhostButtonClass}
+                                                            grid3dCardStyle={grid3dCardStyle}
+                                                            onChangeGrid3dCardStyle={onChangeGrid3dCardStyle}
+                                                            aiTheme={aiTheme}
+                                                            customTheme={customTheme}
+                                                        />
+                                                    )}
+                                                    {shouldMountSection('general', ['languageSettings', 'homeTabsVisibility', 'playbackEntryView', 'librarySuite', 'bravaisSettings', 'androidKeepScreenOn', 'globalKeepScreenOn', 'minimalLyricsKeepOn', 'androidPhoneFit']) && (
+                                                        <GeneralSettingsSubview
+                                                            isDaylight={isDaylight}
+                                                            settingsCardClass={settingsCardClass}
+                                                            theme={theme}
+                                                            utilityGhostButtonClass={utilityGhostButtonClass}
+                                                        />
+                                                    )}
+                                                    {shouldMountSection('playback', ['playbackStartup', 'queueSettings', 'queueAddition', 'autoSkipUnplayable', 'allowSimultaneousPlayback', 'scrobbleSettings', 'transitionSettings', 'replayGainSettings', 'lyrics', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority', 'lyricFormatOrder', 'lyricMatchPriority', 'globalLyricOffset', 'lyricFilter', 'audioOutputSettings', 'playbackFade', 'audioOutputDevice', 'audioOutputSelection']) && (
+                                                        <PlaybackSettingsSubview
+                                                            isDaylight={isDaylight}
+                                                            onAudioOutputDeviceChange={onAudioOutputDeviceChange}
+                                                            onOpenGlobalLyricOffsetSettings={() => setShowGlobalLyricOffset(true)}
+                                                            onOpenLyricFilterSettings={() => setShowLyricFilterSettings(true)}
+                                                            replayGainMode={replayGainMode}
+                                                            onReplayGainModeChange={onReplayGainModeChange}
+                                                            settingsCardClass={settingsCardClass}
+                                                            theme={theme}
+                                                            utilityGhostButtonClass={utilityGhostButtonClass}
+                                                        />
+                                                    )}
+                                                    {activeSettingsSection === 'interaction' && (
+                                                        <InteractionSettingsSubview
+                                                            isDaylight={isDaylight}
+                                                            settingsCardClass={settingsCardClass}
+                                                            theme={theme}
+                                                        />
+                                                    )}
+                                                    {shouldMountSection('integration', ['sourceExtensions', 'colorOsLyrics', 'navidrome']) && (
+                                                        <IntegrationSettingsSubview
+                                                            chrome={{
+                                                                errorBgColor,
+                                                                errorTextColor,
+                                                                getAccentOptionStyle,
+                                                                isElectron,
+                                                                settingsCardClass,
+                                                                successBgColor,
+                                                                successTextColor,
+                                                                theme,
+                                                                toggleOffBackgroundClass,
+                                                            }}
+                                                            navidrome={{
+                                                                navidromeConfigured,
+                                                                navidromeEnabled,
+                                                                navidromePassword,
+                                                                navidromeServerProfile,
+                                                                navidromeTestStatus,
+                                                                navidromeUrl,
+                                                                navidromeUsername,
+                                                                navidromeCanRestorePreset: navidromePresetAvailable && !navidromeUsesPreset,
+                                                                navidromeRestoreFailed,
+                                                                navidromeRestoring,
+                                                                navidromeUsesPreset,
+                                                                onClearNavidrome: handleClearNavidrome,
+                                                                onRestoreNavidromePreset: handleRestoreNavidromePreset,
+                                                                onToggleNavidrome: handleToggleNavidromeEnabled,
+                                                                setNavidromePassword,
+                                                                setNavidromeUrl,
+                                                                setNavidromeUsername,
+                                                                testNavidromeConnection,
+                                                            }}
+                                                            discord={{
+                                                                enabled: electronSettings.DISCORD_RICH_PRESENCE_ENABLED,
+                                                                onToggle: handleToggleDiscordPresence,
+                                                                status: discordPresenceStatus,
+                                                            }}
+                                                            lyricApi={{
+                                                                status: lyricApiStatus,
+                                                                onToggle: onToggleLyricApi,
+                                                            }}
+                                                            stage={{
+                                                                nowPlayingConnectionStatus,
+                                                                playerCapConnectionStatus,
+                                                                playerCapPlayers,
+                                                                obsBrowserSourceStatus,
+                                                                onCopyText: copyTextToClipboard,
+                                                                onRegenerateObsBrowserSourceToken,
+                                                                onRegenerateStageToken,
+                                                                onStageSourceChange,
+                                                                onToggleObsBrowserSource,
+                                                                onToggleStageMode,
+                                                                setStageActionStatus,
+                                                                setStageAddressCopied,
+                                                                stageActionStatus,
+                                                                stageAddressCopied,
+                                                                stageSource,
+                                                                stageStatus,
+                                                            }}
+                                                        />
+                                                    )}
+                                                    {shouldMountSection('storage', ['androidOffline', 'cacheDetails', 'r2Sync', 'syncEnable', 'syncConfiguration', 'syncActions', 'libraryBackup', 'syncStatus', 'localLibraryWatch', 'localMusicScan', 'mediaCache']) && (
+                                                        <StorageSettingsSection
+                                                            cacheDirectory={cacheDirectory}
+                                                            cacheDirectoryIsDefault={cacheDirectoryIsDefault}
+                                                            cacheDirectoryStatus={cacheDirectoryStatus}
+                                                            cacheSizes={cacheSizes}
+                                                            enableMediaCache={enableMediaCache}
+                                                            errorTextColor={errorTextColor}
+                                                            isCleaning={isCleaning}
+                                                            isDaylight={isDaylight}
+                                                            isElectron={isElectron}
+                                                            mediaCacheLimitGb={mediaCacheLimitGb}
+                                                            mediaCount={mediaCount}
+                                                            onChooseCacheDirectory={handleChooseCacheDirectory}
+                                                            onClear={handleClear}
+                                                            onClearAll={handleClearAllCache}
+                                                            onSetMediaCacheLimitGb={onSetMediaCacheLimitGb}
+                                                            onToggleMediaCache={onToggleMediaCache}
+                                                            settingsCardClass={settingsCardClass}
+                                                            settingsIconClass={settingsIconClass}
+                                                            theme={theme}
+                                                            toggleOffBackgroundClass={toggleOffBackgroundClass}
+                                                            useInsetCacheRows
+                                                        />
+                                                    )}
+                                                    {activeSettingsSection === 'desktop' && isElectron && (
+                                                        <DesktopSettingsSubview
+                                                            chrome={{
+                                                                isDaylight,
+                                                                isElectron,
+                                                                settingsCardClass,
+                                                                successTextColor,
+                                                                theme,
+                                                                toggleOffBackgroundClass,
+                                                            }}
+                                                            model={{
+                                                                canDownloadUpdate,
+                                                                canEnableAutoUpdate,
+                                                                electronSaveStatus,
+                                                                electronSettings,
+                                                                onCheckForUpdates: handleCheckForUpdates,
+                                                                onDownloadUpdate: handleDownloadUpdate,
+                                                                onInstallUpdate: handleInstallUpdate,
+                                                                onOpenBaiduDownload: handleOpenBaiduDownload,
+                                                                onOpenChinaDownload: handleOpenChinaDownload,
+                                                                onUpdateChannelChange: handleUpdateChannelChange,
+                                                                onSaveElectronSettings: saveElectronSettings,
+                                                                onClearAiApiKey: handleClearAiApiKey,
+                                                                savedAiApiKeys: {
+                                                                    GEMINI_API_KEY: savedElectronAiCredentials.GEMINI_API_KEY,
+                                                                    OPENAI_API_KEY: savedElectronAiCredentials.OPENAI_API_KEY,
+                                                                },
+                                                                savedOpenAIKeyEndpoint: savedElectronAiCredentials.OPENAI_API_KEY_ENDPOINT,
+                                                                onToggleAutoUpdate: handleToggleAutoUpdate,
+                                                                onToggleUpdateCheck: handleToggleUpdateCheck,
+                                                                setElectronSettings,
+                                                                updateBadgeIcon,
+                                                                updateBadgeLabel,
+                                                                updateStatus,
+                                                            }}
+                                                            preferences={{
+                                                                hideTaskbarIcon,
+                                                                hideRemoteControlTaskbarIcon,
+                                                                hideRemoteControlTitlebar,
+                                                                remoteControlClickThrough,
+                                                                minimizeToTray,
+                                                                closeToTray,
+                                                                onToggleHideTaskbarIcon,
+                                                                onToggleHideRemoteControlTaskbarIcon,
+                                                                onToggleHideRemoteControlTitlebar,
+                                                                onToggleRemoteControlClickThrough,
+                                                                onToggleMinimizeToTray,
+                                                                onToggleCloseToTray,
+                                                                onToggleOpenPlayerOnLaunch,
+                                                                openPlayerOnLaunch,
+                                                                wallpaperMode,
+                                                                onToggleWallpaperMode,
+                                                                wallpaperMacAutohideDock,
+                                                                onToggleWallpaperMacAutohideDock,
+                                                            }}
+                                                        />
+                                                    )}
+                                                    {shouldMountSection('graphics', ['graphicsPerformance', 'graphicsMotion']) && (
+                                                        <GraphicsSettingsSubview
+                                                            isDaylight={isDaylight}
+                                                            settingsCardClass={settingsCardClass}
+                                                            toggleOffBackgroundClass={toggleOffBackgroundClass}
+                                                            utilityGhostButtonClass={utilityGhostButtonClass}
+                                                            rangeInputClass={rangeInputClass}
+                                                            theme={theme}
+                                                        />
+                                                    )}
+                                                    {activeSettingsSection === 'mods' && isElectron && (
+                                                        <ModsSettingsSubview isDaylight={isDaylight} theme={theme} />
+                                                    )}
+                                                    {activeSettingsSection === 'lab' && (
+                                                        <LabSettingsModal
+                                                            isOpen={true}
+                                                            onClose={() => { }}
+                                                            theme={theme}
+                                                            embedded={true}
+                                                            voiceInputPause={{
+                                                                enabled: voiceInputPauseEnabled,
+                                                                supported: isElectron && typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('win'),
+                                                                onToggle: () => onToggleVoiceInputPause(!voiceInputPauseEnabled),
+                                                            }}
+                                                        />
+                                                    )}
+                                                    {activeSettingsSection === 'developer' && (
+                                                        <DeveloperSettingsSubview
+                                                            isDaylight={isDaylight}
+                                                            settingsCardClass={settingsCardClass}
+                                                            theme={theme}
+                                                            toggleOffBackgroundClass={toggleOffBackgroundClass}
+                                                        />
+                                                    )}
+                                                    {shouldMountQuickAnchors && (
+                                                        <AndroidCategoryQuickAnchors
+                                                            isDaylight={isDaylight}
+                                                            settingsCardClass={settingsCardClass}
+                                                            toggleOffBackgroundClass={toggleOffBackgroundClass}
+                                                            theme={theme}
+                                                            onOpenThemePark={() => setShowThemePark(true)}
+                                                        />
+                                                    )}
+                                                    {shouldMountHelp && (
+                                                        <div data-settings-layout="column" data-settings-style='{"gap":20}'>
+                                                            <SettingsHelpActions
+                                                                onOpenReleaseNotes={() => setShowReleaseNotes(true)}
+                                                                buildDiagnostics={buildDiagnosticReport}
+                                                            />
+                                                            {isAndroidNativeRuntime() && <MobilePlaybackHelp />}
+                                                            {isAndroidNativeRuntime() && (
+                                                                <div
+                                                                    className="flex flex-col items-center text-center select-none"
+                                                                    data-tingyu-attribution="true"
+                                                                    data-settings-anchor="helpVersion"
+                                                                    data-settings-style='{"center":true,"gap":7,"padding":[0,0,0,0]}'
+                                                                    data-settings-layout="column"
+                                                                >
+                                                                    <p
+                                                                        className="text-xl font-semibold"
+                                                                        style={{ color: 'var(--text-primary)' }}
+                                                                        data-settings-style='{"center":true,"font":20,"weight":600,"tone":"text"}'
+                                                                        data-settings-layout="column"
+                                                                    >
+                                                                        听屿 · Tingyu
+                                                                    </p>
+                                                                    <p
+                                                                        className="text-sm opacity-75"
+                                                                        style={{ color: 'var(--text-secondary)' }}
+                                                                        data-settings-style='{"center":true,"font":14,"tone":"muted"}'
+                                                                        data-settings-layout="column"
+                                                                    >
+                                                                        {`Version ${androidVersionName}`}
+                                                                    </p>
+                                                                    <p
+                                                                        className="text-xs opacity-65"
+                                                                        style={{ color: 'var(--text-secondary)' }}
+                                                                        data-settings-style='{"center":true,"font":12,"tone":"muted"}'
+                                                                        data-settings-layout="column"
+                                                                    >
+                                                                        {`Build ${androidVersionCode} · ${androidCommitShort}`}
+                                                                    </p>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => void handleCopyVersionInfo()}
+                                                                        className="inline-flex items-center justify-center gap-1.5 text-xs opacity-75 hover:opacity-100 transition-opacity cursor-copy"
+                                                                        style={{ color: versionCopied ? 'var(--accent-color)' : 'var(--text-secondary)' }}
+                                                                        title={versionCopied ? t('status.copied') : '复制版本信息'}
+                                                                        aria-label="复制版本信息"
+                                                                        data-settings-style={JSON.stringify({
+                                                                            center: true,
+                                                                            gap: 5,
+                                                                            font: 12,
+                                                                            minHeight: 28,
+                                                                            padding: [8, 2, 8, 2],
+                                                                            tone: versionCopied ? 'accent' : 'muted',
+                                                                        })}
+                                                                        data-settings-layout="row"
+                                                                    >
+                                                                        {versionCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                                                                        <span>{versionCopied ? t('status.copied') : '复制版本信息'}</span>
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </>
+                                            );
+                                        })()}
                                     </div>
                                     </>}
                                     </>}

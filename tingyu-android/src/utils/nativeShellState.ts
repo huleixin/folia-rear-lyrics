@@ -28,7 +28,7 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
     // 平板分栏（dualPane=true）下在右侧设置容器内以原生详情页直接呈现。
     if (settings.initialSubview === 'accounts') {
         const parent = settings.subviewBackStack?.at(-1);
-        if (parent?.catalogPage || dualPane && (settings.returnToIndex || Boolean(parent))) {
+        if (parent?.catalogPage || parent?.catalogCategory || dualPane && (settings.returnToIndex || Boolean(parent))) {
             return {
                 settingsOwnsRoute: true,
                 settingsIndex: false,

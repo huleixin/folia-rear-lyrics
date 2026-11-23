@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
@@ -13,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
@@ -22,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/SettingsLayoutView.kt
 // Page-declared hierarchy replaces the flattened list. There are no inferred groups,
@@ -31,9 +36,47 @@ import androidx.compose.ui.graphics.Color
 internal fun SettingsLayoutView(node: SettingsLayoutNode, controls: Map<String,TySettingNode>, theme: TyPanelTheme,
     action: PageAction, modifier: Modifier = Modifier, compact: Boolean = false) {
     val s=node.style
-    val viewport=with(LocalDensity.current){LocalSettingsPreviewViewport.current.width.toDp().value}
+    val density=LocalDensity.current
+    val viewport=with(density){LocalSettingsPreviewViewport.current.width.toDp().value}
     val containerKind=if(s.stackBelow>0&&viewport<s.stackBelow)"column"else node.kind
+    val isFocusedTarget=node.id.startsWith("focus:")
+    val scrollState=LocalSettingsScrollState.current
+    var focusPulse by remember(node.id) { mutableStateOf(isFocusedTarget) }
+    var scrolledToFocus by remember(node.id) { mutableStateOf(false) }
+    var targetTopInRoot by remember(node.id) { mutableFloatStateOf(-1f) }
+    LaunchedEffect(node.id, isFocusedTarget, targetTopInRoot) {
+        if (!isFocusedTarget) return@LaunchedEffect
+        if (!scrolledToFocus && scrollState != null && targetTopInRoot >= 0f) {
+            scrolledToFocus = true
+            val headerAllowancePx = with(density) { 108.dp.toPx() }
+            val desiredScroll = (scrollState.value + targetTopInRoot - headerAllowancePx).toInt().coerceAtLeast(0)
+            scrollState.animateScrollTo(desiredScroll)
+        }
+        delay(1800)
+        focusPulse = false
+    }
+    val highlightColor by animateColorAsState(
+        targetValue = if (focusPulse) theme.accent.copy(alpha = 0.14f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 360),
+        label = "settings-focus-bg",
+    )
+    val highlightBorder by animateColorAsState(
+        targetValue = if (focusPulse) theme.accent.copy(alpha = 0.55f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 360),
+        label = "settings-focus-border",
+    )
     var outer=modifier.testTag("settings-layout:${node.id}").layoutEdges(s.margin)
+    if (isFocusedTarget) {
+        outer = outer
+            .onGloballyPositioned { coords ->
+                if (!scrolledToFocus) {
+                    targetTopInRoot = coords.positionInRoot().y
+                }
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(highlightColor, RoundedCornerShape(14.dp))
+            .border(1.dp, highlightBorder, RoundedCornerShape(14.dp))
+    }
     if(s.width>0)outer=outer.width(s.width.dp)
     if(s.height>0)outer=outer.height(s.height.dp)
     if(s.minHeight>0)outer=outer.heightIn(min=s.minHeight.dp)

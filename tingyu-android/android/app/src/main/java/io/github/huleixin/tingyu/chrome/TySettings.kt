@@ -97,7 +97,7 @@ internal fun SettingsGroup(
     hint: String = "",
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 11.dp)) {
         if (title.isNotBlank()) {
             Text(
                 title,
@@ -105,7 +105,7 @@ internal fun SettingsGroup(
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = 4.dp, bottom = 5.dp),
             )
         }
         Column(
@@ -114,7 +114,7 @@ internal fun SettingsGroup(
                 .clip(RoundedCornerShape(16.dp))
                 .background(theme.card)
                 .border(1.dp, theme.line, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
             content = content,
         )
         if (hint.isNotBlank()) {
@@ -123,7 +123,7 @@ internal fun SettingsGroup(
                 color = theme.muted,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
-                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                modifier = Modifier.padding(start = 4.dp, top = 5.dp),
             )
         }
     }
@@ -147,7 +147,7 @@ internal fun SettingsItem(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .chromePressed(interaction, tint = theme.line.copy(alpha = 0.35f))
             .then(
@@ -159,7 +159,7 @@ internal fun SettingsItem(
                     onClick = onClick,
                 ) else Modifier
             )
-            .padding(vertical = 10.dp)
+            .padding(vertical = 8.dp)
             .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -21,7 +21,8 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
         const content=node.kind==='action'?childrenOf(element):undefined;
         const kind=element.getAttribute('data-settings-layout')??'row';
         const children=content?.length?[{id:`content:${node.id}`,kind:kind as SettingsLayoutNode['kind'],style:{gap:style.gap,align:style.align,center:style.center,stackBelow:style.stackBelow},children:content}]:undefined;
-        return {id:`layout:${node.id}`,kind:'control',ref:node.id,style,children,text:element.getAttribute('data-settings-swatch')??undefined};
+        const focused=element.dataset.settingsFocusTarget==='true';
+        return {id:focused?`focus:layout:${node.id}`:`layout:${node.id}`,kind:'control',ref:node.id,style,children,text:element.getAttribute('data-settings-swatch')??undefined};
     };
     const childrenOf=(element:Element):SettingsLayoutNode[]=>{
         const result:SettingsLayoutNode[]=[];let buffer='';
@@ -68,9 +69,11 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
             ]}];
         }
         const swatch=element.getAttribute('data-settings-swatch');
+        const focused=element.dataset.settingsFocusTarget==='true';
         if(!children.length)return swatch||style.grow||typeof style.progress==='number'?[{id,kind:'spacer',style,text:swatch??''}]:[];
-        const kind=element.getAttribute('data-settings-layout') as SettingsLayoutNode['kind']|null;
-        return kind?[{id,kind,style,children,text:swatch??undefined}]:children;
+        const kind=(element.getAttribute('data-settings-layout') as SettingsLayoutNode['kind']|null)??(focused?'column':null);
+        const finalId=focused?`focus:${id}`:id;
+        return kind?[{id:finalId,kind,style,children,text:swatch??undefined}]:children;
     };
     const body=source.querySelector<HTMLElement>('[data-settings-page-body]')??source;
     const children=includeRoot ? visit(source)

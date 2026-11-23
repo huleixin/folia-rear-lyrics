@@ -30,7 +30,7 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
     if (props.initialSubview === 'accounts') {
         const parent = subviewBackStack?.at(-1);
         const subviewStackLen = subviewBackStack?.length ?? 0;
-        const nativeAccountsSplitPane = NATIVE_FIRST && (Boolean(parent?.catalogPage) || dualPane && (Boolean(returnToIndex) || subviewStackLen > 0));
+        const nativeAccountsSplitPane = NATIVE_FIRST && (Boolean(parent?.catalogPage || parent?.catalogCategory) || dualPane && (Boolean(returnToIndex) || subviewStackLen > 0));
         if (nativeAccountsSplitPane) {
             return <PlatformAccountsPage onClose={props.onClose} />;
         }

@@ -418,6 +418,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                     </div>
                     <button
                         type="button"
+                        data-settings-anchor="globalLyricOffset"
                         onClick={onOpenGlobalLyricOffsetSettings}
                         className="w-full p-4 border-t text-left transition-colors hover:bg-white/8"
                         style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }}
@@ -442,6 +443,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                     </button>
                     <button
                         type="button"
+                        data-settings-anchor="lyricFilter"
                         onClick={onOpenLyricFilterSettings}
                         className="w-full p-4 border-t text-left transition-colors hover:bg-white/8"
                         style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }}
