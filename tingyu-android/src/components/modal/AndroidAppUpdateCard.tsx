@@ -277,6 +277,7 @@ export default function AndroidAppUpdateCard() {
             {/* 1. 当前听屿版本（普通用户仅显示正式稳定通道且隐藏切换入口；整卡使用 button 以确保原生 Compose 设置层可点击，连点7次触发隐藏内测激活弹窗） */}
             {betaAuthorized ? (
                 <div
+                    data-settings-anchor="helpCurrentVersion"
                     className="rounded-2xl p-4"
                     style={{
                         color: 'var(--text-primary)',
@@ -287,7 +288,7 @@ export default function AndroidAppUpdateCard() {
                 >
                     <button
                         type="button"
-                        data-testid="help-current-version-card" data-settings-anchor="helpCurrentVersion"
+                        data-testid="help-current-version-card"
                         onClick={handleVersionCardTap}
                         className="w-full text-left"
                         data-settings-style='{"gap":10}'

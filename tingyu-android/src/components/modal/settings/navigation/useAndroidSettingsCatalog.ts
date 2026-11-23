@@ -18,12 +18,19 @@ import {
     catalogCopy,
     catalogLabel,
     getCategoryInlineScopes,
+    resolveCatalogCategory,
     searchAndroidSettings,
     type CatalogEntry,
     type Category,
 } from './androidSettingsCatalog';
 
-export function useAndroidSettingsCatalog(enabled: boolean, rear: boolean, rearAwake: boolean, legacyGroups: SettingsNavGroup[]) {
+export function useAndroidSettingsCatalog(
+    enabled: boolean,
+    rear: boolean,
+    rearAwake: boolean,
+    legacyGroups: SettingsNavGroup[],
+    rearCapable: boolean = rear,
+) {
     const { t, i18n } = useTranslation();
     const locale = i18n.resolvedLanguage ?? i18n.language;
     const route = useSettingsModalStore(state => state.settingsModalState.catalogPage);
@@ -49,7 +56,7 @@ export function useAndroidSettingsCatalog(enabled: boolean, rear: boolean, rearA
     const prompt = copy('搜索设置、功能或关键词', 'Search settings, controls or keywords');
 
     const openCategory = (id: string, focusScope?: string) => {
-        const category = ANDROID_SETTINGS_CATALOG.find(item => item.id === id);
+        const category = resolveCatalogCategory(id);
         if (!category) return;
         store().pushSettingsDestination({
             initialTab: 'options',
@@ -110,7 +117,7 @@ export function useAndroidSettingsCatalog(enabled: boolean, rear: boolean, rearA
         sections: [],
         bottomClearance: route ? 0 : 74,
     };
-    const category = ANDROID_SETTINGS_CATALOG.find(item => item.id === route);
+    const category = resolveCatalogCategory(route);
     if (route === 'search') {
         actions['catalog:query'] = event => store().setSettingsCatalogQuery((event.text ?? '').slice(0, 100));
         model.title = copy('搜索设置', 'Search settings');
@@ -153,14 +160,19 @@ export function useAndroidSettingsCatalog(enabled: boolean, rear: boolean, rearA
             const pair = findAny(id);
             return pair ? [rowFor(pair.item, '', pair.cat)] : [];
         };
-        const shortcuts: PageItem[] = [
-            ...shortcutFor('effects'),
-            ...shortcutFor('stage-editor'),
-            row('shortcut-playback', copy('播放设置', 'Playback settings'), '', () => openCategory('playback-queue')),
-            ...shortcutFor('rear-entry'),
-            ...shortcutFor('accounts'),
-            ...shortcutFor('sleep'),
-        ];
+        const shortcuts: PageItem[] = rearCapable
+            ? [
+                ...shortcutFor('stage-editor'),
+                ...shortcutFor('rear-entry'),
+                ...shortcutFor('accounts'),
+                ...shortcutFor('sleep'),
+            ]
+            : [
+                ...shortcutFor('stage-editor'),
+                ...shortcutFor('effects'),
+                ...shortcutFor('accounts'),
+                ...shortcutFor('sleep'),
+            ];
         model.sections.push({ id: 'catalog-search-entry', layout: 'input', placeholder: prompt, action: 'catalog:search' });
         model.sections.push({ id: 'catalog-shortcuts', title: copy('常用功能', 'Shortcuts'), layout: 'quickLinks', items: shortcuts });
         model.sections.push({

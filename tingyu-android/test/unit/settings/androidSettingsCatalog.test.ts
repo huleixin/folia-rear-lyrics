@@ -2,10 +2,12 @@
 import React, { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ANDROID_SETTINGS_CATALOG, availableCatalogEntries, getCategoryInlineScopes, searchAndroidSettings } from '@/components/modal/settings/navigation/androidSettingsCatalog';
+import { ANDROID_SETTINGS_CATALOG, availableCatalogEntries, getCategoryInlineScopes, resolveCatalogCategory, searchAndroidSettings } from '@/components/modal/settings/navigation/androidSettingsCatalog';
 import { useAndroidSettingsCatalog } from '@/components/modal/settings/navigation/useAndroidSettingsCatalog';
+import { hasRearDisplayCapability } from '@/components/modal/settings/rearControlModel';
 import { captureSemanticSettings } from '@/services/nativeSettingsSemantic';
 import * as sleepService from '@/services/nativePlayerSleep';
+import * as toolService from '@/services/nativeMinimalTools';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { resolveSettingsOverlayBacking } from '@/utils/nativeShellState';
 
@@ -20,23 +22,80 @@ const find = (query:string, capabilities = {}) =>
     searchAndroidSettings(query,'zh-CN',translate,capabilities,[]).map(hit=>hit.item?.id ?? hit.category.id);
 
 describe('Android settings catalogue', () => {
-    it('has seven stable categories with flattened inline scopes and unique visible destinations', () => {
+    it('has eight stable categories with flattened inline scopes and unique visible destinations', () => {
         expect(ANDROID_SETTINGS_CATALOG.map(category=>category.id)).toEqual([
-            'playback-queue','audio','lyrics-stage','appearance-interaction','sources-library','storage-sync','system-about',
+            'playback-queue','audio','lyrics-stage','appearance-interaction','sources-library','storage-sync','system-support','about-updates',
         ]);
         const ids = ANDROID_SETTINGS_CATALOG.flatMap(category=>category.entries.flatMap(entry=>[entry.id,...(entry.controls?.map(control=>control.id)??[])]));
         expect(new Set(ids).size).toBe(ids.length);
         expect(ANDROID_SETTINGS_CATALOG.every(category=>availableCatalogEntries(category,{}).length>0)).toBe(true);
         expect(ANDROID_SETTINGS_CATALOG.every(category=>getCategoryInlineScopes(category,{}).length>0)).toBe(true);
+        expect(resolveCatalogCategory('system-about')?.id).toBe('system-support');
     });
 
-    it('filters conditional inline scopes by device capability', () => {
+    it('orders lyrics-stage into four prioritized sections and gates hardware scopes properly', () => {
         const lyricsCat = ANDROID_SETTINGS_CATALOG.find(c => c.id === 'lyrics-stage')!;
-        expect(getCategoryInlineScopes(lyricsCat, {})).not.toContain('rearLyricsQuick');
-        expect(getCategoryInlineScopes(lyricsCat, {})).not.toContain('colorOsLyrics');
-        expect(getCategoryInlineScopes(lyricsCat, { rear: true, colorOs: true })).toEqual(
-            expect.arrayContaining(['rearLyricsQuick', 'colorOsLyrics']),
-        );
+        const minimalScopes = getCategoryInlineScopes(lyricsCat, {});
+        expect(minimalScopes).not.toContain('rearLyricsQuick');
+        expect(minimalScopes).not.toContain('colorOsLyrics');
+        expect(minimalScopes).not.toContain('lyricsGroupSystem');
+        expect(minimalScopes).toEqual([
+            'lyricsGroupDisplay',
+            'lyricsRenderer',
+            'mobilePlayerDisplay',
+            'lyricsGroupBasics',
+            'lyrics',
+            'lyricsGroupStageMinimal',
+            'lyricsStageQuick',
+            'randomStyleRange',
+            'videoLayerSettings',
+            'minimalLyricsKeepOnQuick',
+        ]);
+
+        expect(getCategoryInlineScopes(lyricsCat, { rear: true, lyricsOutput: true, colorOs: true })).toEqual([
+            'lyricsGroupDisplay',
+            'rearLyricsQuick',
+            'externalLyricsQuick',
+            'lyricsRenderer',
+            'mobilePlayerDisplay',
+            'lyricsGroupBasics',
+            'lyrics',
+            'lyricsGroupStageMinimal',
+            'lyricsStageQuick',
+            'randomStyleRange',
+            'videoLayerSettings',
+            'minimalLyricsKeepOnQuick',
+            'lyricsGroupSystem',
+            'colorOsLyrics',
+        ]);
+    });
+
+    it('splits system-support and about-updates cleanly with all retained controls and search hits', () => {
+        const systemSupport = ANDROID_SETTINGS_CATALOG.find(c => c.id === 'system-support')!;
+        const aboutUpdates = ANDROID_SETTINGS_CATALOG.find(c => c.id === 'about-updates')!;
+        expect(systemSupport.inlineScopes).toEqual([
+            'languageSettings',
+            'androidPhoneFit',
+            'globalKeepScreenOn',
+            'androidImmersive',
+            'helpDiagnostics',
+            'helpAnonymousTelemetry',
+            'mobilePlaybackHelp',
+        ]);
+        expect(aboutUpdates.inlineScopes).toEqual([
+            'helpCurrentVersion',
+            'helpUpdates',
+            'helpReleaseNotes',
+            'announcementsQuick',
+            'helpAttribution',
+            'helpVersion',
+        ]);
+        expect(find('系统与支持')).toContain('system-support');
+        expect(find('关于与更新')).toContain('about-updates');
+        expect(find('开源声明')).toContain('about');
+        expect(find('匿名使用统计')).toContain('privacy');
+        expect(find('诊断与反馈')).toContain('diagnostics');
+        expect(find('公告中心')).toContain('announcements');
     });
 
     it('opens flattened playback category directly from openPlaybackCatalog', () => {
@@ -122,44 +181,64 @@ describe('Android settings catalogue', () => {
         localStorage.removeItem('settings-fixture-autoskip');
     });
 
-    it('renders six common shortcuts in a 2x3 quickLinks section and routes accounts and sleep timer directly', () => {
+    it('adapts 2x2 home shortcuts to rear-display capability without misclassifying unknown, disabled, or ColorOS states', () => {
+        expect(hasRearDisplayCapability(null)).toBe(false);
+        expect(hasRearDisplayCapability({ rearHardwareSupported: false, rearDisplayId: -1 })).toBe(false);
+        expect(hasRearDisplayCapability({ rearHardwareSupported: true, enabled: false, active: false })).toBe(true);
+
         const sleepSpy = vi.spyOn(sleepService, 'openNativeSleepTimer').mockResolvedValue(true);
+        const toolSpy = vi.spyOn(toolService, 'openNativeToolPage').mockResolvedValue(true);
         const store = useSettingsModalStore.getState();
         store.openSettings('options');
         const captured: { current: ReturnType<typeof useAndroidSettingsCatalog> | null } = { current: null };
+        let rearCapableProp = false;
         const Probe = () => {
-            captured.current = useAndroidSettingsCatalog(true, false, false, []);
+            captured.current = useAndroidSettingsCatalog(true, rearCapableProp, false, [], rearCapableProp);
             return null;
         };
         const host = document.createElement('div');
         const root = createRoot(host);
-        act(() => { root.render(h(Probe)); });
 
-        const latest = captured.current;
-        const shortcutsSection = latest?.model?.sections.find(section => section.id === 'catalog-shortcuts');
+        // Non-rear / pending capability -> Plan B (Lyric stage, Equalizer & effects, Accounts, Sleep)
+        act(() => { root.render(h(Probe)); });
+        let shortcutsSection = captured.current?.model?.sections.find(section => section.id === 'catalog-shortcuts');
         expect(shortcutsSection?.layout).toBe('quickLinks');
         expect(shortcutsSection?.items?.map(item => item.id)).toEqual([
-            'effects',
             'stage-editor',
-            'shortcut-playback',
+            'effects',
+            'accounts',
+            'sleep',
+        ]);
+        expect(shortcutsSection?.items?.map(item => item.id)).not.toContain('shortcut-playback');
+        expect(captured.current?.model?.sections.find(section => section.id === 'catalog-categories')?.items?.length).toBe(8);
+
+        act(() => { captured.current?.actions['catalog:open:effects']?.({}); });
+        expect(toolSpy).toHaveBeenCalledWith('effects');
+
+        // Rear-capable device (including when rear lyrics toggle is turned off) -> Plan A
+        rearCapableProp = true;
+        act(() => { root.render(h(Probe)); });
+        shortcutsSection = captured.current?.model?.sections.find(section => section.id === 'catalog-shortcuts');
+        expect(shortcutsSection?.items?.map(item => item.id)).toEqual([
+            'stage-editor',
             'rear-entry',
             'accounts',
             'sleep',
         ]);
-        expect(latest?.model?.sections.find(section => section.id === 'catalog-rear')).toBeUndefined();
 
-        act(() => { latest?.actions['catalog:open:accounts']?.({}); });
+        act(() => { captured.current?.actions['catalog:open:accounts']?.({}); });
         expect(useSettingsModalStore.getState().settingsModalState.initialSubview).toBe('accounts');
         act(() => { store.returnSettingsToIndex(); });
 
-        act(() => { latest?.actions['catalog:open:sleep']?.({}); });
+        act(() => { captured.current?.actions['catalog:open:sleep']?.({}); });
         expect(sleepSpy).toHaveBeenCalledOnce();
 
-        act(() => { latest?.actions['catalog:open:rear-entry']?.({}); });
+        act(() => { captured.current?.actions['catalog:open:rear-entry']?.({}); });
         expect(useSettingsModalStore.getState().settingsModalState.rearPage).toBe('control');
 
         act(() => { root.unmount(); });
         sleepSpy.mockRestore();
+        toolSpy.mockRestore();
         store.closeSettings();
     });
 });

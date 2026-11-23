@@ -1,7 +1,7 @@
 import { type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNativePage } from '../../../hooks/useNativePage';
-import {buildRearControlPage,rearEntrySubtitle,shouldShowRearLyricsEntry,type RearSettingsPage} from './rearControlModel';
+import {buildRearControlPage,hasRearDisplayCapability,rearEntrySubtitle,shouldShowRearLyricsEntry,type RearSettingsPage} from './rearControlModel';
 import {rearControlActions} from './rearControlActions';
 import type {RearSettingsController} from './useRearSettingsController';
 import type { SettingsNavGroup, SettingsSectionId } from './navigation/settingsNavModel';
@@ -20,8 +20,9 @@ export function useNativeSettingsPage(root:RefObject<HTMLElement|null>,page:Rear
     onDiscovery?:()=>void,onSearch?:()=>void,onAccounts?:()=>void) {
     const {t}=useTranslation();
     const rearVisible=rear.available && shouldShowRearLyricsEntry(rear.snapshot, isTabletSettingsDualPane());
+    const rearCapable=rear.available && hasRearDisplayCapability(rear.snapshot);
     const rearAwake=rearVisible&&rear.snapshot?.backendMode==='lsp'&&rear.snapshot.nativeCardKeepAwakeAvailable===true;
-    const catalog=useAndroidSettingsCatalog(page==='index'&&isAndroidNativeRuntime(),rearVisible,rearAwake,groups);
+    const catalog=useAndroidSettingsCatalog(page==='index'&&isAndroidNativeRuntime(),rearVisible,rearAwake,groups,rearCapable);
     const rearScopes=useSettingsModalStore(state=>state.settingsModalState.catalogScopes);
     const actions:PageActions={close:onClose,back:onBack,help:onHelp,...rearControlActions(rear,onPage,onBack),...catalog.actions,__splitSelect:event=>{if(event?.text)dispatchSettingsSplitAction(event.text);}};
     const sections:PageSection[]=[];

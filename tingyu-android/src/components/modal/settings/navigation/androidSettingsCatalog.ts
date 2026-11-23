@@ -25,7 +25,8 @@ export type CatalogCategoryId =
     | 'appearance-interaction'
     | 'sources-library'
     | 'storage-sync'
-    | 'system-about';
+    | 'system-support'
+    | 'about-updates';
 export type Category = {
     id: CatalogCategoryId;
     title: Copy;
@@ -100,27 +101,36 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
     {
         id: 'lyrics-stage',
         title: ['歌词与舞台', 'Lyrics & stage'],
-        description: ['歌词来源、同步与各类歌词界面', 'Sources, timing and lyric displays'],
+        description: ['显示扩展、歌词匹配与舞台效果', 'Displays, lyric matching and stage effects'],
         icon: 'captions',
         primarySubview: 'appearance',
         inlineScopes: [
-            'autoUseBestLyric',
-            'lyricVariantSimplified',
-            'localLyricPriority',
-            'lyricFormatOrder',
-            'lyricMatchPriority',
-            'globalLyricOffset',
-            'lyricFilter',
-            'mobilePlayerDisplay',
-            'minimalLyricsKeepOnQuick',
-            'lyricsRenderer',
-            'randomStyleRange',
-            'videoLayerSettings',
+            'lyricsGroupDisplay',
             'rearLyricsQuick',
             'externalLyricsQuick',
+            'lyricsRenderer',
+            'mobilePlayerDisplay',
+            'lyricsGroupBasics',
+            'lyrics',
+            'lyricsGroupStageMinimal',
+            'lyricsStageQuick',
+            'randomStyleRange',
+            'videoLayerSettings',
+            'minimalLyricsKeepOnQuick',
+            'lyricsGroupSystem',
             'colorOsLyrics',
         ],
         entries: [
+            entry('rear-entry', 'rearControl.title', action('rear'), '后屏 背屏 Shizuku LSP rear', { capability: 'rear' }),
+            entry('rear-awake', 'rearControl.keepAwake', action('rear-awake'), '背屏常亮 背屏AOD AOD', { capability: 'rearAwake' }),
+            entry('desktop-lyrics', 'lyricsOutput.desktop', action('desktop'), '桌面歌词 悬浮窗 状态栏 歌词颜色 描边 floating', { capability: 'lyricsOutput' }),
+            entry('bluetooth-lyrics', 'lyricsOutput.bluetooth', action('bluetooth'), '车载 蓝牙 车机 仪表盘 歌词投送 bluetooth', { capability: 'lyricsOutput' }),
+            entry('stage-renderer', 'options.lyricsRenderer', section('appearance', 'lyricsRenderer'), '歌词动画 透明背景 renderer', {
+                controls: [
+                    entry('transparent-stage-bg', 'options.transparentPlayerBackground', section('appearance', 'lyricsRenderer'), '透明播放器背景 transparent background'),
+                ],
+            }),
+            entry('player-display', 'mobileSettings.playerDisplay', section('appearance', 'mobilePlayerDisplay'), '播放页显示 播放器风格 默认播放页 经典极简 沉浸画布 隐藏翻译字幕', {}),
             entry('lyric-match', ['歌词获取与匹配', 'Lyric sources & matching'], section('playback', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority', 'lyricFormatOrder', 'lyricMatchPriority'), '歌词来源 priority format matching', {
                 controls: [
                     entry('best-lyric', 'options.autoUseBestLyric', section('playback', 'autoUseBestLyric'), '最佳歌词 自动匹配 best lyric'),
@@ -132,23 +142,17 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
             }),
             entry('lyric-offset', ['歌词时间偏移', 'Lyric timing offset'], standalone('globalLyricOffset'), '歌词偏移 同步 时间轴 延迟 提前 校准 offset'),
             entry('lyric-filter', ['歌词过滤', 'Lyric filters'], standalone('lyricFilter'), '过滤 正则 演职员 作词 作曲 制作人 filter regex'),
-            entry('stage-editor', ['歌词舞台', 'Lyric stage'], standalone('visualizer', { visualizer: 'visualizer' }), '舞台外观 动画背景 字体 翻译 音译 罗马音 字号 字重 visualizer stage'),
-            entry('stage-renderer', 'options.lyricsRenderer', section('appearance', 'lyricsRenderer', 'randomStyleRange', 'videoLayerSettings'), '随机风格 视频图层 透明背景 renderer', {
+            entry('stage-editor', ['歌词舞台', 'Lyric stage'], standalone('visualizer', { visualizer: 'visualizer' }), '舞台外观 动画背景 字体 翻译 音译 罗马音 字号 字重 visualizer stage', {
                 controls: [
-                    entry('transparent-stage-bg', 'options.transparentPlayerBackground', section('appearance', 'lyricsRenderer'), '透明播放器背景 transparent background'),
                     entry('random-stage-style', 'options.randomStyleRange', section('appearance', 'randomStyleRange'), '每首歌随机切换风格 随机舞台 random style'),
                     entry('video-layer', 'options.videoLayerSettings', section('appearance', 'videoLayerSettings'), '视频图层 视频背景 本地视频 MP4 video layer'),
                 ],
             }),
-            entry('minimal-lyrics', ['极简歌词', 'Minimal lyrics'], section('appearance', 'mobilePlayerDisplay', 'minimalLyricsKeepOnQuick'), '极简 播放器样式 经典极简 沉浸画布 翻译副标题 极简歌词常亮 minimal', {
+            entry('minimal-lyrics', ['极简歌词', 'Minimal lyrics'], section('appearance', 'minimalLyricsKeepOnQuick'), '极简 极简歌词常亮 播放器样式 经典极简 沉浸画布 minimal keep awake', {
                 controls: [
                     entry('minimal-lyrics-keep-on', 'options.minimalLyricsKeepOn', section('appearance', 'minimalLyricsKeepOnQuick'), '极简歌词常亮 歌词页常亮 minimal keep awake'),
                 ],
             }),
-            entry('rear-entry', 'rearControl.title', action('rear'), '后屏 背屏 Shizuku LSP rear', { capability: 'rear' }),
-            entry('rear-awake', 'rearControl.keepAwake', action('rear-awake'), '背屏常亮 背屏AOD AOD', { capability: 'rearAwake' }),
-            entry('desktop-lyrics', 'lyricsOutput.desktop', action('desktop'), '桌面歌词 悬浮窗 状态栏 歌词颜色 描边 floating', { capability: 'lyricsOutput' }),
-            entry('bluetooth-lyrics', 'lyricsOutput.bluetooth', action('bluetooth'), '车载 蓝牙 车机 仪表盘 歌词投送 bluetooth', { capability: 'lyricsOutput' }),
             entry('coloros', 'options.colorOsLyrics', section('integration', 'colorOsLyrics'), '系统歌词 灵动岛 流体云 锁屏歌词 ColorOS', { capability: 'colorOs' }),
         ],
     },
@@ -240,25 +244,19 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
         ],
     },
     {
-        id: 'system-about',
-        title: ['系统与关于', 'System & about'],
-        description: ['语言、设备适配、反馈与更新', 'Language, compatibility, feedback and updates'],
-        icon: 'info',
+        id: 'system-support',
+        title: ['系统与支持', 'System & support'],
+        description: ['语言、兼容适配、反馈与统计', 'Language, compatibility, feedback and privacy'],
+        icon: 'settings2',
         primarySubview: 'general',
         inlineScopes: [
             'languageSettings',
             'androidPhoneFit',
             'globalKeepScreenOn',
             'androidImmersive',
-            'helpCurrentVersion',
-            'helpUpdates',
-            'announcementsQuick',
-            'helpReleaseNotes',
             'helpDiagnostics',
             'helpAnonymousTelemetry',
-            'helpAttribution',
             'mobilePlaybackHelp',
-            'helpVersion',
         ],
         entries: [
             entry('language', 'options.languageSettings', section('general', 'languageSettings'), '应用语言 中文 English 印尼语 language'),
@@ -270,13 +268,40 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
             }),
             entry('immersive', ['系统栏与沉浸显示', 'System bars & immersive display'], section('appearance', 'androidImmersive'), '全屏 状态栏 导航栏 自动隐藏 沉浸 immersive'),
             entry('diagnostics', ['诊断与反馈', 'Diagnostics & feedback'], section('help', 'helpDiagnostics'), '问题反馈 故障上报 日志 导出 feedback diagnostics'),
-            entry('version', ['版本与更新', 'Version & updates'], section('help', 'helpCurrentVersion', 'helpUpdates', 'helpReleaseNotes', 'helpVersion'), '升级 检查更新 更新日志 内测通道 版本号 update beta'),
-            entry('about', ['关于与开源', 'About & open source'], section('help', 'helpAttribution'), 'Folia 开源声明 许可证 第三方许可 署名 AGPL license'),
             entry('privacy', ['匿名使用统计', 'Anonymous usage statistics'], section('help', 'helpAnonymousTelemetry'), 'telemetry 运营统计 匿名统计 隐私'),
+        ],
+    },
+    {
+        id: 'about-updates',
+        title: ['关于与更新', 'About & updates'],
+        description: ['版本、检查更新、公告与开源许可', 'Version, updates, announcements and licenses'],
+        icon: 'info',
+        primarySubview: 'general',
+        inlineScopes: [
+            'helpCurrentVersion',
+            'helpUpdates',
+            'helpReleaseNotes',
+            'announcementsQuick',
+            'helpAttribution',
+            'helpVersion',
+        ],
+        entries: [
+            entry('version', ['版本与更新', 'Version & updates'], section('help', 'helpUpdates', 'helpCurrentVersion', 'helpReleaseNotes', 'helpVersion'), '升级 检查更新 更新日志 内测通道 版本号 update beta'),
             entry('announcements', ['公告中心', 'Announcements'], action('announcements'), '系统公告 通知 维护说明 历史公告 announcement'),
+            entry('about', ['关于与开源', 'About & open source'], section('help', 'helpAttribution'), 'Folia 开源声明 许可证 第三方许可 署名 AGPL license'),
         ],
     },
 ];
+
+export const LEGACY_CATEGORY_ALIASES: Record<string, CatalogCategoryId> = {
+    'system-about': 'system-support',
+};
+
+export function resolveCatalogCategory(id?: string | null): Category | undefined {
+    if (!id) return undefined;
+    const resolved = LEGACY_CATEGORY_ALIASES[id] ?? id;
+    return ANDROID_SETTINGS_CATALOG.find(item => item.id === resolved);
+}
 
 export const SETTINGS_CATALOG_EDITOR_ONLY = 'advanced-audio-entitlements';
 export type SettingsCatalogPage = string;
@@ -291,7 +316,7 @@ export function getCategoryInlineScopes(category: Category, capabilities: Catalo
     return category.inlineScopes.filter(scope => {
         if (scope === 'rearLyricsQuick') return Boolean(capabilities.rear);
         if (scope === 'externalLyricsQuick') return Boolean(capabilities.lyricsOutput);
-        if (scope === 'colorOsLyrics') return Boolean(capabilities.colorOs);
+        if (scope === 'colorOsLyrics' || scope === 'lyricsGroupSystem') return Boolean(capabilities.colorOs);
         if (scope === 'localLibraryWatch') return Boolean(capabilities.localWatch);
         if (scope === 'librarySuite') return Boolean(capabilities.suiteChoice);
         if (scope === 'bravaisSettings') return Boolean(capabilities.bravais);

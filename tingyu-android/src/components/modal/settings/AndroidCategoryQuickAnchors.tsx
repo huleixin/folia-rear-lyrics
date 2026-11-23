@@ -12,6 +12,8 @@ import {
     Search,
     SlidersHorizontal,
     Smartphone,
+    Sparkles,
+    Sun,
     Timer,
     UserRound,
 } from 'lucide-react';
@@ -264,8 +266,98 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </div>
             </div>
 
+            {/* 歌词与舞台分组标题与直达入口 */}
+            <div
+                data-settings-anchor="lyricsGroupDisplay"
+                data-settings-layout="row"
+                data-settings-style='{"align":"between","padding":[2,6,2,6],"divider":true}'
+                className="pt-1 pb-1.5 border-b border-current/10"
+            >
+                <span
+                    className="text-xs font-bold tracking-wide"
+                    style={{ color: 'var(--accent-color)' }}
+                    data-settings-style='{"font":12,"weight":700,"tone":"accent"}'
+                    data-settings-layout="wrap"
+                >
+                    {copy('显示与扩展', 'Displays & extensions')}
+                </span>
+            </div>
+            <div
+                data-settings-anchor="lyricsGroupBasics"
+                data-settings-layout="row"
+                data-settings-style='{"align":"between","padding":[2,6,2,6],"divider":true}'
+                className="pt-1 pb-1.5 border-b border-current/10"
+            >
+                <span
+                    className="text-xs font-bold tracking-wide"
+                    style={{ color: 'var(--accent-color)' }}
+                    data-settings-style='{"font":12,"weight":700,"tone":"accent"}'
+                    data-settings-layout="wrap"
+                >
+                    {copy('歌词基础', 'Lyrics basics')}
+                </span>
+            </div>
+            <div
+                data-settings-anchor="lyricsGroupStageMinimal"
+                data-settings-layout="row"
+                data-settings-style='{"align":"between","padding":[2,6,2,6],"divider":true}'
+                className="pt-1 pb-1.5 border-b border-current/10"
+            >
+                <span
+                    className="text-xs font-bold tracking-wide"
+                    style={{ color: 'var(--accent-color)' }}
+                    data-settings-style='{"font":12,"weight":700,"tone":"accent"}'
+                    data-settings-layout="wrap"
+                >
+                    {copy('舞台与极简', 'Stage & minimal')}
+                </span>
+            </div>
+            <div data-settings-anchor="lyricsStageQuick" data-settings-layout="column">
+                <SettingsSectionHeading icon={Sparkles} label={copy('歌词舞台', 'Lyric stage')} />
+                <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
+                    <button
+                        type="button"
+                        onClick={() => useSettingsModalStore.getState().pushSettingsDestination({
+                            initialSubview: 'visualizer',
+                            initialVisualizerSection: 'visualizer',
+                        })}
+                        className="w-full p-4 text-left transition-colors hover:bg-white/5"
+                        data-settings-style='{"padding":[16,14,16,14]}'
+                        data-settings-layout="column"
+                    >
+                        <div className="flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
+                            <div className="space-y-1 min-w-0" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
+                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
+                                    {copy('歌词舞台样式与字体编辑器', 'Lyric stage appearance & font editor')}
+                                </div>
+                                <div className="text-xs opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
+                                    {copy('自定义舞台字体、翻译音译排版、动态背景与配色方案', 'Customize stage fonts, subtitles, backgrounds and theme presets')}
+                                </div>
+                            </div>
+                            <ChevronRight size={18} className="shrink-0 opacity-55" />
+                        </div>
+                    </button>
+                </div>
+            </div>
+            <div
+                data-settings-anchor="lyricsGroupSystem"
+                data-settings-layout="row"
+                data-settings-style='{"align":"between","padding":[2,6,2,6],"divider":true}'
+                className="pt-1 pb-1.5 border-b border-current/10"
+            >
+                <span
+                    className="text-xs font-bold tracking-wide"
+                    style={{ color: 'var(--accent-color)' }}
+                    data-settings-style='{"font":12,"weight":700,"tone":"accent"}'
+                    data-settings-layout="wrap"
+                >
+                    {copy('系统特性', 'System features')}
+                </span>
+            </div>
+
             {/* 4. 极简歌词页屏幕常亮（合并到歌词与舞台分类的极简歌词区） */}
             <div data-settings-anchor="minimalLyricsKeepOnQuick" data-settings-layout="column">
+                <SettingsSectionHeading icon={Sun} label={copy('极简歌词', 'Minimal lyrics')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
                     <SettingsRow
                         title={t('options.minimalLyricsKeepOn')}

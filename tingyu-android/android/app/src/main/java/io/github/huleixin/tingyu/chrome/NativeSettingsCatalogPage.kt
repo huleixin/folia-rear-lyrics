@@ -1,6 +1,13 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -100,11 +108,12 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
 @Composable
 private fun CatalogShortcutGridSection(section: NativePageSection, action: PageAction) {
     val palette = LocalInterfacePalette.current
+    val reduced = LocalLiquidReduced.current
     Column(Modifier.fillMaxWidth()) {
         if (section.title.isNotBlank()) {
             Text(
                 section.title,
-                Modifier.padding(start = 4.dp, bottom = 5.dp),
+                Modifier.padding(start = 4.dp, bottom = 6.dp),
                 color = palette.settingsGroup,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -120,11 +129,23 @@ private fun CatalogShortcutGridSection(section: NativePageSection, action: PageA
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     rowItems.forEach { item ->
-                        CatalogShortcutCard(
-                            item = item,
+                        AnimatedContent(
+                            targetState = item,
+                            contentKey = { it.id },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
-                            action = action,
-                        )
+                            transitionSpec = {
+                                val enter = if (reduced) fadeIn(snap()) else fadeIn(tween(180))
+                                val exit = if (reduced) fadeOut(snap()) else fadeOut(tween(140))
+                                (enter togetherWith exit).using(SizeTransform(clip = false))
+                            },
+                            label = "shortcut-card-slot",
+                        ) { current ->
+                            CatalogShortcutCard(
+                                item = current,
+                                modifier = Modifier.fillMaxSize(),
+                                action = action,
+                            )
+                        }
                     }
                     if (rowItems.size == 1) {
                         Spacer(Modifier.weight(1f))
@@ -138,9 +159,10 @@ private fun CatalogShortcutGridSection(section: NativePageSection, action: PageA
 @Composable
 private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modifier, action: PageAction) {
     val palette = LocalInterfacePalette.current
-    Row(
+    val compactCard = LocalConfiguration.current.screenWidthDp < 350
+    Column(
         modifier
-            .heightIn(min = 54.dp)
+            .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(palette.card)
             .chromeClickable(
@@ -148,25 +170,25 @@ private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modif
                 corner = 16.dp,
                 role = Role.Button,
             ) { action(item.action, "", 0.0) }
-            .padding(horizontal = 11.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.Start,
     ) {
         Box(
             Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(17.dp))
+                .size(36.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(palette.settingsIconSurface),
             contentAlignment = Alignment.Center,
         ) {
-            PageIcon(SettingIcons[item.id] ?: "settings2", palette.settingsIcon, Modifier.size(18.dp))
+            PageIcon(SettingIcons[item.id] ?: "settings2", palette.settingsIcon, Modifier.size(19.dp))
         }
+        Spacer(Modifier.height(10.dp))
         Text(
             text = item.title,
-            modifier = Modifier.weight(1f),
             color = palette.settingsInk,
-            fontSize = 13.5.sp,
-            lineHeight = 17.sp,
+            fontSize = if (compactCard) 13.sp else 14.sp,
+            lineHeight = if (compactCard) 17.sp else 18.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
