@@ -255,7 +255,11 @@ export function usePlaybackAudioBridge({
             return;
         }
         graphRef.current.equalizer.apply(audioEqualizerSettings);
-        graphRef.current.effectChain.apply(audioEqualizerSettings.effects, audioEqualizerSettings.enabled);
+        graphRef.current.effectChain.apply(audioEqualizerSettings.effects, audioEqualizerSettings.enabled && !audioEqualizerSettings.bypass);
+        graphRef.current.applySafetyHeadroom(
+            audioEqualizerSettings.headroomDb ?? 0,
+            !audioEqualizerSettings.enabled || Boolean(audioEqualizerSettings.bypass),
+        );
     }, [audioContextRef, audioEqualizerSettings]);
 
     useEffect(() => {

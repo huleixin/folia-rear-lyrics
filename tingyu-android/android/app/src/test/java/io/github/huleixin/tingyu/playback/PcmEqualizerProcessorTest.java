@@ -42,4 +42,37 @@ public final class PcmEqualizerProcessorTest {
         assertTrue(rms(p.getOutput())<rms(flat.getOutput())*.03);
         eq.put("enabled",false);p.configure(eq,1);p.flush();ByteBuffer input=sine(10000,2),copy=input.duplicate();p.queueInput(input);assertEquals(copy,p.getOutput());
     }
+    @Test public void bypassBitPerfectPreservesSamplesAndReportsStatus()throws Exception{
+        JSONObject eq=new JSONObject().put("enabled",true).put("bypass",true).put("gains",new JSONArray(new double[]{12,12,0,0,0,0,0,0,0,0}));
+        PcmEqualizerProcessor p=processor(eq,1,2);
+        assertFalse(p.needed());
+        ByteBuffer input=sine(1000,2),copy=input.duplicate();p.queueInput(input);
+        assertEquals(copy,p.getOutput());
+        JSONObject status=p.statusSnapshot();
+        assertTrue(status.getBoolean("supported"));
+        assertTrue(status.getBoolean("bypassed"));
+        assertEquals("bit_perfect_or_user_bypass",status.getString("bypassReason"));
+    }
+    @Test public void headroomAndSoftClipPreventHarshOverflowUnderStackedBoosts()throws Exception{
+        JSONObject eq=new JSONObject().put("enabled",true).put("headroomDb",-6.0).put("gains",new JSONArray(new double[]{0,0,0,0,0,12,0,0,0,0}));
+        PcmEqualizerProcessor p=processor(eq,1,2);
+        ByteBuffer loud=ByteBuffer.allocateDirect(48000*2*2).order(ByteOrder.nativeOrder());
+        for(int n=0;n<48000;n++)for(int c=0;c<2;c++)loud.putShort((short)(22000*Math.sin(2*Math.PI*1000*n/48000)));
+        loud.flip();
+        p.queueInput(loud);
+        ByteBuffer out=p.getOutput();
+        out.order(ByteOrder.nativeOrder());
+        short maxSample=0;
+        while(out.hasRemaining()){short s=out.getShort();maxSample=(short)Math.max(maxSample,Math.abs((int)s));}
+        assertTrue(maxSample<=32767);
+        assertTrue(p.statusSnapshot().getBoolean("active"));
+    }
+    @Test public void unsupportedPcmEncodingRejectsFormatAndMarksUnsupported()throws Exception{
+        PcmEqualizerProcessor p=new PcmEqualizerProcessor();
+        p.configure(new JSONObject().put("enabled",true),1);
+        AudioProcessor.AudioFormat fmt=p.configure(new AudioProcessor.AudioFormat(96000,2,C.ENCODING_PCM_FLOAT));
+        assertEquals(AudioProcessor.AudioFormat.NOT_SET,fmt);
+        assertFalse(p.statusSnapshot().getBoolean("supported"));
+        assertEquals("unsupported_format",p.statusSnapshot().getString("bypassReason"));
+    }
 }

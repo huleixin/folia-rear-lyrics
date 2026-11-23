@@ -34,6 +34,7 @@ export type PlaybackGraph = {
     /** False when a deck was missing, so automix will stay idle. Audio still flows. */
     decksConnected: boolean;
     equalizer: ReturnType<typeof connectAudioEqualizerGraph>;
+    applySafetyHeadroom: (headroomDb: number, bypassed: boolean) => void;
     setAnalysisEnabled: (enabled: boolean) => void;
     dispose: () => void;
 };
@@ -88,8 +89,16 @@ export const buildPlaybackGraph = ({
         input: equalizerOutput,
         output: gainNode,
         effects: settings.effects,
-        enabled: settings.enabled,
+        enabled: settings.enabled && !settings.bypass,
     });
+
+    const applySafetyHeadroom = (headroomDb: number, bypassed: boolean) => {
+        const safeDb = bypassed || !Number.isFinite(headroomDb) ? 0 : Math.min(0, Math.max(-18, headroomDb));
+        const linear = safeDb < 0 ? Math.pow(10, safeDb / 20) : 1;
+        equalizerOutput.gain.cancelScheduledValues(context.currentTime);
+        equalizerOutput.gain.setTargetAtTime(linear, context.currentTime, 0.015);
+    };
+    applySafetyHeadroom(settings.headroomDb ?? 0, !settings.enabled || Boolean(settings.bypass));
 
     // After the volume so the fade multiplies whatever level the listener chose, and before the
     // analyser so the visualiser fades with the sound.
@@ -122,7 +131,7 @@ export const buildPlaybackGraph = ({
         + ` noise ${settings.effects.noise}, crush ${settings.effects.crush}, punch ${settings.effects.punch})`,
     );
 
-    return { gainNode, fadeNode, effectChain, decksConnected, equalizer, setAnalysisEnabled,
+    return { gainNode, fadeNode, effectChain, decksConnected, equalizer, applySafetyHeadroom, setAnalysisEnabled,
         dispose: () => {
             equalizer.dispose(); effectChain.dispose();
             mixNode.disconnect(); equalizerOutput.disconnect(); gainNode.disconnect(); fadeNode.disconnect();

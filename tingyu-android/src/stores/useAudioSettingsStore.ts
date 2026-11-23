@@ -12,6 +12,23 @@ import { isAudioQualityPreference } from '../services/onlineMusic/qualityCapabil
 import { type QueueAddBehavior } from '../types';
 import { getAudioEqualizerCustomSlotIndex, isAudioEqualizerCustomSlotId, readStoredAudioEqualizerSettings, resolveAudioEqualizerSettings, writeStoredAudioEqualizerSettings, type AudioEqualizerModeId, type AudioEqualizerSettings } from '../utils/audioEqualizer';
 import { AUDIO_SOUND_PRESETS } from '../utils/audioPresets';
+import {
+    DEFAULT_SOUND_RECIPE_ID,
+    calculateSuggestedHeadroomDb,
+    equalizerSettingsFromRecipe,
+    type SoundRecipe,
+} from '../audio/soundRecipe';
+import { validateAndSanitizeSoundRecipe, type TuningTrustLevel } from '../audio/safeTuningEngine';
+import {
+    deleteSoundRecipeFromCollection,
+    duplicateSoundRecipeInCollection,
+    exportSoundRecipeJson,
+    importSoundRecipeJson,
+    readStoredSoundRecipeCollection,
+    saveSoundRecipeToCollection,
+    writeStoredSoundRecipeCollection,
+    type SoundRecipeCollectionState,
+} from '../audio/soundRecipeStore';
 import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 import i18n from '../i18n/config';
@@ -179,6 +196,8 @@ export type AudioSettingsState = {
     allowSimultaneousPlayback: boolean;
     audioOutputDeviceId: string;
     audioEqualizerSettings: AudioEqualizerSettings;
+    soundRecipeCollection: SoundRecipeCollectionState;
+    soundBypass: boolean;
     isAudioEqualizerOpen: boolean;
     volume: number;
     isMuted: boolean;
@@ -200,6 +219,24 @@ export type AudioSettingsState = {
     handleSetAudioOutputDeviceId: (deviceId: string) => void;
     handleSetAudioEqualizerSettings: (settings: AudioEqualizerSettings) => void;
     handleApplyAudioSoundPreset: (modeId: AudioEqualizerModeId) => void;
+    handleSetSoundBypass: (bypass: boolean) => void;
+    handleApplySoundRecipe: (
+        recipeOrId: string | SoundRecipe,
+        options?: { trust?: TuningTrustLevel },
+    ) => { ok: boolean; error?: string; warnings?: string[] };
+    handleSaveSoundRecipe: (
+        recipeInput: unknown,
+        options?: { trust?: TuningTrustLevel; setActive?: boolean },
+    ) => { ok: boolean; error?: string; recipe?: SoundRecipe; warnings?: string[] };
+    handleDuplicateSoundRecipe: (sourceId: string, name?: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
+    handleDeleteSoundRecipe: (recipeId: string) => { ok: boolean; error?: string };
+    handleUndoSoundRecipe: () => boolean;
+    handleRestoreDefaultSoundRecipe: () => void;
+    handleImportSoundRecipeJson: (
+        rawJson: string,
+        setActive?: boolean,
+    ) => { ok: boolean; error?: string; recipe?: SoundRecipe; warnings?: string[] };
+    exportActiveSoundRecipeJson: (recipeId?: string) => string | null;
     openAudioEqualizer: () => void;
     closeAudioEqualizer: () => void;
     handleSetVolume: (val: number) => void;
@@ -233,6 +270,8 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     })(),
     audioOutputDeviceId: readStoredAudioOutputDeviceId(),
     audioEqualizerSettings: readStoredAudioEqualizerSettings(),
+    soundRecipeCollection: readStoredSoundRecipeCollection(),
+    soundBypass: readStoredAudioEqualizerSettings().bypass === true,
     isAudioEqualizerOpen: false,
     volume: readStoredVolume(),
     isMuted: getStoredBoolean('player_is_muted', false),
@@ -311,9 +350,14 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         }
     },
     handleSetAudioEqualizerSettings: (settings) => {
-        const resolved = resolveAudioEqualizerSettings(settings);
+        const currentBypass = get().soundBypass;
+        const resolved = resolveAudioEqualizerSettings({
+            ...settings,
+            headroomDb: settings.headroomDb ?? calculateSuggestedHeadroomDb(settings.gains, settings.effects),
+            bypass: settings.bypass ?? currentBypass,
+        });
         writeStoredAudioEqualizerSettings(resolved);
-        set({ audioEqualizerSettings: resolved });
+        set({ audioEqualizerSettings: resolved, soundBypass: resolved.bypass === true });
     },
     // Applies a built-in sound preset or a saved custom slot, and turns processing on.
     handleApplyAudioSoundPreset: (modeId) => {
@@ -331,10 +375,153 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             preset: modeId,
             gains: [...source.gains],
             effects: { ...source.effects },
+            headroomDb: calculateSuggestedHeadroomDb(source.gains, source.effects),
+            bypass: false,
+        });
+        const collection = get().soundRecipeCollection;
+        const builtinId = modeId.startsWith('custom') ? collection.activeRecipeId : `builtin-${modeId}`;
+        const nextCollection: SoundRecipeCollectionState = collection.recipes.some(r => r.id === builtinId)
+            ? {
+                ...collection,
+                previousRecipeId: collection.activeRecipeId !== builtinId ? collection.activeRecipeId : collection.previousRecipeId,
+                activeRecipeId: builtinId,
+            }
+            : collection;
+        writeStoredAudioEqualizerSettings(resolved);
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection, soundBypass: false });
+    },
+    handleSetSoundBypass: (bypass) => {
+        const current = get().audioEqualizerSettings;
+        const resolved = resolveAudioEqualizerSettings({ ...current, bypass });
+        writeStoredAudioEqualizerSettings(resolved);
+        set({ audioEqualizerSettings: resolved, soundBypass: bypass });
+    },
+    handleApplySoundRecipe: (recipeOrId, options = {}) => {
+        const collection = get().soundRecipeCollection;
+        const candidate = typeof recipeOrId === 'string'
+            ? collection.recipes.find(r => r.id === recipeOrId)
+            : recipeOrId;
+        if (!candidate) return { ok: false, error: 'recipe_not_found' };
+        const checked = validateAndSanitizeSoundRecipe(candidate, { trust: options.trust });
+        if (!checked.ok) return { ok: false, error: checked.error };
+        const recipe = checked.recipe;
+        const nextCollection: SoundRecipeCollectionState = {
+            ...collection,
+            previousRecipeId: collection.activeRecipeId !== recipe.id ? collection.activeRecipeId : collection.previousRecipeId,
+            activeRecipeId: collection.recipes.some(r => r.id === recipe.id) ? recipe.id : collection.activeRecipeId,
+        };
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(recipe, get().audioEqualizerSettings, true),
+            headroomDb: recipe.params.headroomDb,
+            bypass: false,
         });
         writeStoredAudioEqualizerSettings(resolved);
-        set({ audioEqualizerSettings: resolved });
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection, soundBypass: false });
+        return { ok: true, warnings: checked.warnings };
     },
+    handleSaveSoundRecipe: (recipeInput, options = {}) => {
+        const res = saveSoundRecipeToCollection(get().soundRecipeCollection, recipeInput, options);
+        if (!res.ok) return res;
+        writeStoredSoundRecipeCollection(res.state);
+        if (options.setActive) {
+            const resolved = resolveAudioEqualizerSettings({
+                ...equalizerSettingsFromRecipe(res.recipe, get().audioEqualizerSettings, true),
+                headroomDb: res.recipe.params.headroomDb,
+                bypass: false,
+            });
+            writeStoredAudioEqualizerSettings(resolved);
+            set({ soundRecipeCollection: res.state, audioEqualizerSettings: resolved, soundBypass: false });
+        } else {
+            set({ soundRecipeCollection: res.state });
+        }
+        return { ok: true, recipe: res.recipe, warnings: res.warnings };
+    },
+    handleDuplicateSoundRecipe: (sourceId, name) => {
+        const res = duplicateSoundRecipeInCollection(get().soundRecipeCollection, sourceId, { name });
+        if (!res.ok) return res;
+        writeStoredSoundRecipeCollection(res.state);
+        set({ soundRecipeCollection: res.state });
+        return { ok: true, recipe: res.recipe };
+    },
+    handleDeleteSoundRecipe: (recipeId) => {
+        const wasActive = get().soundRecipeCollection.activeRecipeId === recipeId;
+        const res = deleteSoundRecipeFromCollection(get().soundRecipeCollection, recipeId);
+        if (!res.ok) return res;
+        writeStoredSoundRecipeCollection(res.state);
+        if (wasActive) {
+            const fallback = res.state.recipes.find(r => r.id === res.state.activeRecipeId);
+            if (fallback) {
+                const resolved = resolveAudioEqualizerSettings({
+                    ...equalizerSettingsFromRecipe(fallback, get().audioEqualizerSettings, true),
+                    headroomDb: fallback.params.headroomDb,
+                    bypass: false,
+                });
+                writeStoredAudioEqualizerSettings(resolved);
+                set({ soundRecipeCollection: res.state, audioEqualizerSettings: resolved, soundBypass: false });
+                return { ok: true };
+            }
+        }
+        set({ soundRecipeCollection: res.state });
+        return { ok: true };
+    },
+    handleUndoSoundRecipe: () => {
+        const collection = get().soundRecipeCollection;
+        if (!collection.previousRecipeId) return false;
+        const prev = collection.recipes.find(r => r.id === collection.previousRecipeId);
+        if (!prev) return false;
+        const nextCollection: SoundRecipeCollectionState = {
+            ...collection,
+            activeRecipeId: prev.id,
+            previousRecipeId: collection.activeRecipeId,
+        };
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(prev, get().audioEqualizerSettings, true),
+            headroomDb: prev.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ soundRecipeCollection: nextCollection, audioEqualizerSettings: resolved, soundBypass: false });
+        return true;
+    },
+    handleRestoreDefaultSoundRecipe: () => {
+        const collection = get().soundRecipeCollection;
+        const flat = collection.recipes.find(r => r.id === DEFAULT_SOUND_RECIPE_ID);
+        if (!flat) return;
+        const nextCollection: SoundRecipeCollectionState = {
+            ...collection,
+            previousRecipeId: collection.activeRecipeId !== flat.id ? collection.activeRecipeId : collection.previousRecipeId,
+            activeRecipeId: flat.id,
+        };
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(flat, get().audioEqualizerSettings, false),
+            headroomDb: 0,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ soundRecipeCollection: nextCollection, audioEqualizerSettings: resolved, soundBypass: false });
+    },
+    handleImportSoundRecipeJson: (rawJson, setActive = true) => {
+        const res = importSoundRecipeJson(get().soundRecipeCollection, rawJson, { setActive });
+        if (!res.ok) return res;
+        writeStoredSoundRecipeCollection(res.state);
+        if (setActive) {
+            const resolved = resolveAudioEqualizerSettings({
+                ...equalizerSettingsFromRecipe(res.recipe, get().audioEqualizerSettings, true),
+                headroomDb: res.recipe.params.headroomDb,
+                bypass: false,
+            });
+            writeStoredAudioEqualizerSettings(resolved);
+            set({ soundRecipeCollection: res.state, audioEqualizerSettings: resolved, soundBypass: false });
+        } else {
+            set({ soundRecipeCollection: res.state });
+        }
+        return { ok: true, recipe: res.recipe, warnings: res.warnings };
+    },
+    exportActiveSoundRecipeJson: (recipeId) => exportSoundRecipeJson(get().soundRecipeCollection, recipeId),
     openAudioEqualizer: () => set({ isAudioEqualizerOpen: true }),
     closeAudioEqualizer: () => set({ isAudioEqualizerOpen: false }),
     handleSetVolume: (val) => {
