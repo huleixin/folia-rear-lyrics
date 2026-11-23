@@ -115,10 +115,11 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
             'lyricsGroupStageMinimal',
             'lyricsStageQuick',
             'randomStyleRange',
-            'videoLayerSettings',
+            'stageBehaviorQuick',
             'minimalLyricsKeepOnQuick',
             'lyricsGroupSystem',
             'colorOsLyrics',
+            'videoLayerSettings',
         ],
         entries: [
             entry('rear-entry', 'rearControl.title', action('rear'), '后屏 背屏 Shizuku LSP rear', { capability: 'rear' }),
@@ -145,7 +146,12 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
             entry('stage-editor', ['歌词舞台', 'Lyric stage'], standalone('visualizer', { visualizer: 'visualizer' }), '舞台外观 动画背景 字体 翻译 音译 罗马音 字号 字重 visualizer stage', {
                 controls: [
                     entry('random-stage-style', 'options.randomStyleRange', section('appearance', 'randomStyleRange'), '每首歌随机切换风格 随机舞台 random style'),
-                    entry('video-layer', 'options.videoLayerSettings', section('appearance', 'videoLayerSettings'), '视频图层 视频背景 本地视频 MP4 video layer'),
+                ],
+            }),
+            entry('stage-behavior', ['歌词舞台行为', 'Lyric stage behavior'], section('appearance', 'stageBehaviorQuick'), '歌词舞台屏幕常亮 歌词舞台自动隐藏 防息屏 沉浸 keep screen on immersive', {
+                controls: [
+                    entry('keep-screen-on', 'options.keepScreenOn', section('appearance', 'stageKeepScreenOnQuick'), '歌词舞台屏幕常亮 播放期间屏幕常亮 防息屏 keep screen on'),
+                    entry('immersive', 'mobileSettings.immersiveTitle', section('appearance', 'stageImmersiveQuick'), '歌词舞台自动隐藏 系统栏 沉浸显示 全屏 导航栏 自动隐藏 immersive'),
                 ],
             }),
             entry('minimal-lyrics', ['极简歌词', 'Minimal lyrics'], section('appearance', 'minimalLyricsKeepOnQuick'), '极简 极简歌词常亮 播放器样式 经典极简 沉浸画布 minimal keep awake', {
@@ -154,6 +160,7 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
                 ],
             }),
             entry('coloros', 'options.colorOsLyrics', section('integration', 'colorOsLyrics'), '系统歌词 灵动岛 流体云 锁屏歌词 ColorOS', { capability: 'colorOs' }),
+            entry('video-layer', 'options.videoLayerSettings', section('appearance', 'videoLayerSettings'), '视频层 视频图层 视频背景 本地视频 MP4 video layer'),
         ],
     },
     {
@@ -246,35 +253,27 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
     {
         id: 'system-support',
         title: ['系统与支持', 'System & support'],
-        description: ['语言、兼容适配、反馈与统计', 'Language, compatibility, feedback and privacy'],
+        description: ['语言、屏幕适配与操作指南', 'Language, display fit and playback guide'],
         icon: 'settings2',
         primarySubview: 'general',
         inlineScopes: [
             'languageSettings',
             'androidPhoneFit',
-            'globalKeepScreenOn',
-            'androidImmersive',
-            'helpDiagnostics',
-            'helpAnonymousTelemetry',
             'mobilePlaybackHelp',
         ],
         entries: [
             entry('language', 'options.languageSettings', section('general', 'languageSettings'), '应用语言 中文 English 印尼语 language'),
-            entry('compatibility', ['显示与兼容', 'Display & compatibility'], section('general', 'androidPhoneFit', 'globalKeepScreenOn'), '手机适配 紧凑布局 屏幕方向 横屏 竖屏 屏幕常亮 orientation', {
+            entry('compatibility', ['显示与兼容', 'Display & compatibility'], section('general', 'androidPhoneFit'), '手机适配 紧凑布局 屏幕方向 横屏 竖屏 orientation', {
                 controls: [
                     entry('phone-fit', 'options.phoneFit', section('general', 'androidPhoneFit'), '手机适配 紧凑布局 屏幕方向 横屏 竖屏'),
-                    entry('keep-screen-on', 'options.keepScreenOn', section('general', 'globalKeepScreenOn'), '播放期间屏幕常亮 防息屏 keep screen on'),
                 ],
             }),
-            entry('immersive', ['系统栏与沉浸显示', 'System bars & immersive display'], section('appearance', 'androidImmersive'), '全屏 状态栏 导航栏 自动隐藏 沉浸 immersive'),
-            entry('diagnostics', ['诊断与反馈', 'Diagnostics & feedback'], section('help', 'helpDiagnostics'), '问题反馈 故障上报 日志 导出 feedback diagnostics'),
-            entry('privacy', ['匿名使用统计', 'Anonymous usage statistics'], section('help', 'helpAnonymousTelemetry'), 'telemetry 运营统计 匿名统计 隐私'),
         ],
     },
     {
         id: 'about-updates',
         title: ['关于与更新', 'About & updates'],
-        description: ['版本、检查更新、公告与开源许可', 'Version, updates, announcements and licenses'],
+        description: ['版本、更新、反馈与开源许可', 'Version, updates, feedback and licenses'],
         icon: 'info',
         primarySubview: 'general',
         inlineScopes: [
@@ -283,12 +282,16 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
             'helpReleaseNotes',
             'announcementsQuick',
             'helpAttribution',
+            'helpDiagnostics',
+            'helpAnonymousTelemetry',
             'helpVersion',
         ],
         entries: [
             entry('version', ['版本与更新', 'Version & updates'], section('help', 'helpUpdates', 'helpCurrentVersion', 'helpReleaseNotes', 'helpVersion'), '升级 检查更新 更新日志 内测通道 版本号 update beta'),
             entry('announcements', ['公告中心', 'Announcements'], action('announcements'), '系统公告 通知 维护说明 历史公告 announcement'),
             entry('about', ['关于与开源', 'About & open source'], section('help', 'helpAttribution'), 'Folia 开源声明 许可证 第三方许可 署名 AGPL license'),
+            entry('diagnostics', ['问题反馈与诊断', 'Diagnostics & feedback'], section('help', 'helpDiagnostics'), '诊断与反馈 问题反馈 故障上报 日志 导出 feedback diagnostics'),
+            entry('privacy', ['匿名使用统计', 'Anonymous usage statistics'], section('help', 'helpAnonymousTelemetry'), 'telemetry 运营统计 匿名统计 隐私'),
         ],
     },
 ];

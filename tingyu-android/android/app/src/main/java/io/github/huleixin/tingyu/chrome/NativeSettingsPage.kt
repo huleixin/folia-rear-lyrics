@@ -34,6 +34,8 @@ internal val SettingIcons = mapOf(
     "system-support" to "settings2",
     "about-updates" to "info",
     "player-display" to "captions",
+    "stage-behavior" to "sliders-horizontal",
+    "video-layer" to "film",
     "playback-basics" to "play-circle",
     "playback-startup" to "play-circle",
     "playback-fade" to "audio-waveform",

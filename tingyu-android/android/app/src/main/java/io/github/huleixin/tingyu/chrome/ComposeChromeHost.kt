@@ -552,7 +552,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // 二级面板跟着它所属的页面走：路由一变就收起。面板里的动作对象（歌曲、集合）
         // 属于上一页的上下文，继续挂着只会让用户点到一个已经失效的目标。
         if(routeChanged && panelHost.panel != null) panelHost.dismissFromHost()
-        if(routeChanged){nativeSettings=null;nativeSettingsLayerHeld=false;web.removeCallbacks(releaseNativeSettingsLayer)}
+        if(routeChanged){
+            if(nativeSettings?.kind == "announcements") io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).closeCenter(false)
+            nativeSettings=null;nativeSettingsLayerHeld=false;web.removeCallbacks(releaseNativeSettingsLayer)
+        }
         syncWebBackground()
         pageTarget=value.optString("pageTarget");entryKey=value.optString("entryKey");reducedMotion=value.optBoolean("reducedMotion")
         navigation=value.optString("navigation")
@@ -1907,6 +1910,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     fun destroy() {
         settingsHandoff?.complete();settingsHandoff=null;handoffFooter=null
         settingsDrawHandoff?.complete();settingsDrawHandoff=null
+        if(nativeSettings?.kind == "announcements") io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).closeCenter(false)
         nativeSettings=null;nativeSettingsLayerHeld=false;web.removeCallbacks(releaseNativeSettingsLayer)
         sleepMenuOpen=false;sleepMenuAnchor=null;minimalSleepAnchor=androidx.compose.ui.geometry.Rect.Zero
         routeFence.close()

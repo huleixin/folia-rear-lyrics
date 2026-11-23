@@ -3,11 +3,13 @@ import React, { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ANDROID_SETTINGS_CATALOG, availableCatalogEntries, getCategoryInlineScopes, resolveCatalogCategory, searchAndroidSettings } from '@/components/modal/settings/navigation/androidSettingsCatalog';
+import { AndroidCategoryQuickAnchors } from '@/components/modal/settings/AndroidCategoryQuickAnchors';
 import { useAndroidSettingsCatalog } from '@/components/modal/settings/navigation/useAndroidSettingsCatalog';
 import { hasRearDisplayCapability } from '@/components/modal/settings/rearControlModel';
 import { captureSemanticSettings } from '@/services/nativeSettingsSemantic';
 import * as sleepService from '@/services/nativePlayerSleep';
 import * as toolService from '@/services/nativeMinimalTools';
+import { useAndroidLayoutSettingsStore } from '@/stores/useAndroidLayoutSettingsStore';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { resolveSettingsOverlayBacking } from '@/utils/nativeShellState';
 
@@ -15,7 +17,12 @@ const labels: Record<string,string> = {
     'options.autoSkipUnplayable':'自动跳过无法播放的歌曲',
     'options.audioOutputSettings':'音频输出',
     'rearControl.keepAwake':'背屏常亮',
-    'options.minimalLyricsKeepOn':'极简歌词页屏幕常亮',
+    'options.keepScreenOn':'歌词舞台屏幕常亮',
+    'options.keepScreenOnDesc':'仅在歌词舞台显示时保持屏幕常亮。',
+    'mobileSettings.immersiveTitle':'歌词舞台自动隐藏',
+    'mobileSettings.immersiveDescription':'仅在歌词舞台闲置约3秒后隐藏控件和系统栏。',
+    'options.minimalLyricsKeepOn':'极简歌词页常亮',
+    'options.minimalLyricsKeepOnDesc':'仅在极简播放器歌词页停留时保持屏幕常亮。',
 };
 const translate = (key:string) => labels[key] ?? key;
 const find = (query:string, capabilities = {}) =>
@@ -48,8 +55,9 @@ describe('Android settings catalogue', () => {
             'lyricsGroupStageMinimal',
             'lyricsStageQuick',
             'randomStyleRange',
-            'videoLayerSettings',
+            'stageBehaviorQuick',
             'minimalLyricsKeepOnQuick',
+            'videoLayerSettings',
         ]);
 
         expect(getCategoryInlineScopes(lyricsCat, { rear: true, lyricsOutput: true, colorOs: true })).toEqual([
@@ -63,23 +71,20 @@ describe('Android settings catalogue', () => {
             'lyricsGroupStageMinimal',
             'lyricsStageQuick',
             'randomStyleRange',
-            'videoLayerSettings',
+            'stageBehaviorQuick',
             'minimalLyricsKeepOnQuick',
             'lyricsGroupSystem',
             'colorOsLyrics',
+            'videoLayerSettings',
         ]);
     });
 
-    it('splits system-support and about-updates cleanly with all retained controls and search hits', () => {
+    it('splits system-support and about-updates cleanly with moved feedback/telemetry and stage behavior search hits', () => {
         const systemSupport = ANDROID_SETTINGS_CATALOG.find(c => c.id === 'system-support')!;
         const aboutUpdates = ANDROID_SETTINGS_CATALOG.find(c => c.id === 'about-updates')!;
         expect(systemSupport.inlineScopes).toEqual([
             'languageSettings',
             'androidPhoneFit',
-            'globalKeepScreenOn',
-            'androidImmersive',
-            'helpDiagnostics',
-            'helpAnonymousTelemetry',
             'mobilePlaybackHelp',
         ]);
         expect(aboutUpdates.inlineScopes).toEqual([
@@ -88,6 +93,8 @@ describe('Android settings catalogue', () => {
             'helpReleaseNotes',
             'announcementsQuick',
             'helpAttribution',
+            'helpDiagnostics',
+            'helpAnonymousTelemetry',
             'helpVersion',
         ]);
         expect(find('系统与支持')).toContain('system-support');
@@ -96,6 +103,20 @@ describe('Android settings catalogue', () => {
         expect(find('匿名使用统计')).toContain('privacy');
         expect(find('诊断与反馈')).toContain('diagnostics');
         expect(find('公告中心')).toContain('announcements');
+        const stageKeepHits = searchAndroidSettings('歌词舞台屏幕常亮', 'zh-CN', translate, {}, []);
+        expect(stageKeepHits.find(hit => hit.item?.id === 'keep-screen-on')?.category.id).toBe('lyrics-stage');
+        expect(stageKeepHits.find(hit => hit.item?.id === 'keep-screen-on')?.item?.target).toEqual({ subview: 'appearance', scopes: ['stageKeepScreenOnQuick'] });
+        const immersiveHits = searchAndroidSettings('歌词舞台自动隐藏', 'zh-CN', translate, {}, []);
+        expect(immersiveHits.find(hit => hit.item?.id === 'immersive')?.category.id).toBe('lyrics-stage');
+        expect(immersiveHits.find(hit => hit.item?.id === 'immersive')?.item?.target).toEqual({ subview: 'appearance', scopes: ['stageImmersiveQuick'] });
+        const telemetryHits = searchAndroidSettings('匿名使用统计', 'zh-CN', translate, {}, []);
+        expect(telemetryHits.find(hit => hit.item?.id === 'privacy')?.category.id).toBe('about-updates');
+        expect(telemetryHits.find(hit => hit.item?.id === 'privacy')?.item?.target).toEqual({ subview: 'help', scopes: ['helpAnonymousTelemetry'] });
+        const diagHits = searchAndroidSettings('问题反馈', 'zh-CN', translate, {}, []);
+        expect(diagHits.find(hit => hit.item?.id === 'diagnostics')?.category.id).toBe('about-updates');
+        expect(diagHits.find(hit => hit.item?.id === 'diagnostics')?.item?.target).toEqual({ subview: 'help', scopes: ['helpDiagnostics'] });
+        const videoHits = searchAndroidSettings('视频层', 'zh-CN', translate, {}, []);
+        expect(videoHits[0]?.category.id).toBe('lyrics-stage');
     });
 
     it('opens flattened playback category directly from openPlaybackCatalog', () => {
@@ -240,5 +261,65 @@ describe('Android settings catalogue', () => {
         sleepSpy.mockRestore();
         toolSpy.mockRestore();
         store.closeSettings();
+    });
+
+    it('renders stageBehaviorQuick toggles above minimalLyricsKeepOnQuick independently and invokes FoliaNative.openAnnouncementCenter', async () => {
+        useAndroidLayoutSettingsStore.setState({
+            keepScreenOnEnabled: false,
+            immersiveModeEnabled: false,
+            minimalLyricsKeepOnEnabled: false,
+        });
+        const openAnnouncementCenter = vi.fn().mockResolvedValue({ opened: true });
+        const getAnnouncementSummary = vi.fn().mockResolvedValue({ unreadCount: 2, totalCount: 5 });
+        const win = window as unknown as {
+            Capacitor?: { getPlatform?: () => string; Plugins?: Record<string, unknown> };
+        };
+        const prevCapacitor = win.Capacitor;
+        win.Capacitor = {
+            getPlatform: () => 'android',
+            Plugins: { FoliaNative: { openAnnouncementCenter, getAnnouncementSummary } },
+        };
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        try {
+            await act(async () => {
+                root.render(h(AndroidCategoryQuickAnchors, {
+                    isDaylight: true,
+                    settingsCardClass: 'bg-white',
+                    toggleOffBackgroundClass: 'bg-zinc-200',
+                    onOpenThemePark: () => {},
+                }));
+            });
+
+            const anchors = [...host.querySelectorAll<HTMLElement>('[data-settings-anchor]')].map(el => el.dataset.settingsAnchor);
+            expect(anchors.indexOf('stageBehaviorQuick')).toBeGreaterThan(-1);
+            expect(anchors.indexOf('minimalLyricsKeepOnQuick')).toBeGreaterThan(anchors.indexOf('stageBehaviorQuick'));
+
+            const stageKeepSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageKeepScreenOnQuick"] [role="switch"]')!;
+            const stageImmersiveSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageImmersiveQuick"] [role="switch"]')!;
+            const minimalKeepSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="minimalLyricsKeepOnQuick"] [role="switch"]')!;
+
+            act(() => { stageKeepSwitch.click(); });
+            expect(useAndroidLayoutSettingsStore.getState().keepScreenOnEnabled).toBe(true);
+            expect(useAndroidLayoutSettingsStore.getState().immersiveModeEnabled).toBe(false);
+            expect(useAndroidLayoutSettingsStore.getState().minimalLyricsKeepOnEnabled).toBe(false);
+
+            act(() => { stageImmersiveSwitch.click(); });
+            expect(useAndroidLayoutSettingsStore.getState().immersiveModeEnabled).toBe(true);
+            expect(useAndroidLayoutSettingsStore.getState().minimalLyricsKeepOnEnabled).toBe(false);
+
+            act(() => { minimalKeepSwitch.click(); });
+            expect(useAndroidLayoutSettingsStore.getState().minimalLyricsKeepOnEnabled).toBe(true);
+
+            const annButton = host.querySelector<HTMLButtonElement>('[data-settings-anchor="announcementsQuick"] button')!;
+            await act(async () => { annButton.click(); });
+            expect(openAnnouncementCenter).toHaveBeenCalledOnce();
+        } finally {
+            act(() => { root.unmount(); });
+            host.remove();
+            win.Capacitor = prevCapacitor;
+        }
     });
 });

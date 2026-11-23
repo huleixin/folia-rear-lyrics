@@ -42,7 +42,6 @@ import { useRearSettingsController } from './useRearSettingsController';
 import { rearEntrySubtitle, shouldShowRearLyricsEntry } from './rearControlModel';
 import { isTabletSettingsDualPane } from '../../../utils/nativeShellState';
 import { rearCardKeepAwakeCanToggle } from '../../../services/rearLyricsControl';
-import { chromeNative } from '../../../services/nativeChrome';
 
 type AndroidCategoryQuickAnchorsProps = {
     isDaylight: boolean;
@@ -73,6 +72,10 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
     const eqSettings = useAudioSettingsStore(state => state.audioEqualizerSettings);
     const setEqSettings = useAudioSettingsStore(state => state.handleSetAudioEqualizerSettings);
 
+    const keepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.keepScreenOnEnabled);
+    const setKeepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.setKeepScreenOnEnabled);
+    const immersiveModeEnabled = useAndroidLayoutSettingsStore(state => state.immersiveModeEnabled);
+    const setImmersiveModeEnabled = useAndroidLayoutSettingsStore(state => state.setImmersiveModeEnabled);
     const minimalLyricsKeepOn = useAndroidLayoutSettingsStore(state => state.minimalLyricsKeepOnEnabled);
     const setMinimalLyricsKeepOn = useAndroidLayoutSettingsStore(state => state.setMinimalLyricsKeepOnEnabled);
 
@@ -355,7 +358,47 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </span>
             </div>
 
-            {/* 4. 极简歌词页屏幕常亮（合并到歌词与舞台分类的极简歌词区） */}
+            {/* 4a. 歌词舞台行为（常亮 + 自动隐藏，从系统与支持并入歌词与舞台，位于极简歌词上方） */}
+            <div data-settings-anchor="stageBehaviorQuick" data-settings-layout="column">
+                <SettingsSectionHeading icon={SlidersHorizontal} label={copy('歌词舞台行为', 'Lyric stage behavior')} />
+                <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
+                    <div data-settings-anchor="stageKeepScreenOnQuick" data-settings-layout="column">
+                        <SettingsRow
+                            title={t('options.keepScreenOn')}
+                            description={t('options.keepScreenOnDesc')}
+                            dividerClass={dividerClass}
+                            control={
+                                <SettingsToggle
+                                    checked={keepScreenOnEnabled}
+                                    onChange={() => setKeepScreenOnEnabled(!keepScreenOnEnabled)}
+                                    ariaLabel={t('options.keepScreenOn')}
+                                    offClass={toggleOffBackgroundClass}
+                                    onColor={theme?.secondaryColor}
+                                />
+                            }
+                        />
+                    </div>
+                    <div data-settings-anchor="stageImmersiveQuick" data-settings-layout="column">
+                        <SettingsRow
+                            title={t('mobileSettings.immersiveTitle')}
+                            description={t('mobileSettings.immersiveDescription')}
+                            dividerClass={dividerClass}
+                            isLast
+                            control={
+                                <SettingsToggle
+                                    checked={immersiveModeEnabled}
+                                    onChange={() => setImmersiveModeEnabled(!immersiveModeEnabled)}
+                                    ariaLabel={t('mobileSettings.immersiveTitle')}
+                                    offClass={toggleOffBackgroundClass}
+                                    onColor={theme?.secondaryColor}
+                                />
+                            }
+                        />
+                    </div>
+                </div>
+            </div>
+
+            {/* 4b. 极简歌词页屏幕常亮（紧邻极简歌词分组，保持独立开关逻辑） */}
             <div data-settings-anchor="minimalLyricsKeepOnQuick" data-settings-layout="column">
                 <SettingsSectionHeading icon={Sun} label={copy('极简歌词', 'Minimal lyrics')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
@@ -718,7 +761,7 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </div>
             </div>
 
-            {/* 12. 公告中心（系统与关于分类） */}
+            {/* 12. 公告中心（关于与更新分类） */}
             <div data-settings-anchor="announcementsQuick" data-settings-layout="column">
                 <button
                     type="button"
@@ -727,9 +770,17 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                             Capacitor?: { Plugins?: { FoliaNative?: { openAnnouncementCenter?: () => Promise<unknown> } } };
                         }).Capacitor?.Plugins?.FoliaNative;
                         if (plugin?.openAnnouncementCenter) {
-                            void plugin.openAnnouncementCenter();
+                            void plugin.openAnnouncementCenter().catch(() => {
+                                setStatusMessage({
+                                    type: 'error',
+                                    text: copy('公告中心暂不可用，请重试', 'Announcements are unavailable. Try again.'),
+                                });
+                            });
                         } else {
-                            void chromeNative.openThirdPartyLicenses?.();
+                            setStatusMessage({
+                                type: 'error',
+                                text: copy('公告中心暂不可用，请重试', 'Announcements are unavailable. Try again.'),
+                            });
                         }
                     }}
                     className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors"

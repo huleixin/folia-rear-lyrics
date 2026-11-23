@@ -2681,6 +2681,42 @@ public class FoliaNativePlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void getAnnouncementSummary(PluginCall call) {
+        try {
+            io.github.huleixin.tingyu.update.AnnouncementManager manager =
+                io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(getContext());
+            io.github.huleixin.tingyu.update.AnnouncementUiState state = manager.getState().getValue();
+            JSObject result = new JSObject();
+            result.put("unreadCount", state.getUnreadIds().size());
+            result.put("totalCount", state.getItems().size());
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("读取公告摘要失败", error);
+        }
+    }
+
+    @PluginMethod
+    public void openAnnouncementCenter(PluginCall call) {
+        try {
+            Runnable openTask = () -> {
+                io.github.huleixin.tingyu.update.AnnouncementManager manager =
+                    io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(getContext());
+                manager.openCenter();
+            };
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(openTask);
+            } else {
+                openTask.run();
+            }
+            JSObject result = new JSObject();
+            result.put("opened", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("打开公告中心失败", error);
+        }
+    }
+
     /** 只接受 App 自己写出的 imported-* 文件名，挡掉任何路径穿越。 */
     private static File resolveImportedFile(File directory, String ref) {
         if (ref == null || !ref.startsWith("imported-")) return null;
