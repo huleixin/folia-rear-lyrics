@@ -298,6 +298,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             listener.onAction("minimal", minimal.session(), action, value)
             true
         },
+        textSender = { action, text ->
+            val session = minimal.session()
+            (nativeTextActionListener ?: { id, s, act, txt -> listener.onActionText(id, s, act, txt) })("minimal", session, action, text)
+            true
+        },
         // Tools have a module-level JS listener, independent of minimal-player frames.
         availability = { active },
     )
