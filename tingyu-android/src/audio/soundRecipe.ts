@@ -212,6 +212,30 @@ export const isNeutralSoundRecipe = (recipe: SoundRecipe): boolean => (
 );
 
 /**
+ * 按强度系数 [0, 1] 线性插值缩放配方的 EQ 与后级参数，并同步重算安全余量。
+ * 0 代表中性原声直通，1 代表配方原始设定。
+ */
+export const scaleSoundRecipeIntensity = (recipe: SoundRecipe, intensity: number): SoundRecipe => {
+    const t = Number.isFinite(intensity) ? Math.min(1, Math.max(0, intensity)) : 1;
+    if (t === 1) return recipe;
+    const gains = recipe.params.gains.map(g => Number((g * t).toFixed(2)));
+    const effects = AUDIO_EFFECT_CONTROLS.reduce((acc, control) => {
+        const target = recipe.params.effects[control.id];
+        const raw = control.neutral + (target - control.neutral) * t;
+        acc[control.id] = control.unit === 'hz' ? Math.round(raw) : Number(raw.toFixed(4));
+        return acc;
+    }, {} as AudioEffectSettings);
+    return {
+        ...recipe,
+        params: {
+            gains,
+            effects,
+            headroomDb: calculateSuggestedHeadroomDb(gains, effects),
+        },
+    };
+};
+
+/**
  * 兼容旧版未带 schemaVersion / compatibility 的扁平配方或老配置格式迁移为 v1 SoundRecipe。
  */
 export const migrateLegacySoundRecipe = (raw: unknown, now = Date.now()): SoundRecipe | null => {

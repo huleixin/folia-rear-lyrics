@@ -15,7 +15,9 @@ import { AUDIO_SOUND_PRESETS } from '../utils/audioPresets';
 import {
     DEFAULT_SOUND_RECIPE_ID,
     calculateSuggestedHeadroomDb,
+    cloneSoundRecipe,
     equalizerSettingsFromRecipe,
+    scaleSoundRecipeIntensity,
     type SoundRecipe,
 } from '../audio/soundRecipe';
 import { validateAndSanitizeSoundRecipe, type TuningTrustLevel } from '../audio/safeTuningEngine';
@@ -222,8 +224,10 @@ export type AudioSettingsState = {
     handleSetSoundBypass: (bypass: boolean) => void;
     handleApplySoundRecipe: (
         recipeOrId: string | SoundRecipe,
-        options?: { trust?: TuningTrustLevel },
+        options?: { trust?: TuningTrustLevel; intensity?: number },
     ) => { ok: boolean; error?: string; warnings?: string[] };
+    handleSetSoundRecipeIntensity: (intensity: number) => void;
+    handleSaveActiveAsCustomRecipe: (name?: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
     handleSaveSoundRecipe: (
         recipeInput: unknown,
         options?: { trust?: TuningTrustLevel; setActive?: boolean },
@@ -405,21 +409,58 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         if (!candidate) return { ok: false, error: 'recipe_not_found' };
         const checked = validateAndSanitizeSoundRecipe(candidate, { trust: options.trust });
         if (!checked.ok) return { ok: false, error: checked.error };
-        const recipe = checked.recipe;
+        const intensity = typeof options.intensity === 'number' && Number.isFinite(options.intensity)
+            ? Math.min(1, Math.max(0, options.intensity))
+            : 1;
+        const scaled = scaleSoundRecipeIntensity(checked.recipe, intensity);
         const nextCollection: SoundRecipeCollectionState = {
             ...collection,
-            previousRecipeId: collection.activeRecipeId !== recipe.id ? collection.activeRecipeId : collection.previousRecipeId,
-            activeRecipeId: collection.recipes.some(r => r.id === recipe.id) ? recipe.id : collection.activeRecipeId,
+            previousRecipeId: collection.activeRecipeId !== checked.recipe.id ? collection.activeRecipeId : collection.previousRecipeId,
+            activeRecipeId: collection.recipes.some(r => r.id === checked.recipe.id) ? checked.recipe.id : collection.activeRecipeId,
+            activeIntensity: intensity,
         };
         const resolved = resolveAudioEqualizerSettings({
-            ...equalizerSettingsFromRecipe(recipe, get().audioEqualizerSettings, true),
-            headroomDb: recipe.params.headroomDb,
+            ...equalizerSettingsFromRecipe(scaled, get().audioEqualizerSettings, true),
+            headroomDb: scaled.params.headroomDb,
             bypass: false,
         });
         writeStoredAudioEqualizerSettings(resolved);
         writeStoredSoundRecipeCollection(nextCollection);
         set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection, soundBypass: false });
         return { ok: true, warnings: checked.warnings };
+    },
+    handleSetSoundRecipeIntensity: (intensity) => {
+        const clamped = Number.isFinite(intensity) ? Math.min(1, Math.max(0, intensity)) : 1;
+        const collection = get().soundRecipeCollection;
+        const active = collection.recipes.find(r => r.id === collection.activeRecipeId);
+        if (!active) return;
+        const scaled = scaleSoundRecipeIntensity(active, clamped);
+        const nextCollection: SoundRecipeCollectionState = {
+            ...collection,
+            activeIntensity: clamped,
+        };
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(scaled, get().audioEqualizerSettings, true),
+            headroomDb: scaled.params.headroomDb,
+            bypass: get().soundBypass,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection });
+    },
+    handleSaveActiveAsCustomRecipe: (name) => {
+        const collection = get().soundRecipeCollection;
+        const active = collection.recipes.find(r => r.id === collection.activeRecipeId);
+        if (!active) return { ok: false, error: 'recipe_not_found' };
+        const scaled = scaleSoundRecipeIntensity(active, collection.activeIntensity);
+        const customName = name?.trim() || `${active.name.replace(/\s+(Galaxy|Pulse|Whisper|Vintage)$/i, '')} · 我的配方`;
+        const copy = cloneSoundRecipe(scaled, { name: customName, source: 'user', tier: 'user_custom' });
+        const res = saveSoundRecipeToCollection(collection, copy, { trust: 'user_explicit', setActive: true });
+        if (!res.ok) return res;
+        const nextState: SoundRecipeCollectionState = { ...res.state, activeIntensity: 1 };
+        writeStoredSoundRecipeCollection(nextState);
+        set({ soundRecipeCollection: nextState });
+        return { ok: true, recipe: res.recipe };
     },
     handleSaveSoundRecipe: (recipeInput, options = {}) => {
         const res = saveSoundRecipeToCollection(get().soundRecipeCollection, recipeInput, options);

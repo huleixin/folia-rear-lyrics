@@ -13,6 +13,7 @@ import {
     type SoundRecipe,
     type SoundRecipeTier,
 } from './soundRecipe';
+import { OFFICIAL_PRO_SOUNDSCAPES, isOfficialSoundscapeId } from './officialSoundscapes';
 import {
     validateAndSanitizeSoundRecipe,
     type TuningTrustLevel,
@@ -27,23 +28,30 @@ export type SoundRecipeCollectionState = {
     schemaVersion: typeof SOUND_RECIPE_SCHEMA_VERSION;
     activeRecipeId: string;
     previousRecipeId: string | null;
+    /** 当前配方应用强度 [0, 1]，默认 1 */
+    activeIntensity: number;
     recipes: SoundRecipe[];
 };
 
-const isBuiltinRecipeId = (id: string) => id.startsWith('builtin-');
+const isProtectedSeedRecipeId = (id: string) => id.startsWith('builtin-') || isOfficialSoundscapeId(id);
+
+const buildSeedRecipes = (now?: number): SoundRecipe[] => [
+    ...buildBuiltinSoundRecipes(now),
+    ...OFFICIAL_PRO_SOUNDSCAPES,
+];
 
 export const createInitialSoundRecipeCollection = (
     legacySettings: AudioEqualizerSettings = readStoredAudioEqualizerSettings(),
     now = Date.now(),
 ): SoundRecipeCollectionState => {
-    const builtins = buildBuiltinSoundRecipes(now);
-    const recipes: SoundRecipe[] = [...builtins];
+    const seeds = buildSeedRecipes(now);
+    const recipes: SoundRecipe[] = [...seeds];
     let activeRecipeId = DEFAULT_SOUND_RECIPE_ID;
 
     // 兼容迁移原有两个自定义槽位，保留用户已有曲线且不覆盖原 audio_equalizer_settings
     legacySettings.customSlots.forEach((slot, idx) => {
         const hasNonNeutral = slot.gains.some(g => g !== 0)
-            || Object.values(slot.effects).some((v, i) => v !== builtins[0].params.effects[Object.keys(slot.effects)[i] as keyof typeof slot.effects]);
+            || Object.values(slot.effects).some((v, i) => v !== seeds[0].params.effects[Object.keys(slot.effects)[i] as keyof typeof slot.effects]);
         const presetId = idx === 0 ? 'custom1' : 'custom2';
         if (hasNonNeutral || legacySettings.preset === presetId) {
             const migrated = recipeFromEqualizerSettings(
@@ -58,7 +66,7 @@ export const createInitialSoundRecipeCollection = (
     });
 
     if (legacySettings.preset && !legacySettings.preset.startsWith('custom')) {
-        const matched = builtins.find(b => b.legacyPresetId === legacySettings.preset);
+        const matched = seeds.find(b => b.legacyPresetId === legacySettings.preset);
         if (matched) activeRecipeId = matched.id;
     }
 
@@ -66,6 +74,7 @@ export const createInitialSoundRecipeCollection = (
         schemaVersion: SOUND_RECIPE_SCHEMA_VERSION,
         activeRecipeId,
         previousRecipeId: null,
+        activeIntensity: 1,
         recipes,
     };
 };
@@ -83,22 +92,26 @@ export const readStoredSoundRecipeCollection = (
         if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.recipes)) {
             return fallback();
         }
-        const builtins = buildBuiltinSoundRecipes();
-        const builtinIds = new Set(builtins.map(b => b.id));
+        const seeds = buildSeedRecipes();
+        const seedIds = new Set(seeds.map(b => b.id));
         const sanitizedUserRecipes: SoundRecipe[] = [];
         for (const item of parsed.recipes) {
             if (!item || typeof item !== 'object') continue;
-            if (typeof (item as SoundRecipe).id === 'string' && builtinIds.has((item as SoundRecipe).id)) continue;
+            if (typeof (item as SoundRecipe).id === 'string' && seedIds.has((item as SoundRecipe).id)) continue;
             const checked = validateAndSanitizeSoundRecipe(item);
             if (checked.ok) sanitizedUserRecipes.push(checked.recipe);
         }
-        const recipes = [...builtins, ...sanitizedUserRecipes];
+        const recipes = [...seeds, ...sanitizedUserRecipes];
         const activeExists = recipes.some(r => r.id === parsed.activeRecipeId);
         const prevExists = typeof parsed.previousRecipeId === 'string' && recipes.some(r => r.id === parsed.previousRecipeId);
+        const rawIntensity = typeof parsed.activeIntensity === 'number' && Number.isFinite(parsed.activeIntensity)
+            ? Math.min(1, Math.max(0, parsed.activeIntensity))
+            : 1;
         return {
             schemaVersion: SOUND_RECIPE_SCHEMA_VERSION,
             activeRecipeId: activeExists ? parsed.activeRecipeId! : DEFAULT_SOUND_RECIPE_ID,
             previousRecipeId: prevExists ? parsed.previousRecipeId! : null,
+            activeIntensity: rawIntensity,
             recipes,
         };
     } catch {
@@ -125,7 +138,7 @@ export const saveSoundRecipeToCollection = (
 ): { ok: true; state: SoundRecipeCollectionState; recipe: SoundRecipe; warnings: string[] } | { ok: false; error: string } => {
     const checked = validateAndSanitizeSoundRecipe(recipeInput, { trust: options.trust });
     if (!checked.ok) return checked;
-    const recipe = isBuiltinRecipeId(checked.recipe.id)
+    const recipe = isProtectedSeedRecipeId(checked.recipe.id)
         ? cloneSoundRecipe(checked.recipe, { id: createRecipeId('user'), source: 'user', tier: 'user_custom' })
         : checked.recipe;
     const idx = state.recipes.findIndex(r => r.id === recipe.id);
@@ -169,7 +182,7 @@ export const deleteSoundRecipeFromCollection = (
     state: SoundRecipeCollectionState,
     recipeId: string,
 ): { ok: true; state: SoundRecipeCollectionState } | { ok: false; error: string } => {
-    if (isBuiltinRecipeId(recipeId)) return { ok: false, error: 'cannot_delete_builtin_recipe' };
+    if (isProtectedSeedRecipeId(recipeId)) return { ok: false, error: 'cannot_delete_builtin_recipe' };
     if (!state.recipes.some(r => r.id === recipeId)) return { ok: false, error: 'recipe_not_found' };
     const nextRecipes = state.recipes.filter(r => r.id !== recipeId);
     const nextActive = state.activeRecipeId === recipeId ? DEFAULT_SOUND_RECIPE_ID : state.activeRecipeId;
