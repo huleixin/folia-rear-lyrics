@@ -908,9 +908,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val hostActivity = web.context as? android.app.Activity
             if (hostActivity != null) io.github.huleixin.tingyu.NativeKeepScreenOn.attach(hostActivity)
             io.github.huleixin.tingyu.NativeKeepScreenOn.setLyrics(lyricsKeepOn)
+            val stageOrientationSurface = stageDisplayActive && destination=="stage" && active && focused && !webOverlay &&
+                !stageExit.active && nativeSettings==null
+            val stageBarsVisible = stageOrientationSurface && panelHost.panel==null && !sleepMenuOpen && !queueOpen
             (hostActivity as? io.github.huleixin.tingyu.MainActivity)?.setLyricStageVisible(
-                stageDisplayActive && destination=="stage" && active && focused && !webOverlay &&
-                    !stageExit.active && panelHost.panel==null && nativeSettings==null && !sleepMenuOpen && !queueOpen
+                stageBarsVisible,
+                stageOrientationSurface
             )
         }
         val nativeMinimalCollapse=stageExit.active&&stageExit.minimal

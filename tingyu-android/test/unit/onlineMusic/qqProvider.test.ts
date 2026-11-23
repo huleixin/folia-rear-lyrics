@@ -1637,4 +1637,17 @@ describe('qqProvider', () => {
         expect(qqProvider.library?.getUserAlbums).toBeTypeOf('function');
         expect(qqProvider.getAvailability?.()).toEqual({ configured: true });
     });
+
+    it('keeps subscribed QQ playlists unowned even when dirName is present', () => {
+        const collected = qqProvider.normalizeCollection?.({
+            tid: '9001',
+            dirId: 36,
+            dirName: '别人创建的精选歌单',
+            name: '别人创建的精选歌单',
+            songnum: 42,
+            subscribed: true,
+        });
+        expect(collected?.isOwned).toBeUndefined();
+        expect(collected?.id).toBe('9001');
+    });
 });

@@ -707,4 +707,14 @@ describe('QQ Music Web transport', () => {
             message: 'Embedded QQMusicApi is not running (status error: listen: EADDRINUSE)',
         });
     });
+
+    it('classifies timed-out fetch requests as timeout instead of hanging', async () => {
+        const timeoutErr = new DOMException('The operation timed out.', 'TimeoutError');
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(timeoutErr));
+        const { requestQq } = await import('@/services/onlineMusic/qqTransport');
+
+        await expect(requestQq('music_play', { songmid: '001' })).rejects.toMatchObject({
+            code: 'timeout',
+        });
+    });
 });

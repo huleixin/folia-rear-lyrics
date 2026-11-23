@@ -1459,7 +1459,8 @@ async function cmdReleasePrivateBeta(flags) {
     await cmdPrepare(prepFlags);
     const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
     const draft = JSON.parse(readFileSync(draftPath, 'utf8'));
-    const id = draft?.candidate?.id;
+    const id = draft?.id || draft?.candidate?.id;
+    const expectedCode = draft?.versionCode || draft?.candidate?.versionCode;
     if (!id) throw new Error('未能读取 private_beta 候选 ID');
 
     await cmdUpload({ ...flags, channel: 'private_beta' });
@@ -1473,7 +1474,7 @@ async function cmdReleasePrivateBeta(flags) {
         fetch(`${CONSOLE_API_BASE}/api/beta/policy`, { method: 'POST', body: '{}' }),
     ]);
     const betaPolicy = (overview.policies || []).find(p => p.channel === 'private_beta');
-    if (!betaPolicy || betaPolicy.releaseId !== id || betaPolicy.latestVersionCode !== draft.candidate.versionCode || !betaPolicy.updateEnabled) {
+    if (!betaPolicy || betaPolicy.releaseId !== id || betaPolicy.latestVersionCode !== expectedCode || !betaPolicy.updateEnabled) {
         throw new Error(`private_beta 线上策略未成功激活: ${JSON.stringify(betaPolicy || null)}`);
     }
     if (unauthRes.status !== 401 && unauthRes.status !== 403) {

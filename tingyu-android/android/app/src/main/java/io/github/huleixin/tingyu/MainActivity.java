@@ -92,8 +92,11 @@ public class MainActivity extends BridgeActivity {
 
     private boolean lyricStageVisible;
     public void setLyricStageVisible(boolean visible) {
-        lyricStageVisible = visible;
-        getStageOrientation().setSurfaceVisible(visible);
+        setLyricStageVisible(visible, visible);
+    }
+    public void setLyricStageVisible(boolean visible, boolean orientationVisible) {
+        lyricStageVisible = orientationVisible;
+        getStageOrientation().setSurfaceVisible(orientationVisible);
         MainSystemBars.setStageVisible(this, visible);
         NativeKeepScreenOn.INSTANCE.setStageVisible(visible);
     }

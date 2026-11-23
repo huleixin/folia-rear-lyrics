@@ -142,6 +142,12 @@ public final class RearLyricsCoordinator {
     private final Runnable pauseTimeout = this::returnAfterPause;
     private final Runnable check = () -> { scheduled = false; checkWindow(); };
     private final Runnable bindTimeout = () -> finishFailure("连接背屏服务超时，已保留自动启动开关", null);
+    private static final long ENABLE_CALLBACK_TIMEOUT_MS = 20_000L;
+    private final Runnable enableTimeout = () -> {
+        if (!callbacks.isEmpty()) {
+            complete(false, -1, "连接背屏或等待响应超时，请确认 Shizuku 与背屏状态后重试", null);
+        }
+    };
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             main.post(() -> { if (LspRearBridge.selected(context)) return; main.removeCallbacks(bindTimeout); shell = service; syncPanelLease("shell-connected"); if (pending && wanted()) launch(); });
@@ -831,6 +837,8 @@ public final class RearLyricsCoordinator {
             }
             if (!closing && active(display)) { callback.success(display, "背屏歌词已启用，之后播放时自动显示"); return; }
             callbacks.add(callback);
+            main.removeCallbacks(enableTimeout);
+            main.postDelayed(enableTimeout, ENABLE_CALLBACK_TIMEOUT_MS);
             if (!pending && !RearLyricsLauncher.isStarting()) begin();
             schedule(2000);
         });
@@ -992,7 +1000,11 @@ public final class RearLyricsCoordinator {
         RearLyricsLauncher.wakeMissing(context, shell, known, () -> main.post(() -> { waking = false; nudge(); }));
     }
     private void begin() {
-        if (!canPresent() || hostConnecting) return;
+        if (!canPresent()) {
+            if (!callbacks.isEmpty()) complete(false, -1, "背屏当前不可用，请稍后重试", null);
+            return;
+        }
+        if (hostConnecting) return;
         if(RearHostBridge.hasSession()){schedule(1000);return;}
         if (closing) { schedule(500); return; }
         try {
@@ -1311,7 +1323,11 @@ public final class RearLyricsCoordinator {
         // 下一次**普通**启动就会被强制迁移 —— 那不是 A/B，是串味。
         final boolean migrate = migrateOnce;
         migrateOnce = false;
-        if (!canPresent()) { pending = false; return; }
+        if (!canPresent()) {
+            pending = false;
+            if (!callbacks.isEmpty()) complete(false, -1, "背屏当前不可用，请稍后重试", null);
+            return;
+        }
         if (RearLyricsLauncher.isStarting()) return;
         final int token = ++attemptToken;
         RearLyricsLauncher.start(context, new RearLyricsLauncher.Callback() {
@@ -1326,6 +1342,7 @@ public final class RearLyricsCoordinator {
                         else rear.restoreFinished(true, now);
                         RearLyricsTrace.record(context, "camera-restore-superseded",
                             (planA() ? occupancy.describe(now) : rear.describe(now)));
+                        if (!callbacks.isEmpty()) complete(false, -1, "背屏当前被占用，请稍后重试", null);
                         schedule(700);
                         return;
                     }
@@ -1416,9 +1433,11 @@ public final class RearLyricsCoordinator {
         // generation check decide whether the outcome still belongs to the current episode.
         if (planA() && planRestoring) finishPlanARestore(false);
         RearLyricsTrace.record(context, "camera-restore-cancelled", reason);
+        if (!callbacks.isEmpty()) complete(false, -1, "背屏启动已取消，请稍后重试", null);
         schedule(600);
     }
     private void complete(boolean success, int display, String message, Exception error) {
+        main.removeCallbacks(enableTimeout);
         List<RearLyricsLauncher.Callback> completed = new ArrayList<>(callbacks); callbacks.clear();
         for (RearLyricsLauncher.Callback callback : completed) {
             if (success) callback.success(display, message); else callback.failure(message, error);

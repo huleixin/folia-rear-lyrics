@@ -382,17 +382,21 @@ export const requestQq = async <T = unknown>(
     // Same-origin serverless calls must retain deployment-protection cookies; external qq-music-api instances
     // answer with `Access-Control-Allow-Origin: *`, so those requests still omit browser credentials.
     const credentials: RequestCredentials = isSameOriginBase(base) ? 'same-origin' : 'omit';
+    const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(15_000)
+        : undefined;
     const init: RequestInit = isPost
-        ? { method: 'POST', credentials, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
-        : { credentials, headers };
+        ? { method: 'POST', credentials, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), ...(timeoutSignal ? { signal: timeoutSignal } : {}) }
+        : { credentials, headers, ...(timeoutSignal ? { signal: timeoutSignal } : {}) };
     let response: Response;
     try {
         response = await fetch(`${base}${endpoint.path}?${query}`, init);
     } catch (error) {
+        const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
         // 连后端本身都没连上（内嵌后端退出、远端不可达），与后端回了错误码分开。
         throw new OnlineProviderError(
-            'network',
-            `QQMusicApi ${operation} unreachable: ${error instanceof Error ? error.message : String(error)}`,
+            isTimeout ? 'timeout' : 'network',
+            `QQMusicApi ${operation} ${isTimeout ? 'timed out' : 'unreachable'}: ${error instanceof Error ? error.message : String(error)}`,
             'qq',
             error,
         );

@@ -190,17 +190,18 @@ function qqProfile(status) {
 }
 
 function qqPlaylistRow(item) {
+  const subscribed = !!item?.subscribed;
   return {
     tid: item?.id,
     dirId: Number(item?.dirid || item?.dirId || 0) || undefined,
-    dirName: item?.name || '',
+    ...(subscribed ? {} : { dirName: item?.name || '' }),
     name: item?.name || '',
-    songNum: Number(item?.trackCount || 0),
+    ...(subscribed ? {} : { songNum: Number(item?.trackCount || 0) }),
     songnum: Number(item?.trackCount || 0),
     bigpicUrl: item?.cover || '',
     picUrl: item?.cover || '',
     dirShow: 1,
-    subscribed: !!item?.subscribed,
+    subscribed,
   };
 }
 
