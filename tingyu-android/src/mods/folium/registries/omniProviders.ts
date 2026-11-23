@@ -96,13 +96,14 @@ const buildProvider = (providerId: string, def: FoliumOmniProviderDef): OnlineMu
                     return song && isProviderSong(song) ? toUnifiedSong(providerId, song) : null;
                 },
                 getAudioSource: async (song, quality: AudioQualityPreference) => {
-                    const source = await def.getAudioUrl!(toProviderSong(song), quality);
+                    const foliumQuality = (['standard', 'high', 'lossless', 'hires'].includes(quality) ? quality : 'hires') as 'standard' | 'high' | 'lossless' | 'hires';
+                    const source = await def.getAudioUrl!(toProviderSong(song), foliumQuality);
                     if (!source || typeof source.url !== 'string') return null;
                     return {
                         url: source.url,
                         fetchedAt: Date.now(),
                         ...(Number.isFinite(source.expiresAt) ? { expiresAt: source.expiresAt } : {}),
-                        quality,
+                        quality: foliumQuality,
                     };
                 },
             },

@@ -63,11 +63,11 @@ describe('provider-aware resource cache migration', () => {
         vi.mocked(getCachedAudioBlob).mockImplementation(async key => key === 'audio_42' ? blob : null);
 
         await expect(getCachedSongAudioBlob(legacyNeteaseSong)).resolves.toBe(blob);
-        expect(saveAudioBlob).toHaveBeenCalledWith('audio_online:netease:42', blob);
+        expect(saveAudioBlob).toHaveBeenCalledWith('audio_q_high_online:netease:42', blob);
     });
 
     it('checks current audio cache existence without reading the audio blob', async () => {
-        vi.mocked(hasCachedAudio).mockImplementation(async key => key === 'audio_online:netease:42');
+        vi.mocked(hasCachedAudio).mockImplementation(async key => key === 'audio_q_high_online:netease:42');
 
         await expect(hasCachedSongAudio(legacyNeteaseSong)).resolves.toBe(true);
         expect(hasCachedAudio).toHaveBeenCalledTimes(1);
@@ -78,7 +78,7 @@ describe('provider-aware resource cache migration', () => {
         vi.mocked(hasCachedAudio).mockImplementation(async key => key === 'audio_42');
 
         await expect(hasCachedSongAudio(legacyNeteaseSong)).resolves.toBe(true);
-        expect(hasCachedAudio).toHaveBeenNthCalledWith(1, 'audio_online:netease:42');
+        expect(hasCachedAudio).toHaveBeenNthCalledWith(1, 'audio_q_high_online:netease:42');
         expect(hasCachedAudio).toHaveBeenNthCalledWith(2, 'audio_42');
         expect(getCachedAudioBlob).not.toHaveBeenCalled();
         expect(saveAudioBlob).not.toHaveBeenCalled();

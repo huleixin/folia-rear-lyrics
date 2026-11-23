@@ -2186,14 +2186,19 @@ function buildKGSessionCacheKey(cookieHeader) {
 }
 
 const KG_QUALITY_OPTIONS = [
-  { level: 'lossless', label: '无损 SQ', br: 999000 },
-  { level: 'exhigh', label: '极高 HQ', br: 320000 },
-  { level: 'standard', label: '标准', br: 128000 },
+  { level: 'sky', label: '蝰蛇全景声', br: 999000, qualityCode: 'viper_atmos' },
+  { level: 'jyeffect', label: '蝰蛇超清', br: 999000, qualityCode: 'viper_clear' },
+  { level: 'hires', label: 'Hi-Res', br: 1999000, qualityCode: 'high' },
+  { level: 'lossless', label: '无损 SQ', br: 999000, qualityCode: 'flac' },
+  { level: 'exhigh', label: '极高 HQ', br: 320000, qualityCode: 320 },
+  { level: 'standard', label: '标准', br: 128000, qualityCode: 128 },
 ];
 
 function normalizeQualityPreference(value) {
   const raw = String(value || '').toLowerCase().trim();
-  if (['jymaster', 'master', 'studio', 'svip', 'highest'].includes(raw)) return 'jymaster';
+  if (['viper_atmos', 'sky', 'atmos'].includes(raw)) return 'sky';
+  if (['viper_clear', 'jyeffect'].includes(raw)) return 'jyeffect';
+  if (['jymaster', 'master', 'studio', 'svip', 'highest'].includes(raw)) return 'hires';
   if (['hires', 'hi-res', 'highres', 'zhenyin', 'spatial'].includes(raw)) return 'hires';
   if (['lossless', 'flac', 'sq'].includes(raw)) return 'lossless';
   if (['exhigh', 'high', '320', '320k', 'hq'].includes(raw)) return 'exhigh';
@@ -2203,14 +2208,22 @@ function normalizeQualityPreference(value) {
 
 function qualityCandidatesFrom(target, candidates) {
   target = normalizeQualityPreference(target);
-  let start = candidates.findIndex((item) => item.level === target);
+  const linear = candidates.filter((item) => ['hires', 'lossless', 'exhigh', 'standard'].includes(item.level));
+  if (target === 'sky' || target === 'jyeffect') {
+    const special = candidates.find((item) => item.level === target);
+    return special ? [special, ...linear] : linear;
+  }
+  let start = linear.findIndex((item) => item.level === target);
   if (start < 0) start = 0;
-  return candidates.slice(start);
+  return linear.slice(start);
 }
 
 function extractKGQualityMap(extra, baseHash) {
   extra = extra || {};
   return {
+    sky: String(extra.viper_atmos_hash || extra.atmos_hash || '').trim().toLowerCase(),
+    jyeffect: String(extra.viper_clear_hash || extra.clear_hash || '').trim().toLowerCase(),
+    hires: String(extra.highhash || extra.hash_high || extra.hireshash || extra.hrhash || '').trim().toLowerCase(),
     lossless: String(extra.sqhash || extra.SQFileHash || '').trim().toLowerCase(),
     exhigh: String(extra['320hash'] || extra.HQFileHash || '').trim().toLowerCase(),
     standard: String(extra['128hash'] || extra.FileHash || baseHash || '').trim().toLowerCase(),
@@ -2222,10 +2235,10 @@ function pickKGHashForQuality(extra, baseHash, qualityPreference) {
   const order = qualityCandidatesFrom(normalizeQualityPreference(qualityPreference), KG_QUALITY_OPTIONS);
   for (const item of order) {
     const hash = map[item.level];
-    if (hash) return { hash, level: item.level, label: item.label, br: item.br };
+    if (hash) return { hash, level: item.level, label: item.label, br: item.br, qualityCode: item.qualityCode };
   }
   const fallback = map.standard || String(baseHash || '').trim().toLowerCase();
-  return { hash: fallback, level: 'standard', label: '标准', br: 128000 };
+  return { hash: fallback, level: 'standard', label: '标准', br: 128000, qualityCode: 128 };
 }
 
 function buildKGPlayUrlCacheKey(hash, albumId, albumAudioId, qualityLevel) {
@@ -3016,7 +3029,7 @@ export async function handleKGSongUrl(hash, albumId, albumAudioId, quality, cook
   if (!playHash) {
     return { provider: 'kg', url: '', playable: false, error: 'MISSING_HASH', message: 'Missing Kugou song hash' };
   }
-  const qualityCode = picked.level === 'lossless' ? 'flac' : (picked.level === 'exhigh' ? 320 : 128);
+  const qualityCode = picked.qualityCode || (picked.level === 'lossless' ? 'flac' : (picked.level === 'exhigh' ? 320 : 128));
   const cacheKey = buildKGPlayUrlCacheKey(playHash, albumId, albumAudioId, picked.level);
   const login = await getKGPlayContext(cookieHeader);
   const hasVipToken = !!resolveKGEffectiveVipToken(cookieHeader, await loadKGVipSessionCache(login.userId));

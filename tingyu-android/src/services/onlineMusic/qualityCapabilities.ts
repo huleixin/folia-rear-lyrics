@@ -1,0 +1,335 @@
+import type { SongResult } from '../../types';
+import type {
+    AudioQualityPreference,
+    OnlineProviderId,
+    QualityDimension,
+    QualityOptionAvailability,
+} from '../../types/onlineMusic';
+import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
+import { normalizeCatalogAudioSpecs } from '../../types/catalogAudioSpecs';
+
+// src/services/onlineMusic/qualityCapabilities.ts
+// Single source of truth for per-platform quality capabilities, labels, availability, and cross-provider mapping.
+
+export const GLOBAL_QUALITY_LABELS: Record<AudioQualityPreference, string> = {
+    standard: '标准',
+    high: '高品质',
+    lossless: '无损',
+    hires: 'Hi-Res',
+    master: '母带',
+    jyeffect: '高清臻音',
+    atmos_master: '臻品全景',
+    sky: '沉浸环绕声',
+    vivid: '臻音全景声',
+    dolby: '杜比全景声',
+};
+
+export const ALL_AUDIO_QUALITY_PREFERENCES: readonly AudioQualityPreference[] = [
+    'standard',
+    'high',
+    'lossless',
+    'hires',
+    'master',
+    'jyeffect',
+    'atmos_master',
+    'sky',
+    'vivid',
+    'dolby',
+];
+
+export const QUALITY_DIMENSION_LABELS: Record<QualityDimension, string> = {
+    conventional: '常规音质',
+    lossless: '无损与高解析度',
+    master: '母带及特色音质',
+    spatial: '空间音频',
+};
+
+export interface PlatformQualityOption {
+    id: AudioQualityPreference;
+    label: string;
+    subtitle: string;
+    dimension: QualityDimension;
+    availability: QualityOptionAvailability;
+    availabilityText: string;
+    selectable: boolean;
+}
+
+export interface QualityCapabilityContext {
+    hasAccount?: boolean;
+    isVip?: boolean;
+    isSvip?: boolean;
+    dolbySupported?: boolean;
+}
+
+const AVAILABILITY_TEXT: Record<QualityOptionAvailability, string> = {
+    'available': '可用',
+    'song-unsupported': '当前歌曲不支持',
+    'entitlement-required': '当前账号无权限',
+    'device-unsupported': '设备不支持',
+    'api-unsupported': '音源接口暂不支持',
+    'unverified': '尚未验证',
+};
+
+export function isAudioQualityPreference(value: unknown): value is AudioQualityPreference {
+    return typeof value === 'string' && (ALL_AUDIO_QUALITY_PREFERENCES as readonly string[]).includes(value);
+}
+
+/**
+ * Returns a platform-appropriate label for a quality ID.
+ */
+export function getQualityLabelForProvider(
+    quality: AudioQualityPreference,
+    providerId?: OnlineProviderId | string,
+): string {
+    if (providerId === 'qq') {
+        if (quality === 'high') return 'HQ 高品质';
+        if (quality === 'lossless') return 'SQ 无损';
+        if (quality === 'master') return '臻品母带';
+        if (quality === 'atmos_master') return '臻品全景声';
+        if (quality === 'dolby') return '杜比全景声';
+    } else if (providerId === 'netease') {
+        if (quality === 'high') return '极高';
+        if (quality === 'master') return '超清母带';
+        if (quality === 'jyeffect') return '高清臻音';
+        if (quality === 'sky') return '沉浸环绕声';
+        if (quality === 'vivid') return '臻音全景声';
+        if (quality === 'dolby') return '杜比全景声';
+    } else if (providerId === 'kugou') {
+        if (quality === 'jyeffect') return '蝰蛇超清';
+        if (quality === 'sky') return '蝰蛇全景声';
+        if (quality === 'master') return '蝰蛇母带';
+    }
+    return GLOBAL_QUALITY_LABELS[quality] ?? quality;
+}
+
+/**
+ * Maps any global user preference into the closest valid tier that a given online provider understands,
+ * without mutating the user's persisted global preference.
+ */
+export function resolvePlatformTargetQuality(
+    providerId: OnlineProviderId | string | undefined,
+    preferred: AudioQualityPreference,
+): AudioQualityPreference {
+    if (!providerId) return preferred;
+    if (providerId === 'qq') {
+        if (preferred === 'jyeffect') return 'hires';
+        if (preferred === 'sky' || preferred === 'vivid') return 'atmos_master';
+        return preferred;
+    }
+    if (providerId === 'netease') {
+        if (preferred === 'atmos_master') return 'vivid';
+        return preferred;
+    }
+    if (providerId === 'kugou') {
+        if (preferred === 'master' || preferred === 'atmos_master') return 'hires';
+        if (preferred === 'vivid' || preferred === 'dolby') return 'sky';
+        return preferred;
+    }
+    if (providerId === 'qishui') {
+        if (['master', 'jyeffect', 'atmos_master', 'sky', 'vivid', 'dolby'].includes(preferred)) {
+            return 'hires';
+        }
+        return preferred;
+    }
+    if (providerId === 'bodian') {
+        if (['hires', 'master', 'jyeffect', 'atmos_master', 'sky', 'vivid', 'dolby'].includes(preferred)) {
+            return 'lossless';
+        }
+        return preferred;
+    }
+    // LX / custom or unknown providers: keep basic 4-tier compatibility for non-4-tier preferences
+    if (['master', 'jyeffect', 'atmos_master', 'sky', 'vivid', 'dolby'].includes(preferred)) {
+        return 'hires';
+    }
+    return preferred;
+}
+
+function makeOption(
+    id: AudioQualityPreference,
+    providerId: OnlineProviderId | string | undefined,
+    dimension: QualityDimension,
+    subtitle: string,
+    availability: QualityOptionAvailability,
+    customAvailabilityText?: string,
+): PlatformQualityOption {
+    return {
+        id,
+        label: getQualityLabelForProvider(id, providerId),
+        subtitle,
+        dimension,
+        availability,
+        availabilityText: customAvailabilityText ?? AVAILABILITY_TEXT[availability],
+        selectable: availability === 'available' || availability === 'unverified',
+    };
+}
+
+/**
+ * Builds the capability list for the currently playing song & provider.
+ */
+export function getPlatformQualityOptions(
+    song: SongResult | null | undefined,
+    ctx: QualityCapabilityContext = {},
+): PlatformQualityOption[] {
+    if (!song) return [];
+    const ref = getPlaybackSourceRef(song);
+    if (ref.kind !== 'online') return [];
+
+    const providerId = ref.providerId;
+    const specs = new Set(normalizeCatalogAudioSpecs(song.catalogAudioSpecs) ?? []);
+    const hasCatalogSpecs = specs.size > 0;
+    const providerData = ref.providerData as Record<string, unknown> | undefined;
+
+    if (providerId === 'qq') {
+        const file = (providerData?.file && typeof providerData.file === 'object')
+            ? providerData.file as Record<string, unknown>
+            : undefined;
+        const hasDolbyCatalog = specs.has('dolby') || Number(file?.size_dolby ?? 0) > 0;
+        const hasHiresCatalog = specs.has('hires') || Number(file?.size_hires ?? 0) > 0;
+        const hasLosslessCatalog = hasHiresCatalog || specs.has('lossless')
+            || Number(file?.size_flac ?? 0) > 0 || Number(file?.size_ape ?? 0) > 0;
+
+        return [
+            makeOption('standard', 'qq', 'conventional', '128kbps MP3 / AAC', 'available'),
+            makeOption('high', 'qq', 'conventional', '320kbps MP3', 'available'),
+            makeOption(
+                'lossless', 'qq', 'lossless', 'FLAC · 16bit / 44.1kHz',
+                hasCatalogSpecs && !hasLosslessCatalog && !file ? 'unverified' : 'available',
+            ),
+            makeOption(
+                'hires', 'qq', 'lossless', 'FLAC · 24bit / 96kHz+',
+                file && Number(file.size_hires ?? 0) === 0 ? 'song-unsupported' : 'available',
+            ),
+            makeOption(
+                'master', 'qq', 'master', '臻品母带 AI00（需超级会员）',
+                ctx.hasAccount === false ? 'entitlement-required' : 'unverified',
+                ctx.hasAccount === false ? '未登录或无超级会员权限' : '需超级会员 · 视歌曲支持',
+            ),
+            makeOption(
+                'atmos_master', 'qq', 'spatial', '臻品全景声（需超级会员）',
+                ctx.hasAccount === false ? 'entitlement-required' : 'unverified',
+                ctx.hasAccount === false ? '未登录或无超级会员权限' : '需超级会员 · 视歌曲支持',
+            ),
+            makeOption(
+                'dolby', 'qq', 'spatial', 'E-AC-3 JOC 空间音频',
+                file && !hasDolbyCatalog ? 'song-unsupported'
+                    : ctx.dolbySupported === false ? 'device-unsupported'
+                    : 'unverified',
+                file && !hasDolbyCatalog ? '当前歌曲无杜比音轨' : '视歌曲与设备解码支持',
+            ),
+        ];
+    }
+
+    if (providerId === 'netease') {
+        const hasMaster = specs.has('master');
+        const hasHires = hasMaster || specs.has('hires');
+        const hasLossless = hasHires || specs.has('lossless');
+        const hasJyeffect = specs.has('jyeffect');
+        const hasSky = specs.has('sky');
+        const hasDolby = specs.has('dolby');
+
+        return [
+            makeOption('standard', 'netease', 'conventional', '128kbps MP3', 'available'),
+            makeOption('high', 'netease', 'conventional', '320kbps MP3 / AAC', 'available'),
+            makeOption(
+                'lossless', 'netease', 'lossless', 'FLAC 无损',
+                hasCatalogSpecs && !hasLossless ? 'song-unsupported' : 'available',
+            ),
+            makeOption(
+                'hires', 'netease', 'lossless', '24bit / 96kHz+ FLAC',
+                hasCatalogSpecs && !hasHires ? 'song-unsupported' : 'available',
+            ),
+            makeOption(
+                'jyeffect', 'netease', 'master', '高清臻音（空间感增强）',
+                hasCatalogSpecs && !hasJyeffect ? 'song-unsupported' : 'available',
+            ),
+            makeOption(
+                'master', 'netease', 'master', '超清母带（最高 24bit / 192kHz）',
+                hasCatalogSpecs && !hasMaster ? 'song-unsupported' : 'available',
+            ),
+            makeOption(
+                'sky', 'netease', 'spatial', '沉浸环绕声（5.1 / 立体声）',
+                hasCatalogSpecs && !hasSky ? 'song-unsupported' : 'available',
+            ),
+            makeOption(
+                'vivid', 'netease', 'spatial', '臻音全景声',
+                'unverified',
+                '视歌曲与黑胶 VIP 权限',
+            ),
+            makeOption(
+                'dolby', 'netease', 'spatial', '杜比全景声',
+                hasCatalogSpecs && !hasDolby ? 'song-unsupported'
+                    : ctx.dolbySupported === false ? 'device-unsupported'
+                    : 'unverified',
+            ),
+        ];
+    }
+
+    if (providerId === 'kugou') {
+        return [
+            makeOption('standard', 'kugou', 'conventional', '128kbps MP3', 'available'),
+            makeOption('high', 'kugou', 'conventional', '320kbps MP3', 'available'),
+            makeOption('lossless', 'kugou', 'lossless', 'FLAC 无损', 'available'),
+            makeOption('hires', 'kugou', 'lossless', 'Hi-Res 高解析（视歌曲支持）', 'unverified', '视歌曲与 VIP 权限'),
+            makeOption('jyeffect', 'kugou', 'master', '蝰蛇超清（视歌曲支持）', 'unverified', '视歌曲与 VIP 权限'),
+            makeOption('master', 'kugou', 'master', '蝰蛇母带需专用转码，暂不支持', 'api-unsupported'),
+            makeOption('sky', 'kugou', 'spatial', '蝰蛇全景声（仅部分歌曲支持）', 'unverified', '视歌曲与设备支持'),
+        ];
+    }
+
+    if (providerId === 'qishui') {
+        return [
+            makeOption('standard', 'qishui', 'conventional', '标准音频（明文流）', 'available'),
+            makeOption('high', 'qishui', 'conventional', '高品质（明文流）', 'available'),
+            makeOption('lossless', 'qishui', 'lossless', '无损（部分歌曲仅加密流）', 'available'),
+            makeOption('hires', 'qishui', 'lossless', 'Hi-Res（仅明文可用曲目）', 'unverified', '仅部分曲目提供明文 Hi-Res'),
+        ];
+    }
+
+    if (providerId === 'bodian') {
+        return [
+            makeOption('standard', 'bodian', 'conventional', '128kbps MP3', 'available'),
+            makeOption('high', 'bodian', 'conventional', '320kbps MP3', 'available'),
+            makeOption('lossless', 'bodian', 'lossless', '2000k FLAC 无损', 'available'),
+            makeOption('hires', 'bodian', 'lossless', '波点接口最高提供无损 FLAC', 'api-unsupported'),
+        ];
+    }
+
+    // Fallback for LX / custom providers
+    return [
+        makeOption('standard', providerId, 'conventional', '128kbps', 'available'),
+        makeOption('high', providerId, 'conventional', '320kbps', 'available'),
+        makeOption('lossless', providerId, 'lossless', 'FLAC 无损', 'available'),
+        makeOption('hires', providerId, 'lossless', 'Hi-Res 高解析', 'available'),
+    ];
+}
+
+/**
+ * Compares requested vs actual quality to detect downgrades.
+ * Spatial formats live on an orthogonal axis: getting a stereo track when spatial was requested
+ * is considered a fallback, whereas getting a spatial track when spatial was requested is not.
+ */
+const LINEAR_TIER_RANK: Partial<Record<AudioQualityPreference, number>> = {
+    standard: 0,
+    high: 1,
+    lossless: 2,
+    hires: 3,
+    jyeffect: 3,
+    master: 4,
+    atmos_master: 4,
+};
+
+const SPATIAL_TIERS: ReadonlySet<AudioQualityPreference> = new Set(['sky', 'vivid', 'dolby', 'atmos_master']);
+
+export function isQualityDowngraded(
+    preferred: AudioQualityPreference,
+    actualTier: AudioQualityPreference | undefined,
+): boolean {
+    if (!actualTier) return false;
+    if (SPATIAL_TIERS.has(preferred)) {
+        return !SPATIAL_TIERS.has(actualTier);
+    }
+    const prefRank = LINEAR_TIER_RANK[preferred];
+    const actRank = LINEAR_TIER_RANK[actualTier];
+    if (prefRank === undefined || actRank === undefined) return false;
+    return actRank < prefRank;
+}

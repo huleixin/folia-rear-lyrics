@@ -17,6 +17,7 @@ import { setAudioSrc, setCurrentSong, setPlayQueue, usePlaybackStore } from '../
 
 import { useLxSourceStore } from '../../../stores/useLxSourceStore';
 import { probeAudioSource } from '../../../services/probeAudioSource';
+import { isNativeAudioElement } from '../../../services/nativeAudioElement';
 import { selectPlaybackResolution } from '../../../services/playingAudioFormat';
 
 // src/components/app/playback/createOnlineRecoveryController.ts
@@ -187,7 +188,7 @@ export const createOnlineRecoveryController = ({
                     return { status: 'failed', failure: { ...audioResult.failure, stage: 'refresh' } };
                 }
 
-                if (qualityOverride) {
+                if (qualityOverride && !isNativeAudioElement(audioRef.current)) {
                     await probeAudioSource(audioResult.audioSrc, isCurrent);
                     if (!isCurrent()) return { status: 'stale' };
                 }
@@ -226,7 +227,12 @@ export const createOnlineRecoveryController = ({
                     ? null
                     : Date.now();
                 setAudioSrc(audioResult.audioSrc);
-                return { status: 'recovered' };
+                return {
+                    status: 'recovered',
+                    reportedQuality: audioResult.reportedQuality,
+                    returnedQualityLabel: audioResult.returnedQualityLabel,
+                    qualityFallbackReason: audioResult.qualityFallbackReason,
+                };
             } catch (error) {
                 if (!isCurrent()) return { status: 'stale' };
                 console.error('[App] Failed to recover online playback source', error);

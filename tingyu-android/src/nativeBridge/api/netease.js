@@ -272,15 +272,23 @@ function normalizeLoginInfo(profile, account, body) {
 
 const NETEASE_QUALITY = [
   { level: 'jymaster', br: 999000, label: '超清母带', svip: true, encodeType: 'flac' },
-  { level: 'hires', br: 1999000, label: '高清臻音', svip: true, encodeType: 'flac' },
+  { level: 'dolby', br: 999000, label: '杜比全景声', svip: true, encodeType: 'flac' },
+  { level: 'vivid', br: 999000, label: '臻音全景声', svip: true, encodeType: 'mp3' },
+  { level: 'sky', br: 999000, label: '沉浸环绕声', svip: true, encodeType: 'flac', immerseType: 'c51' },
+  { level: 'jyeffect', br: 999000, label: '高清臻音', svip: true, encodeType: 'flac' },
+  { level: 'hires', br: 1999000, label: 'Hi-Res', svip: true, encodeType: 'flac' },
   { level: 'lossless', br: 999000, label: '无损', svip: false, encodeType: 'flac' },
   { level: 'exhigh', br: 320000, label: '极高', svip: false, encodeType: 'mp3' },
   { level: 'standard', br: 128000, label: '标准', svip: false, encodeType: 'mp3' },
 ];
 
 function normalizeQualityPreference(value) {
-  value = String(value || '').toLowerCase();
+  value = String(value || '').toLowerCase().trim();
   if (value === 'jymaster' || value === 'master' || value === 'svip') return 'jymaster';
+  if (value === 'dolby') return 'dolby';
+  if (value === 'vivid') return 'vivid';
+  if (value === 'sky') return 'sky';
+  if (value === 'jyeffect') return 'jyeffect';
   if (value === 'hires' || value === 'hi-res' || value === 'highres' || value === 'highest') return 'hires';
   if (value === 'lossless' || value === 'flac' || value === 'sq') return 'lossless';
   if (value === 'exhigh' || value === 'high' || value === '320k' || value === 'hq') return 'exhigh';
@@ -289,10 +297,16 @@ function normalizeQualityPreference(value) {
 }
 
 function qualityCandidates(pref) {
-  const order = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
-  const idx = order.indexOf(normalizeQualityPreference(pref));
+  const normalized = normalizeQualityPreference(pref);
+  const linearOrder = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
+  if (['dolby', 'vivid', 'sky', 'jyeffect'].includes(normalized)) {
+    const special = NETEASE_QUALITY.find((q) => q.level === normalized);
+    const fallback = NETEASE_QUALITY.filter((q) => ['hires', 'lossless', 'exhigh', 'standard'].includes(q.level));
+    return special ? [special, ...fallback] : fallback;
+  }
+  const idx = linearOrder.indexOf(normalized);
   const start = idx >= 0 ? idx : 1;
-  return NETEASE_QUALITY.filter((q) => order.indexOf(q.level) >= start);
+  return linearOrder.slice(start).map((level) => NETEASE_QUALITY.find((q) => q.level === level)).filter(Boolean);
 }
 
 function extractAccountPayload(body) {
@@ -549,7 +563,9 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
       try {
         // Asking for flac while requesting a 320k mp3 level is what pushes NetEase into returning
         // a 30-second trial even though the account can stream that level in full.
-        const v1 = await api('/api/song/enhance/player/url/v1', { ids: `[${songId}]`, level: q.level, encodeType: q.encodeType }, cookie);
+        const payload = { ids: `[${songId}]`, level: q.level, encodeType: q.encodeType };
+        if (q.immerseType) payload.immerseType = q.immerseType;
+        const v1 = await api('/api/song/enhance/player/url/v1', payload, cookie);
         d = v1.data && v1.data[0];
       } catch (err) {
         lastError = err;

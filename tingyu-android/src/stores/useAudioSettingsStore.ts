@@ -8,6 +8,7 @@
 
 import { create } from 'zustand';
 import type { AudioQualityPreference } from '../types/onlineMusic';
+import { isAudioQualityPreference } from '../services/onlineMusic/qualityCapabilities';
 import { type QueueAddBehavior } from '../types';
 import { getAudioEqualizerCustomSlotIndex, isAudioEqualizerCustomSlotId, readStoredAudioEqualizerSettings, resolveAudioEqualizerSettings, writeStoredAudioEqualizerSettings, type AudioEqualizerModeId, type AudioEqualizerSettings } from '../utils/audioEqualizer';
 import { AUDIO_SOUND_PRESETS } from '../utils/audioPresets';
@@ -69,7 +70,7 @@ export const DEFAULT_MEDIA_CACHE_LIMIT_GB = 5;
 export type AudioQuality = AudioQualityPreference;
 
 export const resolveStoredAudioQuality = (saved: string | null): AudioQuality => (
-    saved === 'standard' || saved === 'lossless' || saved === 'hires' ? saved : 'high'
+    isAudioQualityPreference(saved) ? saved : 'high'
 );
 
 /**

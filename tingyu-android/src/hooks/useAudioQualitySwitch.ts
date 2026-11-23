@@ -5,8 +5,13 @@ import { usePlaybackStore } from '../stores/usePlaybackStore';
 import type { OnlineRecoveryOptions, OnlineRecoveryResult } from '../types/playbackFailure';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { PlayerState } from '../types';
-import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { getPlaybackSongKey, getOnlineProviderIdForSong } from '../utils/appPlaybackGuards';
 import { diagnosticEvent } from '../services/diagnostics/diagnosticLog';
+import {
+    getQualityLabelForProvider,
+    isQualityDowngraded,
+    resolvePlatformTargetQuality,
+} from '../services/onlineMusic/qualityCapabilities';
 
 // src/hooks/useAudioQualitySwitch.ts
 export function useAudioQualitySwitch(recover: (options: OnlineRecoveryOptions) => Promise<OnlineRecoveryResult>) {
@@ -47,10 +52,37 @@ export function useAudioQualitySwitch(recover: (options: OnlineRecoveryOptions) 
             if (!alive || useAudioToolsStore.getState().request !== request || !isCurrentSong()) return;
             if (result.status === 'recovered') {
                 useAudioSettingsStore.getState().setAudioQuality(request.quality);
+                const providerId = song ? getOnlineProviderIdForSong(song) ?? undefined : undefined;
+                const effectiveTarget = resolvePlatformTargetQuality(providerId, request.quality);
+                const actualTier = result.reportedQuality;
+                if (actualTier && isQualityDowngraded(effectiveTarget, actualTier)) {
+                    const actualLabel = result.returnedQualityLabel
+                        || getQualityLabelForProvider(actualTier, providerId);
+                    const targetLabel = getQualityLabelForProvider(request.quality, providerId);
+                    const reasonDesc = result.qualityFallbackReason === 'entitlement'
+                        ? '当前账号无该音质权限'
+                        : result.qualityFallbackReason === 'device-unsupported'
+                            ? '当前设备不支持该音质解码'
+                            : result.qualityFallbackReason === 'request-failed'
+                                ? '高音质请求失败'
+                                : '当前歌曲未提供该音质';
+                    useAudioToolsStore.setState({
+                        notice: `未达到首选「${targetLabel}」（${reasonDesc}），当前播放「${actualLabel}」`,
+                    });
+                } else {
+                    useAudioToolsStore.setState({ notice: '' });
+                }
             } else if (result.status === 'not-attempted' && !song) {
                 useAudioSettingsStore.getState().setAudioQuality(request.quality);
             } else if (result.status === 'failed') {
-                useAudioToolsStore.setState({ error: errorText });
+                const detail = result.failure?.reason === 'not-signed-in' || result.failure?.reason === 'session-expired'
+                    ? '：请先登录对应平台账号'
+                    : result.failure?.reason === 'membership-required' || result.failure?.reason === 'entitlement-required'
+                        ? '：当前账号无该音质权限'
+                        : result.failure?.reason === 'network' || result.failure?.reason === 'timeout'
+                            ? '：网络请求超时或失败'
+                            : '';
+                useAudioToolsStore.setState({ error: `${errorText}${detail}` });
             } else if (result.status === 'not-attempted') {
                 useAudioToolsStore.setState({ error: '当前播放暂时无法切换音质，请重新播放歌曲后重试' });
             }

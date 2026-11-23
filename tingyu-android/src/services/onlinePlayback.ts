@@ -63,8 +63,20 @@ export async function loadOnlineSongAudioSource(
         if (!(options.isCurrent?.() ?? options.retry?.isCurrent?.() ?? true)) return {kind:'failed',failure:{reason:'unknown',stage:options.stage??'resolve-url'}};
         if(persistent){
             registerCachedAudioFormat(song,persistent.url,persistent.format??null);
-            registerPlaybackResolution(song,persistent.url,null,true,persistent.providerId);
-            return {kind:'ok',audioSrc:persistent.url,replayGain:persistent.originalRecording?(song.replayGain??prefetched?.replayGain??await getCachedSongReplayGain(song)):undefined};
+            registerPlaybackResolution(song,persistent.url,{
+                url:persistent.url,
+                fetchedAt:Date.now(),
+                quality:persistent.reportedQuality??audioQuality,
+                ...(persistent.reportedQuality?{reportedQuality:persistent.reportedQuality}:{}),
+                ...(persistent.qualityFallbackReason?{qualityFallbackReason:persistent.qualityFallbackReason}:{}),
+            },true,persistent.providerId);
+            return {
+                kind:'ok',
+                audioSrc:persistent.url,
+                replayGain:persistent.originalRecording?(song.replayGain??prefetched?.replayGain??await getCachedSongReplayGain(song)):undefined,
+                reportedQuality:persistent.reportedQuality,
+                qualityFallbackReason:persistent.qualityFallbackReason,
+            };
         }
         let cachedAudioBlob: Blob | null = null;
         try {
@@ -152,7 +164,14 @@ export async function loadOnlineSongAudioSource(
                 const replayGain = applyOnlineAudioSourceMetadata(song, source?.replayGain).replayGain;
                 // 预取条目只在成功时更新；失败永不回写。
                 updatePrefetchedAudioUrl(song, url, audioQuality, replayGain);
-                return { kind: 'ok', audioSrc: url, replayGain };
+                return {
+                    kind: 'ok',
+                    audioSrc: url,
+                    replayGain,
+                    reportedQuality: source?.reportedQuality,
+                    returnedQualityLabel: source?.returnedQualityLabel,
+                    qualityFallbackReason: source?.qualityFallbackReason,
+                };
             }
             failure = classifyMissingAudioUrl(source?.url, { stage, providerId });
             console.warn('[OnlinePlayback] Provider returned no playable audio URL', failure.reason);

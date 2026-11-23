@@ -2429,7 +2429,7 @@ export default function App() {
     const stableNativeToolsHandlers = useMemo<NativeToolsHandlers>(() => ({
         seek: seconds => nativeSeekRef.current(seconds),
         like: () => nativeLikeRef.current(),
-        switchQuality: (quality: 'standard' | 'high' | 'lossless' | 'hires') => {
+        switchQuality: quality => {
             useAudioToolsStore.getState().switchQuality(quality);
         },
         lyrics: {

@@ -1,9 +1,13 @@
 import { create } from 'zustand';
 import { audioCodecName, cleanFormat, describePlayingAudioFormat, resolvePlayingQualityLevel } from '../utils/actualAudioFormat';
-import { QUALITY_LABELS } from '../stores/useAudioToolsStore';
+import {
+    getQualityLabelForProvider,
+    isQualityDowngraded,
+    resolvePlatformTargetQuality,
+} from './onlineMusic/qualityCapabilities';
 import type { SongResult } from '../types';
 import type { AudioTrackFormat, NativeAudioSpec } from '../types/nativeAudio';
-import type { AudioQualityPreference, OmniAudioSource } from '../types/onlineMusic';
+import type { AudioQualityFallbackReason, AudioQualityPreference, OmniAudioSource } from '../types/onlineMusic';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
 
 // src/services/playingAudioFormat.ts
@@ -92,9 +96,14 @@ export function selectPlayingAudioFormat(song: SongResult | null | undefined, ur
         bitsPerSample: native.bitsPerSample ?? fallback.bitsPerSample };
 }
 
-const tierRank = {standard: 0, high: 1, lossless: 2, hires: 3, master: 4};
-const reasonText = {unsupported: '当前接口未提供该档位', entitlement: '平台明确返回权限限制',
-    'request-failed': '较高档位请求失败', unconfirmed: '原因未确认'};
+const reasonText: Record<AudioQualityFallbackReason, string> = {
+    'unsupported': '当前歌曲或接口未提供该档位',
+    'entitlement': '当前账号无对应权限',
+    'device-unsupported': '当前设备不支持该格式解码',
+    'request-failed': '高音质请求失败',
+    'cached': '使用已缓存的较低音质音频',
+    'unconfirmed': '平台返回了较低档位',
+};
 
 export function playbackQualityDetails(song: SongResult | null | undefined, url: string | null | undefined,
     preferred: AudioQualityPreference, state = usePlayingAudioFormat.getState()) {
@@ -102,25 +111,63 @@ export function playbackQualityDetails(song: SongResult | null | undefined, url:
     const resolution = selectPlaybackResolution(song, url, state);
     const quality = resolvePlayingQualityLevel(format);
     const native = state.native;
-    const verifiedMaster = !!url && resolution?.reportedQuality === 'master' && !!native && native.source?.url === url
-        && native.nativeUrl === url && quality?.level === 'hires';
-    const level = verifiedMaster ? 'master' : quality?.level;
     const ref = song ? getPlaybackSourceRef(song) : null;
     const providerId = resolution?.providerId ?? (ref?.kind === 'online' ? ref.providerId : undefined);
-    const incompleteHiResProof = preferred === 'hires' && level === 'flac'
+    const effectiveTarget = ref?.kind === 'online' ? resolvePlatformTargetQuality(providerId, preferred) : preferred;
+
+    const reportedQuality = resolution?.reportedQuality;
+    const verifiedNativeStream = !!url && !!native && native.source?.url === url && native.nativeUrl === url;
+    const verifiedMaster = verifiedNativeStream && reportedQuality === 'master' && quality?.level === 'hires';
+    const verifiedSignature = verifiedNativeStream && (
+        reportedQuality === 'jyeffect' || reportedQuality === 'atmos_master'
+        || reportedQuality === 'sky' || reportedQuality === 'vivid' || reportedQuality === 'dolby'
+    );
+
+    const level = verifiedMaster ? 'master' : quality?.level;
+    const incompleteHiResProof = effectiveTarget === 'hires' && level === 'flac'
         && !(format?.sampleRate && format.sampleRate <= 48000)
         && !(format?.bitsPerSample && format.bitsPerSample < 24);
-    const actualTier = level === 'flac' ? 'lossless' : level === 'hq' ? 'high'
-        : level === 'spatial' || (level === 'standard' && !format?.bitrate) ? undefined : level;
-    const lower = ref?.kind === 'online' && !incompleteHiResProof
-        && (actualTier ? tierRank[actualTier] < tierRank[preferred] : level === 'standard' && tierRank[preferred] >= tierRank.lossless);
-    const status = lower
-        ? `已降级 · ${resolution?.cached ? '使用已缓存音频' : reasonText[resolution?.qualityFallbackReason ?? 'unconfirmed']}`
-        : incompleteHiResProof && ref?.kind === 'online' ? '音轨规格不足，无法确认是否降级'
-        : format ? resolution?.cached ? '已确认 · 缓存播放' : '已确认源音轨' : '实际音质未确认';
+    const actualTier: AudioQualityPreference | undefined =
+        verifiedMaster ? 'master'
+        : verifiedSignature ? reportedQuality
+        : level === 'flac' ? 'lossless'
+        : level === 'hq' ? 'high'
+        : level === 'spatial' ? 'dolby'
+        : level === 'standard' && !format?.bitrate ? undefined
+        : level === 'hires' ? 'hires'
+        : level === 'standard' ? 'standard'
+        : undefined;
+
+    const tierForCompare = actualTier ?? (reportedQuality && !incompleteHiResProof ? reportedQuality : undefined);
+    const lower = ref?.kind === 'online' && !incompleteHiResProof && (
+        isQualityDowngraded(effectiveTarget, tierForCompare)
+        || (level === 'standard' && isQualityDowngraded(effectiveTarget, 'standard'))
+    );
+    const reportedDowngraded = ref?.kind === 'online' && !!reportedQuality && isQualityDowngraded(effectiveTarget, reportedQuality);
+
+    const preferredLabel = getQualityLabelForProvider(preferred, providerId);
+    const reportedLabel = reportedQuality ? getQualityLabelForProvider(reportedQuality, providerId) : '';
+
+    const status = ref?.kind === 'local'
+        ? (format ? '本地原文件解码' : '本地文件')
+        : (lower || reportedDowngraded)
+            ? `未达到首选 · ${resolution?.cached && !resolution?.qualityFallbackReason ? '使用已缓存音频' : reasonText[resolution?.qualityFallbackReason ?? 'unconfirmed']}`
+            : incompleteHiResProof && ref?.kind === 'online'
+                ? '音轨规格不足，无法确认是否达到 Hi-Res'
+                : format
+                    ? (resolution?.cached ? `已达到${reportedLabel || '当前音质'} · 缓存播放` : `已达到${reportedLabel || preferredLabel}`)
+                    : '实际音质未确认';
+
+    const shortLabel = verifiedMaster || verifiedSignature
+        ? getQualityLabelForProvider(reportedQuality!, providerId)
+        : level === 'hires'
+            ? 'Hi-Res'
+            : audioCodecName(format);
+
     return {
         level,
-        shortLabel: verifiedMaster ? '超清母带' : level === 'hires' ? 'Hi-Res' : audioCodecName(format),
+        shortLabel,
+        preferredLabel,
         actual: describePlayingAudioFormat(format),
         specs: format ? [
             audioCodecName(format),
@@ -133,8 +180,8 @@ export function playbackQualityDetails(song: SongResult | null | undefined, url:
         providerId,
         providerConfirmed: !!resolution?.providerId,
         status,
-        reportedQuality: resolution?.reportedQuality,
-        reportedLabel: resolution?.reportedQuality === 'master' ? '超清母带'
-            : resolution?.reportedQuality ? QUALITY_LABELS[resolution.reportedQuality] : '',
+        downgraded: lower || reportedDowngraded,
+        reportedQuality,
+        reportedLabel,
     };
 }

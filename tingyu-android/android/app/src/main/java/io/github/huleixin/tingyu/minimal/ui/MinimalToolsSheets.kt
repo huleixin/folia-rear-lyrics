@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.huleixin.tingyu.minimal.MinimalPlayerCommands
+import io.github.huleixin.tingyu.minimal.MinimalQualityOption
 import io.github.huleixin.tingyu.minimal.MinimalToolActions
 import io.github.huleixin.tingyu.minimal.MinimalTools
 import io.github.huleixin.tingyu.chrome.liquidPanel
@@ -234,13 +235,119 @@ internal fun CheckGlyph(color: Color, modifier: Modifier = Modifier) {
 // ---- 音质页 ----
 
 private val QUALITY_LABELS = listOf("标准", "高品质", "无损", "Hi-Res")
+private val LEGACY_QUALITY_IDS = listOf("standard", "high", "lossless", "hires")
+private val QUALITY_SECTIONS = listOf(
+    "conventional" to "常规音质",
+    "lossless" to "无损与高解析度",
+    "master" to "母带及特色音质",
+    "spatial" to "空间音频",
+)
 
 private fun currentLabelOf(current: String): String = when (current) {
     "standard" -> "标准"
     "high" -> "高品质"
     "lossless" -> "无损"
     "hires" -> "Hi-Res"
+    "master" -> "母带"
+    "jyeffect" -> "高清臻音"
+    "atmos_master" -> "臻品全景声"
+    "sky" -> "沉浸环绕声"
+    "vivid" -> "臻音全景声"
+    "dolby" -> "杜比全景声"
     else -> ""
+}
+
+@Composable
+private fun QualityOptionCard(
+    option: MinimalQualityOption,
+    selected: Boolean,
+    enabled: Boolean,
+    theme: ToolsTheme,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val active = enabled && option.selectable
+    val titleColor = when {
+        selected -> theme.accent
+        active -> theme.text
+        else -> theme.muted.copy(alpha = 0.65f)
+    }
+    Column(
+        modifier
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) theme.accent.copy(alpha = 0.12f) else theme.card)
+            .border(
+                1.dp,
+                if (selected) theme.accent.copy(alpha = 0.55f) else theme.line,
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = active,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                option.label,
+                color = titleColor,
+                fontSize = 13.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                Spacer(Modifier.width(4.dp))
+                CheckGlyph(theme.accent, Modifier.size(13.dp))
+            }
+        }
+        val sub = if (option.availability != "available" && option.availabilityText.isNotBlank()) {
+            option.availabilityText
+        } else {
+            option.subtitle
+        }
+        if (sub.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                sub,
+                color = theme.muted.copy(alpha = if (active) 0.85f else 0.6f),
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QualityDetailRow(label: String, value: String, theme: ToolsTheme, highlight: Color? = null) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            label,
+            color = theme.muted,
+            fontSize = 12.sp,
+            modifier = Modifier.width(72.dp),
+        )
+        Text(
+            value,
+            color = highlight ?: theme.text,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 @Composable
@@ -253,13 +360,18 @@ fun MinimalQualitySheet(
 ) {
     val theme = toolsTheme(light)
     val quality = tools.quality
+    val options = if (quality.options.isNotEmpty() || quality.local) {
+        quality.options
+    } else {
+        LEGACY_QUALITY_IDS.mapIndexed { idx, id ->
+            MinimalQualityOption(id = id, label = QUALITY_LABELS[idx], dimension = if (idx < 2) "conventional" else "lossless")
+        }
+    }
     ToolsSheetScaffold(
         title = "音质",
-        subtitle = "切换后保留播放位置；可用音质由音源和账号决定",
+        subtitle = if (quality.local) "本地或外部音频按原文件播放，不重新编码" else "切换后保留播放位置；可用音质由音源和账号决定",
         light = light,
-        // 四档音质选择与音效入口按内容自适应。
-        // 不再拖一大块空白。超小屏 / 大字体超过上限时仍可滚动，不裁切内容。
-        heightFraction = 0.42f,
+        heightFraction = if (quality.local) 0.42f else 0.72f,
         onClose = onClose,
     ) {
         Column(
@@ -269,66 +381,79 @@ fun MinimalQualitySheet(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val currentLabel = currentLabelOf(quality.current)
-            listOf(0 to 1, 2 to 3).forEach { (left, right) ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(left, right).forEach { index ->
-                        val label = QUALITY_LABELS[index]
-                        val selected = label == currentLabel
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) theme.accent.copy(alpha = 0.12f) else theme.card)
-                                .border(
-                                    1.dp,
-                                    if (selected) theme.accent.copy(alpha = 0.55f) else theme.line,
-                                    RoundedCornerShape(12.dp),
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = !quality.local && !quality.switching,
-                                    onClick = { actions.send("qualityPick", index.toDouble()) },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    label,
-                                    color = if (selected) theme.accent else theme.text,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                )
-                                if (selected) CheckGlyph(theme.accent, Modifier.size(14.dp))
+            if (!quality.local) {
+                QUALITY_SECTIONS.forEach { (dimId, dimTitle) ->
+                    val group = options.filter { it.dimension == dimId }
+                    if (group.isNotEmpty()) {
+                        Text(
+                            dimTitle,
+                            color = theme.muted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        group.chunked(2).forEach { pair ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                pair.forEach { option ->
+                                    QualityOptionCard(
+                                        option = option,
+                                        selected = option.id == quality.current,
+                                        enabled = !quality.switching,
+                                        theme = theme,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { actions.sendText("qualityPickId", option.id) },
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
                 }
             }
-            Text(
-                text = "首选：" + quality.currentLabel.ifBlank { "未选择" } +
-                    " · 当前：" + quality.actual.ifBlank { "未知" },
-                color = theme.muted,
-                fontSize = 12.sp,
-            )
-            for (detail in listOfNotNull(
-                quality.source.takeIf { it.isNotBlank() }?.let { "音源 · $it" },
-                quality.reported.takeIf { it.isNotBlank() }?.let { "平台返回 · $it" },
-                quality.specs.takeIf { it.isNotBlank() }?.let { "源音轨 · $it" },
-                quality.status.takeIf { it.isNotBlank() },
-            )) Text(detail, color = theme.muted, fontSize = 12.sp)
+            ToolsCard(theme) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val preferredText = quality.preferredLabel.ifBlank {
+                        quality.currentLabel.ifBlank { currentLabelOf(quality.current).ifBlank { "未选择" } }
+                    }
+                    QualityDetailRow("首选", preferredText, theme)
+                    QualityDetailRow("当前", quality.actual.ifBlank { "未知" }, theme)
+                    if (quality.source.isNotBlank()) {
+                        QualityDetailRow("音源", quality.source, theme)
+                    }
+                    if (quality.reported.isNotBlank()) {
+                        QualityDetailRow("平台返回", quality.reported, theme)
+                    }
+                    if (quality.specs.isNotBlank()) {
+                        QualityDetailRow("源音轨", quality.specs, theme)
+                    }
+                    if (quality.status.isNotBlank()) {
+                        QualityDetailRow(
+                            "状态",
+                            quality.status,
+                            theme,
+                            highlight = if (quality.downgraded) theme.accent else null,
+                        )
+                    }
+                }
+            }
+            if (quality.notice.isNotBlank()) {
+                Text(quality.notice, color = theme.accent, fontSize = 12.sp)
+            }
             if (quality.error.isNotBlank()) {
                 Text(quality.error, color = theme.danger, fontSize = 12.sp)
             }
             if (quality.switching) {
-                Text("正在切换音质…", color = theme.muted, fontSize = 12.sp)
+                Text("正在准备新音质，原音频继续播放…", color = theme.muted, fontSize = 12.sp)
             }
             ToolsCard(theme) {
                 ToolsEntryRow(theme, "音效调节器", "均衡器与音频效果", onClick = onOpenEffects)
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }

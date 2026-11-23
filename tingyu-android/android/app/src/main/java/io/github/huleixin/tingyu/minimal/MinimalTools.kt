@@ -10,18 +10,33 @@ import org.json.JSONObject
 // 与 [MinimalQueue] 同一哲学：状态真身在 JS 的 store 里，这里解析的只是一份带版本号的
 // 快照；行内动作经命令总线发回 JS，由原来的处理器执行。原生不复制任何业务规则。
 
+/** 音质选项条目。 */
+data class MinimalQualityOption(
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val dimension: String = "conventional",
+    val availability: String = "available",
+    val availabilityText: String = "",
+    val selectable: Boolean = true,
+)
+
 /** 音质页的投影。 */
 data class MinimalQualityState(
     val current: String = "",
     val currentLabel: String = "",
+    val preferredLabel: String = "",
     val actual: String = "",
     val specs: String = "",
     val status: String = "",
     val source: String = "",
     val reported: String = "",
     val switching: Boolean = false,
+    val downgraded: Boolean = false,
+    val notice: String = "",
     val error: String = "",
     val local: Boolean = false,
+    val options: List<MinimalQualityOption> = emptyList(),
 )
 
 /** 效果器页的投影。 */
@@ -96,17 +111,39 @@ data class MinimalTools(
             val lyricsJson = value.optJSONObject("lyrics")
             val lxJson = value.optJSONObject("lx")
             if (qualityJson == null || effectsJson == null || lyricsJson == null || lxJson == null) return null
+            val optionsJson = qualityJson.optJSONArray("options")
+            val parsedOptions = if (optionsJson != null) {
+                (0 until optionsJson.length()).mapNotNull { idx ->
+                    val item = optionsJson.optJSONObject(idx) ?: return@mapNotNull null
+                    val optId = item.optString("id", "").take(32)
+                    val optLabel = item.optString("label", "").take(32)
+                    if (optId.isEmpty() || optLabel.isEmpty()) return@mapNotNull null
+                    MinimalQualityOption(
+                        id = optId,
+                        label = optLabel,
+                        subtitle = item.optString("subtitle", "").take(80),
+                        dimension = item.optString("dimension", "conventional").take(24),
+                        availability = item.optString("availability", "available").take(32),
+                        availabilityText = item.optString("availabilityText", "").take(48),
+                        selectable = item.optBoolean("selectable", true),
+                    )
+                }
+            } else emptyList()
             val quality = MinimalQualityState(
                 current = qualityJson.optString("current", ""),
                 currentLabel = qualityJson.optString("currentLabel", ""),
+                preferredLabel = qualityJson.optString("preferredLabel", ""),
                 actual = qualityJson.optString("actual", ""),
                 specs = qualityJson.optString("specs", "").take(120),
-                status = qualityJson.optString("status", "").take(100),
+                status = qualityJson.optString("status", "").take(120),
                 source = qualityJson.optString("source", "").take(60),
                 reported = qualityJson.optString("reported", "").take(32),
                 switching = qualityJson.optBoolean("switching", false),
+                downgraded = qualityJson.optBoolean("downgraded", false),
+                notice = qualityJson.optString("notice", "").take(160),
                 error = qualityJson.optString("error", ""),
                 local = qualityJson.optBoolean("local", false),
+                options = parsedOptions,
             )
             val gains = JSONArray()
             (0 until 10).forEach { index -> gains.put(effectsJson.optJSONArray("gains")?.optInt(index, 0) ?: 0) }

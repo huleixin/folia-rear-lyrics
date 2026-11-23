@@ -1,6 +1,7 @@
 import type { SongResult, UnifiedSong } from '../../types';
 import { getQqChartTracks, getQqNewReleaseCollection, parseQqChartId } from './qqCharts';
 import type {
+    AudioQualityFallbackReason,
     AudioQualityPreference,
     MediaId,
     OnlineMusicProvider,
@@ -11,7 +12,9 @@ import type {
     ProviderUser,
     QrLoginMethod,
     QrLoginState,
+    ReportedAudioQuality,
 } from '../../types/onlineMusic';
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 import { OnlineProviderError } from '../../types/onlineMusic';
 import { createProviderSongMetadata } from '../../utils/songMetadata';
 import { toSafePlaybackUrl } from '../../utils/appPlaybackHelpers';
@@ -119,8 +122,38 @@ const QQ_QUALITY_FALLBACKS: Record<
         { apiQuality: '320', resolvedQuality: 'high' },
         { apiQuality: '128', resolvedQuality: 'standard' },
     ],
-    // The current backend protocol exposes FLAC but no distinct Hi-Res tier.
+    // Standalone qq-music-api exposes FLAC as its top non-extension tier.
     hires: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    master: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    jyeffect: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    atmos_master: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    sky: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    vivid: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    dolby: [
         { apiQuality: 'flac', resolvedQuality: 'lossless' },
         { apiQuality: '320', resolvedQuality: 'high' },
         { apiQuality: '128', resolvedQuality: 'standard' },
@@ -409,8 +442,11 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             return await requestQq<any>('music_play', params);
         }
     };
+    const targetQuality = resolvePlatformTargetQuality('qq', quality);
     const bundled = hasQqExtensionSession();
-    const candidates = bundled ? [{apiQuality: quality, resolvedQuality: quality}] : QQ_QUALITY_FALLBACKS[quality];
+    const candidates = bundled
+        ? [{ apiQuality: targetQuality, resolvedQuality: targetQuality }]
+        : QQ_QUALITY_FALLBACKS[targetQuality];
     for (const candidate of candidates) {
         try {
             const response = await requestPlay({
@@ -426,15 +462,31 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             const url = toSafePlaybackUrl(String(direct?.url || fallback?.url || ''));
             if (url) {
                 const level = String(entry?.level ?? '');
-                const reportedQuality: AudioQualityPreference | undefined = level === 'exhigh' ? 'high' : level === 'aac' ? 'standard'
-                    : level === 'hires' || level === 'lossless' || level === 'standard' ? level : undefined;
+                const reportedQuality: ReportedAudioQuality | undefined =
+                    level === 'exhigh' ? 'high'
+                    : level === 'aac' ? 'standard'
+                    : level === 'master' || level === 'atmos_master' || level === 'dolby'
+                        || level === 'hires' || level === 'lossless' || level === 'standard'
+                        ? level
+                        : undefined;
+                const rawReason = entry?.qualityFallbackReason;
+                const fallbackReason: AudioQualityFallbackReason | undefined =
+                    rawReason === 'unsupported' || rawReason === 'entitlement' || rawReason === 'request-failed'
+                        ? rawReason
+                        : !bundled && isQualityDowngraded(targetQuality, reportedQuality ?? candidate.resolvedQuality)
+                            ? 'unsupported'
+                            : isQualityDowngraded(targetQuality, reportedQuality)
+                                ? 'unconfirmed'
+                                : undefined;
                 return {
                     url,
                     fetchedAt: Date.now(),
                     quality: reportedQuality ?? candidate.resolvedQuality,
+                    requestedQuality: targetQuality,
                     qualityVerified: false,
-                    ...(reportedQuality ? {reportedQuality} : {}),
-                    ...(!bundled && quality === 'hires' ? {qualityFallbackReason:'unsupported' as const} : {}),
+                    ...(reportedQuality ? { reportedQuality } : {}),
+                    ...(entry?.quality ? { returnedQualityLabel: String(entry.quality) } : {}),
+                    ...(fallbackReason ? { qualityFallbackReason: fallbackReason } : {}),
                 };
             }
             if (entry && typeof entry === 'object') {

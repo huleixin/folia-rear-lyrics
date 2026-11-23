@@ -43,7 +43,7 @@ import { proxyNativeRemoteAudioUrl } from '../nativeRemoteAudio';
 import { notePlaybackStreamInfo } from '../../utils/mediaDiagnostics';
 import { isConnectionResetMessage, isNetworkFailureMessage } from '../../../shared/networkErrorText.mjs';
 
-// src/services/onlineMusic/neteaseProvider.ts
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 
 export const toNeteaseId = (id: MediaId): number => {
     const numericId = Number(id);
@@ -54,6 +54,7 @@ export const toNeteaseId = (id: MediaId): number => {
 const mapQuality = (quality: AudioQualityPreference): string => {
     if (quality === 'standard') return 'standard';
     if (quality === 'high') return 'exhigh';
+    if (quality === 'master') return 'jymaster';
     return quality;
 };
 
@@ -64,6 +65,10 @@ function returnedNeteaseQuality(level: unknown): ReportedAudioQuality | undefine
         case 'lossless': return 'lossless';
         case 'hires': return 'hires';
         case 'jymaster': return 'master';
+        case 'jyeffect': return 'jyeffect';
+        case 'sky': return 'sky';
+        case 'vivid': return 'vivid';
+        case 'dolby': return 'dolby';
         default: return undefined;
     }
 }
@@ -418,11 +423,15 @@ export const neteaseProvider: OnlineMusicProvider = {
             return raw ? normalizeNeteaseSong(raw) : null;
         },
         async getAudioSource(song, quality) {
-            const tiers = ['hires','lossless','high','standard'] as const;
+            const targetQuality = resolvePlatformTargetQuality('netease', quality);
+            const linearTiers: readonly AudioQualityPreference[] = ['master', 'hires', 'lossless', 'high', 'standard'];
+            const tiers: readonly AudioQualityPreference[] = (targetQuality === 'jyeffect' || targetQuality === 'sky' || targetQuality === 'vivid' || targetQuality === 'dolby')
+                ? [targetQuality, 'hires', 'lossless', 'high', 'standard']
+                : linearTiers.slice(Math.max(0, linearTiers.indexOf(targetQuality)));
             let response: any;
             let fallbackReason: AudioQualityFallbackReason | undefined;
-            let requested = quality;
-            for (const tier of tiers.slice(tiers.indexOf(quality))) {
+            let requested: AudioQualityPreference = targetQuality;
+            for (const tier of tiers) {
                 requested = tier;
                 try {
                     response = await neteaseApi.getSongUrl(toNeteaseId(song.id), mapQuality(tier));
@@ -455,14 +464,20 @@ export const neteaseProvider: OnlineMusicProvider = {
                 trial: Boolean(raw?.freeTrialInfo),
             });
             const reportedQuality = returnedNeteaseQuality(raw?.level);
-            const qualityFallbackReason = fallbackReason ?? (raw?.qualityFallbackReason === 'entitlement' || raw?.qualityFallbackReason === 'request-failed' ? raw.qualityFallbackReason as AudioQualityFallbackReason : undefined);
+            const explicitReason = raw?.qualityFallbackReason === 'entitlement' || raw?.qualityFallbackReason === 'request-failed'
+                ? raw.qualityFallbackReason as AudioQualityFallbackReason
+                : undefined;
+            const qualityFallbackReason = fallbackReason
+                ?? explicitReason
+                ?? (isQualityDowngraded(targetQuality, reportedQuality) ? 'unsupported' : undefined);
             return {
                 url: await proxyNativeRemoteAudioUrl(url),
                 fetchedAt: Date.now(),
-                quality: reportedQuality === 'master' ? 'hires' : reportedQuality ?? requested,
+                quality: reportedQuality ?? requested,
+                requestedQuality: targetQuality,
                 qualityVerified: false,
-                ...(reportedQuality ? {reportedQuality} : {}),
-                ...(qualityFallbackReason ? {qualityFallbackReason} : {}),
+                ...(reportedQuality ? { reportedQuality } : {}),
+                ...(qualityFallbackReason ? { qualityFallbackReason } : {}),
                 ...(trackGain === undefined ? {} : { replayGain: { trackGain } }),
             };
         },

@@ -11,9 +11,33 @@ import type {
 
 export type MediaId = string | number;
 export type OnlineProviderId = 'netease' | (string & {});
-export type AudioQualityPreference = 'standard' | 'high' | 'lossless' | 'hires';
-export type ReportedAudioQuality = AudioQualityPreference | 'master';
-export type AudioQualityFallbackReason = 'unsupported' | 'entitlement' | 'request-failed' | 'unconfirmed';
+export type AudioQualityPreference =
+    | 'standard'
+    | 'high'
+    | 'lossless'
+    | 'hires'
+    | 'master'
+    | 'jyeffect'
+    | 'atmos_master'
+    | 'sky'
+    | 'vivid'
+    | 'dolby';
+export type ReportedAudioQuality = AudioQualityPreference;
+export type AudioQualityFallbackReason =
+    | 'unsupported'
+    | 'entitlement'
+    | 'device-unsupported'
+    | 'request-failed'
+    | 'cached'
+    | 'unconfirmed';
+export type QualityDimension = 'conventional' | 'lossless' | 'master' | 'spatial';
+export type QualityOptionAvailability =
+    | 'available'
+    | 'song-unsupported'
+    | 'entitlement-required'
+    | 'device-unsupported'
+    | 'api-unsupported'
+    | 'unverified';
 export type ProviderCatalogEntityKind = 'album' | 'artist' | 'playlist';
 
 export interface ProviderCatalogRef {
@@ -97,7 +121,13 @@ export interface ProviderAudioSource {
     qualityVerified?: boolean;
     /** Explicit playable response tier, independent of the decoded audio format. */
     reportedQuality?: ReportedAudioQuality;
+    /** Provider-native label for the returned quality (e.g. 臻品母带, 超清母带, 蝰蛇全景声). */
+    returnedQualityLabel?: string;
+    /** Actual quality requested from the upstream provider after capability/fallback mapping. */
+    requestedQuality?: AudioQualityPreference;
     qualityFallbackReason?: AudioQualityFallbackReason;
+    /** Trust level of the quality metadata. */
+    qualityVerification?: 'verified-native' | 'verified-provider' | 'unverified';
     url: string;
     fetchedAt: number;
     expiresAt?: number;

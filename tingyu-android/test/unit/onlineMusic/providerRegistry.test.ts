@@ -137,14 +137,14 @@ describe('online music provider registry', () => {
         });
         expect(getPlaybackSongKey(kugouSong)).toBe('online:partial-test:ABC123');
         expect(getPlaybackSongKey(legacySong)).toBe('online:netease:123');
-        expect(getSongResourceCacheKey('audio', kugouSong)).toBe('audio_online:partial-test:ABC123');
+        expect(getSongResourceCacheKey('audio', kugouSong)).toBe('audio_q_high_online:partial-test:ABC123');
 
         const canonicalKugouSong = {
             ...kugouSong,
             sourceRef: { ...kugouSong.sourceRef, providerId: 'kugou' },
         };
         expect(getSongResourceCacheKey('cover', canonicalKugouSong)).toBe('cover_v2_online:kugou:ABC123');
-        expect(getSongResourceCacheKey('audio', canonicalKugouSong)).toBe('audio_online:kugou:ABC123');
+        expect(getSongResourceCacheKey('audio', canonicalKugouSong)).toBe('audio_q_high_online:kugou:ABC123');
     });
 
     it('preserves the cloud variant when migrating legacy NetEase cloud songs', () => {

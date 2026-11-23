@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.playback;
 
 import android.media.MediaFormat;
+import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import com.getcapacitor.JSObject;
 import java.nio.ByteBuffer;
@@ -14,14 +15,37 @@ final class SourceAudioFormat {
         if (format == null || format.sampleMimeType == null || !format.sampleMimeType.startsWith("audio/")) return null;
         JSObject result = new JSObject().put("mime", format.sampleMimeType);
         if (format.codecs != null) result.put("codecs", format.codecs);
+        if (format.containerMimeType != null) result.put("container", format.containerMimeType);
         if (format.sampleRate > 0) result.put("sampleRate", format.sampleRate);
         if (format.channelCount > 0) result.put("channels", format.channelCount);
         if (format.averageBitrate > 0) result.put("bitrate", format.averageBitrate);
         if ("audio/flac".equals(format.sampleMimeType) && !format.initializationData.isEmpty()) {
             int bits = flacDepth(format.initializationData.get(0), format.sampleRate);
             if (bits > 0) result.put("bitsPerSample", bits);
+        } else if ("audio/raw".equals(format.sampleMimeType) && isWavContainer(format.containerMimeType)) {
+            int bits = pcmBitDepth(format.pcmEncoding);
+            if (bits > 0) result.put("bitsPerSample", bits);
         }
         return result;
+    }
+
+    private static boolean isWavContainer(String containerMimeType) {
+        if (containerMimeType == null) return false;
+        String lower = containerMimeType.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("wav") || lower.contains("wave");
+    }
+
+    static int pcmBitDepth(int pcmEncoding) {
+        switch (pcmEncoding) {
+            case C.ENCODING_PCM_8BIT: return 8;
+            case C.ENCODING_PCM_16BIT: return 16;
+            case C.ENCODING_PCM_24BIT:
+            case C.ENCODING_PCM_24BIT_BIG_ENDIAN: return 24;
+            case C.ENCODING_PCM_32BIT:
+            case C.ENCODING_PCM_32BIT_BIG_ENDIAN:
+            case C.ENCODING_PCM_FLOAT: return 32;
+            default: return 0;
+        }
     }
 
     static JSONObject fromExtractor(MediaFormat format) throws org.json.JSONException {

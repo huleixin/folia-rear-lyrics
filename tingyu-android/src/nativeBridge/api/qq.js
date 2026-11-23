@@ -82,15 +82,20 @@ const QQ_SMARTBOX_URL = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg';
 
 function normalizeQualityPreference(value) {
   const raw = String(value || '').toLowerCase().trim();
-  if (['jymaster', 'master', 'studio', 'svip', 'highest'].includes(raw)) return 'jymaster';
-  if (['hires', 'hi-res', 'highres', 'zhenyin', 'spatial'].includes(raw)) return 'hires';
-  if (['lossless', 'flac', 'sq'].includes(raw)) return 'lossless';
-  if (['exhigh', 'high', '320', '320k', 'hq'].includes(raw)) return 'exhigh';
-  if (['standard', 'normal', '128', '128k', 'std'].includes(raw)) return 'standard';
+  if (['jymaster', 'master', 'studio', 'svip', 'highest', 'ai00'].includes(raw)) return 'master';
+  if (['atmos_master', 'zhenpin_atmos', 'q000', 'q0m0'].includes(raw)) return 'atmos_master';
+  if (['dolby', 'd00a', 'dl00', 'atmos'].includes(raw)) return 'dolby';
+  if (['hires', 'hi-res', 'highres', 'zhenyin', 'spatial', 'rs01'].includes(raw)) return 'hires';
+  if (['lossless', 'flac', 'sq', 'f000'].includes(raw)) return 'lossless';
+  if (['exhigh', 'high', '320', '320k', 'hq', 'm800'].includes(raw)) return 'exhigh';
+  if (['standard', 'normal', '128', '128k', 'std', 'm500'].includes(raw)) return 'standard';
   return 'hires';
 }
 
 const QQ_QUALITY_CANDIDATE_TEMPLATES = [
+  { prefix: 'AI00', ext: '.flac', level: 'master', label: '臻品母带' },
+  { prefix: 'Q000', ext: '.flac', level: 'atmos_master', label: '臻品全景声' },
+  { prefix: 'D00A', ext: '.mp4', level: 'dolby', label: '杜比全景声' },
   { prefix: 'RS01', ext: '.flac', level: 'hires', label: 'Hi-Res FLAC' },
   { prefix: 'F000', ext: '.flac', level: 'lossless', label: '无损 FLAC' },
   { prefix: 'M800', ext: '.mp3', level: 'exhigh', label: '320k MP3' },
@@ -98,11 +103,19 @@ const QQ_QUALITY_CANDIDATE_TEMPLATES = [
   { prefix: 'C400', ext: '.m4a', level: 'aac', label: 'AAC/M4A' },
 ];
 
+const QQ_LINEAR_LEVELS = new Set(['master', 'hires', 'lossless', 'exhigh', 'standard', 'aac']);
+
 function qualityCandidatesFrom(target, candidates) {
   target = normalizeQualityPreference(target);
-  let start = candidates.findIndex((item) => item.level === target);
+  const linear = candidates.filter((item) => QQ_LINEAR_LEVELS.has(item.level));
+  if (target === 'atmos_master' || target === 'dolby') {
+    const special = candidates.find((item) => item.level === target);
+    const fallback = linear.filter((item) => item.level !== 'master');
+    return special ? [special, ...fallback] : fallback;
+  }
+  let start = linear.findIndex((item) => item.level === target);
   if (start < 0) start = 0;
-  return candidates.slice(start);
+  return linear.slice(start);
 }
 
 function playbackRestriction(provider, category, message, action, extra) {
@@ -911,12 +924,32 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
   if (purl) {
     const sip = (data.sip && data.sip[0]) || 'https://ws.stream.qqmusic.qq.com/';
     const fileMeta = fileCandidates.find((item) => item.filename === info.filename) || {};
+    const actualLevel = fileMeta.level || '';
+    let qualityFallbackReason;
+    if (actualLevel && actualLevel !== requestedQuality) {
+      const targetCandidates = fileCandidates.filter((item) => item.level === requestedQuality);
+      const targetRows = targetCandidates
+        .map((candidate) => infos.find((row) => row && row.filename === candidate.filename))
+        .filter(Boolean);
+      const fileInfo = detailMeta && detailMeta.file;
+      if (requestedQuality === 'hires' && fileInfo && Number(fileInfo.size_hires) === 0) {
+        qualityFallbackReason = 'unsupported';
+      } else if (requestedQuality === 'dolby' && fileInfo && Number(fileInfo.size_dolby) === 0) {
+        qualityFallbackReason = 'unsupported';
+      } else if (targetRows.some((row) => Number(row.result || row.code || row.errtype) === 104003)) {
+        qualityFallbackReason = 'entitlement';
+      } else {
+        qualityFallbackReason = musicKey ? 'unsupported' : 'entitlement';
+      }
+    }
     return {
       provider: 'qq',
       url: sip + purl,
       trial: false,
       playable: true,
-      level: fileMeta.level || '',
+      level: actualLevel,
+      requestedQuality,
+      ...(qualityFallbackReason ? { qualityFallbackReason } : {}),
       quality: fileMeta.label || info.filename || '',
       filename: info.filename || '',
       requestedQuality,

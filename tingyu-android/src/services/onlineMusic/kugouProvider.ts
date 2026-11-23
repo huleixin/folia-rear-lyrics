@@ -3,7 +3,9 @@ import { kugouCatalogAudioFields } from './catalogAudioSpecs';
 import { KUGOU_PLAYLIST_PAGE_SIZE, readKugouPlaylistInClientOrder } from './kugouPlaylistOrder';
 import {
     OnlineProviderError,
+    type AudioQualityFallbackReason,
     type AudioQualityPreference,
+    type ReportedAudioQuality,
     type ChorusRange,
     type JsonValue,
     type MediaId,
@@ -39,7 +41,7 @@ import {
     requestKugouLegacyPlayInfo,
 } from './kugouTransport';
 
-// src/services/onlineMusic/kugouProvider.ts
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 
 /** 一次取链的总预算：超过就认输并报错，别把播放器无限期挂在加载态。 */
 const KUGOU_PLAY_TOTAL_BUDGET_MS = 25000;
@@ -758,14 +760,41 @@ const normalizeKugouSearchSongs = (rawItems: any[]): UnifiedSong[] => {
 };
 
 const qualityValue = (quality: AudioQualityPreference): string => ({
-    standard: '128', high: '320', lossless: 'flac', hires: 'high',
-})[quality];
+    standard: '128',
+    high: '320',
+    lossless: 'flac',
+    hires: 'high',
+    master: 'high',
+    jyeffect: 'viper_clear',
+    atmos_master: 'high',
+    sky: 'viper_atmos',
+    vivid: 'viper_atmos',
+    dolby: 'viper_atmos',
+})[quality] ?? '320';
 
 const QUALITY_FALLBACKS: Record<AudioQualityPreference, AudioQualityPreference[]> = {
     standard: ['standard'],
     high: ['high', 'standard'],
     lossless: ['lossless', 'high', 'standard'],
     hires: ['hires', 'lossless', 'high', 'standard'],
+    master: ['hires', 'lossless', 'high', 'standard'],
+    jyeffect: ['jyeffect', 'hires', 'lossless', 'high', 'standard'],
+    atmos_master: ['hires', 'lossless', 'high', 'standard'],
+    sky: ['sky', 'hires', 'lossless', 'high', 'standard'],
+    vivid: ['sky', 'hires', 'lossless', 'high', 'standard'],
+    dolby: ['sky', 'hires', 'lossless', 'high', 'standard'],
+};
+
+const returnedKugouQuality = (level: unknown): ReportedAudioQuality | undefined => {
+    switch (level) {
+        case 'standard': return 'standard';
+        case 'exhigh': case 'high': return 'high';
+        case 'lossless': return 'lossless';
+        case 'hires': return 'hires';
+        case 'jyeffect': case 'viper_clear': return 'jyeffect';
+        case 'sky': case 'viper_atmos': return 'sky';
+        default: return undefined;
+    }
 };
 
 const qualityFallbacks = (quality: AudioQualityPreference): AudioQualityPreference[] => QUALITY_FALLBACKS[quality];
@@ -1146,9 +1175,8 @@ export const kugouProvider: OnlineMusicProvider = {
         async getAudioSource(song, quality) {
             const sourceRef = song.sourceRef?.kind === 'online' ? song.sourceRef : null;
             const hash = String(sourceRef?.providerData?.hash || sourceRef?.mediaId || song.kgHash || song.id).toUpperCase();
-            // The Android gateway has SQ, HQ and standard hashes. Its "high" alias is 320k, not Hi-Res.
-            const limitedToSq = isAndroidNativeRuntime() && quality === 'hires' && sourceRef?.variant !== 'cloud';
-            const qualities = sourceRef?.variant === 'cloud' ? [quality] : qualityFallbacks(limitedToSq ? 'lossless' : quality);
+            const targetQuality = resolvePlatformTargetQuality('kugou', quality);
+            const qualities = sourceRef?.variant === 'cloud' ? [targetQuality] : qualityFallbacks(targetQuality);
             const albumId = String(sourceRef?.providerData?.albumId || '');
             const albumAudioId = String(sourceRef?.providerData?.albumAudioId || '');
             // 每档音质最多两种请求变体，桥侧单次请求最坏也要十几秒：不加总预算的话，一首取不到
@@ -1223,12 +1251,18 @@ export const kugouProvider: OnlineMusicProvider = {
                                 variant: requestVariant.name,
                                 quality: candidateQuality,
                             });
+                            const reportedQuality = returnedKugouQuality(valueOf(data, 'level') ?? valueOf(response, 'level')) ?? candidateQuality;
+                            const fallbackReason: AudioQualityFallbackReason | undefined = isQualityDowngraded(targetQuality, reportedQuality)
+                                ? 'unsupported'
+                                : undefined;
                             return {
                                 // Preserve the upstream candidate here; the shared playback transport normalizes its scheme.
                                 url,
                                 fetchedAt: Date.now(),
-                                quality: candidateQuality,
-                                ...(limitedToSq ? {qualityFallbackReason:'unsupported' as const} : {}),
+                                quality: reportedQuality,
+                                requestedQuality: targetQuality,
+                                reportedQuality,
+                                ...(fallbackReason ? { qualityFallbackReason: fallbackReason } : {}),
                                 ...(replayGain ? { replayGain } : {}),
                             };
                         }
@@ -1304,7 +1338,9 @@ export const kugouProvider: OnlineMusicProvider = {
                             url: legacyUrl,
                             fetchedAt: Date.now(),
                             quality: 'standard',
-                            ...(limitedToSq ? {qualityFallbackReason:'unsupported' as const} : {}),
+                            reportedQuality: 'standard',
+                            requestedQuality: targetQuality,
+                            ...(isQualityDowngraded(targetQuality, 'standard') ? { qualityFallbackReason: 'unsupported' as const } : {}),
                         };
                     }
                     const legacyStatus = valueOf(legacyResponse, 'status') ?? valueOf(dataOf(legacyResponse), 'status');

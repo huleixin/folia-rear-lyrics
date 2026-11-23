@@ -13,6 +13,14 @@ import { AUDIO_SOUND_PRESETS } from '../utils/audioPresets';
 import { createNeutralAudioEffects } from '../utils/audioEffects';
 import { AUDIO_EQUALIZER_CUSTOM_SLOT_IDS, isAudioEqualizerCustomSlotId, getAudioEqualizerCustomSlotIndex } from '../utils/audioEqualizer';
 import type { SongResult } from '../types';
+import type { AudioQualityPreference } from '../types/onlineMusic';
+import {
+    getPlatformQualityOptions,
+    isAudioQualityPreference,
+    type PlatformQualityOption,
+} from './onlineMusic/qualityCapabilities';
+import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
+import { getPlaybackSourceRef } from '../utils/appPlaybackGuards';
 
 // src/services/nativeMinimalTools.ts
 //
@@ -35,7 +43,7 @@ export type NativeToolsHandlers = {
     seek?: (seconds: number) => void;
     like?: () => void;
     /** 音质切换（走 useAudioToolsStore 的请求链，由 useAudioQualitySwitch 真正执行）。 */
-    switchQuality: (quality: 'standard' | 'high' | 'lossless' | 'hires') => void;
+    switchQuality: (quality: AudioQualityPreference) => void;
     /** 歌词工具的处理器，来自播放面板模型（与 WebView 歌词工具同一批函数）。 */
     lyrics: {
         currentSong: SongResult | null;
@@ -59,14 +67,18 @@ export type NativeToolsSnapshot = {
     quality: {
         current: string;
         currentLabel: string;
+        preferredLabel: string;
         actual: string;
         specs: string;
         status: string;
         source: string;
         reported: string;
         switching: boolean;
+        downgraded: boolean;
+        notice: string;
         error: string;
         local: boolean;
+        options: PlatformQualityOption[];
     };
     effects: {
         enabled: boolean;
@@ -151,9 +163,17 @@ function buildQualitySnapshot() {
     const { currentSong: song, audioSrc } = usePlaybackStore.getState();
     const local = song ? isLocalPlaybackSong(song) || !!resolveNavidromePlaybackCarrier(song) : false;
     const details = playbackQualityDetails(song, audioSrc, settings.audioQuality);
+    const sourceRef = song ? getPlaybackSourceRef(song) : null;
+    const account = sourceRef?.kind === 'online'
+        ? useOnlineProviderAccountStore.getState().accounts[sourceRef.providerId]
+        : undefined;
+    const options = local ? [] : getPlatformQualityOptions(song, {
+        hasAccount: account ? account.status === 'authenticated' : undefined,
+    });
     return {
         current: settings.audioQuality,
         currentLabel: QUALITY_LABELS[settings.audioQuality] ?? settings.audioQuality,
+        preferredLabel: details.preferredLabel,
         actual: details.actual,
         specs: details.specs,
         status: details.status,
@@ -161,8 +181,11 @@ function buildQualitySnapshot() {
             : local ? resolveNavidromePlaybackCarrier(song) ? 'Navidrome' : '本地音乐' : '',
         reported: details.reportedLabel,
         switching: tools.switching,
+        downgraded: details.downgraded,
+        notice: tools.notice,
         error: tools.error,
         local,
+        options,
     };
 }
 
@@ -378,6 +401,13 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             const quality = qualities[value];
             if (!quality) return false;
             handlers.switchQuality(quality);
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'qualityPickId': {
+            if (!isAudioQualityPreference(text)) return false;
+            handlers.switchQuality(text);
             lastSent = '';
             syncNativeTools();
             return true;

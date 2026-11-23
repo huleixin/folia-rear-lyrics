@@ -29,7 +29,12 @@ export const getSongResourceCacheKey = (kind: SongResourceKind, song: SongResult
         ? 'cover_v2'
         : kind;
     const lxId = kind === 'audio' && sourceRef.kind === 'online' ? selectedLxScript()?.id : null;
-    const variant = lxId ? `lx_${lxId}_${getAudioCacheRoute()}_${quality ?? useAudioSettingsStore.getState().audioQuality}_` : '';
+    const effectiveQuality = quality ?? useAudioSettingsStore.getState().audioQuality;
+    const variant = lxId
+        ? `lx_${lxId}_${getAudioCacheRoute()}_${effectiveQuality}_`
+        : kind === 'audio' && sourceRef.kind === 'online'
+            ? `q_${effectiveQuality}_`
+            : '';
     return `${versionedKind}_${variant}${getPlaybackSongKey(song)}`;
 };
 

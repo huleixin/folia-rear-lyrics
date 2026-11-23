@@ -76,7 +76,7 @@ class PlayerOverlayThemeTest {
             compose.onNodeWithText("音质",substring=false).assertIsDisplayed()
             compose.onNodeWithText("洛雪自定义音源").assertDoesNotExist()
             compose.onNodeWithText("高品质").performClick()
-            assertEquals("qualityPick",events.last())
+            assertEquals("qualityPickId",events.last())
         }
     }
     @Test fun effectsUsesGlobalTheme() {

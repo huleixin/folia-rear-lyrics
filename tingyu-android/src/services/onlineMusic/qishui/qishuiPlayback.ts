@@ -4,6 +4,7 @@ import type { OnlinePlaybackProvider, ProviderAudioSource, ProviderSongAvailabil
 import { normalizeQishuiSong } from './qishuiNormalize';
 import { qishuiSongId } from './qishuiMutations';
 import { QishuiRequestError, requestQishui } from './qishuiTransport';
+import { isQualityDowngraded, resolvePlatformTargetQuality } from '../qualityCapabilities';
 
 // Qishui's playback side: one song's detail by id, its plaintext audio address, and its playability checks.
 // Explicit playability checks are short-lived account facts; playback failures never change them.
@@ -47,8 +48,17 @@ export const qishuiPlayback: OnlinePlaybackProvider = {
         return (await readQishuiSongs([raw]))[0];
     },
     async getAudioSource(song, quality) {
-        const source = await requestQishui<ProviderAudioSource>('audio', { id: qishuiSongId(song), quality });
-        return { ...source, url: await proxyNativeRemoteAudioUrl(source.url) };
+        const targetQuality = resolvePlatformTargetQuality('qishui', quality);
+        const source = await requestQishui<ProviderAudioSource>('audio', { id: qishuiSongId(song), quality: targetQuality });
+        const reportedQuality = source.quality;
+        const downgraded = isQualityDowngraded(targetQuality, reportedQuality);
+        return {
+            ...source,
+            url: await proxyNativeRemoteAudioUrl(source.url),
+            requestedQuality: targetQuality,
+            ...(reportedQuality ? { reportedQuality } : {}),
+            ...(downgraded ? { qualityFallbackReason: 'unsupported' as const } : {}),
+        };
     },
     getAvailability(song) {
         const check = checks.get(qishuiSongId(song));

@@ -809,10 +809,12 @@ describe('qqProvider', () => {
         await expect(qqProvider.playback!.getSongDetail('003rJSwm3TechU')).resolves.toMatchObject({
             qqMid: '003rJSwm3TechU',
         });
-        await expect(qqProvider.playback!.getAudioSource(normalizeQqSong(SEARCH_ITEM), 'lossless')).resolves.toEqual({
+        await expect(qqProvider.playback!.getAudioSource(normalizeQqSong(SEARCH_ITEM), 'lossless')).resolves.toMatchObject({
             url: 'https://audio.example.test/song.mp3',
             fetchedAt: expect.any(Number),
             quality: 'high',
+            requestedQuality: 'lossless',
+            qualityFallbackReason: 'unsupported',
             qualityVerified: false,
         });
         expect(requestMock.mock.calls).toEqual([
@@ -959,10 +961,11 @@ describe('qqProvider', () => {
                 .mockRejectedValueOnce(new OnlineProviderError('network', 'QQMusicApi music_play unreachable: Failed to fetch', 'qq'))
                 .mockResolvedValueOnce(PLAYABLE);
 
-            await expect(qqProvider.playback!.getAudioSource(SONG, 'lossless')).resolves.toEqual({
+            await expect(qqProvider.playback!.getAudioSource(SONG, 'lossless')).resolves.toMatchObject({
                 url: 'https://audio.example.test/song.mp3',
                 fetchedAt: expect.any(Number),
                 quality: 'lossless',
+                requestedQuality: 'lossless',
                 qualityVerified: false,
             });
             expect(requestMock).toHaveBeenCalledTimes(2);
