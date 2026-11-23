@@ -10,7 +10,7 @@ import { resolveNativeQueueWindow } from '../services/nativeQueueWindow';
 import { primeNativeLyricsForSongs } from '../services/nativeLyricPriming';
 import { setNativeAudioQueue } from '../services/nativeAudioElement';
 import { configureNativeQueueSupervisor, installNativeQueueSupervisor, nextNativeQueueGeneration } from '../services/nativeQueueSupervisor';
-import { syncNativePlaylist, syncNativePlaylistMode, syncNeteaseResolverCredentials, syncResolverCredentials, syncKugouResolverCredentials, syncBodianResolverCredentials, syncQishuiResolverCredentials } from '../services/nativePlaylistSync';
+import { syncNativePlaylist, syncNativePlaylistMode } from '../services/nativePlaylistSync';
 import { syncLxScriptToNative } from '../services/lxNativeScriptSync';
 import type { LocalSong, SongResult } from '../types';
 import type { PlaybackNavigationOptions } from '../types/appPlayback';
@@ -67,14 +67,9 @@ export function useNativeQueuedPlayback(
     useEffect(() => {
         if (!enabled || context !== 'main') return;
         void syncNativePlaylist({ song, queue, loop, shuffle, quality, localSongs });
-        void syncResolverCredentials();
-        void syncNeteaseResolverCredentials();
-        void syncKugouResolverCredentials();
-        void syncBodianResolverCredentials();
-        void syncQishuiResolverCredentials();
         // 阶段 B（洛雪）：脚本本身也要交给原生，否则后台没人能跑它。
         void syncLxScriptToNative();
-    }, [enabled, context, song, queue, loop, shuffle, quality, lx, localSongs]);
+    }, [enabled, context, song, queue, loop, shuffle, quality, lx, localSongs, gainMode]);
 
     // 只改模式也要单独同步：换代次会作废在飞的原生解析，避免"已切单曲循环还去取下一首"。
     useEffect(() => {
@@ -127,6 +122,8 @@ export function useNativeQueuedPlayback(
         };
         // Remove already resolved successors before replacing a source route.
         if(queueSourceRevision.current!==lx){queueSourceRevision.current=lx;void send([], 'unknown', true);}
+        // Browser pre-resolution is only an optional Automix enhancement. Native owns normal refill.
+        if (!mixing) return () => abort.abort();
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
         let retries = 0;
         // Reads live store state so a retry heals against the queue as it is now, not as it was

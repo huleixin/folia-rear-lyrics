@@ -106,7 +106,7 @@ describe('nativePlaylistSync', () => {
         const queue = [local, song(localId)];
         const options = { song: local, queue, loop: 'off', shuffle: false, quality: 'high' } as const;
         await syncNativePlaylist(options);
-        expect(lastPlaylist().tracks[0]).not.toHaveProperty('providerData');
+        expect(lastPlaylist().tracks[0].providerData).not.toHaveProperty('localAudioRef');
         await syncNativePlaylist({ ...options, localSongs: [{ id: localId, nativeAudioRef: '42' }] as never });
         expect(setNativePlaylist).toHaveBeenCalledTimes(2);
         expect(lastPlaylist().tracks[0]).toMatchObject({
@@ -126,7 +126,7 @@ describe('nativePlaylistSync', () => {
             .toEqual(['online:qq:a', 'online:qq:b', 'online:qq:c']);
         expect(payload.mode).toBe('off');
         expect(payload.tracks[0].providerId).toBe('qq');
-        expect(payload.tracks[0].providerData).toEqual({ mediaMid: 'mm-a', fallbackArtists: ['artist'],audioCacheRoute:getAudioCacheRoute(),audioCacheKeys:Object.fromEntries((['standard','high','lossless','hires'] as const).map(q=>[q,getPersistentAudioKey(queue[0],q)])) });
+        expect(payload.tracks[0].providerData).toEqual({ mediaMid: 'mm-a', fallbackArtists: ['artist'], replayGain: 1, audioCacheRoute:getAudioCacheRoute(),audioCacheKeys:Object.fromEntries((['standard','high','lossless','hires'] as const).map(q=>[q,getPersistentAudioKey(queue[0],q)])) });
         // 契约是**毫秒**。这首歌 200 秒 → 200000ms。老测试断言 200（秒），正是因为它在
         // 保护错误的契约，真机上才一路绿灯地把卡片时长发成 200ms。
         expect(payload.tracks[0].durationMs).toBe(200_000);

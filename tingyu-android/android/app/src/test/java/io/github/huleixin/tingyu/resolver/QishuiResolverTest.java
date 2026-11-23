@@ -27,6 +27,16 @@ import org.junit.Test;
  * （host v95-…365yg.com）—— 这正是 url_player_info 兜底路径必须存在的原因。
  */
 public class QishuiResolverTest {
+    @Test public void readsMirroredDeviceIdentityAndRejectsExpiredSessionWithoutBrowser() throws Exception {
+        JSONObject current = new JSONObject(QishuiResolver.playbackSession(
+            "{\"ticket\":\"test-current\",\"expiresAt\":200}", "test-device", "{\"ticket\":\"old\"}", 100));
+        assertEquals("test-current", current.optString("ticket"));
+        assertEquals("test-device", current.optString("deviceId"));
+        JSONObject expired = new JSONObject(QishuiResolver.playbackSession(
+            "{\"ticket\":\"expired\",\"expiresAt\":80}", "test-device", "{\"ticket\":\"old\"}", 100));
+        assertFalse(expired.has("ticket"));
+        assertEquals("test-device", expired.optString("deviceId"));
+    }
 
     @Test
     public void commonParamsCarryTheCarSdkIdentity() {

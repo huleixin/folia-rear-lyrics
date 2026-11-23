@@ -15,7 +15,7 @@ vi.mock('@/services/nativeLocalMusic',()=>({nativeAudioUrlForRef:async(ref:strin
 vi.mock('@/services/nativePlaybackBridge',()=>({buildNativePlaybackPayload:(s:any)=>({title:s.name,artist:'Artist',album:'Album',coverUrl:'',duration:s.durationMs})}));
 vi.mock('@/services/hostExtensionHooks',()=>({hasBeforePlayHook:()=>bridge.hook}));
 vi.mock('@/services/shufflePlayback',()=>({shufflePlayback:{active:()=>false,setEnabled:()=>{},setSuspended:()=>{}}}));
-it('hands resolved upcoming tracks to native before EOF and adopts a background transition without reopening the stage',async()=>{
+it('adopts a native auto-transition without browser resource resolution or reopening the stage',async()=>{
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
     const old=usePlaybackStore.getState(),settings=useAudioSettingsStore.getState(),root=createRoot(document.createElement('div'));
     const queue=[1,2,3,4].map(id=>({id,name:`Song ${id}`,sourceRef:{kind:'online',providerId:'qq',mediaId:id},artists:[],durationMs:200000} as any));
@@ -25,8 +25,9 @@ it('hands resolved upcoming tracks to native before EOF and adopts a background 
         usePlaybackStore.setState({currentSong:queue[0],playQueue:queue,audioSrc:'https://test.example/1.mp3',activePlaybackContext:'main',isFmMode:false});
         useAudioSettingsStore.setState({loopMode:'off',shuffleEnabled:false});
         await act(async()=>{root.render(h(Probe));});
-        expect(bridge.stage.mock.calls.at(-1)![1].map((t:any)=>t.uri)).toEqual(['https://test.example/2.mp3','https://test.example/3.mp3','https://test.example/4.mp3']);
-        const key=bridge.stage.mock.calls.at(-1)![1][0].songKey;
+        expect(bridge.stage).not.toHaveBeenCalled();
+        expect(bridge.resolve).not.toHaveBeenCalled();
+        const key='online:qq:2';
         bridge.stage.mockClear();
         await act(async()=>{useLxSourceStore.setState(state=>({revision:state.revision+1,extensionEnabled:false}));});
         expect(bridge.stage.mock.calls.some(call=>call[1].length===0&&(call as unknown as [unknown,unknown,{invalidateResolved?:boolean}])[2]?.invalidateResolved===true)).toBe(true);

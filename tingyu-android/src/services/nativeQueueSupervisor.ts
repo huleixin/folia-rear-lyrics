@@ -31,6 +31,7 @@ let localSongs: LocalSong[] = [];
 let inflight: Promise<void> | null = null;
 let lastRunAt = 0;
 let installed = false;
+let browserFallbackAnchor = '';
 
 /**
  * Window ids are persisted so a WebView reload cannot hand the native player a *lower*
@@ -103,6 +104,7 @@ export const replenishNativeQueue = async (reason: string, songKey: string): Pro
                 shuffleActive: shufflePlayback.active(),
                 signal: controller.signal,
                 isCurrent: () => !controller.signal.aborted && (target?.() ?? null) === element,
+                maxResolved: 1,
             });
             if (controller.signal.aborted || (target?.() ?? null) !== element) return;
             await setNativeAudioQueue(element, window.tracks, {
@@ -110,6 +112,7 @@ export const replenishNativeQueue = async (reason: string, songKey: string): Pro
                 continues: window.continues,
                 verdict: window.verdict,
                 generation: nextNativeQueueGeneration(),
+                browserFallback: true,
             });
             // Lyrics for the tracks just handed over: cache reads only, so a background
             // auto-advance can publish the right timeline without waking React.
@@ -127,14 +130,17 @@ export const replenishNativeQueue = async (reason: string, songKey: string): Pro
 
 const onNativeSignal = (event: Event): void => {
     const state = (event as CustomEvent<NativeAudioState | undefined>).detail;
-    void replenishNativeQueue('native-signal', state?.songKey ?? '');
+    browserFallbackAnchor = state?.songKey ?? '';
+    if (browserFallbackAnchor) void replenishNativeQueue('native-signal', browserFallbackAnchor);
 };
 
 const onForeground = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     // Returning to the foreground is exactly when a drained window must be refilled: the user
     // is looking, and the previous attempts may have happened while the renderer was frozen.
-    void replenishNativeQueue('foreground', '');
+    const current = usePlaybackStore.getState().currentSong;
+    if (browserFallbackAnchor && current && getPlaybackSongKey(current) === browserFallbackAnchor)
+        void replenishNativeQueue('foreground', browserFallbackAnchor);
 };
 
 /** Install once; the listener survives every render because it holds no React state. */

@@ -215,7 +215,7 @@ public class CrossSourceContinuationTest {
         continuation.consider(engine, "drained");
         assertEquals("paused user must never be overridden", 0, engine.adopted.size());
         assertEquals(BackgroundContinuation.Decision.STOP, BackgroundContinuation.decide(
-            new BackgroundContinuation.Facts(0, true, true, 600_000L, true, true, true)));
+            new BackgroundContinuation.Facts(0, true, true, true, true, true)));
     }
 
     /** 音源失败不互相传染：网易云解析连续失败只熔断网易云那一首，QQ 继续正常。 */

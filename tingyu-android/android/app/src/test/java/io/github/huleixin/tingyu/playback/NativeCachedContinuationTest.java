@@ -99,9 +99,15 @@ public class NativeCachedContinuationTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(1, player.getMediaItemCount());
         player.setPlayWhenReady(true);
-        continuation.consider(engine, "background-tick");
+        java.util.List<String> browserCommands = new java.util.ArrayList<>();
+        engine.listen(state -> {
+            if (state.optString("type").equals("queue-request") || state.optString("type").equals("queue-wait"))
+                browserCommands.add(state.optString("type"));
+        });
+        NativeAudioEngine.logicalPlaylistChanged();
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(2, player.getMediaItemCount());
+        assertTrue("native cached successor must not request browser refill", browserCommands.isEmpty());
         MediaItem adopted = player.getMediaItemAt(1);
         assertEquals(next.songKey, adopted.mediaId);
         assertEquals(Uri.fromFile(file), adopted.localConfiguration.uri);

@@ -290,8 +290,11 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             // 原生据此判定"没有上一首"，而不是拿列表里的前一条冒充。
             NativePlaylist.Track previous=trackOf(call.getData().optJSONObject("previous"));
             if(!quality.isEmpty())QualityPreference.set(quality);
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.bootstrapPlatformCookies(
+                NativeAudioEngine::logicalPlaylistChanged);
             long generation=NativePlaylist.get().replace(tracks,mode,loopAll,
-                android.os.SystemClock.elapsedRealtime(),"webview",previous);
+                android.os.SystemClock.elapsedRealtime(),"webview",previous,
+                call.getData().optBoolean("browserBeforePlay",false));
             PlaybackDiagnostics.note("playlist-sync",new JSObject().put("size",tracks.size())
                 .put("mode",mode.name().toLowerCase(java.util.Locale.US)).put("loopAll",loopAll)
                 .put("generation",generation)
@@ -413,8 +416,12 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 java.util.Iterator<String> keys=values.keys();
                 while(keys.hasNext()){String key=keys.next();map.put(key,String.valueOf(values.opt(key)));}
             }
+            long before=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision();
             io.github.huleixin.tingyu.resolver.ResolverCredentials.configure(providerId,map);
-            io.github.huleixin.tingyu.resolver.ResolverRegistry.get().refresh();
+            if(before!=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision()){
+                io.github.huleixin.tingyu.resolver.ResolverRegistry.get().refresh();
+                NativeAudioEngine.logicalPlaylistChanged();
+            }
             // 诊断只记"配了哪些键"，绝不记值。
             PlaybackDiagnostics.note("resolver-credentials",new JSObject().put("provider",providerId)
                 .put("keys",String.join("|",map.keySet())).put("empty",map.isEmpty()));

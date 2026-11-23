@@ -5,6 +5,12 @@ import static org.junit.Assert.*;
 
 // android/app/src/test/java/io/github/huleixin/tingyu/playback/NativeAudioOutputPolicyTest.java
 public class NativeAudioOutputPolicyTest {
+    @Test public void communicationRoutingDoesNotMasqueradeAsATelephonyInterruption(){
+        assertFalse(NativeAudioEngine.isCallOrRingtoneMode(android.media.AudioManager.MODE_IN_COMMUNICATION));
+        assertFalse(NativeAudioEngine.isCallOrRingtoneMode(android.media.AudioManager.MODE_NORMAL));
+        assertTrue(NativeAudioEngine.isCallOrRingtoneMode(android.media.AudioManager.MODE_IN_CALL));
+        assertTrue(NativeAudioEngine.isCallOrRingtoneMode(android.media.AudioManager.MODE_RINGTONE));
+    }
     @Test public void stageEntryExitAndRearVisibilityDoNotReconfigureForegroundOutput(){
         NativeAudioOutputPolicy policy=new NativeAudioOutputPolicy();
         policy.request(true,false);assertEquals(0,policy.change(true));

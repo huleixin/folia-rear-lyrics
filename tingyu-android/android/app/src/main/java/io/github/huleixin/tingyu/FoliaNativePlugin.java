@@ -278,32 +278,26 @@ public class FoliaNativePlugin extends Plugin {
             call.reject("Context unavailable");
             return;
         }
+        String value = readSecureAuthItem(context, key);
+        call.resolve(new JSObject().put("value", value == null ? JSObject.NULL : value));
+    }
+
+    /** Read an existing platform session from the same Keystore-backed storage as login. */
+    public static String readSecureAuthItem(Context context, String key) {
+        if (context == null || !isAllowedSecureAuthKey(key)) return null;
         try {
             String encoded = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE).getString(key, null);
-            JSObject result = new JSObject();
-            if (encoded == null || encoded.isEmpty()) {
-                result.put("value", JSObject.NULL);
-                call.resolve(result);
-                return;
-            }
+            if (encoded == null || encoded.isEmpty()) return null;
             byte[] payload = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
-            if (payload.length <= GCM_IV_BYTES) {
-                result.put("value", JSObject.NULL);
-                call.resolve(result);
-                return;
-            }
+            if (payload.length <= GCM_IV_BYTES) return null;
             byte[] iv = java.util.Arrays.copyOfRange(payload, 0, GCM_IV_BYTES);
             byte[] cipherText = java.util.Arrays.copyOfRange(payload, GCM_IV_BYTES, payload.length);
             javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(javax.crypto.Cipher.DECRYPT_MODE, getOrCreateAuthSecretKey(),
                 new javax.crypto.spec.GCMParameterSpec(GCM_TAG_BITS, iv));
-            String plain = new String(cipher.doFinal(cipherText), java.nio.charset.StandardCharsets.UTF_8);
-            result.put("value", plain);
-            call.resolve(result);
+            return new String(cipher.doFinal(cipherText), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception error) {
-            JSObject result = new JSObject();
-            result.put("value", JSObject.NULL);
-            call.resolve(result);
+            return null;
         }
     }
 
@@ -333,6 +327,8 @@ public class FoliaNativePlugin extends Plugin {
                 .edit()
                 .putString(key, encoded)
                 .commit();
+            if (ok && "qishuiSessionV1".equals(key))
+                io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
             JSObject result = new JSObject();
             result.put("ok", ok);
             call.resolve(result);
@@ -357,6 +353,10 @@ public class FoliaNativePlugin extends Plugin {
             .edit()
             .remove(key)
             .commit();
+        if (ok && "qishuiSessionV1".equals(key)) {
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.clear("qishui");
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+        }
         JSObject result = new JSObject();
         result.put("ok", ok);
         call.resolve(result);

@@ -87,6 +87,29 @@ public final class QishuiResolver implements SourceResolver {
         return new QishuiResolver(ResolverCredentials.value("qishui", "session"));
     }
 
+    static QishuiResolver fromPlaybackSession() {
+        android.content.Context context = io.github.huleixin.tingyu.playback.PlaybackDiagnostics.contextOrNull();
+        String session = io.github.huleixin.tingyu.FoliaNativePlugin.readSecureAuthItem(context, "qishuiSessionV1");
+        String device = io.github.huleixin.tingyu.FoliaNativePlugin.readSecureAuthItem(context, "qishuiDeviceId");
+        return new QishuiResolver(playbackSession(session, device,
+            ResolverCredentials.value("qishui", "session"), System.currentTimeMillis()));
+    }
+
+    static String playbackSession(String stored, String device, String legacy, long now) {
+        try {
+            String raw = stored == null ? legacy : stored;
+            if ((raw == null || raw.isEmpty()) && (device == null || device.isEmpty())) return "";
+            org.json.JSONObject session = raw == null || raw.isEmpty()
+                ? new org.json.JSONObject() : new org.json.JSONObject(raw);
+            if (session.has("expiresAt") && session.optLong("expiresAt", 0) <= now)
+                session = new org.json.JSONObject();
+            if (device != null && !device.isEmpty()) session.put("deviceId", device);
+            return session.toString();
+        } catch (org.json.JSONException ignored) {
+            return "";
+        }
+    }
+
     /** 匿名 client-token 通道恒可尝试（免费曲目）。 */
     public boolean canAttempt() {
         return true;
@@ -295,6 +318,17 @@ public final class QishuiResolver implements SourceResolver {
         return null;
     }
 
+    private static boolean protectedFullAudio(org.json.JSONObject player) {
+        org.json.JSONObject model = player.optJSONObject("full").optJSONObject("video_model_info");
+        org.json.JSONArray items = model == null ? null : videoListOf(model);
+        if (items == null) return false;
+        for (int i = 0; i < items.length(); i++) {
+            org.json.JSONObject item = items.optJSONObject(i);
+            if (item != null && encrypted(item)) return true;
+        }
+        return false;
+    }
+
     /** url_player_info（AWS 签名 GetPlayInfo 的明文兜底，qishui.js:919-920）。 */
     static String urlPlayerInfoUrl(org.json.JSONObject player, String variant) {
         org.json.JSONObject variantInfo = player == null ? null : player.optJSONObject(variant);
@@ -371,16 +405,14 @@ public final class QishuiResolver implements SourceResolver {
             if (player == null) {
                 return SourceResolution.failure("qishui media/mget returned no player_info");
             }
-            java.util.List<Candidate> candidates = new java.util.ArrayList<>();
-            for (String variant : new String[] { "full", "preview" }) {
-                candidates.addAll(candidatesFromVideoModel(player, variant));
-            }
-            // video_model 全加密/无候选时的明文兜底：url_player_info（AWS 签名 GetPlayInfo，
-            // 前台 qishui.js:919-929 的同一条路；匿名也可访问）。
+            if (player.optJSONObject("full") == null)
+                return SourceResolution.failure("qishui preview-only or full playback unavailable");
+            java.util.List<Candidate> candidates = candidatesFromVideoModel(player, "full");
+            // Only the authorized full response can contribute a signed playback URL.
             if (candidates.isEmpty()) {
-                for (String variant : new String[] { "full", "preview" }) {
-                    String playInfoUrl = urlPlayerInfoUrl(player, variant);
-                    if (playInfoUrl.isEmpty()) continue;
+                if (protectedFullAudio(player)) return SourceResolution.failure("qishui full audio is protected");
+                String playInfoUrl = urlPlayerInfoUrl(player, "full");
+                if (!playInfoUrl.isEmpty()) {
                     Request request = new Request.Builder().url(playInfoUrl).header("user-agent", UA).get().build();
                     try (Response response = CLIENT.newCall(request).execute()) {
                         if (response.isSuccessful() && response.body() != null) {

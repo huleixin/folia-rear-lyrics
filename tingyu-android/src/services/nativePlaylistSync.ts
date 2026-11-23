@@ -10,6 +10,8 @@ import { readQqNativeResolverConfig } from './onlineMusic/qqTransport';
 import { LX_PLATFORMS } from './onlineMusic/lxProviders';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
+import { hasBeforePlayHook } from './hostExtensionHooks';
+import { nativeReplayGain } from './nativeAudioProcessing';
 import { primeNativeLyricsForSongs, LYRIC_PRIME_AHEAD } from './nativeLyricPriming';
 import { resolveNativePlayerArtwork, subscribeNativePlayerArtwork } from './nativeCoverThumbnail';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
@@ -61,6 +63,7 @@ interface TingyuPlaybackNative {
         loopAll: boolean;
         quality: AudioQualityPreference;
         tracks: NativePlaylistTrackPayload[];
+        browserBeforePlay: boolean;
         /**
          * 真实播放历史里的上一首。原生用它预取右滑要放入的那张封面，
          * 以及判断"这一下右滑到底能不能切"。没有就不传 —— 不传等于"没有上一首"，
@@ -122,17 +125,18 @@ const selectedSourceId = (providerId: string): string => {
     return platform ? `lx:${platform}` : `${providerId}-original`;
 };
 
-const trackPayload = (song: SongResult, warm = false): NativePlaylistTrackPayload | null => {
+const trackPayload = (song: SongResult, warm = false, playback = false): NativePlaylistTrackPayload | null => {
     const songKey = getPlaybackSongKey(song);
     if (!songKey) return null;
     const ref = getPlaybackSourceRef(song);
     const online = ref?.kind === 'online' ? ref : null;
     const localId = ref.kind === 'local' ? ref.mediaId : '';
-    const localAudioRef = localRefs.get(localId);
+    const localSong = localRecords.get(localId);
+    const localAudioRef = localSong?.nativeAudioRef;
     const providerId = online?.providerId ?? (localId ? 'local' : '');
     const sourceId=localId ? '' : selectedSourceId(providerId);
     const lxAudio=sourceId.startsWith('lx:')||providerId.startsWith('lx-');
-    return {
+    const payload: NativePlaylistTrackPayload = {
         songKey,
         providerId,
         mediaId: online?.mediaId ?? localId,
@@ -151,6 +155,11 @@ const trackPayload = (song: SongResult, warm = false): NativePlaylistTrackPayloa
             fallbackArtists: (song.artists ?? []).map(artist => artist.name).filter(Boolean),
         } as Record<string, unknown> } : localAudioRef ? { providerData: { localAudioRef } } : {}),
     };
+    if (playback) {
+        const replayGain = nativeReplayGain(song, usePlaybackStore.getState().replayGainMode, localSong);
+        payload.providerData = { ...payload.providerData, replayGain };
+    }
+    return payload;
 };
 
 /** Bulk catalogs keep stable URLs and never start artwork decoding. */
@@ -204,7 +213,7 @@ const previousSong = (
 
 let lastSignature = '';
 let lastLocalSongs: readonly LocalSong[] | undefined;
-let localRefs = new Map<string, string>();
+let localRecords = new Map<string, LocalSong>();
 let activeArtwork = new Set<string>();
 let artworkTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -224,10 +233,7 @@ export const syncNativePlaylist = async (options: {
     const { song, queue, loop, shuffle, quality, localSongs } = options;
     if (localSongs && localSongs !== lastLocalSongs) {
         lastLocalSongs = localSongs;
-        localRefs = new Map();
-        for (const local of localSongs) {
-            if (local.nativeAudioRef) localRefs.set(local.id, local.nativeAudioRef);
-        }
+        localRecords = new Map(localSongs.map(local => [local.id, local]));
     }
     if(!recoveryReady())return;
     if(song&&keepLiveQueue(queue,getPlaybackSongKey(song),resolveMode(loop,shuffle)))return;
@@ -247,19 +253,20 @@ export const syncNativePlaylist = async (options: {
     activeArtwork = new Set(warmSongs.map(item => artworkOf(item)).filter(Boolean));
     const tracks: NativePlaylistTrackPayload[] = [];
     const seen = new Set<string>();
-    const head = trackPayload(song, true);
+    const head = trackPayload(song, true, true);
     if (head && !complete.some(item => getPlaybackSongKey(item) === currentKey)) {
         tracks.push(head);
         seen.add(head.songKey);
     }
     for (const next of complete) {
-        const payload = trackPayload(next, warmKeys.has(getPlaybackSongKey(next)));
+        const payload = trackPayload(next, warmKeys.has(getPlaybackSongKey(next)), true);
         if (payload && !seen.has(payload.songKey)) {
             tracks.push(payload);
             seen.add(payload.songKey);
         }
     }
     const mode = resolveMode(loop, shuffle);
+    const browserBeforePlay = hasBeforePlayHook();
     // 上一首：封面堆叠右滑要放入的那张，以及"能不能往右滑"的判定。
     const previousPayload = previous ? trackPayload(previous, true) : null;
     const signature = [
@@ -267,7 +274,8 @@ export const syncNativePlaylist = async (options: {
         String(shuffle),
         quality,
         currentKey,
-        JSON.stringify(tracks.map(item => [item.songKey, item.sourceId, item.providerData?.localAudioRef])),
+        JSON.stringify(tracks.map(item => [item.songKey, item.sourceId, item.providerData?.localAudioRef, item.providerData?.replayGain])),
+        String(browserBeforePlay),
         previousPayload?.songKey ?? '',
         ...tracks.filter(item => warmKeys.has(item.songKey)).map(item => item.artwork),
         previousPayload?.artwork ?? '',
@@ -288,6 +296,7 @@ export const syncNativePlaylist = async (options: {
             loopAll: loop === 'all',
             quality,
             tracks,
+            browserBeforePlay,
             ...(previousPayload ? { previous: previousPayload } : {}),
         });
         void syncPlaylistResources(queue.length ? queue : [song], toNativeResourcePayload, currentKey);
@@ -331,12 +340,11 @@ export const syncResolverCredentials = async (): Promise<void> => {
     } catch {
         // 拿不到登录态（未登录/非登录场景）就不传：原生会明确报告缺少凭据。
     }
-    if (!base && !loginCookie) return;
     try {
         const native = getTingyuPlayback<TingyuPlaybackNative>();
         await native.setResolverCredentials({
             providerId: 'qq',
-            values: { base, cookie, cookieAsHeader: 'false', loginCookie },
+            values: base || loginCookie ? { base, cookie, cookieAsHeader: 'false', loginCookie } : {},
         });
     } catch {
         // 同上：增强，不是关键路径。
@@ -352,9 +360,8 @@ export const syncNeteaseResolverCredentials = async (): Promise<void> => {
     try {
         const { getNeteaseCookie } = await import('../nativeBridge/api/cookies.js');
         const cookie = await getNeteaseCookie();
-        if (!cookie) return;
         const native = getTingyuPlayback<TingyuPlaybackNative>();
-        await native.setResolverCredentials({ providerId: 'netease', values: { cookie } });
+        await native.setResolverCredentials({ providerId: 'netease', values: cookie ? { cookie } : {} });
     } catch {
         // 拿不到登录态/插件不在：原生会如实报告缺少凭据并回落 JS 通道。
     }
@@ -370,9 +377,8 @@ export const syncKugouResolverCredentials = async (): Promise<void> => {
     try {
         const { getKGCookie } = await import('../nativeBridge/api/cookies.js');
         const cookie = await getKGCookie();
-        if (!cookie) return;
         const native = getTingyuPlayback<TingyuPlaybackNative>();
-        await native.setResolverCredentials({ providerId: 'kugou', values: { cookie } });
+        await native.setResolverCredentials({ providerId: 'kugou', values: cookie ? { cookie } : {} });
     } catch {
         // 同上：增强，不是关键路径。
     }
@@ -413,10 +419,12 @@ export const syncQishuiResolverCredentials = async (): Promise<void> => {
         const guardCert = parsed && typeof parsed.guardCert === 'string' ? parsed.guardCert : '';
         const guardTsSign = parsed && typeof parsed.guardTsSign === 'string' ? parsed.guardTsSign : '';
         const userId = parsed && typeof parsed.userId === 'string' ? parsed.userId : '';
-        if (!ticket || !guardKey || !guardCert || !guardTsSign) return;
         const deviceId = localStorage.getItem('qishuiDeviceId') ?? '';
         const native = getTingyuPlayback<TingyuPlaybackNative>();
-        await native.setResolverCredentials({ providerId: 'qishui', values: { session: JSON.stringify({ userId, ticket, guardKey, guardCert, guardTsSign, deviceId }) } });
+        const expiresAt = parsed?.expiresAt;
+        await native.setResolverCredentials({ providerId: 'qishui', values: ticket && guardKey && guardCert && guardTsSign
+            ? { session: JSON.stringify({ userId, ticket, guardKey, guardCert, guardTsSign, deviceId, expiresAt }) }
+            : {} });
     } catch {
         // 同上。
     }
@@ -426,7 +434,7 @@ export const syncQishuiResolverCredentials = async (): Promise<void> => {
 export const resetNativePlaylistSyncForTest = (): void => {
     lastSignature = '';
     lastLocalSongs = undefined;
-    localRefs.clear();
+    localRecords.clear();
     activeArtwork.clear();
     clearTimeout(artworkTimer);
     artworkTimer = undefined;

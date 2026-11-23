@@ -198,15 +198,15 @@ public class BackgroundContinuationTest {
     }
 
     @Test
-    public void aJsWindowThatIsFreshKeepsNativeOutOfTheWay() {
+    public void aPreparedSuccessorDoesNotTriggerAnyBrowserWork() {
         startBackgroundSession(10, 3);
         engine.msSinceJsWindow = 500L;   // JS 刚补过窗口：前台正常情况
         engine.drain();
         continuation.consider(engine, "drained");
-        assertTrue("a live WebView must keep answering, not be raced by native", engine.adopted.isEmpty());
-        assertEquals(BackgroundContinuation.Decision.WAIT_FOR_JS,
+        assertTrue("Media3 already has the successor", engine.adopted.isEmpty());
+        assertEquals(BackgroundContinuation.Decision.QUEUE_READY,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                1, false, false, 500L, true, true, true)));
+                1, false, false, true, true, true)));
     }
 
     @Test public void aFreshButEmptyWindowDoesNotDelayNativeRecoveryAtEof() {
@@ -216,6 +216,26 @@ public class BackgroundContinuationTest {
         continuation.consider(engine, "empty-window");
         assertEquals("song-1", engine.currentSongKey());
         assertFalse(engine.ended());
+    }
+
+    @Test public void reusesNativeLookaheadAcrossTwentyBoundariesWithoutWaitingForBrowser() {
+        startBackgroundSession(21, 1);
+        engine.msSinceJsWindow = 1L;
+        for (int i = 1; i <= 20; i++) {
+            assertEquals(BackgroundContinuation.Decision.TAKE_OVER, continuation.consider(engine, "ready"));
+            assertFalse(engine.ended());
+            engine.drain();
+            assertEquals("song-" + i, engine.currentSongKey());
+        }
+        assertEquals(0, engine.rearms);
+        assertEquals(20, resolver.asked.size());
+    }
+
+    @Test public void onlyAnExplicitBrowserHookCanKeepAResolvableSuccessorInTheBrowser() {
+        startBackgroundSession(3, 1);
+        NativePlaylist.get().replace(ledger(3), NativePlaylist.Mode.SEQUENCE, false, 1L, "test", null, true);
+        assertEquals(BackgroundContinuation.Decision.FALLBACK_TO_JS, continuation.consider(engine, "ready"));
+        assertTrue(resolver.asked.isEmpty());
     }
 
     @Test
@@ -231,7 +251,7 @@ public class BackgroundContinuationTest {
         assertTrue("an unsupported source must not be faked into a URL", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.FALLBACK_TO_JS,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, false, 600_000L, true, true, false)));
+                0, true, false, true, true, false)));
     }
 
     @Test
@@ -260,7 +280,7 @@ public class BackgroundContinuationTest {
         assertTrue("a paused session must never be filled behind the user's back", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.STOP,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, true, 600_000L, true, true, true)));
+                0, true, true, true, true, true)));
     }
 
     @Test
@@ -301,7 +321,7 @@ public class BackgroundContinuationTest {
         assertTrue("the real end must not invent another track", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.STOP,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, false, 600_000L, true, false, true)));
+                0, true, false, true, false, true)));
     }
 
     @Test
@@ -329,9 +349,9 @@ public class BackgroundContinuationTest {
         engine.cursor = 0;   // 后面还有 5 首，远高于低水位
         continuation.consider(engine, "transition");
         assertTrue("a healthy window must not be topped up", engine.adopted.isEmpty());
-        assertEquals(BackgroundContinuation.Decision.WAIT_FOR_JS,
+        assertEquals(BackgroundContinuation.Decision.QUEUE_READY,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                5, false, false, 600_000L, true, true, true)));
+                5, false, false, true, true, true)));
     }
 
     @Test
@@ -412,7 +432,9 @@ public class BackgroundContinuationTest {
             continuation.advanceClockForTest(120_000L);
         }
         assertEquals("UNSUPPORTED 只能试一次", 1, resolver.asked.size());
-        assertEquals("原样回落到 JS 通道，不当成失败重试风暴", 0, engine.rearms);
+        assertEquals(1, engine.rearms);
+        assertEquals(0L, engine.lastRearmDelay);
+        assertEquals(BackgroundContinuation.Decision.NATIVE_UNAVAILABLE, continuation.consider(engine, "terminal"));
     }
 
     @Test
@@ -489,7 +511,7 @@ public class BackgroundContinuationTest {
             continuation.advanceClockForTest(120_000L);
         }
         assertEquals(3, resolver.asked.size());
-        assertEquals(2, engine.rearms);
+        assertEquals(3, engine.rearms); // Two retries, then one event to publish terminal failure.
         assertEquals(1, continuation.snapshot().optInt("budgetBlocked"));
         assertEquals(before, continuation.takeoversForTest());
     }

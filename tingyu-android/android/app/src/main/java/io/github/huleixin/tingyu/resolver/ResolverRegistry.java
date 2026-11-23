@@ -198,6 +198,7 @@ public final class ResolverRegistry {
                 "no native resolver for provider " + track.providerId);
         }
         try {
+            if (resolver instanceof QishuiResolver) resolver = QishuiResolver.fromPlaybackSession();
             return resolver.resolve(track, quality);
         } catch (Exception error) {
             String name = error.getClass().getSimpleName();

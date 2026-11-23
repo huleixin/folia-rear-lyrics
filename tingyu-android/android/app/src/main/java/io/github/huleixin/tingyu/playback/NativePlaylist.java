@@ -133,6 +133,7 @@ public final class NativePlaylist {
     // 1.5.0: shuffle tracks now retains the complete round, including its played prefix.
     private Mode mode = Mode.SEQUENCE;
     private boolean loopAll;
+    private boolean browserBeforePlay;
     private long generation;
     private long syncedAt;
     private String origin = "none";
@@ -152,6 +153,7 @@ public final class NativePlaylist {
             INSTANCE.previous = null;
             INSTANCE.mode = Mode.SEQUENCE;
             INSTANCE.loopAll = false;
+            INSTANCE.browserBeforePlay = false;
             INSTANCE.generation = 0;
             INSTANCE.syncedAt = 0;
             INSTANCE.origin = "none";
@@ -177,6 +179,11 @@ public final class NativePlaylist {
      */
     public long replace(List<Track> ordered, Mode mode, boolean loopAll, long syncedAt, String origin,
                         Track previous) {
+        return replace(ordered, mode, loopAll, syncedAt, origin, previous, false);
+    }
+
+    public long replace(List<Track> ordered, Mode mode, boolean loopAll, long syncedAt, String origin,
+                        Track previous, boolean browserBeforePlay) {
         synchronized (lock) {
             this.tracks = ordered == null
                 ? Collections.<Track>emptyList()
@@ -185,11 +192,16 @@ public final class NativePlaylist {
             this.nextRound = null;
             this.mode = mode == null ? Mode.SEQUENCE : mode;
             this.loopAll = loopAll;
+            this.browserBeforePlay = browserBeforePlay;
             this.syncedAt = syncedAt;
             this.origin = origin == null ? "none" : origin;
             this.generation += 1;
             return this.generation;
         }
+    }
+
+    public boolean needsBrowserBeforePlay() {
+        synchronized (lock) { return browserBeforePlay; }
     }
 
     /**

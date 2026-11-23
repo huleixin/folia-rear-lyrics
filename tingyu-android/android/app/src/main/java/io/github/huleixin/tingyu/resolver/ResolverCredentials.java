@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 落盘等于把凭据复制到一个生命周期更长、更容易被别的东西读走的地方。而后台续播所需要的
  * 只是"本次进程内解析下一首"——进程一旦被杀，Media3 也一起没了，落盘没有任何收益。
  *
- * 因此：由 JS 在前台每次同步歌单时一并刷新；进程结束即消失；不做任何硬编码、不写默认值。
+ * 由原生读取已有平台 Cookie，前台交接的完整登录状态有优先权。进程结束后清除内存副本。
  */
 public final class ResolverCredentials {
 
@@ -26,6 +26,8 @@ public final class ResolverCredentials {
 
     /** 账号切换/登出单调版本号，用于作废在飞的音频地址刷新任务。 */
     private static final AtomicLong REVISION = new AtomicLong(0L);
+    private static final java.util.Set<String> BRIDGE_HANDOFFS = new java.util.HashSet<>();
+    private static boolean platformCookiesStarted;
 
     private ResolverCredentials() { throw new AssertionError(); }
 
@@ -33,8 +35,48 @@ public final class ResolverCredentials {
         return REVISION.get();
     }
 
-    public static void configure(String providerId, Map<String, String> values) {
+    public static void noteSecureSessionChanged() {
+        REVISION.incrementAndGet();
+    }
+
+    /** Read the existing first-party cookie jar once off the playback thread, without a renderer. */
+    public static synchronized void bootstrapPlatformCookies(Runnable onChanged) {
+        if (platformCookiesStarted) return;
+        platformCookiesStarted = true;
+        new Thread(() -> {
+            if (loadPlatformCookies(url -> android.webkit.CookieManager.getInstance().getCookie(url))) {
+                ResolverRegistry.get().refresh();
+                onChanged.run();
+            }
+        }, "tingyu-resolver-auth").start();
+    }
+
+    static boolean loadPlatformCookies(java.util.function.Function<String, String> read) {
+        boolean changed = false;
+        changed |= loadCookie("qq", "loginCookie", "https://y.qq.com/", read);
+        changed |= loadCookie("netease", "cookie", "https://music.163.com/", read);
+        changed |= loadCookie("kugou", "cookie", "https://www.kugou.com/", read);
+        return changed;
+    }
+
+    private static boolean loadCookie(String provider, String key, String url,
+                                      java.util.function.Function<String, String> read) {
+        String cookie;
+        try { cookie = read.apply(url); } catch (RuntimeException unavailable) { return false; }
+        if (cookie == null || cookie.isEmpty()) return false;
+        synchronized (ResolverCredentials.class) {
+            // An explicit handoff or logout is authoritative over the browser jar.
+            if (BRIDGE_HANDOFFS.contains(provider) || BY_PROVIDER.containsKey(provider)) return false;
+            BY_PROVIDER.put(provider, Collections.singletonMap(key, cookie));
+            STAMPED_AT.put(provider, System.currentTimeMillis());
+            REVISION.incrementAndGet();
+            return true;
+        }
+    }
+
+    public static synchronized void configure(String providerId, Map<String, String> values) {
         if (providerId == null || providerId.isEmpty()) return;
+        BRIDGE_HANDOFFS.add(providerId);
         if (values == null || values.isEmpty()) {
             if (BY_PROVIDER.remove(providerId) != null) REVISION.incrementAndGet();
             STAMPED_AT.remove(providerId);
@@ -46,15 +88,17 @@ public final class ResolverCredentials {
         STAMPED_AT.put(providerId, System.currentTimeMillis());
     }
 
-    public static void clear(String providerId) {
+    public static synchronized void clear(String providerId) {
+        if (providerId != null) BRIDGE_HANDOFFS.add(providerId);
         if (providerId != null && BY_PROVIDER.remove(providerId) != null) REVISION.incrementAndGet();
         if (providerId != null) STAMPED_AT.remove(providerId);
     }
 
-    public static void clearAll() {
+    public static synchronized void clearAll() {
         if (!BY_PROVIDER.isEmpty()) REVISION.incrementAndGet();
         BY_PROVIDER.clear();
         STAMPED_AT.clear();
+        BRIDGE_HANDOFFS.clear();
     }
 
     /** 这次凭据配了多久；没配返回 -1。后台会话失效排查要用，但永远不写值。 */
@@ -75,7 +119,7 @@ public final class ResolverCredentials {
     }
 
     /** 诊断用：只暴露"配了没有"和配了哪些键，绝不暴露值。 */
-    public static String describe() {
+    public static synchronized String describe() {
         if (BY_PROVIDER.isEmpty()) return "none";
         StringBuilder text = new StringBuilder();
         for (Map.Entry<String, Map<String, String>> entry : BY_PROVIDER.entrySet()) {

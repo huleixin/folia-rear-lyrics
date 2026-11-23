@@ -45,6 +45,8 @@ export interface NativeQueueWindowOptions {
     isCurrent: () => boolean;
     /** Called with the tracks resolved so far, so the first next-track URI is usable at once. */
     onProgress?: (tracks: NativeQueueTrack[]) => Promise<void> | void;
+    /** Browser-only recovery hands ownership back to native after one playable item. */
+    maxResolved?: number;
 }
 
 export interface NativeQueueWindowResult {
@@ -154,6 +156,10 @@ export const resolveNativeQueueWindow = async (
             transition: nativeTransition(songs.at(-1) ?? queue.find(song => getPlaybackSongKey(song) === songKey), next),
         });
         songs.push(next);
+        if (tracks.length >= (options.maxResolved ?? Infinity)) {
+            continues ||= candidates.indexOf(next) < candidates.length - 1;
+            break;
+        }
         if (!localOnly && onProgress) await onProgress(tracks.slice());
     }
     // An answer that produced nothing must never be read as "the playlist is finished": the
