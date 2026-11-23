@@ -1454,6 +1454,44 @@ async function cmdStatus() {
     }, null, 2));
 }
 
+async function cmdReleasePrivateBeta(flags) {
+    const prepFlags = { ...flags, channel: 'private_beta', register: true };
+    await cmdPrepare(prepFlags);
+    const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
+    const draft = JSON.parse(readFileSync(draftPath, 'utf8'));
+    const id = draft?.candidate?.id;
+    if (!id) throw new Error('未能读取 private_beta 候选 ID');
+
+    await cmdUpload({ ...flags, channel: 'private_beta' });
+    await cmdVerify({ ...flags, channel: 'private_beta' });
+    await cmdApprove({ ...flags, id, confirm: true });
+    await cmdPublish({ ...flags, id, confirm: true });
+
+    // 发布后强制端到端核验：线上 private_beta 策略已更新、stable 未变动、未授权访问仍被拒绝。
+    const [overview, unauthRes] = await Promise.all([
+        consoleRequest('/api/admin/overview', { slot: 'read' }),
+        fetch(`${CONSOLE_API_BASE}/api/beta/policy`, { method: 'POST', body: '{}' }),
+    ]);
+    const betaPolicy = (overview.policies || []).find(p => p.channel === 'private_beta');
+    if (!betaPolicy || betaPolicy.releaseId !== id || betaPolicy.latestVersionCode !== draft.candidate.versionCode || !betaPolicy.updateEnabled) {
+        throw new Error(`private_beta 线上策略未成功激活: ${JSON.stringify(betaPolicy || null)}`);
+    }
+    if (unauthRes.status !== 401 && unauthRes.status !== 403) {
+        throw new Error(`安全告警：未授权请求 /api/beta/policy 返回了异常状态 ${unauthRes.status}`);
+    }
+
+    console.log(JSON.stringify({
+        ok: true,
+        stage: 'private_beta_released_and_verified',
+        releaseId: id,
+        versionName: betaPolicy.latestVersionName,
+        versionCode: betaPolicy.latestVersionCode,
+        policyRevision: betaPolicy.policyRevision,
+        updateEnabled: betaPolicy.updateEnabled,
+        unauthBetaStatus: unauthRes.status,
+    }, null, 2));
+}
+
 async function cmdHistory(flags) {
     const ch = flags.channel ? `&channel=${encodeURIComponent(String(flags.channel))}` : '';
     const audits = await consoleRequest(`/api/admin/audit?limit=30${ch}`, { slot: 'read' });
@@ -1471,6 +1509,7 @@ function printHelp() {
   prepare [--channel testing]    校验本地 APK 签名/包名/ABI/SHA256 并生成候选草稿（加 --register 写入后台待审池）
   upload  [--channel testing]    上传候选 APK 至 CNB 预发布附件（--prerelease，不触发正式更新）
   verify  [--channel testing]    从远程下载直链完整拉取二进制 APK 并校验字节长度与完整 SHA-256
+  release-private-beta           [仅限 private_beta] 一键完成准备→上传→双节点校验→审核→激活→线上策略核验
   init-cnb-manifests             初始化 CNB 仓库签名版 stable.json 与 channels/testing.json（默认 updateEnabled=false）
   sync-manifests [--channel ..]  将云端已验签策略镜像同步至 CNB 静态分支与本地仓库备份目录
   publish --id <id> --confirm    [需管理员确认] 发布已审核绑定的候选版本并同步多节点策略
@@ -1493,6 +1532,7 @@ async function main() {
         case 'sync-announcements': await cmdSyncAnnouncements(); break;
         case 'sync-beta-vault': await cmdSyncBetaVault(flags); break;
         case 'approve': await cmdApprove(flags); break;
+        case 'release-private-beta': await cmdReleasePrivateBeta(flags); break;
         case 'upload-extra': await cmdUploadExtraAsset(flags); break;
         case 'publish': await cmdPublish(flags); break;
         case 'pause': await cmdPolicyAction('pause', flags); break;
