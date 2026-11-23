@@ -1526,6 +1526,18 @@ export const kugouProvider: OnlineMusicProvider = {
         canResolveSongCatalogRefs: song => Boolean(getKugouCatalogLookupId(song)),
         resolveSongCatalogRefs: resolveKugouSongCatalogRefs,
         async getPlaylistTracks(id, limit, offset, collection) {
+            const chartMatch = String(id ?? '').match(/^chart:(\d{1,10})$/);
+            if (chartMatch) {
+                const requestLimit = Math.min(Math.max(1, limit), KUGOU_MAX_PAGE_SIZE);
+                const page = Math.floor(offset / requestLimit) + 1;
+                const response = await requestKugou('rank_song', {
+                    rankid: chartMatch[1],
+                    page,
+                    pagesize: requestLimit,
+                });
+                const items = listOf(response).map(normalizeKugouSong);
+                return pageOf(items, response, requestLimit, offset);
+            }
             const recommendationPage = await getKugouRecommendationPage(collection, limit, offset);
             if (recommendationPage) return recommendationPage;
 
@@ -1565,6 +1577,24 @@ export const kugouProvider: OnlineMusicProvider = {
         },
         async getPlaylistDetail(id, existingCollection) {
             if (existingCollection && isKugouVirtualRecommendation(existingCollection)) return existingCollection;
+            const chartMatch = String(id ?? '').match(/^chart:(\d{1,10})$/);
+            if (chartMatch) {
+                if (existingCollection && existingCollection.providerId === 'kugou' && existingCollection.id === String(id)) {
+                    return existingCollection;
+                }
+                const infoRes = await requestKugou('rank_info', { rankid: chartMatch[1] });
+                const info = dataOf(infoRes);
+                return {
+                    providerId: 'kugou',
+                    id: String(id),
+                    type: 'playlist',
+                    name: String(info?.rankname || existingCollection?.name || `酷狗排行榜 #${chartMatch[1]}`),
+                    ...(info?.imgurl ? { coverUrl: String(info.imgurl) } : {}),
+                    description: String(info?.intro || existingCollection?.description || '').trim(),
+                    isOwned: false,
+                    providerData: { rankid: chartMatch[1] },
+                };
+            }
 
             const response = await requestKugou('playlist_detail', { ids: String(id) });
             const data = dataOf(response);

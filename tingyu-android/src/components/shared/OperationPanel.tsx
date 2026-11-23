@@ -102,6 +102,7 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
             subtitle: panel.subtitle ?? '',
             busy: panel.busy ?? false,
             error: panel.error ?? '',
+            ...(panel.headerAction ? { headerAction: panel.headerAction } : {}),
             kind: panel.kind ?? 'sheet',
             heightFraction: panel.heightFraction ?? 0.86,
             anchor: panel.kind === 'menu' ? readAnchor(anchorRef?.current) : undefined,
@@ -142,7 +143,21 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
 function DomPanel({ panel, onAction, onClose }: { panel: NativePanelModel; onAction: PanelActionHandler; onClose: () => void }) {
     return (
         <MobileSheet title={panel.title} onClose={onClose}>
-            {panel.subtitle ? <p className="ml-sheet-hint">{panel.subtitle}</p> : null}
+            {panel.subtitle || panel.headerAction ? (
+                <div className="ml-sheet-subrow">
+                    {panel.subtitle ? <p className="ml-sheet-hint">{panel.subtitle}</p> : <span />}
+                    {panel.headerAction ? (
+                        <button
+                            type="button"
+                            className="ml-text-button"
+                            disabled={panel.headerAction.disabled || panel.busy}
+                            onClick={() => onAction(panel.headerAction!.id)}
+                        >
+                            {panel.headerAction.label}
+                        </button>
+                    ) : null}
+                </div>
+            ) : null}
             {panel.blocks.map(block => (
                 <DomBlock key={block.id} block={block} onAction={onAction} onClose={onClose} />
             ))}
@@ -169,6 +184,74 @@ function DomBlock({
         if (block.kind === 'input') setDraft(block.value);
     }, [block]);
 
+    if (block.kind === 'tabs') {
+        return (
+            <div className="ml-sheet-tabs" role="tablist">
+                {block.items.map(item => (
+                    <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={Boolean(item.selected)}
+                        disabled={item.disabled}
+                        className="ml-sheet-tab"
+                        data-selected={item.selected ? 'true' : 'false'}
+                        onClick={() => onAction(block.id, { text: item.id })}
+                    >
+                        {item.label}
+                    </button>
+                ))}
+            </div>
+        );
+    }
+    if (block.kind === 'cards') {
+        return (
+            <div className="ml-sheet-cards-wrap">
+                {block.label ? <p className="ml-sheet-hint">{block.label}</p> : null}
+                {block.loading && block.items.length === 0 ? (
+                    <p className="ml-sheet-hint">正在加载榜单…</p>
+                ) : block.items.length === 0 ? (
+                    <div className="ml-sheet-card-empty">
+                        <p className={block.emptyTone === 'error' ? 'ml-error' : 'ml-sheet-hint'}>
+                            {block.emptyText || '暂无可展示内容'}
+                        </p>
+                        {block.retryActionId ? (
+                            <button
+                                type="button"
+                                className="ml-text-button"
+                                onClick={() => onAction(block.retryActionId!)}
+                            >
+                                {block.retryLabel || '重试'}
+                            </button>
+                        ) : null}
+                    </div>
+                ) : (
+                    <div className="ml-sheet-cards">
+                        {block.items.map(item => (
+                            <button
+                                key={item.id}
+                                type="button"
+                                className="ml-sheet-card"
+                                disabled={item.disabled}
+                                onClick={() => onAction(item.id)}
+                            >
+                                {item.coverUrl ? (
+                                    <img className="ml-sheet-card-cover" src={item.coverUrl} alt="" loading="lazy" />
+                                ) : (
+                                    <span className="ml-sheet-card-cover ml-sheet-card-cover-fallback" aria-hidden="true" />
+                                )}
+                                <span className="ml-sheet-card-body">
+                                    <strong>{item.title}</strong>
+                                    {item.subtitle ? <small>{item.subtitle}</small> : null}
+                                    {item.badge ? <span className="ml-sheet-card-badge">{item.badge}</span> : null}
+                                </span>
+                            </button>
+                        ))}
+                    </div>
+                )}
+            </div>
+        );
+    }
     if (block.kind === 'actions') {
         return (
             <>

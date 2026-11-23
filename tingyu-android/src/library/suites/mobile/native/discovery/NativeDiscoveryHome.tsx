@@ -47,7 +47,9 @@ import {
     resolveLocalPlayHistory,
     type ResolvedLocalPlay,
 } from '../../../../../services/localPlayHistory';
-import { loadNewReleaseChart } from '../../../../../services/onlineMusic/newReleaseCharts';
+import { resolveDefaultChartPlatform } from '../../../../../services/onlineMusic/charts';
+import { useChartsSheetController } from './useChartsSheetController';
+import { buildChartsSheetPanel } from './chartsSheetPanel';
 import DiscoveryHistoryPanel from './DiscoveryHistoryPanel';
 import { useDiscoveryActions } from './useDiscoveryActions';
 import { useUnifiedLibrary } from '../../../../core/bindings/useUnifiedLibrary';
@@ -88,13 +90,13 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     const recent = useMobileLibraryStore(state => state.recentTracks);
     const roaming = useDiscoveryRoaming();
     const [batch, setBatch] = useState(0);
-    const [shortcut, setShortcut] = useState<'daily'|'fm'|'charts'|null>(null);
-    const [chartBusy,setChartBusy] = useState(false), [chartError,setChartError] = useState('');
-    const chartRequest = useRef(0);
+    const [shortcut, setShortcut] = useState<'daily' | 'fm' | null>(null);
+    const chartsSheet = useChartsSheetController(effectiveSource);
+    const closeChartsSheet = chartsSheet.closeSheet;
     useEffect(() => {
-        chartRequest.current++;setChartBusy(false);setChartError('');setShortcut(null);
-        return () => { chartRequest.current++; };
-    }, [feed.owner, effectiveSource, props.isInteractive]);
+        setShortcut(null);
+        closeChartsSheet();
+    }, [feed.owner, effectiveSource, props.isInteractive, closeChartsSheet]);
     const openSettings = () => useSettingsModalStore.getState().openSettings('options','discovery');
     useEffect(() => {
         if (!props.isInteractive) return;
@@ -336,13 +338,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             image: absolutePageImage(getSongCoverUrl(song)), action: key, secondary: key + ':menu', secondaryLabel: '⋮', ...catalogBadgePageFields(song, t) };
     });
     const selectedSources = effectiveSource === 'all' ? feed.visibleSources : feed.visibleSources.filter(source => source.providerId === effectiveSource);
-    const capableSources = (kind:'daily'|'fm'|'charts') => selectedSources.filter(source => kind==='charts'
-        ? ['netease','qq'].includes(source.providerId) : omni.getRecommendationCapabilities(source.providerId)[kind]);
-    const openChartFor = (providerId: string) => {
-        const request=++chartRequest.current;
-        setChartBusy(true);setChartError('');void loadNewReleaseChart(providerId).then(collection=>{if(request===chartRequest.current){setShortcut(null);controls.openCollection(collection);}})
-            .catch(()=>{if(request===chartRequest.current){setChartError('榜单暂时无法加载，请重试。');controls.setNotice('榜单暂时无法加载，请重试。');}}).finally(()=>{if(request===chartRequest.current)setChartBusy(false);});
-    };
+    const capableSources = (kind:'daily'|'fm') => selectedSources.filter(source => omni.getRecommendationCapabilities(source.providerId)[kind]);
     const shortcuts = isLocalSource
         ? [
             {
@@ -385,16 +381,16 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             actions[entry.id] = entry.run;
             return { id: entry.id, title: entry.title, action: entry.id, image: entry.image, disabled: entry.disabled };
         })
-        : (['daily','heart','fm','charts'] as const).filter(kind => kind === 'heart' ? songs.length > 0 : capableSources(kind).length > 0).map(kind=>{
-            const targets = kind==='heart' ? [] : capableSources(kind);
-            const available = kind==='heart' ? songs.length>0 : targets.length>0;
+        : (['daily','heart','fm','charts'] as const).filter(kind => kind === 'charts' ? true : kind === 'heart' ? songs.length > 0 : capableSources(kind).length > 0).map(kind=>{
+            const targets = kind==='daily'||kind==='fm' ? capableSources(kind) : [];
+            const available = kind==='charts' ? true : kind==='heart' ? songs.length>0 : targets.length>0;
             const action='quick:'+kind;
             actions[action]=()=>{
+                if(kind==='charts'){chartsSheet.openSheet(resolveDefaultChartPlatform(effectiveSource));return;}
                 if(kind==='heart'){actions.roamFamiliar({});return;}
-                if(!available){controls.setNotice((activePlatformLabel||'当前启用平台')+'暂不支持'+({daily:'每日推荐',fm:'私人 FM',charts:'排行榜'}[kind])+'。');return;}
+                if(!available){controls.setNotice((activePlatformLabel||'当前启用平台')+'暂不支持'+({daily:'每日推荐',fm:'私人 FM'}[kind])+'。');return;}
                 if(effectiveSource!=='all' && targets.length===1 && kind!=='daily'){
-                    if(kind==='charts') openChartFor(targets[0].providerId);
-                    else void controls.load(targets[0].providerId, kind);
+                    void controls.load(targets[0].providerId, kind);
                     return;
                 }
                 setShortcut(kind);
@@ -552,18 +548,30 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     // Keep the existing account/bootstrap gate: never replace a retained native page with a false empty state.
     useNativePage(root, 'home', props.isInteractive, sources.online.accountView === 'resolving' || !preferences.ready || !settingsHydrated ? null : model, actions, onReady);
     return <>
-        <OperationPanel id="discovery-shortcut" panel={shortcut?{title:{daily:'每日推荐',fm:'私人 FM',charts:'排行榜'}[shortcut],blocks:[
-            {id:'providers',kind:'actions',items:capableSources(shortcut).map(source=>({id:source.providerId,label:omni.getProviderLabel(source.providerId,false),hint:shortcut==='charts'?'新歌榜 · 平台真实榜单':undefined,disabled:controls.busy||chartBusy}))},
+        <OperationPanel id="discovery-shortcut" panel={shortcut?{title:{daily:'每日推荐',fm:'私人 FM'}[shortcut],blocks:[
+            {id:'providers',kind:'actions',items:capableSources(shortcut).map(source=>({id:source.providerId,label:omni.getProviderLabel(source.providerId,false),disabled:controls.busy}))},
             ...(shortcut==='daily'&&selectedSources.some(source=>omni.getRecommendationCapabilities(source.providerId).history)?[{id:'history',kind:'actions' as const,items:[{id:'history',label:'历史每日推荐',icon:'calendar'}]}]:[]),
-            ...(chartError?[{id:'error',kind:'note' as const,text:chartError}]:[])
-        ]}:null} onClose={()=>{chartRequest.current++;setChartBusy(false);setShortcut(null);setChartError('');}} onAction={id=>{
+        ]}:null} onClose={()=>setShortcut(null)} onAction={id=>{
             if(id==='history'){setShortcut(null);setHistoryOpen(true);return;}
-            if(!shortcut||chartBusy||!capableSources(shortcut).some(source=>source.providerId===id))return;
-            if(shortcut==='charts'){
-                const request=++chartRequest.current;
-                setChartBusy(true);setChartError('');void loadNewReleaseChart(id).then(collection=>{if(request===chartRequest.current){setShortcut(null);controls.openCollection(collection);}})
-                    .catch(()=>{if(request===chartRequest.current)setChartError('榜单暂时无法加载，请重试。');}).finally(()=>{if(request===chartRequest.current)setChartBusy(false);});
-            }else {void controls.load(id,shortcut);setShortcut(null);}
+            if(!shortcut||!capableSources(shortcut).some(source=>source.providerId===id))return;
+            void controls.load(id,shortcut);setShortcut(null);
+        }}/>
+        <OperationPanel id="discovery-charts" panel={buildChartsSheetPanel(chartsSheet)} onClose={chartsSheet.closeSheet} onAction={(id, payload) => {
+            if (id === 'charts:platform' && payload?.text) {
+                chartsSheet.selectPlatform(payload.text as any);
+                return;
+            }
+            if (id === 'charts:refresh' || id === 'charts:retry') {
+                chartsSheet.refreshCurrent();
+                return;
+            }
+            if (id.startsWith('chart:')) {
+                const selectedChart = chartsSheet.findChart(id.slice('chart:'.length));
+                if (selectedChart) {
+                    chartsSheet.closeSheet();
+                    controls.openCollection(selectedChart.collection);
+                }
+            }
         }}/>
         <OperationPanel id="discovery-radars" panel={radarOpen ? { title: '听屿雷达', blocks: [{ kind: 'actions', id: 'radars', items: (['heart','style','explore','time','local'] as RadarKind[]).map(kind => ({ id: kind, label: radarNames[kind], hint: kind === 'local' ? '离线曲库' : '最多30首 · 真实推荐依据' })) }] } : null} onClose={() => setRadarOpen(false)} onAction={id => { setRadarOpen(false); openRadar(id as RadarKind); }}/>
         <DiscoveryHistoryPanel open={historyOpen} sources={selectedSources} onClose={() => setHistoryOpen(false)} onSongs={(title, list) => { setHistoryOpen(false); controls.openSongs(title, list); }}/>

@@ -1,11 +1,26 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.Canvas
@@ -19,6 +34,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -34,6 +51,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -112,11 +130,14 @@ internal fun TySheetFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = true) { onClose() }
+    val padWindow = LocalPadWindow.current
     // 遮罩由宿主统一画（TyPanelScrim），面板本体只滑自己。
-    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
         val maxSheetHeight = maxHeight * heightFraction
+        val sheetMaxWidth = if (padWindow.tablet) 680.dp else 560.dp
         Column(
             Modifier
+                .widthIn(max = sheetMaxWidth)
                 .fillMaxWidth()
                 .heightIn(max = maxSheetHeight)
                 .liquidPanel("sheet")
@@ -137,6 +158,7 @@ internal fun TySheetFrame(
                 Box(Modifier.fillMaxWidth().padding(horizontal = TyPanelDims.HorizontalPadding.dp)) { footer() }
             }
             Spacer(Modifier.height(TyPanelDims.BottomPadding.dp))
+            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }
@@ -518,6 +540,16 @@ internal fun TyPanelBlocks(
                     TyActionRow(theme, item, enabled = !busy) { onAction(TyPanelEvent.action(item.id), "", 0.0) }
                 }
             }
+            is TyPanelBlock.Tabs -> {
+                TyTabsBlock(theme, block, enabled = !busy) { tabId ->
+                    onAction(TyPanelEvent.select(block.id), tabId, 0.0)
+                }
+            }
+            is TyPanelBlock.Cards -> {
+                TyCardsBlock(theme, block, enabled = !busy) { actionId ->
+                    onAction(TyPanelEvent.action(actionId), "", 0.0)
+                }
+            }
             is TyPanelBlock.Select -> {
                 TySelectRow(theme, block, enabled = !busy) { value ->
                     onAction(TyPanelEvent.select(block.id), value, 0.0)
@@ -790,8 +822,364 @@ internal fun TyPanelHostView(
             subtitle = panel.subtitle,
             heightFraction = panel.heightFraction,
             onClose = onClose,
+            headerExtra = {
+                panel.headerAction?.let { actionItem ->
+                    TyHeaderActionButton(theme, actionItem, enabled = !panel.busy && !actionItem.disabled) {
+                        onAction(TyPanelEvent.action(actionItem.id), "", 0.0)
+                    }
+                }
+            },
         ) {
             TyPanelBlocks(theme, panel, onAction)
         }
+    }
+}
+
+@Composable
+private fun TyHeaderActionButton(
+    theme: TyPanelTheme,
+    action: TyPanelHeaderAction,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val reduced = LocalLiquidReduced.current
+    val spinAngle = if (action.spinning && !reduced) {
+        val transition = rememberInfiniteTransition(label = "ty-panel-header-spin")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "ty-panel-header-spin-angle",
+        )
+        value
+    } else 0f
+    val active = enabled && !action.spinning
+    Row(
+        Modifier
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(theme.card)
+            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = active,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .alpha(if (active || action.spinning) 1f else 0.5f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        PageIcon(
+            action.icon.ifBlank { "refresh-cw" },
+            if (action.spinning) theme.accent else theme.muted,
+            Modifier.size(14.dp).graphicsLayer { rotationZ = spinAngle },
+        )
+        if (action.label.isNotBlank()) {
+            Text(
+                action.label,
+                color = if (action.spinning) theme.accent else theme.muted,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TyTabsBlock(
+    theme: TyPanelTheme,
+    block: TyPanelBlock.Tabs,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val reduced = LocalLiquidReduced.current
+    val selectedIndex = block.items.indexOfFirst { it.selected }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex >= 0) {
+            runCatching { listState.animateScrollToItem(selectedIndex) }
+        }
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp).testTag("ty-panel-tabs"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(end = 4.dp),
+    ) {
+        items(block.items, key = { it.id }) { item ->
+            val canTap = enabled && !item.disabled
+            val targetBg = if (item.selected) theme.accent.copy(alpha = 0.14f) else theme.card
+            val targetBorder = if (item.selected) theme.accent.copy(alpha = 0.55f) else theme.line.copy(alpha = 0.78f)
+            val targetInk = when {
+                !canTap -> theme.muted.copy(alpha = 0.45f)
+                item.selected -> theme.accent
+                else -> theme.text.copy(alpha = 0.84f)
+            }
+            val bg by animateColorAsState(targetBg, tween(if (reduced) 0 else 160), label = "tab-bg")
+            val border by animateColorAsState(targetBorder, tween(if (reduced) 0 else 160), label = "tab-border")
+            val ink by animateColorAsState(targetInk, tween(if (reduced) 0 else 160), label = "tab-ink")
+            Box(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(bg)
+                    .border(1.dp, border, RoundedCornerShape(999.dp))
+                    .semantics { selected = item.selected }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = canTap,
+                        role = Role.Tab,
+                        onClick = { onSelect(item.id) },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("ty-panel-tab:${item.id}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    item.label,
+                    color = ink,
+                    fontSize = 13.sp,
+                    fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TyCardsBlock(
+    theme: TyPanelTheme,
+    block: TyPanelBlock.Cards,
+    enabled: Boolean,
+    onCardClick: (String) -> Unit,
+) {
+    val reduced = LocalLiquidReduced.current
+    val transitionKey = "${block.groupKey}:${block.loading && block.items.isEmpty()}:${block.items.size}:${block.emptyText}"
+    Column(Modifier.fillMaxWidth()) {
+        TyBlockLabel(theme, block.label)
+        AnimatedContent(
+            targetState = transitionKey,
+            transitionSpec = {
+                if (reduced) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 20 }) togetherWith fadeOut(tween(120))
+                }
+            },
+            label = "ty-panel-cards-transition",
+        ) { _ ->
+            if (block.loading && block.items.isEmpty()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(84.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(theme.card)
+                                .border(1.dp, theme.line.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(60.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(theme.line.copy(alpha = 0.45f)),
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.fillMaxWidth(0.45f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(theme.line.copy(alpha = 0.55f)))
+                                Box(Modifier.fillMaxWidth(0.7f).height(11.dp).clip(RoundedCornerShape(6.dp)).background(theme.line.copy(alpha = 0.35f)))
+                            }
+                        }
+                    }
+                }
+            } else if (block.items.isEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(theme.card)
+                        .border(1.dp, theme.line.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 16.dp, vertical = 20.dp)
+                        .testTag("ty-panel-cards-empty"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PageIcon(
+                        if (block.emptyTone == "error") "triangle-exclamation-point" else "info",
+                        if (block.emptyTone == "error") theme.danger else theme.muted,
+                        Modifier.size(22.dp),
+                    )
+                    if (block.emptyText.isNotBlank()) {
+                        Text(
+                            block.emptyText,
+                            color = if (block.emptyTone == "error") theme.danger else theme.muted,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                    if (block.retryActionId.isNotBlank()) {
+                        Box(
+                            Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(theme.accent.copy(alpha = 0.12f))
+                                .border(1.dp, theme.accent.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    enabled = enabled,
+                                    role = Role.Button,
+                                    onClick = { onCardClick(block.retryActionId) },
+                                )
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                block.retryLabel.ifBlank { "重试" },
+                                color = theme.accent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            } else {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val columns = if (maxWidth >= 480.dp) 2 else 1
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (columns == 1) {
+                            block.items.forEach { card ->
+                                TyMediaChartCard(theme, card, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                                    onCardClick(card.id)
+                                }
+                            }
+                        } else {
+                            block.items.chunked(2).forEach { pair ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    pair.forEach { card ->
+                                        TyMediaChartCard(theme, card, enabled = enabled, modifier = Modifier.weight(1f)) {
+                                            onCardClick(card.id)
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TyMediaChartCard(
+    theme: TyPanelTheme,
+    card: TyPanelCardItem,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val reduced = LocalLiquidReduced.current
+    val active = enabled && !card.disabled
+    val scale by animateFloatAsState(if (pressed && active && !reduced) 0.985f else 1f, tween(110), label = "chart-card-press")
+    var imageFailed by remember(card.coverUrl) { mutableStateOf(false) }
+
+    Row(
+        modifier
+            .heightIn(min = 84.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(16.dp))
+            .background(theme.card)
+            .border(1.dp, theme.line.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = active,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(12.dp)
+            .alpha(if (card.disabled) 0.55f else 1f)
+            .testTag("ty-panel-card:${card.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .size(60.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(theme.surface)
+                .border(1.dp, theme.line.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (card.coverUrl.isNotBlank() && !imageFailed) {
+                coil.compose.AsyncImage(
+                    model = pageImage(card.coverUrl),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    onError = { imageFailed = true },
+                )
+            } else {
+                PageIcon(
+                    card.icon.ifBlank { "list-ordered" },
+                    theme.accent.copy(alpha = 0.85f),
+                    Modifier.size(22.dp),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                card.title,
+                color = theme.text,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (card.subtitle.isNotBlank()) {
+                Text(
+                    card.subtitle,
+                    color = theme.muted,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (card.badge.isNotBlank()) {
+                Box(
+                    Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(theme.accent.copy(alpha = 0.1f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        card.badge,
+                        color = theme.accent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        PageIcon("chevron-right", theme.muted, Modifier.size(16.dp))
     }
 }

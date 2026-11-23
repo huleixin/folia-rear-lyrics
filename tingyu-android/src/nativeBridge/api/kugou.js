@@ -5047,3 +5047,98 @@ export async function handleKGTopCardYouth(cookieHeader, options) {
   });
   return body;
 }
+
+
+function normalizeKGRankCover(raw, size = 400) {
+  const value = String(raw || '').trim().replace(/\{size\}/g, String(size));
+  if (!value) return '';
+  return value.replace(/^http:\/\/(?=[\w-]+\.kugou\.com\/)/i, 'https://');
+}
+
+function validateKGRankId(rankId) {
+  const id = String(rankId ?? '').trim();
+  if (!/^\d{1,10}$/.test(id) || Number(id) <= 0) {
+    throw new Error('Invalid KuGou chart identity');
+  }
+  return id;
+}
+
+export async function fetchKGRankList() {
+  const body = await kgFetchJSON(
+    'https://gateway.kugou.com/api/v3/rank/list?version=9108&plat=0&showtype=2&parentid=0&apiver=6&area_code=1&withsong=1',
+    {
+      mobile: true,
+      referer: 'https://www.kugou.com/',
+      headers: { 'x-router': 'mobilecdn.kugou.com' },
+      trace: 'rank:list',
+    },
+  );
+  if (!body || Number(body.errcode) !== 0 || !Array.isArray(body.data?.info)) {
+    throw new Error(`KuGou rank list error: ${body?.errcode ?? 'invalid'}`);
+  }
+  return {
+    total: Number(body.data.total || body.data.info.length),
+    info: body.data.info.map(item => ({
+      ...item,
+      rankid: Number(item.rankid),
+      imgurl: normalizeKGRankCover(item.imgurl || item.banner7url || item.bannerurl || item.img_9, 400),
+      banner7url: normalizeKGRankCover(item.banner7url || item.imgurl || '', 400),
+      bannerurl: normalizeKGRankCover(item.bannerurl || '', 640),
+    })),
+  };
+}
+
+export async function fetchKGRankInfo(rankId) {
+  const id = validateKGRankId(rankId);
+  const body = await kgFetchJSON(
+    `https://gateway.kugou.com/api/v3/rank/info?version=9108&plat=0&rankid=${encodeURIComponent(id)}&area_code=1`,
+    {
+      mobile: true,
+      referer: 'https://www.kugou.com/',
+      headers: { 'x-router': 'mobilecdn.kugou.com' },
+      trace: 'rank:info',
+    },
+  );
+  if (!body || Number(body.errcode) !== 0 || !body.data) {
+    throw new Error(`KuGou rank info error: ${body?.errcode ?? 'invalid'}`);
+  }
+  return {
+    ...body.data,
+    rankid: Number(body.data.rankid || id),
+    imgurl: normalizeKGRankCover(body.data.imgurl || body.data.banner7url || body.data.bannerurl, 400),
+  };
+}
+
+export async function fetchKGRankSongs(rankId, page = 1, pagesize = 50) {
+  const id = validateKGRankId(rankId);
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeSize = Math.min(100, Math.max(1, Number(pagesize) || 50));
+  const body = await kgFetchJSON(
+    `https://gateway.kugou.com/api/v3/rank/song?version=9108&plat=0&page=${safePage}&pagesize=${safeSize}&rankid=${encodeURIComponent(id)}&area_code=1`,
+    {
+      mobile: true,
+      referer: 'https://www.kugou.com/',
+      headers: { 'x-router': 'mobilecdn.kugou.com' },
+      trace: 'rank:song',
+    },
+  );
+  if (!body || Number(body.errcode) !== 0 || !Array.isArray(body.data?.info)) {
+    throw new Error(`KuGou rank songs error: ${body?.errcode ?? 'invalid'}`);
+  }
+  const offset = (safePage - 1) * safeSize;
+  const songs = body.data.info.map((item, index) => {
+    const mapped = mapKGSong(item, true);
+    const cover = normalizeKGRankCover(mapped.cover || item.trans_param?.union_cover || item.album_sizable_cover || '', 240);
+    return {
+      ...mapped,
+      ...(cover ? { cover } : {}),
+      rank: offset + index + 1,
+    };
+  });
+  return {
+    total: Number(body.data.total ?? songs.length),
+    timestamp: Number(body.data.timestamp || 0),
+    info: songs,
+    songs,
+  };
+}

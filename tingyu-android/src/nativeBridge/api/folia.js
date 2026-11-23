@@ -83,6 +83,9 @@ import {
   handleKGPlaylistTracksDel,
   handleKGPlaylistTracksNew,
   handleKGUserCloud,
+  fetchKGRankList,
+  fetchKGRankInfo,
+  fetchKGRankSongs,
 } from './kugou.js';
 import { handleBodianRequest } from './bodian.js';
 import { handleQishuiRequest } from './qishui.js';
@@ -1102,6 +1105,22 @@ async function handleFoliaKugouRequest(input, url) {
 
   if (operation === 'register_dev') {
     return { status: 1, error_code: 0, data: { dfid: params.dfid || '' } };
+  }
+  if (operation === 'rank_list') {
+    const result = await fetchKGRankList();
+    return { status: 1, error_code: 0, data: result };
+  }
+  if (operation === 'rank_info') {
+    const info = await fetchKGRankInfo(firstValue(params.rankid, params.id));
+    return { status: 1, error_code: 0, data: info };
+  }
+  if (operation === 'rank_song') {
+    const result = await fetchKGRankSongs(
+      firstValue(params.rankid, params.id),
+      numberValue(params.page, 1),
+      numberValue(params.pagesize, params.limit, 50),
+    );
+    return { status: 1, error_code: 0, data: result };
   }
   if (operation === 'login_qr_key') return await handleKGLoginQrKey();
   if (operation === 'login_qr_create') {

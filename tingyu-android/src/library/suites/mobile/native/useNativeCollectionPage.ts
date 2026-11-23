@@ -83,7 +83,19 @@ export function useNativeCollectionPage(root:RefObject<HTMLElement|null>,props:L
     }
     if(model.snapshot?.error)sections.push({id:'error',layout:'message',text:model.snapshot.error.kind==='generic'?model.snapshot.error.message:t('mobileLibrary.loadFailed'),more:'reload',moreLabel:t('mobileLibrary.retry')});
     if(model.snapshot?.sync.status==='interrupted')sections.push({id:'resume',layout:'message',more:'resume',moreLabel:t('mobileLibrary.resumeSync')});
-    const nativeModel:NativePageModel={key:`collection:${model.sessionKey}`,title:name,leading:'back',trailing:'menu',trailingLabel:'⋯',bottomClearance:100,sections};
+    const nativeModel:NativePageModel={
+        key:`collection:${model.sessionKey}`,
+        title:name,
+        leading:'back',
+        trailing:'menu',
+        trailingLabel:'⋯',
+        bottomClearance:100,
+        ...(model.actions.capabilities.reload?.supported ? {
+            refreshAction: 'reload',
+            refreshing: model.snapshot?.status === 'loading',
+        } : {}),
+        sections,
+    };
     return useNativePage(root,'collection',interactive,nativeModel,pageRowActions(actions,id=>{
         const match=/^(play|menu):(\d+):(.*)$/.exec(id);if(!match)return;
         const index=Number(match[2]),song=model.view.displayTracks[index];if(!song||getPlaybackSongKey(song)!==match[3])return;

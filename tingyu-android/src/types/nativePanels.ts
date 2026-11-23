@@ -32,12 +32,49 @@ export type NativePanelActionRow = {
 
 export type NativePanelOption = { value: string; label: string };
 
+export type NativePanelTabItem = {
+    id: string;
+    label: string;
+    selected?: boolean;
+    disabled?: boolean;
+};
+
+export type NativePanelCardItem = {
+    id: string;
+    title: string;
+    subtitle?: string;
+    badge?: string;
+    coverUrl?: string;
+    icon?: string;
+    disabled?: boolean;
+};
+
+export type NativePanelHeaderAction = {
+    id: string;
+    label: string;
+    icon?: string;
+    spinning?: boolean;
+    disabled?: boolean;
+};
+
 /**
  * 内容块。一个面板 = 若干块顺排，块内控件同质。
- * 六种块覆盖了现有全部二级面板：动作列表 / 下拉 / 开关 / 输入 / 确认 / 说明。
  */
 export type NativePanelBlock =
     | { kind: 'actions'; id: string; label?: string; items: NativePanelActionRow[] }
+    | { kind: 'tabs'; id: string; items: NativePanelTabItem[] }
+    | {
+          kind: 'cards';
+          id: string;
+          groupKey?: string;
+          label?: string;
+          items: NativePanelCardItem[];
+          emptyText?: string;
+          emptyTone?: 'muted' | 'error';
+          retryActionId?: string;
+          retryLabel?: string;
+          loading?: boolean;
+      }
     | {
           kind: 'select';
           id: string;
@@ -79,6 +116,7 @@ export type NativePanelModel = {
     kind?: 'sheet' | 'dialog' | 'menu';
     busy?: boolean;
     error?: string;
+    headerAction?: NativePanelHeaderAction;
     /** 最大高度占屏比，默认 0.86；菜单不消费。 */
     heightFraction?: number;
     /** menu 的锚点（视口 CSS px）。缺省时原生退化为 sheet，绝不"什么都不显示"。 */
@@ -96,6 +134,7 @@ export type NativePanelFrame = {
     subtitle: string;
     busy: boolean;
     error: string;
+    headerAction?: NativePanelHeaderAction;
     heightFraction: number;
     anchor?: { x: number; y: number; w: number; h: number };
     blocks: NativePanelBlock[];

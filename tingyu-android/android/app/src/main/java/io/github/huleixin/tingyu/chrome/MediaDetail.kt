@@ -65,7 +65,14 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
         Box(Modifier.fillMaxSize()){
             TyTopGlassContentLayer(glass,colors,ambientImage=if(splitPane||isSceneCoverUrl(cover.image))null else cover.image,ambientViewportHeight=detailMaxHeight,modifier=Modifier.fillMaxSize()){
             val listTop=if(short)8.dp else 18.dp
-            LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(top=glass.contentTop+listTop,bottom=(page.bottomClearance+page.safeBottom).dp)){
+            HomePullToRefresh(
+                enabled=page.refreshAction.isNotBlank(),
+                refreshing=page.refreshing,
+                indicatorTopPadding=glass.contentTop+listTop,
+                onRefresh={action(page.refreshAction,"",0.0)},
+                modifier=Modifier.fillMaxSize(),
+            ){pullOffsetPx->
+            LazyColumn(Modifier.fillMaxSize().graphicsLayer{translationY=pullOffsetPx},state=list,contentPadding=PaddingValues(top=glass.contentTop+listTop,bottom=(page.bottomClearance+page.safeBottom).dp)){
                 item("header"){
                     MediaDetailHeader(cover,page.title,intro,controls,
                         page.sections.firstOrNull{it.id=="songHeading"},short,width,action)
@@ -79,6 +86,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
                     if(section.text.isNotBlank())Text(section.text,color=PageMuted,fontSize=12.sp)
                     if(section.more.isNotBlank())PagePill(section.moreLabel,{action(section.more,"",0.0)})
                 }}}
+            }
             }
             }
             TyTopGlassSurface(glass,colors)

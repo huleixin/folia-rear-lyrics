@@ -1,4 +1,7 @@
-import { cacheAudioPlaylist } from '../../../services/audioPlaylistCache';
+import { cacheAudioPlaylist, cacheAudioTrack } from '../../../services/audioPlaylistCache';
+import { canFavoriteSong, toggleFavoriteSong } from '../../../services/library/songActions';
+import { omni } from '../../../services/onlineMusic/omni';
+import { getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
 import { isCapacitorAndroid } from '../../../platform/runtime';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import React, { useEffect, useRef, useState } from 'react';
@@ -193,6 +196,10 @@ export default function MobileCollectionMenu({
             primary.push({id:'cacheProgress',label:t('audioCache.progressAction'),icon:'list'});
             handlers.cacheProgress=()=>{onClose();useSettingsModalStore.getState().openSettings('options','storage');};
         }
+        if (model.actions.capabilities.reload?.supported) {
+            primary.push({ id: 'refresh', label: '刷新列表', icon: 'refresh-cw', disabled: !model.actions.capabilities.reload.enabled });
+            handlers.refresh = () => { model.actions.reload(); onClose(); };
+        }
         if (isLocalPlaylistCollection && onOpenManage) {
             handlers.manageSongs = () => { onOpenManage(); };
             primary.push({ id: 'manageSongs', label: t('mobileLibrary.manageSongs'), icon: 'music2' });
@@ -238,6 +245,28 @@ export default function MobileCollectionMenu({
         const items: NativePanelActionRow[] = [];
         handlers.enqueue = () => { model.actions.enqueueTrack(target.song); onClose(); };
         items.push({ id: 'enqueue', label: t('mobileLibrary.enqueue'), icon: 'plus' });
+        if (!localSongId && canFavoriteSong(target.song)) {
+            const onlineLiked = omni.isSongLiked(target.song);
+            handlers.favoriteTrack = () => {
+                onClose();
+                void toggleFavoriteSong(target.song)
+                    .then(next => setStatusMessage({ type: 'success', text: next ? '已收藏歌曲' : '已取消收藏' }))
+                    .catch(() => setStatusMessage({ type: 'error', text: '收藏失败，请先登录对应平台或稍后重试' }));
+            };
+            items.push({
+                id: 'favoriteTrack',
+                icon: 'heart',
+                label: t(onlineLiked ? 'mobileLibrary.unlikeSong' : 'mobileLibrary.likeSong'),
+                selected: onlineLiked,
+            });
+        }
+        if (isCapacitorAndroid() && getPlaybackSourceRef(target.song).kind === 'online') {
+            handlers.cacheTrack = () => {
+                void cacheAudioTrack(target.song);
+                onClose();
+            };
+            items.push({ id: 'cacheTrack', label: '缓存到本地', icon: 'download' });
+        }
         if (localSongId) {
             handlers.addToPlaylistSheet = () => { openAddToPlaylistForSong(target.song); onClose(); };
             items.push({ id: 'addToPlaylistSheet', label: t('localMusic.addToPlaylist'), icon: 'music2' });

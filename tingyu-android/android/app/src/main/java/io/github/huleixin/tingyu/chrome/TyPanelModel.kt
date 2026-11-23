@@ -37,6 +37,31 @@ data class TyPanelAction(
 
 data class TyPanelOption(val value: String, val label: String)
 
+data class TyPanelHeaderAction(
+    val id: String,
+    val label: String,
+    val icon: String,
+    val spinning: Boolean,
+    val disabled: Boolean,
+)
+
+data class TyPanelTabItem(
+    val id: String,
+    val label: String,
+    val selected: Boolean,
+    val disabled: Boolean,
+)
+
+data class TyPanelCardItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val coverUrl: String,
+    val icon: String,
+    val disabled: Boolean,
+)
+
 /** 面板内容块。块是"一段同质的控件"，一个面板 = 若干块顺排。 */
 sealed interface TyPanelBlock {
     val id: String
@@ -46,6 +71,25 @@ sealed interface TyPanelBlock {
         override val id: String,
         val label: String,
         val items: List<TyPanelAction>,
+    ) : TyPanelBlock
+
+    /** 横向可滚动标签条（例如榜单平台切换）。 */
+    data class Tabs(
+        override val id: String,
+        val items: List<TyPanelTabItem>,
+    ) : TyPanelBlock
+
+    /** 榜单 / 媒体卡片区：支持空状态、加载态与响应式分栏。 */
+    data class Cards(
+        override val id: String,
+        val groupKey: String,
+        val label: String,
+        val items: List<TyPanelCardItem>,
+        val emptyText: String,
+        val emptyTone: String,
+        val retryActionId: String,
+        val retryLabel: String,
+        val loading: Boolean,
     ) : TyPanelBlock
 
     /** 排序 / 音源 / 日期这类下拉选择。原生画行 + 弹层菜单，不依赖 DOM 排版。 */
@@ -123,9 +167,10 @@ data class TyPanel(
     /** 触发元素的视口矩形（CSS px），仅 menu 使用；宽高为 0 表示未提供。 */
     val anchor: TyPanelAnchor,
     val blocks: List<TyPanelBlock>,
+    val headerAction: TyPanelHeaderAction? = null,
 ) {
     companion object {
-        private val BLOCK_KINDS = setOf("actions", "select", "toggle", "input", "confirm", "note")
+        private val BLOCK_KINDS = setOf("actions", "tabs", "cards", "select", "toggle", "input", "confirm", "note")
         private val PANEL_KINDS = setOf("sheet", "dialog", "menu")
 
         /** 单包上限：面板是短列表，超过这个量级说明发错了东西。 */
@@ -153,6 +198,21 @@ data class TyPanel(
                     "actions" -> TyPanelBlock.Actions(
                         blockId, block.optString("label").take(160),
                         block.optJSONArray("items").actions(),
+                    )
+                    "tabs" -> TyPanelBlock.Tabs(
+                        blockId,
+                        block.optJSONArray("items").tabs(),
+                    )
+                    "cards" -> TyPanelBlock.Cards(
+                        blockId,
+                        block.optString("groupKey").take(120),
+                        block.optString("label").take(160),
+                        block.optJSONArray("items").cards(),
+                        block.optString("emptyText").take(600),
+                        block.optString("emptyTone").ifEmpty { "muted" },
+                        block.optString("retryActionId").take(80),
+                        block.optString("retryLabel").take(40),
+                        block.optBoolean("loading"),
                     )
                     "select" -> TyPanelBlock.Select(
                         blockId, block.optString("label").take(160), block.optString("value").take(400),
@@ -185,6 +245,16 @@ data class TyPanel(
             val anchor = value.optJSONObject("anchor")?.let { box ->
                 TyPanelAnchor(f(box, "x"), f(box, "y"), f(box, "w"), f(box, "h"))
             } ?: TyPanelAnchor.Zero
+            val headerActionObj = value.optJSONObject("headerAction")
+            val headerAction = headerActionObj?.optString("id")?.take(80)?.takeIf { it.isNotEmpty() }?.let { actionId ->
+                TyPanelHeaderAction(
+                    id = actionId,
+                    label = headerActionObj.optString("label").take(40),
+                    icon = headerActionObj.optString("icon").take(60).ifEmpty { "refresh-cw" },
+                    spinning = headerActionObj.optBoolean("spinning"),
+                    disabled = headerActionObj.optBoolean("disabled"),
+                )
+            }
             return TyPanel(
                 id = id,
                 session = session,
@@ -200,11 +270,41 @@ data class TyPanel(
                     .let { if (it.isFinite()) it.toFloat().coerceIn(0.25f, 0.96f) else TyPanelDims.DefaultHeightFraction },
                 anchor = anchor,
                 blocks = blocks,
+                headerAction = headerAction,
             )
         }
 
         private fun f(o: JSONObject, key: String): Float =
             o.optDouble(key, 0.0).let { if (it.isFinite()) it.toFloat() else 0f }
+
+        private fun JSONArray?.tabs(): List<TyPanelTabItem> =
+            (0 until minOf(this?.length() ?: 0, MAX_ACTION_ROWS)).mapNotNull { i ->
+                val o = this?.optJSONObject(i) ?: return@mapNotNull null
+                val itemId = o.optString("id").take(80)
+                if (itemId.isEmpty()) return@mapNotNull null
+                TyPanelTabItem(
+                    id = itemId,
+                    label = o.optString("label").take(80).ifEmpty { itemId },
+                    selected = o.optBoolean("selected"),
+                    disabled = o.optBoolean("disabled"),
+                )
+            }
+
+        private fun JSONArray?.cards(): List<TyPanelCardItem> =
+            (0 until minOf(this?.length() ?: 0, MAX_ACTION_ROWS)).mapNotNull { i ->
+                val o = this?.optJSONObject(i) ?: return@mapNotNull null
+                val cardId = o.optString("id").take(160)
+                if (cardId.isEmpty()) return@mapNotNull null
+                TyPanelCardItem(
+                    id = cardId,
+                    title = o.optString("title").take(200),
+                    subtitle = o.optString("subtitle").take(400),
+                    badge = o.optString("badge").take(60),
+                    coverUrl = o.optString("coverUrl").take(1000),
+                    icon = o.optString("icon").take(60),
+                    disabled = o.optBoolean("disabled"),
+                )
+            }
 
         private fun JSONArray?.options(): List<TyPanelOption> =
             (0 until minOf(this?.length() ?: 0, MAX_OPTIONS)).mapNotNull { i ->

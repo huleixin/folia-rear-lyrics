@@ -67,3 +67,28 @@ export async function cacheAudioPlaylist(collection:LibraryCollectionDescriptor,
         void resumeAudioPlaylistCatalogs();
     }catch{if(!automatic)setStatusMessage({type:'error',text:'未能加入缓存，请稍后重试',durationMs:3500});}
 }
+
+export async function cacheAudioTrack(song: SongResult): Promise<void> {
+    if (!isCapacitorAndroid()) return;
+    const payload = toNativeResourcePayload(song);
+    if (!payload) {
+        setStatusMessage({ type: 'error', text: '当前歌曲暂不支持离线缓存', durationMs: 3000 });
+        return;
+    }
+    try {
+        const quality = useAudioSettingsStore.getState().audioQuality;
+        await syncLxScriptToNative();
+        const route = getAudioCacheRoute();
+        await audioCacheRequest({
+            action: 'enqueue',
+            collection: `track:${route}`,
+            cacheRoute: route,
+            quality,
+            tracks: [payload],
+        });
+        await audioCacheRequest({ action: 'resume' });
+        setStatusMessage({ type: 'success', text: '已加入缓存任务，可在存储设置查看进度', durationMs: 3500 });
+    } catch {
+        setStatusMessage({ type: 'error', text: '未能加入缓存，请稍后重试', durationMs: 3500 });
+    }
+}
