@@ -24,7 +24,8 @@ final class PcmEqualizerProcessor extends BaseAudioProcessor {
     void configure(JSONObject value,double replay){
         JSONArray bands=value==null?null:value.optJSONArray("gains");double[] gains=new double[10];
         for(int i=0;i<10;i++)gains[i]=clamp(bands==null?0:bands.optDouble(i,0),-12,12);
-        Settings next=new Settings(value!=null&&value.optBoolean("enabled"),gains,clamp(replay,0,16));
+        double safeReplay=(!Double.isFinite(replay)||replay<=0)?1.0:clamp(replay,0.05,16);
+        Settings next=new Settings(value!=null&&value.optBoolean("enabled"),gains,safeReplay);
         next.effects=value==null?null:value.optJSONObject("effects");requested=next;
     }
     boolean needed(){Settings s=requested;if(s.replay!=1||s.enabled&&PcmEffects.needed(s.effects))return true;for(double db:s.gains)if(s.enabled&&db!=0)return true;return false;}

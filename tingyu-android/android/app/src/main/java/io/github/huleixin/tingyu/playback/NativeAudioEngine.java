@@ -215,6 +215,10 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private boolean skipPending;
     private String lastSkipReason="",lastSkipTarget="";
     private long retryGeneration;
+    private static final long BUFFERING_STALL_TIMEOUT_MS=15_000L;
+    private long bufferingStartedAt,bufferingStartPosMs;
+    private String bufferingSongKey="",lastOutputCheckKey="";
+    private final Runnable bufferingWatchdog=()->onBufferingStallTimeout();
     private final DecoderFallbackOffer decoderFallback=new DecoderFallbackOffer();
     private PlaybackException offeredDecoderFailure;
     private long decoderTicket;
@@ -398,9 +402,16 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 JSObject queued=(JSObject)item.localConfiguration.tag;
                 if(!songKey.equals(item.mediaId))resetTrackRecovery();
                 songKey=item.mediaId;songUri=item.localConfiguration.uri.toString();endedHandoff=false;continuationExhausted=false;requestedNextFrom="";staleNudges=0;
+                cancelBufferingWatchdog();lastOutputCheckKey="";
                 listeningTracker.onTrackOrPlayState(player.isPlaying(),SystemClock.elapsedRealtime(),System.currentTimeMillis(),currentListeningMeta(item));
-                replayGain=queued.optDouble("replayGain",1);
+                double rawReplay=queued.optDouble("replayGain",1);
+                replayGain=(!Double.isFinite(rawReplay)||rawReplay<=0)?1.0:rawReplay;
                 activeDeck.processing.configure(equalizerSettings,replayGain);
+                if((mixer==null||!mixer.overlapping())&&volume>0.001f&&player.getVolume()<=0.001f){
+                    player.setVolume(volume);
+                    PlaybackDiagnostics.note("volume-restored",new JSObject().put("where","media-transition")
+                        .put("song",PlaybackDiagnostics.anonKey(songKey)).put("volume",volume));
+                }
                 if (NativePlaylist.get().observeCurrent(songKey, reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)) {
                     PlaybackSessionPersistence recovery = PlaybackSessionPersistence.get(context);
                     org.json.JSONArray order = NativePlaylist.get().orderKeys();
@@ -549,7 +560,16 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 // 换歌瞬间 Media3 常常还没解析出容器时长（TIME_UNSET），RearNativeTrack 只能
                 // 记到 0；READY 之后真实时长到达时必须补一次，否则背屏整首的进度条与
                 // 「位置不超过时长」的钳制都基于一个错误的 0。
-                if(p.getPlaybackState()==Player.STATE_READY)syncRearTrack();
+                if(p.getPlaybackState()==Player.STATE_READY){
+                    syncRearTrack();
+                    checkPlaybackOutput(p);
+                }
+                if(p.getPlaybackState()==Player.STATE_BUFFERING&&p.getPlayWhenReady()&&!desiredPaused()
+                        &&p.getPlaybackSuppressionReason()==Player.PLAYBACK_SUPPRESSION_REASON_NONE&&!sourceId.isEmpty()){
+                    armBufferingWatchdog();
+                }else{
+                    cancelBufferingWatchdog();
+                }
                 // 缓冲事实喂给身份登记处：极简页据此区分「歌名已换、声音未响」与「正常播放」，
                 // 不再把 STATE_BUFFERING 里的新歌当成已经出声。
                 io.github.huleixin.tingyu.RearNativeTrack.onBuffering(p.getPlaybackState()==Player.STATE_BUFFERING);
@@ -558,6 +578,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 emit("state",false);main.removeCallbacks(heartbeat);if(needsClock())main.postDelayed(heartbeat,1000);
             }
             @Override public void onPlayerError(PlaybackException error){
+                cancelBufferingWatchdog();
                 PlaybackTestDiagnostics.error("player-error",error);
                 int httpStatus=httpStatusOf(error);
                 // 失败定位（不含任何凭据/完整 URL）：真实状态码、音频服务器域名、音质档、
@@ -1781,7 +1802,93 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             new TrackSelectionParameters.AudioOffloadPreferences.Builder().setAudioOffloadMode(mode).build()).build());
     }
     private boolean needsClock(){return player.getPlayWhenReady()&&player.getPlaybackState()!=Player.STATE_ENDED&&player.getPlayerError()==null;}
-    private void cancelFade(){fadeGeneration++;}
+    private void cancelFade(){
+        fadeGeneration++;
+        if((mixer==null||!mixer.overlapping())&&player!=null)player.setVolume(volume);
+    }
+
+    private void armBufferingWatchdog(){
+        if(bufferingStartedAt>0&&songKey.equals(bufferingSongKey))return;
+        cancelBufferingWatchdog();
+        bufferingStartedAt=SystemClock.elapsedRealtime();
+        bufferingStartPosMs=Math.max(0L,player.getCurrentPosition());
+        bufferingSongKey=songKey;
+        main.postDelayed(bufferingWatchdog,BUFFERING_STALL_TIMEOUT_MS);
+    }
+
+    private void cancelBufferingWatchdog(){
+        main.removeCallbacks(bufferingWatchdog);
+        bufferingStartedAt=0L;
+        bufferingStartPosMs=0L;
+        bufferingSongKey="";
+    }
+
+    private void onBufferingStallTimeout(){
+        if(released||sourceId.isEmpty()||desiredPaused()||!player.getPlayWhenReady())return;
+        if(player.getPlaybackState()!=Player.STATE_BUFFERING
+                ||player.getPlaybackSuppressionReason()!=Player.PLAYBACK_SUPPRESSION_REASON_NONE){
+            cancelBufferingWatchdog();
+            return;
+        }
+        long pos=Math.max(0L,player.getCurrentPosition());
+        if(songKey.equals(bufferingSongKey)&&Math.abs(pos-bufferingStartPosMs)>500L){
+            bufferingStartedAt=SystemClock.elapsedRealtime();
+            bufferingStartPosMs=pos;
+            main.postDelayed(bufferingWatchdog,BUFFERING_STALL_TIMEOUT_MS);
+            return;
+        }
+        long elapsedMs=bufferingStartedAt>0?SystemClock.elapsedRealtime()-bufferingStartedAt:BUFFERING_STALL_TIMEOUT_MS;
+        cancelBufferingWatchdog();
+        PlaybackDiagnostics.note("buffering-stall",new JSObject()
+            .put("song",PlaybackDiagnostics.anonKey(songKey))
+            .put("provider",songProvider())
+            .put("elapsedMs",elapsedMs)
+            .put("positionMs",pos)
+            .put("index",player.getCurrentMediaItemIndex())
+            .put("remaining",Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1))
+            .put("playWhenReady",player.getPlayWhenReady())
+            .put("suppression",player.getPlaybackSuppressionReason())
+            .put("playerVolume",player.getVolume())
+            .put("engineVolume",volume)
+            .put("mixOverlap",mixer!=null&&mixer.overlapping()));
+        engineListener.onPlayerError(new PlaybackException(
+            "Buffering stalled after "+elapsedMs+"ms",
+            null,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT));
+    }
+
+    private void checkPlaybackOutput(Player p){
+        if(sourceId.isEmpty()||desiredPaused()||!p.getPlayWhenReady())return;
+        boolean restored=false;
+        if((mixer==null||!mixer.overlapping())&&volume>0.001f&&p.getVolume()<=0.001f){
+            p.setVolume(volume);
+            restored=true;
+        }
+        String checkKey=songKey+"|"+p.isPlaying()+"|"+p.getPlaybackSuppressionReason()+"|"+restored;
+        if(checkKey.equals(lastOutputCheckKey))return;
+        lastOutputCheckKey=checkKey;
+        int sysVol=-1;
+        boolean sysMuted=false;
+        if(audioManager!=null){
+            sysVol=audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+            sysMuted=audioManager.isStreamMute(android.media.AudioManager.STREAM_MUSIC);
+        }
+        PlaybackDiagnostics.note("playback-output-check",new JSObject()
+            .put("song",PlaybackDiagnostics.anonKey(songKey))
+            .put("provider",songProvider())
+            .put("index",p.getCurrentMediaItemIndex())
+            .put("remaining",Math.max(0,p.getMediaItemCount()-p.getCurrentMediaItemIndex()-1))
+            .put("playWhenReady",p.getPlayWhenReady())
+            .put("isPlaying",p.isPlaying())
+            .put("suppression",p.getPlaybackSuppressionReason())
+            .put("playerVolume",p.getVolume())
+            .put("engineVolume",volume)
+            .put("systemMusicVolume",sysVol)
+            .put("systemMuted",sysMuted)
+            .put("mixOverlap",mixer!=null&&mixer.overlapping())
+            .put("replayGain",replayGain)
+            .put("volumeRestored",restored));
+    }
     /**
      * 原生接管链路的"真播放"证据。
      *
@@ -2231,7 +2338,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         listeningTracker.clearAll();
     }
 
-    private void release(){released=true;desiredPaused=true;retryGeneration++;failure=null;networkRetries=0;urlRefreshRetries=0;urlRefreshInFlight=false;
+    private void release(){released=true;desiredPaused=true;retryGeneration++;failure=null;networkRetries=0;urlRefreshRetries=0;urlRefreshInFlight=false;cancelBufferingWatchdog();
             if(networkCallbackRegistered){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}}
             if(audioManager!=null){
                 try{audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);}catch(RuntimeException ignored){}
