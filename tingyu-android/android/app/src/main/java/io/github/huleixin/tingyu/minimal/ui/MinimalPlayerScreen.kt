@@ -525,7 +525,7 @@ fun MinimalPlayerScreen(
                         0 -> sheetCommands.openAudioQuality()
                         1 -> sheetCommands.openAudioEffects()
                         2 -> sheetCommands.openLyricsPanel()
-                        3 -> onOpenSleep()
+                        3 -> onOpenSleep?.invoke()
                         else -> commands.openPlaybackSettings()
                     }
                 },

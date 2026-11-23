@@ -13,7 +13,8 @@ export default function AudioCacheSettings(){
     const {t}=useTranslation(),audio=useAudioCacheStatus(),resources=useResourceCacheStatus();
     const [tasks,setTasks]=useState(false),[clean,setClean]=useState('');
     const s=audio.status,r=resources.status;
-    if(!s||!r)return <SettingsAnchor anchorId="androidOffline" label={t('audioCache.title')} className="resource-card"><h3>{t('audioCache.title')}</h3><p>{audio.error||resources.error?t('audioCache.error'):t('mobileLibrary.loading')}</p><button type="button" onClick={()=>{void audio.update();void resources.update();}}>{t('resourceCache.refresh')}</button></SettingsAnchor>;
+    const loadingAnchor = "androidOffline" as const;
+    if(!s||!r)return <SettingsAnchor anchorId={loadingAnchor} label={t('audioCache.title')} className="resource-card"><h3>{t('audioCache.title')}</h3><p>{audio.error||resources.error?t('audioCache.error'):t('mobileLibrary.loading')}</p><button type="button" onClick={()=>{void audio.update();void resources.update();}}>{t('resourceCache.refresh')}</button></SettingsAnchor>;
     const text=(key:string)=>t('audioCache.'+key),busy=audio.busy||resources.busy;
     const update=async(next:object)=>{await audio.update('configure',next);await resources.update();};
     const control=async(action:string)=>{await Promise.all([audio.update(action),resources.update(action)]);};
