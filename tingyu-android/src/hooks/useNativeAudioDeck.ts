@@ -2,7 +2,7 @@ import { nativeReplayGain } from '../services/nativeAudioProcessing';
 import { consumeRecoveryPosition } from '../services/androidSessionRecovery';
 import { shouldUseCompatibleDecoder } from '../utils/nativePlaybackFailure';
 import { PLAYBACK_TEST_SESSION_ENGINE } from '../utils/playbackEngineTestBuild';
-import { setPlaybackTestActual } from '../stores/usePlaybackEngineTestStore';
+import { setPlaybackTestActual, usePlaybackEngineTestStore } from '../stores/usePlaybackEngineTestStore';
 import { installPlaybackTestMediaLog, notePlaybackTest } from '../services/playbackTestLog';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
@@ -10,7 +10,7 @@ import { attachNativeAudioElement } from '../services/nativeAudioElement';
 import type { NativeAudioPort } from '../types/nativeAudio';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
-import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { usePlaybackStore, setPlayerState } from '../stores/usePlaybackStore';
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { useRearRuntimeStore } from '../stores/useRearRuntimeStore';
 import { useMainStageActive } from './useStageActivity';
@@ -22,10 +22,11 @@ import { buildNativePlaybackPayload } from '../services/nativePlaybackBridge';
 import { ensureCompatibleSleepOutput, hasCompatibleSleepOutput, releaseCompatibleSleepOutput } from '../services/compatibleSleepOutput';
 
 // src/hooks/useNativeAudioDeck.ts
-const native = getTingyuPlayback<NativeAudioPort>();
+const native = getTingyuPlayback<NativeAudioPort & { reportEngineState?: (options: Record<string, unknown>) => Promise<unknown> }>();
 export const nativeAudioUri = (source: string | null) => !source || /^(https?:|content:|file:|blob:)/.test(source);
 export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>, activeDeck: string, playbackGeneration?: RefObject<number>, quietCompatibleGraph?:(reason:'timer'|'handoff')=>Promise<boolean>, autoplayIntent?:RefObject<boolean>, localSongs?:LocalSong[]) {
     const android = isAndroidNativeRuntime(), requested = PLAYBACK_TEST_SESSION_ENGINE !== 'web';
+    const strictMedia3 = usePlaybackEngineTestStore(s => s.strictMedia3);
     const [supported, setSupported] = useState<boolean | null>(android ? null : false);
     const [failedAttempt, setFailedAttempt] = useState<{ token: string; reason: string } | null>(null);
     const [ready, setReady] = useState(false);
@@ -45,7 +46,13 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
     const attempt = JSON.stringify([songKey, playbackGeneration ? generation : source]);
     const restriction = !nativeAudioUri(source) ? 'unsupported-uri' : '';
     const failure = failedAttempt?.token === attempt ? failedAttempt.reason : '';
-    const own = android && requested && supported !== false && !restriction && !failure;
+    const strictBlock = strictMedia3 && requested
+        ? (restriction ? `strict-media3-${restriction}`
+            : failure ? `strict-media3-${failure}`
+            : supported === false ? 'strict-media3-native-unavailable' : '')
+        : '';
+    const blockedByStrict = Boolean(strictBlock);
+    const own = android && requested && supported !== false && !restriction && !failure && !blockedByStrict;
     const analysis = playing && ((main && view === 'player') || rear);
     const options=useRef({fade,analysis,loop:loop==='one',interactive:main||rear,...processing});
     options.current={fade,analysis,loop:loop==='one',interactive:main||rear,...processing};
@@ -66,11 +73,25 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
         return () => { disposed = true; clearTimeout(timer); };
         // A transient probe failure is retryable for a new attempt, never a decoder verdict.
     }, [android, requested, attempt]);
-    const reason = !requested ? 'selected-compatible' : restriction || failure || (supported === null ? 'probing' : supported === false ? 'native-unavailable' : 'native-selected');
+    const reason = !requested ? 'selected-compatible' : strictBlock || restriction || failure || (supported === null ? 'probing' : supported === false ? 'native-unavailable' : 'native-selected');
     useEffect(() => {
-        const actual = own ? (ready ? 'media3' : 'pending') : android&&requested&&!webReady?'pending':'web';
-        setPlaybackTestActual(actual, reason); notePlaybackTest('actual-engine', { actual, reason });
-    }, [own, ready, webReady, android, requested, reason]);
+        const actual = own ? (ready ? 'media3' : 'pending') : blockedByStrict ? 'blocked' : android && requested && !webReady ? 'pending' : 'web';
+        setPlaybackTestActual(actual, reason);
+        notePlaybackTest('actual-engine', { actual, reason, strictMedia3 });
+        if (android) {
+            void native.reportEngineState?.({
+                selectedEngine: PLAYBACK_TEST_SESSION_ENGINE,
+                actualEngine: actual === 'web' ? 'compatible' : actual,
+                reason,
+                strictMedia3,
+            })?.catch(() => {});
+        }
+    }, [own, ready, webReady, android, requested, reason, blockedByStrict, strictMedia3]);
+    useEffect(() => {
+        if (!blockedByStrict || !source) return;
+        setPlayerState(PlayerState.PAUSED);
+        setStatusMessage({ type: 'error', text: `严格原生模式已阻止自动回退兼容通道（${strictBlock}）` });
+    }, [blockedByStrict, strictBlock, source]);
     useEffect(() => {
         const element = audioRef.current;
         if (!own || !ready || !element) return;
@@ -84,11 +105,16 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
             if (!cause) return;
             event.stopImmediatePropagation(); // Exactly one owner handles this error, not URL recovery too.
             setFailedAttempt({ token: captured, reason: cause });
-            setStatusMessage({ type: 'info', text: cause === 'track-decoder-fallback' ? '当前音频解码失败，本曲使用兼容通道；下一首重试原生' : '当前缓存无法交给原生读取，本曲使用兼容通道' });
+            if (strictMedia3) {
+                setPlayerState(PlayerState.PAUSED);
+                setStatusMessage({ type: 'error', text: `严格原生模式：Media3 解码/读取失败（${cause}），已阻止回退兼容通道` });
+            } else {
+                setStatusMessage({ type: 'info', text: cause === 'track-decoder-fallback' ? '当前音频解码失败，本曲使用兼容通道；下一首重试原生' : '当前缓存无法交给原生读取，本曲使用兼容通道' });
+            }
         };
         element.addEventListener('error', fallback,true);
         return () => element.removeEventListener('error', fallback,true);
-    }, [own, ready, attempt, audioRef]);
+    }, [own, ready, attempt, audioRef, strictMedia3]);
     const commitSource = () => {
         const current = latest.current, value = adapter.current;
         if (!value) return;
@@ -155,8 +181,10 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
             if(own&&supported===true){
                 if(hasCompatibleSleepOutput())void releaseCompatibleSleepOutput().then(installNative).catch(()=>setStatusMessage({type:'error',text:'兼容通道未确认停止，已阻止启动原生内核'}));
                 else installNative();
-            }else if(!own){
+            }else if(!own && !blockedByStrict){
                 void ensureCompatibleSleepOutput(()=>latest.current.attempt,reason=>quietGraph.current?.(reason)??Promise.resolve(true)).then(installCompatible).catch(()=>setStatusMessage({type:'error',text:'兼容播放控制未就绪，请重试；定时暂停暂不可用'}));
+            }else if(blockedByStrict && hasCompatibleSleepOutput()){
+                void releaseCompatibleSleepOutput().catch(()=>{});
             }
         };
         if (transfer.current) void transfer.current.then(install).catch(() => {}); else install();
@@ -170,7 +198,7 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
             void stopping.then(() => { if (transfer.current === stopping) transfer.current = null; })
                 .catch(() => setStatusMessage({ type: 'error', text: '旧播放内核未确认停止，已阻止切换以避免双重播放' }));
         };
-    }, [own, supported, audioRef, android, requested]);
+    }, [own, supported, blockedByStrict, audioRef, android, requested]);
     useEffect(()=>()=>{if(android)void releaseCompatibleSleepOutput().catch(()=>{});},[android]);
     useEffect(()=>{
         if(!webReady)return;
@@ -187,5 +215,5 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
         const element = audioRef.current;
         if (element && source && element.getAttribute('src') !== source) { element.src = source; element.load(); }
     }, [source, own, webReady, android, requested, audioRef, mixing]);
-    return { suppressBrowserSource: android && requested && (own || !webReady), nativeReady: own && ready };
+    return { suppressBrowserSource: android && requested && (own || blockedByStrict || !webReady), nativeReady: own && ready };
 }

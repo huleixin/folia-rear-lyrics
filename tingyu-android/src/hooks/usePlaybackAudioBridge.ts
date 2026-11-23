@@ -24,6 +24,7 @@ import { noteAudioContext } from '../utils/mediaDiagnostics';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { bindPlaybackContextIdle, needsProcessedPlayback } from '../services/playbackPower';
 import { isNativeAudioElement } from '../services/nativeAudioElement';
+import { setPlaybackAudioContextReader } from '../services/compatibleSleepOutput';
 
 // src/hooks/usePlaybackAudioBridge.ts
 
@@ -166,6 +167,7 @@ export function usePlaybackAudioBridge({
             // Android WebView the interactive default can underrun under load and produce clicks.
             const ctx = new AudioContextClass({ latencyHint: 'playback' });
             audioContextRef.current = ctx;
+            setPlaybackAudioContextReader(() => audioContextRef.current?.state ?? 'none');
             noteAudioContext(ctx, 'playback');
 
             const analyser = ctx.createAnalyser();
@@ -263,6 +265,7 @@ export function usePlaybackAudioBridge({
     }, [view, rearAwake, playing, mainStageActive]);
 
     useEffect(() => () => {
+        setPlaybackAudioContextReader(null);
         idleCleanup.current?.(); idleCleanup.current = null;
         registerPlaybackFadeGraph(null);
         graphRef.current?.dispose();

@@ -19,6 +19,10 @@ declare global {
     }
 }
 let owner: { lease: string; ready: Promise<void>; release(): Promise<void> } | null = null;
+let contextStateReader: (() => string) | null = null;
+export function setPlaybackAudioContextReader(reader: (() => string) | null) {
+    contextStateReader = reader;
+}
 export const hasCompatibleSleepOutput = () => owner !== null;
 export const compatibleOutputSession = () => owner?.lease ?? "";
 const browserAudio = () => [...document.querySelectorAll('audio')].filter(element => !isNativeAudioElement(element));
@@ -72,6 +76,7 @@ export function ensureCompatibleSleepOutput(attempt: () => string, quietGraph: (
             positionMs: Math.round(audio.currentTime * 1000), readyState: audio.readyState,
             networkState: audio.networkState, muted: audio.muted, volume: audio.volume,
             rate: audio.playbackRate, errorCode: audio.error?.code ?? 0,
+            ctxState: contextStateReader?.() ?? 'none',
             sourceKind: source === 'local' ? 'local' : source === 'online' || source === 'navidrome' ? 'online' : 'unknown',
         };
     };

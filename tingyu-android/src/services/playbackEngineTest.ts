@@ -16,6 +16,7 @@ import { playbackFade } from './playbackFade';
 type TestPort = {
     resetForTest(): Promise<{ stopped: boolean }>;
     diagnostics(): Promise<Record<string, unknown>>;
+    playbackDiagnostics?: () => Promise<Record<string, unknown>>;
 };
 const native = getTingyuPlayback<TestPort>();
 const tonePort = getFoliaNative<{ preparePlaybackTestTone(): Promise<{ url: string; duration: number }> }>();
@@ -26,7 +27,7 @@ export function testDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
         promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
     });
 }
-const requireTest = () => { if (!canUsePlaybackEngineTest()) throw new Error('Playback test build required'); };
+const requireTest = () => { if (!isAndroidNativeRuntime()) throw new Error('Playback test build required'); };
 /** Engine selection is a shipping setting; the tone and log export stay test-only. */
 export const canSelectPlaybackEngine = () => isAndroidNativeRuntime();
 let switching = false, loadingTone = false;
@@ -98,16 +99,21 @@ export async function buildPlaybackTestReport() {
     let android: unknown;
     try { android = await testDeadline(native.diagnostics(), 3000); }
     catch (error) { android = { unavailable: redactPlaybackTestText(error) }; notePlaybackTest('diagnostics-failed', { error }); }
-    const playback = usePlaybackStore.getState(), audio = useAudioSettingsStore.getState();
+    let trail: unknown;
+    if (typeof native.playbackDiagnostics === 'function') {
+        try { trail = await testDeadline(native.playbackDiagnostics(), 2000); }
+        catch (error) { trail = { unavailable: redactPlaybackTestText(error) }; }
+    }
+    const playback = usePlaybackStore.getState(), audio = useAudioSettingsStore.getState(), testStore = usePlaybackEngineTestStore.getState();
     const report = { format: 'tingyu-playback-test-v1', createdAt: new Date().toISOString(), sessionEngine: PLAYBACK_TEST_SESSION_ENGINE,
-        selectedEngine: usePlaybackEngineTestStore.getState().selected, actualEngine: usePlaybackEngineTestStore.getState().actual, reason: usePlaybackEngineTestStore.getState().reason,
+        selectedEngine: testStore.selected, actualEngine: testStore.actual, reason: testStore.reason, strictMedia3: testStore.strictMedia3,
         source: { kind: playback.currentSong?.sourceRef?.kind ?? 'unknown', ...playbackTestUriInfo(playback.audioSrc ?? '') },
         state: playback.playerState, settings: { muted: audio.isMuted, volume: audio.volume, equalizer: audio.audioEqualizerSettings.enabled,
             automix: useAutomixSettingsStore.getState().automixEnabled, replayGain: playback.replayGainMode },
         media: [...document.querySelectorAll('audio')].map(element => ({ ...playbackTestUriInfo(element.getAttribute('src') ?? ''),
             position: element.currentTime, duration: element.duration, paused: element.paused, ready: element.readyState,
             muted: element.muted, volume: element.volume, error: element.error?.message ?? '', errorCode: element.error?.code ?? 0 })),
-        js: readPlaybackTestLog(), android };
+        js: readPlaybackTestLog(), android, ...(trail !== undefined ? { trail } : {}) };
     return JSON.stringify(safeReportValue(report), null, 2);
 }
 export async function exportPlaybackTestLog() {

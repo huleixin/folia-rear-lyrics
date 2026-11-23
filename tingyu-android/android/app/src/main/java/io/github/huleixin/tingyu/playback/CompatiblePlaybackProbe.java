@@ -43,23 +43,36 @@ final class CompatiblePlaybackProbe {
         }
     }
 
-    static void describe(JSObject fields, JSONObject snapshot) {
-        if (snapshot == null) { fields.put("state", "unavailable renderer-no-valid-response"); return; }
+    static void describe(JSObject fields, JSONObject snapshot, boolean lifecycleFlipped, long mainLagMs, long wdMaxLagMs) {
+        if (snapshot == null) {
+            fields.put("state", "unavailable renderer-no-valid-response");
+            fields.put("type", "th:main lag:" + mainLagMs + " wdMax:" + wdMaxLagMs + " lc:" + (lifecycleFlipped ? 1 : 0));
+            return;
+        }
         String visibility = "visible".equals(snapshot.optString("visibility")) ? "visible" : "hidden";
         int candidates = snapshot.optInt("candidates", -1);
-        fields.put("type", "renderer-response visibility:" + visibility + " candidates:" + candidates);
-        if (candidates != 1) { fields.put("state", "unavailable no-unique-audio-element"); return; }
+        fields.put("type", BackgroundSystemSnapshot.sanitize(
+            "th:main lag:" + mainLagMs + " wdMax:" + wdMaxLagMs + " vis:" + visibility
+                + " cand:" + candidates + " lc:" + (lifecycleFlipped ? 1 : 0)));
+        if (candidates != 1) {
+            fields.put("state", "unavailable no-unique-audio-element");
+            return;
+        }
         boolean paused = snapshot.optBoolean("paused");
         boolean ended = snapshot.optBoolean("ended");
         long position = snapshot.optLong("positionMs", -1);
         if (position >= 0) fields.put("positionMs", position);
         int ready = snapshot.optInt("readyState", -1);
+        String ctxState = BackgroundSystemSnapshot.sanitize(snapshot.optString("ctxState", "none"));
         fields.put("playing", !paused && !ended).put("ready", ready >= 3).put("code", snapshot.optInt("errorCode", -1));
-        fields.put("state", "live paused:" + paused + " ended:" + ended + " readyState:" + ready
-            + " networkState:" + snapshot.optInt("networkState", -1) + " muted:" + snapshot.optBoolean("muted"));
+        fields.put("state", BackgroundSystemSnapshot.sanitize(
+            "live paused:" + paused + " ended:" + ended + " rs:" + ready
+                + " ns:" + snapshot.optInt("networkState", -1)
+                + " mut:" + snapshot.optBoolean("muted")
+                + " ctx:" + ctxState
+                + " vol:" + snapshot.optDouble("volume", -1)
+                + " rt:" + snapshot.optDouble("rate", -1)));
         String sourceKind = snapshot.optString("sourceKind");
         fields.put("provider", "local".equals(sourceKind) || "online".equals(sourceKind) ? sourceKind : "unknown");
-        fields.put("engine", "htmlaudio volume:" + snapshot.optDouble("volume", -1)
-            + " rate:" + snapshot.optDouble("rate", -1));
     }
 }

@@ -60,6 +60,7 @@ public final class SleepTimerController {
     /** Bridge destruction retires its output lease, not the process-owned sleep deadline. */
     public void compatibilityDestroyed(android.webkit.WebView web){
         if(compatible==null||!compatible.owns(web))return;
+        CompatibleAudioFocus.get(context).release();
         io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(compatible.lease);output.detach(compatible);compatible=null;
         if(state.active||pausePending){reason="output-disconnected";persist();publish();}
     }
@@ -79,12 +80,14 @@ public final class SleepTimerController {
         }
         if("release".equals(action)){
             if(!message.optBoolean("paused"))throw new IllegalStateException("Compatible output not paused");
+            CompatibleAudioFocus.get(context).release();
             BackgroundPlaybackDiagnostics.noteTransport("compatible-bridge", "release");
             io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(lease);compatible.barrier(false);output.detach(compatible);compatible=null;return new JSObject().put("accepted",true);
         }
         long revision=message.optLong("revision");
         if(revision<compatible.revision)return new JSObject().put("accepted",false);
         compatible.revision=revision;compatible.songKey=message.optString("songKey");compatible.playing=message.optBoolean("playing");
+        CompatibleAudioFocus.get(context).setPlaying(compatible.playing);
         compatible.lastBridgeUpdateAt = SystemClock.elapsedRealtime();
         io.github.huleixin.tingyu.RearNativeTrack.compatible(lease,compatible.songKey,message.optString("playbackAttempt"));
         io.github.huleixin.tingyu.RearNativeTrack.onCompatibleClock(lease,compatible.songKey,message.optString("playbackAttempt"),message);

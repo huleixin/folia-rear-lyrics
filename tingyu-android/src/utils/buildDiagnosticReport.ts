@@ -651,6 +651,11 @@ type NativeTrailEvent = {
 
 type NativeTrailBundle = {
     resourceCache?: Record<string, unknown>;
+    engineState?: Record<string, unknown>;
+    systemStatus?: string;
+    processStatus?: string;
+    audioStatus?: string;
+    compatibleFocus?: string;
     critical: NativeTrailEvent[];
     routine: NativeTrailEvent[];
     lifecycle: Record<string, unknown> | null;
@@ -689,6 +694,11 @@ const readNativeTrailBundle = async (): Promise<NativeTrailBundle> => {
         );
         return {
             resourceCache: result?.resourceCache && typeof result.resourceCache === 'object' ? result.resourceCache : undefined,
+            engineState: result?.engineState && typeof result.engineState === 'object' ? result.engineState : undefined,
+            systemStatus: typeof result?.systemStatus === 'string' ? result.systemStatus : undefined,
+            processStatus: typeof result?.processStatus === 'string' ? result.processStatus : undefined,
+            audioStatus: typeof result?.audioStatus === 'string' ? result.audioStatus : undefined,
+            compatibleFocus: typeof result?.compatibleFocus === 'string' ? result.compatibleFocus : undefined,
             critical: read(result?.critical),
             routine: read(result?.routine),
             lifecycle: result?.lifecycle && typeof result.lifecycle === 'object' ? result.lifecycle : null,
@@ -721,6 +731,10 @@ const readNativePlaybackTrailLines = (bundle: NativeTrailBundle): string[] => {
     if (bundle.error) return [`  error ${bundle.error}`];
     const lines: string[] = [];
     lines.push(`  process epoch: ${bundle.epoch} (a new epoch means the process restarted)`);
+    if (bundle.engineState) lines.push(`  engine state: selected=${String(bundle.engineState.selectedEngine ?? '-')} actual=${String(bundle.engineState.actualEngine ?? '-')} strictMedia3=${String(bundle.engineState.strictMedia3 ?? false)} engineExists=${String(bundle.engineState.engineExists ?? false)} reason=${String(bundle.engineState.reason ?? '-')}`);
+    if (bundle.systemStatus) lines.push(`  service os state: ${bundle.systemStatus}`);
+    if (bundle.processStatus) lines.push(`  process os state: ${bundle.processStatus}`);
+    if (bundle.audioStatus) lines.push(`  audio os state: ${bundle.audioStatus} compatibleFocus=${bundle.compatibleFocus ?? 'none'}`);
     if (bundle.critical.length === 0 && bundle.routine.length === 0) {
         lines.push('  (empty)');
         return lines;
@@ -1068,7 +1082,7 @@ export const buildDiagnosticReport = async (): Promise<string> => {
         '```text',
         `generated: ${new Date().toISOString()}`,
         `app: ${appVersion}`,
-        `playback engine: selected=${usePlaybackEngineTestStore.getState().selected} actual=${usePlaybackEngineTestStore.getState().actual} reason=${usePlaybackEngineTestStore.getState().reason}`,
+        `playback engine: selected=${usePlaybackEngineTestStore.getState().selected} actual=${usePlaybackEngineTestStore.getState().actual} strictMedia3=${usePlaybackEngineTestStore.getState().strictMedia3} reason=${usePlaybackEngineTestStore.getState().reason}`,
         `platform: ${capacitor?.getPlatform?.() ?? 'web'}${capacitor?.isNativePlatform?.() ? ' (native)' : ''}`,
         `user agent: ${typeof navigator === 'undefined' ? '' : navigator.userAgent}`,
         `viewport: ${typeof window === 'undefined' ? '' : `${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`}`,

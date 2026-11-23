@@ -136,6 +136,10 @@ public class FoliaNativePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    public static void dispatchMediaAction(String action) {
+        emitMediaAction(action);
+    }
+
     static void emitMediaAction(String action) {
         // WebView request and provider callbacks run on workers. Media3 queue access requires main.
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
@@ -1067,7 +1071,9 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void preparePlaybackTestTone(PluginCall call){
-        if(!BuildConfig.PLAYBACK_ENGINE_TEST){call.reject("Not a playback test build");return;}
+        boolean betaChannel = "private_beta".equals(
+            io.github.huleixin.tingyu.update.UpdateManager.getInstance(getContext()).getActiveChannel());
+        if(!BuildConfig.PLAYBACK_ENGINE_TEST && !BuildConfig.DEBUG && !betaChannel){call.reject("Not a playback test build");return;}
         try{if(localAudioServer==null)localAudioServer=LocalAudioServer.shared(getContext());call.resolve(PlaybackTestTone.prepare(localAudioServer));}
         catch(Exception error){io.github.huleixin.tingyu.playback.PlaybackTestDiagnostics.error("test-tone-error",error);call.reject("生成测试音频失败",error);}
     }

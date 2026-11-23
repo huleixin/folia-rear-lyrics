@@ -32,7 +32,18 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
      */
     private static final int MAX_STALE_NUDGES=5;
     private static NativeAudioEngine instance;
+    private static volatile boolean defaultAllowSimultaneous = false;
     public static NativeAudioEngine get(Context context){if(instance==null)instance=new NativeAudioEngine(context.getApplicationContext());return instance;}
+    public static boolean hasInstance(){return instance!=null&&!instance.released;}
+    public static void setAllowSimultaneousDefault(boolean allow){
+        defaultAllowSimultaneous=allow;
+        NativeAudioEngine live=instance;
+        if(live!=null&&!live.released){
+            live.main.post(()->{if(instance==live&&!live.released)live.applyAudioFocusPolicy(allow,true);});
+        }else{
+            PlaybackDiagnostics.note("audio-focus-policy",new JSObject().put("allowSimultaneous",allow).put("enginePresent",false));
+        }
+    }
     public static boolean isActive(){return instance!=null&&!instance.sourceId.isEmpty();}
     /** Main-thread sample of the player itself. The service clock is collected separately. */
     static boolean readBackgroundDiagnostics(JSObject fields, long now) {
@@ -42,16 +53,20 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         NativeAudioDeck deck = engine.activeDeck;
         PlaybackException error = live.getPlayerError();
         int state = live.getPlaybackState();
-        fields.put("engine", "media3").put("playing", live.isPlaying()).put("ready", state == Player.STATE_READY)
+        fields.put("playing", live.isPlaying()).put("ready", state == Player.STATE_READY)
             .put("buffering", state == Player.STATE_BUFFERING).put("positionMs", live.getCurrentPosition())
             .put("bufferMs", live.getBufferedPosition()).put("errorCode", error == null ? 0 : error.errorCode);
-        fields.put("state", "live playbackState:" + state + " playWhenReady:" + live.getPlayWhenReady()
-            + " volume:" + live.getVolume() + " audioSessionId:" + live.getAudioSessionId());
-        fields.put("quality", "focusManaged:" + deck.focusManaged + " suppression:" + live.getPlaybackSuppressionReason()
-            + " readyChangeReason:" + engine.backgroundReadyChangeReason + " offloadSleeping:" + live.isSleepingForOffload());
-        fields.put("type", "audioTrack:" + deck.audioTrackInitialized
-            + " outputStartAgeMs:" + BackgroundPlaybackDiagnostics.age(now, deck.audioPositionStartedAt)
-            + " underruns:" + deck.underruns + " sinkErrors:" + deck.sinkErrors + " codecErrors:" + deck.codecErrors);
+        fields.put("state", "live st:" + state + " pwr:" + BackgroundSystemSnapshot.bit(live.getPlayWhenReady())
+            + " sup:" + live.getPlaybackSuppressionReason()
+            + " rsn:" + engine.backgroundReadyChangeReason
+            + " sid:" + live.getAudioSessionId()
+            + " off:" + BackgroundSystemSnapshot.bit(live.isSleepingForOffload()));
+        fields.put("quality", "focusMgr:" + BackgroundSystemSnapshot.bit(deck.focusManaged)
+            + " sim:" + BackgroundSystemSnapshot.bit(engine.allowSimultaneousPlayback)
+            + " vol:" + live.getVolume());
+        fields.put("type", "audTrk:" + BackgroundSystemSnapshot.bit(deck.audioTrackInitialized)
+            + " outAge:" + BackgroundPlaybackDiagnostics.age(now, deck.audioPositionStartedAt)
+            + " u:" + deck.underruns + " e:" + deck.sinkErrors + "." + deck.codecErrors);
         androidx.media3.exoplayer.DecoderCounters counters = live.getAudioDecoderCounters();
         if (counters != null) {
             counters.ensureUpdated();
@@ -411,7 +426,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         PowerManager power=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
         handoffWake=power==null?null:power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Tingyu:TrackHandoff");
         if(handoffWake!=null)handoffWake.setReferenceCounted(false);
-        activeDeck=new NativeAudioDeck(context,true,this::emitSpectrum);
+        this.allowSimultaneousPlayback=defaultAllowSimultaneous;
+        activeDeck=new NativeAudioDeck(context,!allowSimultaneousPlayback,this::emitSpectrum);
         player=activeDeck.player;spectrum=activeDeck.spectrum;
         io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event(
             "playback", "info", "media3-engine-created", null);
@@ -740,6 +756,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             emit("error",true);return new JSObject().put("accepted",true);
         }
         if(action.equals("prepare")){
+            CompatibleAudioFocus compatFocus=CompatibleAudioFocus.getIfPresent();
+            if(compatFocus!=null)compatFocus.release();
             if(value.has("allowSimultaneous"))applyAudioFocusPolicy(value.optBoolean("allowSimultaneous",false),false);
             decoderClaimed=false;decoderFallback.clear();offeredDecoderFailure=null;
             if(id.isEmpty())throw new IllegalArgumentException("Missing source identity");

@@ -256,6 +256,14 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 .put("critical",PlaybackDiagnostics.snapshotCritical())
                 .put("routine",PlaybackDiagnostics.snapshotRoutine())
                 .put("lifecycle",PlaybackLifecycle.snapshot())
+                .put("engineState",BackgroundPlaybackDiagnostics.engineStateSnapshot())
+                .put("systemStatus",io.github.huleixin.tingyu.FoliaPlaybackService.inspectServiceForDiagnostics(getContext()).toStatusSymbol())
+                .put("processStatus",BackgroundSystemSnapshot.readProcessDeviceClass(getContext(),
+                    PlaybackLifecycle.snapshot().optString("activityState"),
+                    PlaybackLifecycle.snapshot().optInt("rendererGoneCount"),
+                    PlaybackLifecycle.snapshot().optBoolean("bridgeAttached")))
+                .put("audioStatus",BackgroundSystemSnapshot.readAudioSnapshot(getContext()).toModeSymbol())
+                .put("compatibleFocus",CompatibleAudioFocus.get(getContext()).stateForDiagnostics())
                 .put("lyricSync",LyricSyncLedger.get().describe(android.os.SystemClock.elapsedRealtime()))
                 .put("lxSource",io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.snapshot())
                 .put("epoch",PlaybackDiagnostics.epoch())
@@ -539,7 +547,32 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             default:return NativePlaylist.Mode.SEQUENCE;
         }
     }
+    @PluginMethod public void reportEngineState(PluginCall call){
+        try{
+            PlaybackDiagnostics.initialize(getContext());
+            BackgroundPlaybackDiagnostics.noteEngineSelection(
+                call.getString("selectedEngine","unknown"),
+                call.getString("actualEngine","unknown"),
+                call.getString("reason","unknown"),
+                Boolean.TRUE.equals(call.getBoolean("strictMedia3",false))
+            );
+            call.resolve(new JSObject().put("recorded",true));
+        }catch(Exception error){call.reject("记录播放引擎状态失败");}
+    }
+
     @PluginMethod public void command(PluginCall call){
+        String requestedAction=call.getString("action","");
+        if("audioFocusPolicy".equals(requestedAction)){
+            boolean allow=call.getData()!=null&&call.getData().optBoolean("allowSimultaneous",false);
+            getActivity().runOnUiThread(()->{
+                try{
+                    CompatibleAudioFocus.get(getContext()).setAllowSimultaneous(allow);
+                    NativeAudioEngine.setAllowSimultaneousDefault(allow);
+                    call.resolve(new JSObject().put("accepted",true).put("allowSimultaneous",allow));
+                }catch(Exception error){call.reject("设置音频焦点策略失败");}
+            });
+            return;
+        }
         if(!ENABLED){call.reject("原生播放通道暂未启用");return;}
         getActivity().runOnUiThread(()->{
         try{
