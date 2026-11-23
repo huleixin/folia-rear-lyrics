@@ -101,4 +101,37 @@ class DiscoveryCoverStorageTest {
         assertEquals(900, squareRect.width())
         assertEquals(900, squareRect.height())
     }
+
+    @Test
+    fun stagesDecodesCropsAndPersistsPngJpegAndWebpForAllFourCovers() {
+        val formats = listOf(
+            "roam" to android.graphics.Bitmap.CompressFormat.PNG,
+            "style" to android.graphics.Bitmap.CompressFormat.JPEG,
+            "time" to android.graphics.Bitmap.CompressFormat.WEBP_LOSSY,
+            "explore" to android.graphics.Bitmap.CompressFormat.JPEG,
+        )
+        val tmpDir = File(context.cacheDir, "test_inputs").apply { mkdirs() }
+        for ((kind, fmt) in formats) {
+            val src = android.graphics.Bitmap.createBitmap(1080, 1920, android.graphics.Bitmap.Config.ARGB_8888)
+            val inputFile = File(tmpDir, "$kind.img")
+            inputFile.outputStream().use { src.compress(fmt, 90, it) }
+            src.recycle()
+
+            val uri = android.net.Uri.fromFile(inputFile)
+            val decoded = DiscoveryCoverStorage.decodeOrientedBitmap(context, uri, maxEdge = 1280)
+            assertNotNull("decode failed for $kind ($fmt)", decoded)
+            decoded?.recycle()
+
+            val saved = DiscoveryCoverStorage.cropAndSave(context, kind, uri, 0.5f, 0.5f, 1.2f)
+            assertTrue("cropAndSave failed for $kind", saved)
+            assertTrue(DiscoveryCoverStorage.hasCustomCover(context, kind))
+        }
+        assertTrue(DiscoveryCoverStorage.resetOne(context, "style"))
+        assertFalse(DiscoveryCoverStorage.hasCustomCover(context, "style"))
+        assertTrue(DiscoveryCoverStorage.hasCustomCover(context, "roam"))
+        assertTrue(DiscoveryCoverStorage.resetAll(context))
+        for (kind in DiscoveryCoverStorage.ALL_KINDS) {
+            assertFalse(DiscoveryCoverStorage.hasCustomCover(context, kind))
+        }
+    }
 }

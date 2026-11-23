@@ -4,6 +4,7 @@ import { useAudioToolsStore } from '../../stores/useAudioToolsStore';
 import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
+import { useLxSourceStore } from '../../stores/useLxSourceStore';
 import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 import type { QualityDimension } from '../../types/onlineMusic';
 import { playbackQualityDetails, usePlayingAudioFormat } from '../../services/playingAudioFormat';
@@ -29,12 +30,23 @@ export default function QualityDialog({ isDaylight }: { isDaylight: boolean }) {
         : undefined;
     const evidence = usePlayingAudioFormat();
     const dolbyReport = useDolbyCapabilitiesStore(s => s.report);
+    const lxState = useLxSourceStore();
+    const lxScript = lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first'
+        ? lxState.scripts.find(item => item.id === lxState.activeId)
+        : undefined;
     const details = playbackQualityDetails(song, audioSrc, quality, evidence, dolbyReport);
-    const platform = details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
+    const platform = lxScript
+        ? `LX · ${lxScript.name}`
+        : details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
         : source?.kind === 'local' ? '本地音乐' : source?.kind === 'navidrome' ? 'Navidrome' : '';
     const options = local ? [] : getPlatformQualityOptions(song, {
         hasAccount: account ? account.status === 'authenticated' : undefined,
         dolbyReport,
+        ...(lxScript ? {
+            lxCapabilities: lxScript.capabilities,
+            lxPreferredSource: lxState.policy.preferredSource,
+            lxAutoSwitch: lxState.policy.autoSwitch,
+        } : {}),
     });
 
     useEffect(() => {

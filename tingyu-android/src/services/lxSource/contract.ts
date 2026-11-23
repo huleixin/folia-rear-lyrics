@@ -28,15 +28,22 @@ export function validateCapabilities(value: unknown): LxCapabilities {
     if (!Object.keys(result).length) throw new Error('此脚本没有可用的 musicUrl 平台');
     return result;
 }
+function lxTargetIndex(preference: AudioQualityPreference): number {
+    const idx = ['standard', 'high', 'lossless', 'hires'].indexOf(preference);
+    if (idx >= 0) return idx;
+    // 母带/空间音频等平台专属档位在 LX 协议中最高对应 flac24bit (index 3)
+    return 3;
+}
+
 /** Only equal or lower declared qualities are eligible; never silently upgrade. */
 export function lxQualityAttempts(preference: AudioQualityPreference, supported: readonly LxQuality[], downgrade = true): LxQuality[] {
-    const target = Math.max(0, ['standard','high','lossless','hires'].indexOf(preference));
+    const target = lxTargetIndex(preference);
     const result = LX_QUALITIES.slice(0, target + 1).filter(q => supported.includes(q)).reverse();
     if (!downgrade) return supported.includes(LX_QUALITIES[target]) ? [LX_QUALITIES[target]] : [];
     return result;
 }
 export function chooseLxQuality(preference: AudioQualityPreference, supported: readonly LxQuality[]): LxQuality {
-    const target = ['standard','high','lossless','hires'].indexOf(preference);
+    const target = lxTargetIndex(preference);
     for (let i = target; i >= 0; i--) if (supported.includes(LX_QUALITIES[i])) return LX_QUALITIES[i];
     const first = LX_QUALITIES.find(q => supported.includes(q));
     if (!first) throw new Error('音源不支持此音质');

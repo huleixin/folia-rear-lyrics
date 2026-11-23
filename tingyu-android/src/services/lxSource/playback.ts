@@ -43,7 +43,17 @@ async function resolveScript(song:SongResult,quality:AudioQualityPreference,scri
                             const remote=validateRemoteUrl(value),url=await prepareLxAudio(remote);current();
                             noteLx('resolved','resolve',`source=${source} negotiated=${type} verified=false attempts=${12-budget.remaining}`);
                             noteOnlinePlaybackOutcome({stage:'resolve',outcome:'ok',providerId:ref.providerId,mediaId:ref.mediaId,quality,kind:`lx:${source}`});
-                            return {provenance:{scriptId:script.id,scriptVersion:script.version,providerId:target.kind==='online'?target.providerId:ref.providerId,mediaId:target.kind==='online'?target.mediaId:ref.mediaId},url,fetchedAt:Date.now(),quality:(['standard','high','lossless','hires'] as const)[LX_QUALITIES.indexOf(type)],qualityVerified:false};
+                            const resolvedTier=(['standard','high','lossless','hires'] as const)[LX_QUALITIES.indexOf(type)];
+                            const requestedTier=(['standard','high','lossless','hires'] as const)[Math.min(3,Math.max(0,['standard','high','lossless','hires'].indexOf(quality)<0?3:['standard','high','lossless','hires'].indexOf(quality)))];
+                            const downgraded=LX_QUALITIES.indexOf(type)<['standard','high','lossless','hires'].indexOf(requestedTier);
+                            return {
+                                provenance:{scriptId:script.id,scriptVersion:script.version,providerId:target.kind==='online'?target.providerId:ref.providerId,mediaId:target.kind==='online'?target.mediaId:ref.mediaId},
+                                url,fetchedAt:Date.now(),quality:resolvedTier,
+                                // flac24bit 只是请求档位，未经过原生音轨解码确认前不直接标为已确认的 Hi-Res
+                                reportedQuality:resolvedTier==='hires'?undefined:resolvedTier,
+                                qualityVerified:false,
+                                ...(downgraded?{qualityFallbackReason:'unsupported' as const}:{}),
+                            };
                         }catch(error){current();lastError=error;noteLx('attempt',classifyLx(error),error);if(active.isClosed)throw error;}
                     }
                 }

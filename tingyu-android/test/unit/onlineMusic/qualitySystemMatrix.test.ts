@@ -197,4 +197,43 @@ describe('Cross-provider audio quality capability matrix', () => {
         // JOC on Atmos-spatial device reports full Dolby Atmos
         expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), atmosReport).shortLabel).toBe('杜比全景声');
     });
+
+    it('exposes only script-declared LX qualities and never marks unverified 16bit FLAC as Hi-Res', async () => {
+        const { lxQualityAttempts } = await import('@/services/lxSource/contract');
+        expect(lxQualityAttempts('master', ['128k', '320k', 'flac', 'flac24bit'])).toEqual([
+            'flac24bit', 'flac', '320k', '128k',
+        ]);
+
+        const song = makeOnlineSong('qq', '005');
+        const single = getPlatformQualityOptions(song, {
+            lxCapabilities: { tx: { name: '测试源', qualitys: ['128k'] } },
+        });
+        expect(single.map(o => o.id)).toEqual(['standard']);
+
+        const mp3Only = getPlatformQualityOptions(song, {
+            lxCapabilities: { tx: { name: '测试源', qualitys: ['128k', '320k'] } },
+        });
+        expect(mp3Only.map(o => o.id)).toEqual(['standard', 'high']);
+
+        const withFlac = getPlatformQualityOptions(song, {
+            lxCapabilities: { tx: { name: '测试源', qualitys: ['128k', '320k', 'flac'] } },
+        });
+        expect(withFlac.map(o => o.id)).toEqual(['standard', 'high', 'lossless']);
+
+        const with24Bit = getPlatformQualityOptions(song, {
+            lxCapabilities: { tx: { name: '测试源', qualitys: ['128k', '320k', 'flac', 'flac24bit'] } },
+        });
+        expect(with24Bit.map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'hires']);
+
+        // When LX returns a 16bit/44.1kHz FLAC for flac24bit preference, it must NOT be labeled Hi-Res
+        const url = 'https://lx.example.com/track.flac';
+        const format16 = { mime: 'audio/flac', sampleRate: 44100, bitsPerSample: 16, channels: 2 };
+        const details = playbackQualityDetails(song, url, 'hires', {
+            native: { owner: 'native-main', nativeUrl: url, source: { songKey: 'online:qq:005', url, format: format16 } },
+            cached: new Map(),
+            resolutions: new Map([[url, { songKey: 'online:qq:005', providerId: 'qq' }]]),
+        });
+        expect(details.shortLabel).not.toBe('Hi-Res');
+        expect(details.downgraded).toBe(true);
+    });
 });

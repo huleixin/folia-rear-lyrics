@@ -169,9 +169,18 @@ function buildQualitySnapshot() {
     const account = sourceRef?.kind === 'online'
         ? useOnlineProviderAccountStore.getState().accounts[sourceRef.providerId]
         : undefined;
+    const lxState = useLxSourceStore.getState();
+    const lxScript = lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first'
+        ? lxState.scripts.find(item => item.id === lxState.activeId)
+        : undefined;
     const options = local ? [] : getPlatformQualityOptions(song, {
         hasAccount: account ? account.status === 'authenticated' : undefined,
         dolbyReport,
+        ...(lxScript ? {
+            lxCapabilities: lxScript.capabilities,
+            lxPreferredSource: lxState.policy.preferredSource,
+            lxAutoSwitch: lxState.policy.autoSwitch,
+        } : {}),
     });
     return {
         current: settings.audioQuality,
@@ -180,7 +189,9 @@ function buildQualitySnapshot() {
         actual: details.actual,
         specs: details.specs,
         status: details.status,
-        source: details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
+        source: lxScript
+            ? `LX · ${lxScript.name}`
+            : details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
             : local ? resolveNavidromePlaybackCarrier(song) ? 'Navidrome' : '本地音乐' : '',
         reported: details.reportedLabel,
         switching: tools.switching,

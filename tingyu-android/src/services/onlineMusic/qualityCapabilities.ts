@@ -61,6 +61,59 @@ export interface QualityCapabilityContext {
     isSvip?: boolean;
     dolbySupported?: boolean;
     dolbyReport?: DolbyCapabilityReport | null;
+    lxCapabilities?: Record<string, { name: string; qualitys: readonly string[] }>;
+    lxPreferredSource?: string | null;
+    lxAutoSwitch?: boolean;
+}
+
+const PROVIDER_TO_LX_SOURCE: Partial<Record<OnlineProviderId, string>> = {
+    qq: 'tx',
+    netease: 'wy',
+    kugou: 'kg',
+    bodian: 'kw',
+};
+
+function resolveLxQualityOptions(
+    providerId: OnlineProviderId,
+    ctx: QualityCapabilityContext,
+): PlatformQualityOption[] | null {
+    const caps = ctx.lxCapabilities;
+    if (!caps || Object.keys(caps).length === 0) return null;
+    const directSource = PROVIDER_TO_LX_SOURCE[providerId];
+    const preferred = ctx.lxPreferredSource;
+    const declaredSet = new Set<string>();
+    const collect = (key?: string) => {
+        if (!key || !caps[key]) return;
+        for (const q of caps[key].qualitys) declaredSet.add(q);
+    };
+    if (preferred && caps[preferred]) {
+        collect(preferred);
+    } else if (directSource && caps[directSource]) {
+        collect(directSource);
+    }
+    if (ctx.lxAutoSwitch || declaredSet.size === 0) {
+        for (const [key, cap] of Object.entries(caps)) {
+            if (key === 'local') continue;
+            for (const q of cap.qualitys) declaredSet.add(q);
+        }
+    }
+    const lxOptions: Array<{ lxKey: string; pref: AudioQualityPreference; dim: QualityDimension; label: string; subtitle: string }> = [
+        { lxKey: '128k', pref: 'standard', dim: 'conventional', label: '标准 (128k)', subtitle: '128kbps MP3 / AAC（LX 自定义源）' },
+        { lxKey: '320k', pref: 'high', dim: 'conventional', label: '高品质 (320k)', subtitle: '320kbps MP3（LX 自定义源）' },
+        { lxKey: 'flac', pref: 'lossless', dim: 'lossless', label: '无损 FLAC', subtitle: 'FLAC 无损（LX 自定义源）' },
+        { lxKey: 'flac24bit', pref: 'hires', dim: 'lossless', label: 'Hi-Res (24bit)', subtitle: '24bit FLAC 请求档位（以实际音轨为准）' },
+    ];
+    return lxOptions
+        .filter(item => declaredSet.has(item.lxKey))
+        .map(item => ({
+            id: item.pref,
+            label: item.label,
+            subtitle: item.subtitle,
+            dimension: item.dim,
+            availability: 'available' as const,
+            availabilityText: AVAILABILITY_TEXT.available,
+            selectable: true,
+        }));
 }
 
 function resolveDolbyOptionState(
@@ -218,6 +271,9 @@ export function getPlatformQualityOptions(
     if (ref.kind !== 'online') return [];
 
     const providerId = ref.providerId;
+    const lxOptions = resolveLxQualityOptions(providerId, ctx);
+    if (lxOptions) return lxOptions;
+
     const specs = new Set(normalizeCatalogAudioSpecs(song.catalogAudioSpecs) ?? []);
     const hasCatalogSpecs = specs.size > 0;
     const providerData = ref.providerData as Record<string, unknown> | undefined;

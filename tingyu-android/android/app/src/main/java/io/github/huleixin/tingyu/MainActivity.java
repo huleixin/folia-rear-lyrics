@@ -182,17 +182,6 @@ public class MainActivity extends BridgeActivity {
             try {
                 enteringSafeMode = true;
                 super.onCreate(savedInstanceState);
-        discoveryCoverPickerLauncher = registerForActivityResult(
-            new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-            result -> {
-                java.util.function.Consumer<android.net.Uri> cb = pendingCoverCallback;
-                pendingCoverCallback = null;
-                android.net.Uri uri = (result != null && result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null)
-                    ? result.getData().getData()
-                    : null;
-                if (cb != null) cb.accept(uri);
-            }
-        );
                 startActivity(new Intent(this, SafeModeActivity.class));
                 finish();
                 return;
@@ -250,10 +239,25 @@ public class MainActivity extends BridgeActivity {
             result -> {
                 java.util.function.Consumer<android.net.Uri> cb = pendingCoverCallback;
                 pendingCoverCallback = null;
-                android.net.Uri uri = (result != null && result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null)
-                    ? result.getData().getData()
+                android.content.Intent data = result != null ? result.getData() : null;
+                android.net.Uri uri = (result != null && result.getResultCode() == android.app.Activity.RESULT_OK && data != null)
+                    ? data.getData()
                     : null;
-                if (cb != null) cb.accept(uri);
+                if (cb == null) return;
+                if (uri == null) {
+                    cb.accept(null);
+                    return;
+                }
+                if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+                    try {
+                        getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+                    android.net.Uri staged = io.github.huleixin.tingyu.chrome.DiscoveryCoverStorage.INSTANCE.stagePickedUri(MainActivity.this, uri);
+                    runOnUiThread(() -> cb.accept(staged != null ? staged : uri));
+                });
             }
         );
         io.github.huleixin.tingyu.chrome.NavigationTiming.mark("activity-create-capacitor-ready");

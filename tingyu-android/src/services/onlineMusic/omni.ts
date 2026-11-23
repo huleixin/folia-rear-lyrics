@@ -743,7 +743,8 @@ export const omni = {
     async getPrimaryAudioSource(song: SongResult, quality: AudioQualityPreference, sameProvider = false): Promise<OmniAudioSource | null> {
         const bind = captureAudioSourceBinding(song, quality);
         const lxState = useLxSourceStore.getState();
-        if (!sameProvider && lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first') {
+        // 音质切换会传入 sameProvider=true；当自定义源处于主路由时，必须继续走 LX 重新按新档位取链
+        if (lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first') {
             const { resolveLxSource } = await import('../lxSource/playback');
             const lxSource = await resolveLxSource(song, quality);
             if (lxSource) return bind(lxSource);
