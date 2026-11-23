@@ -52,6 +52,9 @@ import DiscoveryHistoryPanel from './DiscoveryHistoryPanel';
 import { useDiscoveryActions } from './useDiscoveryActions';
 import { useUnifiedLibrary } from '../../../../core/bindings/useUnifiedLibrary';
 import { useOnlineProviderAccountStore } from '../../../../../stores/useOnlineProviderAccountStore';
+import { providerSearchScopeKey } from '../../../../../services/onlineMusic/providerResourceScope';
+import { chromeNative } from '../../../../../services/nativeChrome';
+import { isAndroidNativeRuntime } from '../../../../../utils/platform';
 
 // Niche is declared by the engine, but its card only appears when the source supplies trustworthy
 // popularity; no such field exists in the current provider contract, so this UI does not show it.
@@ -73,6 +76,14 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     const feed = useDiscoveryFeed(props.isInteractive), controls = useDiscoveryActions(props);
     const unifiedPlaylists = useUnifiedLibrary(props.isInteractive && effectiveSource !== 'local', effectiveSource === 'local' ? 'all' : effectiveSource, 'playlists');
     const onlineAccounts = useOnlineProviderAccountStore(state => state.accounts);
+    const discoveryCoverScope = useMemo(
+        () => providerSearchScopeKey(['netease', 'qq', 'kugou', 'qishui', 'bodian'], onlineAccounts),
+        [onlineAccounts],
+    );
+    useEffect(() => {
+        if (!props.isInteractive || !isAndroidNativeRuntime()) return;
+        void chromeNative.setDiscoveryCoverScope?.({ scope: discoveryCoverScope }).catch(() => {});
+    }, [props.isInteractive, discoveryCoverScope]);
     const insightsData = useLibraryInsightsData(props, props.isInteractive, effectiveSource);
     const recent = useMobileLibraryStore(state => state.recentTracks);
     const roaming = useDiscoveryRoaming();

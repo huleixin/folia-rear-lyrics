@@ -182,6 +182,25 @@ public class TingyuChromePlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void openDiscoveryCovers(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (!host().openDiscoveryCovers()) { call.reject("封面自定义页面暂不可用，请重试"); return; }
+                call.resolve();
+            } catch (Exception error) { call.reject("无法打开封面自定义页面", error); }
+        });
+    }
+
+    @PluginMethod public void setDiscoveryCoverScope(PluginCall call) {
+        try {
+            String scope = call.getString("scope", "default");
+            DiscoveryCoverStorage.INSTANCE.setScope(getContext(), scope);
+            call.resolve();
+        } catch (Exception error) {
+            call.resolve();
+        }
+    }
+
     @PluginMethod public void openSleepTimer(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {

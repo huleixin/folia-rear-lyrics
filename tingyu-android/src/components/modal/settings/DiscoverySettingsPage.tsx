@@ -5,6 +5,9 @@ import { useNativeSettingsDocument } from '../../../hooks/useNativeSettingsDocum
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useDiscoverySettingsStore } from '../../../stores/useDiscoverySettingsStore';
 import { useOnlineProviderAccountStore } from '../../../stores/useOnlineProviderAccountStore';
+import { providerSearchScopeKey } from '../../../services/onlineMusic/providerResourceScope';
+import { chromeNative } from '../../../services/nativeChrome';
+import { isAndroidNativeRuntime } from '../../../utils/platform';
 import { discoverySources } from '../../../services/discovery/service';
 import { clearDiscoveryPreferences } from '../../../services/discovery/preferences';
 import { omni } from '../../../services/onlineMusic/omni';
@@ -67,6 +70,14 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
         (id, event) => {
             if (['clear', 'resetLayout', 'resetParameters', 'resetSourceOrder'].includes(id)) {
                 setConfirm(id);
+                return;
+            }
+            if (id === 'discoveryCovers') {
+                const scope = providerSearchScopeKey(['netease', 'qq', 'kugou', 'qishui', 'bodian'], accounts);
+                if (isAndroidNativeRuntime()) {
+                    void chromeNative.setDiscoveryCoverScope?.({ scope }).catch(() => {});
+                    void chromeNative.openDiscoveryCovers?.().catch(() => {});
+                }
                 return;
             }
             if (id === 'openAccounts') {

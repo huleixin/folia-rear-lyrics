@@ -62,6 +62,8 @@ export const chromeNative = registerPlugin<{
     openMinimalQueue(): Promise<void>;
     /** 当前路由共享的原生睡眠定时菜单，宿主不可用时拒绝请求。 */
     openThirdPartyLicenses(): Promise<void>;
+    openDiscoveryCovers(): Promise<void>;
+    setDiscoveryCoverScope(value: { scope: string }): Promise<void>;
     openSleepTimer(): Promise<{ accepted: boolean }>;
     /**
      * 原生工具页（音质/效果器/歌词工具/洛雪音源）的状态快照。

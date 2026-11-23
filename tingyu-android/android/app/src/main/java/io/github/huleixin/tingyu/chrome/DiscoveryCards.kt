@@ -8,7 +8,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -55,19 +58,34 @@ internal fun DiscoveryAssetImage(
     alignment: Alignment = Alignment.Center,
 ) {
     val context = LocalContext.current
+    val coverVersion = DiscoveryCoverStorage.version
     val fileName = discoveryAssetFileName(kind)
-    val request = remember(fileName, context) {
-        val assetPath = "public/assets/discovery/$fileName"
-        val hasAsset = runCatching { context.assets.open(assetPath).close(); true }.getOrDefault(false)
-        val data: Any = if (hasAsset) {
-            "file:///android_asset/$assetPath"
+    val customFile = remember(kind, coverVersion, context) {
+        DiscoveryCoverStorage.resolveCustomFile(context, kind)
+    }
+    var customFailed by remember(customFile?.path, coverVersion) { mutableStateOf(false) }
+    val activeCustom = if (!customFailed) customFile else null
+
+    val request = remember(fileName, activeCustom?.path, coverVersion, context) {
+        val data: Any
+        val cacheKey: String
+        if (activeCustom != null) {
+            data = activeCustom
+            cacheKey = "discovery:custom:$kind:$coverVersion:${activeCustom.lastModified()}"
         } else {
-            val local = File("public/assets/discovery/$fileName")
-            if (local.exists()) local else "file:///android_asset/$assetPath"
+            val assetPath = "public/assets/discovery/$fileName"
+            val hasAsset = runCatching { context.assets.open(assetPath).close(); true }.getOrDefault(false)
+            data = if (hasAsset) {
+                "file:///android_asset/$assetPath"
+            } else {
+                val local = File("public/assets/discovery/$fileName")
+                if (local.exists()) local else "file:///android_asset/$assetPath"
+            }
+            cacheKey = "discovery:$fileName"
         }
         ImageRequest.Builder(context)
             .data(data)
-            .memoryCacheKey("discovery:$fileName")
+            .memoryCacheKey(cacheKey)
             .crossfade(false)
             .build()
     }
@@ -76,13 +94,23 @@ internal fun DiscoveryAssetImage(
         contentDescription = null,
         modifier = modifier,
         alignment = alignment,
-        contentScale = ContentScale.Crop
+        contentScale = ContentScale.Crop,
+        onError = {
+            if (activeCustom != null) {
+                customFailed = true
+            }
+        },
     )
 }
 
 @Composable
 internal fun DiscoveryHero(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
     val item = section.items.firstOrNull() ?: return
+    val context = LocalContext.current
+    val coverVersion = DiscoveryCoverStorage.version
+    val hasCustomRoam = remember(coverVersion, context) {
+        DiscoveryCoverStorage.hasCustomCover(context, "roam")
+    }
     Box(
         modifier
             .fillMaxWidth()
@@ -92,15 +120,15 @@ internal fun DiscoveryHero(section: NativePageSection, modifier: Modifier = Modi
             .clickable(enabled = !item.disabled) { action(item.action, "", 0.0) }
     ) {
         DiscoveryAssetImage("roam", Modifier.matchParentSize())
-        // 仅在左侧增加极轻的透明浅色渐变保障深色文字可读性，不改变右侧风景主体
+        // 默认图保持原有轻渐变；自定义图片在左侧增加可读性渐变保护，确保不同明暗图片下文字清晰
         Box(
             Modifier
                 .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to Color(0x66F2F8FC),
-                        0.45f to Color(0x28F2F8FC),
-                        0.72f to Color.Transparent
+                        0.0f to Color(if (hasCustomRoam) 0xBAF2F8FC else 0x66F2F8FC),
+                        0.45f to Color(if (hasCustomRoam) 0x78F2F8FC else 0x28F2F8FC),
+                        0.78f to Color(if (hasCustomRoam) 0x1AF2F8FC else 0x00000000)
                     )
                 )
         )

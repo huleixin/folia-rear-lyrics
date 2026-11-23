@@ -229,6 +229,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         showNativeSettings(NativeSettingsDestination("licenses"))
         return true
     }
+    fun openDiscoveryCovers(): Boolean {
+        if (!active || !focused || host?.isAttachedToWindow != true || stageExit.active) return false
+        showNativeSettings(NativeSettingsDestination("discoveryCovers"))
+        return true
+    }
     private var supportCopyJson by mutableStateOf<String?>(null)
     /**
      * 二级操作面板（原生化专项·第 21 轮）：歌曲 ⋯ / 歌单 ⋯ / 音源选择 / 本地文件操作等

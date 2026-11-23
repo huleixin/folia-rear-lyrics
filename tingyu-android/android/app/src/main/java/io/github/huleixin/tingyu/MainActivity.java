@@ -23,6 +23,36 @@ import java.io.File;
 public class MainActivity extends BridgeActivity {
     private StageOrientation stageOrientation;
     private android.window.OnBackInvokedCallback stageBackCallback;
+    private androidx.activity.result.ActivityResultLauncher<Intent> discoveryCoverPickerLauncher;
+    private java.util.function.Consumer<android.net.Uri> pendingCoverCallback;
+
+    public void pickDiscoveryCoverImage(java.util.function.Consumer<android.net.Uri> callback) {
+        if (discoveryCoverPickerLauncher == null) {
+            if (callback != null) callback.accept(null);
+            return;
+        }
+        pendingCoverCallback = callback;
+        Intent intent = null;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            Intent pickImages = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+            pickImages.setType("image/*");
+            if (pickImages.resolveActivity(getPackageManager()) != null) {
+                intent = pickImages;
+            }
+        }
+        if (intent == null) {
+            intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        try {
+            discoveryCoverPickerLauncher.launch(intent);
+        } catch (Throwable error) {
+            pendingCoverCallback = null;
+            if (callback != null) callback.accept(null);
+        }
+    }
 
     private void syncStageBackCallback(boolean forced) {
         if (android.os.Build.VERSION.SDK_INT < 33) return;
@@ -149,6 +179,17 @@ public class MainActivity extends BridgeActivity {
             try {
                 enteringSafeMode = true;
                 super.onCreate(savedInstanceState);
+        discoveryCoverPickerLauncher = registerForActivityResult(
+            new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                java.util.function.Consumer<android.net.Uri> cb = pendingCoverCallback;
+                pendingCoverCallback = null;
+                android.net.Uri uri = (result != null && result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null)
+                    ? result.getData().getData()
+                    : null;
+                if (cb != null) cb.accept(uri);
+            }
+        );
                 startActivity(new Intent(this, SafeModeActivity.class));
                 finish();
                 return;
@@ -201,6 +242,17 @@ public class MainActivity extends BridgeActivity {
         android.util.Log.i("TingyuEntry", "activity-create restored=" + (savedInstanceState != null));
         setTheme(io.github.huleixin.tingyu.chrome.InterfaceAppearance.launchTheme(this));
         super.onCreate(savedInstanceState);
+        discoveryCoverPickerLauncher = registerForActivityResult(
+            new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                java.util.function.Consumer<android.net.Uri> cb = pendingCoverCallback;
+                pendingCoverCallback = null;
+                android.net.Uri uri = (result != null && result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null)
+                    ? result.getData().getData()
+                    : null;
+                if (cb != null) cb.accept(uri);
+            }
+        );
         io.github.huleixin.tingyu.chrome.NavigationTiming.mark("activity-create-capacitor-ready");
         if (BuildConfig.DEBUG && (BuildConfig.GLASS_LAB || BuildConfig.COMPOSE_CHROME)) WebView.setWebContentsDebuggingEnabled(true);
         CrashDiagnostics.recordText(

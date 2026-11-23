@@ -61,6 +61,13 @@ export function discoverySettingsModel(settings: DiscoverySettings, sources: Dis
         key: 'discovery',
         title: '推荐设置',
         nodes: [
+            group('appearance', '页面个性化'),
+            {
+                id: 'discoveryCovers',
+                kind: 'action',
+                title: '推荐页封面自定义',
+                hint: '独立更换听屿漫游横幅与风格/时光/探索雷达封面',
+            },
             group('personal', '个性化推荐'),
             { id: 'record', kind: 'switch', title: '个性化记录', hint: '仅保存在本机；关闭后不再记录新的偏好', value: settings.record ? '1' : '0' },
             { id: 'includeLocal', kind: 'switch', title: '包含本地音乐', hint: '将本地曲库纳入综合推荐；独立本地模式保持不变', value: settings.includeLocal ? '1' : '0' },
