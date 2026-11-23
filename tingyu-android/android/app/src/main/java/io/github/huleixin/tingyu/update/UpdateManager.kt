@@ -875,6 +875,7 @@ class UpdateManager internal constructor(
                             gitCommit = cached.gitCommit,
                             publishedAt = cached.publishedAt.take(10),
                             releaseNotes = cached.releaseNotes,
+                            richNotes = cached.richNotes,
                             isCurrentInstalled = cached.latestVersionCode == currentVersionCode,
                         )
                     )

@@ -368,6 +368,7 @@ class BetaAuthManager(
                                 gitCommit = obj.optString("gitCommit", ""),
                                 publishedAt = obj.optString("publishedAt", "").take(10),
                                 releaseNotes = notes,
+                                richNotes = RichTextParser.parse(obj.optJSONObject("richNotes")),
                                 isCurrentInstalled = vCode == currentVersionCode,
                             )
                         )

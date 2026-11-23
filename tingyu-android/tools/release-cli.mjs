@@ -31,6 +31,8 @@ import {
     signUpdateManifest,
     verifyUpdateManifest,
     verifyAnnouncementFeed,
+    validateRichTextDoc,
+    richTextToPlainText,
 } from '../shared/updateProtocol.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -380,11 +382,20 @@ async function cmdPrepare(flags) {
         ? Number(flags['min-supported'])
         : (forceUpdate ? apk.versionCode : 1);
 
+    let richNotes = null;
+    if (flags['rich-notes-file']) {
+        richNotes = JSON.parse(readFileSync(path.resolve(String(flags['rich-notes-file'])), 'utf8'));
+        const rc = validateRichTextDoc(richNotes);
+        if (!rc.ok) throw new Error(`richNotes 校验失败: ${rc.error}`);
+    }
+
     const releaseNotes = flags['notes-file']
         ? readFileSync(path.resolve(String(flags['notes-file'])), 'utf8').trim()
         : flags.notes
             ? String(flags.notes)
-            : `听屿 v${apk.versionName} (${apk.versionCode}) 候选更新说明：\n${commits || '- 日常稳定性与体验优化'}`;
+            : richNotes
+                ? richTextToPlainText(richNotes)
+                : `听屿 v${apk.versionName} (${apk.versionCode}) 候选更新说明：\n${commits || '- 日常稳定性与体验优化'}`;
 
     const cnbTag = String(flags.tag || (channel === 'stable' ? `v${apk.versionName}` : `candidate-${apk.versionName}-${apk.versionCode}`));
     const downloadUrls = [];
@@ -421,6 +432,7 @@ async function cmdPrepare(flags) {
         gitCommit,
         cnbTag,
         releaseNotes,
+        ...(richNotes ? { richNotes } : {}),
         apkLocalPath: apk.apkPath,
         downloadUrls,
         preparedAt: new Date().toISOString(),
