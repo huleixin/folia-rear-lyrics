@@ -39,6 +39,19 @@ data class MinimalQualityState(
     val options: List<MinimalQualityOption> = emptyList(),
 )
 
+data class MinimalSoundscapeCard(
+    val id: String,
+    val name: String,
+    val englishName: String,
+    val accentHint: String,
+    val tagline: String,
+)
+
+data class MinimalUserRecipeItem(
+    val id: String,
+    val name: String,
+)
+
 /** 效果器页的投影。 */
 data class MinimalEffectsState(
     val enabled: Boolean = false,
@@ -46,6 +59,11 @@ data class MinimalEffectsState(
     val gains: List<Int> = List(10) { 0 },
     /** 与 JS `AUDIO_EFFECT_CONTROLS` 同序：highpass lowpass drive crush wow noise width space punch。 */
     val effectValues: List<Float> = List(9) { 0f },
+    val activeRecipeId: String = "builtin-flat",
+    val activeIntensity: Float = 1f,
+    val bypass: Boolean = false,
+    val officialSoundscapes: List<MinimalSoundscapeCard> = emptyList(),
+    val userRecipes: List<MinimalUserRecipeItem> = emptyList(),
 )
 
 /** 歌词工具页的投影。 */
@@ -153,11 +171,41 @@ data class MinimalTools(
                 val key = EFFECT_KEYS[index]
                 effectValues.put((effectsRaw?.optDouble(key, 0.0) ?: 0.0).toFloat())
             }
+            val officialList = ArrayList<MinimalSoundscapeCard>()
+            val officialRaw = effectsJson.optJSONArray("officialSoundscapes")
+            if (officialRaw != null) {
+                (0 until officialRaw.length()).forEach { index ->
+                    val row = officialRaw.optJSONObject(index) ?: return@forEach
+                    officialList += MinimalSoundscapeCard(
+                        id = row.optString("id", ""),
+                        name = row.optString("name", ""),
+                        englishName = row.optString("englishName", ""),
+                        accentHint = row.optString("accentHint", ""),
+                        tagline = row.optString("tagline", ""),
+                    )
+                }
+            }
+            val userRecipeList = ArrayList<MinimalUserRecipeItem>()
+            val userRaw = effectsJson.optJSONArray("userRecipes")
+            if (userRaw != null) {
+                (0 until userRaw.length()).forEach { index ->
+                    val row = userRaw.optJSONObject(index) ?: return@forEach
+                    userRecipeList += MinimalUserRecipeItem(
+                        id = row.optString("id", ""),
+                        name = row.optString("name", ""),
+                    )
+                }
+            }
             val effects = MinimalEffectsState(
                 enabled = effectsJson.optBoolean("enabled", false),
                 preset = effectsJson.optString("preset", "flat"),
                 gains = (0 until 10).map { index -> gains.getInt(index) },
                 effectValues = (0 until 9).map { index -> effectValues.getDouble(index).toFloat() },
+                activeRecipeId = effectsJson.optString("activeRecipeId", "builtin-flat"),
+                activeIntensity = effectsJson.optDouble("activeIntensity", 1.0).toFloat().coerceIn(0f, 1f),
+                bypass = effectsJson.optBoolean("bypass", false),
+                officialSoundscapes = officialList,
+                userRecipes = userRecipeList,
             )
             val sources = ArrayList<Pair<String, String>>()
             val sourcesRaw = lyricsJson.optJSONArray("sources")

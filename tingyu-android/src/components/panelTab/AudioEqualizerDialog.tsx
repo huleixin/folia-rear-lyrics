@@ -295,36 +295,36 @@ const AudioEqualizerDialog: React.FC<AudioEqualizerDialogProps> = ({ isDaylight,
                 }}
             />
 
-            {/* 免费音效与我的自定义槽位 */}
-            <div className="mb-4 space-y-2">
-                <div className={`text-[11px] font-semibold ${styles.inactiveText}`}>
-                    免费音效与自定义槽位
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                    {PRESET_IDS.map((presetId) => {
-                        const selected = draft.enabled && !isOfficialActive && draft.preset === presetId;
-                        return (
-                            <button
-                                key={presetId}
-                                type="button"
-                                onClick={() => applyPreset(presetId)}
-                                aria-pressed={selected}
-                                className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors ${styles.buttonClass}`}
-                                style={selected ? {
-                                    color: styles.selectedAccentColor,
-                                    borderColor: colorWithAlpha(styles.selectedAccentColor, 0.55),
-                                    backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.12),
-                                } : undefined}
-                            >
-                                {t(`ui.equalizerPreset.${presetId}`)}
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
-
             {showProControls ? (
                 <>
+                    {/* 免费音效与我的自定义槽位 */}
+                    <div className="mb-4 space-y-2">
+                        <div className={`text-[11px] font-semibold ${styles.inactiveText}`}>
+                            免费音效与自定义槽位
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {PRESET_IDS.map((presetId) => {
+                                const selected = draft.enabled && !isOfficialActive && draft.preset === presetId;
+                                return (
+                                    <button
+                                        key={presetId}
+                                        type="button"
+                                        onClick={() => applyPreset(presetId)}
+                                        aria-pressed={selected}
+                                        className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors ${styles.buttonClass}`}
+                                        style={selected ? {
+                                            color: styles.selectedAccentColor,
+                                            borderColor: colorWithAlpha(styles.selectedAccentColor, 0.55),
+                                            backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.12),
+                                        } : undefined}
+                                    >
+                                        {t(`ui.equalizerPreset.${presetId}`)}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
                     <EqualizerBandGrid
                         gains={draft.gains}
                         styles={styles}

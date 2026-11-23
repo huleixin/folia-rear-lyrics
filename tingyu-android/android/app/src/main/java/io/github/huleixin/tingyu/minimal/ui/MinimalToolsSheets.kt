@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -501,14 +502,20 @@ fun MinimalEffectsSheet(
     val localParams = remember { mutableStateListOf<Float>().apply { addAll(effects.effectValues.take(9)) } }
     var draggingBand by remember { mutableIntStateOf(-1) }
     var draggingParam by remember { mutableIntStateOf(-1) }
+    var draggingIntensity by remember { mutableStateOf(false) }
+    var localIntensity by remember { mutableFloatStateOf(effects.activeIntensity) }
+    var showProControls by remember { mutableStateOf(effects.preset.startsWith("custom")) }
+    var aiToastVisible by remember { mutableStateOf(false) }
     // 快照 → 本地：只同步没有被拖的条目。version 相同时 gains 内容可能仍变（对比自身）。
     LaunchedEffect(tools) {
         effects.gains.forEachIndexed { index, gain -> if (index < 10 && index != draggingBand) localGains[index] = gain }
         effects.effectValues.forEachIndexed { index, value -> if (index < 9 && index != draggingParam) localParams[index] = value }
+        if (!draggingIntensity) localIntensity = effects.activeIntensity
     }
+    val activeOfficial = effects.officialSoundscapes.find { it.id == effects.activeRecipeId }
     ToolsSheetScaffold(
-        title = "音频效果器",
-        subtitle = "频段均衡与音频效果",
+        title = "听屿音效",
+        subtitle = "官方 Pro 声境与专业调音",
         light = light,
         heightFraction = 0.92f,
         onClose = onClose,
@@ -520,138 +527,381 @@ fun MinimalEffectsSheet(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 总开关胶囊。
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(theme.card)
-                    .border(1.dp, if (effects.enabled) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { actions.send("effectsToggle", 0.0) },
-                    )
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
-            ) {
-                Text(
-                    if (effects.enabled) "音频处理已开启" else "音频处理已关闭",
-                    color = if (effects.enabled) theme.accent else theme.muted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            // 预设 chips。
+            // 1. 顶部：音效总开关 + 原声 A/B 对比 + 一键恢复。
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("flat", "lofi", "radio", "hall", "vocal", "bass", "custom1", "custom2").forEachIndexed { index, id ->
-                    val selected = effects.preset == id
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card)
-                            .border(1.dp, if (selected) theme.accent.copy(alpha = 0.5f) else theme.line, RoundedCornerShape(999.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { actions.send("effectsPreset", index.toDouble()) }
-                            .padding(horizontal = 13.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            PRESET_LABELS[index],
-                            color = if (selected) theme.accent else theme.text,
-                            fontSize = 12.5.sp,
-                        )
-                    }
-                }
-                // 重置自定义槽：清当前自定义槽（内置预设不可编辑）。
+                val activeOn = effects.enabled && !effects.bypass
                 Box(
                     Modifier
-                        .size(34.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (activeOn) theme.accent.copy(alpha = 0.14f) else theme.card)
+                        .border(1.dp, if (activeOn) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { actions.send("effectsToggle", 0.0) },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        if (effects.enabled) "音频处理已开启" else "音频处理已关闭",
+                        color = if (activeOn) theme.accent else theme.muted,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (effects.bypass) theme.accent.copy(alpha = 0.14f) else theme.card)
+                        .border(1.dp, if (effects.bypass) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { actions.send("effectsBypassToggle", 0.0) },
+                        )
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        if (effects.bypass) "原声 A/B：原声直通" else "原声 A/B 对比",
+                        color = if (effects.bypass) theme.accent else theme.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Box(
+                    Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(theme.card)
                         .border(1.dp, theme.line, RoundedCornerShape(999.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { actions.send("effectsResetCustom", 0.0) },
-                    contentAlignment = Alignment.Center,
+                            onClick = { actions.send("effectsRestoreDefault", 0.0) },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Canvas(Modifier.size(15.dp)) {
-                        val u = size.minDimension / 15f
-                        val w = 1.6f * u
-                        drawArc(theme.muted, -70f, 290f, false, style = Stroke(w, cap = StrokeCap.Round))
-                        drawLine(theme.muted, Offset(12.2f * u, 2.2f * u), Offset(12.2f * u, 6f * u), w, StrokeCap.Round)
-                        drawLine(theme.muted, Offset(12.2f * u, 2.2f * u), Offset(8.6f * u, 2.2f * u), w, StrokeCap.Round)
-                    }
+                    Text("一键恢复", color = theme.muted, fontSize = 12.sp)
                 }
             }
-            // 频段增益：两行 × 五列的竖向 fader。
-            ToolsCard(theme) {
+
+            // 2. 优先展示「官方 Pro 声境」四款卡片（两行两列，无需下拉即可直达）。
+            if (effects.officialSoundscapes.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("频段增益", color = theme.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    Text("+12 dB · 0 · −12 dB", color = theme.muted, fontSize = 10.5.sp)
-                }
-                Spacer(Modifier.height(12.dp))
-                listOf(0 until 5, 5 until 10).forEach { range ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    Text("官方 Pro 声境", color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.accent.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        range.forEach { index ->
-                            BandFader(
-                                theme = theme,
-                                label = BAND_LABELS[index],
-                                gain = localGains[index],
-                                dragging = draggingBand == index,
-                                onChange = { gain ->
-                                    localGains[index] = gain
-                                    actions.send("effectsBand", (index * 100 + gain + 12).toDouble())
-                                },
-                                onDragStart = { draggingBand = index },
-                                onDragEnd = {
-                                    draggingBand = -1
-                                    actions.send("effectsBand", (index * 100 + localGains[index] + 12).toDouble())
-                                },
-                            )
+                        Text("PRO · 限时全免试听", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                effects.officialSoundscapes.chunked(2).forEachIndexed { rowIdx, pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEachIndexed { colIdx, card ->
+                            val cardIndex = rowIdx * 2 + colIdx
+                            val selected = effects.enabled && effects.activeRecipeId == card.id
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) theme.accent.copy(alpha = 0.13f) else theme.card)
+                                    .border(
+                                        1.dp,
+                                        if (selected) theme.accent.copy(alpha = 0.65f) else theme.line,
+                                        RoundedCornerShape(16.dp),
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { actions.send("effectsSelectOfficial", cardIndex.toDouble()) }
+                                    .padding(12.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        card.name,
+                                        color = if (selected) theme.accent else theme.text,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(card.englishName, color = theme.muted, fontSize = 10.5.sp)
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(card.accentHint, color = if (selected) theme.accent.copy(alpha = 0.9f) else theme.muted, fontSize = 10.5.sp)
+                                Spacer(Modifier.height(5.dp))
+                                Text(card.tagline, color = theme.muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2)
+                            }
                         }
                     }
-                    if (range.first == 0) Spacer(Modifier.height(16.dp))
                 }
-                Spacer(Modifier.height(2.dp))
-                Text("HZ", color = theme.muted.copy(alpha = 0.7f), fontSize = 9.5.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
-            // 效果链。
-            ToolsCard(theme) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("效果链", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.weight(1f))
-                    Text("在频段之后处理", color = theme.muted, fontSize = 11.sp)
-                }
-                Spacer(Modifier.height(6.dp))
-                EFFECT_LABELS.forEachIndexed { index, label ->
+
+            // 选中官方声境详情：声境强度滑杆 + 另存为个人配方。
+            if (activeOfficial != null && effects.enabled) {
+                ToolsCard(theme) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${activeOfficial.name} ${activeOfficial.englishName}" + if (effects.bypass) "（原声对比旁路中）" else "",
+                                color = theme.text,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(activeOfficial.tagline, color = theme.muted, fontSize = 11.sp)
+                        }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(theme.accent.copy(alpha = 0.12f))
+                                .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    actions.send("effectsSaveCustom", 0.0)
+                                    showProControls = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text("另存为个人配方", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     EffectParamSlider(
                         theme = theme,
-                        label = label,
-                        index = index,
-                        value = localParams[index],
-                        dragging = draggingParam == index,
+                        label = "声境强度",
+                        index = -1,
+                        value = localIntensity,
+                        dragging = draggingIntensity,
+                        customReadout = "${(localIntensity * 100).roundToInt()}%",
                         onChangeNorm = { norm ->
-                            localParams[index] = normToEffectValue(index, norm)
-                            actions.send("effectsParam", (index * 10000 + (norm * 1000).roundToInt()).toDouble())
+                            localIntensity = norm
+                            actions.send("effectsIntensity", (norm * 100).roundToInt().toDouble())
                         },
-                        onDragStart = { draggingParam = index },
+                        onDragStart = { draggingIntensity = true },
                         onDragEnd = {
-                            draggingParam = -1
-                            actions.send("effectsParam", (index * 10000 + (effectValueToNorm(index, localParams[index]) * 1000).roundToInt()).toDouble())
+                            draggingIntensity = false
+                            actions.send("effectsIntensity", (localIntensity * 100).roundToInt().toDouble())
                         },
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+
+            // 3. 我的音效配方（若已另存）。
+            if (effects.userRecipes.isNotEmpty()) {
+                Text("我的音效配方", color = theme.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    effects.userRecipes.forEachIndexed { userIdx, recipe ->
+                        val selected = effects.enabled && effects.activeRecipeId == recipe.id
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card)
+                                .border(1.dp, if (selected) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.send("effectsSelectUserRecipe", userIdx.toDouble()) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(recipe.name, color = if (selected) theme.accent else theme.text, fontSize = 12.sp)
+                            if (!recipe.id.startsWith("migrated-")) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "×",
+                                    color = theme.muted,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { actions.send("effectsDeleteUserRecipe", userIdx.toDouble()) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. AI 调音师预留入口。
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(theme.card)
+                    .border(1.dp, theme.line, RoundedCornerShape(16.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { aiToastVisible = !aiToastVisible }
+                    .padding(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("AI 调音师", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.accent.copy(alpha = 0.12f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("即将上线", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (aiToastVisible) "第三阶段将通过云端安全接口生成标准调音配方，当前版本暂未开放调用。"
+                    else "支持按自然语言描述自动生成安全调音配方，敬请期待。",
+                    color = theme.muted,
+                    fontSize = 11.5.sp,
+                )
+            }
+
+            // 5. 下方「专业调音」可展开区域：原免费预设 + 自定义槽位 + 十段 EQ + 效果链。
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(theme.card)
+                    .border(1.dp, theme.line, RoundedCornerShape(14.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { showProControls = !showProControls }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("专业调音（免费预设 · 十段 EQ · 效果链）", color = theme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (showProControls) "点击收起详细滑杆" else "点击展开原有 6 种预设、十段均衡器与后级参数", color = theme.muted, fontSize = 11.sp)
+                }
+                Text(if (showProControls) "收起 ▲" else "展开 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+
+            if (showProControls) {
+                // 原有免费预设与自定义槽位 chips。
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("flat", "lofi", "radio", "hall", "vocal", "bass", "custom1", "custom2").forEachIndexed { index, id ->
+                        val selected = effects.preset == id && !effects.activeRecipeId.startsWith("official-")
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card)
+                                .border(1.dp, if (selected) theme.accent.copy(alpha = 0.5f) else theme.line, RoundedCornerShape(999.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.send("effectsPreset", index.toDouble()) }
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                PRESET_LABELS[index],
+                                color = if (selected) theme.accent else theme.text,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                    }
+                    // 重置自定义槽：清当前自定义槽（内置预设不可编辑）。
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.card)
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsResetCustom", 0.0) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(Modifier.size(15.dp)) {
+                            val u = size.minDimension / 15f
+                            val w = 1.6f * u
+                            drawArc(theme.muted, -70f, 290f, false, style = Stroke(w, cap = StrokeCap.Round))
+                            drawLine(theme.muted, Offset(12.2f * u, 2.2f * u), Offset(12.2f * u, 6f * u), w, StrokeCap.Round)
+                            drawLine(theme.muted, Offset(12.2f * u, 2.2f * u), Offset(8.6f * u, 2.2f * u), w, StrokeCap.Round)
+                        }
+                    }
+                }
+                // 频段增益：两行 × 五列的竖向 fader。
+                ToolsCard(theme) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("频段增益", color = theme.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        Text("+12 dB · 0 · −12 dB", color = theme.muted, fontSize = 10.5.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    listOf(0 until 5, 5 until 10).forEach { range ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            range.forEach { index ->
+                                BandFader(
+                                    theme = theme,
+                                    label = BAND_LABELS[index],
+                                    gain = localGains[index],
+                                    dragging = draggingBand == index,
+                                    onChange = { gain ->
+                                        localGains[index] = gain
+                                        actions.send("effectsBand", (index * 100 + gain + 12).toDouble())
+                                    },
+                                    onDragStart = { draggingBand = index },
+                                    onDragEnd = {
+                                        draggingBand = -1
+                                        actions.send("effectsBand", (index * 100 + localGains[index] + 12).toDouble())
+                                    },
+                                )
+                            }
+                        }
+                        if (range.first == 0) Spacer(Modifier.height(16.dp))
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text("HZ", color = theme.muted.copy(alpha = 0.7f), fontSize = 9.5.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
+                // 效果链。
+                ToolsCard(theme) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("效果链", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.weight(1f))
+                        Text("在频段之后处理", color = theme.muted, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    EFFECT_LABELS.forEachIndexed { index, label ->
+                        EffectParamSlider(
+                            theme = theme,
+                            label = label,
+                            index = index,
+                            value = localParams[index],
+                            dragging = draggingParam == index,
+                            onChangeNorm = { norm ->
+                                localParams[index] = normToEffectValue(index, norm)
+                                actions.send("effectsParam", (index * 10000 + (norm * 1000).roundToInt()).toDouble())
+                            },
+                            onDragStart = { draggingParam = index },
+                            onDragEnd = {
+                                draggingParam = -1
+                                actions.send("effectsParam", (index * 10000 + (effectValueToNorm(index, localParams[index]) * 1000).roundToInt()).toDouble())
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -739,6 +989,7 @@ private fun EffectParamSlider(
     index: Int,
     value: Float,
     dragging: Boolean,
+    customReadout: String? = null,
     onChangeNorm: (Float) -> Unit,
     onDragStart: () -> Unit,
     onDragEnd: () -> Unit,
@@ -747,10 +998,10 @@ private fun EffectParamSlider(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = theme.text, fontSize = 12.5.sp)
             Spacer(Modifier.weight(1f))
-            Text(formatEffectValue(index, value), color = theme.muted, fontSize = 12.sp)
+            Text(customReadout ?: formatEffectValue(index, value), color = theme.muted, fontSize = 12.sp)
         }
         Spacer(Modifier.height(6.dp))
-        val fraction = effectValueToNorm(index, value)
+        val fraction = if (index < 0) value.coerceIn(0f, 1f) else effectValueToNorm(index, value)
         androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier
                 .fillMaxWidth()

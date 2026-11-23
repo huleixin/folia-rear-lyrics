@@ -1,6 +1,7 @@
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
+import { OFFICIAL_SOUNDSCAPE_METAS } from '../audio/officialSoundscapes';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
 import { playbackQualityDetails } from './playingAudioFormat';
@@ -86,6 +87,11 @@ export type NativeToolsSnapshot = {
         preset: string;
         gains: number[];
         effects: Record<string, number>;
+        activeRecipeId: string;
+        activeIntensity: number;
+        bypass: boolean;
+        officialSoundscapes: { id: string; name: string; englishName: string; accentHint: string; tagline: string }[];
+        userRecipes: { id: string; name: string }[];
     };
     lyrics: {
         title: string;
@@ -206,10 +212,30 @@ function buildQualitySnapshot() {
 const EFFECT_KEYS = ['highpass', 'lowpass', 'drive', 'crush', 'wow', 'noise', 'width', 'space', 'punch'] as const;
 
 function buildEffectsSnapshot() {
-    const eq = useAudioSettingsStore.getState().audioEqualizerSettings;
+    const state = useAudioSettingsStore.getState();
+    const eq = state.audioEqualizerSettings;
+    const collection = state.soundRecipeCollection;
     const effects: Record<string, number> = {};
     for (const key of EFFECT_KEYS) effects[key] = eq.effects[key] ?? 0;
-    return { enabled: eq.enabled, preset: eq.preset, gains: [...eq.gains], effects };
+    return {
+        enabled: eq.enabled,
+        preset: eq.preset,
+        gains: [...eq.gains],
+        effects,
+        activeRecipeId: collection.activeRecipeId,
+        activeIntensity: collection.activeIntensity,
+        bypass: state.soundBypass,
+        officialSoundscapes: OFFICIAL_SOUNDSCAPE_METAS.map(m => ({
+            id: m.id,
+            name: m.name,
+            englishName: m.englishName,
+            accentHint: m.accentHint,
+            tagline: m.tagline,
+        })),
+        userRecipes: collection.recipes
+            .filter(r => r.source === 'user')
+            .map(r => ({ id: r.id, name: r.name })),
+    };
 }
 
 /** 歌词来源选项：与 useMobileLyrics 的推导保持一致（读 store + 面板处理器给的在线状态）。 */
@@ -435,7 +461,63 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         case 'effectsToggle': {
             const store = useAudioSettingsStore.getState();
             const eq = store.audioEqualizerSettings;
-            store.handleSetAudioEqualizerSettings({ ...eq, enabled: !eq.enabled });
+            store.handleSetAudioEqualizerSettings({ ...eq, enabled: !eq.enabled, bypass: false });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsBypassToggle': {
+            const store = useAudioSettingsStore.getState();
+            store.handleSetSoundBypass(!store.soundBypass);
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsSelectOfficial': {
+            const store = useAudioSettingsStore.getState();
+            const meta = OFFICIAL_SOUNDSCAPE_METAS[value];
+            if (!meta) return false;
+            const res = store.handleApplySoundRecipe(meta.id, { intensity: 1 });
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
+        case 'effectsIntensity': {
+            const store = useAudioSettingsStore.getState();
+            store.handleSetSoundRecipeIntensity(Math.min(100, Math.max(0, value)) / 100);
+            lastSent = '';
+            return true;
+        }
+        case 'effectsSaveCustom': {
+            const store = useAudioSettingsStore.getState();
+            const res = store.handleSaveActiveAsCustomRecipe();
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
+        case 'effectsSelectUserRecipe': {
+            const store = useAudioSettingsStore.getState();
+            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user');
+            const target = userRecipes[value];
+            if (!target) return false;
+            const res = store.handleApplySoundRecipe(target.id, { intensity: 1 });
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
+        case 'effectsDeleteUserRecipe': {
+            const store = useAudioSettingsStore.getState();
+            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user');
+            const target = userRecipes[value];
+            if (!target) return false;
+            const res = store.handleDeleteSoundRecipe(target.id);
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
+        case 'effectsRestoreDefault': {
+            const store = useAudioSettingsStore.getState();
+            store.handleRestoreDefaultSoundRecipe();
             lastSent = '';
             syncNativeTools();
             return true;
@@ -447,18 +529,7 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             const store = useAudioSettingsStore.getState();
             const eq = store.audioEqualizerSettings;
             if (!presetId || presetId === eq.preset) return true;
-            // 与 AudioEqualizerDialog.applyPreset 同构：预设/自定义槽的增益与效果一起换，并强制开启。
-            const source = isAudioEqualizerCustomSlotId(presetId)
-                ? eq.customSlots[getAudioEqualizerCustomSlotIndex(presetId)]
-                : AUDIO_SOUND_PRESETS[presetId as keyof typeof AUDIO_SOUND_PRESETS];
-            if (!source) return false;
-            store.handleSetAudioEqualizerSettings({
-                ...eq,
-                enabled: true,
-                preset: presetId as never,
-                gains: [...source.gains],
-                effects: { ...source.effects },
-            });
+            store.handleApplyAudioSoundPreset(presetId as never);
             lastSent = '';
             syncNativeTools();
             return true;

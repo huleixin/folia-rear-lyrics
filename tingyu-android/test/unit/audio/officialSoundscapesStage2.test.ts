@@ -119,12 +119,18 @@ describe('听屿音效 Pro 第二阶段：四大官方 Pro 声境与完整音效
         expect(bodyText()).toContain('深海律动');
         expect(bodyText()).toContain('耳畔温柔');
         expect(bodyText()).toContain('黄金年代');
-        expect(bodyText()).toContain('免费音效与自定义槽位');
         expect(bodyText()).toContain('AI 调音师');
         expect(bodyText()).toContain('原声 A/B 对比');
 
         const findButton = (needle: string) =>
             Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes(needle));
+
+        // 默认优先展示官方 Pro 声境，展开「专业调音」后展示原有免费预设与 EQ 滑杆
+        expect(bodyText()).not.toContain('免费音效与自定义槽位');
+        act(() => {
+            findButton('专业调音')?.click();
+        });
+        expect(bodyText()).toContain('免费音效与自定义槽位');
 
         act(() => {
             findButton('银河漫游')?.click();
