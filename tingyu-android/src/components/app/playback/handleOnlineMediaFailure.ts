@@ -10,6 +10,9 @@ import { distrustCachedSongAudio } from '../../../services/playbackRecovery/medi
 import { classifyMediaPlaybackFailure } from '../../../services/playbackRecovery/onlinePlaybackFailure';
 import { getOnlineProviderIdForSong, getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { noteOnlinePlaybackOutcome } from '../../../utils/onlinePlaybackDiagnostics';
+import { selectPlaybackResolution } from '../../../services/playingAudioFormat';
+import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
+import { useAudioToolsStore } from '../../../stores/useAudioToolsStore';
 
 // src/components/app/playback/handleOnlineMediaFailure.ts
 // <audio> 播放在线源出错时的处理：刷新一次音源，拿不到时把结构化原因交给统一的失败策略。
@@ -63,6 +66,38 @@ export const handleOnlineMediaFailure = async ({
                 }
             });
     };
+
+    const resolution = selectPlaybackResolution(song, failedSrc);
+    const preferredQuality = useAudioSettingsStore.getState().audioQuality;
+    const isSpatialFailure = (
+        mediaCode === 3 // MediaError.MEDIA_ERR_DECODE
+        || (audioElement.error as { nativeCode?: number } | null)?.nativeCode === 4001
+        || (audioElement.error as { nativeCode?: number } | null)?.nativeCode === 4003
+        || (audioElement.error as { nativeCode?: number } | null)?.nativeCode === 4004
+    ) && (
+        ['dolby', 'atmos_master', 'sky', 'vivid'].includes(preferredQuality)
+        || ['dolby', 'atmos_master', 'sky', 'vivid'].includes(resolution?.reportedQuality ?? '')
+    );
+
+    if (isSpatialFailure) {
+        const fallbackResult = await recoverOnlinePlaybackSource({
+            failedSrc,
+            resumeAt,
+            autoplay,
+            bypassMediaCache: true,
+            force: true,
+            sameProvider: true,
+            qualityOverride: 'lossless',
+        });
+        if (fallbackResult.status === 'recovered') {
+            useAudioToolsStore.setState({
+                notice: '当前设备或输出路径无法解码杜比/空间音轨，已自动回退为无损播放',
+                error: '',
+            });
+            return;
+        }
+        if (fallbackResult.status === 'stale') return;
+    }
 
     const result = await recoverOnlinePlaybackSource({ failedSrc, resumeAt, autoplay, bypassMediaCache: isBlob });
     if (result.status === 'recovered' || result.status === 'stale') return;

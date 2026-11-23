@@ -583,5 +583,12 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         try{NativeAudioEngine.clearListeningSessions(getContext());}catch(Exception ignored){}
         call.resolve();
     }
+    @PluginMethod public void dolbyCapabilities(PluginCall call){
+        try{
+            call.resolve(DolbyAudioCapabilities.inspect(getContext()).toJson());
+        }catch(Exception error){
+            call.reject("Dolby capability inspection failed");
+        }
+    }
     @Override protected void handleOnDestroy(){SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
 }

@@ -21,6 +21,7 @@ import {
 } from './onlineMusic/qualityCapabilities';
 import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
 import { getPlaybackSourceRef } from '../utils/appPlaybackGuards';
+import { refreshDolbyCapabilities, useDolbyCapabilitiesStore } from './nativeDolbyCapabilities';
 
 // src/services/nativeMinimalTools.ts
 //
@@ -162,13 +163,15 @@ function buildQualitySnapshot() {
     const settings = useAudioSettingsStore.getState();
     const { currentSong: song, audioSrc } = usePlaybackStore.getState();
     const local = song ? isLocalPlaybackSong(song) || !!resolveNavidromePlaybackCarrier(song) : false;
-    const details = playbackQualityDetails(song, audioSrc, settings.audioQuality);
+    const dolbyReport = useDolbyCapabilitiesStore.getState().report;
+    const details = playbackQualityDetails(song, audioSrc, settings.audioQuality, undefined, dolbyReport);
     const sourceRef = song ? getPlaybackSourceRef(song) : null;
     const account = sourceRef?.kind === 'online'
         ? useOnlineProviderAccountStore.getState().accounts[sourceRef.providerId]
         : undefined;
     const options = local ? [] : getPlatformQualityOptions(song, {
         hasAccount: account ? account.status === 'authenticated' : undefined,
+        dolbyReport,
     });
     return {
         current: settings.audioQuality,
@@ -387,6 +390,12 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         case 'toolsOpen': {
             pageOpen = ({ 1: 'quality', 2: 'effects', 3: 'lyrics', 4: 'lx' } as Record<number, NativeToolPage>)[value] ?? '';
             if (!pageOpen) return true;
+            if (pageOpen === 'quality') {
+                void refreshDolbyCapabilities().then(() => {
+                    lastSent = '';
+                    syncNativeTools();
+                });
+            }
             lastSent = '';
             syncNativeTools();
             return true;

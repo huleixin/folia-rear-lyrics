@@ -9,6 +9,8 @@ import {
 import { getSongResourceCacheKey } from '../../../src/services/onlineMusic/resourceKeys';
 import { playbackQualityDetails } from '../../../src/services/playingAudioFormat';
 import { resolveStoredAudioQuality } from '../../../src/stores/useAudioSettingsStore';
+import type { DolbyCapabilityReport } from '../../../src/services/nativeDolbyCapabilities';
+import { isDolbyFormat, isDolbyJocFormat } from '../../../src/utils/actualAudioFormat';
 
 const makeOnlineSong = (
     providerId: string,
@@ -125,5 +127,74 @@ describe('Cross-provider audio quality capability matrix', () => {
         expect(hiresDetails.status).toContain('未达到首选');
         expect(hiresDetails.status).toContain('权限');
         expect(getQualityLabelForProvider('lossless', 'qq')).toBe('SQ 无损');
+    });
+
+    it('distinguishes plain E-AC-3 compatible playback from true Atmos rendering', () => {
+        const plainEac3 = { mime: 'audio/eac3', codecs: 'ec-3', sampleRate: 48000, channels: 6 };
+        const jocEac3 = { mime: 'audio/eac3', codecs: 'ec+3', sampleRate: 48000, channels: 6 };
+        expect(isDolbyFormat(plainEac3)).toBe(true);
+        expect(isDolbyJocFormat(plainEac3)).toBe(false);
+        expect(isDolbyJocFormat(jocEac3)).toBe(true);
+
+        const compatReport: DolbyCapabilityReport = {
+            renderMode: 'compatible-stereo',
+            canPlayDolby: true,
+            atmosRendering: false,
+            summary: 'compatible',
+            outputRoute: '内置扬声器',
+            deviceAdvertisesEac3: false,
+            deviceAdvertisesEac3Joc: false,
+            deviceAdvertisesAc4: false,
+            directEac3Supported: false,
+            directJocSupported: false,
+            directAc4Supported: false,
+            spatializerAvailable: false,
+            spatializerEnabled: false,
+            spatializerCanSpatializeMultichannel: false,
+            codecs: {
+                ac3: { supported: true, hardware: false, software: true, decoders: [] },
+                eac3: { supported: true, hardware: true, software: false, decoders: [] },
+                eac3Joc: { supported: true, hardware: true, software: false, decoders: [] },
+                ac4: { supported: false, hardware: false, software: false, decoders: [] },
+            },
+        };
+        const atmosReport: DolbyCapabilityReport = {
+            ...compatReport,
+            renderMode: 'atmos-spatial',
+            atmosRendering: true,
+            outputRoute: '蓝牙音频设备',
+            spatializerAvailable: true,
+            spatializerEnabled: true,
+            spatializerCanSpatializeMultichannel: true,
+        };
+        const unsupportedReport: DolbyCapabilityReport = {
+            ...compatReport,
+            renderMode: 'unsupported',
+            canPlayDolby: false,
+            atmosRendering: false,
+        };
+
+        const song = makeOnlineSong('qq', '004', { catalogAudioSpecs: ['dolby'] });
+        expect(getPlatformQualityOptions(song, { dolbyReport: unsupportedReport }).find(o => o.id === 'dolby')?.availability).toBe('device-unsupported');
+        expect(getPlatformQualityOptions(song, { dolbyReport: compatReport }).find(o => o.id === 'dolby')?.subtitle).toContain('非 Atmos 渲染');
+        expect(getPlatformQualityOptions(song, { dolbyReport: atmosReport }).find(o => o.id === 'dolby')?.subtitle).toContain('Atmos 渲染');
+
+        const url = 'https://stream.example.com/D00A004.mp4';
+        const makeState = (format: typeof plainEac3) => ({
+            native: {
+                owner: 'native-main',
+                nativeUrl: url,
+                source: { songKey: 'online:qq:004', url, format },
+            },
+            cached: new Map(),
+            resolutions: new Map([[url, { songKey: 'online:qq:004', providerId: 'qq', reportedQuality: 'dolby' as const }]]),
+        });
+
+        // Plain E-AC-3 must never claim full Atmos rendering even on an Atmos-capable device
+        expect(playbackQualityDetails(song, url, 'dolby', makeState(plainEac3), atmosReport).shortLabel).toBe('杜比兼容');
+        // JOC on compatible-stereo device must report compatible playback, not Atmos rendering
+        expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), compatReport).shortLabel).toBe('杜比兼容');
+        // JOC on Atmos-spatial device reports full Dolby Atmos
+        expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), atmosReport).shortLabel).toBe('杜比全景声');
     });
 });

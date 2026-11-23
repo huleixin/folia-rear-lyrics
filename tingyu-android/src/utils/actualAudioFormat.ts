@@ -39,11 +39,24 @@ const KNOWN_CODECS: Record<string, string> = {
     'audio/mpeg-l2': 'MP2',
 };
 
+export function isDolbyJocFormat(format?: AudioTrackFormat | null): boolean {
+    if (!format) return false;
+    const mime = format.mime.toLowerCase().replace(/^audio\/x-/, 'audio/');
+    if (mime === 'audio/eac3-joc' || mime === 'audio/ac4') return true;
+    return mime === 'audio/eac3' && /ec\+3|joc/i.test(format.codecs ?? '');
+}
+
+export function isDolbyFormat(format?: AudioTrackFormat | null): boolean {
+    if (!format) return false;
+    const mime = format.mime.toLowerCase().replace(/^audio\/x-/, 'audio/');
+    return mime === 'audio/ac3' || mime === 'audio/eac3' || mime === 'audio/eac3-joc' || mime === 'audio/ac4';
+}
+
 export function audioCodecName(format?: AudioTrackFormat | null): string {
     if (!format) return '';
     const mime = format.mime.toLowerCase().replace(/^audio\/x-/, 'audio/');
     if (mime === 'audio/raw' && /^(?:wave|wav|riff\/wave)$/i.test(format.container ?? '')) return 'WAV';
-    if (mime === 'audio/eac3-joc') return '杜比全景声';
+    if (isDolbyJocFormat(format)) return mime === 'audio/ac4' ? 'AC-4' : 'E-AC-3 JOC';
     return LOSSLESS[mime] ?? KNOWN_CODECS[mime] ?? '';
 }
 
@@ -61,7 +74,8 @@ export function resolvePlayingQualityLevel(format?: AudioTrackFormat | null): { 
         const hiRes = lossless !== 'DSD' && (bits ?? 0) >= 24 && (rate ?? 0) > 48000;
         return { level: hiRes ? 'hires' : 'flac', labelOverride: `${hiRes ? 'Hi-Res' : lossless} · ${resolution || '无损'}` };
     }
-    if (mime === 'audio/eac3-joc') return { level: 'spatial', labelOverride: '杜比全景声' };
+    if (isDolbyJocFormat(format)) return { level: 'spatial', labelOverride: `${audioCodecName(format)} (Atmos)` };
+    if (isDolbyFormat(format)) return { level: 'spatial', labelOverride: `${audioCodecName(format)} (兼容)` };
     const codec = KNOWN_CODECS[mime];
     if (!codec) return null;
     const label = bitrate && bitrate > 0 ? `${codec} ${Math.round(bitrate / 1000)}kbps` : codec;

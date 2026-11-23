@@ -12,6 +12,7 @@ import {
     getPlatformQualityOptions,
     QUALITY_DIMENSION_LABELS,
 } from '../../services/onlineMusic/qualityCapabilities';
+import { refreshDolbyCapabilities, useDolbyCapabilitiesStore } from '../../services/nativeDolbyCapabilities';
 
 // src/components/audio-tools/QualityDialog.tsx
 const DIMENSIONS: readonly QualityDimension[] = ['conventional', 'lossless', 'master', 'spatial'];
@@ -27,14 +28,17 @@ export default function QualityDialog({ isDaylight }: { isDaylight: boolean }) {
         ? useOnlineProviderAccountStore(s => s.accounts[source.providerId])
         : undefined;
     const evidence = usePlayingAudioFormat();
-    const details = playbackQualityDetails(song, audioSrc, quality, evidence);
+    const dolbyReport = useDolbyCapabilitiesStore(s => s.report);
+    const details = playbackQualityDetails(song, audioSrc, quality, evidence, dolbyReport);
     const platform = details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
         : source?.kind === 'local' ? '本地音乐' : source?.kind === 'navidrome' ? 'Navidrome' : '';
     const options = local ? [] : getPlatformQualityOptions(song, {
         hasAccount: account ? account.status === 'authenticated' : undefined,
+        dolbyReport,
     });
 
     useEffect(() => {
+        void refreshDolbyCapabilities();
         const back = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 event.stopPropagation();

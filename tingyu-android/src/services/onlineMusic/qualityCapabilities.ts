@@ -7,6 +7,7 @@ import type {
 } from '../../types/onlineMusic';
 import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 import { normalizeCatalogAudioSpecs } from '../../types/catalogAudioSpecs';
+import type { DolbyCapabilityReport } from '../nativeDolbyCapabilities';
 
 // src/services/onlineMusic/qualityCapabilities.ts
 // Single source of truth for per-platform quality capabilities, labels, availability, and cross-provider mapping.
@@ -59,6 +60,48 @@ export interface QualityCapabilityContext {
     isVip?: boolean;
     isSvip?: boolean;
     dolbySupported?: boolean;
+    dolbyReport?: DolbyCapabilityReport | null;
+}
+
+function resolveDolbyOptionState(
+    providerId: 'qq' | 'netease',
+    hasCatalogSpec: boolean,
+    catalogKnownEmpty: boolean,
+    ctx: QualityCapabilityContext,
+): { availability: QualityOptionAvailability; subtitle: string; customText?: string } {
+    if (catalogKnownEmpty) {
+        return { availability: 'song-unsupported', subtitle: 'E-AC-3 JOC 空间音频', customText: '当前歌曲无杜比音轨' };
+    }
+    const report = ctx.dolbyReport;
+    if (report) {
+        if (!report.canPlayDolby) {
+            return {
+                availability: 'device-unsupported',
+                subtitle: report.summary,
+                customText: '设备不支持 E-AC-3 / AC-4 解码',
+            };
+        }
+        if (report.atmosRendering) {
+            return {
+                availability: hasCatalogSpec ? 'available' : 'unverified',
+                subtitle: `支持 Atmos 渲染（${report.outputRoute}）`,
+                customText: hasCatalogSpec ? undefined : '设备就绪 · 视歌曲提供',
+            };
+        }
+        return {
+            availability: hasCatalogSpec ? 'available' : 'unverified',
+            subtitle: `兼容立体声下混（${report.outputRoute}，非 Atmos 渲染）`,
+            customText: hasCatalogSpec ? undefined : '兼容下混播放 · 视歌曲提供',
+        };
+    }
+    if (ctx.dolbySupported === false) {
+        return { availability: 'device-unsupported', subtitle: 'E-AC-3 JOC 空间音频' };
+    }
+    return {
+        availability: hasCatalogSpec ? 'available' : 'unverified',
+        subtitle: providerId === 'qq' ? 'E-AC-3 JOC 空间音频' : '杜比全景声',
+        customText: hasCatalogSpec ? undefined : '视歌曲与设备解码支持',
+    };
 }
 
 const AVAILABILITY_TEXT: Record<QualityOptionAvailability, string> = {
@@ -209,13 +252,10 @@ export function getPlatformQualityOptions(
                 ctx.hasAccount === false ? 'entitlement-required' : 'unverified',
                 ctx.hasAccount === false ? '未登录或无超级会员权限' : '需超级会员 · 视歌曲支持',
             ),
-            makeOption(
-                'dolby', 'qq', 'spatial', 'E-AC-3 JOC 空间音频',
-                file && !hasDolbyCatalog ? 'song-unsupported'
-                    : ctx.dolbySupported === false ? 'device-unsupported'
-                    : 'unverified',
-                file && !hasDolbyCatalog ? '当前歌曲无杜比音轨' : '视歌曲与设备解码支持',
-            ),
+            ...(function () {
+                const d = resolveDolbyOptionState('qq', hasDolbyCatalog, Boolean(file && !hasDolbyCatalog), ctx);
+                return [makeOption('dolby', 'qq', 'spatial', d.subtitle, d.availability, d.customText)];
+            })(),
         ];
     }
 
@@ -255,12 +295,10 @@ export function getPlatformQualityOptions(
                 'unverified',
                 '视歌曲与黑胶 VIP 权限',
             ),
-            makeOption(
-                'dolby', 'netease', 'spatial', '杜比全景声',
-                hasCatalogSpecs && !hasDolby ? 'song-unsupported'
-                    : ctx.dolbySupported === false ? 'device-unsupported'
-                    : 'unverified',
-            ),
+            ...(function () {
+                const d = resolveDolbyOptionState('netease', hasDolby, Boolean(hasCatalogSpecs && !hasDolby), ctx);
+                return [makeOption('dolby', 'netease', 'spatial', d.subtitle, d.availability, d.customText)];
+            })(),
         ];
     }
 

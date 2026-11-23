@@ -3,7 +3,7 @@ export type NativeAudioState={decoderOffer?:number;eventRevision?:number;engineS
     playing:boolean;paused:boolean;status:number;errorCode?:number;message?:string;spectrum?:number[];compatibilityClaimed?:boolean;
     awaitingNext?:boolean;continuationUnavailable?:boolean;
     /** 只读的当前音轨规格快照（Media3 所选音轨的源 Format，不是解码后的 PCM 参数）。 */
-    audioSpec?:NativeAudioSpec|null;shuffleOrder?:string[]};
+    audioSpec?:NativeAudioSpec|null;shuffleOrder?:string[];dolby?:unknown};
 /**
  * 当前播放音轨的真实规格（Media3 Format）。
  *

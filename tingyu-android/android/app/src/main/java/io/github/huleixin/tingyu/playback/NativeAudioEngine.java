@@ -347,9 +347,23 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             }
             @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added){
                 PlaybackDiagnostics.note("audio-devices-added",describe(added));
+                if(listener!=null){
+                    JSObject event=new JSObject();
+                    event.put("type","dolby-capabilities-changed");
+                    event.put("sourceId",sourceId);
+                    event.put("dolby",DolbyAudioCapabilities.inspect(context).toJson());
+                    listener.accept(event);
+                }
             }
             @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removed){
                 PlaybackDiagnostics.note("audio-devices-removed",describe(removed));
+                if(listener!=null){
+                    JSObject event=new JSObject();
+                    event.put("type","dolby-capabilities-changed");
+                    event.put("sourceId",sourceId);
+                    event.put("dolby",DolbyAudioCapabilities.inspect(context).toJson());
+                    listener.accept(event);
+                }
                 for(android.media.AudioDeviceInfo device:removed){
                     if(privateMediaDevice(device.getType())){
                         cancelCallResumeAfterRouteLoss();

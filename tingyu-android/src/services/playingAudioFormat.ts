@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import { audioCodecName, cleanFormat, describePlayingAudioFormat, resolvePlayingQualityLevel } from '../utils/actualAudioFormat';
+import {
+    audioCodecName,
+    cleanFormat,
+    describePlayingAudioFormat,
+    isDolbyFormat,
+    isDolbyJocFormat,
+    resolvePlayingQualityLevel,
+} from '../utils/actualAudioFormat';
+import { useDolbyCapabilitiesStore, type DolbyCapabilityReport } from './nativeDolbyCapabilities';
 import {
     getQualityLabelForProvider,
     isQualityDowngraded,
@@ -106,7 +114,8 @@ const reasonText: Record<AudioQualityFallbackReason, string> = {
 };
 
 export function playbackQualityDetails(song: SongResult | null | undefined, url: string | null | undefined,
-    preferred: AudioQualityPreference, state = usePlayingAudioFormat.getState()) {
+    preferred: AudioQualityPreference, state = usePlayingAudioFormat.getState(),
+    dolbyReport: DolbyCapabilityReport | null = useDolbyCapabilitiesStore.getState().report) {
     const format = selectPlayingAudioFormat(song, url, state);
     const resolution = selectPlaybackResolution(song, url, state);
     const quality = resolvePlayingQualityLevel(format);
@@ -148,17 +157,29 @@ export function playbackQualityDetails(song: SongResult | null | undefined, url:
     const preferredLabel = getQualityLabelForProvider(preferred, providerId);
     const reportedLabel = reportedQuality ? getQualityLabelForProvider(reportedQuality, providerId) : '';
 
+    const isDolbyTrack = isDolbyFormat(format);
+    const isJocOrAc4 = isDolbyJocFormat(format);
+    const fullAtmosActive = isJocOrAc4 && dolbyReport?.atmosRendering === true;
+
     const status = ref?.kind === 'local'
         ? (format ? '本地原文件解码' : '本地文件')
         : (lower || reportedDowngraded)
             ? `未达到首选 · ${resolution?.cached && !resolution?.qualityFallbackReason ? '使用已缓存音频' : reasonText[resolution?.qualityFallbackReason ?? 'unconfirmed']}`
+            : isDolbyTrack
+                ? (fullAtmosActive
+                    ? `杜比全景声渲染已启用（${dolbyReport?.outputRoute || '空间路径'}）`
+                    : isJocOrAc4
+                        ? `杜比兼容立体声播放（${dolbyReport?.outputRoute || '当前输出路径'}不支持完整 Atmos 渲染）`
+                        : '普通 E-AC-3 兼容播放（非完整 Atmos 渲染）')
             : incompleteHiResProof && ref?.kind === 'online'
                 ? '音轨规格不足，无法确认是否达到 Hi-Res'
                 : format
                     ? (resolution?.cached ? `已达到${reportedLabel || '当前音质'} · 缓存播放` : `已达到${reportedLabel || preferredLabel}`)
                     : '实际音质未确认';
 
-    const shortLabel = verifiedMaster || verifiedSignature
+    const shortLabel = isDolbyTrack
+        ? (fullAtmosActive ? '杜比全景声' : '杜比兼容')
+        : verifiedMaster || verifiedSignature
         ? getQualityLabelForProvider(reportedQuality!, providerId)
         : level === 'hires'
             ? 'Hi-Res'

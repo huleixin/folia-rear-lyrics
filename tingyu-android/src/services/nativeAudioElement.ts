@@ -35,6 +35,10 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
     const time=()=>Math.max(0,Math.min(duration||Infinity,position+(playing&&!paused?(performance.now()-anchor)/1000*rate:0)));
     const rejectPending=(reason:unknown)=>{if(pending){clearTimeout(pending.timer);pending.reject(reason);pending=null;}};
     const onState=(value:NativeAudioState)=>{
+        if(value.type==='dolby-capabilities-changed'){
+            if(!disposed&&value.dolby)window.dispatchEvent(new CustomEvent('tingyu-dolby-capabilities',{detail:value.dolby}));
+            return;
+        }
         if(blocked||disposed||value.id!==id||(!value.external&&!value.endedBySleep&&value.type!=='decoder-offer'&&value.sequence<lastIntent))return;
         if(value.engineSessionId && value.engineSessionId!==engineSession){
             if(retiredSessions.includes(value.engineSessionId))return;
