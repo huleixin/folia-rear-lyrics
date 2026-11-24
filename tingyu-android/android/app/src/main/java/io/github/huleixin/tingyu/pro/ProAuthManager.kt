@@ -176,6 +176,27 @@ class ProAuthManager(
         } else {
             (totalCalls - promoCalls).coerceAtLeast(0)
         }
+        val hifiObj = ent.optJSONObject("hifiPro")
+        val hifiActive = if (ent.has("hifiProActive")) {
+            ent.optBoolean("hifiProActive", false)
+        } else {
+            hifiObj?.optBoolean("active", false) ?: existing.hifiProActive
+        }
+        val hifiExpires = if (ent.has("hifiExpiresAt")) {
+            ent.optLong("hifiExpiresAt", 0L)
+        } else {
+            hifiObj?.optLong("expiresAt", 0L) ?: existing.hifiExpiresAtMs
+        }
+        val hifiLifetime = if (ent.has("hifiIsLifetime")) {
+            ent.optBoolean("hifiIsLifetime", false)
+        } else {
+            hifiObj?.optBoolean("isLifetime", hifiActive && hifiExpires == 0L) ?: (hifiActive && hifiExpires == 0L)
+        }
+        val hifiSource = if (ent.has("hifiSource")) {
+            ent.optString("hifiSource", "free")
+        } else {
+            hifiObj?.optString("source", if (hifiActive) "hifi_card" else "free") ?: existing.hifiSource
+        }
         val record = ProEntitlementRecord(
             accountId = ent.optString("accountId", existing.accountId),
             deviceToken = nextToken,
@@ -193,6 +214,10 @@ class ProAuthManager(
             maxDevices = ent.optInt("maxDevices", 2),
             isInternalTester = ent.optBoolean("isInternalTester", false),
             workshopAccess = ent.optBoolean("workshopAccess", false),
+            hifiProActive = hifiActive,
+            hifiIsLifetime = hifiLifetime,
+            hifiExpiresAtMs = hifiExpires,
+            hifiSource = hifiSource,
             lastVerifiedAtMs = System.currentTimeMillis(),
         )
         store.saveEntitlement(record)

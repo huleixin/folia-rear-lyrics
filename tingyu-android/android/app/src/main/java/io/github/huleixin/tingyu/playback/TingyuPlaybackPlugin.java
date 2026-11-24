@@ -266,6 +266,8 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 .put("compatibleFocus",CompatibleAudioFocus.get(getContext()).stateForDiagnostics())
                 .put("lyricSync",LyricSyncLedger.get().describe(android.os.SystemClock.elapsedRealtime()))
                 .put("lxSource",io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.snapshot())
+                .put("usbAudio",io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext()).getSnapshot().getValue().toJson())
+                .put("usbEvents",io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.snapshotJsonArray())
                 .put("epoch",PlaybackDiagnostics.epoch())
                 .put("resourceCache",PlaylistResourceCache.get(getContext()).status()));
         }
@@ -621,6 +623,74 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             call.resolve(DolbyAudioCapabilities.inspect(getContext()).toJson());
         }catch(Exception error){
             call.reject("Dolby capability inspection failed");
+        }
+    }
+    @PluginMethod public void usbAudioState(PluginCall call){
+        try{
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager mgr=
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext());
+            mgr.refreshSnapshot();
+            JSObject out=JSObject.fromJSONObject(mgr.getSnapshot().getValue().toJson());
+            out.put("diagnostics",io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.snapshotJsonArray());
+            call.resolve(out);
+        }catch(Exception error){
+            call.reject("USB 音频状态读取失败："+error.getClass().getSimpleName());
+        }
+    }
+    @PluginMethod public void configureUsbAudio(PluginCall call){
+        try{
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager mgr=
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext());
+            String action=call.getString("action","");
+            if("setOutputMode".equals(action)){
+                org.json.JSONObject res=mgr.setOutputMode(
+                    io.github.huleixin.tingyu.playback.usb.AudioOutputManager.OutputMode.fromId(call.getString("outputMode","auto")));
+                call.resolve(JSObject.fromJSONObject(res));
+                return;
+            }
+            if("setProcessingMode".equals(action)){
+                org.json.JSONObject res=mgr.setProcessingMode(
+                    io.github.huleixin.tingyu.playback.usb.AudioOutputManager.ProcessingMode.fromId(call.getString("processingMode","bit_perfect")));
+                call.resolve(JSObject.fromJSONObject(res));
+                return;
+            }
+            if("requestPermission".equals(action)){
+                boolean requested=mgr.requestUsbPermissionForCurrentDevice();
+                call.resolve(new JSObject().put("ok",requested));
+                return;
+            }
+            if("retryActivation".equals(action)){
+                mgr.retryUsbActivation();
+                call.resolve(new JSObject().put("ok",true).put("snapshot",mgr.getSnapshot().getValue().toJson()));
+                return;
+            }
+            if(call.getData().has("autoMatchSampleRate")){
+                mgr.setAutoMatchSampleRate(Boolean.TRUE.equals(call.getBoolean("autoMatchSampleRate")));
+            }
+            if(call.getData().has("hardwareVolumeEnabled")){
+                mgr.setHardwareVolumeEnabled(Boolean.TRUE.equals(call.getBoolean("hardwareVolumeEnabled")));
+            }
+            if(call.getData().has("hardwareVolumeDb")){
+                mgr.setHardwareVolumeDb(call.getInt("hardwareVolumeDb",0));
+            }
+            if(call.getData().has("hardwareMuted")){
+                mgr.setHardwareMuted(Boolean.TRUE.equals(call.getBoolean("hardwareMuted")));
+            }
+            if(call.getData().has("maxVolumePercent")){
+                mgr.setMaxVolumePercent(call.getInt("maxVolumePercent",85));
+            }
+            if(call.getData().has("attachPolicy")){
+                mgr.setAttachPolicy(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.PlugAttachPolicy.fromId(call.getString("attachPolicy")));
+            }
+            if(call.getData().has("detachPolicy")){
+                mgr.setDetachPolicy(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.PlugDetachPolicy.fromId(call.getString("detachPolicy")));
+            }
+            if(call.getData().has("fallbackPolicy")){
+                mgr.setFallbackPolicy(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.FallbackPolicy.fromId(call.getString("fallbackPolicy")));
+            }
+            call.resolve(new JSObject().put("ok",true).put("snapshot",mgr.getSnapshot().getValue().toJson()));
+        }catch(Exception error){
+            call.reject("USB 音频设置更新失败："+error.getClass().getSimpleName());
         }
     }
     @Override protected void handleOnDestroy(){SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}

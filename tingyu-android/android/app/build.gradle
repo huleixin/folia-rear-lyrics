@@ -50,9 +50,16 @@ if (hasReleaseKeystore) {
 
 android {
     namespace = "io.github.huleixin.tingyu"
+    ndkVersion = "28.0.13004108"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
     defaultConfig {

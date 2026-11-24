@@ -1,7 +1,6 @@
 package io.github.huleixin.tingyu.playback;
 
 import android.os.SystemClock;
-import androidx.media3.common.C;
 import androidx.media3.common.audio.BaseAudioProcessor;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -11,7 +10,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 // android/app/src/main/java/io/github/huleixin/tingyu/playback/PlaybackSpectrumProcessor.java
-final class PlaybackSpectrumProcessor extends BaseAudioProcessor {
+/**
+ * Read-only FFT spectrum analyzer tapping 16-bit, 24-bit, 32-bit, and float PCM streams.
+ * Inspects a duplicate ByteBuffer on a daemon worker thread and copies the original input buffer
+ * byte-for-byte to output, preserving Bit-Perfect sample integrity.
+ */
+public final class PlaybackSpectrumProcessor extends BaseAudioProcessor {
     volatile boolean enabled;
     private final float[] samples=new float[PcmSpectrum.SIZE];
     private final PcmSpectrum fft=new PcmSpectrum();
@@ -22,18 +26,32 @@ final class PlaybackSpectrumProcessor extends BaseAudioProcessor {
     private final AtomicBoolean pending=new AtomicBoolean();
     private volatile long generation;
     private final java.util.function.LongSupplier clock;
-    PlaybackSpectrumProcessor(Consumer<int[]> sink){this(sink,SystemClock::elapsedRealtime);}
-    PlaybackSpectrumProcessor(Consumer<int[]> sink,java.util.function.LongSupplier clock){this.sink=sink;this.clock=clock;}
-    @Override protected AudioFormat onConfigure(AudioFormat format){return format.encoding==C.ENCODING_PCM_16BIT?format:AudioFormat.NOT_SET;}
+
+    public PlaybackSpectrumProcessor(Consumer<int[]> sink){this(sink,SystemClock::elapsedRealtime);}
+    public PlaybackSpectrumProcessor(Consumer<int[]> sink,java.util.function.LongSupplier clock){this.sink=sink;this.clock=clock;}
+    public void setEnabled(boolean enabled){this.enabled=enabled;}
+
+    @Override protected AudioFormat onConfigure(AudioFormat format){
+        return PcmEqualizerProcessor.isSupportedPcmEncoding(format.encoding)&&format.sampleRate>0&&format.channelCount>0
+            ? format : AudioFormat.NOT_SET;
+    }
+
     @Override public void queueInput(ByteBuffer input){
         // Media3 polls active processors with its shared EMPTY_BUFFER. Do not replace
         // pending output or attempt EMPTY_BUFFER.put(EMPTY_BUFFER) on these polls.
         if(!input.hasRemaining())return;
         if(enabled){
             ByteBuffer pcm=input.duplicate().order(ByteOrder.LITTLE_ENDIAN);
-            int channels=Math.max(1,inputAudioFormat.channelCount),frameBytes=channels*2;
-            while(pcm.remaining()>=frameBytes){float value=0;for(int channel=0;channel<channels;channel++)value+=pcm.getShort()/32768f;
-                samples[cursor]=value/channels;cursor=(cursor+1)%samples.length;
+            int channels=Math.max(1,inputAudioFormat.channelCount);
+            int encoding=inputAudioFormat.encoding;
+            int frameBytes=channels*PcmEqualizerProcessor.bytesPerSample(encoding);
+            while(pcm.remaining()>=frameBytes){
+                float value=0f;
+                for(int channel=0;channel<channels;channel++){
+                    value+=(float)PcmEqualizerProcessor.readNormalizedSample(pcm,encoding);
+                }
+                samples[cursor]=value/channels;
+                cursor=(cursor+1)%samples.length;
             }
             long now=clock.getAsLong();
             if(now-lastEmission>=50&&pending.compareAndSet(false,true)){
@@ -44,8 +62,10 @@ final class PlaybackSpectrumProcessor extends BaseAudioProcessor {
                 catch(java.util.concurrent.RejectedExecutionException ignored){pending.set(false);}
             }
         }
-        ByteBuffer output=replaceOutputBuffer(input.remaining());output.put(input).flip();
+        ByteBuffer output=replaceOutputBuffer(input.remaining());
+        output.put(input).flip();
     }
+
     @Override protected void onFlush(){generation++;cursor=0;lastEmission=0;java.util.Arrays.fill(samples,0);}
     void close(){enabled=false;generation++;worker.shutdownNow();}
 }

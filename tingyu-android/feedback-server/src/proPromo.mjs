@@ -452,6 +452,7 @@ function formatAdminPromoRow(c, stats = {}) {
         subtitle: c.subtitle || '',
         description: c.description || '',
         status: c.status,
+        campaignScope: c.campaign_scope || 'sound_pro',
         aiEnabled: c.ai_enabled === 1,
         claimPaused: c.claim_paused === 1,
         maxClaims,
@@ -581,6 +582,7 @@ export async function saveAdminPromoCampaign(req, env, role, campaignId = null) 
 
     const name = cleanText(String(body.name || ''), 80);
     if (!name) return json({ error: 'name_required', message: '请输入活动名称' }, 400);
+    const campaignScope = ['sound_pro', 'hifi_pro', 'full_pro'].includes(body.campaignScope) ? body.campaignScope : 'sound_pro';
     const subtitle = cleanText(String(body.subtitle || ''), 120);
     const description = cleanText(String(body.description || ''), 360);
     const maxClaims = Math.max(1, Math.min(100000, Math.floor(Number(body.maxClaims ?? 100))));
@@ -605,11 +607,11 @@ export async function saveAdminPromoCampaign(req, env, role, campaignId = null) 
         }
         await env.DB.prepare(
             `UPDATE pro_promo_campaigns
-             SET name=?, subtitle=?, description=?, max_claims=?, trial_days=?, ai_calls_per_claim=?, token_budget=?,
+             SET name=?, subtitle=?, description=?, campaign_scope=?, max_claims=?, trial_days=?, ai_calls_per_claim=?, token_budget=?,
                  starts_at=?, ends_at=?, preview_enabled=?, preview_internal_testers=?, preview_beta_device_ids_json=?, updated_at=?
              WHERE id=?`,
         ).bind(
-            name, subtitle, description, maxClaims, trialDays, aiCallsPerClaim, tokenBudget,
+            name, subtitle, description, campaignScope, maxClaims, trialDays, aiCallsPerClaim, tokenBudget,
             startsAt, endsAt,
             prevTargetCheck.previewEnabled,
             prevTargetCheck.previewInternalTesters,
@@ -635,14 +637,14 @@ export async function saveAdminPromoCampaign(req, env, role, campaignId = null) 
     const newId = cleanText(String(body.id || ''), 48).replace(/[^a-zA-Z0-9_-]/g, '') || `promo_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
     await env.DB.prepare(
         `INSERT INTO pro_promo_campaigns(
-            id, name, subtitle, description, status, ai_enabled, claim_paused,
+            id, name, subtitle, description, campaign_scope, status, ai_enabled, claim_paused,
             max_claims, claimed_count, trial_days, ai_calls_per_claim,
             token_budget, tokens_used, requests_count, estimated_cost_usd,
             blocked_claim_attempts, starts_at, ends_at, announcement_id,
             preview_enabled, preview_internal_testers, preview_beta_device_ids_json, created_at, updated_at
-         ) VALUES(?,?,?,?,'draft',1,0,?,0,?,?,?,0,0,0,0,?,?,'',?,?,?,?,?)`,
+         ) VALUES(?,?,?,?,?,'draft',1,0,?,0,?,?,?,0,0,0,0,?,?,'',?,?,?,?,?)`,
     ).bind(
-        newId, name, subtitle, description, maxClaims, trialDays, aiCallsPerClaim, tokenBudget, startsAt, endsAt,
+        newId, name, subtitle, description, campaignScope, maxClaims, trialDays, aiCallsPerClaim, tokenBudget, startsAt, endsAt,
         prevTargetCheck.previewEnabled, prevTargetCheck.previewInternalTesters, prevTargetCheck.previewBetaIdsJson, now, now,
     ).run();
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run().catch(() => {});

@@ -92,6 +92,7 @@ export function useAndroidSettingsCatalog(
         else if (target.action === 'rear-awake') store().pushSettingsDestination({ rearPage: 'advanced', catalogScopes: ['rear-aod'] });
         else if (target.action === 'desktop' || target.action === 'bluetooth') void openNativeLyricsSettings(target.action);
         else if (target.action === 'sleep') void openNativeSleepTimer();
+        else if (target.action === 'usb-audio') void import('../../../../services/nativeChrome').then(m => m.chromeNative.openUsbAudioSettings());
         else if (target.action === 'effects' || target.action === 'quality') {
             void openNativeToolPage(target.action).then(handled => {
                 if (!handled) setStatusMessage({ type: 'error', text: copy('音频工具暂不可用，请重试', 'Audio tools are unavailable. Try again.') });
@@ -107,7 +108,9 @@ export function useAndroidSettingsCatalog(
     const rowFor = (item: CatalogEntry, path = '', parentCategory?: Category) =>
         'action' in item.target && item.target.action === 'announcements'
             ? { id: item.id, title: catalogLabel(item, t, locale), subtitle: path, action: 'catalog:announcements' }
-            : row(item.id, catalogLabel(item, t, locale), path, () => openEntry(item, parentCategory));
+            : 'action' in item.target && item.target.action === 'usb-audio'
+                ? { id: item.id, title: catalogLabel(item, t, locale), subtitle: path, action: 'catalog:usbAudio' }
+                : row(item.id, catalogLabel(item, t, locale), path, () => openEntry(item, parentCategory));
 
     const model: NativePageModel = {
         key: settingsCatalogKey(route),

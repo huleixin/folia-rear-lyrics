@@ -191,6 +191,15 @@ public class TingyuChromePlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void openUsbAudioSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (!host().openUsbAudioSettings()) { call.reject("USB 音频输出页面暂不可用，请重试"); return; }
+                call.resolve();
+            } catch (Exception error) { call.reject("无法打开 USB 音频输出页面", error); }
+        });
+    }
+
     @PluginMethod public void setDiscoveryCoverScope(PluginCall call) {
         try {
             String scope = call.getString("scope", "default");

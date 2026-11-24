@@ -44,10 +44,34 @@ data class ProEntitlementRecord(
     val maxDevices: Int = 2,
     val isInternalTester: Boolean = false,
     val workshopAccess: Boolean = false,
+    val hifiProActive: Boolean = false,
+    val hifiIsLifetime: Boolean = false,
+    val hifiExpiresAtMs: Long = 0L,
+    val hifiSource: String = "free", // "free" | "hifi_card" | "full_pro" | "internal_test"
     val lastVerifiedAtMs: Long = 0L,
 ) {
     fun isCurrentlyPro(nowMs: Long = System.currentTimeMillis()): Boolean =
         isPro && tier == "pro" && (isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs || promoExpiresAtMs > nowMs)
+
+    fun isCurrentlyHifiPro(nowMs: Long = System.currentTimeMillis()): Boolean =
+        isInternalTester || (hifiProActive && (hifiIsLifetime || hifiExpiresAtMs == 0L || hifiExpiresAtMs > nowMs))
+
+    fun effectiveEntitlementScope(nowMs: Long = System.currentTimeMillis()): String {
+        val sound = isCurrentlyPro(nowMs)
+        val hifi = isCurrentlyHifiPro(nowMs)
+        return when {
+            sound && hifi -> "full_pro"
+            hifi -> "hifi_pro"
+            sound -> "sound_pro"
+            else -> "free"
+        }
+    }
+
+    fun effectiveHifiSource(nowMs: Long = System.currentTimeMillis()): String {
+        if (isInternalTester) return "internal_test"
+        if (!isCurrentlyHifiPro(nowMs)) return "free"
+        return hifiSource.ifBlank { "hifi_card" }
+    }
 
     fun effectivePromoCallsRemaining(nowMs: Long = System.currentTimeMillis()): Int =
         if (promoExpiresAtMs > nowMs) promoAiCallsRemaining.coerceAtLeast(0) else 0
@@ -76,6 +100,9 @@ data class ProEntitlementRecord(
     fun toJson(nowMs: Long = System.currentTimeMillis()): JSONObject = JSONObject().apply {
         val active = isCurrentlyPro(nowMs)
         val src = effectiveEntitlementSource(nowMs)
+        val hifiActive = isCurrentlyHifiPro(nowMs)
+        val hifiSrc = effectiveHifiSource(nowMs)
+        val scope = effectiveEntitlementScope(nowMs)
         put("accountId", accountId)
         put("tier", if (active) "pro" else "free")
         put("isPro", active)
@@ -91,6 +118,11 @@ data class ProEntitlementRecord(
         put("maxDevices", maxDevices)
         put("isInternalTester", isInternalTester)
         put("workshopAccess", active && src != "promo_trial" && (workshopAccess || isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs))
+        put("hifiProActive", hifiActive)
+        put("hifiIsLifetime", hifiIsLifetime || (hifiActive && hifiExpiresAtMs == 0L))
+        put("hifiExpiresAt", hifiExpiresAtMs)
+        put("hifiSource", hifiSrc)
+        put("entitlementScope", scope)
         put("lastVerifiedAt", lastVerifiedAtMs)
         put("hasBoundDevice", deviceToken.isNotBlank())
     }
@@ -141,6 +173,10 @@ class ProAuthStore(context: Context) {
             put("maxDevices", record.maxDevices)
             put("isInternalTester", record.isInternalTester)
             put("workshopAccess", record.workshopAccess)
+            put("hifiProActive", record.hifiProActive)
+            put("hifiIsLifetime", record.hifiIsLifetime)
+            put("hifiExpiresAtMs", record.hifiExpiresAtMs)
+            put("hifiSource", record.hifiSource)
             put("lastVerifiedAtMs", record.lastVerifiedAtMs)
         }
         prefs.edit()
@@ -173,6 +209,10 @@ class ProAuthStore(context: Context) {
                 maxDevices = obj.optInt("maxDevices", 2),
                 isInternalTester = obj.optBoolean("isInternalTester", false),
                 workshopAccess = obj.optBoolean("workshopAccess", false),
+                hifiProActive = obj.optBoolean("hifiProActive", false),
+                hifiIsLifetime = obj.optBoolean("hifiIsLifetime", false),
+                hifiExpiresAtMs = obj.optLong("hifiExpiresAtMs", 0L),
+                hifiSource = obj.optString("hifiSource", "free"),
                 lastVerifiedAtMs = obj.optLong("lastVerifiedAtMs", 0L),
             )
         } catch (_: Throwable) {

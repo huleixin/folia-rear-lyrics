@@ -1,7 +1,14 @@
 import { json, limitedJson } from './security.mjs';
 import { appendAuditLog } from './releases.mjs';
 import { readAiConfig, runAdminConnectivityTest } from './aiTuner.mjs';
-import { PRO_CARD_TYPES, generateRandomCode, hashProSecret, normalizeCardCode } from './proCards.mjs';
+import {
+    PRO_CARD_TYPES,
+    PRO_ENTITLEMENT_SCOPES,
+    resolveCardEntitlementScope,
+    generateRandomCode,
+    hashProSecret,
+    normalizeCardCode,
+} from './proCards.mjs';
 
 // feedback-server/src/proAdmin.mjs
 // 听屿音效 Pro 开发者管理后台接口：卡密批量生成/停用/撤销、Pro 设备解绑、AI 服务配置/预算/白名单/熔断与缓存统计。
@@ -54,10 +61,15 @@ export async function getAdminProOverview(env, url) {
                     SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
                               AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
                         THEN 1 ELSE 0 END) AS trial_pro,
+                    SUM(CASE WHEN status='active' AND (is_internal_tester=1 OR (COALESCE(hifi_pro_active,0)=1 AND (COALESCE(hifi_expires_at,0)=0 OR COALESCE(hifi_expires_at,0)>?)))
+                        THEN 1 ELSE 0 END) AS hifi_pro,
+                    SUM(CASE WHEN status='active' AND tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?)
+                              AND (is_internal_tester=1 OR (COALESCE(hifi_pro_active,0)=1 AND (COALESCE(hifi_expires_at,0)=0 OR COALESCE(hifi_expires_at,0)>?)))
+                        THEN 1 ELSE 0 END) AS full_pro,
                     SUM(CASE WHEN status='active' AND is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers
              FROM pro_accounts`,
-        ).bind(now, now, now, now).first(),
-        env.DB.prepare("SELECT card_type, status, COUNT(*) AS cnt FROM pro_cards GROUP BY card_type, status").all(),
+        ).bind(now, now, now, now, now, now, now).first(),
+        env.DB.prepare("SELECT card_type, COALESCE(entitlement_scope, 'sound_pro') AS entitlement_scope, status, COUNT(*) AS cnt FROM pro_cards GROUP BY card_type, entitlement_scope, status").all(),
         env.DB.prepare('SELECT COUNT(*) AS cnt FROM ai_tuner_users').first(),
         env.DB.prepare('SELECT device_id, daily_used, monthly_used, daily_reset_day FROM ai_tuner_users WHERE daily_reset_day=? ORDER BY daily_used DESC LIMIT 5').bind(day).all(),
     ]);
@@ -78,6 +90,8 @@ export async function getAdminProOverview(env, url) {
             serviceMode: config.serviceMode,
             publicProEnabled: config.publicProEnabled,
             promoAiEnabled: config.promoAiEnabled,
+            hifiProEnabled: config.hifiProEnabled,
+            usbExclusiveDefaultEnabled: config.usbExclusiveDefaultEnabled,
             doubaoModelId: config.doubaoModelId || '未配置',
             doubaoApiUrl: config.doubaoApiUrl,
             circuitOpen: todayBudget?.circuit_open === 1,
@@ -128,6 +142,8 @@ export async function getAdminProOverview(env, url) {
             activeProAccounts: Number(proStats?.paid_pro || 0),
             promoTrialAccounts: Number(proStats?.promo_trial || 0),
             trialProAccounts: Number(proStats?.trial_pro || 0),
+            hifiProAccounts: Number(proStats?.hifi_pro || 0),
+            fullProAccounts: Number(proStats?.full_pro || 0),
             internalTesterAccounts: Number(proStats?.internal_testers || 0),
             aiActiveUsers: Number(aiUsersCount?.cnt || 0),
             cardBreakdown: cardStats?.results || [],
@@ -151,6 +167,8 @@ export async function updateAdminProAiConfig(req, env, role) {
     if (typeof body.aiEnabled === 'boolean') setCfg('ai_enabled', body.aiEnabled);
     if (typeof body.publicProEnabled === 'boolean') setCfg('public_pro_ai_enabled', body.publicProEnabled);
     if (typeof body.promoAiEnabled === 'boolean') setCfg('promo_ai_enabled', body.promoAiEnabled);
+    if (typeof body.hifiProEnabled === 'boolean') setCfg('hifi_pro_enabled', body.hifiProEnabled);
+    if (typeof body.usbExclusiveDefaultEnabled === 'boolean') setCfg('usb_exclusive_default_enabled', body.usbExclusiveDefaultEnabled);
     if (['local_only', 'internal_test', 'public_pro'].includes(body.serviceMode)) setCfg('ai_service_mode', body.serviceMode);
     if (typeof body.doubaoModelId === 'string') setCfg('doubao_model_id', body.doubaoModelId.trim().slice(0, 96));
     if (Number.isFinite(body.dailyTestTokenCap) && body.dailyTestTokenCap >= 500) setCfg('daily_test_token_cap', Math.floor(body.dailyTestTokenCap));
@@ -180,29 +198,46 @@ export async function createAdminProCardsBatch(req, env, role) {
     const body = await limitedJson(req, 4096);
     const cardType = String(body.cardType || '');
     if (!PRO_CARD_TYPES.has(cardType)) return json({ error: 'invalid_card_type' }, 400);
+    const entitlementScope = resolveCardEntitlementScope(cardType, String(body.entitlementScope || ''));
 
     const quantity = Math.max(1, Math.min(100, Math.floor(Number(body.quantity || 1))));
-    const durationDays = cardType === 'lifetime' || cardType === 'ai_topup' || cardType === 'internal_test'
+    const isLifetimeType =
+        cardType === 'lifetime' ||
+        cardType === 'hifi_lifetime' ||
+        cardType === 'full_lifetime' ||
+        cardType === 'ai_topup' ||
+        cardType === 'internal_test';
+    const defaultDays =
+        cardType === 'trial' || cardType === 'hifi_trial' || cardType === 'full_trial'
+            ? 7
+            : cardType === 'monthly'
+                ? 30
+                : 365;
+    const durationDays = isLifetimeType
         ? 0
-        : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || (cardType === 'trial' ? 3 : cardType === 'monthly' ? 30 : 365)))));
-    // 商业权益红线：默认不赠送任何免费 AI 额度，体验卡默认 0 次 AI（除非管理员显式配置）
+        : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || defaultDays))));
+    // 商业权益红线：默认不赠送任何免费 AI 额度，Hi-Fi Pro 独立卡密强制 0 次 AI
     const defaultAiCalls = 0;
-    const aiCallsGrant = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? defaultAiCalls))));
-    const aiTokensGrant = Math.max(0, Math.min(10_000_000, Math.floor(Number(body.aiTokensGrant ?? aiCallsGrant * 900))));
+    const rawAiCalls = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? defaultAiCalls))));
+    const aiCallsGrant = entitlementScope === 'hifi_pro' ? 0 : rawAiCalls;
+    const aiTokensGrant = entitlementScope === 'hifi_pro'
+        ? 0
+        : Math.max(0, Math.min(10_000_000, Math.floor(Number(body.aiTokensGrant ?? aiCallsGrant * 900))));
     const maxDevices = Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 80) : '';
     const now = Date.now();
     const batchId = `batch_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
+    const codePrefix = entitlementScope === 'hifi_pro' ? 'TYH' : entitlementScope === 'full_pro' ? 'TYF' : 'TYP';
 
     const stmts = [
         env.DB.prepare(
-            'INSERT INTO pro_card_batches(id, card_type, quantity, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, note, created_at) VALUES(?,?,?,?,?,?,?,?,?)',
-        ).bind(batchId, cardType, quantity, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, note, now),
+            'INSERT INTO pro_card_batches(id, card_type, entitlement_scope, quantity, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, note, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        ).bind(batchId, cardType, entitlementScope, quantity, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, note, now),
     ];
 
     const plainCodes = [];
     for (let i = 0; i < quantity; i++) {
-        const rawCode = generateRandomCode('TYP', 4, 4);
+        const rawCode = generateRandomCode(codePrefix, 4, 4);
         const norm = normalizeCardCode(rawCode);
         const codeHash = await hashProSecret(env, 'card', norm);
         const cardId = `card_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
@@ -210,22 +245,23 @@ export async function createAdminProCardsBatch(req, env, role) {
         plainCodes.push(rawCode);
         stmts.push(
             env.DB.prepare(
-                "INSERT INTO pro_cards(id, batch_id, code_hash, code_hint, card_type, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,'active','',0,0,?)",
-            ).bind(cardId, batchId, codeHash, codeHint, cardType, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, now),
+                "INSERT INTO pro_cards(id, batch_id, code_hash, code_hint, card_type, entitlement_scope, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'active','',0,0,?)",
+            ).bind(cardId, batchId, codeHash, codeHint, cardType, entitlementScope, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, now),
         );
     }
 
     await env.DB.batch(stmts);
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
-    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', channel: 'sound_pro', releaseId: batchId, detail: { cardType, quantity, durationDays, aiCallsGrant } });
+    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', channel: entitlementScope, releaseId: batchId, detail: { cardType, entitlementScope, quantity, durationDays, aiCallsGrant } });
 
-    return json({ ok: true, batchId, cardType, quantity, codes: plainCodes }, 201);
+    return json({ ok: true, batchId, cardType, entitlementScope, quantity, codes: plainCodes }, 201);
 }
 
 /** GET /api/admin/pro/cards — 分页查询卡密列表（脱敏，不含明文卡密） */
 export async function listAdminProCards(env, url) {
     const status = url.searchParams.get('status') || '';
     const cardType = url.searchParams.get('type') || '';
+    const scope = url.searchParams.get('scope') || '';
     const hint = (url.searchParams.get('q') || '').trim().toUpperCase().slice(0, 24);
     const page = Math.max(1, Math.floor(Number(url.searchParams.get('page') || 1)));
     const pageSize = Math.max(5, Math.min(100, Math.floor(Number(url.searchParams.get('pageSize') || 20))));
@@ -241,6 +277,10 @@ export async function listAdminProCards(env, url) {
         clauses.push('card_type = ?');
         params.push(cardType);
     }
+    if (scope && PRO_ENTITLEMENT_SCOPES.has(scope)) {
+        clauses.push('entitlement_scope = ?');
+        params.push(scope);
+    }
     if (hint) {
         clauses.push('(code_hint LIKE ? OR batch_id LIKE ? OR redeemed_account_id LIKE ?)');
         params.push(`%${hint}%`, `%${hint.toLowerCase()}%`, `%${hint.toLowerCase()}%`);
@@ -248,7 +288,7 @@ export async function listAdminProCards(env, url) {
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM pro_cards ${where}`).bind(...params).first();
     const rows = await env.DB.prepare(
-        `SELECT id, batch_id, code_hint, card_type, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at
+        `SELECT id, batch_id, code_hint, card_type, COALESCE(entitlement_scope, 'sound_pro') AS entitlement_scope, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at
          FROM pro_cards ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     ).bind(...params, pageSize, offset).all();
     return json({ ok: true, items: rows?.results || [], total: Number(countRow?.total || 0), page, pageSize });
@@ -302,6 +342,12 @@ export async function listAdminProAccounts(env, url) {
     } else if (filter === 'trial') {
         clauses.push("a.status='active' AND a.tier='pro' AND a.is_internal_tester=0 AND (a.pro_expires_at=0 OR a.pro_expires_at>?) AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id=a.id AND c.card_type IN ('monthly','yearly','lifetime'))");
         params.push(now);
+    } else if (filter === 'hifi') {
+        clauses.push("a.status='active' AND (a.is_internal_tester=1 OR (COALESCE(a.hifi_pro_active,0)=1 AND (COALESCE(a.hifi_expires_at,0)=0 OR COALESCE(a.hifi_expires_at,0)>?)))");
+        params.push(now);
+    } else if (filter === 'full') {
+        clauses.push("a.status='active' AND a.tier='pro' AND (a.pro_expires_at=0 OR a.pro_expires_at>?) AND (a.is_internal_tester=1 OR (COALESCE(a.hifi_pro_active,0)=1 AND (COALESCE(a.hifi_expires_at,0)=0 OR COALESCE(a.hifi_expires_at,0)>?)))");
+        params.push(now, now);
     } else if (filter === 'suspended') {
         clauses.push("a.status != 'active'");
     }
@@ -318,6 +364,9 @@ export async function listAdminProAccounts(env, url) {
                 COALESCE(a.promo_ai_calls_remaining, 0) AS promo_ai_calls_remaining,
                 COALESCE(a.promo_ai_calls_used, 0) AS promo_ai_calls_used,
                 COALESCE(a.promo_ai_tokens_used, 0) AS promo_ai_tokens_used,
+                COALESCE(a.hifi_pro_active, 0) AS hifi_pro_active,
+                COALESCE(a.hifi_expires_at, 0) AS hifi_expires_at,
+                COALESCE(a.hifi_source, 'free') AS hifi_source,
                 a.max_devices, a.is_internal_tester, a.status, a.created_at, a.updated_at,
                 (SELECT COUNT(*) FROM pro_devices d WHERE d.account_id = a.id AND d.status = 'active') AS active_device_count,
                 (SELECT GROUP_CONCAT(DISTINCT c.card_type) FROM pro_cards c WHERE c.redeemed_account_id = a.id) AS card_types
@@ -360,13 +409,38 @@ export async function adjustAdminProAccount(req, env, accountId, role) {
     const tokensDelta = callsDelta * 900;
     const nextTokens = Math.max(0, Number(acc.ai_tokens_remaining || 0) + tokensDelta);
 
+    let nextTier = acc.tier || 'free';
     let nextExpiresAt = Number(acc.pro_expires_at || 0);
-    if (body.setLifetime === true) {
+    if (body.revokeSoundPro === true) {
+        nextTier = 'free';
+        nextExpiresAt = 0;
+    } else if (body.setLifetime === true) {
+        nextTier = 'pro';
         nextExpiresAt = 0;
     } else if (Number.isFinite(Number(body.extendDays)) && Number(body.extendDays) !== 0) {
+        nextTier = 'pro';
         const extendMs = Math.trunc(Number(body.extendDays)) * 86_400_000;
         const base = nextExpiresAt > now ? nextExpiresAt : now;
         nextExpiresAt = Math.max(now, base + extendMs);
+    }
+
+    let nextHifiActive = Number(acc.hifi_pro_active || 0) === 1 ? 1 : 0;
+    let nextHifiExpiresAt = Number(acc.hifi_expires_at || 0);
+    let nextHifiSource = acc.hifi_source || 'free';
+    if (body.revokeHifiPro === true || body.hifiProActive === false) {
+        nextHifiActive = 0;
+        nextHifiExpiresAt = 0;
+        nextHifiSource = 'free';
+    } else if (body.setHifiLifetime === true || (body.hifiProActive === true && !Number.isFinite(Number(body.hifiExtendDays)))) {
+        nextHifiActive = 1;
+        nextHifiExpiresAt = 0;
+        if (nextHifiSource === 'free') nextHifiSource = 'hifi_card';
+    } else if (Number.isFinite(Number(body.hifiExtendDays)) && Number(body.hifiExtendDays) !== 0) {
+        nextHifiActive = 1;
+        const extendMs = Math.trunc(Number(body.hifiExtendDays)) * 86_400_000;
+        const base = nextHifiExpiresAt > now ? nextHifiExpiresAt : now;
+        nextHifiExpiresAt = Math.max(now, base + extendMs);
+        if (nextHifiSource === 'free') nextHifiSource = 'hifi_card';
     }
 
     const nextTester = typeof body.isInternalTester === 'boolean' ? (body.isInternalTester ? 1 : 0) : Number(acc.is_internal_tester || 0);
@@ -376,9 +450,22 @@ export async function adjustAdminProAccount(req, env, accountId, role) {
 
     await env.DB.prepare(
         `UPDATE pro_accounts
-         SET tier='pro', pro_expires_at=?, ai_calls_remaining=?, ai_tokens_remaining=?, max_devices=?, is_internal_tester=?, updated_at=?
+         SET tier=?, pro_expires_at=?, ai_calls_remaining=?, ai_tokens_remaining=?, max_devices=?, is_internal_tester=?,
+             hifi_pro_active=?, hifi_expires_at=?, hifi_source=?, updated_at=?
          WHERE id=?`,
-    ).bind(nextExpiresAt, nextCalls, nextTokens, nextMaxDevices, nextTester, now, accountId).run();
+    ).bind(
+        nextTier,
+        nextExpiresAt,
+        nextCalls,
+        nextTokens,
+        nextMaxDevices,
+        nextTester,
+        nextHifiActive,
+        nextHifiExpiresAt,
+        nextHifiSource,
+        now,
+        accountId,
+    ).run();
 
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
     await appendAuditLog(env, {
@@ -386,9 +473,25 @@ export async function adjustAdminProAccount(req, env, accountId, role) {
         action: 'pro_account_adjusted',
         channel: 'sound_pro',
         releaseId: accountId,
-        detail: { callsDelta, extendDays: body.extendDays || 0, setLifetime: Boolean(body.setLifetime), isInternalTester: nextTester === 1 },
+        detail: {
+            callsDelta,
+            extendDays: body.extendDays || 0,
+            setLifetime: Boolean(body.setLifetime),
+            revokeSoundPro: Boolean(body.revokeSoundPro),
+            hifiProActive: nextHifiActive === 1,
+            hifiExpiresAt: nextHifiExpiresAt,
+            isInternalTester: nextTester === 1,
+        },
     });
-    return json({ ok: true, aiCallsRemaining: nextCalls, proExpiresAt: nextExpiresAt, isInternalTester: nextTester === 1 });
+    return json({
+        ok: true,
+        tier: nextTier,
+        aiCallsRemaining: nextCalls,
+        proExpiresAt: nextExpiresAt,
+        hifiProActive: nextHifiActive === 1,
+        hifiExpiresAt: nextHifiExpiresAt,
+        isInternalTester: nextTester === 1,
+    });
 }
 
 /** POST /api/admin/pro/accounts/:id/status — 停用或恢复 Pro 账户 */

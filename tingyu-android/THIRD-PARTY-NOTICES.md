@@ -61,3 +61,7 @@ App 中播放、展示的在线音乐音频、歌词、专辑封面等内容的�
 ## 沉浸极简播放器
 
 移植自 MeloX Android 0.7.3（GPL-3.0），commit c04f36b9af540806b3bb185b347572e9ca12d87d；包含其记载的 MeloX 与 BetterLyrics GPL-3.0 实现。来源、排除项、变更及文件映射见 [移植声明](third_party/melox/PROVENANCE.md)。完整正文见 [许可证](third_party/melox/LICENSE)。应用内「设置 → 关于听屿 → 第三方开源许可证」提供离线文本与源码入口。
+
+## USB Audio Class (UAC 1.0/2.0/3.0) 独占音频驱动
+
+集成自 [ostrichbat2k/libusbdac](https://github.com/ostrichbat2k/libusbdac) `v0.3.0`（GPL-3.0），固定 commit `2c1adebf8e7baa3760ebbfa6d3d449bfad1b1187`；包含 Kotlin UAC 1.0/2.0/3.0 描述符解析、异步时钟反馈、Media3 `AudioOutputProvider` 桥接及 C++ JNI `usbdevfs` 等时 URB 传输引擎。来源、选型审计与听屿适配改动说明见 [移植声明](third_party/libusbdac/PROVENANCE.md)，完整许可证正文见 [许可证](third_party/libusbdac/LICENSE)。

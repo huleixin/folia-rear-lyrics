@@ -70,7 +70,12 @@ public final class PcmEqualizerProcessorTest {
     @Test public void unsupportedPcmEncodingRejectsFormatAndMarksUnsupported()throws Exception{
         PcmEqualizerProcessor p=new PcmEqualizerProcessor();
         p.configure(new JSONObject().put("enabled",true),1);
-        AudioProcessor.AudioFormat fmt=p.configure(new AudioProcessor.AudioFormat(96000,2,C.ENCODING_PCM_FLOAT));
+        // 24-bit, 32-bit, and 32-bit float are natively supported without 16-bit truncation
+        AudioProcessor.AudioFormat floatFmt=p.configure(new AudioProcessor.AudioFormat(96000,2,C.ENCODING_PCM_FLOAT));
+        assertEquals(C.ENCODING_PCM_FLOAT,floatFmt.encoding);
+        assertTrue(p.statusSnapshot().getBoolean("supported"));
+        // 8-bit unsigned PCM is rejected as unsupported
+        AudioProcessor.AudioFormat fmt=p.configure(new AudioProcessor.AudioFormat(96000,2,C.ENCODING_PCM_8BIT));
         assertEquals(AudioProcessor.AudioFormat.NOT_SET,fmt);
         assertFalse(p.statusSnapshot().getBoolean("supported"));
         assertEquals("unsupported_format",p.statusSnapshot().getString("bypassReason"));

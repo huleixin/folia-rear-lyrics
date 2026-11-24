@@ -41,12 +41,18 @@ function createStage4MockDb() {
 
     const runStmt = (sql, args) => {
         if (sql.includes('INSERT INTO pro_card_batches')) {
-            tables.pro_card_batches.set(args[0], { id: args[0], card_type: args[1], quantity: args[2] });
+            tables.pro_card_batches.set(args[0], { id: args[0], card_type: args[1], entitlement_scope: args[2], quantity: args[3] });
         } else if (sql.includes('INSERT INTO pro_cards')) {
+            const hasScope = sql.includes('entitlement_scope');
             tables.pro_cards.set(args[0], {
                 id: args[0], batch_id: args[1], code_hash: args[2], code_hint: args[3], card_type: args[4],
-                duration_days: args[5], ai_calls_grant: args[6], ai_tokens_grant: args[7], max_devices: args[8],
-                status: 'active', redeemed_account_id: '', redeemed_at: 0, expires_at: 0, created_at: args[9],
+                entitlement_scope: hasScope ? args[5] : 'sound_pro',
+                duration_days: hasScope ? args[6] : args[5],
+                ai_calls_grant: hasScope ? args[7] : args[6],
+                ai_tokens_grant: hasScope ? args[8] : args[7],
+                max_devices: hasScope ? args[9] : args[8],
+                status: 'active', redeemed_account_id: '', redeemed_at: 0, expires_at: 0,
+                created_at: hasScope ? args[10] : args[9],
             });
         } else if (sql.includes('UPDATE pro_cards SET status=? WHERE id=?')) {
             const c = tables.pro_cards.get(args[1]);
@@ -61,14 +67,23 @@ function createStage4MockDb() {
             tables.pro_accounts.set(args[0], {
                 id: args[0], recovery_code_hash: args[1], tier: 'free', pro_expires_at: 0,
                 ai_calls_remaining: 0, ai_tokens_remaining: 0, max_devices: args[2],
-                is_internal_tester: 0, status: 'active', note: '', created_at: args[3], updated_at: args[4],
+                is_internal_tester: 0, hifi_pro_active: 0, hifi_expires_at: 0, hifi_source: 'free',
+                status: 'active', note: '', created_at: args[3], updated_at: args[4],
             });
         } else if (sql.includes('UPDATE pro_accounts') && sql.includes('SET tier = ?')) {
-            const a = tables.pro_accounts.get(args[7]);
+            const a = tables.pro_accounts.get(args[args.length - 1]);
             if (a) {
                 a.tier = args[0]; a.pro_expires_at = args[1];
                 a.ai_calls_remaining += args[2]; a.ai_tokens_remaining += args[3];
-                a.max_devices = args[4]; a.is_internal_tester = args[5]; a.updated_at = args[6];
+                a.max_devices = args[4]; a.is_internal_tester = args[5];
+                if (sql.includes('hifi_pro_active')) {
+                    a.hifi_pro_active = args[6];
+                    a.hifi_expires_at = args[7];
+                    a.hifi_source = args[8];
+                    a.updated_at = args[9];
+                } else {
+                    a.updated_at = args[6];
+                }
             }
         } else if (sql.includes('INSERT OR REPLACE INTO pro_devices')) {
             tables.pro_devices.set(args[0], {
@@ -458,4 +473,89 @@ test('第四阶段 AI Token 预算结算、超时不盲退防刷、紧急熔断�
     assert.equal(intRedeem.entitlement.isLifetime, true);
     assert.equal(intRedeem.entitlement.isInternalTester, true);
     assert.equal(intRedeem.entitlement.aiCallsRemaining, 15);
+    assert.equal(intRedeem.entitlement.hifiProActive, true);
+    assert.equal(intRedeem.entitlement.entitlementScope, 'full_pro');
+});
+
+test('Hi-Fi Pro 独立卡密与全功能组合卡密：零 AI 额度隔离、与音效 Pro 叠加互不降级', async () => {
+    const db = createStage4MockDb();
+    const env = {
+        DB: db,
+        FEEDBACK_ADMIN_TOKEN: 'admin_test_token_123456',
+        FEEDBACK_READ_TOKEN: 'read_test_token_123456',
+        PRO_CARD_PEPPER: 'pro_pepper_test',
+        AI_TUNER_ENABLED: 'true',
+        DOUBAO_API_KEY: 'ark-secret-never-leaked',
+    };
+
+    // 1. 生成 Hi-Fi Pro 永久卡（即使传入 aiCallsGrant 也会被强制归零）
+    const genHifi = await (await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'hifi_lifetime', quantity: 2, aiCallsGrant: 50 }),
+    }), env, 'admin')).json();
+    assert.equal(genHifi.ok, true);
+    assert.equal(genHifi.entitlementScope, 'hifi_pro');
+    assert.ok(genHifi.codes[0].startsWith('TYH-'));
+
+    // 2. 设备 H 兑换 Hi-Fi Pro 永久卡：获得永久 Hi-Fi Pro，但 isPro(音效 Pro) 为 false，AI 额度为 0
+    const devH = await createSignedDevice('ffffffff-6666-4666-8666-666666666666');
+    const hifiRedeem = await (await redeemProCard(new Request('https://feedback.20262000.xyz/api/pro/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: genHifi.codes[0], installId: devH.installId, publicKeySpki: devH.spki }),
+    }), env)).json();
+    assert.equal(hifiRedeem.ok, true);
+    assert.equal(hifiRedeem.entitlement.hifiProActive, true);
+    assert.equal(hifiRedeem.entitlement.hifiIsLifetime, true);
+    assert.equal(hifiRedeem.entitlement.isPro, false);
+    assert.equal(hifiRedeem.entitlement.aiCallsRemaining, 0);
+    assert.equal(hifiRedeem.entitlement.entitlementScope, 'hifi_pro');
+
+    // 3. 仅拥有 Hi-Fi Pro 的设备调用云端 AI 调音被严格拦截（entitlement_required）
+    const blockedAi = await handleAiTunerRequest(await devH.signReq('/api/ai/tuner', {
+        prompt: '测试越权调用 AI',
+        idempotencyKey: 'hifi-only-ai-001',
+    }, hifiRedeem.deviceToken), env, async () => new Response('{}', { status: 200 }));
+    assert.equal(blockedAi.status, 403);
+
+    // 4. 同一设备继续兑换音效 Pro 月卡：叠加为 full_pro，保留永久 Hi-Fi Pro 且激活音效 Pro + AI 额度
+    const genSoundMonth = await (await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'monthly', quantity: 1, durationDays: 30, aiCallsGrant: 8 }),
+    }), env, 'admin')).json();
+    const soundRedeem = await (await redeemProCard(new Request('https://feedback.20262000.xyz/api/pro/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: genSoundMonth.codes[0], installId: devH.installId, publicKeySpki: devH.spki }),
+    }), env)).json();
+    assert.equal(soundRedeem.ok, true);
+    assert.equal(soundRedeem.entitlement.isPro, true);
+    assert.equal(soundRedeem.entitlement.hifiProActive, true);
+    assert.equal(soundRedeem.entitlement.hifiIsLifetime, true);
+    assert.equal(soundRedeem.entitlement.aiCallsRemaining, 8);
+    assert.equal(soundRedeem.entitlement.entitlementScope, 'full_pro');
+
+    // 5. 全功能组合卡 full_lifetime 一次性解锁音效 Pro + Hi-Fi Pro
+    const genFull = await (await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'full_lifetime', quantity: 1, aiCallsGrant: 20 }),
+    }), env, 'admin')).json();
+    assert.equal(genFull.entitlementScope, 'full_pro');
+    assert.ok(genFull.codes[0].startsWith('TYF-'));
+    const devF = await createSignedDevice('99999999-7777-4777-8777-777777777777');
+    const fullRedeem = await (await redeemProCard(new Request('https://feedback.20262000.xyz/api/pro/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: genFull.codes[0], installId: devF.installId, publicKeySpki: devF.spki }),
+    }), env)).json();
+    assert.equal(fullRedeem.ok, true);
+    assert.equal(fullRedeem.entitlement.isPro, true);
+    assert.equal(fullRedeem.entitlement.isLifetime, true);
+    assert.equal(fullRedeem.entitlement.hifiProActive, true);
+    assert.equal(fullRedeem.entitlement.hifiIsLifetime, true);
+    assert.equal(fullRedeem.entitlement.aiCallsRemaining, 20);
+    assert.equal(fullRedeem.entitlement.entitlementScope, 'full_pro');
 });

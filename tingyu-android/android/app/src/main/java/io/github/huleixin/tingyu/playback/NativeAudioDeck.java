@@ -32,11 +32,15 @@ final class NativeAudioDeck {
     int underruns, sinkErrors, codecErrors;
     NativeAudioDeck(ExoPlayer player){this.player=player;spectrum=new PlaybackSpectrumProcessor(bins->{});}
     NativeAudioDeck(Context context,boolean focus,Consumer<int[]> sink){
+        this(context,focus,true,sink);
+    }
+    NativeAudioDeck(Context context,boolean focus,boolean primaryUsbOwner,Consumer<int[]> sink){
         spectrum=new PlaybackSpectrumProcessor(sink);
+        processing.setBitPerfectBypass(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired());
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(context){
             @Override protected AudioSink buildAudioSink(Context context,boolean floating,boolean params){
-                return new DefaultAudioSink.Builder(context).setEnableFloatOutput(false)
-                    .setAudioProcessors(new AudioProcessor[]{processing,spectrum}).build();
+                return io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context)
+                    .buildDeckAudioSink(context,primaryUsbOwner,new AudioProcessor[]{processing,spectrum});
             }
         };
         OkHttpClient http=new OkHttpClient.Builder().connectTimeout(15,TimeUnit.SECONDS).readTimeout(30,TimeUnit.SECONDS).build();

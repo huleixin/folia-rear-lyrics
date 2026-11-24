@@ -59,6 +59,8 @@ export async function readAiConfig(env) {
             : 'internal_test',
         publicProEnabled: map.public_pro_ai_enabled === 'true',
         promoAiEnabled: map.promo_ai_enabled === 'true',
+        hifiProEnabled: map.hifi_pro_enabled !== 'false',
+        usbExclusiveDefaultEnabled: map.usb_exclusive_default_enabled === 'true',
         doubaoApiUrl: env.DOUBAO_API_URL || map.doubao_api_url || DEFAULT_DOUBAO_API_URL,
         doubaoModelId: env.DOUBAO_MODEL_ID || map.doubao_model_id || DEFAULT_DOUBAO_MODEL_ID,
         freePoolReferenceTokens: Math.max(0, Math.floor(Number(map.free_pool_reference_tokens || 500000))),

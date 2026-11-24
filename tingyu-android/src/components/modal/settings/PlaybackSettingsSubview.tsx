@@ -16,6 +16,8 @@ import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
 import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { useOnlineProviderAccountStore } from '../../../stores/useOnlineProviderAccountStore';
 import { isNeteaseScrobbleReady } from '../../../services/onlineMusic/playbackReportGate';
+import { isAndroidNativeRuntime } from '../../../utils/platform';
+import { chromeNative } from '../../../services/nativeChrome';
 
 // src/components/modal/settings/PlaybackSettingsSubview.tsx
 // Playback behavior and output-device settings extracted from the global settings modal.
@@ -467,6 +469,28 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
             <SettingsAnchor anchorId="audioOutputSettings" label={t('options.audioOutputSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Monitor} label={t('options.audioOutputSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
+                    {isAndroidNativeRuntime() && (
+                        <button
+                            type="button"
+                            data-settings-anchor="usbAudioOutput"
+                            onClick={() => {
+                                void chromeNative.openUsbAudioSettings().catch(() => {});
+                            }}
+                            className="w-full flex items-center justify-between gap-3 border-b border-current/10 pb-4 text-left"
+                            data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}'
+                            data-settings-layout="row"
+                        >
+                            <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
+                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
+                                    USB 音频输出（USB 独占 / Bit-Perfect）
+                                </div>
+                                <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
+                                    配置 USB DAC 独占驱动、Bit-Perfect 原始直通、UAC 硬件音量与 Hi-Fi Pro 权益
+                                </div>
+                            </div>
+                            <ChevronRight size={18} className="shrink-0 opacity-60" style={{ color: 'var(--text-primary)' }} />
+                        </button>
+                    )}
                     <div data-settings-anchor="playbackFade" className="flex items-start justify-between gap-3 border-b border-current/10 pb-4" data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">

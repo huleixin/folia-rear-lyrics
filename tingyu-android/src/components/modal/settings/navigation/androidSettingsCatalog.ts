@@ -8,7 +8,7 @@ type Copy = readonly [zh: string, en: string];
 type Capability = 'rear' | 'rearAwake' | 'lyricsOutput' | 'colorOs' | 'localWatch' | 'suiteChoice' | 'bravais';
 export type CatalogTarget =
     | { subview: SettingsSubviewId | 'help'; scopes?: string[]; visualizer?: 'visualizer'; standalone?: boolean }
-    | { action: 'rear' | 'rear-awake' | 'desktop' | 'bluetooth' | 'effects' | 'quality' | 'sleep' | 'announcements' };
+    | { action: 'rear' | 'rear-awake' | 'desktop' | 'bluetooth' | 'effects' | 'quality' | 'sleep' | 'announcements' | 'usb-audio' };
 export type CatalogEntry = {
     id: string;
     label: Copy | string;
@@ -94,6 +94,7 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
         entries: [
             entry('quality', ['音质偏好与当前歌曲', 'Quality preference & current track'], action('quality'), '音质选择 无损 FLAC HiRes Dolby 标准 高品 解码规格 quality'),
             entry('effects', ['听屿音效', 'Tingyu Sound'], action('effects'), 'EQ 均衡器 预设 听屿音效 声境 声场 宽度 空间 混响 动态增强 高低通 低音 人声 equalizer sound effects'),
+            entry('usb-audio', ['USB 音频输出', 'USB audio output'], action('usb-audio'), 'USB 独占 DAC Bit-Perfect Hi-Fi Pro UAC 直通 采样率 位深'),
             entry('loudness', ['音量与响度', 'Loudness'], section('playback', 'replayGainSettings'), 'ReplayGain 响度均衡 音量平衡 单曲响度 专辑响度'),
             entry('output', 'options.audioOutputSettings', section('playback', 'audioOutputDevice', 'audioOutputSelection'), 'USB DAC 耳机 扬声器 蓝牙 输出设备 刷新 output'),
         ],

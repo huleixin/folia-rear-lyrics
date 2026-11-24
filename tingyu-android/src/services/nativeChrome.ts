@@ -63,6 +63,7 @@ export const chromeNative = registerPlugin<{
     /** 当前路由共享的原生睡眠定时菜单，宿主不可用时拒绝请求。 */
     openThirdPartyLicenses(): Promise<void>;
     openDiscoveryCovers(): Promise<void>;
+    openUsbAudioSettings(): Promise<void>;
     setDiscoveryCoverScope(value: { scope: string }): Promise<void>;
     openSleepTimer(): Promise<{ accepted: boolean }>;
     /**

@@ -24,6 +24,7 @@ export function fixture(){
     '../migrations/0011_pro_promo_campaigns.sql',
     '../migrations/0012_listening_plays_and_rollups.sql',
     '../migrations/0013_pro_promo_preview.sql',
+    '../migrations/0014_hifi_pro_entitlements.sql',
   ];
   sql.exec('PRAGMA foreign_keys=ON;'+migrations.map(m=>readFileSync(new URL(m,import.meta.url),'utf8')).join('\n'));
   sql.exec("UPDATE settings SET value='true' WHERE key='uploads_enabled'");

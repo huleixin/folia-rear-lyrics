@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.minimal.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -372,7 +373,12 @@ fun MinimalQualitySheet(
     actions: MinimalToolActions,
     onClose: () -> Unit,
     onOpenEffects: () -> Unit,
+    onOpenUsbAudio: () -> Unit = {},
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val usbSnapshot by androidx.compose.runtime.remember(context) {
+        io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).snapshot
+    }.collectAsState()
     val theme = toolsTheme(light)
     val quality = tools.quality
     val options = if (quality.options.isNotEmpty() || quality.local) {
@@ -386,7 +392,7 @@ fun MinimalQualitySheet(
         title = "音质",
         subtitle = if (quality.local) "本地或外部音频按原文件播放，不重新编码" else "切换后保留播放位置；可用音质由音源和账号决定",
         light = light,
-        heightFraction = if (quality.local) 0.42f else 0.72f,
+        heightFraction = if (quality.local) 0.52f else 0.76f,
         onClose = onClose,
     ) {
         Column(
@@ -467,6 +473,19 @@ fun MinimalQualitySheet(
             }
             ToolsCard(theme) {
                 ToolsEntryRow(theme, "听屿音效", "声境、AI 调音与十段均衡", onClick = onOpenEffects)
+            }
+            ToolsCard(theme) {
+                val usbSubtitle = when {
+                    usbSnapshot.interfaceClaimed && usbSnapshot.bitPerfectActive ->
+                        "USB 独占 · Bit-Perfect 直通中 (${usbSnapshot.deviceName})"
+                    usbSnapshot.interfaceClaimed ->
+                        "USB 独占 · 音效增强 (${usbSnapshot.deviceName})"
+                    usbSnapshot.deviceConnected ->
+                        "已连接 ${usbSnapshot.deviceName} · 当前：${usbSnapshot.outputMode.label}"
+                    else ->
+                        "USB DAC 独占驱动、Bit-Perfect 直通与 Hi-Fi Pro（当前：${usbSnapshot.outputMode.label}）"
+                }
+                ToolsEntryRow(theme, "USB 音频输出", usbSubtitle, onClick = onOpenUsbAudio)
             }
             Spacer(Modifier.height(6.dp))
         }

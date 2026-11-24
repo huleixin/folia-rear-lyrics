@@ -8,6 +8,8 @@ import { registerPlugin } from '@capacitor/core';
 
 export type ProTier = 'free' | 'pro';
 export type ProEntitlementSource = 'free' | 'promo_trial' | 'paid_pro' | 'internal_test';
+export type ProEntitlementScope = 'free' | 'sound_pro' | 'hifi_pro' | 'full_pro';
+export type HifiEntitlementSource = 'free' | 'hifi_card' | 'full_pro' | 'internal_test';
 
 export type ProEntitlementSnapshot = {
     accountId: string;
@@ -25,6 +27,11 @@ export type ProEntitlementSnapshot = {
     maxDevices: number;
     isInternalTester: boolean;
     workshopAccess: boolean;
+    hifiProActive?: boolean;
+    hifiIsLifetime?: boolean;
+    hifiExpiresAt?: number;
+    hifiSource?: HifiEntitlementSource;
+    entitlementScope?: ProEntitlementScope;
     hasBoundDevice: boolean;
     lastVerifiedAt: number;
 };
@@ -145,6 +152,11 @@ export const createFreeEntitlementSnapshot = (): ProEntitlementSnapshot => ({
     maxDevices: 2,
     isInternalTester: false,
     workshopAccess: false,
+    hifiProActive: false,
+    hifiIsLifetime: false,
+    hifiExpiresAt: 0,
+    hifiSource: 'free',
+    entitlementScope: 'free',
     hasBoundDevice: false,
     lastVerifiedAt: 0,
 });
@@ -193,6 +205,26 @@ export const normalizeProEntitlementSnapshot = (
     const paidCalls = raw.paidAiCallsRemaining !== undefined
         ? Math.max(0, Number(raw.paidAiCallsRemaining || 0))
         : Math.max(0, totalCalls - promoCalls);
+    const hifiActive = raw.hifiProActive === true || isTester;
+    const hifiExpires = Math.max(0, Number(raw.hifiExpiresAt || 0));
+    const hifiLifetime = raw.hifiIsLifetime === true || (hifiActive && hifiExpires === 0);
+    const rawHifiSource = raw.hifiSource;
+    const hifiSource: HifiEntitlementSource =
+        rawHifiSource === 'internal_test' || rawHifiSource === 'full_pro' || rawHifiSource === 'hifi_card' || rawHifiSource === 'free'
+            ? rawHifiSource
+            : isTester
+                ? 'internal_test'
+                : hifiActive
+                    ? 'hifi_card'
+                    : 'free';
+    const scope: ProEntitlementScope =
+        isPro && hifiActive
+            ? 'full_pro'
+            : hifiActive
+                ? 'hifi_pro'
+                : isPro
+                    ? 'sound_pro'
+                    : 'free';
     return {
         ...createFreeEntitlementSnapshot(),
         accountId: typeof raw.accountId === 'string' ? raw.accountId : '',
@@ -210,10 +242,23 @@ export const normalizeProEntitlementSnapshot = (
         maxDevices: Math.max(1, Number(raw.maxDevices || 2)),
         isInternalTester: isTester,
         workshopAccess: raw.workshopAccess === true,
+        hifiProActive: hifiActive,
+        hifiIsLifetime: hifiLifetime,
+        hifiExpiresAt: hifiExpires,
+        hifiSource,
+        entitlementScope: scope,
         hasBoundDevice: raw.hasBoundDevice === true,
         lastVerifiedAt: Number(raw.lastVerifiedAt || 0),
     };
 };
+
+export const isHifiProActive = (
+    ent: ProEntitlementSnapshot,
+    nowMs = Date.now(),
+): boolean => (
+    ent.isInternalTester === true
+    || (ent.hifiProActive === true && (ent.hifiIsLifetime === true || Number(ent.hifiExpiresAt || 0) === 0 || Number(ent.hifiExpiresAt || 0) > nowMs))
+);
 
 export const isProActive = (
     ent: ProEntitlementSnapshot,

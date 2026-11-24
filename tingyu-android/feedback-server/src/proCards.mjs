@@ -6,7 +6,27 @@ import { json, hash, equal, random, rate, ipKey } from './security.mjs';
 
 const CARD_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_CLOCK_SKEW_MS = 10 * 60_000;
-export const PRO_CARD_TYPES = new Set(['trial', 'monthly', 'yearly', 'lifetime', 'ai_topup', 'internal_test']);
+export const PRO_CARD_TYPES = new Set([
+    'trial',
+    'monthly',
+    'yearly',
+    'lifetime',
+    'ai_topup',
+    'internal_test',
+    'hifi_lifetime',
+    'hifi_trial',
+    'full_lifetime',
+    'full_yearly',
+    'full_trial',
+]);
+export const PRO_ENTITLEMENT_SCOPES = new Set(['sound_pro', 'hifi_pro', 'full_pro']);
+
+export function resolveCardEntitlementScope(cardType, explicitScope = '') {
+    if (PRO_ENTITLEMENT_SCOPES.has(explicitScope)) return explicitScope;
+    if (cardType === 'hifi_lifetime' || cardType === 'hifi_trial') return 'hifi_pro';
+    if (cardType === 'full_lifetime' || cardType === 'full_yearly' || cardType === 'full_trial' || cardType === 'internal_test') return 'full_pro';
+    return 'sound_pro';
+}
 
 function cleanText(val, maxLen = 64) {
     if (typeof val !== 'string') return '';
@@ -139,6 +159,23 @@ export function formatProEntitlementSnapshot(account, now = Date.now()) {
             : promoActive
                 ? 'promo_trial'
                 : 'free';
+    const rawHifiActive = Number(account.hifi_pro_active || 0) === 1;
+    const hifiExpiresAt = Number(account.hifi_expires_at || 0);
+    const hifiIsLifetime = rawHifiActive && hifiExpiresAt === 0;
+    const hifiProActive = account.status === 'active'
+        && (account.is_internal_tester === 1 || (rawHifiActive && (hifiIsLifetime || hifiExpiresAt > now)));
+    const hifiSource = account.is_internal_tester === 1
+        ? 'internal_test'
+        : hifiProActive
+            ? (account.hifi_source && account.hifi_source !== 'free' ? account.hifi_source : 'hifi_card')
+            : 'free';
+    const entitlementScope = isProActive && hifiProActive
+        ? 'full_pro'
+        : hifiProActive
+            ? 'hifi_pro'
+            : isProActive
+                ? 'sound_pro'
+                : 'free';
     return {
         accountId: account.id,
         tier: isProActive ? 'pro' : 'free',
@@ -155,6 +192,17 @@ export function formatProEntitlementSnapshot(account, now = Date.now()) {
         maxDevices: Number(account.max_devices || 2),
         isInternalTester: account.is_internal_tester === 1,
         workshopAccess: paidProActive, // 第五阶段声境创意工坊预留权益位仅归属正式 Pro
+        hifiProActive,
+        hifiIsLifetime: hifiProActive && hifiExpiresAt === 0,
+        hifiExpiresAt: hifiProActive ? hifiExpiresAt : 0,
+        hifiSource,
+        entitlementScope,
+        hifiPro: {
+            active: hifiProActive,
+            isLifetime: hifiProActive && hifiExpiresAt === 0,
+            expiresAt: hifiProActive ? hifiExpiresAt : 0,
+            source: hifiSource,
+        },
     };
 }
 
@@ -234,21 +282,56 @@ export async function redeemProCard(req, env) {
         account = await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(targetAccountId).first();
     }
 
-    // 计算新有效期与额度
+    // 计算新有效期与额度（严格区分 sound_pro / hifi_pro / full_pro，绝不互相覆盖或降级）
+    const cardScope = resolveCardEntitlementScope(card.card_type, card.entitlement_scope);
     let nextTier = account.tier;
     let nextExpiresAt = Number(account.pro_expires_at || 0);
     let nextInternalTester = account.is_internal_tester === 1 ? 1 : 0;
-    if (card.card_type === 'lifetime' || card.card_type === 'internal_test') {
-        nextTier = 'pro';
-        nextExpiresAt = 0;
-        if (card.card_type === 'internal_test') nextInternalTester = 1;
-    } else if (card.card_type !== 'ai_topup') {
-        nextTier = 'pro';
-        if (nextExpiresAt !== 0 || account.tier !== 'pro') {
-            const baseTime = Math.max(now, nextExpiresAt > 0 ? nextExpiresAt : now);
-            nextExpiresAt = baseTime + Number(card.duration_days || 30) * 86400_000;
+    let nextHifiActive = Number(account.hifi_pro_active || 0) === 1 ? 1 : 0;
+    let nextHifiExpiresAt = Number(account.hifi_expires_at || 0);
+    let nextHifiSource = account.hifi_source || 'free';
+
+    const touchesSoundPro = cardScope === 'sound_pro' || cardScope === 'full_pro';
+    const touchesHifiPro = cardScope === 'hifi_pro' || cardScope === 'full_pro';
+
+    if (touchesSoundPro) {
+        if (card.card_type === 'lifetime' || card.card_type === 'full_lifetime' || card.card_type === 'internal_test') {
+            nextTier = 'pro';
+            nextExpiresAt = 0;
+            if (card.card_type === 'internal_test') nextInternalTester = 1;
+        } else if (card.card_type !== 'ai_topup') {
+            nextTier = 'pro';
+            if (nextExpiresAt !== 0 || account.tier !== 'pro') {
+                const baseTime = Math.max(now, nextExpiresAt > 0 ? nextExpiresAt : now);
+                nextExpiresAt = baseTime + Number(card.duration_days || 30) * 86400_000;
+            }
         }
     }
+
+    if (touchesHifiPro) {
+        nextHifiActive = 1;
+        const isLifetimeHifiCard =
+            card.card_type === 'hifi_lifetime' ||
+            card.card_type === 'full_lifetime' ||
+            card.card_type === 'internal_test' ||
+            Number(card.duration_days || 0) === 0;
+        const alreadyLifetimeHifi = Number(account.hifi_pro_active || 0) === 1 && Number(account.hifi_expires_at || 0) === 0;
+        if (isLifetimeHifiCard || alreadyLifetimeHifi) {
+            nextHifiExpiresAt = 0;
+        } else {
+            const baseTime = Math.max(now, nextHifiExpiresAt > 0 ? nextHifiExpiresAt : now);
+            nextHifiExpiresAt = baseTime + Number(card.duration_days || 30) * 86400_000;
+        }
+        nextHifiSource = card.card_type === 'internal_test'
+            ? 'internal_test'
+            : cardScope === 'full_pro'
+                ? 'full_pro'
+                : 'hifi_card';
+    }
+
+    // Hi-Fi Pro 独立卡密不包含任何云端 AI 调音额度
+    const effectiveAiCallsGrant = cardScope === 'hifi_pro' ? 0 : Number(card.ai_calls_grant || 0);
+    const effectiveAiTokensGrant = cardScope === 'hifi_pro' ? 0 : Number(card.ai_tokens_grant || 0);
     const nextMaxDevices = Math.max(Number(account.max_devices || 2), Number(card.max_devices || 2));
 
     await env.DB.prepare(
@@ -259,15 +342,21 @@ export async function redeemProCard(req, env) {
              ai_tokens_remaining = ai_tokens_remaining + ?,
              max_devices = ?,
              is_internal_tester = ?,
+             hifi_pro_active = ?,
+             hifi_expires_at = ?,
+             hifi_source = ?,
              updated_at = ?
          WHERE id = ?`,
     ).bind(
         nextTier,
         nextExpiresAt,
-        Number(card.ai_calls_grant || 0),
-        Number(card.ai_tokens_grant || 0),
+        effectiveAiCallsGrant,
+        effectiveAiTokensGrant,
         nextMaxDevices,
         nextInternalTester,
+        nextHifiActive,
+        nextHifiExpiresAt,
+        nextHifiSource,
         now,
         targetAccountId,
     ).run();
@@ -303,6 +392,7 @@ export async function redeemProCard(req, env) {
         deviceToken: issuedDeviceToken || undefined,
         recoveryCode: createdRecoveryCode || undefined, // 仅首次激活返回一次，用于换机/重装恢复
         cardType: card.card_type,
+        entitlementScope: cardScope,
     });
 }
 

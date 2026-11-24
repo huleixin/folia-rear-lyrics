@@ -135,7 +135,8 @@ describe('Android settings catalogue', () => {
         expect(find('自动跳过')).toContain('queue-auto-skip');
         expect(find('EQ')).toContain('effects');
         expect(find('junhengqi')).toContain('effects');
-        expect(find('USB')).toEqual(['output']);
+        expect(find('USB')).toEqual(['usb-audio', 'output']);
+        expect(find('Bit-Perfect')).toEqual(['usb-audio']);
         expect(find('歌词偏移')).toContain('lyric-offset');
         expect(find('冰川')).toContain('interface-theme');
         expect(find('极简歌词常亮')).toContain('minimal-lyrics-keep-on');

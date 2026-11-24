@@ -442,8 +442,35 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         handoffWake=power==null?null:power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Tingyu:TrackHandoff");
         if(handoffWake!=null)handoffWake.setReferenceCounted(false);
         this.allowSimultaneousPlayback=defaultAllowSimultaneous;
-        activeDeck=new NativeAudioDeck(context,!allowSimultaneousPlayback,this::emitSpectrum);
+        io.github.huleixin.tingyu.playback.usb.AudioOutputManager usbMgr=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context);
+        activeDeck=new NativeAudioDeck(context,!allowSimultaneousPlayback,true,this::emitSpectrum);
         player=activeDeck.player;spectrum=activeDeck.spectrum;
+        usbMgr.setOnDetachPauseRequired(()->{
+            main.post(()->{
+                if(!released&&!sourceId.isEmpty()&&!desiredPaused){
+                    transport("pause",true);
+                    PlaybackDiagnostics.note("usb-detach-pause",new JSObject().put("song",PlaybackDiagnostics.anonKey(songKey)));
+                }
+            });
+            return kotlin.Unit.INSTANCE;
+        });
+        usbMgr.setOnOutputConfigChanged(bypass->{
+            main.post(()->{
+                if(released)return;
+                if(activeDeck!=null){
+                    activeDeck.processing.setBitPerfectBypass(bypass);
+                }
+                if(bypass&&mixer!=null&&mixer.overlapping()){
+                    mixer.cancel();
+                }
+                if(player!=null&&(mixer==null||!mixer.overlapping())){
+                    player.setVolume(bypass?1.0f:volume);
+                }
+                refreshUsbPipelineTelemetry();
+                emit("audio-spec",false);
+            });
+            return kotlin.Unit.INSTANCE;
+        });
         io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event(
             "playback", "info", "media3-engine-created", null);
         engineListener=new Player.Listener(){
@@ -451,6 +478,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 // 音轨规格变化（换歌 / 换质 / 解码器切换）立刻把最新快照递给 JS：
                 // 上一首歌的规格不允许残留到下一首的标签上。
                 formatItem=player.getCurrentMediaItem();sourceTracks=tracks;
+                refreshUsbPipelineTelemetry();
                 if(decoderClaimed||sourceId.isEmpty())return;
                 emit("audio-spec",false);
             }
@@ -729,8 +757,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         player.addListener(engineListener);
         mixer=new NativeMixController(main,new NativeMixController.Host(){
             public NativeAudioDeck active(){return activeDeck;}
-            public NativeAudioDeck create(){return new NativeAudioDeck(context,false,NativeAudioEngine.this::emitSpectrum);}
-            public boolean allowed(){return !desiredPaused&&!sourceId.isEmpty()&&!decoderClaimed&&!SleepTimerController.get(context).waiting();}
+            public NativeAudioDeck create(){return new NativeAudioDeck(context,false,false,NativeAudioEngine.this::emitSpectrum);}
+            public boolean allowed(){return !desiredPaused&&!sourceId.isEmpty()&&!decoderClaimed&&!SleepTimerController.get(context).waiting()&&!io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).shouldSuppressAutomixOverlap();}
             public boolean allowSimultaneous(){return allowSimultaneousPlayback;}
             public float volume(){return volume;}
             public void configure(NativeAudioDeck deck,MediaItem item){
@@ -1855,13 +1883,27 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         fade=value.optBoolean("fade",fade);analysisRequested=value.optBoolean("analysis",analysisRequested);spectrum.enabled=analysisRequested;
         if(value.optJSONObject("equalizer")!=null)equalizerSettings=copy(value.optJSONObject("equalizer"));
         if(value.has("replayGain"))replayGain=value.optDouble("replayGain",1);
+        boolean bitPerfectBypass=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired();
+        activeDeck.processing.setBitPerfectBypass(bitPerfectBypass);
         activeDeck.processing.configure(equalizerSettings,replayGain);
         if(mixer!=null)mixer.configure(value.optJSONObject("mix"));
-        if(value.has("volume")){volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",volume)));if(mixer==null||!mixer.overlapping())player.setVolume(volume);}
+        if(value.has("volume")){volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",volume)));if(mixer==null||!mixer.overlapping())player.setVolume(bitPerfectBypass?1.0f:volume);}
         player.setRepeatMode(value.optBoolean("loop",false)?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);
         interactive=value.optBoolean("interactive",interactive);
-        outputPolicy.request(interactive,spectrum.enabled||activeDeck.processing.needed()||(mixer!=null&&mixer.enabled()));
+        outputPolicy.request(interactive,spectrum.enabled||activeDeck.processing.needed()||(mixer!=null&&mixer.enabled())||bitPerfectBypass);
         applyOutputPolicy(!player.getPlayWhenReady()||player.getPlaybackState()==Player.STATE_IDLE||player.getPlaybackState()==Player.STATE_ENDED);
+        refreshUsbPipelineTelemetry();
+    }
+    private void refreshUsbPipelineTelemetry(){
+        try{
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager usbMgr=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context);
+            JSObject spec=audioSpecSnapshot();
+            androidx.media3.common.Format decoded=player==null?null:player.getAudioFormat();
+            boolean dspNeeded=activeDeck!=null&&activeDeck.processing.needed();
+            boolean userHasDsp=activeDeck!=null&&activeDeck.processing.hasUserDspConfigured();
+            boolean mixEnabled=mixer!=null&&mixer.enabled();
+            usbMgr.notifySourceAndDecodedFormat(spec,decoded,dspNeeded,userHasDsp,replayGain,volume,mixEnabled,decoderClaimed);
+        }catch(Exception ignored){}
     }
     private void applyOutputPolicy(boolean safeBoundary){
         int mode=outputPolicy.change(safeBoundary);if(mode<0)return;

@@ -234,6 +234,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         showNativeSettings(NativeSettingsDestination("discoveryCovers"))
         return true
     }
+    fun openUsbAudioSettings(): Boolean {
+        if (!active || !focused || host?.isAttachedToWindow != true || stageExit.active) return false
+        showNativeSettings(NativeSettingsDestination("usbAudio"))
+        return true
+    }
     private var supportCopyJson by mutableStateOf<String?>(null)
     /**
      * 二级操作面板（原生化专项·第 21 轮）：歌曲 ⋯ / 歌单 ⋯ / 音源选择 / 本地文件操作等
@@ -1444,6 +1449,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).openCenter()
                                 return@NativePageView
                             }
+                            if(action=="catalog:usbAudio" || action=="usb:audio"){
+                                openUsbAudioSettings()
+                                return@NativePageView
+                            }
                             // Support sheets are fully native: intercept before the JS action bus.
                             if(action.startsWith("support:")){
                                 supportCopyJson=pages[shown.id]?.sections?.firstOrNull{it.id=="support"}?.text
@@ -1797,6 +1806,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             tools=toolsState,light=interfaceLight,actions=toolActions,
                             onClose={closeNativeTools()},
                             onOpenEffects={openNativeTools("effects")},
+                            onOpenUsbAudio={closeNativeTools();openUsbAudioSettings()},
                         )
                         "effects"->io.github.huleixin.tingyu.minimal.ui.MinimalEffectsSheet(
                             tools=toolsState,light=interfaceLight,actions=toolActions,
