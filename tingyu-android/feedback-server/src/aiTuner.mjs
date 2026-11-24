@@ -9,7 +9,18 @@ import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.
 // 3. 严格 PoP 设备签名鉴权（Pro 设备优先，internal_test 兼容内测白名单），绝不信任客户端 isPro。
 // 4. 保守 Token 预留 + 实际 usage 差额结算 + 超时不盲目退款防刷 + 每日/首轮累计/月度预算熔断。
 
+function estimateConservativeTokens(text) {
+    // 中文/混合文本按每字符 1.5 Token 保守估算，确保并发预留绝不低估输入开销
+    return Math.ceil(String(text || '').length * 1.5);
+}
+
+const SYSTEM_PROMPT_TEMPLATE = [
+    '你是听屿音乐播放器的专业安全调音师。仅根据用户听感描述输出严格 JSON，禁止输出 Markdown 或多余解释。',
+    'JSON 字段固定为: {"name": string, "explanation": string, "gains": number[10], "effects": {"highpass": number, "lowpass": number, "drive": number, "crush": number, "wow": number, "noise": 0, "width": number, "space": number, "punch": number}}。',
+    'gains 为 10 段 EQ (-9~+9 dB)，禁止靠整体拉高音量模拟好声音，默认 noise=0。explanation 用通俗人话，不超过 60 字。',
+].join('\n');
 const DEFAULT_DOUBAO_API_URL = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
+const DEFAULT_DOUBAO_MODEL_ID = 'doubao-seed-2-1-lite-260915';
 const UPSTREAM_TIMEOUT_MS = 12000;
 const MAX_PROMPT_LENGTH = 240;
 const MAX_HISTORY_TURNS = 4;
@@ -48,7 +59,7 @@ export async function readAiConfig(env) {
             : 'internal_test',
         publicProEnabled: map.public_pro_ai_enabled === 'true',
         doubaoApiUrl: env.DOUBAO_API_URL || map.doubao_api_url || DEFAULT_DOUBAO_API_URL,
-        doubaoModelId: env.DOUBAO_MODEL_ID || map.doubao_model_id || '',
+        doubaoModelId: env.DOUBAO_MODEL_ID || map.doubao_model_id || DEFAULT_DOUBAO_MODEL_ID,
         freePoolReferenceTokens: Math.max(0, Math.floor(Number(map.free_pool_reference_tokens || 500000))),
         roundTestTokenCap: Math.max(500, Math.floor(Number(map.round_test_token_cap || 20000))),
         dailyTestTokenCap: Math.max(500, Math.floor(Number(map.daily_test_token_cap || 5000))),
@@ -361,7 +372,23 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         return json({ ok: false, code: 'upstream_failed', message: '服务端豆包模型或 API Key 尚未配置' }, 503);
     }
 
-    const reservedTokens = config.reservedTokensPerCall;
+    // 构建有界对话上下文（最多 4 条历史，严禁无限增长）
+    const safeHistory = Array.isArray(body?.history)
+        ? body.history.slice(-MAX_HISTORY_TURNS).map(h => ({
+            role: h?.role === 'assistant' ? 'assistant' : 'user',
+            content: String(h?.content || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 160),
+        })).filter(h => h.content)
+        : [];
+
+    const systemPrompt = `${SYSTEM_PROMPT_TEMPLATE}\n目标通道: ${targetChannel}。`;
+    const estimatedInputTokens = estimateConservativeTokens(systemPrompt)
+        + estimateConservativeTokens(prompt)
+        + safeHistory.reduce((sum, h) => sum + estimateConservativeTokens(h.content) + 12, 0)
+        + 32;
+    const reservedTokens = Math.max(
+        config.reservedTokensPerCall,
+        estimatedInputTokens + config.perRequestMaxTokens,
+    );
     const reservedCost = Number(((reservedTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
 
     // 1. 检查累计测试预算（50万参考额度下的首轮2万/月度预算）
@@ -450,26 +477,12 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
          VALUES(?, ?, 'reserved', ?, '', ?, ?)`,
     ).bind(idempotencyKey, ent.actorId, reservedCost, now, now).run();
 
-    // 6. 构建有界对话上下文（最多 4 条历史，严禁无限增长）
-    const safeHistory = Array.isArray(body?.history)
-        ? body.history.slice(-MAX_HISTORY_TURNS).map(h => ({
-            role: h?.role === 'assistant' ? 'assistant' : 'user',
-            content: String(h?.content || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 160),
-        })).filter(h => h.content)
-        : [];
-
+    // 6. 发起豆包真实请求（关闭深度思考与联网，强制结构化 JSON 输出）
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     const startedAt = Date.now();
 
     try {
-        const systemPrompt = [
-            '你是听屿音乐播放器的专业安全调音师。仅根据用户听感描述输出严格 JSON，禁止输出 Markdown 或多余解释。',
-            'JSON 字段固定为: {"name": string, "explanation": string, "gains": number[10], "effects": {"highpass": number, "lowpass": number, "drive": number, "crush": number, "wow": number, "noise": 0, "width": number, "space": number, "punch": number}}。',
-            'gains 为 10 段 EQ (-9~+9 dB)，禁止靠整体拉高音量模拟好声音，默认 noise=0。explanation 用通俗人话，不超过 60 字。',
-            `目标通道: ${targetChannel}。`,
-        ].join('\n');
-
         const upstreamRes = await fetchImpl(config.doubaoApiUrl, {
             method: 'POST',
             headers: {
@@ -480,6 +493,8 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
                 model: config.doubaoModelId,
                 max_tokens: config.perRequestMaxTokens,
                 temperature: 0.4,
+                thinking: { type: 'disabled' },
+                response_format: { type: 'json_object' },
                 messages: [
                     { role: 'system', content: systemPrompt },
                     ...safeHistory,

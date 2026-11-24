@@ -87,7 +87,7 @@ INSERT OR IGNORE INTO ai_tuner_config(key, value, updated_at) VALUES
     ('ai_service_mode', 'internal_test', 0), -- 'local_only' | 'internal_test' | 'public_pro'
     ('public_pro_ai_enabled', 'false', 0),
     ('doubao_api_url', 'https://ark.cn-beijing.volces.com/api/v3/chat/completions', 0),
-    ('doubao_model_id', '', 0),
+    ('doubao_model_id', 'doubao-seed-2-1-lite-260915', 0),
     ('free_pool_reference_tokens', '500000', 0),
     ('round_test_token_cap', '20000', 0),
     ('daily_test_token_cap', '5000', 0),

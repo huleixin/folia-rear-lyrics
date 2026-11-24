@@ -234,7 +234,7 @@ test('服务端默认关闭真实豆包调用，且拒绝未授权与伪造 isPr
 });
 
 test('服务端原子扣减、幂等重放、失败退款与全局日预算熔断', async () => {
-    const db = createMockDb({ ai_enabled: 'true', daily_budget_usd: '0.0016', per_user_daily_limit: '5', per_user_monthly_limit: '10', per_request_max_tokens: '800' });
+    const db = createMockDb({ ai_enabled: 'true', daily_budget_usd: '0.0024', per_user_daily_limit: '5', per_user_monthly_limit: '10', per_request_max_tokens: '800' });
     const env = {
         DB: db,
         FEEDBACK_ADMIN_TOKEN: 'admin_secret_token_for_test_only',
