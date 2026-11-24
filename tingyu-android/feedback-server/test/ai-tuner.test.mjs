@@ -169,7 +169,7 @@ async function makeDeviceFixture(db, env) {
         install_id_hash: installHash,
         token_hash: tokenHash,
         public_key_spki: spki,
-        role: 'tester',
+        role: 'developer',
         status: 'active',
         expires_at: 0,
         app_version_name: '1.5.138',

@@ -83,7 +83,7 @@ export const canUseVividOfficialMode = (ent: ProEntitlementSnapshot, nowMs = Dat
 );
 
 export const canUseCloudAiTuning = (ent: ProEntitlementSnapshot, nowMs = Date.now()): boolean => (
-    (isProActive(ent, nowMs) && ent.aiCallsRemaining > 0) || ent.isInternalTester
+    (isProActive(ent, nowMs) || ent.isInternalTester) && ent.aiCallsRemaining > 0
 );
 
 export const readCachedProEntitlement = (

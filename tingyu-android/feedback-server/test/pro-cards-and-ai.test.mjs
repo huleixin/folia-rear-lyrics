@@ -64,11 +64,11 @@ function createStage4MockDb() {
                 is_internal_tester: 0, status: 'active', note: '', created_at: args[3], updated_at: args[4],
             });
         } else if (sql.includes('UPDATE pro_accounts') && sql.includes('SET tier = ?')) {
-            const a = tables.pro_accounts.get(args[6]);
+            const a = tables.pro_accounts.get(args[7]);
             if (a) {
                 a.tier = args[0]; a.pro_expires_at = args[1];
                 a.ai_calls_remaining += args[2]; a.ai_tokens_remaining += args[3];
-                a.max_devices = args[4]; a.updated_at = args[5];
+                a.max_devices = args[4]; a.is_internal_tester = args[5]; a.updated_at = args[6];
             }
         } else if (sql.includes('INSERT OR REPLACE INTO pro_devices')) {
             tables.pro_devices.set(args[0], {
@@ -111,12 +111,16 @@ function createStage4MockDb() {
             const r = tables.ai_tuner_requests.get(args[args.length - 1]);
             if (r) { r.status = 'completed'; r.total_tokens = args[3]; r.response_json = args[5]; }
         } else if (sql.includes('UPDATE ai_tuner_daily_budget') && sql.includes('input_tokens = input_tokens + ?')) {
-            const b = tables.ai_tuner_daily_budget.get(args[5]);
+            const b = tables.ai_tuner_daily_budget.get(args[9]);
             if (b) {
                 b.total_tokens = Math.max(0, b.total_tokens + args[0]);
                 b.input_tokens += args[1];
                 b.output_tokens += args[2];
                 b.estimated_cost_usd = Math.max(0, b.estimated_cost_usd + args[3]);
+                b.internal_test_requests = (b.internal_test_requests || 0) + args[4];
+                b.internal_test_tokens = (b.internal_test_tokens || 0) + args[5];
+                b.pro_requests = (b.pro_requests || 0) + args[6];
+                b.pro_tokens = (b.pro_tokens || 0) + args[7];
             }
         } else if (sql.includes('UPDATE pro_accounts SET ai_tokens_remaining')) {
             const a = tables.pro_accounts.get(args[2]);
@@ -198,13 +202,15 @@ function createStage4MockDb() {
         if (sql.includes('FROM pro_stats_cache')) return tables.pro_stats_cache.get(args[0]) || null;
         if (sql.includes('FROM ai_tuner_daily_budget WHERE day=?')) return tables.ai_tuner_daily_budget.get(args[0]) || null;
         if (sql.includes('SUM(total_requests)')) {
-            let reqs = 0, tokens = 0, in_tokens = 0, out_tokens = 0, cost = 0, failed = 0, rate_limited = 0;
+            let reqs = 0, tokens = 0, in_tokens = 0, out_tokens = 0, cost = 0, failed = 0, rate_limited = 0, it_reqs = 0, it_tokens = 0, pro_reqs = 0, pro_tokens = 0;
             for (const b of tables.ai_tuner_daily_budget.values()) {
                 reqs += b.total_requests; tokens += b.total_tokens; in_tokens += b.input_tokens;
                 out_tokens += b.output_tokens; cost += b.estimated_cost_usd; failed += b.failed_requests;
                 rate_limited += b.rate_limited_requests;
+                it_reqs += (b.internal_test_requests || 0); it_tokens += (b.internal_test_tokens || 0);
+                pro_reqs += (b.pro_requests || 0); pro_tokens += (b.pro_tokens || 0);
             }
-            return { reqs, tokens, in_tokens, out_tokens, cost, failed, rate_limited };
+            return { reqs, tokens, in_tokens, out_tokens, cost, failed, rate_limited, it_reqs, it_tokens, pro_reqs, pro_tokens };
         }
         if (sql.includes('FROM pro_accounts') && sql.includes('active_pro')) {
             return { total_accounts: tables.pro_accounts.size, active_pro: tables.pro_accounts.size, internal_testers: 0 };
@@ -280,6 +286,18 @@ test('卡密全生命周期：生成脱敏、兑换、续期、补充卡、防�
     const db = createStage4MockDb();
     const env = { DB: db, FEEDBACK_ADMIN_TOKEN: 'admin_test_token_123456', FEEDBACK_READ_TOKEN: 'read_test_token_123456', PRO_CARD_PEPPER: 'pro_pepper_test' };
 
+    // 0. 体验卡默认不包含云端 AI 额度（aiCallsGrant 默认 0）
+    const genTrial = await (await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cardType: 'trial', quantity: 1 }),
+    }), env, 'admin')).json();
+    const trialDev = await createSignedDevice('dddddddd-4444-4444-8444-444444444444');
+    const trialRedeem = await (await redeemProCard(new Request('https://feedback.20262000.xyz/api/pro/redeem', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: genTrial.codes[0], installId: trialDev.installId, publicKeySpki: trialDev.spki }),
+    }), env)).json();
+    assert.equal(trialRedeem.ok, true);
+    assert.equal(trialRedeem.entitlement.aiCallsRemaining, 0);
+
     // 1. 只读管理员无权生成卡密
     const readDeny = await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cardType: 'monthly', quantity: 1 }),
@@ -293,7 +311,7 @@ test('卡密全生命周期：生成脱敏、兑换、续期、补充卡、防�
     assert.equal(genMonth.codes.length, 2);
     for (const row of db.tables.pro_cards.values()) {
         assert.notEqual(row.code_hash, normalizeCardCode(genMonth.codes[0]));
-        assert.ok(genMonth.codes.some(c => c.slice(-4) === row.code_hint));
+        assert.ok([...genTrial.codes, ...genMonth.codes].some(c => c.slice(-4) === row.code_hint));
     }
 
     const genTopup = await (await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
@@ -420,4 +438,21 @@ test('第四阶段 AI Token 预算结算、超时不盲退防刷、紧急熔断�
     assert.equal(JSON.stringify(ov).includes('ark-secret-never-leaked'), false);
     assert.equal(ov.aiService.metrics.todayInputTokens, 260);
     assert.equal(ov.aiService.metrics.todayOutputTokens, 160);
+    assert.equal(ov.aiService.metrics.paidProTokens, 420);
+    assert.equal(ov.aiService.metrics.internalTestTokens, 0);
+
+    // 5. 内部测试卡：管理员生成、正常客户端兑换即获永久 Pro + internalTester + 自定义额度，且分开统计
+    const genInternal = await (await createAdminProCardsBatch(new Request('https://feedback.20262000.xyz/api/admin/pro/cards/batch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'internal_test', quantity: 1, aiCallsGrant: 15, aiTokensGrant: 15000 }),
+    }), env, 'admin')).json();
+    const devInt = await createSignedDevice('eeeeeeee-5555-4555-8555-555555555555');
+    const intRedeem = await (await redeemProCard(new Request('https://feedback.20262000.xyz/api/pro/redeem', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: genInternal.codes[0], installId: devInt.installId, publicKeySpki: devInt.spki }),
+    }), env)).json();
+    assert.equal(intRedeem.ok, true);
+    assert.equal(intRedeem.entitlement.isLifetime, true);
+    assert.equal(intRedeem.entitlement.isInternalTester, true);
+    assert.equal(intRedeem.entitlement.aiCallsRemaining, 15);
 });

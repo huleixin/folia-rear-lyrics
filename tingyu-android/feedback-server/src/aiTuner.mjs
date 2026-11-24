@@ -74,7 +74,10 @@ export async function resolveAiEntitlement(env, { proAuth = null, betaAuth = nul
         const snap = formatProEntitlementSnapshot(proAuth.account, now);
         if (config.serviceMode === 'internal_test') {
             if (!snap.isInternalTester) {
-                return { allowed: false, code: 'entitlement_required', message: '当前仅开放内部测试白名单使用云端 AI。' };
+                return { allowed: false, code: 'entitlement_required', message: '云端豆包 AI 仅对已授权的内部测试身份或有效 Pro 账户开放。' };
+            }
+            if (snap.aiCallsRemaining <= 0) {
+                return { allowed: false, code: 'user_quota_exceeded', message: '当前测试账户剩余 AI 额度为 0，请使用本地调音或由管理员配置测试卡额度。' };
             }
             return {
                 allowed: true,
@@ -104,12 +107,12 @@ export async function resolveAiEntitlement(env, { proAuth = null, betaAuth = nul
     }
 
     if (betaAuth?.ok && config.serviceMode === 'internal_test') {
-        if (!['developer', 'tester'].includes(betaAuth.device.role)) {
-            return { allowed: false, code: 'entitlement_required', message: '当前内测设备无 AI 测试权限。' };
+        if (betaAuth.device.role !== 'developer') {
+            return { allowed: false, code: 'entitlement_required', message: '免费版与普通内测设备默认不包含云端 AI 额度，请使用本地调音或专用测试卡。' };
         }
         return {
             allowed: true,
-            source: 'beta_tester',
+            source: 'beta_developer',
             actorId: betaAuth.device.id,
             account: null,
             dailyCallLimit: config.perTesterDailyCalls,
@@ -506,18 +509,34 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         const actualTokens = Number(upstreamData?.usage?.total_tokens || (promptTokens + completionTokens) || reservedTokens);
         const actualCost = Number(((actualTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
 
-        // 结算预留 Token 与实际消耗差额
+        // 结算预留 Token 与实际消耗差额，并分开统计内部测试与正式 Pro 消耗
         const tokenDelta = actualTokens - reservedTokens;
         const costDelta = Number((actualCost - reservedCost).toFixed(6));
+        const isInternalSource = ent.source === 'pro_internal_tester' || ent.source === 'beta_developer';
         await env.DB.prepare(
             `UPDATE ai_tuner_daily_budget
              SET total_tokens = MAX(0, total_tokens + ?),
                  input_tokens = input_tokens + ?,
                  output_tokens = output_tokens + ?,
                  estimated_cost_usd = MAX(0, estimated_cost_usd + ?),
+                 internal_test_requests = internal_test_requests + ?,
+                 internal_test_tokens = internal_test_tokens + ?,
+                 pro_requests = pro_requests + ?,
+                 pro_tokens = pro_tokens + ?,
                  updated_at = ?
              WHERE day = ?`,
-        ).bind(tokenDelta, promptTokens, completionTokens, costDelta, Date.now(), day).run();
+        ).bind(
+            tokenDelta,
+            promptTokens,
+            completionTokens,
+            costDelta,
+            isInternalSource ? 1 : 0,
+            isInternalSource ? actualTokens : 0,
+            isInternalSource ? 0 : 1,
+            isInternalSource ? 0 : actualTokens,
+            Date.now(),
+            day,
+        ).run();
 
         if (ent.isProAccount && tokenDelta !== 0) {
             await env.DB.prepare(

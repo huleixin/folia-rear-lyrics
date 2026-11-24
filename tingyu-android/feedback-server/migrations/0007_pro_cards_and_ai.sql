@@ -77,6 +77,10 @@ ALTER TABLE ai_tuner_daily_budget ADD COLUMN input_tokens INTEGER NOT NULL DEFAU
 ALTER TABLE ai_tuner_daily_budget ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE ai_tuner_daily_budget ADD COLUMN failed_requests INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE ai_tuner_daily_budget ADD COLUMN rate_limited_requests INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_tuner_daily_budget ADD COLUMN internal_test_requests INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_tuner_daily_budget ADD COLUMN internal_test_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_tuner_daily_budget ADD COLUMN pro_requests INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_tuner_daily_budget ADD COLUMN pro_tokens INTEGER NOT NULL DEFAULT 0;
 
 -- 6. 更新/补充保守的初期 AI 测试与正式 Pro 默认配置（默认关闭真实豆包与公开 Pro 服务）
 INSERT OR IGNORE INTO ai_tuner_config(key, value, updated_at) VALUES

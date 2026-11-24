@@ -6,7 +6,7 @@ import { json, hash, equal, random, rate, ipKey } from './security.mjs';
 
 const CARD_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_CLOCK_SKEW_MS = 10 * 60_000;
-export const PRO_CARD_TYPES = new Set(['trial', 'monthly', 'yearly', 'lifetime', 'ai_topup']);
+export const PRO_CARD_TYPES = new Set(['trial', 'monthly', 'yearly', 'lifetime', 'ai_topup', 'internal_test']);
 
 function cleanText(val, maxLen = 64) {
     if (typeof val !== 'string') return '';
@@ -217,9 +217,11 @@ export async function redeemProCard(req, env) {
     // 计算新有效期与额度
     let nextTier = account.tier;
     let nextExpiresAt = Number(account.pro_expires_at || 0);
-    if (card.card_type === 'lifetime') {
+    let nextInternalTester = account.is_internal_tester === 1 ? 1 : 0;
+    if (card.card_type === 'lifetime' || card.card_type === 'internal_test') {
         nextTier = 'pro';
         nextExpiresAt = 0;
+        if (card.card_type === 'internal_test') nextInternalTester = 1;
     } else if (card.card_type !== 'ai_topup') {
         nextTier = 'pro';
         if (nextExpiresAt !== 0 || account.tier !== 'pro') {
@@ -236,6 +238,7 @@ export async function redeemProCard(req, env) {
              ai_calls_remaining = ai_calls_remaining + ?,
              ai_tokens_remaining = ai_tokens_remaining + ?,
              max_devices = ?,
+             is_internal_tester = ?,
              updated_at = ?
          WHERE id = ?`,
     ).bind(
@@ -244,6 +247,7 @@ export async function redeemProCard(req, env) {
         Number(card.ai_calls_grant || 0),
         Number(card.ai_tokens_grant || 0),
         nextMaxDevices,
+        nextInternalTester,
         now,
         targetAccountId,
     ).run();

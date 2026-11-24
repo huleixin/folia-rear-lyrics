@@ -42,8 +42,8 @@ export async function getAdminProOverview(env, url) {
     ] = await Promise.all([
         env.DB.prepare('SELECT * FROM ai_tuner_daily_budget WHERE day=?').bind(day).first(),
         env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first(),
-        env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost, COALESCE(SUM(failed_requests),0) AS failed, COALESCE(SUM(rate_limited_requests),0) AS rate_limited FROM ai_tuner_daily_budget').first(),
-        env.DB.prepare("SELECT COUNT(*) AS total_accounts, SUM(CASE WHEN status='active' AND tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?) THEN 1 ELSE 0 END) AS active_pro, SUM(CASE WHEN is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers FROM pro_accounts").bind(now).first(),
+        env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost, COALESCE(SUM(failed_requests),0) AS failed, COALESCE(SUM(rate_limited_requests),0) AS rate_limited, COALESCE(SUM(internal_test_requests),0) AS it_reqs, COALESCE(SUM(internal_test_tokens),0) AS it_tokens, COALESCE(SUM(pro_requests),0) AS pro_reqs, COALESCE(SUM(pro_tokens),0) AS pro_tokens FROM ai_tuner_daily_budget').first(),
+        env.DB.prepare("SELECT COUNT(*) AS total_accounts, SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?) THEN 1 ELSE 0 END) AS active_pro, SUM(CASE WHEN status='active' AND is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers FROM pro_accounts").bind(now).first(),
         env.DB.prepare("SELECT card_type, status, COUNT(*) AS cnt FROM pro_cards GROUP BY card_type, status").all(),
         env.DB.prepare('SELECT COUNT(*) AS cnt FROM ai_tuner_users').first(),
         env.DB.prepare('SELECT device_id, daily_used, monthly_used, daily_reset_day FROM ai_tuner_users WHERE daily_reset_day=? ORDER BY daily_used DESC LIMIT 5').bind(day).all(),
@@ -88,6 +88,10 @@ export async function getAdminProOverview(env, url) {
                 totalTokens,
                 totalInputTokens: Number(totalAgg?.in_tokens || 0),
                 totalOutputTokens: Number(totalAgg?.out_tokens || 0),
+                internalTestRequests: Number(totalAgg?.it_reqs || 0),
+                internalTestTokens: Number(totalAgg?.it_tokens || 0),
+                paidProRequests: Number(totalAgg?.pro_reqs || 0),
+                paidProTokens: Number(totalAgg?.pro_tokens || 0),
                 totalEstimatedCostUsd: totalCost,
                 avgCostPerCallUsd: totalReqs > 0 ? Number((totalCost / totalReqs).toFixed(6)) : 0,
                 failedRequests: Number(totalAgg?.failed || 0),
@@ -152,10 +156,12 @@ export async function createAdminProCardsBatch(req, env, role) {
     if (!PRO_CARD_TYPES.has(cardType)) return json({ error: 'invalid_card_type' }, 400);
 
     const quantity = Math.max(1, Math.min(100, Math.floor(Number(body.quantity || 1))));
-    const durationDays = cardType === 'lifetime' || cardType === 'ai_topup'
+    const durationDays = cardType === 'lifetime' || cardType === 'ai_topup' || cardType === 'internal_test'
         ? 0
         : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || (cardType === 'trial' ? 3 : cardType === 'monthly' ? 30 : 365)))));
-    const aiCallsGrant = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? 20))));
+    // 商业权益红线：默认不赠送任何免费 AI 额度，体验卡默认 0 次 AI（除非管理员显式配置）
+    const defaultAiCalls = 0;
+    const aiCallsGrant = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? defaultAiCalls))));
     const aiTokensGrant = Math.max(0, Math.min(10_000_000, Math.floor(Number(body.aiTokensGrant ?? aiCallsGrant * 900))));
     const maxDevices = Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 80) : '';
