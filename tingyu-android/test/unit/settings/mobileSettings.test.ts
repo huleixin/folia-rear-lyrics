@@ -192,4 +192,11 @@ describe('mobile options navigation and existing controls', () => {
         expect(host.querySelector('h2')).toBeNull();
         expect(host.querySelector('button')).toBeNull(); expect(onSetDaylightPreference).not.toHaveBeenCalled();
     });
+    it.each([['android', true], ['web', false]])('initializes smart controls on %s only for Android', async (platform, expected) => {
+        vi.stubGlobal('Capacitor', { getPlatform: () => platform });
+        vi.resetModules();
+        const { useAndroidLayoutSettingsStore: freshStore } = await import('@/stores/useAndroidLayoutSettingsStore');
+        expect(freshStore.getState().immersiveModeEnabled).toBe(expected);
+        expect(storage.get('folia_android_immersive_mode')).toBe(expected ? 'true' : undefined);
+    });
 });
