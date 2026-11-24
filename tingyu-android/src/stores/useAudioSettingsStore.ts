@@ -39,6 +39,14 @@ import {
 } from '../audio/aiTunerStore';
 import { requestAiTunerGeneration } from '../audio/aiTunerClient';
 import {
+    TingyuProPlugin,
+    canUseCloudAiTuning,
+    createFreeEntitlementSnapshot,
+    readCachedProEntitlement,
+    writeCachedProEntitlement,
+    type ProEntitlementSnapshot,
+} from '../audio/proEntitlementStore';
+import {
     deleteSoundRecipeFromCollection,
     duplicateSoundRecipeInCollection,
     exportSoundRecipeJson,
@@ -222,6 +230,12 @@ export type AudioSettingsState = {
     aiTunerBusy: boolean;
     aiTunerError: string | null;
     aiTunerNotice: string | null;
+    preferCloudAi: boolean;
+    proEntitlement: ProEntitlementSnapshot;
+    proBusy: boolean;
+    proNotice: string | null;
+    proError: string | null;
+    proRecoveryCode: string | null;
     volume: number;
     isMuted: boolean;
     loopMode: 'off' | 'all' | 'one';
@@ -278,6 +292,11 @@ export type AudioSettingsState = {
     handleRedoAiTuner: () => boolean;
     handleRegenerateAiTuner: () => Promise<void>;
     handleSaveAiRecipe: (customName?: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
+    handleTogglePreferCloudAi: (prefer: boolean) => void;
+    handleRedeemProCard: (code: string) => Promise<{ ok: boolean; message?: string }>;
+    handleRecoverProAccount: (recoveryCode: string) => Promise<{ ok: boolean; message?: string }>;
+    handleRefreshProStatus: () => Promise<void>;
+    handleUnbindProDevice: () => Promise<void>;
     handleSetVolume: (val: number) => void;
     /** Sets the mute switch; the same value is a no-op. */
     handleSetMuted: (muted: boolean) => void;
@@ -318,6 +337,12 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     aiTunerBusy: false,
     aiTunerError: null,
     aiTunerNotice: null,
+    preferCloudAi: false,
+    proEntitlement: readCachedProEntitlement(),
+    proBusy: false,
+    proNotice: null,
+    proError: null,
+    proRecoveryCode: null,
     volume: readStoredVolume(),
     isMuted: getStoredBoolean('player_is_muted', false),
     loopMode: readStoredLoopMode(),
@@ -758,11 +783,18 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         const session = get().aiTunerSession;
         const currentEntry = getCurrentAiHistoryEntry(session);
         const targetChannel = isCapacitorAndroid() ? 'media3' : 'web_audio';
+        const useCloud = get().preferCloudAi && canUseCloudAiTuning(get().proEntitlement);
+        const recentHistory = session.history.slice(-2).flatMap(h => ([
+            { role: 'user' as const, content: h.prompt },
+            { role: 'assistant' as const, content: h.explanation },
+        ]));
         const res = await requestAiTunerGeneration({
             prompt: trimmed,
             currentRecipe: currentEntry?.recipe ?? null,
             targetChannel,
-            remoteEnabled: false, // 第三阶段默认关闭真实豆包调用，保持测试模式安全
+            remoteEnabled: useCloud,
+            preferNativeProBridge: useCloud && isCapacitorAndroid(),
+            history: recentHistory,
             signal: controller.signal,
         });
         if (activeAiAbortController === controller) {
@@ -972,6 +1004,106 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             aiTunerNotice: `已保存 AI 配方「${res.recipe.name}」，之后随时免费使用，零 Token 消耗。`,
         });
         return { ok: true, recipe: res.recipe };
+    },
+    handleTogglePreferCloudAi: (prefer) => {
+        if (prefer && !canUseCloudAiTuning(get().proEntitlement)) {
+            set({
+                preferCloudAi: false,
+                aiTunerError: '请先兑换 Pro 卡密或加入内部测试白名单，且确保剩余 AI 额度大于 0。',
+            });
+            return;
+        }
+        set({
+            preferCloudAi: prefer,
+            aiTunerError: null,
+            aiTunerNotice: prefer
+                ? '已切换为「云端豆包 AI」（需服务端已开启且消耗 AI 额度）。'
+                : '已切换为「本地智能模拟」（零 Token 消耗）。',
+        });
+    },
+    handleRedeemProCard: async (code) => {
+        set({ proBusy: true, proError: null, proNotice: null });
+        try {
+            const res = await TingyuProPlugin.redeemCard({ code });
+            if (!res.ok || !res.entitlement) {
+                const msg = res.message || '卡密兑换失败，请检查卡密是否正确。';
+                set({ proBusy: false, proError: msg });
+                return { ok: false, message: msg };
+            }
+            writeCachedProEntitlement(res.entitlement);
+            const notice = res.recoveryCode
+                ? `Pro 激活成功！请妥善保存换机恢复码：${res.recoveryCode}（仅显示一次）`
+                : 'Pro 权益/额度已刷新，立即生效无需重启。';
+            set({
+                proBusy: false,
+                proEntitlement: res.entitlement,
+                proRecoveryCode: res.recoveryCode || get().proRecoveryCode,
+                proNotice: notice,
+                proError: null,
+            });
+            return { ok: true, message: notice };
+        } catch {
+            const msg = '当前网络或环境暂不支持在线兑换，已保留本地音效与已保存配方。';
+            set({ proBusy: false, proError: msg });
+            return { ok: false, message: msg };
+        }
+    },
+    handleRecoverProAccount: async (recoveryCode) => {
+        set({ proBusy: true, proError: null, proNotice: null });
+        try {
+            const res = await TingyuProPlugin.recoverAccount({ recoveryCode });
+            if (!res.ok || !res.entitlement) {
+                const msg = res.message || '恢复码无效或设备数量已达上限。';
+                set({ proBusy: false, proError: msg });
+                return { ok: false, message: msg };
+            }
+            writeCachedProEntitlement(res.entitlement);
+            set({
+                proBusy: false,
+                proEntitlement: res.entitlement,
+                proNotice: 'Pro 权益与 AI 额度已恢复到当前设备。',
+                proError: null,
+            });
+            return { ok: true };
+        } catch {
+            const msg = '授权恢复请求失败，请检查网络后重试。';
+            set({ proBusy: false, proError: msg });
+            return { ok: false, message: msg };
+        }
+    },
+    handleRefreshProStatus: async () => {
+        set({ proBusy: true, proError: null });
+        try {
+            const res = await TingyuProPlugin.refreshStatus();
+            if (res.ok && res.entitlement) {
+                writeCachedProEntitlement(res.entitlement);
+                set({ proBusy: false, proEntitlement: res.entitlement, proNotice: '已同步最新 Pro 权益与 AI 额度。' });
+            } else {
+                set({ proBusy: false, proError: res.message || '刷新失败' });
+            }
+        } catch {
+            set({ proBusy: false, proError: '网络异常，已使用本地缓存状态。' });
+        }
+    },
+    handleUnbindProDevice: async () => {
+        set({ proBusy: true, proError: null });
+        try {
+            const res = await TingyuProPlugin.unbindDevice();
+            if (res.ok) {
+                const free = createFreeEntitlementSnapshot();
+                writeCachedProEntitlement(free);
+                set({
+                    proBusy: false,
+                    proEntitlement: free,
+                    preferCloudAi: false,
+                    proNotice: '当前设备已解绑，你保存的本地配方仍可继续免费使用。',
+                });
+            } else {
+                set({ proBusy: false, proError: res.message || '解绑失败' });
+            }
+        } catch {
+            set({ proBusy: false, proError: '解绑请求失败，请检查网络。' });
+        }
     },
     handleSetVolume: (val) => {
         if (typeof window !== 'undefined') {

@@ -45,6 +45,22 @@ import {
   getAiTunerStatus,
   handleAiTunerRequest,
 } from './aiTuner.mjs';
+import {
+  redeemProCard,
+  recoverProAccount,
+  getProStatus,
+  unbindProDevice,
+} from './proCards.mjs';
+import {
+  getAdminProOverview,
+  updateAdminProAiConfig,
+  createAdminProCardsBatch,
+  listAdminProCards,
+  mutateAdminProCardStatus,
+  listAdminProAccounts,
+  setAdminProInternalTester,
+  adminUnbindProDevice,
+} from './proAdmin.mjs';
 import { adminPage, adminScript, adminStyle } from './ui.mjs';
 import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
 import { tracedEnvironment } from './trace.mjs';
@@ -76,9 +92,13 @@ async function route(req, env, trace) {
   if (p === '/api/beta/history' && req.method === 'POST') return getPrivateBetaHistory(req, env);
   if (p === '/api/beta/download' && (req.method === 'GET' || req.method === 'HEAD')) return downloadPrivateBetaApk(req, env, url);
 
-  // Tingyu Sound Pro Stage 3 AI Tuner protected proxy (server-side secret & atomic quota; off by default)
+  // Tingyu Sound Pro Stage 3/4 AI Tuner & Pro Card Entitlement endpoints
   if (p === '/api/ai/tuner/status' && req.method === 'POST') return getAiTunerStatus(req, env);
   if (p === '/api/ai/tuner' && req.method === 'POST') return handleAiTunerRequest(req, env);
+  if (p === '/api/pro/redeem' && req.method === 'POST') return redeemProCard(req, env);
+  if (p === '/api/pro/recover' && req.method === 'POST') return recoverProAccount(req, env);
+  if (p === '/api/pro/status' && req.method === 'POST') return getProStatus(req, env);
+  if (p === '/api/pro/unbind' && req.method === 'POST') return unbindProDevice(req, env);
 
   // Unified Developer Console static assets & PWA shell
   if (p === '/admin' || p === '/admin/app.js' || p === '/admin/app.css') {
@@ -211,6 +231,19 @@ async function route(req, env, trace) {
     if (betaDevRevoke && req.method === 'POST') return revokeAdminBetaDevice(req, env, betaDevRevoke[1], role);
     const betaApkUp = /^\/api\/admin\/beta\/apks\/([a-zA-Z0-9._-]{1,96})$/.exec(p);
     if (betaApkUp && req.method === 'PUT') return uploadPrivateBetaApk(req, env, betaApkUp[1], role);
+
+    // Tingyu Sound Pro Admin Console endpoints
+    if (p === '/api/admin/pro/overview' && req.method === 'GET') return getAdminProOverview(env, url);
+    if (p === '/api/admin/pro/ai-config' && req.method === 'PATCH') return updateAdminProAiConfig(req, env, role);
+    if (p === '/api/admin/pro/cards' && req.method === 'GET') return listAdminProCards(env, url);
+    if (p === '/api/admin/pro/cards/batch' && req.method === 'POST') return createAdminProCardsBatch(req, env, role);
+    const proCardMut = /^\/api\/admin\/pro\/cards\/([a-zA-Z0-9_-]{1,64})\/(disable|revoke)$/.exec(p);
+    if (proCardMut && req.method === 'POST') return mutateAdminProCardStatus(env, proCardMut[1], proCardMut[2], role);
+    if (p === '/api/admin/pro/accounts' && req.method === 'GET') return listAdminProAccounts(env);
+    const proAccTester = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/tester$/.exec(p);
+    if (proAccTester && req.method === 'POST') return setAdminProInternalTester(req, env, proAccTester[1], role);
+    const proDevUnbind = /^\/api\/admin\/pro\/devices\/([a-zA-Z0-9_-]{1,64})\/unbind$/.exec(p);
+    if (proDevUnbind && req.method === 'POST') return adminUnbindProDevice(env, proDevUnbind[1], role);
 
     // Feedback & Issue endpoints (100% backward compatible + release linkage)
     if (p === '/api/admin/stats' && req.method === 'GET') return stats(env);

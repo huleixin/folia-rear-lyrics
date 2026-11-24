@@ -8,6 +8,7 @@ import {
     type AiTuningServerRequest,
     type AiTuningServerResponse,
 } from './soundProSecurityContract';
+import { TingyuProPlugin } from './proEntitlementStore';
 import type { SoundPlaybackChannel, SoundRecipe } from './soundRecipe';
 
 // src/audio/aiTunerClient.ts
@@ -47,6 +48,8 @@ export type AiTunerRequestOptions = {
     currentRecipe: SoundRecipe | null;
     targetChannel: SoundPlaybackChannel;
     remoteEnabled?: boolean;
+    preferNativeProBridge?: boolean;
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     endpoint?: string;
     entitlementProof?: string;
     signal?: AbortSignal;
@@ -80,8 +83,8 @@ export const requestAiTunerGeneration = async (
         };
     }
 
-    // 常见、明确且安全的本地规则直接零 Token 返回
-    if (localEval.kind === 'recipe') {
+    // 常见、明确且安全的本地规则直接零 Token 返回（除非用户明确要求走云端 AI 深度定制）
+    if (localEval.kind === 'recipe' && !options.remoteEnabled) {
         return {
             ok: true,
             recipe: localEval.recipe,
@@ -90,12 +93,14 @@ export const requestAiTunerGeneration = async (
         };
     }
 
-    // 第三阶段默认关闭真实豆包调用：明确以「测试模式」本地智能模拟响应，绝不伪装成真实豆包结果
+    // 未开启云端 AI 时，明确以「测试模式（本地智能模拟）」响应，绝不伪装成真实豆包结果
     if (!options.remoteEnabled) {
+        const fallback = localEval.kind === 'recipe' ? localEval.recipe : localEval.fallbackRecipe;
+        const msg = localEval.kind === 'recipe' ? localEval.explanation : localEval.fallbackExplanation;
         return {
             ok: true,
-            recipe: localEval.fallbackRecipe,
-            explanation: `[测试模式] ${localEval.fallbackExplanation}`,
+            recipe: fallback,
+            explanation: `[测试模式 · 本地模拟] ${msg}`,
             sourceMode: 'local_test',
         };
     }
@@ -108,20 +113,13 @@ export const requestAiTunerGeneration = async (
         };
     }
 
-    const fetchFn = options.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
-    if (!fetchFn) {
-        return {
-            ok: false,
-            code: 'server_error',
-            message: '当前环境不支持网络请求，已保留原有音效。',
-        };
-    }
-
-    const payload: AiTuningServerRequest = {
+    const boundedHistory = Array.isArray(options.history) ? options.history.slice(-4) : undefined;
+    const payload: AiTuningServerRequest & { history?: Array<{ role: 'user' | 'assistant'; content: string }> } = {
         prompt: options.prompt.trim().slice(0, 240),
         targetChannel: options.targetChannel,
         entitlementProof: options.entitlementProof ?? '',
         idempotencyKey: createIdempotencyKey(),
+        ...(boundedHistory ? { history: boundedHistory } : {}),
     };
     const serialized = JSON.stringify(payload);
     if (!assertClientPayloadContainsNoModelSecret(serialized)) {
@@ -129,6 +127,54 @@ export const requestAiTunerGeneration = async (
             ok: false,
             code: 'unauthorized',
             message: '客户端请求载荷安全校验未通过。',
+        };
+    }
+
+    if (options.preferNativeProBridge) {
+        try {
+            const rawRes = await TingyuProPlugin.callCloudAi({ payloadJson: serialized }) as AiTuningServerResponse;
+            if (!rawRes || !rawRes.ok) {
+                const errCode = (rawRes as { code?: string })?.code;
+                return {
+                    ok: false,
+                    code: errCode === 'user_quota_exceeded' || errCode === 'global_budget_exhausted' || errCode === 'rate_limited'
+                        ? 'quota_exhausted'
+                        : errCode === 'entitlement_required' || errCode === 'unauthorized'
+                            ? 'unauthorized'
+                            : 'server_error',
+                    message: (rawRes as { message?: string })?.message || '云端 AI 服务暂未开放或请求失败，已保留当前音效。',
+                };
+            }
+            const validated = parseAndValidateStructuredAiPayload(rawRes.recipe);
+            if (!validated.ok) {
+                return {
+                    ok: false,
+                    code: 'invalid_ai_output',
+                    message: '云端 AI 返回参数未通过安全校验，已拒绝应用并保留当前音效。',
+                };
+            }
+            return {
+                ok: true,
+                recipe: validated.recipe,
+                explanation: `[豆包云端 AI] ${validated.explanation}`,
+                sourceMode: 'remote_ai',
+                remainingQuota: rawRes.remainingQuota,
+            };
+        } catch {
+            return {
+                ok: false,
+                code: 'server_error',
+                message: '云端 AI 调用失败，已保留当前本地音效。',
+            };
+        }
+    }
+
+    const fetchFn = options.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) {
+        return {
+            ok: false,
+            code: 'server_error',
+            message: '当前环境不支持网络请求，已保留原有音效。',
         };
     }
 

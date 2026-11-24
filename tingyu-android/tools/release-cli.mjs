@@ -800,7 +800,7 @@ async function cmdVerify(flags) {
         const device = (overview.devices || []).find(d => d.role === 'developer' && d.status === 'active' && (!d.expiresAt || d.expiresAt > Date.now()));
         if (!device) throw new Error('完整回验需要现有有效的个人内测设备，不会自动创建或更改设备授权');
         const admin = readDpapiSlot('admin');
-        const payload = Buffer.from(JSON.stringify({ kind: 'beta_dl', deviceId: device.id, releaseId: draft.id, sha256: draft.sha256, exp: Date.now() + 300000 })).toString('base64');
+        const payload = Buffer.from(JSON.stringify({ kind: 'beta_dl', deviceId: device.id, releaseId: draft.id, sha256: draft.sha256, exp: Date.now() + 900000 })).toString('base64');
         const ticket = payload + '.' + createHmac('sha256', admin.token).update(payload).digest('hex');
         const nodes = {};
         for (const [id, origin] of [['primary', CONSOLE_API_BASE], ['backup', 'https://tingyu-feedback-api.2473297053.workers.dev']]) {

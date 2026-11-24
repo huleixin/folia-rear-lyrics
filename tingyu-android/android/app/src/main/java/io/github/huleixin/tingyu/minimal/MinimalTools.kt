@@ -82,6 +82,20 @@ data class MinimalAiTunerState(
     val abSummaryB: String = "",
     val simplePresets: List<MinimalAiSimplePreset> = emptyList(),
     val feedbackOptions: List<MinimalAiFeedbackOption> = emptyList(),
+    val preferCloudAi: Boolean = false,
+)
+
+data class MinimalProEntitlementState(
+    val tier: String = "free",
+    val isPro: Boolean = false,
+    val isLifetime: Boolean = false,
+    val proExpiresAt: Long = 0L,
+    val aiCallsRemaining: Int = 0,
+    val hasBoundDevice: Boolean = false,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val error: String = "",
+    val recoveryCode: String = "",
 )
 
 /** 效果器页的投影。 */
@@ -100,6 +114,7 @@ data class MinimalEffectsState(
     val officialSoundscapes: List<MinimalSoundscapeCard> = emptyList(),
     val userRecipes: List<MinimalUserRecipeItem> = emptyList(),
     val aiTuner: MinimalAiTunerState = MinimalAiTunerState(),
+    val pro: MinimalProEntitlementState = MinimalProEntitlementState(),
 )
 
 /** 歌词工具页的投影。 */
@@ -275,6 +290,20 @@ data class MinimalTools(
                 abSummaryB = aiJson?.optString("abSummaryB", "") ?: "",
                 simplePresets = aiPresets,
                 feedbackOptions = aiFeedbacks,
+                preferCloudAi = aiJson?.optBoolean("preferCloudAi", false) ?: false,
+            )
+            val proJson = effectsJson.optJSONObject("pro")
+            val proState = MinimalProEntitlementState(
+                tier = proJson?.optString("tier", "free") ?: "free",
+                isPro = proJson?.optBoolean("isPro", false) ?: false,
+                isLifetime = proJson?.optBoolean("isLifetime", false) ?: false,
+                proExpiresAt = proJson?.optLong("proExpiresAt", 0L) ?: 0L,
+                aiCallsRemaining = proJson?.optInt("aiCallsRemaining", 0) ?: 0,
+                hasBoundDevice = proJson?.optBoolean("hasBoundDevice", false) ?: false,
+                busy = proJson?.optBoolean("busy", false) ?: false,
+                notice = proJson?.optString("notice", "") ?: "",
+                error = proJson?.optString("error", "") ?: "",
+                recoveryCode = proJson?.optString("recoveryCode", "") ?: "",
             )
             val effects = MinimalEffectsState(
                 enabled = effectsJson.optBoolean("enabled", false),
@@ -290,6 +319,7 @@ data class MinimalTools(
                 officialSoundscapes = officialList,
                 userRecipes = userRecipeList,
                 aiTuner = aiTunerState,
+                pro = proState,
             )
             val sources = ArrayList<Pair<String, String>>()
             val sourcesRaw = lyricsJson.optJSONArray("sources")

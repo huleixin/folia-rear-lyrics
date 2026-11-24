@@ -120,6 +120,19 @@ export type NativeToolsSnapshot = {
             abSummaryB: string;
             simplePresets: { id: string; title: string; subtitle: string }[];
             feedbackOptions: { id: string; label: string }[];
+            preferCloudAi: boolean;
+        };
+        pro: {
+            tier: 'free' | 'pro';
+            isPro: boolean;
+            isLifetime: boolean;
+            proExpiresAt: number;
+            aiCallsRemaining: number;
+            hasBoundDevice: boolean;
+            busy: boolean;
+            notice: string;
+            error: string;
+            recoveryCode: string;
         };
     };
     lyrics: {
@@ -293,8 +306,21 @@ function buildEffectsSnapshot() {
                 abSummaryB: ai.abSession?.summaryB ?? '',
                 simplePresets: AI_TUNER_SIMPLE_PRESETS.map(p => ({ id: p.id, title: p.title, subtitle: p.subtitle })),
                 feedbackOptions,
+                preferCloudAi: state.preferCloudAi,
             };
         })(),
+        pro: {
+            tier: state.proEntitlement.tier,
+            isPro: state.proEntitlement.isPro,
+            isLifetime: state.proEntitlement.isLifetime,
+            proExpiresAt: state.proEntitlement.proExpiresAt,
+            aiCallsRemaining: state.proEntitlement.aiCallsRemaining,
+            hasBoundDevice: state.proEntitlement.hasBoundDevice,
+            busy: state.proBusy,
+            notice: state.proNotice ?? '',
+            error: state.proError ?? '',
+            recoveryCode: state.proRecoveryCode ?? '',
+        },
     };
 }
 
@@ -670,6 +696,44 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             lastSent = '';
             syncNativeTools();
             return res.ok;
+        }
+        case 'effectsAiCloudToggle': {
+            useAudioSettingsStore.getState().handleTogglePreferCloudAi(value >= 1);
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsProRedeem': {
+            void useAudioSettingsStore.getState().handleRedeemProCard(text).then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsProRecover': {
+            void useAudioSettingsStore.getState().handleRecoverProAccount(text).then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsProRefresh': {
+            void useAudioSettingsStore.getState().handleRefreshProStatus().then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            return true;
+        }
+        case 'effectsProUnbind': {
+            void useAudioSettingsStore.getState().handleUnbindProDevice().then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            return true;
         }
         case 'effectsRestoreDefault': {
             const store = useAudioSettingsStore.getState();

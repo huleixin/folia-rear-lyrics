@@ -56,14 +56,18 @@ function createMockDb(initialConfig = { ai_enabled: 'false', daily_budget_usd: '
                         const row = requests.get(this.args[0]);
                         return row && row.device_id === this.args[1] ? { ...row } : null;
                     }
-                    if (sql.includes('UPDATE ai_tuner_daily_budget') && sql.includes('RETURNING estimated_cost_usd')) {
-                        const [cost, now, day, costAdd, cap] = this.args;
+                    if (sql.includes('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget')) {
+                        return { total: 0 };
+                    }
+                    if (sql.includes('UPDATE ai_tuner_daily_budget') && sql.includes('RETURNING')) {
+                        const [tok, cost, now, day, tokAdd, tokCap, costAdd, cap] = this.args;
                         const row = budgets.get(day);
-                        if (!row || row.circuit_open !== 0 || (row.estimated_cost_usd + costAdd) > cap + 1e-9) return null;
+                        if (!row || row.circuit_open !== 0 || (row.estimated_cost_usd + costAdd) > cap + 1e-9 || (row.total_tokens + tokAdd) > tokCap) return null;
                         row.total_requests += 1;
+                        row.total_tokens += tok;
                         row.estimated_cost_usd = Number((row.estimated_cost_usd + cost).toFixed(6));
                         row.updated_at = now;
-                        return { estimated_cost_usd: row.estimated_cost_usd };
+                        return { total_tokens: row.total_tokens, estimated_cost_usd: row.estimated_cost_usd };
                     }
                     if (sql.includes('UPDATE ai_tuner_users') && sql.includes('RETURNING daily_used')) {
                         const [now, devId, day, month, dLim, mLim] = this.args;
@@ -120,10 +124,11 @@ function createMockDb(initialConfig = { ai_enabled: 'false', daily_budget_usd: '
                             row.updated_at = now;
                         }
                     } else if (sql.includes('UPDATE ai_tuner_daily_budget') && sql.includes('MAX(0, total_requests - 1)')) {
-                        const [cost, now, day] = this.args;
+                        const [tok, cost, now, day] = this.args;
                         const row = budgets.get(day);
                         if (row) {
                             row.total_requests = Math.max(0, row.total_requests - 1);
+                            row.total_tokens = Math.max(0, (row.total_tokens || 0) - tok);
                             row.estimated_cost_usd = Math.max(0, Number((row.estimated_cost_usd - cost).toFixed(6)));
                             row.updated_at = now;
                         }
@@ -135,9 +140,10 @@ function createMockDb(initialConfig = { ai_enabled: 'false', daily_budget_usd: '
                         const row = requests.get(key);
                         if (row) { row.status = 'failed_refunded'; row.estimated_cost_usd = 0; row.updated_at = now; }
                     } else if (sql.includes("SET status = 'completed'")) {
-                        const [resJson, now, key] = this.args;
+                        const key = this.args[this.args.length - 1];
+                        const resJson = this.args[this.args.length - 3];
                         const row = requests.get(key);
-                        if (row) { row.status = 'completed'; row.response_json = resJson; row.updated_at = now; }
+                        if (row) { row.status = 'completed'; row.response_json = resJson; row.updated_at = this.args[this.args.length - 2]; }
                     } else if (sql.includes('SET total_tokens = total_tokens + ?')) {
                         const [tokens, now, day] = this.args;
                         const row = budgets.get(day);
@@ -228,7 +234,7 @@ test('服务端默认关闭真实豆包调用，且拒绝未授权与伪造 isPr
 });
 
 test('服务端原子扣减、幂等重放、失败退款与全局日预算熔断', async () => {
-    const db = createMockDb({ ai_enabled: 'true', daily_budget_usd: '0.008', per_user_daily_limit: '5', per_user_monthly_limit: '10', per_request_max_tokens: '800' });
+    const db = createMockDb({ ai_enabled: 'true', daily_budget_usd: '0.0016', per_user_daily_limit: '5', per_user_monthly_limit: '10', per_request_max_tokens: '800' });
     const env = {
         DB: db,
         FEEDBACK_ADMIN_TOKEN: 'admin_secret_token_for_test_only',
@@ -239,8 +245,8 @@ test('服务端原子扣减、幂等重放、失败退款与全局日预算熔�
     };
     const dev = await makeDeviceFixture(db, env);
 
-    // 1. 上游失败时自动退款
-    const failFetch = async () => new Response('upstream err', { status: 500 });
+    // 1. 上游明确未计费拒绝（401/403）时自动退款
+    const failFetch = async () => new Response('upstream unauthorized', { status: 401 });
     const failRes = await handleAiTunerRequest(await dev.buildSignedReq('/api/ai/tuner', {
         prompt: '像在 Livehouse',
         idempotencyKey: 'ait-fail-0001',
@@ -290,7 +296,7 @@ test('服务端原子扣减、幂等重放、失败退款与全局日预算熔�
     const statusRes = await getAiTunerStatus(await dev.buildSignedReq('/api/ai/tuner/status', {}), env);
     assert.equal(statusRes.status, 200);
     const statusJson = await statusRes.json();
-    assert.equal(statusJson.remainingDailyQuota, 3);
+    assert.equal(statusJson.remainingDailyQuota, 8);
 });
 
 test('服务端 Schema 校验拒绝未知参数', () => {

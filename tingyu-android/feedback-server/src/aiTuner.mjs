@@ -1,18 +1,18 @@
 import { json, rate, hash } from './security.mjs';
 import { authenticateBetaDevice } from './beta.mjs';
+import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
 
 // feedback-server/src/aiTuner.mjs
-// 听屿音效 Pro 第三阶段服务端 AI 调音代理：
-// 1. 豆包 API Key 仅读取 env.DOUBAO_API_KEY（Worker Secret），绝不下发客户端或写入日志。
-// 2. 第三阶段默认关闭真实豆包调用（需 env.AI_TUNER_ENABLED === 'true' 且 D1 ai_enabled === 'true'）。
-// 3. 复用 Keystore ECDSA-P256 PoP 设备验签，绝不信任客户端 isPro / 本地布尔值。
-// 4. 实现并发原子额度预留、幂等防重、失败退款、每日全局预算熔断与响应 Schema 严格校验。
+// 听屿音效 Pro 第四阶段服务端豆包 AI 调音代理：
+// 1. 豆包 API Key 仅读取 env.DOUBAO_API_KEY（Worker Secret），模型与地址由服务端可信配置管理。
+// 2. 支持 local_only / internal_test（默认）/ public_pro 三种模式，正式 Pro 服务默认关闭。
+// 3. 严格 PoP 设备签名鉴权（Pro 设备优先，internal_test 兼容内测白名单），绝不信任客户端 isPro。
+// 4. 保守 Token 预留 + 实际 usage 差额结算 + 超时不盲目退款防刷 + 每日/首轮累计/月度预算熔断。
 
-const DOUBAO_ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
-const DEFAULT_MAX_TOKENS = 800;
-const UPSTREAM_TIMEOUT_MS = 10000;
+const DEFAULT_DOUBAO_API_URL = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
+const UPSTREAM_TIMEOUT_MS = 12000;
 const MAX_PROMPT_LENGTH = 240;
-const ESTIMATED_COST_PER_REQUEST_USD = 0.004;
+const MAX_HISTORY_TURNS = 4;
 
 const ALLOWED_EFFECT_BOUNDS = {
     highpass: { min: 20, max: 600, neutral: 20, round: true },
@@ -35,7 +35,7 @@ function utcMonthString(now = Date.now()) {
     return new Date(now).toISOString().slice(0, 7);
 }
 
-async function readAiConfig(env) {
+export async function readAiConfig(env) {
     const rows = await env.DB.prepare('SELECT key, value FROM ai_tuner_config').all();
     const map = Object.create(null);
     for (const row of rows?.results || []) {
@@ -43,25 +43,81 @@ async function readAiConfig(env) {
     }
     return {
         aiEnabled: env.AI_TUNER_ENABLED === 'true' && map.ai_enabled === 'true',
+        serviceMode: ['local_only', 'internal_test', 'public_pro'].includes(map.ai_service_mode)
+            ? map.ai_service_mode
+            : 'internal_test',
+        publicProEnabled: map.public_pro_ai_enabled === 'true',
+        doubaoApiUrl: env.DOUBAO_API_URL || map.doubao_api_url || DEFAULT_DOUBAO_API_URL,
+        doubaoModelId: env.DOUBAO_MODEL_ID || map.doubao_model_id || '',
+        freePoolReferenceTokens: Math.max(0, Math.floor(Number(map.free_pool_reference_tokens || 500000))),
+        roundTestTokenCap: Math.max(500, Math.floor(Number(map.round_test_token_cap || 20000))),
+        dailyTestTokenCap: Math.max(500, Math.floor(Number(map.daily_test_token_cap || 5000))),
+        monthlyTokenCap: Math.max(1000, Math.floor(Number(map.monthly_token_cap || 100000))),
         dailyBudgetUsd: Math.max(0.001, Number(map.daily_budget_usd || 5.0)),
-        perUserDailyLimit: Math.max(1, Math.min(200, Math.floor(Number(map.per_user_daily_limit || 20)))),
+        perTesterDailyCalls: Math.max(1, Math.min(100, Math.floor(Number(map.per_tester_daily_calls || 10)))),
+        perProDailyCalls: Math.max(1, Math.min(200, Math.floor(Number(map.per_pro_daily_calls || 30)))),
         perUserMonthlyLimit: Math.max(1, Math.min(2000, Math.floor(Number(map.per_user_monthly_limit || 200)))),
-        perRequestMaxTokens: Math.max(200, Math.min(1200, Math.floor(Number(map.per_request_max_tokens || DEFAULT_MAX_TOKENS)))),
+        perRequestMaxTokens: Math.max(200, Math.min(1200, Math.floor(Number(map.per_request_max_tokens || 800)))),
+        reservedTokensPerCall: Math.max(200, Math.min(2000, Math.floor(Number(map.per_request_reserved_tokens || 900)))),
+        costPer1kTokensUsd: Math.max(0.0001, Number(map.estimated_cost_per_1k_tokens_usd || 0.0008)),
     };
 }
 
 /**
- * 第四阶段卡密权益适配器：
- * 第三阶段基于已授权的内测设备身份（beta_devices）；第四阶段只需在此接入正式卡密/订阅状态即可无缝复用。
+ * 统一权益解析：
+ * - 正式 Pro 账户与内测设备完全解耦。
+ * - internal_test 模式下仅允许明确标记 is_internal_tester=1 的 Pro 账户或有效内测白名单设备。
+ * - public_pro 模式下要求有效 Pro 账户且有剩余 AI 额度。
  */
-export async function resolveAiEntitlement(env, device) {
-    if (!device || device.status !== 'active') {
-        return { allowed: false, code: 'entitlement_required', source: 'none' };
+export async function resolveAiEntitlement(env, { proAuth = null, betaAuth = null, config, now = Date.now() }) {
+    if (proAuth?.ok) {
+        const snap = formatProEntitlementSnapshot(proAuth.account, now);
+        if (config.serviceMode === 'internal_test') {
+            if (!snap.isInternalTester) {
+                return { allowed: false, code: 'entitlement_required', message: '当前仅开放内部测试白名单使用云端 AI。' };
+            }
+            return {
+                allowed: true,
+                source: 'pro_internal_tester',
+                actorId: proAuth.account.id,
+                account: proAuth.account,
+                dailyCallLimit: config.perTesterDailyCalls,
+                isProAccount: true,
+            };
+        }
+        if (config.serviceMode === 'public_pro') {
+            if (!config.publicProEnabled || !snap.isPro) {
+                return { allowed: false, code: 'entitlement_required', message: '请先激活有效的听屿音效 Pro 权益后再使用云端 AI。' };
+            }
+            if (snap.aiCallsRemaining <= 0) {
+                return { allowed: false, code: 'user_quota_exceeded', message: '你的云端 AI 调音额度已用尽，可使用本地调音或兑换补充卡。' };
+            }
+            return {
+                allowed: true,
+                source: 'pro_card',
+                actorId: proAuth.account.id,
+                account: proAuth.account,
+                dailyCallLimit: config.perProDailyCalls,
+                isProAccount: true,
+            };
+        }
     }
-    if (!['developer', 'tester'].includes(device.role)) {
-        return { allowed: false, code: 'entitlement_required', source: 'none' };
+
+    if (betaAuth?.ok && config.serviceMode === 'internal_test') {
+        if (!['developer', 'tester'].includes(betaAuth.device.role)) {
+            return { allowed: false, code: 'entitlement_required', message: '当前内测设备无 AI 测试权限。' };
+        }
+        return {
+            allowed: true,
+            source: 'beta_tester',
+            actorId: betaAuth.device.id,
+            account: null,
+            dailyCallLimit: config.perTesterDailyCalls,
+            isProAccount: false,
+        };
     }
-    return { allowed: true, source: 'beta_tester' };
+
+    return { allowed: false, code: 'entitlement_required', message: '当前模式未对本设备开放云端 AI 调音。' };
 }
 
 function clampHeadroomDb(gains, effects) {
@@ -117,7 +173,6 @@ export function validateAndSanitizeServerAiOutput(rawContent) {
         const clamped = Math.min(bound.max, Math.max(bound.min, num));
         effects[key] = bound.round ? Math.round(clamped) : Number(clamped.toFixed(4));
     }
-    // 默认关闭底噪，避免静音底噪误报
     if (effectsRaw.noise === undefined) effects.noise = 0;
 
     const name = typeof parsed.name === 'string' && parsed.name.trim()
@@ -155,91 +210,119 @@ export function validateAndSanitizeServerAiOutput(rawContent) {
     };
 }
 
-async function refundReservedQuota(env, deviceId, idempotencyKey, day, month, costUsd, now) {
+async function authenticateCaller(req, env, path, rawText) {
+    if (req.headers.has('X-Pro-Signature') || req.headers.has('X-Pro-Token')) {
+        const proAuth = await authenticateProDevice(req, env, path, rawText);
+        return { proAuth, betaAuth: null, body: proAuth.body };
+    }
+    if (req.headers.has('X-Beta-Signature') || req.headers.has('X-Beta-Token')) {
+        const betaAuth = await authenticateBetaDevice(req, env, path, rawText);
+        return { proAuth: null, betaAuth, body: betaAuth.body };
+    }
+    return { proAuth: null, betaAuth: null, body: null };
+}
+
+/** 仅在未真正发起计费请求前失败时退还预留额度 */
+async function refundPreDispatchReservation(env, actorId, isProAccount, idempotencyKey, day, month, reservedTokens, reservedCost, now) {
     await env.DB.prepare(
         `UPDATE ai_tuner_users
          SET daily_used = MAX(0, daily_used - 1),
              monthly_used = MAX(0, monthly_used - 1),
              updated_at = ?
          WHERE device_id = ? AND daily_reset_day = ? AND monthly_reset_month = ?`,
-    ).bind(now, deviceId, day, month).run();
+    ).bind(now, actorId, day, month).run();
+
+    if (isProAccount) {
+        await env.DB.prepare(
+            `UPDATE pro_accounts
+             SET ai_calls_remaining = ai_calls_remaining + 1,
+                 ai_tokens_remaining = ai_tokens_remaining + ?,
+                 updated_at = ?
+             WHERE id = ?`,
+        ).bind(reservedTokens, now, actorId).run();
+    }
 
     await env.DB.prepare(
         `UPDATE ai_tuner_daily_budget
          SET total_requests = MAX(0, total_requests - 1),
+             total_tokens = MAX(0, total_tokens - ?),
              estimated_cost_usd = MAX(0, estimated_cost_usd - ?),
+             failed_requests = failed_requests + 1,
              updated_at = ?
          WHERE day = ?`,
-    ).bind(costUsd, now, day).run();
+    ).bind(reservedTokens, reservedCost, now, day).run();
 
     await env.DB.prepare(
         `UPDATE ai_tuner_requests
          SET status = 'failed_refunded', estimated_cost_usd = 0, updated_at = ?
          WHERE idempotency_key = ? AND device_id = ?`,
-    ).bind(now, idempotencyKey, deviceId).run();
+    ).bind(now, idempotencyKey, actorId).run();
 }
 
-/** POST /api/ai/tuner/status — 查询当前设备 AI 调音师可用状态与剩余额度（走 PoP 鉴权） */
+/** POST /api/ai/tuner/status — 查询设备云端 AI 可用状态与真实剩余额度 */
 export async function getAiTunerStatus(req, env) {
     const rawText = await req.text();
-    const auth = await authenticateBetaDevice(req, env, '/api/ai/tuner/status', rawText);
-    if (!auth.ok) {
-        return json({ ok: false, code: 'unauthorized', message: auth.error }, auth.status);
+    const { proAuth, betaAuth } = await authenticateCaller(req, env, '/api/ai/tuner/status', rawText);
+    if (!proAuth?.ok && !betaAuth?.ok) {
+        return json({ ok: false, code: 'unauthorized', message: '设备未授权或签名无效' }, 401);
     }
+
     const config = await readAiConfig(env);
-    const entitlement = await resolveAiEntitlement(env, auth.device);
     const now = Date.now();
+    const ent = await resolveAiEntitlement(env, { proAuth, betaAuth, config, now });
     const day = utcDayString(now);
     const month = utcMonthString(now);
 
-    const userRow = await env.DB.prepare('SELECT * FROM ai_tuner_users WHERE device_id=?').bind(auth.device.id).first();
+    const actorId = ent.actorId || proAuth?.account?.id || betaAuth?.device?.id || '';
+    const userRow = actorId
+        ? await env.DB.prepare('SELECT * FROM ai_tuner_users WHERE device_id=?').bind(actorId).first()
+        : null;
     const dailyUsed = userRow && userRow.daily_reset_day === day ? Number(userRow.daily_used || 0) : 0;
     const monthlyUsed = userRow && userRow.monthly_reset_month === month ? Number(userRow.monthly_used || 0) : 0;
+    const limit = ent.dailyCallLimit || config.perTesterDailyCalls;
 
     return json({
         ok: true,
-        remoteEnabled: config.aiEnabled,
-        entitled: entitlement.allowed,
-        entitlementSource: entitlement.source,
-        remainingDailyQuota: Math.max(0, config.perUserDailyLimit - dailyUsed),
+        remoteEnabled: config.aiEnabled && config.serviceMode !== 'local_only' && Boolean(env.DOUBAO_API_KEY && config.doubaoModelId),
+        serviceMode: config.serviceMode,
+        entitled: ent.allowed,
+        entitlementSource: ent.source || 'none',
+        remainingDailyQuota: Math.max(0, limit - dailyUsed),
         remainingMonthlyQuota: Math.max(0, config.perUserMonthlyLimit - monthlyUsed),
+        accountAiCallsRemaining: proAuth?.ok ? Math.max(0, Number(proAuth.account.ai_calls_remaining || 0)) : undefined,
     });
 }
 
-/** POST /api/ai/tuner — 受保护的服务端豆包 AI 调音代理 */
+/** POST /api/ai/tuner — 受保护的服务端真实豆包调音代理（带保守 Token 预留与实际 usage 结算） */
 export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
     const rawText = await req.text();
-    if (rawText.length > 8192) {
+    if (rawText.length > 16384) {
         return json({ ok: false, code: 'unauthorized', message: '请求体积过大' }, 413);
     }
 
-    const auth = await authenticateBetaDevice(req, env, '/api/ai/tuner', rawText);
-    if (!auth.ok) {
-        return json({ ok: false, code: 'unauthorized', message: '当前设备未授权或测试凭证无效' }, auth.status);
+    const { proAuth, betaAuth, body } = await authenticateCaller(req, env, '/api/ai/tuner', rawText);
+    if (!proAuth?.ok && !betaAuth?.ok) {
+        return json({ ok: false, code: 'unauthorized', message: '当前设备未授权或签名凭证无效' }, proAuth?.status || betaAuth?.status || 401);
     }
 
     const config = await readAiConfig(env);
-    if (!config.aiEnabled) {
+    const now = Date.now();
+    if (!config.aiEnabled || config.serviceMode === 'local_only') {
         return json({
             ok: false,
             code: 'entitlement_required',
-            message: 'AI 调音师云端模型测试尚未开放，当前请使用本地测试模式。',
+            message: '云端豆包 AI 调音暂未开启，当前请使用本地调音模式。',
         }, 403);
     }
 
-    const entitlement = await resolveAiEntitlement(env, auth.device);
-    if (!entitlement.allowed) {
-        return json({
-            ok: false,
-            code: 'entitlement_required',
-            message: '当前设备暂未开通 AI 调音师云端测试权限。',
-        }, 403);
+    const ent = await resolveAiEntitlement(env, { proAuth, betaAuth, config, now });
+    if (!ent.allowed) {
+        return json({ ok: false, code: ent.code, message: ent.message }, 403);
     }
 
-    const body = auth.body || {};
-    const prompt = typeof body.prompt === 'string' ? body.prompt.replace(/[\u0000-\u001f]/g, ' ').trim() : '';
-    const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
-    const targetChannel = body.targetChannel === 'web_audio' ? 'web_audio' : 'media3';
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.replace(/[\u0000-\u001f]/g, ' ').trim() : '';
+    const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+    const targetChannel = body?.targetChannel === 'web_audio' ? 'web_audio' : 'media3';
 
     if (!prompt || prompt.length > MAX_PROMPT_LENGTH) {
         return json({ ok: false, code: 'unsafe_recipe_rejected', message: '调音描述长度不合法（1~240 字）' }, 400);
@@ -248,37 +331,48 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         return json({ ok: false, code: 'unsafe_recipe_rejected', message: '缺少合法的幂等请求标识' }, 400);
     }
 
-    // 速率限制：每设备每分钟最多 8 次请求
-    if (!(await rate(env, `aituner:${auth.device.id}:${Math.floor(Date.now() / 60000)}`, 8, 120000))) {
-        return json({ ok: false, code: 'rate_limited', message: '调音请求过于频繁，请稍后再试' }, 429);
-    }
-
-    // 幂等检查：已完成请求直接返回缓存结果，不重复扣费与调模型
-    const existingReq = await env.DB.prepare(
-        'SELECT status, response_json FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=?',
-    ).bind(idempotencyKey, auth.device.id).first();
-    if (existingReq) {
-        if (existingReq.status === 'completed' && existingReq.response_json) {
-            try {
-                return json(JSON.parse(existingReq.response_json), 200);
-            } catch {
-                // fallback
-            }
-        }
-        if (existingReq.status === 'reserved') {
-            return json({ ok: false, code: 'rate_limited', message: '相同调音请求正在处理中' }, 409);
-        }
-    }
-
-    if (!env.DOUBAO_API_KEY || !env.DOUBAO_MODEL_ID) {
-        return json({ ok: false, code: 'upstream_failed', message: '服务端 AI 模型凭据尚未配置' }, 503);
-    }
-
-    const now = Date.now();
     const day = utcDayString(now);
     const month = utcMonthString(now);
 
-    // 1. 初始化/跨日跨月重置用户额度记录
+    if (!(await rate(env, `aituner:${ent.actorId}:${Math.floor(now / 60000)}`, 8, 120000))) {
+        await env.DB.prepare(
+            'INSERT INTO ai_tuner_daily_budget(day, total_requests, total_tokens, estimated_cost_usd, circuit_open, rate_limited_requests, updated_at) VALUES(?, 0, 0, 0, 0, 1, ?) ON CONFLICT(day) DO UPDATE SET rate_limited_requests = rate_limited_requests + 1, updated_at = excluded.updated_at',
+        ).bind(day, now).run();
+        return json({ ok: false, code: 'rate_limited', message: '调音请求过于频繁，请稍后再试' }, 429);
+    }
+
+    // 幂等检查：已完成返回缓存，处理中或不确定计费中拒绝重复触发上游
+    const existingReq = await env.DB.prepare(
+        'SELECT status, response_json FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=?',
+    ).bind(idempotencyKey, ent.actorId).first();
+    if (existingReq) {
+        if (existingReq.status === 'completed' && existingReq.response_json) {
+            try { return json(JSON.parse(existingReq.response_json), 200); } catch { /* ignore */ }
+        }
+        if (existingReq.status === 'reserved' || existingReq.status === 'uncertain_billed') {
+            return json({ ok: false, code: 'rate_limited', message: '该请求已处理或正在结算中，请更换新的描述重试' }, 409);
+        }
+    }
+
+    if (!env.DOUBAO_API_KEY || !config.doubaoModelId) {
+        return json({ ok: false, code: 'upstream_failed', message: '服务端豆包模型或 API Key 尚未配置' }, 503);
+    }
+
+    const reservedTokens = config.reservedTokensPerCall;
+    const reservedCost = Number(((reservedTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
+
+    // 1. 检查累计测试预算（50万参考额度下的首轮2万/月度预算）
+    const totalAgg = await env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget').first();
+    const cumulativeTokens = Number(totalAgg?.total || 0);
+    if (config.serviceMode === 'internal_test' && (cumulativeTokens + reservedTokens) > config.roundTestTokenCap) {
+        return json({ ok: false, code: 'global_budget_exhausted', message: '首轮内部测试累计 Token 预算已达上限，已自动熔断保护免费额度。' }, 429);
+    }
+    const monthAgg = await env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first();
+    if ((Number(monthAgg?.total || 0) + reservedTokens) > config.monthlyTokenCap) {
+        return json({ ok: false, code: 'global_budget_exhausted', message: '本月全局 Token 预算已达上限，已暂停云端调用。' }, 429);
+    }
+
+    // 2. 初始化用户额度与今日预算记录
     await env.DB.prepare(
         `INSERT INTO ai_tuner_users(device_id, entitlement_source, daily_used, daily_reset_day, monthly_used, monthly_reset_month, updated_at)
          VALUES(?, ?, 0, ?, 0, ?, ?)
@@ -288,33 +382,32 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
             monthly_used = CASE WHEN monthly_reset_month = excluded.monthly_reset_month THEN monthly_used ELSE 0 END,
             monthly_reset_month = excluded.monthly_reset_month,
             updated_at = excluded.updated_at`,
-    ).bind(auth.device.id, entitlement.source, day, month, now).run();
+    ).bind(ent.actorId, ent.source, day, month, now).run();
 
-    // 2. 初始化全局日预算记录
     await env.DB.prepare(
         `INSERT OR IGNORE INTO ai_tuner_daily_budget(day, total_requests, total_tokens, estimated_cost_usd, circuit_open, updated_at)
          VALUES(?, 0, 0, 0, 0, ?)`,
     ).bind(day, now).run();
 
-    // 3. 原子检查并预留全局日预算（严格先拦截后调用）
+    // 3. 原子预留全局日预算（Token 上限 + 美元费用上限双重硬约束）
+    const dailyTokenLimit = config.serviceMode === 'internal_test' ? config.dailyTestTokenCap : config.monthlyTokenCap;
     const budgetReserved = await env.DB.prepare(
         `UPDATE ai_tuner_daily_budget
          SET total_requests = total_requests + 1,
+             total_tokens = total_tokens + ?,
              estimated_cost_usd = estimated_cost_usd + ?,
              updated_at = ?
-         WHERE day = ? AND circuit_open = 0 AND (estimated_cost_usd + ?) <= ?
-         RETURNING estimated_cost_usd`,
-    ).bind(ESTIMATED_COST_PER_REQUEST_USD, now, day, ESTIMATED_COST_PER_REQUEST_USD, config.dailyBudgetUsd).first();
+         WHERE day = ? AND circuit_open = 0
+           AND (total_tokens + ?) <= ?
+           AND (estimated_cost_usd + ?) <= ?
+         RETURNING total_tokens, estimated_cost_usd`,
+    ).bind(reservedTokens, reservedCost, now, day, reservedTokens, dailyTokenLimit, reservedCost, config.dailyBudgetUsd).first();
 
     if (!budgetReserved) {
-        return json({
-            ok: false,
-            code: 'global_budget_exhausted',
-            message: '今日云端 AI 调音全局预算已达上限，已自动切换保护状态，请使用本地官方声境。',
-        }, 429);
+        return json({ ok: false, code: 'global_budget_exhausted', message: '今日云端 AI 全局 Token 或费用预算已达上限，已自动熔断。' }, 429);
     }
 
-    // 4. 原子检查并预留用户日/月额度（防并发超发）
+    // 4. 原子预留用户日/月调用次数（及 Pro 账户剩余额度）
     const userReserved = await env.DB.prepare(
         `UPDATE ai_tuner_users
          SET daily_used = daily_used + 1,
@@ -323,100 +416,154 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
          WHERE device_id = ? AND daily_reset_day = ? AND monthly_reset_month = ?
            AND daily_used < ? AND monthly_used < ?
          RETURNING daily_used, monthly_used`,
-    ).bind(now, auth.device.id, day, month, config.perUserDailyLimit, config.perUserMonthlyLimit).first();
+    ).bind(now, ent.actorId, day, month, ent.dailyCallLimit, config.perUserMonthlyLimit).first();
 
     if (!userReserved) {
-        // 回滚刚才预留的全局预算
         await env.DB.prepare(
-            `UPDATE ai_tuner_daily_budget
-             SET total_requests = MAX(0, total_requests - 1),
-                 estimated_cost_usd = MAX(0, estimated_cost_usd - ?),
-                 updated_at = ?
-             WHERE day = ?`,
-        ).bind(ESTIMATED_COST_PER_REQUEST_USD, now, day).run();
+            `UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?`,
+        ).bind(reservedTokens, reservedCost, now, day).run();
+        return json({ ok: false, code: 'user_quota_exceeded', message: '你的 AI 调音调用次数已达上限，已保存的配方仍可免费使用。' }, 429);
+    }
 
-        return json({
-            ok: false,
-            code: 'user_quota_exceeded',
-            message: '你的 AI 调音额度已用尽，已保存的本地配方仍可无限免费使用。',
-        }, 429);
+    if (ent.isProAccount) {
+        const proDeducted = await env.DB.prepare(
+            `UPDATE pro_accounts
+             SET ai_calls_remaining = ai_calls_remaining - 1,
+                 ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?),
+                 updated_at = ?
+             WHERE id = ? AND ai_calls_remaining > 0
+             RETURNING ai_calls_remaining`,
+        ).bind(reservedTokens, now, ent.actorId).first();
+        if (!proDeducted) {
+            await env.DB.prepare('UPDATE ai_tuner_users SET daily_used = MAX(0, daily_used - 1), monthly_used = MAX(0, monthly_used - 1), updated_at = ? WHERE device_id = ?').bind(now, ent.actorId).run();
+            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?').bind(reservedTokens, reservedCost, now, day).run();
+            return json({ ok: false, code: 'user_quota_exceeded', message: 'Pro 账户 AI 额度已用尽，可兑换额度补充卡或继续使用本地调音。' }, 429);
+        }
     }
 
     // 5. 写入幂等占位记录
     await env.DB.prepare(
         `INSERT OR REPLACE INTO ai_tuner_requests(idempotency_key, device_id, status, estimated_cost_usd, response_json, created_at, updated_at)
          VALUES(?, ?, 'reserved', ?, '', ?, ?)`,
-    ).bind(idempotencyKey, auth.device.id, ESTIMATED_COST_PER_REQUEST_USD, now, now).run();
+    ).bind(idempotencyKey, ent.actorId, reservedCost, now, now).run();
 
-    // 6. 发起受约束的豆包上游调用（不发送音频、Cookie 或隐私，只发调音描述与通道能力）
+    // 6. 构建有界对话上下文（最多 4 条历史，严禁无限增长）
+    const safeHistory = Array.isArray(body?.history)
+        ? body.history.slice(-MAX_HISTORY_TURNS).map(h => ({
+            role: h?.role === 'assistant' ? 'assistant' : 'user',
+            content: String(h?.content || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 160),
+        })).filter(h => h.content)
+        : [];
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const startedAt = Date.now();
 
     try {
         const systemPrompt = [
             '你是听屿音乐播放器的专业安全调音师。仅根据用户听感描述输出严格 JSON，禁止输出 Markdown 或多余解释。',
             'JSON 字段固定为: {"name": string, "explanation": string, "gains": number[10], "effects": {"highpass": number, "lowpass": number, "drive": number, "crush": number, "wow": number, "noise": 0, "width": number, "space": number, "punch": number}}。',
-            'gains 为 10 段 EQ (-9~+9 dB)，禁止靠整体拉高音量模拟好声音，默认 noise=0。',
-            `当前目标通道: ${targetChannel}。`,
+            'gains 为 10 段 EQ (-9~+9 dB)，禁止靠整体拉高音量模拟好声音，默认 noise=0。explanation 用通俗人话，不超过 60 字。',
+            `目标通道: ${targetChannel}。`,
         ].join('\n');
 
-        const upstreamRes = await fetchImpl(DOUBAO_ARK_ENDPOINT, {
+        const upstreamRes = await fetchImpl(config.doubaoApiUrl, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${env.DOUBAO_API_KEY}`,
             },
             body: JSON.stringify({
-                model: env.DOUBAO_MODEL_ID,
+                model: config.doubaoModelId,
                 max_tokens: config.perRequestMaxTokens,
                 temperature: 0.4,
                 messages: [
                     { role: 'system', content: systemPrompt },
+                    ...safeHistory,
                     { role: 'user', content: prompt },
                 ],
             }),
             signal: controller.signal,
         });
 
+        const latencyMs = Date.now() - startedAt;
+
+        // 明确未计费的鉴权/参数拒绝：可安全退款
+        if (upstreamRes.status === 400 || upstreamRes.status === 401 || upstreamRes.status === 403) {
+            await refundPreDispatchReservation(env, ent.actorId, ent.isProAccount, idempotencyKey, day, month, reservedTokens, reservedCost, Date.now());
+            return json({ ok: false, code: 'upstream_failed', message: 'AI 上游配置校验未通过，已退回本次预留额度。' }, 502);
+        }
+
         if (!upstreamRes.ok) {
-            await refundReservedQuota(env, auth.device.id, idempotencyKey, day, month, ESTIMATED_COST_PER_REQUEST_USD, Date.now());
-            return json({ ok: false, code: 'upstream_failed', message: 'AI 模型服务响应异常，已退回本次额度。' }, 502);
+            await env.DB.prepare("UPDATE ai_tuner_requests SET status='uncertain_billed', latency_ms=?, updated_at=? WHERE idempotency_key=?").bind(latencyMs, Date.now(), idempotencyKey).run();
+            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
+            return json({ ok: false, code: 'upstream_failed', message: 'AI 服务暂时繁忙，为防重复扣费已冻结本次请求。' }, 502);
         }
 
         const upstreamData = await upstreamRes.json();
+        const promptTokens = Number(upstreamData?.usage?.prompt_tokens || 0);
+        const completionTokens = Number(upstreamData?.usage?.completion_tokens || 0);
+        const actualTokens = Number(upstreamData?.usage?.total_tokens || (promptTokens + completionTokens) || reservedTokens);
+        const actualCost = Number(((actualTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
+
+        // 结算预留 Token 与实际消耗差额
+        const tokenDelta = actualTokens - reservedTokens;
+        const costDelta = Number((actualCost - reservedCost).toFixed(6));
+        await env.DB.prepare(
+            `UPDATE ai_tuner_daily_budget
+             SET total_tokens = MAX(0, total_tokens + ?),
+                 input_tokens = input_tokens + ?,
+                 output_tokens = output_tokens + ?,
+                 estimated_cost_usd = MAX(0, estimated_cost_usd + ?),
+                 updated_at = ?
+             WHERE day = ?`,
+        ).bind(tokenDelta, promptTokens, completionTokens, costDelta, Date.now(), day).run();
+
+        if (ent.isProAccount && tokenDelta !== 0) {
+            await env.DB.prepare(
+                'UPDATE pro_accounts SET ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?), updated_at = ? WHERE id = ?',
+            ).bind(tokenDelta, Date.now(), ent.actorId).run();
+        }
+
         const content = upstreamData?.choices?.[0]?.message?.content;
         const validated = validateAndSanitizeServerAiOutput(content);
         if (!validated.ok) {
-            await refundReservedQuota(env, auth.device.id, idempotencyKey, day, month, ESTIMATED_COST_PER_REQUEST_USD, Date.now());
-            return json({ ok: false, code: 'unsafe_recipe_rejected', message: 'AI 返回参数未通过安全校验，已退回本次额度。' }, 422);
+            // 上游已返回并产生了 Token 消耗，不可退还全局 Token 预算，仅记录失败
+            await env.DB.prepare(
+                "UPDATE ai_tuner_requests SET status='uncertain_billed', prompt_tokens=?, completion_tokens=?, total_tokens=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
+            ).bind(promptTokens, completionTokens, actualTokens, latencyMs, Date.now(), idempotencyKey).run();
+            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
+            return json({ ok: false, code: 'unsafe_recipe_rejected', message: 'AI 返回参数未通过安全校验，已拦截应用。' }, 422);
         }
 
-        const totalTokens = Number(upstreamData?.usage?.total_tokens || 0);
-        if (totalTokens > 0) {
-            await env.DB.prepare(
-                'UPDATE ai_tuner_daily_budget SET total_tokens = total_tokens + ?, updated_at = ? WHERE day = ?',
-            ).bind(totalTokens, Date.now(), day).run();
-        }
+        const remainingQuota = ent.isProAccount
+            ? Math.max(0, Number((await env.DB.prepare('SELECT ai_calls_remaining FROM pro_accounts WHERE id=?').bind(ent.actorId).first())?.ai_calls_remaining || 0))
+            : Math.max(0, ent.dailyCallLimit - Number(userReserved.daily_used));
 
         const responseBody = {
             ok: true,
             recipe: validated.recipe,
             explanation: validated.explanation,
-            remainingQuota: Math.max(0, config.perUserDailyLimit - Number(userReserved.daily_used)),
+            remainingQuota,
+            usage: { promptTokens, completionTokens, totalTokens: actualTokens },
         };
 
         await env.DB.prepare(
-            `UPDATE ai_tuner_requests SET status = 'completed', response_json = ?, updated_at = ? WHERE idempotency_key = ?`,
-        ).bind(JSON.stringify(responseBody), Date.now(), idempotencyKey).run();
+            `UPDATE ai_tuner_requests
+             SET status = 'completed', estimated_cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, latency_ms = ?, response_json = ?, updated_at = ?
+             WHERE idempotency_key = ?`,
+        ).bind(actualCost, promptTokens, completionTokens, actualTokens, latencyMs, JSON.stringify(responseBody), Date.now(), idempotencyKey).run();
 
-        // 脱敏日志：仅记录哈希后的请求摘要，绝不记录 API Key 或完整用户隐私
         const promptHash = (await hash(prompt)).slice(0, 12);
-        console.info(`[ai-tuner] completed device=${auth.device.id} promptHash=${promptHash} tokens=${totalTokens}`);
-
+        console.info(`[ai-tuner] completed actor=${ent.actorId} promptHash=${promptHash} totalTokens=${actualTokens} latencyMs=${latencyMs}`);
         return json(responseBody, 200);
     } catch {
-        await refundReservedQuota(env, auth.device.id, idempotencyKey, day, month, ESTIMATED_COST_PER_REQUEST_USD, Date.now());
-        return json({ ok: false, code: 'upstream_failed', message: 'AI 模型请求超时或失败，已退回本次额度。' }, 504);
+        // 超时或连接中断：上游可能已经开始计费，按保守预留保留额度，不盲目退款
+        await env.DB.prepare(
+            "UPDATE ai_tuner_requests SET status='uncertain_billed', latency_ms=?, updated_at=? WHERE idempotency_key=?",
+        ).bind(Date.now() - startedAt, Date.now(), idempotencyKey).run();
+        await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
+        return json({ ok: false, code: 'upstream_failed', message: 'AI 模型请求超时，为防止重复计费已保留本次记录，请稍后重试。' }, 504);
     } finally {
         clearTimeout(timer);
     }

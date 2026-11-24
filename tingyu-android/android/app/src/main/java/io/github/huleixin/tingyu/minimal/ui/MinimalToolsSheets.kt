@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.huleixin.tingyu.minimal.MinimalAiTunerState
 import io.github.huleixin.tingyu.minimal.MinimalPlayerCommands
+import io.github.huleixin.tingyu.minimal.MinimalProEntitlementState
 import io.github.huleixin.tingyu.minimal.MinimalQualityOption
 import io.github.huleixin.tingyu.minimal.MinimalToolActions
 import io.github.huleixin.tingyu.minimal.MinimalTools
@@ -805,6 +806,14 @@ fun MinimalEffectsSheet(
                 bypass = effects.bypass,
                 expanded = showAiTuner,
                 onToggleExpand = { showAiTuner = !showAiTuner },
+                actions = actions,
+            )
+
+            // 4b. 听屿音效 Pro 权益与卡密兑换中心（第四阶段）。
+            ProEntitlementCard(
+                theme = theme,
+                pro = effects.pro,
+                preferCloudAi = effects.aiTuner.preferCloudAi,
                 actions = actions,
             )
 
@@ -1758,6 +1767,191 @@ private fun AiTunerStudioBlock(
                 ) {
                     Text("保存配方", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProEntitlementCard(
+    theme: ToolsTheme,
+    pro: MinimalProEntitlementState,
+    preferCloudAi: Boolean,
+    actions: MinimalToolActions,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var cardInput by remember { mutableStateOf("") }
+    var recoverMode by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(theme.card)
+            .border(1.dp, if (pro.isPro) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (pro.isPro) "听屿音效 Pro · 已激活" else "听屿音效 Pro · 卡密与权益",
+                color = theme.text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(theme.accent.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    if (pro.isPro) "剩余 AI ${pro.aiCallsRemaining} 次" else "免费版 · 测试期",
+                    color = theme.accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(if (expanded) "收起 ▲" else "管理 ▼", color = theme.accent, fontSize = 12.sp)
+        }
+
+        val expiryLabel = when {
+            !pro.isPro -> "当前可使用 10 段 EQ、6 种免费预设、小白本地调音与官方声境试听。"
+            pro.isLifetime -> "永久 Pro 权益生效中 · 含官方声境鲜明模式与声境工坊预留权益。"
+            pro.proExpiresAt > 0L -> "有效期至 ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(pro.proExpiresAt))} · 剩余 AI ${pro.aiCallsRemaining} 次"
+            else -> "Pro 权益生效中 · 剩余 AI ${pro.aiCallsRemaining} 次"
+        }
+        Text(expiryLabel, color = theme.muted, fontSize = 11.sp, lineHeight = 15.sp)
+
+        if (expanded) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(false to "本地智能模拟（零费用）", true to "云端豆包 AI").forEach { (isCloud, label) ->
+                    val sel = preferCloudAi == isCloud
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) theme.accent.copy(alpha = 0.16f) else theme.card)
+                            .border(1.dp, if (sel) theme.accent else theme.line, RoundedCornerShape(9.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsAiCloudToggle", if (isCloud) 1.0 else 0.0) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, color = if (sel) theme.accent else theme.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = cardInput,
+                onValueChange = { cardInput = it.take(40) },
+                placeholder = {
+                    Text(
+                        if (recoverMode) "输入换机恢复码（TYR-...）" else "输入 Pro 测试卡密（TYP-...）",
+                        fontSize = 11.5.sp,
+                        color = theme.muted,
+                    )
+                },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = theme.accent,
+                    unfocusedBorderColor = theme.line,
+                    focusedTextColor = theme.text,
+                    unfocusedTextColor = theme.text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(theme.accent.copy(alpha = 0.16f))
+                        .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (pro.busy) return@clickable
+                            actions.sendText(if (recoverMode) "effectsProRecover" else "effectsProRedeem", cardInput.trim())
+                            cardInput = ""
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        when {
+                            pro.busy -> "处理中..."
+                            recoverMode -> "恢复授权"
+                            else -> "立即兑换 / 续期"
+                        },
+                        color = theme.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(theme.card)
+                        .border(1.dp, theme.line, RoundedCornerShape(9.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { recoverMode = !recoverMode }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (recoverMode) "切回兑换" else "换机恢复", color = theme.muted, fontSize = 11.5.sp)
+                }
+            }
+
+            if (pro.hasBoundDevice) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsProRefresh", 0.0) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) { Text("刷新权益", color = theme.text, fontSize = 11.sp) }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsProUnbind", 0.0) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) { Text("解绑当前设备", color = theme.muted, fontSize = 11.sp) }
+                }
+            }
+
+            if (pro.error.isNotEmpty()) {
+                Text(pro.error, color = Color(0xFFE5534B), fontSize = 11.sp)
+            } else if (pro.notice.isNotEmpty()) {
+                Text(pro.notice, color = theme.accent, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+            if (pro.recoveryCode.isNotEmpty()) {
+                Text("换机恢复码（请妥善保存）：${pro.recoveryCode}", color = theme.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

@@ -1,0 +1,258 @@
+import { json, limitedJson } from './security.mjs';
+import { appendAuditLog } from './releases.mjs';
+import { readAiConfig } from './aiTuner.mjs';
+import { PRO_CARD_TYPES, generateRandomCode, hashProSecret, normalizeCardCode } from './proCards.mjs';
+
+// feedback-server/src/proAdmin.mjs
+// 听屿音效 Pro 开发者管理后台接口：卡密批量生成/停用/撤销、Pro 设备解绑、AI 服务配置/预算/白名单/熔断与缓存统计。
+
+const STATS_CACHE_TTL_MS = 60_000;
+
+function utcDayString(now = Date.now()) {
+    return new Date(now).toISOString().slice(0, 10);
+}
+
+function utcMonthString(now = Date.now()) {
+    return new Date(now).toISOString().slice(0, 7);
+}
+
+/** GET /api/admin/pro/overview — 听屿音效 Pro 总览与 AI Token 监控（带 60 秒聚合缓存） */
+export async function getAdminProOverview(env, url) {
+    const force = url.searchParams.get('fresh') === '1';
+    const now = Date.now();
+    if (!force) {
+        const cached = await env.DB.prepare('SELECT payload_json, updated_at FROM pro_stats_cache WHERE key=?').bind('pro_overview').first();
+        if (cached && (now - Number(cached.updated_at || 0)) < STATS_CACHE_TTL_MS) {
+            try { return json(JSON.parse(cached.payload_json), 200); } catch { /* ignore */ }
+        }
+    }
+
+    const config = await readAiConfig(env);
+    const day = utcDayString(now);
+    const month = utcMonthString(now);
+
+    const [
+        todayBudget,
+        monthAgg,
+        totalAgg,
+        proStats,
+        cardStats,
+        aiUsersCount,
+        recentAlerts,
+    ] = await Promise.all([
+        env.DB.prepare('SELECT * FROM ai_tuner_daily_budget WHERE day=?').bind(day).first(),
+        env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first(),
+        env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost, COALESCE(SUM(failed_requests),0) AS failed, COALESCE(SUM(rate_limited_requests),0) AS rate_limited FROM ai_tuner_daily_budget').first(),
+        env.DB.prepare("SELECT COUNT(*) AS total_accounts, SUM(CASE WHEN status='active' AND tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?) THEN 1 ELSE 0 END) AS active_pro, SUM(CASE WHEN is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers FROM pro_accounts").bind(now).first(),
+        env.DB.prepare("SELECT card_type, status, COUNT(*) AS cnt FROM pro_cards GROUP BY card_type, status").all(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM ai_tuner_users').first(),
+        env.DB.prepare('SELECT device_id, daily_used, monthly_used, daily_reset_day FROM ai_tuner_users WHERE daily_reset_day=? ORDER BY daily_used DESC LIMIT 5').bind(day).all(),
+    ]);
+
+    const totalReqs = Number(totalAgg?.reqs || 0);
+    const totalTokens = Number(totalAgg?.tokens || 0);
+    const totalCost = Number(totalAgg?.cost || 0);
+    const payload = {
+        ok: true,
+        cachedAt: now,
+        aiService: {
+            secretConfigured: Boolean(env.DOUBAO_API_KEY),
+            envFlagEnabled: env.AI_TUNER_ENABLED === 'true',
+            aiEnabled: config.aiEnabled,
+            serviceMode: config.serviceMode,
+            publicProEnabled: config.publicProEnabled,
+            doubaoModelId: config.doubaoModelId || '未配置',
+            doubaoApiUrl: config.doubaoApiUrl,
+            circuitOpen: todayBudget?.circuit_open === 1,
+            budgets: {
+                freePoolReferenceTokens: config.freePoolReferenceTokens,
+                roundTestTokenCap: config.roundTestTokenCap,
+                dailyTestTokenCap: config.dailyTestTokenCap,
+                monthlyTokenCap: config.monthlyTokenCap,
+                dailyBudgetUsd: config.dailyBudgetUsd,
+                perTesterDailyCalls: config.perTesterDailyCalls,
+                perProDailyCalls: config.perProDailyCalls,
+                perRequestMaxTokens: config.perRequestMaxTokens,
+                reservedTokensPerCall: config.reservedTokensPerCall,
+            },
+            metrics: {
+                todayRequests: Number(todayBudget?.total_requests || 0),
+                todayTokens: Number(todayBudget?.total_tokens || 0),
+                todayInputTokens: Number(todayBudget?.input_tokens || 0),
+                todayOutputTokens: Number(todayBudget?.output_tokens || 0),
+                todayEstimatedCostUsd: Number(todayBudget?.estimated_cost_usd || 0),
+                monthRequests: Number(monthAgg?.reqs || 0),
+                monthTokens: Number(monthAgg?.tokens || 0),
+                monthEstimatedCostUsd: Number(monthAgg?.cost || 0),
+                totalRequests: totalReqs,
+                totalTokens,
+                totalInputTokens: Number(totalAgg?.in_tokens || 0),
+                totalOutputTokens: Number(totalAgg?.out_tokens || 0),
+                totalEstimatedCostUsd: totalCost,
+                avgCostPerCallUsd: totalReqs > 0 ? Number((totalCost / totalReqs).toFixed(6)) : 0,
+                failedRequests: Number(totalAgg?.failed || 0),
+                rateLimitedRequests: Number(totalAgg?.rate_limited || 0),
+                billingNote: '本地 Token 估算仅供参考，真实剩余免费额度请以火山方舟官方账单为准。',
+            },
+            topDailyActors: recentAlerts?.results || [],
+        },
+        operations: {
+            totalAccounts: Number(proStats?.total_accounts || 0),
+            activeProAccounts: Number(proStats?.active_pro || 0),
+            internalTesterAccounts: Number(proStats?.internal_testers || 0),
+            aiActiveUsers: Number(aiUsersCount?.cnt || 0),
+            cardBreakdown: cardStats?.results || [],
+        },
+    };
+
+    await env.DB.prepare('INSERT OR REPLACE INTO pro_stats_cache(key, payload_json, updated_at) VALUES(?,?,?)')
+        .bind('pro_overview', JSON.stringify(payload), now).run();
+    return json(payload, 200);
+}
+
+/** PATCH /api/admin/pro/ai-config — 调整 AI 开关、模式、模型、预算或紧急熔断 */
+export async function updateAdminProAiConfig(req, env, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 4096);
+    const now = Date.now();
+    const updates = [];
+
+    const setCfg = (k, v) => updates.push(env.DB.prepare('INSERT OR REPLACE INTO ai_tuner_config(key, value, updated_at) VALUES(?,?,?)').bind(k, String(v), now));
+
+    if (typeof body.aiEnabled === 'boolean') setCfg('ai_enabled', body.aiEnabled);
+    if (typeof body.publicProEnabled === 'boolean') setCfg('public_pro_ai_enabled', body.publicProEnabled);
+    if (['local_only', 'internal_test', 'public_pro'].includes(body.serviceMode)) setCfg('ai_service_mode', body.serviceMode);
+    if (typeof body.doubaoModelId === 'string') setCfg('doubao_model_id', body.doubaoModelId.trim().slice(0, 96));
+    if (Number.isFinite(body.dailyTestTokenCap) && body.dailyTestTokenCap >= 500) setCfg('daily_test_token_cap', Math.floor(body.dailyTestTokenCap));
+    if (Number.isFinite(body.roundTestTokenCap) && body.roundTestTokenCap >= 500) setCfg('round_test_token_cap', Math.floor(body.roundTestTokenCap));
+    if (Number.isFinite(body.monthlyTokenCap) && body.monthlyTokenCap >= 1000) setCfg('monthly_token_cap', Math.floor(body.monthlyTokenCap));
+    if (Number.isFinite(body.perTesterDailyCalls) && body.perTesterDailyCalls >= 1) setCfg('per_tester_daily_calls', Math.floor(body.perTesterDailyCalls));
+    if (Number.isFinite(body.perProDailyCalls) && body.perProDailyCalls >= 1) setCfg('per_pro_daily_calls', Math.floor(body.perProDailyCalls));
+    if (Number.isFinite(body.dailyBudgetUsd) && body.dailyBudgetUsd >= 0.01) setCfg('daily_budget_usd', Number(body.dailyBudgetUsd));
+
+    if (typeof body.circuitOpen === 'boolean') {
+        const day = utcDayString(now);
+        updates.push(env.DB.prepare('INSERT OR IGNORE INTO ai_tuner_daily_budget(day, total_requests, total_tokens, estimated_cost_usd, circuit_open, updated_at) VALUES(?, 0, 0, 0, ?, ?)').bind(day, body.circuitOpen ? 1 : 0, now));
+        updates.push(env.DB.prepare('UPDATE ai_tuner_daily_budget SET circuit_open=?, updated_at=? WHERE day=?').bind(body.circuitOpen ? 1 : 0, now, day));
+    }
+
+    if (updates.length > 0) {
+        await env.DB.batch(updates);
+        await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+        await appendAuditLog(env, { actorRole: role, action: 'pro_ai_config_updated', targetId: 'ai_tuner_config', detail: Object.keys(body) });
+    }
+    return json({ ok: true });
+}
+
+/** POST /api/admin/pro/cards/batch — 单张/批量生成 Pro 卡密（仅返回一次明文用于安全导出） */
+export async function createAdminProCardsBatch(req, env, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 4096);
+    const cardType = String(body.cardType || '');
+    if (!PRO_CARD_TYPES.has(cardType)) return json({ error: 'invalid_card_type' }, 400);
+
+    const quantity = Math.max(1, Math.min(100, Math.floor(Number(body.quantity || 1))));
+    const durationDays = cardType === 'lifetime' || cardType === 'ai_topup'
+        ? 0
+        : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || (cardType === 'trial' ? 3 : cardType === 'monthly' ? 30 : 365)))));
+    const aiCallsGrant = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? 20))));
+    const aiTokensGrant = Math.max(0, Math.min(10_000_000, Math.floor(Number(body.aiTokensGrant ?? aiCallsGrant * 900))));
+    const maxDevices = Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 80) : '';
+    const now = Date.now();
+    const batchId = `batch_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
+
+    const stmts = [
+        env.DB.prepare(
+            'INSERT INTO pro_card_batches(id, card_type, quantity, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, note, created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+        ).bind(batchId, cardType, quantity, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, note, now),
+    ];
+
+    const plainCodes = [];
+    for (let i = 0; i < quantity; i++) {
+        const rawCode = generateRandomCode('TYP', 4, 4);
+        const norm = normalizeCardCode(rawCode);
+        const codeHash = await hashProSecret(env, 'card', norm);
+        const cardId = `card_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+        const codeHint = rawCode.slice(-4);
+        plainCodes.push(rawCode);
+        stmts.push(
+            env.DB.prepare(
+                "INSERT INTO pro_cards(id, batch_id, code_hash, code_hint, card_type, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,'active','',0,0,?)",
+            ).bind(cardId, batchId, codeHash, codeHint, cardType, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, now),
+        );
+    }
+
+    await env.DB.batch(stmts);
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', targetId: batchId, detail: { cardType, quantity, durationDays, aiCallsGrant } });
+
+    return json({ ok: true, batchId, cardType, quantity, codes: plainCodes }, 201);
+}
+
+/** GET /api/admin/pro/cards — 查询卡密列表（脱敏，不含明文卡密） */
+export async function listAdminProCards(env, url) {
+    const status = url.searchParams.get('status') || '';
+    const cardType = url.searchParams.get('type') || '';
+    const hint = (url.searchParams.get('q') || '').trim().toUpperCase().slice(0, 12);
+
+    const clauses = [];
+    const params = [];
+    if (status && ['active', 'redeemed', 'disabled', 'revoked'].includes(status)) {
+        clauses.push('status = ?');
+        params.push(status);
+    }
+    if (cardType && PRO_CARD_TYPES.has(cardType)) {
+        clauses.push('card_type = ?');
+        params.push(cardType);
+    }
+    if (hint) {
+        clauses.push('code_hint LIKE ?');
+        params.push(`%${hint}%`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = await env.DB.prepare(
+        `SELECT id, batch_id, code_hint, card_type, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, created_at FROM pro_cards ${where} ORDER BY created_at DESC LIMIT 100`,
+    ).bind(...params).all();
+    return json({ ok: true, items: rows?.results || [] });
+}
+
+/** POST /api/admin/pro/cards/:id/(disable|revoke) — 停用或撤销卡密 */
+export async function mutateAdminProCardStatus(env, cardId, nextStatus, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    if (!['disabled', 'revoked'].includes(nextStatus)) return json({ error: 'invalid_status' }, 400);
+    await env.DB.prepare('UPDATE pro_cards SET status=? WHERE id=?').bind(nextStatus, cardId).run();
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, { actorRole: role, action: `pro_card_${nextStatus}`, targetId: cardId });
+    return json({ ok: true, status: nextStatus });
+}
+
+/** GET /api/admin/pro/accounts — 查看 Pro 账户与绑定设备摘要（脱敏） */
+export async function listAdminProAccounts(env) {
+    const accounts = await env.DB.prepare(
+        'SELECT id, tier, pro_expires_at, ai_calls_remaining, ai_tokens_remaining, max_devices, is_internal_tester, status, created_at, updated_at FROM pro_accounts ORDER BY updated_at DESC LIMIT 80',
+    ).all();
+    const devices = await env.DB.prepare(
+        "SELECT id, account_id, device_label, app_version_name, status, bound_at, last_verified_at FROM pro_devices WHERE status='active' ORDER BY last_verified_at DESC LIMIT 160",
+    ).all();
+    return json({ ok: true, accounts: accounts?.results || [], devices: devices?.results || [] });
+}
+
+/** POST /api/admin/pro/accounts/:id/tester — 设置或取消内部真实 AI 测试白名单 */
+export async function setAdminProInternalTester(req, env, accountId, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 512);
+    const enabled = body.enabled === true ? 1 : 0;
+    await env.DB.prepare('UPDATE pro_accounts SET is_internal_tester=?, updated_at=? WHERE id=?').bind(enabled, Date.now(), accountId).run();
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, { actorRole: role, action: 'pro_tester_whitelist_updated', targetId: accountId, detail: { enabled: enabled === 1 } });
+    return json({ ok: true, isInternalTester: enabled === 1 });
+}
+
+/** POST /api/admin/pro/devices/:id/unbind — 管理员解绑设备以支持换机 */
+export async function adminUnbindProDevice(env, deviceId, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    await env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=?").bind(Date.now(), deviceId).run();
+    await appendAuditLog(env, { actorRole: role, action: 'pro_device_unbound', targetId: deviceId });
+    return json({ ok: true });
+}
