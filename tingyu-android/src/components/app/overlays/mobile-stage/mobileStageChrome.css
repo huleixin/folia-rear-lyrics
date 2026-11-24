@@ -9,12 +9,16 @@
     overflow: clip;
     color: var(--mps-ink);
     font-family: system-ui, -apple-system, 'Microsoft YaHei', sans-serif;
-    transition: opacity 200ms ease;
+    transition: opacity 200ms ease, visibility 0s;
 }
 .mobile-player-stage[data-hidden='true'] {
     opacity: 0;
     visibility: hidden;
+    transition: opacity 200ms ease, visibility 0s 200ms;
 }
+.mps-header, .mps-player { transition: transform 200ms ease; }
+.mobile-player-stage[data-hidden='true'] .mps-header,
+.mobile-player-stage[data-hidden='true'] .mps-player { pointer-events: none; transform: translateY(8px); }
 @media (prefers-reduced-motion: reduce) {
     .mobile-player-stage[data-arriving='true'] {
         animation: none;

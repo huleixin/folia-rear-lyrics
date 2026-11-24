@@ -107,8 +107,10 @@ export default {
     "retryDetection": "重新检测",
     "rearActionFailed": "操作未完成，请查看启动说明后重试。",
     "diagnosticsUnavailable": "暂时无法获取启动详情，请稍后重试。",
-    "immersiveTitle": "歌词舞台自动隐藏",
-    "immersiveDescription": "仅在歌词舞台闲置约3秒后隐藏控件和系统栏，触摸唤回；极简播放器和其他页面保持显示。",
+    "immersiveTitle": "底部控制栏",
+    "immersiveDescription": "智能显隐：播放时无操作5秒后隐藏，单击舞台切换显隐，暂停或播放失败时保持显示。始终显示：播放和暂停时均可见。",
+    "stageControlsSmart": "智能显隐（默认）",
+    "stageControlsAlways": "始终显示",
     "displaySettings": "显示设置",
     "displaySettingsDescription": "调整播放界面的显示与控制栏。",
     "rearState": {

@@ -38,6 +38,7 @@ import { CustomSelect } from '../../shared/CustomSelect';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { LyricStageIcon } from '../../icons/LyricStageIcon';
 import SettingsRow, { SettingsToggle } from './SettingsRow';
+import AndroidImmersiveSetting from './AndroidImmersiveSetting';
 import { settingsDividerClassFor } from './settingsCardClasses';
 import { useRearSettingsController } from './useRearSettingsController';
 import { rearEntrySubtitle, shouldShowRearLyricsEntry } from './rearControlModel';
@@ -80,8 +81,6 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
 
     const keepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.keepScreenOnEnabled);
     const setKeepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.setKeepScreenOnEnabled);
-    const immersiveModeEnabled = useAndroidLayoutSettingsStore(state => state.immersiveModeEnabled);
-    const setImmersiveModeEnabled = useAndroidLayoutSettingsStore(state => state.setImmersiveModeEnabled);
     const minimalLyricsKeepOn = useAndroidLayoutSettingsStore(state => state.minimalLyricsKeepOnEnabled);
     const setMinimalLyricsKeepOn = useAndroidLayoutSettingsStore(state => state.setMinimalLyricsKeepOnEnabled);
 
@@ -391,13 +390,7 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                             dividerClass={dividerClass}
                             isLast
                             control={
-                                <SettingsToggle
-                                    checked={immersiveModeEnabled}
-                                    onChange={() => setImmersiveModeEnabled(!immersiveModeEnabled)}
-                                    ariaLabel={t('mobileSettings.immersiveTitle')}
-                                    offClass={toggleOffBackgroundClass}
-                                    onColor={theme?.secondaryColor}
-                                />
+                                <AndroidImmersiveSetting isDaylight={isDaylight} theme={theme} />
                             }
                         />
                     </div>

@@ -32,6 +32,8 @@ export const chromeNative = registerPlugin<{
     graphicsConfigure(value:{mode:GraphicsMode}):Promise<{saved:boolean}>;
     addListener(name:'graphicsMark',listener:(value:Record<string,unknown>&{mode:GraphicsMode})=>void):Promise<{remove():Promise<void>}>;
     getStageLayout():Promise<NativeStageLayout>;
+    getStageControlBlock():Promise<{blocked:boolean}>;
+    addListener(name:'stageControlBlock',callback:(value:{blocked:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'stageLayout',callback:(value:NativeStageLayout)=>void):Promise<{remove:()=>Promise<void>}>;
     navigationDiagnostics(value:{enabled?:boolean}):Promise<{enabled:boolean;nativeNow:number;startedAt:number;frames?:Record<string,unknown>;frameWindowStartedAt?:number;frameSamplingActive?:boolean;samples:{phase:string;at:number;elapsedMs?:number;gestureId?:number;detail?:Record<string,unknown>}[]}>;
     appearance(value:{mode?:string;style?:string}):Promise<{style:string;mode:'system'|'light'|'dark';systemLight:boolean;light:boolean}>;

@@ -107,8 +107,10 @@ export default {
     "retryDetection": "Check again",
     "rearActionFailed": "The operation did not complete. Check the guide before retrying.",
     "diagnosticsUnavailable": "Startup details are unavailable. Please try again later.",
-    "immersiveTitle": "Auto-hide lyric stage controls",
-    "immersiveDescription": "Hides controls and system bars after about 3 seconds idle on the lyric stage only. Touch to reveal. Minimal player and other pages keep system bars visible.",
+    "immersiveTitle": "Bottom control bar",
+    "immersiveDescription": "Smart: hides after 5 seconds idle while playing; tap the stage to toggle. Stays visible while paused or playback fails. Always visible: shows while playing and paused.",
+    "stageControlsSmart": "Smart visibility (default)",
+    "stageControlsAlways": "Always visible",
     "displaySettings": "Display settings",
     "displaySettingsDescription": "Adjust playback appearance and controls.",
     "rearState": {

@@ -53,7 +53,7 @@ internal fun MeloXQueuePanel(
     val currentUid = state.queue.items.getOrNull(state.queue.currentIndex)?.uid
     LaunchedEffect(currentUid) {
         val index = state.queue.currentIndex
-        if (index in state.queue.items.indices) list.animateScrollToItem(index + 1)
+        if (index in state.queue.items.indices) list.animateScrollToItem(index)
     }
     Column(modifier.fillMaxSize()) {
         if (showSongHeader) {
@@ -65,11 +65,14 @@ internal fun MeloXQueuePanel(
                 .meloXBackdropBlur(CircleShape, if (motionAnimating) 0.dp else 20.dp, Color.Black.copy(alpha=.10f))
                 .padding(if (compact) 3.dp else 8.dp), verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-                QueueModeButton(state, interactive, compact, Modifier.weight(1f)) { latestInteract() }
-                QueueLocateButton(interactive, compact) {
+                Text("播放队列", color = Color.White, fontSize = if (compact) 18.sp else 20.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                QueueModeButton(state, interactive, compact, Modifier) { latestInteract() }
+                QueueLocateButton(interactive && state.queue.currentIndex in state.queue.items.indices, compact) {
                     latestInteract()
                     val index=latest.queue.currentIndex
-                    if (index in latest.queue.items.indices) scope.launch { list.animateScrollToItem(index+1) }
+                    if (index in latest.queue.items.indices) scope.launch { list.animateScrollToItem(index) }
                 }
             }
         }
@@ -87,8 +90,6 @@ internal fun MeloXQueuePanel(
             }) {
             LazyColumn(Modifier.fillMaxSize().meloXEdgeOverscrollHaptic(list), state=list,
                 contentPadding=PaddingValues(bottom=fadeBottomTerminal), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                item(key="queue-title") { Text("播放队列 · " + state.queue.total, color=Color.White, fontSize=22.sp,
-                    fontWeight=FontWeight.Bold, modifier=Modifier.padding(vertical=8.dp)) }
                 if (state.queue.version < 0) item { Text("正在读取队列…", color=Color.White.copy(alpha=.62f)) }
                 else if (state.queue.isEmpty) item { Text("队列为空", color=Color.White.copy(alpha=.62f)) }
                 items(state.queue.items,key={it.uid}) { entry ->
@@ -192,22 +193,24 @@ private fun QueueModeButton(state:MeloXPlaybackUiState,interactive:Boolean,compa
     LaunchedEffect(pressed) { if(!pressed) hint=false }
     val mode=state.queue.mode.ifEmpty { state.controls.mode }
     val title=when(mode) { "all"->"列表循环";"one"->"单曲循环";"shuffle"->"随机播放";else->"顺序播放" }
-    Row(modifier.height(if(compact) 24.dp else 48.dp).clip(CircleShape)
+    Row(modifier.height(48.dp).clip(CircleShape)
         .background(Color.White.copy(alpha=if(mode=="off") .12f else .70f))
         .combinedClickable(enabled=interactive && state.queueCommands?.available==true,interactionSource=interaction,indication=LocalIndication.current,
             onClick={onInteract();state.queueCommands?.togglePlaybackMode()},onLongClick={onInteract();hint=true})
-        .semantics { contentDescription="播放模式："+title+"，点击切换" },
+        .semantics { contentDescription="播放模式："+title+"，点击切换" }
+        .padding(horizontal = if (compact) 10.dp else 14.dp),
         horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically) {
-        PlaybackModeIcon(mode,if(mode=="off")Color.White else Color.Black.copy(alpha=.62f),Modifier.size(if(compact)14.dp else 24.dp))
-        Text(if(hint) "点击切换播放模式" else title,color=if(mode=="off")Color.White else Color.Black.copy(alpha=.62f),fontSize=if(compact)12.sp else 14.sp)
+        PlaybackModeIcon(mode,if(mode=="off")Color.White else Color.Black.copy(alpha=.62f),Modifier.size(if(compact)18.dp else 24.dp))
+        Text(if(hint) "点击切换播放模式" else title,color=if(mode=="off")Color.White else Color.Black.copy(alpha=.62f),
+            fontSize=if(compact)12.sp else 14.sp, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 private fun QueueLocateButton(enabled:Boolean,compact:Boolean,onClick:()->Unit) {
-    Box(Modifier.size(if(compact)24.dp else 48.dp).clip(CircleShape).background(Color.White.copy(alpha=.12f))
+    Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha=.12f))
         .clickable(enabled=enabled,onClick=onClick).semantics { contentDescription="定位当前歌曲" },contentAlignment=Alignment.Center) {
-        PageIcon("locate-fixed",Color.White,Modifier.size(if(compact)14.dp else 24.dp))
+        PageIcon("locate-fixed",Color.White,Modifier.size(if(compact)18.dp else 24.dp))
     }
 }
 

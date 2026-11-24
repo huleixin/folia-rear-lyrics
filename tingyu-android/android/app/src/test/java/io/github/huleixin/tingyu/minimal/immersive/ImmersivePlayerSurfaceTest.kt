@@ -188,10 +188,46 @@ class ImmersivePlayerSurfaceTest {
         capture("${orientation}-lyrics")
         visible(hasContentDescription("播放队列")).performClick()
         compose.mainClock.advanceTimeBy(1500)
-        compose.onNodeWithText("播放队列 · 1").assertIsDisplayed()
+        compose.onNodeWithText("播放队列").assertIsDisplayed()
         visible(hasText("Queue fixture")).assertExists()
         assertArtworkBelowActions()
         capture("${orientation}-queue")
         assertFalse(actions.any { it in listOf(MinimalActions.PLAY, MinimalActions.SEEK, MinimalActions.NEXT) })
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-160dpi")
+    fun queueKeepsHostCommandsAvailableWhenTransportFramesExpire() {
+        val transportEvents = mutableListOf<String>()
+        val queueEvents = mutableListOf<String>()
+        val transport = BridgeMinimalCommands(MinimalCommandSender { action, _ -> transportEvents += action; true }) { false }
+        val queueCommands = BridgeMinimalCommands(MinimalCommandSender { action, _ -> queueEvents += action; true }) { true }
+        val queue = MinimalQueue(version = 1, currentIndex = 0, currentKey = "q", mode = "off", total = 1,
+            items = listOf(MinimalQueueItem("q#0", "q", "Queue command fixture", "Artist")))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLiquidReduced provides true, LocalPadWindow provides PadWindow(1280f, 800f)) {
+                ImmersivePlayerHost(MinimalPlayerState(), MinimalArtwork(), transport, queue, true, 0, {}, {}, {}, {},
+                    Modifier.fillMaxSize(), initialPage = io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Queue,
+                    queueCommands = queueCommands)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        val mode = visible(hasContentDescription("播放模式：顺序播放，点击切换"))
+        val locate = visible(hasContentDescription("定位当前歌曲"))
+        val title = compose.onNodeWithText("播放队列").fetchSemanticsNode().boundsInRoot
+        val modeBounds = mode.fetchSemanticsNode().boundsInRoot
+        val locateBounds = locate.fetchSemanticsNode().boundsInRoot
+        assertTrue(title.right <= modeBounds.left)
+        assertTrue(modeBounds.right <= locateBounds.left)
+        assertTrue(modeBounds.width < 220f)
+        assertTrue(modeBounds.height >= 48f && locateBounds.height >= 48f)
+        mode.assertIsEnabled().performClick()
+        locate.assertIsEnabled().performClick()
+        compose.onNode(hasClickAction() and hasAnyDescendant(hasText("Queue command fixture")) and
+            hasAnyDescendant(hasContentDescription("长按调整播放顺序")), useUnmergedTree = true)
+            .assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+        assertTrue("Queue events: $queueEvents", queueEvents.containsAll(listOf(MinimalActions.QUEUE_OPEN, MinimalActions.PLAYBACK_MODE, MinimalActions.QUEUE_PLAY)))
+        assertTrue(transportEvents.isEmpty())
     }
 }

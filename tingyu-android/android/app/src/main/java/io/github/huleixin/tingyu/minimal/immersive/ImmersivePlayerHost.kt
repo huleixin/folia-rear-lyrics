@@ -51,6 +51,7 @@ internal fun ImmersivePlayerHost(
     preview: Boolean = false,
     initialPage: MeloXNowPlayingPage = MeloXNowPlayingPage.Artwork,
     safeTop: Float = 0f,
+    queueCommands: MinimalPlayerCommands = commands,
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     ApplyImmersiveRenderPolicy(preview)
@@ -61,7 +62,7 @@ internal fun ImmersivePlayerHost(
     }
     val loading = snapshot.lyrics.status == MinimalLyricsStatus.LOADING || snapshot.lyrics.status == MinimalLyricsStatus.STALE
     val state = MeloXPlaybackUiState(playback, document, loading,
-        artwork.bitmap, { commands.seekTo(it / 1000.0) }, snapshot.controls, commands, queue, commands, volume)
+        artwork.bitmap, { commands.seekTo(it / 1000.0) }, snapshot.controls, commands, queue, queueCommands, volume)
     var page by remember(resetToken) { mutableStateOf(initialPage) }
     var sourcePage by remember(resetToken) { mutableStateOf(page) }
     fun select(target: MeloXNowPlayingPage) {
@@ -72,9 +73,9 @@ internal fun ImmersivePlayerHost(
         page = next
     }
     LaunchedEffect(page) { if (!preview) onPageChanged(if (page == MeloXNowPlayingPage.Lyrics) 1 else 0) }
-    DisposableEffect(page) {
-        if (!preview && page == MeloXNowPlayingPage.Queue) commands.requestQueue()
-        onDispose { if (!preview && page == MeloXNowPlayingPage.Queue) commands.closeQueue() }
+    DisposableEffect(page, queueCommands) {
+        if (!preview && page == MeloXNowPlayingPage.Queue) queueCommands.requestQueue()
+        onDispose { if (!preview && page == MeloXNowPlayingPage.Queue) queueCommands.closeQueue() }
     }
     val owner = LocalLifecycleOwner.current
     var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }

@@ -163,17 +163,6 @@ private fun CatalogShortcutGridSection(section: NativePageSection, action: PageA
 private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modifier, action: PageAction) {
     val palette = LocalInterfacePalette.current
     val compactCard = LocalConfiguration.current.screenWidthDp < 350
-    if (item.id == "stage-editor") {
-        Row(modifier.heightIn(min = 88.dp).clip(RoundedCornerShape(16.dp)).background(palette.card)
-            .chromeClickable(enabled = item.action.isNotBlank() && !item.disabled, corner = 16.dp, role = Role.Button) { action(item.action, "", 0.0) }
-            .padding(horizontal = 10.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PageIcon("lyric-stage", palette.settingsIcon, Modifier.size(28.dp))
-            Text(item.title, color = palette.settingsInk, fontSize = if (compactCard) 13.sp else 14.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-        }
-        return
-    }
     Column(
         modifier
             .heightIn(min = 88.dp)

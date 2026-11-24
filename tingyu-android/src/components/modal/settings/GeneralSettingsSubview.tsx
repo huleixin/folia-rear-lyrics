@@ -13,7 +13,6 @@ import BravaisSettingsSection from './BravaisSettingsSection';
 import PlayerBottomBarSection from './PlayerBottomBarSection';
 import AdaptiveLayoutSetting from './AdaptiveLayoutSetting';
 import AndroidRearLyricsSetting from './AndroidRearLyricsSetting';
-import AndroidImmersiveSetting from './AndroidImmersiveSetting';
 import AndroidKeepScreenOnSetting from './AndroidKeepScreenOnSetting';
 import AndroidPhoneFitSetting from './AndroidPhoneFitSetting';
 import CommandPaletteButtonSetting from './CommandPaletteButtonSetting';
@@ -238,12 +237,6 @@ const GeneralSettingsSubview: React.FC<GeneralSettingsSubviewProps> = ({
             />}
 
             {!isAndroidNativeRuntime() && <AndroidRearLyricsSetting
-                isDaylight={isDaylight}
-                settingsCardClass={settingsCardClass}
-                theme={theme}
-            />}
-
-            {!isAndroidNativeRuntime() && <AndroidImmersiveSetting
                 isDaylight={isDaylight}
                 settingsCardClass={settingsCardClass}
                 theme={theme}

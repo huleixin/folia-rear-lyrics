@@ -59,7 +59,8 @@ describe('Android settings cleanup boundaries', () => {
     });
     it('retains the prior general entries for non-Android builds', () => {
         native('web'); act(() => root.render(h(GeneralSettingsSubview, props)));
-        for (const marker of ['pinned','adaptive','rear','immersive','command','position']) expect(host.textContent).toContain(marker+'-marker');
+        for (const marker of ['pinned','adaptive','rear','command','position']) expect(host.textContent).toContain(marker+'-marker');
+        expect(host.textContent).not.toContain('immersive-marker');
     });
     it('does not advertise hidden settings anchors in Android navigation', () => {
         const ids = (android: boolean) => buildSettingsNavGroups(k => k, { isElectron: false, isAndroid: android }).flatMap(g => g.items.flatMap(i => i.anchors.map(a => a.id)));

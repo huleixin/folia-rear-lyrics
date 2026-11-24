@@ -21,7 +21,6 @@ import { importFoliumParams, snapshotFoliumParams } from '../../../mods/folium/p
 import { ACTIVATE_CUSTOM_THEME_KEY, buildImportPlan, THEME_DARK_KEY, THEME_LIGHT_KEY, type ImportPlan } from '../../../utils/appearanceImportPlan';
 import { isFontFamilyAvailable } from '../../../utils/fontAvailability';
 import ImportConfirmDialog from './ImportConfirmDialog';
-import AndroidImmersiveSetting from './AndroidImmersiveSetting';
 import MobilePlayerDisplaySetting from './MobilePlayerDisplaySetting';
 import { snapshotPlayerStyle, restorePlayerStyle } from '../../../stores/usePlayerStyleStore';
 import AiProviderSettings from './AiProviderSettings';
@@ -648,7 +647,6 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
     return (
         <div className="space-y-6" data-settings-style='{"gap":24}' data-settings-layout="column">
             <div data-settings-anchor="interfaceAppearance"><InterfaceAppearanceSetting /></div>
-            <div data-settings-anchor="androidImmersive"><AndroidImmersiveSetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} compact /></div>
             <MobilePlayerDisplaySetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} />
             <MobileRandomVisualizerSettings />
             {/* Section 1: Lyrics Animation & Player View */}

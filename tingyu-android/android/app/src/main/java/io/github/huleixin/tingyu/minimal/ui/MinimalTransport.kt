@@ -84,7 +84,7 @@ fun MinimalTransport(
     onNext: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
     onMoreAnchor: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
-    onOpenQuality: () -> Unit = {},
+    onOpenQuality: () -> Unit = { commands.openAudioQuality() },
 ) {
     val live = commands.available && !controls.disabled
     Column(modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
@@ -96,8 +96,6 @@ fun MinimalTransport(
             enabled = live && playback.track.durationMs > 0L,
             playing = playback.playing,
             onSeek = { seconds -> commands.seekTo(seconds) },
-            qualityLabel = controls.quality,
-            onOpenQuality = onOpenQuality,
         )
         TransportButtons(
             playing = playback.playing,
@@ -121,6 +119,7 @@ fun MinimalTransport(
             onOpenMore = onOpenMore,
             onMoreAnchor = onMoreAnchor,
             moreMenu = moreMenu,
+            onOpenQuality = onOpenQuality,
         )
     }
 }
@@ -134,8 +133,6 @@ private fun SeekRow(
     enabled: Boolean,
     playing: Boolean,
     onSeek: (Double) -> Unit,
-    qualityLabel: String,
-    onOpenQuality: () -> Unit,
 ) {
     val duration = playback.track.durationMs / 1000.0
     var dragged by remember(playback.track.key) { mutableStateOf<Double?>(null) }
@@ -253,7 +250,6 @@ private fun SeekRow(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.23.sp,
             )
-            PlayerAudioQualityChip(qualityLabel, onOpenQuality, Modifier.align(Alignment.Center), ink.fill)
         }
     }
 }

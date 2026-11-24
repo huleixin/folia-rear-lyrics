@@ -36,7 +36,7 @@ export default {
     "lyricInfo": "LyricInfo menyediakan lirik melalui sesi media. Lirik pulau memerlukan modul tampilan terpisah yang mendukung LyricInfo; layar belakang boleh mati.",
     "failed": "Gagal mengganti mode. Tutup lirik belakang dan tunggu daya layar pulih."
 },
-  "mobileSettings": { "playbackStartup": "Pemutaran saat mulai", "playerDisplay": "Tampilan pemutar" },
+  "mobileSettings": { "playbackStartup": "Pemutaran saat mulai", "playerDisplay": "Tampilan pemutar", "immersiveTitle": "Bilah kontrol bawah", "immersiveDescription": "Cerdas: sembunyikan setelah 5 detik tanpa interaksi saat memutar; ketuk panggung untuk menampilkan atau menyembunyikan. Tetap terlihat saat dijeda atau gagal. Selalu tampil: bilah selalu terlihat.", "stageControlsSmart": "Cerdas (default)", "stageControlsAlways": "Selalu tampil" },
   "libraryBravais": {
     "suiteName": "Dinding Bravais",
     "homeTitle": "Pustaka",

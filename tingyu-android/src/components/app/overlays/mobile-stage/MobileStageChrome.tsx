@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { stageControlActivity, stageControlHold } from '../../../../hooks/useStageControlVisibility';
 import {
     ChevronDown,
     Heart,
@@ -64,7 +65,8 @@ export default function MobileStageChrome({
     const hidden = panelOpen || (chrome.hidden && !menuOpen);
     useEffect(scheduleSettingsWarmup,[]);
 
-    useMobileStageSubtitleClearance(stageRef, !hidden && !!controls && !controls.hideControlBar);
+    useMobileStageSubtitleClearance(stageRef, !!controls && !controls.hideControlBar);
+    useEffect(() => { stageControlHold('stage-menu', menuRendered); return () => stageControlHold('stage-menu', false); }, [menuRendered]);
     const openQueue = () => {
         // Android 上队列只有 Compose 这一份；打不开（非原生环境）才退回旧面板。
         void openNativeQueueSheet().then(handled => {
@@ -98,7 +100,7 @@ export default function MobileStageChrome({
     // booleans, so the two views cannot show different modes for the same state.
     const mode = resolvePlaybackMode(controls?.shuffleEnabled, controls?.loopMode);
     const loop = playbackModeLegacyToken(mode);
-    const compose = useComposeChrome(playerRef,'stage',!!controls&&!controls.hideControlBar&&((PREHIDE_COMPOSE_CHROME&&orientation.landscape)||!hidden),{
+    const compose = useComposeChrome(playerRef,'stage',!!controls&&!controls.hideControlBar&&(PREHIDE_COMPOSE_CHROME||!hidden),{
         controlsHidden:hidden||!!controls?.hideControlBar,
         playerTransition:stageTransition,playing:controls?.playerState===PlayerState.PLAYING,disabled:disabled||moving,duration:controls?.duration||0,
         trackKey:song?getPlaybackSongKey(song):'',canNext:!!controls?.trackNavigation?.canNext,canPrevious:!!controls?.trackNavigation?.canPrev,
@@ -116,6 +118,10 @@ export default function MobileStageChrome({
             data-stage-landscape={orientation.landscape || undefined}
             data-stage-motion={stageTransition === 'idle' ? undefined : stageTransition}
             inert={moving || undefined}
+            onClick={event => { event.stopPropagation(); stageControlActivity(); }}
+            onPointerDown={() => stageControlHold('web-controls', true)}
+            onPointerUp={() => stageControlHold('web-controls', false)}
+            onPointerCancel={() => stageControlHold('web-controls', false)}
         >
             <header className="mps-header">
                 {/* Collapse, on its own, where the minimal page keeps it. It used to be a chevron

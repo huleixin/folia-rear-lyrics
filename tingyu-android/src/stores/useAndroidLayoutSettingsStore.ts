@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStageSmartPreference } from '../services/stageControlVisibility';
 import {
     applyAndroidPhoneFit,
     readStoredAndroidPhoneFitOrientation,
@@ -33,11 +34,11 @@ type AndroidLayoutSettingsState = {
 const IMMERSIVE_STORAGE_KEY = 'folia_android_immersive_mode';
 
 const readStoredImmersiveMode = (): boolean => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined') return true;
     try {
-        return localStorage.getItem(IMMERSIVE_STORAGE_KEY) === 'true';
+        return readStageSmartPreference(localStorage);
     } catch {
-        return false;
+        return true;
     }
 };
 

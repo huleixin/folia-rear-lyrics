@@ -75,6 +75,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     var nativeTextActionListener: ((String,String,String,String)->Unit)? = null
     fun setTextActionListener(value: ((String,String,String,String)->Unit)?) { nativeTextActionListener = value }
     var stageLayoutListener:((JSONObject)->Unit)?=null
+    var stageControlBlockListener:((JSONObject)->Unit)?=null
+    private var stageControlBlocked=false
+    fun stageControlBlockSnapshot()=JSONObject().put("blocked",stageControlBlocked)
     private var stageLayout=JSONObject()
     fun stageLayoutSnapshot():JSONObject=stageLayout
     private val brandLaunch = (web.context as? io.github.huleixin.tingyu.MainActivity)?.brandLaunch ?: BrandLaunchState()
@@ -914,7 +917,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // 与全局「屏幕常亮」不冲突：两个来源都交给 NativeKeepScreenOn 统一裁决（or 关系）。
         val lyricsKeepOn = minimalLyricsKeepOnEnabled && minimalOwns && minimalCurrentPage == 1 &&
             active && focused && !webOverlay && !stageExit.active && nativeSettings==null
+        // Observe panel state during composition. Reads made only inside SideEffect do not
+        // invalidate this scope when a sheet opens/closes in its own recomposition scope.
+        // System-bar focus changes must not wake controls; actual panels and lifecycle do.
+        val controlsBlocked = panelHost.panel!=null || sleepMenuOpen || queueOpen || toolsPage.isNotEmpty() || nativeSettings!=null || webOverlay || !active
         SideEffect {
+            if(controlsBlocked!=stageControlBlocked) { stageControlBlocked=controlsBlocked; stageControlBlockListener?.invoke(stageControlBlockSnapshot()) }
             val hostActivity = web.context as? android.app.Activity
             if (hostActivity != null) io.github.huleixin.tingyu.NativeKeepScreenOn.attach(hostActivity)
             io.github.huleixin.tingyu.NativeKeepScreenOn.setLyrics(lyricsKeepOn)
@@ -1032,7 +1040,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     tween(if(stageReduced)0 else STAGE_CONTROLS_MOTION_MS),label="stage-controls-presence")
             }
             SideEffect {
-                val layout=stageSubtitleLayout(width,height,safeBottom,stageRect,stageShown,stageReduced)
+                val layout=stageSubtitleLayout(width,height,safeBottom,stageRect,true,stageReduced)
                     .put("active",destination=="stage"&&stageVisible)
                 if(layout.toString()!=stageLayout.toString()){stageLayout=layout;stageLayoutListener?.invoke(layout)}
             }
@@ -1550,11 +1558,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     .offset { IntOffset(with(density){rect.left.dp.roundToPx()},with(density){animatedY.dp.roundToPx()}) }
                     .size(rect.width.dp,rect.height.dp)
                     .graphicsLayer {
-                        if(id=="stage"&&width>height)translationY=(height-rect.top)*density.density*(1f-stagePresence)
+                        if(id=="stage")translationY=8f*density.density*(1f-stagePresence)
                         alpha = when {
                             NativeFooterLayout.imeHides(id,width,footerHiddenForIme) -> 0f
                             id=="mini" -> rect.alpha * NativeFooterLayout.miniPresenceAlpha(destination,miniVisualPresence(),settingsFromStage) * (if(minimalBase || stageExit.active)1f else miniStageOpacity.value)
                             id=="nav" -> rect.alpha * if (navStageHandoff && !minimalBase) 1f else navVisualPresence()
+                            id=="stage" -> rect.alpha * stagePresence
                             else -> rect.alpha
                         }
                         if(id=="nav") {
@@ -1642,7 +1651,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             },
                             onExpandDragEnd={velocity,canceled->if(playerPanel.dragging)playerPanel.release(velocity,canceled,motionReduced)},
                             onCoverBounds={ if (!stageRoute && it.width > 0f) miniCoverBounds = it },action=actions)
-                        "stage" -> Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress)).graphicsLayer { translationY=if(nativeDetour)height*density.density*detourOffset.value else 0f }){ChromeStagePlayer(surface,clocks[id],if(legacySampling)backdrop else stageBackdrop,interactivePlacement,actions)}
+                        "stage" -> if(stagePresence>0.001f) Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress)).graphicsLayer { translationY=if(nativeDetour)height*density.density*detourOffset.value else 0f }){ChromeStagePlayer(surface,clocks[id],if(legacySampling)backdrop else stageBackdrop,interactivePlacement,actions)}
                     }
                 }
             }
@@ -1701,6 +1710,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     playerStyle = playerStyle,
                     onOpenStyle = { playerStyles.open() },
                     commands = minimalCommands,
+                    queueCommands = queueCommands,
                     queue = queueState,
                     onOpenQueue = { openNativeQueue() },
                     onOpenTools = { page -> openNativeTools(page) },

@@ -264,7 +264,7 @@ describe('Android settings catalogue', () => {
         store.closeSettings();
     });
 
-    it('renders stageBehaviorQuick toggles above minimalLyricsKeepOnQuick independently and invokes FoliaNative.openAnnouncementCenter', async () => {
+    it('keeps the stage controls mode independent of the keep-screen-on switches and opens announcements', async () => {
         useAndroidLayoutSettingsStore.setState({
             keepScreenOnEnabled: false,
             immersiveModeEnabled: false,
@@ -299,7 +299,7 @@ describe('Android settings catalogue', () => {
             expect(anchors.indexOf('minimalLyricsKeepOnQuick')).toBeGreaterThan(anchors.indexOf('stageBehaviorQuick'));
 
             const stageKeepSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageKeepScreenOnQuick"] [role="switch"]')!;
-            const stageImmersiveSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageImmersiveQuick"] [role="switch"]')!;
+            const stageControlsSelect = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageImmersiveQuick"] [role="combobox"]')!;
             const minimalKeepSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="minimalLyricsKeepOnQuick"] [role="switch"]')!;
 
             act(() => { stageKeepSwitch.click(); });
@@ -307,7 +307,10 @@ describe('Android settings catalogue', () => {
             expect(useAndroidLayoutSettingsStore.getState().immersiveModeEnabled).toBe(false);
             expect(useAndroidLayoutSettingsStore.getState().minimalLyricsKeepOnEnabled).toBe(false);
 
-            act(() => { stageImmersiveSwitch.click(); });
+            act(() => { stageControlsSelect.click(); });
+            const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+            expect(options).toHaveLength(2);
+            act(() => { options[0].click(); });
             expect(useAndroidLayoutSettingsStore.getState().immersiveModeEnabled).toBe(true);
             expect(useAndroidLayoutSettingsStore.getState().minimalLyricsKeepOnEnabled).toBe(false);
 

@@ -171,18 +171,20 @@ describe('mobile options navigation and existing controls', () => {
         await act(async () => render(true)); expect(host.querySelector<HTMLElement>('.ty-settings-home')!.scrollTop).toBe(460);
     });
     it('updates the original immersive preference without a duplicate display shortcut', async () => {
-        await act(async () => root.render(h(AndroidImmersiveSetting, { isDaylight: false, settingsCardClass: '', compact: true })));
-        const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-        act(() => toggle.click());
+        await act(async () => root.render(h(AndroidImmersiveSetting, { isDaylight: false })));
+        const select = host.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+        act(() => select.click());
+        const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+        expect(choices.map(o => o.textContent?.trim())).toEqual(['智能显隐（默认）', '始终显示']);
+        act(() => choices[0].click());
         expect(useAndroidLayoutSettingsStore.getState().immersiveModeEnabled).toBe(true);
         expect(storage.get('folia_android_immersive_mode')).toBe('true');
-        expect(toggle.getAttribute('aria-checked')).toBe('true');
-        const thumb = toggle.firstElementChild!;
-        expect(thumb.className).toBe('ty-settings-switch-thumb');
-        expect(thumb.className).not.toMatch(/translate-x/);
+        expect(select.getAttribute('aria-label')).toBe('底部控制栏');
         expect(host.querySelector('.ty-immersive-link')).toBeNull();
-        expect(host.textContent).toContain('歌词舞台自动隐藏');
-        act(() => toggle.click()); expect(storage.get('folia_android_immersive_mode')).toBe('false');
+        expect(host.textContent).toContain('智能显隐');
+        act(() => select.click());
+        act(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(o => o.textContent?.includes('始终显示'))!.click());
+        expect(storage.get('folia_android_immersive_mode')).toBe('false');
     });
     it('removes the unused daylight control from the phone secondary view', () => {
         const onSetDaylightPreference = vi.fn();

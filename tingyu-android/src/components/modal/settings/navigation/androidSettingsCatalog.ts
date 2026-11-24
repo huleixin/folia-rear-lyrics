@@ -152,7 +152,7 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
             entry('stage-behavior', ['歌词舞台行为', 'Lyric stage behavior'], section('appearance', 'stageBehaviorQuick'), '歌词舞台屏幕常亮 歌词舞台自动隐藏 防息屏 沉浸 keep screen on immersive', {
                 controls: [
                     entry('keep-screen-on', 'options.keepScreenOn', section('appearance', 'stageKeepScreenOnQuick'), '歌词舞台屏幕常亮 播放期间屏幕常亮 防息屏 keep screen on'),
-                    entry('immersive', 'mobileSettings.immersiveTitle', section('appearance', 'stageImmersiveQuick'), '歌词舞台自动隐藏 系统栏 沉浸显示 全屏 导航栏 自动隐藏 immersive'),
+                    entry('immersive', 'mobileSettings.immersiveTitle', section('appearance', 'stageImmersiveQuick'), '底部控制栏 智能显隐 5秒 始终显示 歌词舞台自动隐藏 系统栏 immersive controls smart always'),
                 ],
             }),
             entry('minimal-lyrics', ['极简歌词', 'Minimal lyrics'], section('appearance', 'minimalLyricsKeepOnQuick'), '极简 极简歌词常亮 播放器样式 经典极简 沉浸画布 minimal keep awake', {
