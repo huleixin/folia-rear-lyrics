@@ -926,9 +926,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val hostActivity = web.context as? android.app.Activity
             if (hostActivity != null) io.github.huleixin.tingyu.NativeKeepScreenOn.attach(hostActivity)
             io.github.huleixin.tingyu.NativeKeepScreenOn.setLyrics(lyricsKeepOn)
-            val stageOrientationSurface = stageDisplayActive && destination=="stage" && active && focused && !webOverlay &&
+            // System inset transitions can briefly move window focus while the stage remains visible.
+            val stageOrientationSurface = stageDisplayActive && destination=="stage" && active && !webOverlay &&
                 !stageExit.active && nativeSettings==null
-            val stageBarsVisible = stageOrientationSurface && panelHost.panel==null && !sleepMenuOpen && !queueOpen
+            val stageBarsVisible = stageOrientationSurface && focused && panelHost.panel==null && !sleepMenuOpen && !queueOpen
             (hostActivity as? io.github.huleixin.tingyu.MainActivity)?.setLyricStageVisible(
                 stageBarsVisible,
                 stageOrientationSurface
