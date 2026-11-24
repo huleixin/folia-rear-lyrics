@@ -41,11 +41,15 @@ import { requestAiTunerGeneration } from '../audio/aiTunerClient';
 import {
     TingyuProPlugin,
     canUseCloudAiTuning,
+    createDefaultPromoCampaignSnapshot,
     createFreeEntitlementSnapshot,
+    normalizeProEntitlementSnapshot,
     readCachedProEntitlement,
     resolveCloudAiUnavailableReason,
     writeCachedProEntitlement,
     type ProEntitlementSnapshot,
+    type ProPromoCampaignPayload,
+    type ProPromoCampaignSnapshot,
 } from '../audio/proEntitlementStore';
 import {
     deleteSoundRecipeFromCollection,
@@ -238,6 +242,7 @@ export type AudioSettingsState = {
     proNotice: string | null;
     proError: string | null;
     proRecoveryCode: string | null;
+    proPromo: ProPromoCampaignSnapshot;
     volume: number;
     isMuted: boolean;
     loopMode: 'off' | 'all' | 'one';
@@ -301,6 +306,8 @@ export type AudioSettingsState = {
     handleRedeemProCard: (code: string) => Promise<{ ok: boolean; message?: string }>;
     handleRecoverProAccount: (recoveryCode: string) => Promise<{ ok: boolean; message?: string }>;
     handleRefreshProStatus: () => Promise<void>;
+    handleRefreshPromoStatus: () => Promise<void>;
+    handleClaimPromoCampaign: (campaignId?: string) => Promise<{ ok: boolean; preservedExistingPro?: boolean; message?: string }>;
     handleUnbindProDevice: () => Promise<void>;
     handleDismissProRecoveryCode: () => void;
     handleResetProRecoveryCode: () => Promise<{ ok: boolean; message?: string }>;
@@ -393,7 +400,13 @@ async function runAiFreePromptGeneration(
     writeStoredAiTunerSession(nextSession);
     const currentEnt = get().proEntitlement;
     const nextEnt = (res.sourceMode === 'remote_ai' && typeof res.remainingQuota === 'number')
-        ? { ...currentEnt, aiCallsRemaining: Math.max(0, res.remainingQuota) }
+        ? normalizeProEntitlementSnapshot({
+            ...currentEnt,
+            aiCallsRemaining: Math.max(0, res.remainingQuota),
+            promoAiCallsRemaining: currentEnt.entitlementSource === 'promo_trial'
+                ? Math.max(0, res.remainingQuota)
+                : currentEnt.promoAiCallsRemaining,
+        })
         : currentEnt;
     if (nextEnt !== currentEnt) {
         writeCachedProEntitlement(nextEnt);
@@ -407,6 +420,44 @@ async function runAiFreePromptGeneration(
         aiTunerError: null,
         aiTunerNotice: res.explanation,
     });
+    if (res.sourceMode === 'remote_ai') {
+        void get().handleSyncNativeProStatus();
+    }
+}
+
+function mapPromoPayloadToSnapshot(
+    campaign: ProPromoCampaignPayload | null | undefined,
+    flags: { active?: boolean; visible?: boolean; claimed?: boolean; notice?: string; error?: string },
+): ProPromoCampaignSnapshot {
+    if (!campaign || !flags.active) {
+        return {
+            ...createDefaultPromoCampaignSnapshot(),
+            notice: flags.notice ?? '',
+            error: flags.error ?? '',
+        };
+    }
+    return {
+        visible: Boolean(flags.visible),
+        active: Boolean(flags.active),
+        claimed: Boolean(flags.claimed ?? campaign.claimed),
+        aiEnabled: campaign.aiEnabled !== false,
+        claimPaused: campaign.claimPaused === true,
+        campaignId: campaign.id || '',
+        name: campaign.name || '听屿音效 Pro · 限免体验活动',
+        subtitle: campaign.subtitle || '',
+        description: campaign.description || '',
+        maxClaims: Math.max(0, Number(campaign.maxClaims || 0)),
+        claimedCount: Math.max(0, Number(campaign.claimedCount || 0)),
+        remainingClaims: Math.max(0, Number(campaign.remainingClaims || 0)),
+        trialDays: Math.max(1, Number(campaign.trialDays || 7)),
+        aiCallsPerClaim: Math.max(0, Number(campaign.aiCallsPerClaim || 0)),
+        startsAt: Number(campaign.startsAt || 0),
+        endsAt: Number(campaign.endsAt || 0),
+        claimStatus: campaign.claimStatus || '',
+        busy: false,
+        notice: flags.notice ?? '',
+        error: flags.error ?? '',
+    };
 }
 
 export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
@@ -444,6 +495,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     proNotice: null,
     proError: null,
     proRecoveryCode: null,
+    proPromo: createDefaultPromoCampaignSnapshot(),
     volume: readStoredVolume(),
     isMuted: getStoredBoolean('player_is_muted', false),
     loopMode: readStoredLoopMode(),
@@ -1079,8 +1131,9 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     },
     handleSyncNativeProStatus: async () => {
         try {
-            const ent = await TingyuProPlugin.getStatus();
-            if (!ent || typeof ent !== 'object') return;
+            const raw = await TingyuProPlugin.getStatus();
+            if (!raw || typeof raw !== 'object') return;
+            const ent = normalizeProEntitlementSnapshot(raw);
             writeCachedProEntitlement(ent);
             const cloudReady = canUseCloudAiTuning(ent);
             set((state) => ({
@@ -1101,14 +1154,15 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
                 set({ proBusy: false, proError: msg });
                 return { ok: false, message: msg };
             }
-            writeCachedProEntitlement(res.entitlement);
-            const cloudReady = canUseCloudAiTuning(res.entitlement);
+            const ent = normalizeProEntitlementSnapshot(res.entitlement);
+            writeCachedProEntitlement(ent);
+            const cloudReady = canUseCloudAiTuning(ent);
             const notice = res.recoveryCode
                 ? 'Pro 激活成功！请复制并妥善保存下方换机恢复码（仅显示一次）。'
                 : 'Pro 权益/额度已刷新，立即生效无需重启。';
             set((state) => ({
                 proBusy: false,
-                proEntitlement: res.entitlement,
+                proEntitlement: ent,
                 preferCloudAi: cloudReady,
                 proRecoveryCode: res.recoveryCode || get().proRecoveryCode,
                 proNotice: notice,
@@ -1131,11 +1185,12 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
                 set({ proBusy: false, proError: msg });
                 return { ok: false, message: msg };
             }
-            writeCachedProEntitlement(res.entitlement);
-            const cloudReady = canUseCloudAiTuning(res.entitlement);
+            const ent = normalizeProEntitlementSnapshot(res.entitlement);
+            writeCachedProEntitlement(ent);
+            const cloudReady = canUseCloudAiTuning(ent);
             set((state) => ({
                 proBusy: false,
-                proEntitlement: res.entitlement,
+                proEntitlement: ent,
                 preferCloudAi: cloudReady,
                 proNotice: 'Pro 权益与 AI 额度已恢复到当前设备。',
                 proError: null,
@@ -1153,11 +1208,12 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         try {
             const res = await TingyuProPlugin.refreshStatus();
             if (res.ok && res.entitlement) {
-                writeCachedProEntitlement(res.entitlement);
-                const cloudReady = canUseCloudAiTuning(res.entitlement);
+                const ent = normalizeProEntitlementSnapshot(res.entitlement);
+                writeCachedProEntitlement(ent);
+                const cloudReady = canUseCloudAiTuning(ent);
                 set((state) => ({
                     proBusy: false,
-                    proEntitlement: res.entitlement,
+                    proEntitlement: ent,
                     preferCloudAi: cloudReady,
                     proNotice: '已同步最新 Pro 权益与 AI 额度。',
                     aiTunerError: cloudReady ? null : state.aiTunerError,
@@ -1167,6 +1223,95 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             }
         } catch {
             set({ proBusy: false, proError: '网络异常，已使用本地缓存状态。' });
+        }
+    },
+    handleRefreshPromoStatus: async () => {
+        try {
+            const res = await TingyuProPlugin.getPromoStatus();
+            if (!res || !res.ok) return;
+            const nextPromo = mapPromoPayloadToSnapshot(res.campaign, {
+                active: res.active,
+                visible: res.visible,
+                claimed: res.claimed,
+            });
+            if (res.entitlement) {
+                const ent = normalizeProEntitlementSnapshot(res.entitlement);
+                writeCachedProEntitlement(ent);
+                const cloudReady = canUseCloudAiTuning(ent);
+                set((state) => ({
+                    proPromo: nextPromo,
+                    proEntitlement: ent,
+                    preferCloudAi: cloudReady,
+                    aiTunerError: cloudReady ? null : state.aiTunerError,
+                }));
+            } else {
+                set({ proPromo: nextPromo });
+            }
+        } catch {
+            // 非原生或离线时保持默认关闭/已保存状态，不误导用户。
+        }
+    },
+    handleClaimPromoCampaign: async (campaignId) => {
+        const currentPromo = get().proPromo;
+        set({
+            proPromo: { ...currentPromo, busy: true, error: '', notice: '' },
+        });
+        try {
+            const res = await TingyuProPlugin.claimPromoCampaign({
+                campaignId: campaignId || currentPromo.campaignId,
+            });
+            if (!res.ok || !res.entitlement) {
+                const errMsg = res.message || '限免活动领取未成功，请稍后重试。';
+                set({
+                    proPromo: {
+                        ...get().proPromo,
+                        busy: false,
+                        error: errMsg,
+                    },
+                });
+                return { ok: false, message: errMsg };
+            }
+            const ent = normalizeProEntitlementSnapshot(res.entitlement);
+            writeCachedProEntitlement(ent);
+            const cloudReady = canUseCloudAiTuning(ent);
+            const successMsg = res.message || (res.preservedExistingPro
+                ? '已领取活动赠送 AI 调音次数，原有 Pro / 内测权益保持不变。'
+                : '限免体验已激活！高级声境与真实 AI 调音立即可用。');
+            const nextPromo = mapPromoPayloadToSnapshot(res.campaign ?? {
+                id: currentPromo.campaignId,
+                name: currentPromo.name,
+                subtitle: currentPromo.subtitle,
+                description: currentPromo.description,
+                maxClaims: currentPromo.maxClaims,
+                claimedCount: Math.min(currentPromo.maxClaims, currentPromo.claimedCount + 1),
+                remainingClaims: Math.max(0, currentPromo.remainingClaims - 1),
+                trialDays: currentPromo.trialDays,
+                aiCallsPerClaim: currentPromo.aiCallsPerClaim,
+                startsAt: currentPromo.startsAt,
+                endsAt: currentPromo.endsAt,
+            }, {
+                active: true,
+                visible: true,
+                claimed: true,
+                notice: successMsg,
+            });
+            set((state) => ({
+                proBusy: false,
+                proEntitlement: ent,
+                preferCloudAi: cloudReady,
+                proRecoveryCode: res.recoveryCode || state.proRecoveryCode,
+                proPromo: nextPromo,
+                proNotice: successMsg,
+                proError: null,
+                aiTunerError: cloudReady ? null : state.aiTunerError,
+            }));
+            return { ok: true, preservedExistingPro: Boolean(res.preservedExistingPro), message: successMsg };
+        } catch {
+            const errMsg = '领取限免权益失败，请检查网络连接后重试。';
+            set({
+                proPromo: { ...get().proPromo, busy: false, error: errMsg },
+            });
+            return { ok: false, message: errMsg };
         }
     },
     handleUnbindProDevice: async () => {

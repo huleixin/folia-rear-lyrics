@@ -42,18 +42,21 @@ export async function getAdminProOverview(env, url) {
     ] = await Promise.all([
         env.DB.prepare('SELECT * FROM ai_tuner_daily_budget WHERE day=?').bind(day).first(),
         env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first(),
-        env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost, COALESCE(SUM(failed_requests),0) AS failed, COALESCE(SUM(rate_limited_requests),0) AS rate_limited, COALESCE(SUM(internal_test_requests),0) AS it_reqs, COALESCE(SUM(internal_test_tokens),0) AS it_tokens, COALESCE(SUM(pro_requests),0) AS pro_reqs, COALESCE(SUM(pro_tokens),0) AS pro_tokens FROM ai_tuner_daily_budget').first(),
+        env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost, COALESCE(SUM(failed_requests),0) AS failed, COALESCE(SUM(rate_limited_requests),0) AS rate_limited, COALESCE(SUM(internal_test_requests),0) AS it_reqs, COALESCE(SUM(internal_test_tokens),0) AS it_tokens, COALESCE(SUM(pro_requests),0) AS pro_reqs, COALESCE(SUM(pro_tokens),0) AS pro_tokens, COALESCE(SUM(promo_requests),0) AS promo_reqs, COALESCE(SUM(promo_tokens),0) AS promo_tokens FROM ai_tuner_daily_budget').first(),
         env.DB.prepare(
             `SELECT COUNT(*) AS total_accounts,
                     SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
                               AND EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
                         THEN 1 ELSE 0 END) AS paid_pro,
+                    SUM(CASE WHEN status='active' AND promo_expires_at>? AND is_internal_tester=0
+                              AND NOT (tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?))
+                        THEN 1 ELSE 0 END) AS promo_trial,
                     SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
                               AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
                         THEN 1 ELSE 0 END) AS trial_pro,
                     SUM(CASE WHEN status='active' AND is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers
              FROM pro_accounts`,
-        ).bind(now, now).first(),
+        ).bind(now, now, now, now).first(),
         env.DB.prepare("SELECT card_type, status, COUNT(*) AS cnt FROM pro_cards GROUP BY card_type, status").all(),
         env.DB.prepare('SELECT COUNT(*) AS cnt FROM ai_tuner_users').first(),
         env.DB.prepare('SELECT device_id, daily_used, monthly_used, daily_reset_day FROM ai_tuner_users WHERE daily_reset_day=? ORDER BY daily_used DESC LIMIT 5').bind(day).all(),
@@ -74,6 +77,7 @@ export async function getAdminProOverview(env, url) {
             aiEnabled: config.aiEnabled,
             serviceMode: config.serviceMode,
             publicProEnabled: config.publicProEnabled,
+            promoAiEnabled: config.promoAiEnabled,
             doubaoModelId: config.doubaoModelId || '未配置',
             doubaoApiUrl: config.doubaoApiUrl,
             circuitOpen: todayBudget?.circuit_open === 1,
@@ -107,6 +111,8 @@ export async function getAdminProOverview(env, url) {
                 internalTestTokens: Number(totalAgg?.it_tokens || 0),
                 paidProRequests: Number(totalAgg?.pro_reqs || 0),
                 paidProTokens: Number(totalAgg?.pro_tokens || 0),
+                promoRequests: Number(totalAgg?.promo_reqs || 0),
+                promoTokens: Number(totalAgg?.promo_tokens || 0),
                 totalEstimatedCostUsd: totalCost,
                 totalEstimatedCostRmb: Number((totalCost * USD_TO_RMB).toFixed(4)),
                 avgCostPerCallUsd: totalReqs > 0 ? Number((totalCost / totalReqs).toFixed(6)) : 0,
@@ -120,6 +126,7 @@ export async function getAdminProOverview(env, url) {
         operations: {
             totalAccounts: Number(proStats?.total_accounts || 0),
             activeProAccounts: Number(proStats?.paid_pro || 0),
+            promoTrialAccounts: Number(proStats?.promo_trial || 0),
             trialProAccounts: Number(proStats?.trial_pro || 0),
             internalTesterAccounts: Number(proStats?.internal_testers || 0),
             aiActiveUsers: Number(aiUsersCount?.cnt || 0),
@@ -143,6 +150,7 @@ export async function updateAdminProAiConfig(req, env, role) {
 
     if (typeof body.aiEnabled === 'boolean') setCfg('ai_enabled', body.aiEnabled);
     if (typeof body.publicProEnabled === 'boolean') setCfg('public_pro_ai_enabled', body.publicProEnabled);
+    if (typeof body.promoAiEnabled === 'boolean') setCfg('promo_ai_enabled', body.promoAiEnabled);
     if (['local_only', 'internal_test', 'public_pro'].includes(body.serviceMode)) setCfg('ai_service_mode', body.serviceMode);
     if (typeof body.doubaoModelId === 'string') setCfg('doubao_model_id', body.doubaoModelId.trim().slice(0, 96));
     if (Number.isFinite(body.dailyTestTokenCap) && body.dailyTestTokenCap >= 500) setCfg('daily_test_token_cap', Math.floor(body.dailyTestTokenCap));
@@ -288,6 +296,9 @@ export async function listAdminProAccounts(env, url) {
     } else if (filter === 'paid') {
         clauses.push("a.status='active' AND a.tier='pro' AND a.is_internal_tester=0 AND (a.pro_expires_at=0 OR a.pro_expires_at>?) AND EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id=a.id AND c.card_type IN ('monthly','yearly','lifetime'))");
         params.push(now);
+    } else if (filter === 'promo') {
+        clauses.push("a.status='active' AND a.promo_expires_at>? AND a.is_internal_tester=0");
+        params.push(now);
     } else if (filter === 'trial') {
         clauses.push("a.status='active' AND a.tier='pro' AND a.is_internal_tester=0 AND (a.pro_expires_at=0 OR a.pro_expires_at>?) AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id=a.id AND c.card_type IN ('monthly','yearly','lifetime'))");
         params.push(now);
@@ -303,6 +314,10 @@ export async function listAdminProAccounts(env, url) {
     const accounts = await env.DB.prepare(
         `SELECT a.id, a.tier, a.pro_expires_at, a.ai_calls_remaining, a.ai_tokens_remaining,
                 COALESCE(a.ai_calls_used, 0) AS ai_calls_used, COALESCE(a.ai_tokens_used, 0) AS ai_tokens_used,
+                COALESCE(a.promo_campaign_id, '') AS promo_campaign_id, COALESCE(a.promo_expires_at, 0) AS promo_expires_at,
+                COALESCE(a.promo_ai_calls_remaining, 0) AS promo_ai_calls_remaining,
+                COALESCE(a.promo_ai_calls_used, 0) AS promo_ai_calls_used,
+                COALESCE(a.promo_ai_tokens_used, 0) AS promo_ai_tokens_used,
                 a.max_devices, a.is_internal_tester, a.status, a.created_at, a.updated_at,
                 (SELECT COUNT(*) FROM pro_devices d WHERE d.account_id = a.id AND d.status = 'active') AS active_device_count,
                 (SELECT GROUP_CONCAT(DISTINCT c.card_type) FROM pro_cards c WHERE c.redeemed_account_id = a.id) AS card_types
@@ -422,7 +437,7 @@ export async function listAdminProRequests(env, url) {
         clauses.push('status = ?');
         params.push(status);
     }
-    if (actorType && ['internal_test', 'pro', 'admin_test', 'denied'].includes(actorType)) {
+    if (actorType && ['internal_test', 'promo', 'pro', 'admin_test', 'denied'].includes(actorType)) {
         clauses.push('actor_type = ?');
         params.push(actorType);
     }

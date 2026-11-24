@@ -4,6 +4,8 @@ import {
     ALLOWED_CHANNELS,
     DEFAULT_OFFLINE_GRACE_HOURS,
     signUpdateManifest,
+    validateRichTextDoc,
+    richTextToPlainText,
 } from '../../shared/updateProtocol.mjs';
 import { json, hash, equal, limitedJson, rate, ipKey } from './security.mjs';
 
@@ -233,7 +235,7 @@ export async function publicReleaseHistory(req, env, url) {
         return json({ error: 'rate_limit' }, 429);
     }
     const rows = (await env.DB.prepare(
-        `SELECT id, channel, version_name, version_code, git_commit, release_notes, force_update, published_at
+        `SELECT id, channel, version_name, version_code, git_commit, release_notes, rich_notes_json, force_update, published_at
          FROM releases
          WHERE channel=? AND status='published'
          ORDER BY version_code DESC, published_at DESC
@@ -249,6 +251,7 @@ export async function publicReleaseHistory(req, env, url) {
             versionCode: r.version_code,
             gitCommit: r.git_commit || '',
             releaseNotes: r.release_notes || '',
+            richNotes: parseJsonSafe(r.rich_notes_json, null),
             forceUpdate: Boolean(r.force_update),
             publishedAtEpochMs: r.published_at || 0,
             publishedAt: r.published_at ? new Date(r.published_at).toISOString() : '',
@@ -269,6 +272,7 @@ function formatReleaseRow(row) {
         download_urls: parseJsonSafe(row.download_urls_json, []),
         fixed_issues: parseJsonSafe(row.fixed_issues_json, []),
         verification: parseJsonSafe(row.verification_json, {}),
+        rich_notes: parseJsonSafe(row.rich_notes_json, null),
     };
 }
 
@@ -695,7 +699,13 @@ export async function upsertCandidateRelease(req, env, role) {
     }
 
     const now = Date.now();
-    const releaseNotes = scrubText(String(data.releaseNotes || '')).slice(0, 8000);
+    let richNotesJson = '';
+    if (data.richNotes && typeof data.richNotes === 'object') {
+        const rc = validateRichTextDoc(data.richNotes);
+        if (!rc.ok) return json({ error: `invalid_rich_notes:${rc.error}` }, 400);
+        richNotesJson = JSON.stringify(data.richNotes);
+    }
+    const releaseNotes = scrubText(String(data.releaseNotes || (data.richNotes ? richTextToPlainText(data.richNotes) : '') || '')).slice(0, 8000);
     const gitCommit = String(data.gitCommit || '').replace(/[^a-f0-9]/gi, '').slice(0, 40);
     const cnbTag = String(data.cnbTag || '').slice(0, 96);
     const cnbReleaseId = String(data.cnbReleaseId || '').slice(0, 64);
@@ -708,10 +718,10 @@ export async function upsertCandidateRelease(req, env, role) {
         `INSERT INTO releases(
             id, channel, status, version_name, version_code, min_supported_version_code,
             force_update, apk_size_bytes, sha256, apk_cert_sha256, min_sdk, abis_json,
-            git_commit, release_notes, download_urls_json, cnb_tag, cnb_release_id,
+            git_commit, release_notes, rich_notes_json, download_urls_json, cnb_tag, cnb_release_id,
             fixed_issues_json, verification_json, approved_digest, approved_at, published_at,
             created_at, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',0,0,?,?)
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',0,0,?,?)
         ON CONFLICT(id) DO UPDATE SET
             status=excluded.status,
             min_supported_version_code=excluded.min_supported_version_code,
@@ -723,6 +733,7 @@ export async function upsertCandidateRelease(req, env, role) {
             abis_json=excluded.abis_json,
             git_commit=excluded.git_commit,
             release_notes=excluded.release_notes,
+            rich_notes_json=CASE WHEN excluded.rich_notes_json != '' THEN excluded.rich_notes_json ELSE releases.rich_notes_json END,
             download_urls_json=excluded.download_urls_json,
             cnb_tag=excluded.cnb_tag,
             cnb_release_id=excluded.cnb_release_id,
@@ -746,6 +757,7 @@ export async function upsertCandidateRelease(req, env, role) {
         JSON.stringify(abis),
         gitCommit,
         releaseNotes,
+        richNotesJson,
         JSON.stringify(downloadUrls),
         cnbTag,
         cnbReleaseId,
@@ -802,11 +814,21 @@ export async function updateReleaseReview(req, env, id, role) {
     if (!existing) return json({ error: 'release_not_found' }, 404);
     if (existing.status === 'published') return json({ error: 'published_release_immutable' }, 409);
 
-    const data = await limitedJson(req, 32768);
+    const data = await limitedJson(req, 65536);
     const now = Date.now();
+    let nextRichNotesJson = existing.rich_notes_json || '';
+    if (data.richNotes !== undefined) {
+        if (data.richNotes === null) {
+            nextRichNotesJson = '';
+        } else {
+            const rc = validateRichTextDoc(data.richNotes);
+            if (!rc.ok) return json({ error: `invalid_rich_notes:${rc.error}` }, 400);
+            nextRichNotesJson = JSON.stringify(data.richNotes);
+        }
+    }
     const nextNotes = data.releaseNotes !== undefined
         ? scrubText(String(data.releaseNotes)).slice(0, 8000)
-        : existing.release_notes;
+        : (data.richNotes ? richTextToPlainText(data.richNotes).slice(0, 8000) : existing.release_notes);
     const nextForce = data.forceUpdate !== undefined ? Boolean(data.forceUpdate) : Boolean(existing.force_update);
     const nextMinCode = data.minSupportedVersionCode !== undefined
         ? Number(data.minSupportedVersionCode)
@@ -852,12 +874,13 @@ export async function updateReleaseReview(req, env, id, role) {
 
     await env.DB.prepare(
         `UPDATE releases SET
-            status=?, release_notes=?, force_update=?, min_supported_version_code=?,
+            status=?, release_notes=?, rich_notes_json=?, force_update=?, min_supported_version_code=?,
             download_urls_json=?, approved_digest=?, approved_at=?, updated_at=?
          WHERE id=?`,
     ).bind(
         nextStatus,
         nextNotes,
+        nextRichNotesJson,
         nextForce ? 1 : 0,
         nextMinCode,
         nextUrls,
@@ -1073,6 +1096,7 @@ export async function publishApprovedRelease(req, env, id, role) {
         releaseId: release.id,
         gitCommit: release.git_commit,
         releaseNotes: release.release_notes,
+        ...(parseJsonSafe(release.rich_notes_json, null) ? { richNotes: parseJsonSafe(release.rich_notes_json, null) } : {}),
         publishedAt: new Date(now).toISOString(),
         publishedAtEpochMs: now,
         policyExpiresAt: new Date(expiresAtMs).toISOString(),

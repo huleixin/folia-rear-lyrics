@@ -111,7 +111,7 @@ function createStage4MockDb() {
             const r = tables.ai_tuner_requests.get(args[args.length - 1]);
             if (r) { r.status = 'completed'; r.total_tokens = args[3]; r.response_json = args[5]; }
         } else if (sql.includes('UPDATE ai_tuner_daily_budget') && sql.includes('input_tokens = input_tokens + ?')) {
-            const b = tables.ai_tuner_daily_budget.get(args[9]);
+            const b = tables.ai_tuner_daily_budget.get(args[11]);
             if (b) {
                 b.total_tokens = Math.max(0, b.total_tokens + args[0]);
                 b.input_tokens += args[1];
@@ -121,9 +121,11 @@ function createStage4MockDb() {
                 b.internal_test_tokens = (b.internal_test_tokens || 0) + args[5];
                 b.pro_requests = (b.pro_requests || 0) + args[6];
                 b.pro_tokens = (b.pro_tokens || 0) + args[7];
+                b.promo_requests = (b.promo_requests || 0) + args[8];
+                b.promo_tokens = (b.promo_tokens || 0) + args[9];
             }
         } else if (sql.includes('UPDATE pro_accounts SET ai_tokens_remaining')) {
-            const a = tables.pro_accounts.get(args[2]);
+            const a = tables.pro_accounts.get(args[3]);
             if (a) a.ai_tokens_remaining = Math.max(0, a.ai_tokens_remaining - args[0]);
         } else if (sql.includes('DELETE FROM pro_stats_cache')) {
             tables.pro_stats_cache.clear();
@@ -202,15 +204,16 @@ function createStage4MockDb() {
         if (sql.includes('FROM pro_stats_cache')) return tables.pro_stats_cache.get(args[0]) || null;
         if (sql.includes('FROM ai_tuner_daily_budget WHERE day=?')) return tables.ai_tuner_daily_budget.get(args[0]) || null;
         if (sql.includes('SUM(total_requests)')) {
-            let reqs = 0, tokens = 0, in_tokens = 0, out_tokens = 0, cost = 0, failed = 0, rate_limited = 0, it_reqs = 0, it_tokens = 0, pro_reqs = 0, pro_tokens = 0;
+            let reqs = 0, tokens = 0, in_tokens = 0, out_tokens = 0, cost = 0, failed = 0, rate_limited = 0, it_reqs = 0, it_tokens = 0, pro_reqs = 0, pro_tokens = 0, promo_reqs = 0, promo_tokens = 0;
             for (const b of tables.ai_tuner_daily_budget.values()) {
                 reqs += b.total_requests; tokens += b.total_tokens; in_tokens += b.input_tokens;
                 out_tokens += b.output_tokens; cost += b.estimated_cost_usd; failed += b.failed_requests;
                 rate_limited += b.rate_limited_requests;
                 it_reqs += (b.internal_test_requests || 0); it_tokens += (b.internal_test_tokens || 0);
                 pro_reqs += (b.pro_requests || 0); pro_tokens += (b.pro_tokens || 0);
+                promo_reqs += (b.promo_requests || 0); promo_tokens += (b.promo_tokens || 0);
             }
-            return { reqs, tokens, in_tokens, out_tokens, cost, failed, rate_limited, it_reqs, it_tokens, pro_reqs, pro_tokens };
+            return { reqs, tokens, in_tokens, out_tokens, cost, failed, rate_limited, it_reqs, it_tokens, pro_reqs, pro_tokens, promo_reqs, promo_tokens };
         }
         if (sql.includes('FROM pro_accounts') && sql.includes('active_pro')) {
             return { total_accounts: tables.pro_accounts.size, active_pro: tables.pro_accounts.size, internal_testers: 0 };

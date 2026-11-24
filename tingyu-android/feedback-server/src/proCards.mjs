@@ -120,21 +120,41 @@ export async function authenticateProDevice(req, env, path, rawBodyText) {
 }
 
 export function formatProEntitlementSnapshot(account, now = Date.now()) {
-    const isLifetime = account.pro_expires_at === 0 && account.tier === 'pro';
-    const isProActive = account.status === 'active'
+    const paidIsLifetime = account.pro_expires_at === 0 && account.tier === 'pro';
+    const paidProActive = account.status === 'active'
         && account.tier === 'pro'
-        && (isLifetime || account.pro_expires_at > now);
+        && (paidIsLifetime || account.pro_expires_at > now);
+    const promoExpiresAt = Number(account.promo_expires_at || 0);
+    const promoActive = account.status === 'active' && promoExpiresAt > now;
+    const isProActive = paidProActive || promoActive;
+    const paidAiCalls = Math.max(0, Number(account.ai_calls_remaining || 0));
+    const promoAiCalls = promoActive ? Math.max(0, Number(account.promo_ai_calls_remaining || 0)) : 0;
+    const effectiveExpiresAt = paidIsLifetime
+        ? 0
+        : Math.max(paidProActive ? Number(account.pro_expires_at || 0) : 0, promoActive ? promoExpiresAt : 0);
+    const entitlementSource = account.is_internal_tester === 1
+        ? 'internal_test'
+        : paidProActive
+            ? 'paid_pro'
+            : promoActive
+                ? 'promo_trial'
+                : 'free';
     return {
         accountId: account.id,
         tier: isProActive ? 'pro' : 'free',
         isPro: isProActive,
-        isLifetime,
-        proExpiresAt: account.pro_expires_at,
-        aiCallsRemaining: Math.max(0, Number(account.ai_calls_remaining || 0)),
+        isLifetime: paidIsLifetime,
+        proExpiresAt: effectiveExpiresAt,
+        aiCallsRemaining: paidAiCalls + promoAiCalls,
+        paidAiCallsRemaining: paidAiCalls,
+        promoAiCallsRemaining: promoAiCalls,
+        promoCampaignId: account.promo_campaign_id || '',
+        promoExpiresAt,
+        entitlementSource,
         aiTokensRemaining: Math.max(0, Number(account.ai_tokens_remaining || 0)),
         maxDevices: Number(account.max_devices || 2),
         isInternalTester: account.is_internal_tester === 1,
-        workshopAccess: isProActive, // 第五阶段声境创意工坊预留权益位
+        workshopAccess: paidProActive, // 第五阶段声境创意工坊预留权益位仅归属正式 Pro
     };
 }
 

@@ -32,6 +32,8 @@ import {
   leaveBetaProgram,
   getPrivateBetaPolicy,
   getPrivateBetaHistory,
+  getPrivateBetaAnnouncements,
+  getBetaVaultSource,
   downloadPrivateBetaApk,
   getAdminBetaOverview,
   createAdminBetaInvite,
@@ -53,6 +55,17 @@ import {
   resetProRecoveryCode,
 } from './proCards.mjs';
 import {
+  getPublicCurrentPromo,
+  getPromoStatusForDevice,
+  claimPromoCampaign,
+  listAdminPromoCampaigns,
+  saveAdminPromoCampaign,
+  mutateAdminPromoCampaign,
+  listAdminPromoClaims,
+  revokeAdminPromoClaim,
+  createPromoAnnouncementDraft,
+} from './proPromo.mjs';
+import {
   getAdminProOverview,
   updateAdminProAiConfig,
   createAdminProCardsBatch,
@@ -68,12 +81,31 @@ import {
   listAdminProRequests,
   adminTestProConnectivity,
 } from './proAdmin.mjs';
+import { announcementRunner, dispatchAnnouncementSync } from './announcement-sync.mjs';
+import {
+  publicAnnouncementsFeed,
+  publicAnnouncementImage,
+  recordAnnouncementMetric,
+  pruneAnnouncementMetricKeys,
+  listAdminAnnouncements,
+  createAdminAnnouncement,
+  updateAdminAnnouncement,
+  publishOrWithdrawAnnouncement,
+  deleteAdminAnnouncement,
+  uploadAnnouncementImage,
+  getCnbAnnouncementSyncBundle,
+  recordAnnouncementCnbSync,
+  listAnnouncementTargetDevices,
+  adminAnnouncementImage,
+  adminEncryptedAnnouncementImage,
+  privateAnnouncementImage,
+} from './announcements.mjs';
 import { adminPage, adminScript, adminStyle } from './ui.mjs';
 import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
 import { tracedEnvironment } from './trace.mjs';
 
 // feedback-server/src/index.mjs: unified Tingyu Developer Console + public feedback & signed update policy endpoints.
-const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://cnb.cool; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 async function route(req, env, trace) {
   const url = new URL(req.url), p = url.pathname;
@@ -88,6 +120,10 @@ async function route(req, env, trace) {
   const pubUpd = /^\/api\/public\/update\/([a-z0-9_-]{1,32})$/.exec(p);
   if (pubUpd && req.method === 'GET') return publicUpdatePolicy(req, env, pubUpd[1]);
   if (p === '/api/public/releases/history' && req.method === 'GET') return publicReleaseHistory(req, env, url);
+  if (p === '/api/public/announcements' && req.method === 'GET') return publicAnnouncementsFeed(req, env);
+  const pubAnnImg = /^\/api\/public\/announcements\/images\/([a-zA-Z0-9._-]{4,80})$/.exec(p);
+  if (pubAnnImg && req.method === 'GET') return publicAnnouncementImage(req, env, pubAnnImg[1]);
+  if (p === '/api/public/announcements/metrics' && req.method === 'POST') return recordAnnouncementMetric(req, env);
   if (p === '/api/public/telemetry/heartbeat' && req.method === 'POST') return submitTelemetryHeartbeat(req, env);
   if (p === '/api/public/telemetry/update-event' && req.method === 'POST') return submitTelemetryUpdateEvent(req, env);
 
@@ -97,9 +133,15 @@ async function route(req, env, trace) {
   if (p === '/api/beta/leave' && req.method === 'POST') return leaveBetaProgram(req, env);
   if (p === '/api/beta/policy' && req.method === 'POST') return getPrivateBetaPolicy(req, env, url);
   if (p === '/api/beta/history' && req.method === 'POST') return getPrivateBetaHistory(req, env);
+  const privateAnnImage = /^\/api\/beta\/announcements\/images\/([a-zA-Z0-9.%_+=-]{32,2048})$/.exec(p);
+  if (privateAnnImage && req.method === 'GET') return privateAnnouncementImage(env, decodeURIComponent(privateAnnImage[1]));
+  if (p === '/api/beta/announcements' && req.method === 'POST') return getPrivateBetaAnnouncements(req, env);
   if (p === '/api/beta/download' && (req.method === 'GET' || req.method === 'HEAD')) return downloadPrivateBetaApk(req, env, url);
 
-  // Tingyu Sound Pro Stage 3/4 AI Tuner & Pro Card Entitlement endpoints
+  const announcementJob = /^\/api\/announcements\/runner\/(bundle|report|image\/([a-zA-Z0-9._-]{4,80}))$/.exec(p);
+  if (announcementJob) return announcementRunner(req, env, announcementJob[2] ? 'image' : announcementJob[1], announcementJob[2]);
+
+  // Tingyu Sound Pro Stage 3/4 AI Tuner, Pro Card Entitlement & Promo Campaign endpoints
   if (p === '/api/ai/tuner/status' && req.method === 'POST') return getAiTunerStatus(req, env);
   if (p === '/api/ai/tuner' && req.method === 'POST') return handleAiTunerRequest(req, env);
   if (p === '/api/pro/redeem' && req.method === 'POST') return redeemProCard(req, env);
@@ -107,6 +149,9 @@ async function route(req, env, trace) {
   if (p === '/api/pro/status' && req.method === 'POST') return getProStatus(req, env);
   if (p === '/api/pro/unbind' && req.method === 'POST') return unbindProDevice(req, env);
   if (p === '/api/pro/reset-recovery' && req.method === 'POST') return resetProRecoveryCode(req, env);
+  if (p === '/api/pro/promo/current' && req.method === 'GET') return getPublicCurrentPromo(req, env);
+  if (p === '/api/pro/promo/status' && req.method === 'POST') return getPromoStatusForDevice(req, env);
+  if (p === '/api/pro/promo/claim' && req.method === 'POST') return claimPromoCampaign(req, env);
 
   // Unified Developer Console static assets & PWA shell
   if (p === '/admin' || p === '/admin/app.js' || p === '/admin/app.css') {
@@ -241,7 +286,30 @@ async function route(req, env, trace) {
 
     // Private Beta management endpoints
     if (p === '/api/admin/beta/overview' && req.method === 'GET') return getAdminBetaOverview(env);
+    if (p === '/api/admin/beta/vault-source' && req.method === 'GET') return role === 'admin' ? getBetaVaultSource(env) : json({ error: 'admin_required' }, 403);
     if (p === '/api/admin/beta/invites' && req.method === 'POST') return createAdminBetaInvite(req, env, role);
+
+    // Operational Announcements & Rich-Text Images
+    if (p === '/api/admin/announcements' && req.method === 'GET') return listAdminAnnouncements(env, role);
+    if (p === '/api/admin/announcements/target-devices' && req.method === 'GET') return listAnnouncementTargetDevices(env, role);
+    const encryptedAnnImage = /^\/api\/admin\/announcements\/encrypted-images\/([a-zA-Z0-9._-]{4,80})$/.exec(p);
+    if (encryptedAnnImage && req.method === 'GET') return adminEncryptedAnnouncementImage(env, encryptedAnnImage[1], role);
+    const adminAnnImage = /^\/api\/admin\/announcements\/images\/([a-zA-Z0-9._-]{4,80})$/.exec(p);
+    if (adminAnnImage && req.method === 'GET') return adminAnnouncementImage(env, adminAnnImage[1], role);
+    if (p === '/api/admin/announcements' && req.method === 'POST') return createAdminAnnouncement(req, env, role);
+    if (p === '/api/admin/announcements/images' && req.method === 'POST') return uploadAnnouncementImage(req, env, role);
+    if (p === '/api/admin/announcements/cnb-bundle' && req.method === 'GET') return role === 'admin' ? getCnbAnnouncementSyncBundle(env, url.origin) : json({ error: 'admin_required' }, 403);
+    if (p === '/api/admin/announcements/sync-cnb' && req.method === 'POST') {
+      if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+      const syncStatus = await dispatchAnnouncementSync(env, true);
+      return json({ status: syncStatus });
+    }
+    if (p === '/api/admin/announcements/sync-report' && req.method === 'POST') return recordAnnouncementCnbSync(req, env, role);
+    const annActionMatch = /^\/api\/admin\/announcements\/([a-zA-Z0-9_-]{4,64})\/(publish|withdraw)$/.exec(p);
+    if (annActionMatch && req.method === 'POST') return publishOrWithdrawAnnouncement(req, env, annActionMatch[1], annActionMatch[2], role);
+    const annItemMatch = /^\/api\/admin\/announcements\/([a-zA-Z0-9_-]{4,64})$/.exec(p);
+    if (annItemMatch && req.method === 'PATCH') return updateAdminAnnouncement(req, env, annItemMatch[1], role);
+    if (annItemMatch && req.method === 'DELETE') return deleteAdminAnnouncement(env, annItemMatch[1], role);
     const betaInviteCancel = /^\/api\/admin\/beta\/invites\/([a-zA-Z0-9_-]{1,64})\/cancel$/.exec(p);
     if (betaInviteCancel && req.method === 'POST') return cancelAdminBetaInvite(env, betaInviteCancel[1], role);
     if (p === '/api/admin/beta/devices/revoke-testers' && req.method === 'POST') return revokeAllTesters(req, env, role);
@@ -273,6 +341,20 @@ async function route(req, env, trace) {
     const proDevUnbind = /^\/api\/admin\/pro\/devices\/([a-zA-Z0-9_-]{1,64})\/unbind$/.exec(p);
     if (proDevUnbind && req.method === 'POST') return adminUnbindProDevice(env, proDevUnbind[1], role);
     if (p === '/api/admin/pro/requests' && req.method === 'GET') return listAdminProRequests(env, url);
+
+    // Tingyu Sound Pro Promo Campaigns Admin endpoints
+    if (p === '/api/admin/pro/promos' && req.method === 'GET') return listAdminPromoCampaigns(env);
+    if (p === '/api/admin/pro/promos' && req.method === 'POST') return saveAdminPromoCampaign(req, env, role, null);
+    const promoClaimsMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})\/claims$/.exec(p);
+    if (promoClaimsMatch && req.method === 'GET') return listAdminPromoClaims(env, promoClaimsMatch[1], url);
+    const promoDraftMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})\/announcement-draft$/.exec(p);
+    if (promoDraftMatch && req.method === 'POST') return createPromoAnnouncementDraft(req, env, promoDraftMatch[1], role);
+    const promoActionMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})\/(publish|pause|resume|end|stop_claims|resume_claims|stop_ai|resume_ai)$/.exec(p);
+    if (promoActionMatch && req.method === 'POST') return mutateAdminPromoCampaign(env, promoActionMatch[1], promoActionMatch[2], role);
+    const promoEditMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})$/.exec(p);
+    if (promoEditMatch && req.method === 'PATCH') return saveAdminPromoCampaign(req, env, role, promoEditMatch[1]);
+    const promoClaimRevokeMatch = /^\/api\/admin\/pro\/promo-claims\/([a-zA-Z0-9_-]{1,64})\/revoke$/.exec(p);
+    if (promoClaimRevokeMatch && req.method === 'POST') return revokeAdminPromoClaim(env, promoClaimRevokeMatch[1], role);
 
     // Feedback & Issue endpoints (100% backward compatible + release linkage)
     if (p === '/api/admin/stats' && req.method === 'GET') return stats(env);
@@ -337,5 +419,6 @@ export default {
     try { await probeAllActiveNodes(env, { force: false }); } catch (e) { console.error('probe_nodes_failed', e?.message); }
     try { await syncOfficialDownloadCounts(env, { force: false }); } catch (e) { console.error('sync_downloads_failed', e?.message); }
     try { await rollupAndPruneTelemetry(env); } catch (e) { console.error('telemetry_rollup_failed', e?.message); }
+    try { await pruneAnnouncementMetricKeys(env); } catch (e) { console.error('prune_ann_metrics_failed', e?.message); }
   },
 };

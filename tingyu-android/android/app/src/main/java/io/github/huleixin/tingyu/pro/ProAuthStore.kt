@@ -35,6 +35,11 @@ data class ProEntitlementRecord(
     val isLifetime: Boolean = false,
     val proExpiresAtMs: Long = 0L,
     val aiCallsRemaining: Int = 0,
+    val paidAiCallsRemaining: Int = 0,
+    val promoAiCallsRemaining: Int = 0,
+    val promoCampaignId: String = "",
+    val promoExpiresAtMs: Long = 0L,
+    val entitlementSource: String = "free", // "free" | "promo_trial" | "paid_pro" | "internal_test"
     val aiTokensRemaining: Int = 0,
     val maxDevices: Int = 2,
     val isInternalTester: Boolean = false,
@@ -42,19 +47,50 @@ data class ProEntitlementRecord(
     val lastVerifiedAtMs: Long = 0L,
 ) {
     fun isCurrentlyPro(nowMs: Long = System.currentTimeMillis()): Boolean =
-        isPro && tier == "pro" && (isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs)
+        isPro && tier == "pro" && (isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs || promoExpiresAtMs > nowMs)
 
-    fun toJson(): JSONObject = JSONObject().apply {
+    fun effectivePromoCallsRemaining(nowMs: Long = System.currentTimeMillis()): Int =
+        if (promoExpiresAtMs > nowMs) promoAiCallsRemaining.coerceAtLeast(0) else 0
+
+    fun effectivePaidCallsRemaining(): Int =
+        if (paidAiCallsRemaining > 0 || entitlementSource == "promo_trial") {
+            paidAiCallsRemaining.coerceAtLeast(0)
+        } else {
+            (aiCallsRemaining - promoAiCallsRemaining).coerceAtLeast(0)
+        }
+
+    fun effectiveAiCallsRemaining(nowMs: Long = System.currentTimeMillis()): Int {
+        if (promoCampaignId.isNotBlank() && promoExpiresAtMs > 0L && promoExpiresAtMs <= nowMs) {
+            return effectivePaidCallsRemaining()
+        }
+        return aiCallsRemaining.coerceAtLeast(0)
+    }
+
+    fun effectiveEntitlementSource(nowMs: Long = System.currentTimeMillis()): String {
+        if (isInternalTester) return "internal_test"
+        if (!isCurrentlyPro(nowMs)) return "free"
+        if (entitlementSource == "promo_trial" && promoExpiresAtMs <= nowMs) return "free"
+        return entitlementSource.ifBlank { "paid_pro" }
+    }
+
+    fun toJson(nowMs: Long = System.currentTimeMillis()): JSONObject = JSONObject().apply {
+        val active = isCurrentlyPro(nowMs)
+        val src = effectiveEntitlementSource(nowMs)
         put("accountId", accountId)
-        put("tier", if (isCurrentlyPro()) "pro" else "free")
-        put("isPro", isCurrentlyPro())
+        put("tier", if (active) "pro" else "free")
+        put("isPro", active)
         put("isLifetime", isLifetime)
         put("proExpiresAt", proExpiresAtMs)
-        put("aiCallsRemaining", aiCallsRemaining)
+        put("aiCallsRemaining", effectiveAiCallsRemaining(nowMs))
+        put("paidAiCallsRemaining", effectivePaidCallsRemaining())
+        put("promoAiCallsRemaining", effectivePromoCallsRemaining(nowMs))
+        put("promoCampaignId", promoCampaignId)
+        put("promoExpiresAt", promoExpiresAtMs)
+        put("entitlementSource", src)
         put("aiTokensRemaining", aiTokensRemaining)
         put("maxDevices", maxDevices)
         put("isInternalTester", isInternalTester)
-        put("workshopAccess", isCurrentlyPro())
+        put("workshopAccess", active && src != "promo_trial" && (workshopAccess || isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs))
         put("lastVerifiedAt", lastVerifiedAtMs)
         put("hasBoundDevice", deviceToken.isNotBlank())
     }
@@ -96,6 +132,11 @@ class ProAuthStore(context: Context) {
             put("isLifetime", record.isLifetime)
             put("proExpiresAtMs", record.proExpiresAtMs)
             put("aiCallsRemaining", record.aiCallsRemaining)
+            put("paidAiCallsRemaining", record.paidAiCallsRemaining)
+            put("promoAiCallsRemaining", record.promoAiCallsRemaining)
+            put("promoCampaignId", record.promoCampaignId)
+            put("promoExpiresAtMs", record.promoExpiresAtMs)
+            put("entitlementSource", record.entitlementSource)
             put("aiTokensRemaining", record.aiTokensRemaining)
             put("maxDevices", record.maxDevices)
             put("isInternalTester", record.isInternalTester)
@@ -123,6 +164,11 @@ class ProAuthStore(context: Context) {
                 isLifetime = obj.optBoolean("isLifetime", false),
                 proExpiresAtMs = obj.optLong("proExpiresAtMs", 0L),
                 aiCallsRemaining = obj.optInt("aiCallsRemaining", 0),
+                paidAiCallsRemaining = obj.optInt("paidAiCallsRemaining", 0),
+                promoAiCallsRemaining = obj.optInt("promoAiCallsRemaining", 0),
+                promoCampaignId = obj.optString("promoCampaignId", ""),
+                promoExpiresAtMs = obj.optLong("promoExpiresAtMs", 0L),
+                entitlementSource = obj.optString("entitlementSource", "free"),
                 aiTokensRemaining = obj.optInt("aiTokensRemaining", 0),
                 maxDevices = obj.optInt("maxDevices", 2),
                 isInternalTester = obj.optBoolean("isInternalTester", false),

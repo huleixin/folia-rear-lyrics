@@ -283,6 +283,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
      * 所以极简页不再因为打开它们而让位/回退 —— 打开前先把上一个工具页收起来。
      */
     private var toolsPage by mutableStateOf("")
+    private var effectsOpenPromoModal by mutableStateOf(false)
     /** 工具页打开时的路由；路由变了就收（从歌曲工具进播放设置的场景）。 */
     private var toolsRoute by mutableStateOf("stage")
     /**
@@ -336,6 +337,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     fun closeNativeTools() {
         if (toolsPage.isEmpty()) return
         toolsPage = ""
+        effectsOpenPromoModal = false
         toolActions.send("toolsClose", 0.0)
     }
     fun collapseStage(reply:(Boolean)->Unit){
@@ -960,6 +962,17 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 "update_check" -> io.github.huleixin.tingyu.update.UpdateManager.getInstance(web.context).checkNowManual()
                 "announcement_center" -> announcementMgr.openCenter()
+                "effects" -> {
+                    announcementMgr.closeCenter()
+                    effectsOpenPromoModal = false
+                    openNativeTools("effects")
+                }
+                "effects_promo" -> {
+                    announcementMgr.closeCenter()
+                    effectsOpenPromoModal = true
+                    openNativeTools("effects")
+                    toolActions.send("effectsPromoRefresh", 0.0)
+                }
             }
         }
         val settingsRoot = !nativeSettingsLayerHeld&&NativeFooterLayout.settingsRoot(destination,pageTarget,settingsRootRequested)
@@ -1787,7 +1800,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         )
                         "effects"->io.github.huleixin.tingyu.minimal.ui.MinimalEffectsSheet(
                             tools=toolsState,light=interfaceLight,actions=toolActions,
-                            onClose={closeNativeTools()},
+                            onClose={effectsOpenPromoModal=false;closeNativeTools()},
+                            initialShowPromoDialog=effectsOpenPromoModal,
+                            onPromoDialogConsumed={effectsOpenPromoModal=false},
                         )
                         "lyrics"->io.github.huleixin.tingyu.minimal.ui.MinimalLyricsToolsSheet(
                             tools=toolsState,light=interfaceLight,actions=toolActions,transport=minimalCommands,

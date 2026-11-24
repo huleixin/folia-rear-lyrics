@@ -7,10 +7,46 @@ import {signed} from '../src/security.mjs';
 
 // Real SQLite SQL/transactions plus a fault-injectable R2 adapter; not a cloud test.
 export function fixture(){
-  const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+readFileSync(new URL('../migrations/0001_feedback.sql',import.meta.url),'utf8')+readFileSync(new URL('../migrations/0002_metrics.sql',import.meta.url),'utf8')+readFileSync(new URL('../migrations/0003_release_console.sql',import.meta.url),'utf8')+readFileSync(new URL('../migrations/0004_telemetry_and_downloads.sql',import.meta.url),'utf8')+readFileSync(new URL('../migrations/0005_private_beta.sql',import.meta.url),'utf8'));
+  const sql=new DatabaseSync(':memory:');
+  const migrations = [
+    '../migrations/0001_feedback.sql',
+    '../migrations/0002_metrics.sql',
+    '../migrations/0003_release_console.sql',
+    '../migrations/0004_telemetry_and_downloads.sql',
+    '../migrations/0005_private_beta.sql',
+    '../migrations/0006_ai_tuner.sql',
+    '../migrations/0007_pro_cards_and_ai.sql',
+    '../migrations/0008_announcements_and_dual_node.sql',
+    '../migrations/0008_pro_admin_enhancements.sql',
+    '../migrations/0009_announcement_image_visibility.sql',
+    '../migrations/0011_pro_promo_campaigns.sql',
+  ];
+  sql.exec('PRAGMA foreign_keys=ON;'+migrations.map(m=>readFileSync(new URL(m,import.meta.url),'utf8')).join('\n'));
   sql.exec("UPDATE settings SET value='true' WHERE key='uploads_enabled'");
   let failFinalize=false;const objects=new Map();
-  const DB={prepare(query){let args=[];return {bind(...a){args=a;return this;},async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){if(failFinalize&&query.includes("SET phase='ready'")){failFinalize=false;throw Error('injected');}const r=sql.prepare(query).run(...args);return {meta:{changes:Number(r.changes)}};}};},async batch(items){sql.exec('BEGIN');try{const out=[];for(const i of items)out.push(await i.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+  const DB={
+    prepare(query){
+      let args=[];
+      return {
+        bind(...a){args=a;return this;},
+        async first(){return sql.prepare(query).get(...args)??null;},
+        async all(){return {results:sql.prepare(query).all(...args)};},
+        execute(){
+          if(failFinalize&&query.includes("SET phase='ready'")){failFinalize=false;throw Error('injected');}
+          const stmt = sql.prepare(query);
+          const trimmed = query.trim().toUpperCase();
+          if (/\bRETURNING\b/.test(trimmed)) {
+            const row = stmt.get(...args) ?? null;
+            return { results: row ? [row] : [], meta: { changes: row ? 1 : 0 } };
+          }
+          const r=stmt.run(...args);
+          return {meta:{changes:Number(r.changes)}};
+        },
+        async run(){return this.execute();}
+      };
+    },
+    async batch(items){sql.exec('BEGIN');try{const out=items.map(i=>i.execute());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}
+  };
   const bucket={failPut:false,failDelete:false,async put(key,body){if(this.failPut)throw Error('injected');objects.set(key,{body:Buffer.from(body),uploaded:new Date()});},async get(key,opts){const o=objects.get(key);if(!o)return null;if(opts?.range){const {offset=0,length=o.body.byteLength}=opts.range;return {body:new Uint8Array(o.body).slice(offset,offset+length),arrayBuffer:async()=>new Uint8Array(o.body).slice(offset,offset+length).buffer};}return {body:new Uint8Array(o.body),arrayBuffer:async()=>new Uint8Array(o.body).buffer};},async delete(key){if(this.failDelete)throw Error('injected');objects.delete(key);},async list({prefix,cursor,limit}){const all=[...objects].filter(([k])=>k.startsWith(prefix)).sort(),start=Number(cursor)||0;return {objects:all.slice(start,start+limit).map(([key,o])=>({key,uploaded:o.uploaded})),truncated:all.length>start+limit,cursor:String(start+limit)};}};
   const env={DB,LOGS_BUCKET:bucket,FEEDBACK_READ_TOKEN:'test-read-only-not-a-secret',FEEDBACK_ADMIN_TOKEN:'test-admin-only-not-a-secret',UPLOADS_ENABLED:'true',POW_BITS:'16',DAILY_UPLOAD_LIMIT:'100',STORAGE_LIMIT_BYTES:'268435456'};
   const call=(path,options={})=>worker.fetch(new Request('https://test.invalid'+path,options),env);

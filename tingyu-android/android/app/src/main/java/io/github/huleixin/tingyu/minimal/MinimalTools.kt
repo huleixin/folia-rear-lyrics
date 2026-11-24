@@ -98,11 +98,39 @@ data class MinimalProEntitlementState(
     val isLifetime: Boolean = false,
     val proExpiresAt: Long = 0L,
     val aiCallsRemaining: Int = 0,
+    val paidAiCallsRemaining: Int = 0,
+    val promoAiCallsRemaining: Int = 0,
+    val promoExpiresAt: Long = 0L,
+    val entitlementSource: String = "free",
+    val isInternalTester: Boolean = false,
     val hasBoundDevice: Boolean = false,
     val busy: Boolean = false,
     val notice: String = "",
     val error: String = "",
     val recoveryCode: String = "",
+)
+
+/** 限免体验活动状态（完全由服务端 D1 驱动，关闭时不显示活动入口）。 */
+data class MinimalPromoCampaignState(
+    val visible: Boolean = false,
+    val active: Boolean = false,
+    val claimed: Boolean = false,
+    val aiEnabled: Boolean = false,
+    val claimPaused: Boolean = false,
+    val campaignId: String = "",
+    val name: String = "",
+    val subtitle: String = "",
+    val description: String = "",
+    val maxClaims: Int = 0,
+    val claimedCount: Int = 0,
+    val remainingClaims: Int = 0,
+    val trialDays: Int = 7,
+    val aiCallsPerClaim: Int = 2,
+    val startsAt: Long = 0L,
+    val endsAt: Long = 0L,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val error: String = "",
 )
 
 /** 效果器页的投影。 */
@@ -122,6 +150,7 @@ data class MinimalEffectsState(
     val userRecipes: List<MinimalUserRecipeItem> = emptyList(),
     val aiTuner: MinimalAiTunerState = MinimalAiTunerState(),
     val pro: MinimalProEntitlementState = MinimalProEntitlementState(),
+    val promo: MinimalPromoCampaignState = MinimalPromoCampaignState(),
 )
 
 /** 歌词工具页的投影。 */
@@ -321,11 +350,38 @@ data class MinimalTools(
                 isLifetime = proJson?.optBoolean("isLifetime", false) ?: false,
                 proExpiresAt = proJson?.optLong("proExpiresAt", 0L) ?: 0L,
                 aiCallsRemaining = proJson?.optInt("aiCallsRemaining", 0) ?: 0,
+                paidAiCallsRemaining = proJson?.optInt("paidAiCallsRemaining", 0) ?: 0,
+                promoAiCallsRemaining = proJson?.optInt("promoAiCallsRemaining", 0) ?: 0,
+                promoExpiresAt = proJson?.optLong("promoExpiresAt", 0L) ?: 0L,
+                entitlementSource = proJson?.optString("entitlementSource", "free") ?: "free",
+                isInternalTester = proJson?.optBoolean("isInternalTester", false) ?: false,
                 hasBoundDevice = proJson?.optBoolean("hasBoundDevice", false) ?: false,
                 busy = proJson?.optBoolean("busy", false) ?: false,
                 notice = proJson?.optString("notice", "") ?: "",
                 error = proJson?.optString("error", "") ?: "",
                 recoveryCode = proJson?.optString("recoveryCode", "") ?: "",
+            )
+            val promoJson = effectsJson.optJSONObject("promo")
+            val promoState = MinimalPromoCampaignState(
+                visible = promoJson?.optBoolean("visible", false) ?: false,
+                active = promoJson?.optBoolean("active", false) ?: false,
+                claimed = promoJson?.optBoolean("claimed", false) ?: false,
+                aiEnabled = promoJson?.optBoolean("aiEnabled", false) ?: false,
+                claimPaused = promoJson?.optBoolean("claimPaused", false) ?: false,
+                campaignId = promoJson?.optString("campaignId", "") ?: "",
+                name = promoJson?.optString("name", "") ?: "",
+                subtitle = promoJson?.optString("subtitle", "") ?: "",
+                description = promoJson?.optString("description", "") ?: "",
+                maxClaims = promoJson?.optInt("maxClaims", 0) ?: 0,
+                claimedCount = promoJson?.optInt("claimedCount", 0) ?: 0,
+                remainingClaims = promoJson?.optInt("remainingClaims", 0) ?: 0,
+                trialDays = promoJson?.optInt("trialDays", 7) ?: 7,
+                aiCallsPerClaim = promoJson?.optInt("aiCallsPerClaim", 2) ?: 2,
+                startsAt = promoJson?.optLong("startsAt", 0L) ?: 0L,
+                endsAt = promoJson?.optLong("endsAt", 0L) ?: 0L,
+                busy = promoJson?.optBoolean("busy", false) ?: false,
+                notice = promoJson?.optString("notice", "") ?: "",
+                error = promoJson?.optString("error", "") ?: "",
             )
             val effects = MinimalEffectsState(
                 enabled = effectsJson.optBoolean("enabled", false),
@@ -342,6 +398,7 @@ data class MinimalTools(
                 userRecipes = userRecipeList,
                 aiTuner = aiTunerState,
                 pro = proState,
+                promo = promoState,
             )
             val sources = ArrayList<Pair<String, String>>()
             val sourcesRaw = lyricsJson.optJSONArray("sources")

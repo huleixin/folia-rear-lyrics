@@ -73,9 +73,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.huleixin.tingyu.minimal.MinimalAiTunerState
 import io.github.huleixin.tingyu.minimal.MinimalPlayerCommands
 import io.github.huleixin.tingyu.minimal.MinimalProEntitlementState
+import io.github.huleixin.tingyu.minimal.MinimalPromoCampaignState
 import io.github.huleixin.tingyu.minimal.MinimalQualityOption
 import io.github.huleixin.tingyu.minimal.MinimalToolActions
 import io.github.huleixin.tingyu.minimal.MinimalTools
@@ -505,6 +508,8 @@ fun MinimalEffectsSheet(
     light: Boolean,
     actions: MinimalToolActions,
     onClose: () -> Unit,
+    initialShowPromoDialog: Boolean = false,
+    onPromoDialogConsumed: () -> Unit = {},
 ) {
     val theme = toolsTheme(light)
     val effects = tools.effects
@@ -519,6 +524,14 @@ fun MinimalEffectsSheet(
     var showAiTuner by remember { mutableStateOf(false) }
     var showOfficialDetail by remember { mutableStateOf(false) }
     var showUserRecipes by remember { mutableStateOf(false) }
+    var showPromoDialog by remember { mutableStateOf(initialShowPromoDialog) }
+    LaunchedEffect(initialShowPromoDialog) {
+        if (initialShowPromoDialog) {
+            showPromoDialog = true
+            actions.send("effectsPromoRefresh", 0.0)
+            onPromoDialogConsumed()
+        }
+    }
     // 快照 → 本地：只同步没有被拖的条目。version 相同时 gains 内容可能仍变（对比自身）。
     LaunchedEffect(tools) {
         effects.gains.forEachIndexed { index, gain -> if (index < 10 && index != draggingBand) localGains[index] = gain }
@@ -618,10 +631,42 @@ fun MinimalEffectsSheet(
                 }
             }
 
-            // 2. 官方 Pro 声境（首页核心模块：标题 + 右上角自然/鲜明 + 等高 2×2 卡片）。
+            // 2. 官方 Pro 声境（首页核心模块：标题 + 限免体验入口（活动开启时可见）+ 右上角自然/鲜明 + 等高 2×2 卡片）。
             if (effects.officialSoundscapes.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("官方 Pro 声境", color = theme.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "官方 Pro 声境",
+                        color = theme.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    if (effects.promo.visible) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(theme.accent.copy(alpha = if (effects.promo.claimed) 0.10f else 0.14f))
+                                .border(
+                                    1.dp,
+                                    theme.accent.copy(alpha = if (effects.promo.claimed) 0.32f else 0.48f),
+                                    RoundedCornerShape(999.dp),
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { showPromoDialog = true }
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                "限免体验",
+                                color = theme.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     Spacer(Modifier.weight(1f))
                     Row(
                         Modifier
@@ -1178,6 +1223,23 @@ fun MinimalEffectsSheet(
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+        if (showPromoDialog) {
+            PromoCampaignDialog(
+                theme = theme,
+                promo = effects.promo,
+                pro = effects.pro,
+                onClaim = {
+                    if (!effects.promo.busy && effects.promo.active && !effects.promo.claimed) {
+                        actions.sendText("effectsPromoClaim", effects.promo.campaignId)
+                    }
+                },
+                onUseAiNow = {
+                    showPromoDialog = false
+                    showAiTuner = true
+                },
+                onDismiss = { showPromoDialog = false },
+            )
         }
     }
 }
@@ -2246,7 +2308,14 @@ private fun ProEntitlementCard(
         }
 
         val expiryLabel = when {
-            !pro.isPro -> "兑换卡密即可解锁官方声境鲜明模式与云端豆包 AI 调音权益。"
+            !pro.isPro -> "兑换卡密或参与限免活动，即可解锁官方声境鲜明模式与云端 AI 调音权益。"
+            pro.entitlementSource == "promo_trial" -> {
+                val promoEnd = if (pro.promoExpiresAt > 0L) pro.promoExpiresAt else pro.proExpiresAt
+                val dateText = if (promoEnd > 0L) {
+                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(promoEnd))
+                } else "活动期间"
+                "限免体验生效中 · 有效期至 $dateText（含官方鲜明声境与赠送 AI 调音，到期后已保存配方永久免费）。"
+            }
             pro.isLifetime -> "永久 Pro 权益生效中，含官方声境鲜明模式与声境工坊预留权益。"
             pro.proExpiresAt > 0L -> "有效期至 ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(pro.proExpiresAt))}，含官方声境鲜明模式与声境工坊预留权益。"
             else -> "Pro 权益生效中，含官方声境鲜明模式与声境工坊预留权益。"
@@ -2417,6 +2486,185 @@ private fun ProEntitlementCard(
                     }
                 }
             }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromoCampaignDialog(
+    theme: ToolsTheme,
+    promo: MinimalPromoCampaignState,
+    pro: MinimalProEntitlementState,
+    onClaim: () -> Unit,
+    onUseAiNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dateFmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA) }
+    val validText = remember(promo.startsAt, promo.endsAt) {
+        val start = if (promo.startsAt > 0L) dateFmt.format(java.util.Date(promo.startsAt)) else "即日"
+        val end = if (promo.endsAt > 0L) dateFmt.format(java.util.Date(promo.endsAt)) else "名额领完或活动结束"
+        "$start ～ $end"
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(theme.surface)
+                .border(1.dp, theme.line, RoundedCornerShape(20.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            promo.name.ifBlank { "听屿音效 Pro · 限免体验活动" },
+                            color = theme.text,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                        )
+                    }
+                    if (promo.subtitle.isNotBlank()) {
+                        Text(promo.subtitle, color = theme.muted, fontSize = 11.5.sp, lineHeight = 16.sp)
+                    }
+                }
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("✕", color = theme.muted, fontSize = 14.sp)
+                }
+            }
+
+            if (!promo.active) {
+                Text(
+                    "当前暂无开放中的限免体验活动，原有免费音效及已保存配方均可正常使用。",
+                    color = theme.muted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "高级声境" to "${promo.trialDays} 天",
+                        "赠送 AI" to "${promo.aiCallsPerClaim} 次",
+                        "剩余名额" to "${promo.remainingClaims}/${promo.maxClaims}",
+                    ).forEach { (k, v) ->
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(theme.card)
+                                .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 9.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(k, color = theme.muted, fontSize = 10.5.sp, maxLines = 1)
+                            Text(v, color = theme.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(theme.card)
+                        .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text("活动有效期：$validText", color = theme.text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        promo.description.ifBlank { "赠送 AI 次数不每日刷新；体验期满或活动结束后，已保存的个人音效配方永久免费可用。" },
+                        color = theme.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+
+                if (pro.isPro || pro.isInternalTester) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(theme.accent.copy(alpha = 0.09f))
+                            .border(1.dp, theme.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                    ) {
+                        val tierTag = when {
+                            pro.isInternalTester -> "内部测试"
+                            pro.isLifetime -> "永久 Pro"
+                            pro.entitlementSource == "promo_trial" -> "活动体验"
+                            else -> "正式 Pro"
+                        }
+                        Text(
+                            "你当前已持有「$tierTag」权益，领取活动不会降低或覆盖原有权益。",
+                            color = theme.accent,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
+            }
+
+            if (promo.error.isNotEmpty()) {
+                Text(promo.error, color = Color(0xFFE5534B), fontSize = 11.5.sp, lineHeight = 16.sp)
+            } else if (promo.notice.isNotEmpty()) {
+                Text(promo.notice, color = theme.accent, fontSize = 11.5.sp, lineHeight = 16.sp)
+            }
+
+            if (promo.active) {
+                val canClaim = !promo.claimed && !promo.busy && !promo.claimPaused && promo.remainingClaims > 0
+                val ctaLabel = when {
+                    promo.claimed -> "已领取 · 立即前往 AI 调音师"
+                    promo.busy -> "正在领取…"
+                    promo.claimPaused -> "当前已暂停领取"
+                    promo.remainingClaims <= 0 -> "本期限免名额已领完"
+                    else -> "立即领取"
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (promo.claimed || canClaim) theme.accent.copy(alpha = 0.16f) else theme.card)
+                        .border(
+                            1.dp,
+                            if (promo.claimed || canClaim) theme.accent.copy(alpha = 0.55f) else theme.line,
+                            RoundedCornerShape(12.dp),
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = promo.claimed || canClaim,
+                        ) {
+                            if (promo.claimed) onUseAiNow() else onClaim()
+                        }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        ctaLabel,
+                        color = if (promo.claimed || canClaim) theme.accent else theme.muted,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }

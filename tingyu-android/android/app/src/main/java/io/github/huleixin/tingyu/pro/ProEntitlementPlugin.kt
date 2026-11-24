@@ -68,6 +68,23 @@ class ProEntitlementPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun getPromoStatus(call: PluginCall) {
+        scope.launch {
+            val res = manager.getPromoStatus()
+            call.resolve(JSObject.fromJSONObject(res))
+        }
+    }
+
+    @PluginMethod
+    fun claimPromoCampaign(call: PluginCall) {
+        val campaignId = call.getString("campaignId").orEmpty()
+        scope.launch {
+            val res = manager.claimPromoCampaign(campaignId)
+            call.resolve(JSObject.fromJSONObject(res))
+        }
+    }
+
+    @PluginMethod
     fun callCloudAi(call: PluginCall) {
         val raw = call.getString("payloadJson").orEmpty()
         val payload = try { JSONObject(raw) } catch (_: Throwable) {

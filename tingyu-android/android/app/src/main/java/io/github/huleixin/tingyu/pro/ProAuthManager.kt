@@ -99,6 +99,46 @@ class ProAuthManager(
         postSigned("/api/pro/reset-recovery", JSONObject(), baseUrls)
     }
 
+    suspend fun getPromoStatus(
+        baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val existing = store.loadEntitlement()
+        val res = if (existing.deviceToken.isNotBlank()) {
+            postSigned("/api/pro/promo/status", JSONObject(), baseUrls)
+        } else {
+            val payload = JSONObject().put("installId", store.getOrCreateProInstallId())
+            postUnsigned("/api/pro/promo/status", payload.toString(), baseUrls)
+        }
+        if (res.optBoolean("ok", false) && res.has("entitlement")) {
+            persistServerEntitlement(res)
+        }
+        res
+    }
+
+    suspend fun claimPromoCampaign(
+        campaignId: String = "",
+        baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            if (campaignId.isNotBlank()) put("campaignId", campaignId.trim())
+            put("installId", store.getOrCreateProInstallId())
+            put("publicKeySpki", store.getOrCreateDevicePublicKeySpki())
+            put("deviceModel", Build.MODEL ?: "Android")
+            put("appVersionName", BuildConfig.VERSION_NAME)
+            put("appVersionCode", BuildConfig.VERSION_CODE)
+        }
+        val existing = store.loadEntitlement()
+        val res = if (existing.deviceToken.isNotBlank()) {
+            postSigned("/api/pro/promo/claim", payload, baseUrls)
+        } else {
+            postUnsigned("/api/pro/promo/claim", payload.toString(), baseUrls)
+        }
+        if (res.optBoolean("ok", false)) {
+            persistServerEntitlement(res)
+        }
+        res
+    }
+
     suspend fun callProtectedAiTuner(
         payload: JSONObject,
         baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
@@ -107,7 +147,16 @@ class ProAuthManager(
         if (res.optBoolean("ok", false) && res.has("remainingQuota")) {
             val existing = store.loadEntitlement()
             val nextCalls = res.optInt("remainingQuota", existing.aiCallsRemaining).coerceAtLeast(0)
-            store.saveEntitlement(existing.copy(aiCallsRemaining = nextCalls, lastVerifiedAtMs = System.currentTimeMillis()))
+            val updated = if (existing.entitlementSource == "promo_trial") {
+                existing.copy(
+                    aiCallsRemaining = nextCalls,
+                    promoAiCallsRemaining = nextCalls,
+                    lastVerifiedAtMs = System.currentTimeMillis(),
+                )
+            } else {
+                existing.copy(aiCallsRemaining = nextCalls, lastVerifiedAtMs = System.currentTimeMillis())
+            }
+            store.saveEntitlement(updated)
         }
         res
     }
@@ -116,22 +165,34 @@ class ProAuthManager(
         val ent = res.optJSONObject("entitlement") ?: return
         val existing = store.loadEntitlement()
         val nextToken = res.optString("deviceToken", "").ifBlank { existing.deviceToken }
-        store.saveEntitlement(
-            ProEntitlementRecord(
-                accountId = ent.optString("accountId", existing.accountId),
-                deviceToken = nextToken,
-                tier = ent.optString("tier", "free"),
-                isPro = ent.optBoolean("isPro", false),
-                isLifetime = ent.optBoolean("isLifetime", false),
-                proExpiresAtMs = ent.optLong("proExpiresAt", 0L),
-                aiCallsRemaining = ent.optInt("aiCallsRemaining", 0),
-                aiTokensRemaining = ent.optInt("aiTokensRemaining", 0),
-                maxDevices = ent.optInt("maxDevices", 2),
-                isInternalTester = ent.optBoolean("isInternalTester", false),
-                workshopAccess = ent.optBoolean("workshopAccess", false),
-                lastVerifiedAtMs = System.currentTimeMillis(),
-            ),
+        val totalCalls = ent.optInt("aiCallsRemaining", 0)
+        val promoCalls = ent.optInt("promoAiCallsRemaining", 0)
+        val paidCalls = if (ent.has("paidAiCallsRemaining")) {
+            ent.optInt("paidAiCallsRemaining", 0)
+        } else {
+            (totalCalls - promoCalls).coerceAtLeast(0)
+        }
+        val record = ProEntitlementRecord(
+            accountId = ent.optString("accountId", existing.accountId),
+            deviceToken = nextToken,
+            tier = ent.optString("tier", "free"),
+            isPro = ent.optBoolean("isPro", false),
+            isLifetime = ent.optBoolean("isLifetime", false),
+            proExpiresAtMs = ent.optLong("proExpiresAt", 0L),
+            aiCallsRemaining = totalCalls,
+            paidAiCallsRemaining = paidCalls,
+            promoAiCallsRemaining = promoCalls,
+            promoCampaignId = ent.optString("promoCampaignId", ""),
+            promoExpiresAtMs = ent.optLong("promoExpiresAt", 0L),
+            entitlementSource = ent.optString("entitlementSource", "free"),
+            aiTokensRemaining = ent.optInt("aiTokensRemaining", 0),
+            maxDevices = ent.optInt("maxDevices", 2),
+            isInternalTester = ent.optBoolean("isInternalTester", false),
+            workshopAccess = ent.optBoolean("workshopAccess", false),
+            lastVerifiedAtMs = System.currentTimeMillis(),
         )
+        store.saveEntitlement(record)
+        res.put("entitlement", record.toJson())
     }
 
     private fun postUnsigned(path: String, bodyJson: String, baseUrls: List<String>): JSONObject {

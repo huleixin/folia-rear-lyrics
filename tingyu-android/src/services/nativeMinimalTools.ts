@@ -137,11 +137,37 @@ export type NativeToolsSnapshot = {
             isLifetime: boolean;
             proExpiresAt: number;
             aiCallsRemaining: number;
+            paidAiCallsRemaining: number;
+            promoAiCallsRemaining: number;
+            promoExpiresAt: number;
+            entitlementSource: 'free' | 'promo_trial' | 'paid_pro' | 'internal_test';
+            isInternalTester: boolean;
             hasBoundDevice: boolean;
             busy: boolean;
             notice: string;
             error: string;
             recoveryCode: string;
+        };
+        promo: {
+            visible: boolean;
+            active: boolean;
+            claimed: boolean;
+            aiEnabled: boolean;
+            claimPaused: boolean;
+            campaignId: string;
+            name: string;
+            subtitle: string;
+            description: string;
+            maxClaims: number;
+            claimedCount: number;
+            remainingClaims: number;
+            trialDays: number;
+            aiCallsPerClaim: number;
+            startsAt: number;
+            endsAt: number;
+            busy: boolean;
+            notice: string;
+            error: string;
         };
     };
     lyrics: {
@@ -334,11 +360,37 @@ function buildEffectsSnapshot() {
             isLifetime: state.proEntitlement.isLifetime,
             proExpiresAt: state.proEntitlement.proExpiresAt,
             aiCallsRemaining: state.proEntitlement.aiCallsRemaining,
+            paidAiCallsRemaining: state.proEntitlement.paidAiCallsRemaining ?? 0,
+            promoAiCallsRemaining: state.proEntitlement.promoAiCallsRemaining ?? 0,
+            promoExpiresAt: state.proEntitlement.promoExpiresAt ?? 0,
+            entitlementSource: state.proEntitlement.entitlementSource ?? (state.proEntitlement.isInternalTester ? 'internal_test' : state.proEntitlement.isPro ? 'paid_pro' : 'free'),
+            isInternalTester: state.proEntitlement.isInternalTester,
             hasBoundDevice: state.proEntitlement.hasBoundDevice,
             busy: state.proBusy,
             notice: state.proNotice ?? '',
             error: state.proError ?? '',
             recoveryCode: state.proRecoveryCode ?? '',
+        },
+        promo: {
+            visible: state.proPromo.visible,
+            active: state.proPromo.active,
+            claimed: state.proPromo.claimed,
+            aiEnabled: state.proPromo.aiEnabled,
+            claimPaused: state.proPromo.claimPaused,
+            campaignId: state.proPromo.campaignId,
+            name: state.proPromo.name,
+            subtitle: state.proPromo.subtitle,
+            description: state.proPromo.description,
+            maxClaims: state.proPromo.maxClaims,
+            claimedCount: state.proPromo.claimedCount,
+            remainingClaims: state.proPromo.remainingClaims,
+            trialDays: state.proPromo.trialDays,
+            aiCallsPerClaim: state.proPromo.aiCallsPerClaim,
+            startsAt: state.proPromo.startsAt,
+            endsAt: state.proPromo.endsAt,
+            busy: state.proPromo.busy,
+            notice: state.proPromo.notice,
+            error: state.proPromo.error,
         },
     };
 }
@@ -538,7 +590,10 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
                     syncNativeTools();
                 });
             } else if (pageOpen === 'effects') {
-                void useAudioSettingsStore.getState().handleSyncNativeProStatus().then(() => {
+                void Promise.all([
+                    useAudioSettingsStore.getState().handleSyncNativeProStatus(),
+                    useAudioSettingsStore.getState().handleRefreshPromoStatus(),
+                ]).then(() => {
                     lastSent = '';
                     syncNativeTools();
                 });
@@ -792,6 +847,22 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         }
         case 'effectsProResetRecovery': {
             void useAudioSettingsStore.getState().handleResetProRecoveryCode().then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsPromoRefresh': {
+            void useAudioSettingsStore.getState().handleRefreshPromoStatus().then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            return true;
+        }
+        case 'effectsPromoClaim': {
+            void useAudioSettingsStore.getState().handleClaimPromoCampaign(text).then(() => {
                 lastSent = '';
                 syncNativeTools();
             });
