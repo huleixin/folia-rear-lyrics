@@ -10,6 +10,15 @@ import {
 } from '../../../src/audio/aiTunerEngine';
 import { requestAiTunerGeneration } from '../../../src/audio/aiTunerClient';
 import { resolveDisplaySoundEffectName } from '../../../src/audio/soundRecipe';
+import { createFreeEntitlementSnapshot } from '../../../src/audio/proEntitlementStore';
+import {
+    createInitialSoundRecipeCollection,
+    deleteSoundRecipeFromCollection,
+    readStoredSoundRecipeCollection,
+    renameSoundRecipeInCollection,
+    writeStoredSoundRecipeCollection,
+} from '../../../src/audio/soundRecipeStore';
+import { DEFAULT_AUDIO_EQUALIZER_SETTINGS, writeStoredAudioEqualizerSettings } from '../../../src/utils/audioEqualizer';
 import { useAudioSettingsStore } from '../../../src/stores/useAudioSettingsStore';
 import { registerNativeTools, runNativeToolsAction } from '../../../src/services/nativeMinimalTools';
 
@@ -164,33 +173,133 @@ describe('听屿音效 Pro 第三阶段 · AI 智能调音师', () => {
         expect(saved?.source).toBe('ai');
     });
 
-    it('自由调音支持基于当前已生成配方连续追加微调，且「当前音效」只返回可理解中文名', async () => {
-        await useAudioSettingsStore.getState().handleSubmitAiFreePrompt('像在小型 Livehouse 听歌');
-        const firstHist = useAudioSettingsStore.getState().aiTunerSession.history;
-        const baseRecipe = firstHist[firstHist.length - 1]?.recipe;
-        expect(baseRecipe).toBeDefined();
-        expect(baseRecipe!.params.effects.width).toBeGreaterThan(1.2);
+    it('迁移的原自定义方案支持应用、重命名与删除，删除后重启不恢复且不破坏免费 EQ 槽位，内置配方受保护', () => {
+        const legacyEq = {
+            ...DEFAULT_AUDIO_EQUALIZER_SETTINGS,
+            enabled: true,
+            preset: 'custom1' as const,
+            gains: [2, 1, 0, 0, 0, 1, 2, 1, 0, 0],
+            customSlots: [
+                { gains: [2, 1, 0, 0, 0, 1, 2, 1, 0, 0], effects: DEFAULT_AUDIO_EQUALIZER_SETTINGS.effects },
+                { gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], effects: DEFAULT_AUDIO_EQUALIZER_SETTINGS.effects },
+            ],
+        };
+        writeStoredAudioEqualizerSettings(legacyEq);
+        const initial = createInitialSoundRecipeCollection(legacyEq, 1000);
+        const migrated = initial.recipes.find(r => r.id === 'migrated-custom1');
+        expect(migrated).toBeDefined();
+        expect(migrated?.name).toBe('原自定义方案 1');
 
-        // 追加“再温柔一点”：必须基于 Livehouse 当前配方追加，不推翻声场宽度
-        await useAudioSettingsStore.getState().handleContinueAiPrompt('温柔一点');
-        const nextHist = useAudioSettingsStore.getState().aiTunerSession.history;
-        expect(nextHist.length).toBe(firstHist.length + 1);
-        const refinedRecipe = nextHist[nextHist.length - 1]?.recipe;
-        expect(refinedRecipe!.params.effects.width).toBeGreaterThan(1.2);
-        expect(refinedRecipe!.params.effects.lowpass).toBeLessThanOrEqual(13800);
+        // 重命名迁移配方
+        const renamed = renameSoundRecipeInCollection(initial, 'migrated-custom1', '深夜吉他定制');
+        expect(renamed.ok).toBe(true);
+        if (!renamed.ok) throw new Error('rename failed');
+        expect(renamed.recipe.name).toBe('深夜吉他定制');
 
-        // 当前音效展示名称不允许暴露 CUSTOM1 / official-galaxy 等内部标识
-        expect(resolveDisplaySoundEffectName(
-            { enabled: true, preset: 'custom1', bypass: false },
-            { id: 'official-galaxy', name: '银河漫游' },
-        )).toBe('银河漫游');
-        expect(resolveDisplaySoundEffectName(
-            { enabled: true, preset: 'custom1', bypass: false },
-            null,
-        )).toBe('自定义方案 1');
-        expect(resolveDisplaySoundEffectName(
-            { enabled: false, preset: 'custom1', bypass: false },
-            null,
-        )).toBe('已关闭（原声）');
+        // 删除正在使用的迁移配方：安全切换回 builtin-flat，且不允许删除内置/官方配方
+        expect(deleteSoundRecipeFromCollection(renamed.state, 'builtin-flat').ok).toBe(false);
+        expect(deleteSoundRecipeFromCollection(renamed.state, 'official-galaxy').ok).toBe(false);
+        const deleted = deleteSoundRecipeFromCollection(renamed.state, 'migrated-custom1');
+        expect(deleted.ok).toBe(true);
+        if (!deleted.ok) throw new Error('delete failed');
+        expect(deleted.state.activeRecipeId).toBe('builtin-flat');
+        expect(deleted.state.recipes.some(r => r.id === 'migrated-custom1')).toBe(false);
+        writeStoredSoundRecipeCollection(deleted.state);
+
+        // 模拟应用重启重新读取与重新迁移：原自定义方案 1 不得复活，且原有 customSlots[0] 保持完好
+        const afterRestart = readStoredSoundRecipeCollection();
+        expect(afterRestart.recipes.some(r => r.id === 'migrated-custom1')).toBe(false);
+        const reMigrated = createInitialSoundRecipeCollection(legacyEq, 2000);
+        expect(reMigrated.recipes.some(r => r.id === 'migrated-custom1')).toBe(false);
+        expect(legacyEq.customSlots[0].gains[0]).toBe(2);
+    });
+
+    it('未授权免费用户严格禁止调用豆包或静态回退冒充 AI 生成；已授权 Pro 支持多选生成、连续追加、额度扣减与全流程操作', async () => {
+        // 1. 免费用户发起统一 AI 生成：必须被拦并给出明确权限提示，绝不静默本地回退
+        useAudioSettingsStore.setState({ proEntitlement: createFreeEntitlementSnapshot() });
+        const histBefore = useAudioSettingsStore.getState().aiTunerSession.history.length;
+        await useAudioSettingsStore.getState().handleSubmitAiFreePrompt('期望听感：像在演唱会');
+        expect(useAudioSettingsStore.getState().aiTunerError).toContain('卡密');
+        expect(useAudioSettingsStore.getState().aiTunerSession.history.length).toBe(histBefore);
+
+        // 2. 有效 Pro 用户：首次多选生成 -> 试听 -> 连续追加（携带 baseRecipe）-> 失败保留 -> 撤销恢复 -> 保存/重命名/删除
+        const proEnt = {
+            ...createFreeEntitlementSnapshot(),
+            accountId: 'pro_test_user',
+            tier: 'pro' as const,
+            isPro: true,
+            isLifetime: true,
+            isInternalTester: true,
+            aiCallsRemaining: 5,
+            hasBoundDevice: true,
+        };
+        useAudioSettingsStore.setState({ proEntitlement: proEnt });
+
+        const seenBodies: Array<Record<string, unknown>> = [];
+        let callIdx = 0;
+        const mockFetch = vi.fn().mockImplementation(async (_url, init) => {
+            callIdx += 1;
+            if (init?.body) seenBodies.push(JSON.parse(String(init.body)));
+            if (callIdx === 1) {
+                return new Response(JSON.stringify({
+                    ok: true,
+                    remainingQuota: 4,
+                    recipe: {
+                        name: 'Live 环绕人声',
+                        explanation: '拓宽现场声场并让主唱更靠前。',
+                        gains: [1, 0, -1, 0, 2, 2.5, 1.5, 1, 1.5, 1],
+                        effects: { highpass: 35, lowpass: 18500, drive: 0.05, crush: 0, wow: 0, noise: 0, width: 1.32, space: 0.36, punch: 0.25 },
+                    },
+                }), { status: 200 });
+            }
+            if (callIdx === 2) {
+                return new Response(JSON.stringify({
+                    ok: true,
+                    remainingQuota: 3,
+                    recipe: {
+                        name: '温柔 Live 人声',
+                        explanation: '在保留现场包围感的同时柔化高频并拉近人声。',
+                        gains: [0.5, 0, -0.5, 0.5, 2.5, 3, 1, -1.5, -2.5, -3],
+                        effects: { highpass: 45, lowpass: 14200, drive: 0.08, crush: 0, wow: 0, noise: 0, width: 1.28, space: 0.34, punch: 0.2 },
+                    },
+                }), { status: 200 });
+            }
+            return new Response(JSON.stringify({ ok: false, code: 'upstream_failed', message: '服务端临时繁忙' }), { status: 502 });
+        });
+        vi.stubGlobal('fetch', mockFetch);
+
+        // 首次生成（多选卡片 + 文字合并）
+        await useAudioSettingsStore.getState().handleSubmitAiFreePrompt('期望听感：像在演唱会、人声就在面前；补充要求：深夜听感');
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(useAudioSettingsStore.getState().proEntitlement.aiCallsRemaining).toBe(4);
+        expect(useAudioSettingsStore.getState().aiTunerNotice).toContain('现场声场');
+
+        // 连续追加微调：必须携带 baseRecipe 到服务端
+        await useAudioSettingsStore.getState().handleContinueAiPrompt('再温柔一点；声音再近一点');
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        expect(seenBodies[1]?.baseRecipe).toBeDefined();
+        expect(useAudioSettingsStore.getState().proEntitlement.aiCallsRemaining).toBe(3);
+
+        // 第 3 次云端失败：不得回退冒充成功，不得错扣额度，保留上一轮温柔 Live 人声
+        await useAudioSettingsStore.getState().handleContinueAiPrompt('再加点空间感');
+        expect(useAudioSettingsStore.getState().proEntitlement.aiCallsRemaining).toBe(3);
+        expect(useAudioSettingsStore.getState().aiTunerError).toBe('服务端临时繁忙');
+        expect(useAudioSettingsStore.getState().aiTunerNotice).toContain('柔化高频');
+
+        // 撤销 / 恢复（零 AI 请求）
+        expect(useAudioSettingsStore.getState().handleUndoAiTuner()).toBe(true);
+        expect(useAudioSettingsStore.getState().handleRedoAiTuner()).toBe(true);
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+
+        // 保存 -> 重命名 -> 删除
+        const savedAi = useAudioSettingsStore.getState().handleSaveAiRecipe('夜间 Live 收藏');
+        expect(savedAi.ok).toBe(true);
+        const renamedSaved = useAudioSettingsStore.getState().handleRenameSoundRecipe(savedAi.recipe!.id, '深夜专属人声');
+        expect(renamedSaved.ok).toBe(true);
+        expect(renamedSaved.recipe?.name).toBe('深夜专属人声');
+        const deletedSaved = useAudioSettingsStore.getState().handleDeleteSoundRecipe(savedAi.recipe!.id);
+        expect(deletedSaved.ok).toBe(true);
+        expect(resolveDisplaySoundEffectName({ enabled: true, preset: 'custom1', bypass: false }, { id: 'official-galaxy', name: '银河漫游' })).toBe('银河漫游');
+        expect(resolveDisplaySoundEffectName({ enabled: true, preset: 'custom1', bypass: false }, null)).toBe('自定义方案 1');
     });
 });

@@ -63,18 +63,9 @@ export const AiTunerSection: React.FC<{ styles: EqualizerStyles; onSynced?: () =
                     <div>
                         <div className="flex items-center gap-1.5">
                             <span className={`text-xs font-semibold ${styles.valueTextClass}`}>AI 调音师</span>
-                            <span
-                                className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
-                                style={{
-                                    color: styles.selectedAccentColor,
-                                    backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.12),
-                                }}
-                            >
-                                测试模式 · 本地模拟
-                            </span>
                         </div>
                         <p className={`text-[11px] ${styles.inactiveText}`}>
-                            不懂音频参数也能调出喜欢的声音，支持小白快选、自然语言与 A/B 盲听
+                            不懂音频参数也能调出喜欢的声音，支持感觉预选、自然语言与连续微调
                         </p>
                     </div>
                 </div>

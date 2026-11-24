@@ -295,16 +295,18 @@ export const SoundProSection: React.FC<SoundProSectionProps> = ({
                                     >
                                         {recipe.name}
                                     </button>
-                                    {!recipe.id.startsWith('migrated-') ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => onDeleteUserRecipe(recipe.id)}
-                                            aria-label={`删除 ${recipe.name}`}
-                                            className="rounded-full p-0.5 opacity-60 hover:opacity-100"
-                                        >
-                                            <Trash2 size={11} />
-                                        </button>
-                                    ) : null}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (window.confirm(`确认删除配方「${recipe.name}」吗？`)) {
+                                                onDeleteUserRecipe(recipe.id);
+                                            }
+                                        }}
+                                        aria-label={`删除 ${recipe.name}`}
+                                        className="rounded-full p-0.5 opacity-60 hover:opacity-100"
+                                    >
+                                        <Trash2 size={11} />
+                                    </button>
                                 </div>
                             );
                         })}

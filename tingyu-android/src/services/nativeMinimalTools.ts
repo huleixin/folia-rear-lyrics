@@ -5,6 +5,7 @@ import { OFFICIAL_SOUNDSCAPE_METAS } from '../audio/officialSoundscapes';
 import {
     AI_TUNER_SIMPLE_PRESETS,
     getDynamicFeedbackOptions,
+    getFollowUpTweakSuggestions,
     type AiTunerFeedbackId,
 } from '../audio/aiTunerEngine';
 import { getCurrentAiHistoryEntry } from '../audio/aiTunerStore';
@@ -125,6 +126,10 @@ export type NativeToolsSnapshot = {
             cloudAvailable: boolean;
             cloudReason: string;
             sourceLabel: string;
+            recipeName: string;
+            currentEntryId: string;
+            aiCallsRemaining: number;
+            followUpSuggestions: string[];
         };
         pro: {
             tier: 'free' | 'pro';
@@ -291,13 +296,13 @@ function buildEffectsSnapshot() {
                 ?? collection.recipes.find(r => r.id === collection.activeRecipeId)
                 ?? null;
             const feedbackOptions = getDynamicFeedbackOptions(ai.activeSimplePresetId, activeRecipe);
+            const followUpSuggestions = getFollowUpTweakSuggestions(currentEntry?.recipe ?? null);
             const cloudAvailable = canUseCloudAiTuning(state.proEntitlement);
             const cloudReason = cloudAvailable ? '' : resolveCloudAiUnavailableReason(state.proEntitlement);
-            const cloudActive = state.preferCloudAi && cloudAvailable;
             return {
                 mode: ai.mode,
                 busy: state.aiTunerBusy,
-                testMode: !cloudActive,
+                testMode: !cloudAvailable,
                 activeSimplePresetId: ai.activeSimplePresetId ?? '',
                 lastPrompt: ai.lastPrompt,
                 explanation: currentEntry?.explanation ?? '',
@@ -316,7 +321,11 @@ function buildEffectsSnapshot() {
                 preferCloudAi: cloudAvailable,
                 cloudAvailable,
                 cloudReason,
-                sourceLabel: '云端豆包 AI',
+                sourceLabel: '',
+                recipeName: currentEntry?.recipe.name ?? '',
+                currentEntryId: currentEntry?.id ?? '',
+                aiCallsRemaining: state.proEntitlement.aiCallsRemaining,
+                followUpSuggestions,
             };
         })(),
         pro: {
@@ -626,6 +635,21 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             const target = userRecipes[value];
             if (!target) return false;
             const res = store.handleDeleteSoundRecipe(target.id);
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
+        case 'effectsRenameUserRecipe': {
+            const sep = text.indexOf('|');
+            if (sep <= 0) return false;
+            const idx = Number(text.slice(0, sep));
+            const nextName = text.slice(sep + 1).trim();
+            if (!Number.isInteger(idx) || idx < 0 || !nextName) return false;
+            const store = useAudioSettingsStore.getState();
+            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
+            const target = userRecipes[idx];
+            if (!target) return false;
+            const res = store.handleRenameSoundRecipe(target.id, nextName);
             lastSent = '';
             syncNativeTools();
             return res.ok;

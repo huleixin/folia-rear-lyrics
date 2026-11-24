@@ -53,7 +53,7 @@ export const AI_TUNER_SIMPLE_PRESETS: readonly AiTunerSimplePresetMeta[] = [
     },
     {
         id: 'vocal_front',
-        title: '唱歌的人就在面前',
+        title: '人声就在面前',
         subtitle: '人声更贴近、咬字更清晰',
         plainSummary: '突出人声所在的中高频段，并收紧了容易遮挡人声的低频。',
     },
@@ -71,8 +71,8 @@ export const AI_TUNER_SIMPLE_PRESETS: readonly AiTunerSimplePresetMeta[] = [
     },
     {
         id: 'surprise_me',
-        title: '我也不知道，帮我试几个',
-        subtitle: '智能轮换不同风格给你试听',
+        title: '帮我找找感觉',
+        subtitle: '智能探索适合当前的听感氛围',
         plainSummary: '已为你挑选了一款听感给你试听，不满意可随时换一个。',
     },
 ];
@@ -223,6 +223,30 @@ export const getDynamicFeedbackOptions = (
         third,
         { id: 'try_another', label: '换一种感觉' },
     ];
+};
+
+/**
+ * 为连续调音「还想怎么调整？」提供 5~6 个纯本地匹配的快捷微调建议（不调用豆包）。
+ */
+export const getFollowUpTweakSuggestions = (recipe: SoundRecipe | null): string[] => {
+    const bassAvg = recipe ? (recipe.params.gains[0] + recipe.params.gains[1]) / 2 : 0;
+    const highAvg = recipe ? (recipe.params.gains[7] + recipe.params.gains[8]) / 2 : 0;
+    const width = recipe?.params.effects.width ?? 1;
+    const vocalMid = recipe ? (recipe.params.gains[4] + recipe.params.gains[5]) / 2 : 0;
+
+    const suggestions: string[] = [];
+    if (highAvg > 0.6 || bassAvg > 2.5) suggestions.push('再温柔一点');
+    if (width < 1.25) suggestions.push('更有现场感');
+    if (vocalMid < 1.8) suggestions.push('声音再近一点');
+    if (highAvg > 1.2) suggestions.push('不要那么吵');
+    else suggestions.push('声音更通透');
+    if (bassAvg < 2.2) suggestions.push('再带劲一点');
+    else suggestions.push('低频收紧一点');
+
+    for (const fallback of ['再温柔一点', '更有现场感', '声音再近一点', '不要那么吵', '再带劲一点', '换一种感觉']) {
+        if (!suggestions.includes(fallback)) suggestions.push(fallback);
+    }
+    return suggestions.slice(0, 6);
 };
 
 export const applyLocalFeedbackRefinement = (

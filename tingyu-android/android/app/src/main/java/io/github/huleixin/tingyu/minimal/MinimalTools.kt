@@ -85,7 +85,11 @@ data class MinimalAiTunerState(
     val preferCloudAi: Boolean = false,
     val cloudAvailable: Boolean = false,
     val cloudReason: String = "",
-    val sourceLabel: String = "本地智能调音",
+    val sourceLabel: String = "",
+    val recipeName: String = "",
+    val currentEntryId: String = "",
+    val aiCallsRemaining: Int = 0,
+    val followUpSuggestions: List<String> = emptyList(),
 )
 
 data class MinimalProEntitlementState(
@@ -274,6 +278,14 @@ data class MinimalTools(
                     )
                 }
             }
+            val aiFollowUps = ArrayList<String>()
+            val aiFollowUpsRaw = aiJson?.optJSONArray("followUpSuggestions")
+            if (aiFollowUpsRaw != null) {
+                (0 until aiFollowUpsRaw.length()).forEach { index ->
+                    val txt = aiFollowUpsRaw.optString(index, "").trim()
+                    if (txt.isNotEmpty()) aiFollowUps += txt
+                }
+            }
             val aiTunerState = MinimalAiTunerState(
                 mode = aiJson?.optString("mode", "simple") ?: "simple",
                 busy = aiJson?.optBoolean("busy", false) ?: false,
@@ -296,7 +308,11 @@ data class MinimalTools(
                 preferCloudAi = aiJson?.optBoolean("preferCloudAi", false) ?: false,
                 cloudAvailable = aiJson?.optBoolean("cloudAvailable", false) ?: false,
                 cloudReason = aiJson?.optString("cloudReason", "") ?: "",
-                sourceLabel = aiJson?.optString("sourceLabel", "本地智能调音") ?: "本地智能调音",
+                sourceLabel = aiJson?.optString("sourceLabel", "") ?: "",
+                recipeName = aiJson?.optString("recipeName", "") ?: "",
+                currentEntryId = aiJson?.optString("currentEntryId", "") ?: "",
+                aiCallsRemaining = aiJson?.optInt("aiCallsRemaining", 0) ?: 0,
+                followUpSuggestions = aiFollowUps,
             )
             val proJson = effectsJson.optJSONObject("pro")
             val proState = MinimalProEntitlementState(

@@ -53,6 +53,7 @@ import {
     exportSoundRecipeJson,
     importSoundRecipeJson,
     readStoredSoundRecipeCollection,
+    renameSoundRecipeInCollection,
     saveSoundRecipeToCollection,
     writeStoredSoundRecipeCollection,
     type SoundRecipeCollectionState,
@@ -271,6 +272,7 @@ export type AudioSettingsState = {
         options?: { trust?: TuningTrustLevel; setActive?: boolean },
     ) => { ok: boolean; error?: string; recipe?: SoundRecipe; warnings?: string[] };
     handleDuplicateSoundRecipe: (sourceId: string, name?: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
+    handleRenameSoundRecipe: (recipeId: string, name: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
     handleDeleteSoundRecipe: (recipeId: string) => { ok: boolean; error?: string };
     handleUndoSoundRecipe: () => boolean;
     handleRestoreDefaultSoundRecipe: () => void;
@@ -320,6 +322,20 @@ async function runAiFreePromptGeneration(
     continueFromCurrent: boolean,
 ): Promise<void> {
     const trimmed = rawPrompt.trim();
+    if (!trimmed) {
+        set({ aiTunerBusy: false, aiTunerError: '请先选择预设感觉或输入调音描述。' });
+        return;
+    }
+    const ent = get().proEntitlement;
+    if (!canUseCloudAiTuning(ent)) {
+        set({
+            aiTunerBusy: false,
+            aiTunerError: resolveCloudAiUnavailableReason(ent)
+                || '请先兑换 Pro 卡密或加入内部测试白名单，且确保剩余 AI 额度大于 0。',
+        });
+        return;
+    }
+
     const session = get().aiTunerSession;
     const currentEntry = getCurrentAiHistoryEntry(session);
     const fallbackActive = get().soundRecipeCollection.recipes.find(
@@ -336,7 +352,6 @@ async function runAiFreePromptGeneration(
     set({ aiTunerBusy: true, aiTunerError: null });
 
     const targetChannel = isCapacitorAndroid() ? 'media3' : 'web_audio';
-    const useCloud = canUseCloudAiTuning(get().proEntitlement);
     const recentHistory = session.history.slice(-2).flatMap(h => ([
         { role: 'user' as const, content: h.prompt },
         { role: 'assistant' as const, content: h.explanation },
@@ -346,8 +361,8 @@ async function runAiFreePromptGeneration(
         currentRecipe: baseRecipe,
         continueFromCurrent: isFollowUp,
         targetChannel,
-        remoteEnabled: useCloud,
-        preferNativeProBridge: useCloud && isCapacitorAndroid(),
+        remoteEnabled: true,
+        preferNativeProBridge: isCapacitorAndroid(),
         history: recentHistory,
         signal: controller.signal,
     });
@@ -703,6 +718,13 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         set({ soundRecipeCollection: res.state });
         return { ok: true, recipe: res.recipe };
     },
+    handleRenameSoundRecipe: (recipeId, name) => {
+        const res = renameSoundRecipeInCollection(get().soundRecipeCollection, recipeId, name);
+        if (!res.ok) return res;
+        writeStoredSoundRecipeCollection(res.state);
+        set({ soundRecipeCollection: res.state });
+        return { ok: true, recipe: res.recipe };
+    },
     handleDeleteSoundRecipe: (recipeId) => {
         const wasActive = get().soundRecipeCollection.activeRecipeId === recipeId;
         const res = deleteSoundRecipeFromCollection(get().soundRecipeCollection, recipeId);
@@ -712,7 +734,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             const fallback = res.state.recipes.find(r => r.id === res.state.activeRecipeId);
             if (fallback) {
                 const resolved = resolveAudioEqualizerSettings({
-                    ...equalizerSettingsFromRecipe(fallback, get().audioEqualizerSettings, true),
+                    ...equalizerSettingsFromRecipe(fallback, get().audioEqualizerSettings, get().audioEqualizerSettings.enabled),
                     headroomDb: fallback.params.headroomDb,
                     bypass: false,
                 });
