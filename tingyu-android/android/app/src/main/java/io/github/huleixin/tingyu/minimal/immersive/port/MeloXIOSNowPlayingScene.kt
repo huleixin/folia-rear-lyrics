@@ -2299,19 +2299,15 @@ private fun ArtworkDetailsWithoutArtwork(
     onOpenQueue: () -> Unit,
     headerMorphModifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val artworkSize = maxOf(
-            170.dp,
-            minOf(maxWidth, maxHeight - 92.dp),
-        )
-
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // SharedArtworkDestination owns the cover geometry. Anchor metadata above
+            // the fixed controls; reserving another square here squeezes the controls
+            // spacer in short portrait windows and places the title over the seek bar.
             Spacer(Modifier.weight(1f))
-            Spacer(Modifier.size(artworkSize))
-            Spacer(Modifier.height(20.dp))
 
             Row(
                 modifier = Modifier
