@@ -60,6 +60,14 @@ class ProEntitlementPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun resetRecoveryCode(call: PluginCall) {
+        scope.launch {
+            val res = manager.resetRecoveryCode()
+            call.resolve(JSObject.fromJSONObject(res))
+        }
+    }
+
+    @PluginMethod
     fun callCloudAi(call: PluginCall) {
         val raw = call.getString("payloadJson").orEmpty()
         val payload = try { JSONObject(raw) } catch (_: Throwable) {

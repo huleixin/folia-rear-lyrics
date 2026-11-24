@@ -8,6 +8,7 @@ import {
     type AiTunerFeedbackId,
 } from '../audio/aiTunerEngine';
 import { getCurrentAiHistoryEntry } from '../audio/aiTunerStore';
+import { canUseCloudAiTuning, resolveCloudAiUnavailableReason } from '../audio/proEntitlementStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
 import { playbackQualityDetails } from './playingAudioFormat';
@@ -121,6 +122,9 @@ export type NativeToolsSnapshot = {
             simplePresets: { id: string; title: string; subtitle: string }[];
             feedbackOptions: { id: string; label: string }[];
             preferCloudAi: boolean;
+            cloudAvailable: boolean;
+            cloudReason: string;
+            sourceLabel: string;
         };
         pro: {
             tier: 'free' | 'pro';
@@ -287,10 +291,13 @@ function buildEffectsSnapshot() {
                 ?? collection.recipes.find(r => r.id === collection.activeRecipeId)
                 ?? null;
             const feedbackOptions = getDynamicFeedbackOptions(ai.activeSimplePresetId, activeRecipe);
+            const cloudAvailable = canUseCloudAiTuning(state.proEntitlement);
+            const cloudReason = cloudAvailable ? '' : resolveCloudAiUnavailableReason(state.proEntitlement);
+            const cloudActive = state.preferCloudAi && cloudAvailable;
             return {
                 mode: ai.mode,
                 busy: state.aiTunerBusy,
-                testMode: true,
+                testMode: !cloudActive,
                 activeSimplePresetId: ai.activeSimplePresetId ?? '',
                 lastPrompt: ai.lastPrompt,
                 explanation: currentEntry?.explanation ?? '',
@@ -306,7 +313,10 @@ function buildEffectsSnapshot() {
                 abSummaryB: ai.abSession?.summaryB ?? '',
                 simplePresets: AI_TUNER_SIMPLE_PRESETS.map(p => ({ id: p.id, title: p.title, subtitle: p.subtitle })),
                 feedbackOptions,
-                preferCloudAi: state.preferCloudAi,
+                preferCloudAi: cloudActive,
+                cloudAvailable,
+                cloudReason,
+                sourceLabel: cloudActive ? '云端豆包 AI' : '本地智能调音',
             };
         })(),
         pro: {
@@ -515,6 +525,11 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             if (!pageOpen) return true;
             if (pageOpen === 'quality') {
                 void refreshDolbyCapabilities().then(() => {
+                    lastSent = '';
+                    syncNativeTools();
+                });
+            } else if (pageOpen === 'effects') {
+                void useAudioSettingsStore.getState().handleSyncNativeProStatus().then(() => {
                     lastSent = '';
                     syncNativeTools();
                 });
@@ -733,6 +748,21 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
                 lastSent = '';
                 syncNativeTools();
             });
+            return true;
+        }
+        case 'effectsProDismissRecovery': {
+            useAudioSettingsStore.getState().handleDismissProRecoveryCode();
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsProResetRecovery': {
+            void useAudioSettingsStore.getState().handleResetProRecoveryCode().then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
             return true;
         }
         case 'effectsRestoreDefault': {

@@ -93,6 +93,12 @@ class ProAuthManager(
         res
     }
 
+    suspend fun resetRecoveryCode(
+        baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
+    ): JSONObject = withContext(Dispatchers.IO) {
+        postSigned("/api/pro/reset-recovery", JSONObject(), baseUrls)
+    }
+
     suspend fun callProtectedAiTuner(
         payload: JSONObject,
         baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),

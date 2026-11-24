@@ -50,6 +50,7 @@ import {
   recoverProAccount,
   getProStatus,
   unbindProDevice,
+  resetProRecoveryCode,
 } from './proCards.mjs';
 import {
   getAdminProOverview,
@@ -57,9 +58,15 @@ import {
   createAdminProCardsBatch,
   listAdminProCards,
   mutateAdminProCardStatus,
+  batchMutateAdminProCards,
   listAdminProAccounts,
   setAdminProInternalTester,
+  adjustAdminProAccount,
+  setAdminProAccountStatus,
+  adminResetProRecoveryCode,
   adminUnbindProDevice,
+  listAdminProRequests,
+  adminTestProConnectivity,
 } from './proAdmin.mjs';
 import { adminPage, adminScript, adminStyle } from './ui.mjs';
 import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
@@ -99,6 +106,7 @@ async function route(req, env, trace) {
   if (p === '/api/pro/recover' && req.method === 'POST') return recoverProAccount(req, env);
   if (p === '/api/pro/status' && req.method === 'POST') return getProStatus(req, env);
   if (p === '/api/pro/unbind' && req.method === 'POST') return unbindProDevice(req, env);
+  if (p === '/api/pro/reset-recovery' && req.method === 'POST') return resetProRecoveryCode(req, env);
 
   // Unified Developer Console static assets & PWA shell
   if (p === '/admin' || p === '/admin/app.js' || p === '/admin/app.css') {
@@ -247,15 +255,24 @@ async function route(req, env, trace) {
     // Tingyu Sound Pro Admin Console endpoints
     if (p === '/api/admin/pro/overview' && req.method === 'GET') return getAdminProOverview(env, url);
     if (p === '/api/admin/pro/ai-config' && req.method === 'PATCH') return updateAdminProAiConfig(req, env, role);
+    if (p === '/api/admin/pro/test-connectivity' && req.method === 'POST') return adminTestProConnectivity(env, role);
     if (p === '/api/admin/pro/cards' && req.method === 'GET') return listAdminProCards(env, url);
     if (p === '/api/admin/pro/cards/batch' && req.method === 'POST') return createAdminProCardsBatch(req, env, role);
+    if (p === '/api/admin/pro/cards/batch-mutate' && req.method === 'POST') return batchMutateAdminProCards(req, env, role);
     const proCardMut = /^\/api\/admin\/pro\/cards\/([a-zA-Z0-9_-]{1,64})\/(disable|revoke)$/.exec(p);
     if (proCardMut && req.method === 'POST') return mutateAdminProCardStatus(env, proCardMut[1], proCardMut[2], role);
-    if (p === '/api/admin/pro/accounts' && req.method === 'GET') return listAdminProAccounts(env);
+    if (p === '/api/admin/pro/accounts' && req.method === 'GET') return listAdminProAccounts(env, url);
     const proAccTester = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/tester$/.exec(p);
     if (proAccTester && req.method === 'POST') return setAdminProInternalTester(req, env, proAccTester[1], role);
+    const proAccAdjust = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/adjust$/.exec(p);
+    if (proAccAdjust && req.method === 'POST') return adjustAdminProAccount(req, env, proAccAdjust[1], role);
+    const proAccStatus = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/status$/.exec(p);
+    if (proAccStatus && req.method === 'POST') return setAdminProAccountStatus(req, env, proAccStatus[1], role);
+    const proAccResetRec = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/reset-recovery$/.exec(p);
+    if (proAccResetRec && req.method === 'POST') return adminResetProRecoveryCode(env, proAccResetRec[1], role);
     const proDevUnbind = /^\/api\/admin\/pro\/devices\/([a-zA-Z0-9_-]{1,64})\/unbind$/.exec(p);
     if (proDevUnbind && req.method === 'POST') return adminUnbindProDevice(env, proDevUnbind[1], role);
+    if (p === '/api/admin/pro/requests' && req.method === 'GET') return listAdminProRequests(env, url);
 
     // Feedback & Issue endpoints (100% backward compatible + release linkage)
     if (p === '/api/admin/stats' && req.method === 'GET') return stats(env);

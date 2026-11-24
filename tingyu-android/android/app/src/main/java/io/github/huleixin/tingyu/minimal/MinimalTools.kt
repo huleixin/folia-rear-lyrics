@@ -83,6 +83,9 @@ data class MinimalAiTunerState(
     val simplePresets: List<MinimalAiSimplePreset> = emptyList(),
     val feedbackOptions: List<MinimalAiFeedbackOption> = emptyList(),
     val preferCloudAi: Boolean = false,
+    val cloudAvailable: Boolean = false,
+    val cloudReason: String = "",
+    val sourceLabel: String = "本地智能调音",
 )
 
 data class MinimalProEntitlementState(
@@ -291,6 +294,9 @@ data class MinimalTools(
                 simplePresets = aiPresets,
                 feedbackOptions = aiFeedbacks,
                 preferCloudAi = aiJson?.optBoolean("preferCloudAi", false) ?: false,
+                cloudAvailable = aiJson?.optBoolean("cloudAvailable", false) ?: false,
+                cloudReason = aiJson?.optString("cloudReason", "") ?: "",
+                sourceLabel = aiJson?.optString("sourceLabel", "本地智能调音") ?: "本地智能调音",
             )
             val proJson = effectsJson.optJSONObject("pro")
             val proState = MinimalProEntitlementState(

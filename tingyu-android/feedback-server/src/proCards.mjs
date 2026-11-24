@@ -379,3 +379,18 @@ export async function unbindProDevice(req, env) {
     await env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=?").bind(auth.now, auth.device.id).run();
     return json({ ok: true, unbound: true });
 }
+
+/** POST /api/pro/reset-recovery — 已授权设备重置换机恢复码（旧恢复码立即失效，仅返回一次新明文） */
+export async function resetProRecoveryCode(req, env) {
+    const rawText = await req.text();
+    const auth = await authenticateProDevice(req, env, '/api/pro/reset-recovery', rawText);
+    if (!auth.ok) {
+        return json({ ok: false, code: auth.error, message: '当前设备未授权或授权已失效' }, auth.status);
+    }
+    const newRecoveryCode = generateRandomCode('TYR', 4, 4);
+    const recoveryCodeHash = await hashProSecret(env, 'recovery', newRecoveryCode);
+    await env.DB.prepare(
+        'UPDATE pro_accounts SET recovery_code_hash = ?, updated_at = ? WHERE id = ?',
+    ).bind(recoveryCodeHash, auth.now, auth.account.id).run();
+    return json({ ok: true, recoveryCode: newRecoveryCode });
+}

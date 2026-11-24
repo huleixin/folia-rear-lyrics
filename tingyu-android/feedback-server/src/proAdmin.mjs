@@ -1,6 +1,6 @@
 import { json, limitedJson } from './security.mjs';
 import { appendAuditLog } from './releases.mjs';
-import { readAiConfig } from './aiTuner.mjs';
+import { readAiConfig, runAdminConnectivityTest } from './aiTuner.mjs';
 import { PRO_CARD_TYPES, generateRandomCode, hashProSecret, normalizeCardCode } from './proCards.mjs';
 
 // feedback-server/src/proAdmin.mjs
@@ -43,7 +43,17 @@ export async function getAdminProOverview(env, url) {
         env.DB.prepare('SELECT * FROM ai_tuner_daily_budget WHERE day=?').bind(day).first(),
         env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first(),
         env.DB.prepare('SELECT COALESCE(SUM(total_requests),0) AS reqs, COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(input_tokens),0) AS in_tokens, COALESCE(SUM(output_tokens),0) AS out_tokens, COALESCE(SUM(estimated_cost_usd),0) AS cost, COALESCE(SUM(failed_requests),0) AS failed, COALESCE(SUM(rate_limited_requests),0) AS rate_limited, COALESCE(SUM(internal_test_requests),0) AS it_reqs, COALESCE(SUM(internal_test_tokens),0) AS it_tokens, COALESCE(SUM(pro_requests),0) AS pro_reqs, COALESCE(SUM(pro_tokens),0) AS pro_tokens FROM ai_tuner_daily_budget').first(),
-        env.DB.prepare("SELECT COUNT(*) AS total_accounts, SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?) THEN 1 ELSE 0 END) AS active_pro, SUM(CASE WHEN status='active' AND is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers FROM pro_accounts").bind(now).first(),
+        env.DB.prepare(
+            `SELECT COUNT(*) AS total_accounts,
+                    SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
+                              AND EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
+                        THEN 1 ELSE 0 END) AS paid_pro,
+                    SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
+                              AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
+                        THEN 1 ELSE 0 END) AS trial_pro,
+                    SUM(CASE WHEN status='active' AND is_internal_tester=1 THEN 1 ELSE 0 END) AS internal_testers
+             FROM pro_accounts`,
+        ).bind(now, now).first(),
         env.DB.prepare("SELECT card_type, status, COUNT(*) AS cnt FROM pro_cards GROUP BY card_type, status").all(),
         env.DB.prepare('SELECT COUNT(*) AS cnt FROM ai_tuner_users').first(),
         env.DB.prepare('SELECT device_id, daily_used, monthly_used, daily_reset_day FROM ai_tuner_users WHERE daily_reset_day=? ORDER BY daily_used DESC LIMIT 5').bind(day).all(),
@@ -52,6 +62,9 @@ export async function getAdminProOverview(env, url) {
     const totalReqs = Number(totalAgg?.reqs || 0);
     const totalTokens = Number(totalAgg?.tokens || 0);
     const totalCost = Number(totalAgg?.cost || 0);
+    const USD_TO_RMB = 7.25;
+    const todayCostUsd = Number(todayBudget?.estimated_cost_usd || 0);
+    const monthCostUsd = Number(monthAgg?.cost || 0);
     const payload = {
         ok: true,
         cachedAt: now,
@@ -80,10 +93,12 @@ export async function getAdminProOverview(env, url) {
                 todayTokens: Number(todayBudget?.total_tokens || 0),
                 todayInputTokens: Number(todayBudget?.input_tokens || 0),
                 todayOutputTokens: Number(todayBudget?.output_tokens || 0),
-                todayEstimatedCostUsd: Number(todayBudget?.estimated_cost_usd || 0),
+                todayEstimatedCostUsd: todayCostUsd,
+                todayEstimatedCostRmb: Number((todayCostUsd * USD_TO_RMB).toFixed(4)),
                 monthRequests: Number(monthAgg?.reqs || 0),
                 monthTokens: Number(monthAgg?.tokens || 0),
-                monthEstimatedCostUsd: Number(monthAgg?.cost || 0),
+                monthEstimatedCostUsd: monthCostUsd,
+                monthEstimatedCostRmb: Number((monthCostUsd * USD_TO_RMB).toFixed(4)),
                 totalRequests: totalReqs,
                 totalTokens,
                 totalInputTokens: Number(totalAgg?.in_tokens || 0),
@@ -93,16 +108,19 @@ export async function getAdminProOverview(env, url) {
                 paidProRequests: Number(totalAgg?.pro_reqs || 0),
                 paidProTokens: Number(totalAgg?.pro_tokens || 0),
                 totalEstimatedCostUsd: totalCost,
+                totalEstimatedCostRmb: Number((totalCost * USD_TO_RMB).toFixed(4)),
                 avgCostPerCallUsd: totalReqs > 0 ? Number((totalCost / totalReqs).toFixed(6)) : 0,
+                avgCostPerCallRmb: totalReqs > 0 ? Number(((totalCost / totalReqs) * USD_TO_RMB).toFixed(4)) : 0,
                 failedRequests: Number(totalAgg?.failed || 0),
                 rateLimitedRequests: Number(totalAgg?.rate_limited || 0),
-                billingNote: '本地 Token 估算仅供参考，真实剩余免费额度请以火山方舟官方账单为准。',
+                billingNote: 'RMB 费用按本地 Token 记录与单价估算（仅供参考），实际免费额度余额与官方账单请以火山方舟控制台为准。',
             },
             topDailyActors: recentAlerts?.results || [],
         },
         operations: {
             totalAccounts: Number(proStats?.total_accounts || 0),
-            activeProAccounts: Number(proStats?.active_pro || 0),
+            activeProAccounts: Number(proStats?.paid_pro || 0),
+            trialProAccounts: Number(proStats?.trial_pro || 0),
             internalTesterAccounts: Number(proStats?.internal_testers || 0),
             aiActiveUsers: Number(aiUsersCount?.cnt || 0),
             cardBreakdown: cardStats?.results || [],
@@ -196,15 +214,18 @@ export async function createAdminProCardsBatch(req, env, role) {
     return json({ ok: true, batchId, cardType, quantity, codes: plainCodes }, 201);
 }
 
-/** GET /api/admin/pro/cards — 查询卡密列表（脱敏，不含明文卡密） */
+/** GET /api/admin/pro/cards — 分页查询卡密列表（脱敏，不含明文卡密） */
 export async function listAdminProCards(env, url) {
     const status = url.searchParams.get('status') || '';
     const cardType = url.searchParams.get('type') || '';
-    const hint = (url.searchParams.get('q') || '').trim().toUpperCase().slice(0, 12);
+    const hint = (url.searchParams.get('q') || '').trim().toUpperCase().slice(0, 24);
+    const page = Math.max(1, Math.floor(Number(url.searchParams.get('page') || 1)));
+    const pageSize = Math.max(5, Math.min(100, Math.floor(Number(url.searchParams.get('pageSize') || 20))));
+    const offset = (page - 1) * pageSize;
 
     const clauses = [];
     const params = [];
-    if (status && ['active', 'redeemed', 'disabled', 'revoked'].includes(status)) {
+    if (status && ['active', 'redeemed', 'disabled', 'revoked', 'expired'].includes(status)) {
         clauses.push('status = ?');
         params.push(status);
     }
@@ -213,14 +234,16 @@ export async function listAdminProCards(env, url) {
         params.push(cardType);
     }
     if (hint) {
-        clauses.push('code_hint LIKE ?');
-        params.push(`%${hint}%`);
+        clauses.push('(code_hint LIKE ? OR batch_id LIKE ? OR redeemed_account_id LIKE ?)');
+        params.push(`%${hint}%`, `%${hint.toLowerCase()}%`, `%${hint.toLowerCase()}%`);
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM pro_cards ${where}`).bind(...params).first();
     const rows = await env.DB.prepare(
-        `SELECT id, batch_id, code_hint, card_type, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, created_at FROM pro_cards ${where} ORDER BY created_at DESC LIMIT 100`,
-    ).bind(...params).all();
-    return json({ ok: true, items: rows?.results || [] });
+        `SELECT id, batch_id, code_hint, card_type, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at
+         FROM pro_cards ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).bind(...params, pageSize, offset).all();
+    return json({ ok: true, items: rows?.results || [], total: Number(countRow?.total || 0), page, pageSize });
 }
 
 /** POST /api/admin/pro/cards/:id/(disable|revoke) — 停用或撤销卡密 */
@@ -233,15 +256,69 @@ export async function mutateAdminProCardStatus(env, cardId, nextStatus, role) {
     return json({ ok: true, status: nextStatus });
 }
 
-/** GET /api/admin/pro/accounts — 查看 Pro 账户与绑定设备摘要（脱敏） */
-export async function listAdminProAccounts(env) {
+/** POST /api/admin/pro/cards/batch-mutate — 批量停用或撤销卡密 */
+export async function batchMutateAdminProCards(req, env, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 8192);
+    const nextStatus = String(body.nextStatus || '');
+    const ids = Array.isArray(body.ids) ? body.ids.map(v => String(v || '').trim()).filter(Boolean).slice(0, 100) : [];
+    if (!['disabled', 'revoked'].includes(nextStatus) || ids.length === 0) {
+        return json({ error: 'invalid_batch_request' }, 400);
+    }
+    const stmts = ids.map(id => env.DB.prepare('UPDATE pro_cards SET status=? WHERE id=?').bind(nextStatus, id));
+    await env.DB.batch(stmts);
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, { actorRole: role, action: `pro_cards_batch_${nextStatus}`, channel: 'sound_pro', releaseId: 'batch', detail: { count: ids.length } });
+    return json({ ok: true, count: ids.length, status: nextStatus });
+}
+
+/** GET /api/admin/pro/accounts — 分页查看 Pro 账户与绑定设备摘要（脱敏） */
+export async function listAdminProAccounts(env, url) {
+    const q = (url?.searchParams?.get('q') || '').trim().slice(0, 48);
+    const filter = url?.searchParams?.get('filter') || 'all';
+    const page = Math.max(1, Math.floor(Number(url?.searchParams?.get('page') || 1)));
+    const pageSize = Math.max(5, Math.min(100, Math.floor(Number(url?.searchParams?.get('pageSize') || 20))));
+    const offset = (page - 1) * pageSize;
+    const now = Date.now();
+
+    const clauses = [];
+    const params = [];
+    if (filter === 'internal') {
+        clauses.push('a.is_internal_tester = 1');
+    } else if (filter === 'paid') {
+        clauses.push("a.status='active' AND a.tier='pro' AND a.is_internal_tester=0 AND (a.pro_expires_at=0 OR a.pro_expires_at>?) AND EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id=a.id AND c.card_type IN ('monthly','yearly','lifetime'))");
+        params.push(now);
+    } else if (filter === 'trial') {
+        clauses.push("a.status='active' AND a.tier='pro' AND a.is_internal_tester=0 AND (a.pro_expires_at=0 OR a.pro_expires_at>?) AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id=a.id AND c.card_type IN ('monthly','yearly','lifetime'))");
+        params.push(now);
+    } else if (filter === 'suspended') {
+        clauses.push("a.status != 'active'");
+    }
+    if (q) {
+        clauses.push('(a.id LIKE ? OR EXISTS (SELECT 1 FROM pro_devices d WHERE d.account_id=a.id AND d.device_label LIKE ?))');
+        params.push(`%${q}%`, `%${q}%`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM pro_accounts a ${where}`).bind(...params).first();
     const accounts = await env.DB.prepare(
-        'SELECT id, tier, pro_expires_at, ai_calls_remaining, ai_tokens_remaining, max_devices, is_internal_tester, status, created_at, updated_at FROM pro_accounts ORDER BY updated_at DESC LIMIT 80',
-    ).all();
-    const devices = await env.DB.prepare(
-        "SELECT id, account_id, device_label, app_version_name, status, bound_at, last_verified_at FROM pro_devices WHERE status='active' ORDER BY last_verified_at DESC LIMIT 160",
-    ).all();
-    return json({ ok: true, accounts: accounts?.results || [], devices: devices?.results || [] });
+        `SELECT a.id, a.tier, a.pro_expires_at, a.ai_calls_remaining, a.ai_tokens_remaining,
+                COALESCE(a.ai_calls_used, 0) AS ai_calls_used, COALESCE(a.ai_tokens_used, 0) AS ai_tokens_used,
+                a.max_devices, a.is_internal_tester, a.status, a.created_at, a.updated_at,
+                (SELECT COUNT(*) FROM pro_devices d WHERE d.account_id = a.id AND d.status = 'active') AS active_device_count,
+                (SELECT GROUP_CONCAT(DISTINCT c.card_type) FROM pro_cards c WHERE c.redeemed_account_id = a.id) AS card_types
+         FROM pro_accounts a ${where} ORDER BY a.updated_at DESC LIMIT ? OFFSET ?`,
+    ).bind(...params, pageSize, offset).all();
+    const accountIds = (accounts?.results || []).map(a => a.id);
+    let devices = [];
+    if (accountIds.length > 0) {
+        const placeholders = accountIds.map(() => '?').join(',');
+        const devRows = await env.DB.prepare(
+            `SELECT id, account_id, device_label, app_version_name, status, bound_at, last_verified_at
+             FROM pro_devices WHERE status='active' AND account_id IN (${placeholders}) ORDER BY last_verified_at DESC`,
+        ).bind(...accountIds).all();
+        devices = devRows?.results || [];
+    }
+    return json({ ok: true, items: accounts?.results || [], accounts: accounts?.results || [], devices, total: Number(countRow?.total || 0), page, pageSize });
 }
 
 /** POST /api/admin/pro/accounts/:id/tester — 设置或取消内部真实 AI 测试白名单 */
@@ -255,10 +332,125 @@ export async function setAdminProInternalTester(req, env, accountId, role) {
     return json({ ok: true, isInternalTester: enabled === 1 });
 }
 
+/** POST /api/admin/pro/accounts/:id/adjust — 管理员调整账户 AI 额度、有效期、设备上限与内部测试标识 */
+export async function adjustAdminProAccount(req, env, accountId, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 2048);
+    const acc = await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(accountId).first();
+    if (!acc) return json({ error: 'account_not_found' }, 404);
+
+    const now = Date.now();
+    const callsDelta = Number.isFinite(Number(body.aiCallsDelta)) ? Math.trunc(Number(body.aiCallsDelta)) : 0;
+    const nextCalls = Math.max(0, Math.min(100000, Number(acc.ai_calls_remaining || 0) + callsDelta));
+    const tokensDelta = callsDelta * 900;
+    const nextTokens = Math.max(0, Number(acc.ai_tokens_remaining || 0) + tokensDelta);
+
+    let nextExpiresAt = Number(acc.pro_expires_at || 0);
+    if (body.setLifetime === true) {
+        nextExpiresAt = 0;
+    } else if (Number.isFinite(Number(body.extendDays)) && Number(body.extendDays) !== 0) {
+        const extendMs = Math.trunc(Number(body.extendDays)) * 86_400_000;
+        const base = nextExpiresAt > now ? nextExpiresAt : now;
+        nextExpiresAt = Math.max(now, base + extendMs);
+    }
+
+    const nextTester = typeof body.isInternalTester === 'boolean' ? (body.isInternalTester ? 1 : 0) : Number(acc.is_internal_tester || 0);
+    const nextMaxDevices = Number.isFinite(Number(body.maxDevices))
+        ? Math.max(1, Math.min(10, Math.trunc(Number(body.maxDevices))))
+        : Number(acc.max_devices || 2);
+
+    await env.DB.prepare(
+        `UPDATE pro_accounts
+         SET tier='pro', pro_expires_at=?, ai_calls_remaining=?, ai_tokens_remaining=?, max_devices=?, is_internal_tester=?, updated_at=?
+         WHERE id=?`,
+    ).bind(nextExpiresAt, nextCalls, nextTokens, nextMaxDevices, nextTester, now, accountId).run();
+
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, {
+        actorRole: role,
+        action: 'pro_account_adjusted',
+        channel: 'sound_pro',
+        releaseId: accountId,
+        detail: { callsDelta, extendDays: body.extendDays || 0, setLifetime: Boolean(body.setLifetime), isInternalTester: nextTester === 1 },
+    });
+    return json({ ok: true, aiCallsRemaining: nextCalls, proExpiresAt: nextExpiresAt, isInternalTester: nextTester === 1 });
+}
+
+/** POST /api/admin/pro/accounts/:id/status — 停用或恢复 Pro 账户 */
+export async function setAdminProAccountStatus(req, env, accountId, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 512);
+    const nextStatus = body.status === 'suspended' ? 'suspended' : 'active';
+    await env.DB.prepare('UPDATE pro_accounts SET status=?, updated_at=? WHERE id=?').bind(nextStatus, Date.now(), accountId).run();
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, { actorRole: role, action: `pro_account_${nextStatus}`, channel: 'sound_pro', releaseId: accountId });
+    return json({ ok: true, status: nextStatus });
+}
+
+/** POST /api/admin/pro/accounts/:id/reset-recovery — 管理员为账户重置换机恢复码（旧码立即失效，仅返回一次新明文） */
+export async function adminResetProRecoveryCode(env, accountId, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const acc = await env.DB.prepare('SELECT id FROM pro_accounts WHERE id=?').bind(accountId).first();
+    if (!acc) return json({ error: 'account_not_found' }, 404);
+    const newCode = generateRandomCode('TYR', 4, 4);
+    const hash = await hashProSecret(env, 'recovery', newCode);
+    await env.DB.prepare('UPDATE pro_accounts SET recovery_code_hash=?, updated_at=? WHERE id=?').bind(hash, Date.now(), accountId).run();
+    await appendAuditLog(env, { actorRole: role, action: 'pro_recovery_reset_by_admin', channel: 'sound_pro', releaseId: accountId });
+    return json({ ok: true, recoveryCode: newCode });
+}
+
 /** POST /api/admin/pro/devices/:id/unbind — 管理员解绑设备以支持换机 */
 export async function adminUnbindProDevice(env, deviceId, role) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
     await env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=?").bind(Date.now(), deviceId).run();
     await appendAuditLog(env, { actorRole: role, action: 'pro_device_unbound', channel: 'sound_pro', releaseId: deviceId });
     return json({ ok: true });
+}
+
+/** GET /api/admin/pro/requests — 分页查看 AI 调用使用记录与拦截明细（脱敏，不含密钥/卡密/恢复码） */
+export async function listAdminProRequests(env, url) {
+    const status = url.searchParams.get('status') || '';
+    const actorType = url.searchParams.get('actorType') || '';
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 48);
+    const page = Math.max(1, Math.floor(Number(url.searchParams.get('page') || 1)));
+    const pageSize = Math.max(5, Math.min(100, Math.floor(Number(url.searchParams.get('pageSize') || 20))));
+    const offset = (page - 1) * pageSize;
+
+    const clauses = [];
+    const params = [];
+    if (status && ['completed', 'denied', 'uncertain_billed', 'refunded', 'failed', 'reserved'].includes(status)) {
+        clauses.push('status = ?');
+        params.push(status);
+    }
+    if (actorType && ['internal_test', 'pro', 'admin_test', 'denied'].includes(actorType)) {
+        clauses.push('actor_type = ?');
+        params.push(actorType);
+    }
+    if (q) {
+        clauses.push('(device_id LIKE ? OR error_code LIKE ?)');
+        params.push(`%${q}%`, `%${q}%`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM ai_tuner_requests ${where}`).bind(...params).first();
+    const rows = await env.DB.prepare(
+        `SELECT idempotency_key, device_id, status, COALESCE(actor_type, '') AS actor_type, COALESCE(error_code, '') AS error_code,
+                COALESCE(error_message, '') AS error_message, COALESCE(model, '') AS model,
+                prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, COALESCE(latency_ms, 0) AS latency_ms, created_at
+         FROM ai_tuner_requests ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).bind(...params, pageSize, offset).all();
+    const USD_TO_RMB = 7.25;
+    const items = (rows?.results || []).map(r => ({
+        ...r,
+        estimated_cost_rmb: Number((Number(r.estimated_cost_usd || 0) * USD_TO_RMB).toFixed(4)),
+    }));
+    return json({ ok: true, items, total: Number(countRow?.total || 0), page, pageSize });
+}
+
+/** POST /api/admin/pro/test-connectivity — 管理员受控测试豆包 AI 连通性 */
+export async function adminTestProConnectivity(env, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const result = await runAdminConnectivityTest(env);
+    await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
+    await appendAuditLog(env, { actorRole: role, action: 'pro_ai_connectivity_test', channel: 'sound_pro', releaseId: 'doubao', detail: { ok: result.ok, code: result.code || 'ok' } });
+    return json(result, result.status || (result.ok ? 200 : 500));
 }

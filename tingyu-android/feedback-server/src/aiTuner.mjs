@@ -321,7 +321,28 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
 
     const config = await readAiConfig(env);
     const now = Date.now();
+    const recordDenied = async (actorId, actorType, errorCode, errorMessage) => {
+        try {
+            const key = `deny_${now}_${Math.random().toString(36).slice(2, 10)}`;
+            await env.DB.prepare(
+                `INSERT INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, error_code, error_message, model, created_at, updated_at)
+                 VALUES(?, ?, 'denied', ?, ?, ?, ?, ?, ?)`,
+            ).bind(
+                key,
+                String(actorId || 'anonymous').slice(0, 64),
+                actorType,
+                String(errorCode || '').slice(0, 48),
+                String(errorMessage || '').slice(0, 160),
+                config.doubaoModelId || '',
+                now,
+                now,
+            ).run();
+        } catch {
+            // 审计写入失败不阻塞主错误响应
+        }
+    };
     if (!config.aiEnabled || config.serviceMode === 'local_only') {
+        await recordDenied(proAuth?.account?.id || betaAuth?.device?.id || 'anonymous', 'denied', 'service_disabled', '云端豆包 AI 调音暂未开启');
         return json({
             ok: false,
             code: 'entitlement_required',
@@ -331,6 +352,7 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
 
     const ent = await resolveAiEntitlement(env, { proAuth, betaAuth, config, now });
     if (!ent.allowed) {
+        await recordDenied(proAuth?.account?.id || betaAuth?.device?.id || 'anonymous', 'denied', ent.code, ent.message);
         return json({ ok: false, code: ent.code, message: ent.message }, 403);
     }
 
@@ -472,10 +494,11 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
     }
 
     // 5. 写入幂等占位记录
+    const actorType = (ent.source === 'pro_internal_tester' || ent.source === 'beta_developer') ? 'internal_test' : 'pro';
     await env.DB.prepare(
-        `INSERT OR REPLACE INTO ai_tuner_requests(idempotency_key, device_id, status, estimated_cost_usd, response_json, created_at, updated_at)
-         VALUES(?, ?, 'reserved', ?, '', ?, ?)`,
-    ).bind(idempotencyKey, ent.actorId, reservedCost, now, now).run();
+        `INSERT OR REPLACE INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, model, estimated_cost_usd, response_json, created_at, updated_at)
+         VALUES(?, ?, 'reserved', ?, ?, ?, '', ?, ?)`,
+    ).bind(idempotencyKey, ent.actorId, actorType, config.doubaoModelId, reservedCost, now, now).run();
 
     // 6. 发起豆包真实请求（关闭深度思考与联网，强制结构化 JSON 输出）
     const controller = new AbortController();
@@ -509,11 +532,16 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         // 明确未计费的鉴权/参数拒绝：可安全退款
         if (upstreamRes.status === 400 || upstreamRes.status === 401 || upstreamRes.status === 403) {
             await refundPreDispatchReservation(env, ent.actorId, ent.isProAccount, idempotencyKey, day, month, reservedTokens, reservedCost, Date.now());
+            await env.DB.prepare(
+                "UPDATE ai_tuner_requests SET status='refunded', error_code=?, error_message=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
+            ).bind(`http_${upstreamRes.status}`, '上游鉴权或参数拒绝，已退回预留额度', latencyMs, Date.now(), idempotencyKey).run();
             return json({ ok: false, code: 'upstream_failed', message: 'AI 上游配置校验未通过，已退回本次预留额度。' }, 502);
         }
 
         if (!upstreamRes.ok) {
-            await env.DB.prepare("UPDATE ai_tuner_requests SET status='uncertain_billed', latency_ms=?, updated_at=? WHERE idempotency_key=?").bind(latencyMs, Date.now(), idempotencyKey).run();
+            await env.DB.prepare(
+                "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code=?, error_message=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
+            ).bind(`http_${upstreamRes.status}`, '上游返回非 2xx 状态，已冻结防重复扣费', latencyMs, Date.now(), idempotencyKey).run();
             await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
             return json({ ok: false, code: 'upstream_failed', message: 'AI 服务暂时繁忙，为防重复扣费已冻结本次请求。' }, 502);
         }
@@ -553,10 +581,10 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
             day,
         ).run();
 
-        if (ent.isProAccount && tokenDelta !== 0) {
+        if (ent.isProAccount) {
             await env.DB.prepare(
-                'UPDATE pro_accounts SET ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?), updated_at = ? WHERE id = ?',
-            ).bind(tokenDelta, Date.now(), ent.actorId).run();
+                'UPDATE pro_accounts SET ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?), ai_calls_used = ai_calls_used + 1, ai_tokens_used = ai_tokens_used + ?, updated_at = ? WHERE id = ?',
+            ).bind(tokenDelta, actualTokens, Date.now(), ent.actorId).run();
         }
 
         const content = upstreamData?.choices?.[0]?.message?.content;
@@ -564,7 +592,7 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         if (!validated.ok) {
             // 上游已返回并产生了 Token 消耗，不可退还全局 Token 预算，仅记录失败
             await env.DB.prepare(
-                "UPDATE ai_tuner_requests SET status='uncertain_billed', prompt_tokens=?, completion_tokens=?, total_tokens=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
+                "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='unsafe_recipe_rejected', error_message='模型返回未通过安全参数校验', prompt_tokens=?, completion_tokens=?, total_tokens=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
             ).bind(promptTokens, completionTokens, actualTokens, latencyMs, Date.now(), idempotencyKey).run();
             await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
             return json({ ok: false, code: 'unsafe_recipe_rejected', message: 'AI 返回参数未通过安全校验，已拦截应用。' }, 422);
@@ -584,7 +612,7 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
 
         await env.DB.prepare(
             `UPDATE ai_tuner_requests
-             SET status = 'completed', estimated_cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, latency_ms = ?, response_json = ?, updated_at = ?
+             SET status = 'completed', error_code = '', error_message = '', estimated_cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, latency_ms = ?, response_json = ?, updated_at = ?
              WHERE idempotency_key = ?`,
         ).bind(actualCost, promptTokens, completionTokens, actualTokens, latencyMs, JSON.stringify(responseBody), Date.now(), idempotencyKey).run();
 
@@ -594,10 +622,89 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
     } catch {
         // 超时或连接中断：上游可能已经开始计费，按保守预留保留额度，不盲目退款
         await env.DB.prepare(
-            "UPDATE ai_tuner_requests SET status='uncertain_billed', latency_ms=?, updated_at=? WHERE idempotency_key=?",
+            "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='upstream_timeout', error_message='请求超时或连接中断', latency_ms=?, updated_at=? WHERE idempotency_key=?",
         ).bind(Date.now() - startedAt, Date.now(), idempotencyKey).run();
         await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
         return json({ ok: false, code: 'upstream_failed', message: 'AI 模型请求超时，为防止重复计费已保留本次记录，请稍后重试。' }, 504);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** 管理员受控 AI 连通性测试（遵守全局预算、记录使用明细、不泄露密钥） */
+export async function runAdminConnectivityTest(env, fetchImpl = fetch) {
+    const config = await readAiConfig(env);
+    if (!env.DOUBAO_API_KEY || !config.doubaoModelId) {
+        return { ok: false, status: 503, code: 'missing_credentials', message: '服务端 DOUBAO_API_KEY 或 Model ID 未配置' };
+    }
+    const now = Date.now();
+    const day = utcDayString(now);
+    const month = utcMonthString(now);
+    const testReserved = 96;
+    const totalAgg = await env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget').first();
+    if ((Number(totalAgg?.total || 0) + testReserved) > config.roundTestTokenCap && config.serviceMode === 'internal_test') {
+        return { ok: false, status: 429, code: 'global_budget_exhausted', message: '累计测试 Token 预算已达上限，无法执行连通性测试' };
+    }
+    const monthAgg = await env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first();
+    if ((Number(monthAgg?.total || 0) + testReserved) > config.monthlyTokenCap) {
+        return { ok: false, status: 429, code: 'global_budget_exhausted', message: '本月全局 Token 预算已达上限' };
+    }
+    await env.DB.prepare(
+        `INSERT OR IGNORE INTO ai_tuner_daily_budget(day, total_requests, total_tokens, estimated_cost_usd, circuit_open, updated_at)
+         VALUES(?, 0, 0, 0, 0, ?)`,
+    ).bind(day, now).run();
+
+    const idempotencyKey = `admin_ping_${now}_${Math.random().toString(36).slice(2, 8)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const startedAt = Date.now();
+    try {
+        const res = await fetchImpl(config.doubaoApiUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${env.DOUBAO_API_KEY}`,
+            },
+            body: JSON.stringify({
+                model: config.doubaoModelId,
+                max_tokens: 16,
+                temperature: 0,
+                thinking: { type: 'disabled' },
+                messages: [{ role: 'user', content: 'ping' }],
+            }),
+            signal: controller.signal,
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (!res.ok) {
+            await env.DB.prepare(
+                `INSERT INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, error_code, error_message, model, latency_ms, created_at, updated_at)
+                 VALUES(?, 'admin_console', 'failed', 'admin_test', ?, '管理员连通性测试上游返回错误', ?, ?, ?, ?)`,
+            ).bind(idempotencyKey, `http_${res.status}`, config.doubaoModelId, latencyMs, now, Date.now()).run();
+            return { ok: false, status: 502, code: 'upstream_failed', message: `豆包上游返回 HTTP ${res.status}`, latencyMs };
+        }
+        const data = await res.json();
+        const promptTokens = Number(data?.usage?.prompt_tokens || 0);
+        const completionTokens = Number(data?.usage?.completion_tokens || 0);
+        const totalTokens = Number(data?.usage?.total_tokens || (promptTokens + completionTokens) || 0);
+        const actualCost = Number(((totalTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
+        await env.DB.prepare(
+            `UPDATE ai_tuner_daily_budget
+             SET total_requests = total_requests + 1, total_tokens = total_tokens + ?, input_tokens = input_tokens + ?, output_tokens = output_tokens + ?,
+                 estimated_cost_usd = estimated_cost_usd + ?, internal_test_requests = internal_test_requests + 1, internal_test_tokens = internal_test_tokens + ?, updated_at = ?
+             WHERE day = ?`,
+        ).bind(totalTokens, promptTokens, completionTokens, actualCost, totalTokens, Date.now(), day).run();
+        await env.DB.prepare(
+            `INSERT INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, model, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, latency_ms, created_at, updated_at)
+             VALUES(?, 'admin_console', 'completed', 'admin_test', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(idempotencyKey, config.doubaoModelId, promptTokens, completionTokens, totalTokens, actualCost, latencyMs, now, Date.now()).run();
+        return { ok: true, status: 200, model: config.doubaoModelId, latencyMs, usage: { promptTokens, completionTokens, totalTokens } };
+    } catch {
+        const latencyMs = Date.now() - startedAt;
+        await env.DB.prepare(
+            `INSERT INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, error_code, error_message, model, latency_ms, created_at, updated_at)
+             VALUES(?, 'admin_console', 'failed', 'admin_test', 'upstream_timeout', '管理员连通性测试超时', ?, ?, ?, ?)`,
+        ).bind(idempotencyKey, config.doubaoModelId, latencyMs, now, Date.now()).run();
+        return { ok: false, status: 504, code: 'upstream_timeout', message: '豆包连通性测试超时', latencyMs };
     } finally {
         clearTimeout(timer);
     }

@@ -81,7 +81,7 @@ class PlayerOverlayThemeTest {
     }
     @Test fun effectsUsesGlobalTheme() {
         mount {MinimalEffectsSheet(tools,palette.light,actions,{})}
-        verifyAllPalettes("effects") {compose.onNodeWithText("音频效果器").assertIsDisplayed()}
+        verifyAllPalettes("effects") {compose.onNodeWithText("听屿音效").assertIsDisplayed()}
     }
     @Test fun lyricsKeepsEditedOffsetWhileGlobalThemeChanges() {
         mount {MinimalLyricsToolsSheet(tools,palette.light,actions,transport,"all",false,{}, {})}
