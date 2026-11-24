@@ -126,7 +126,13 @@ async function route(req, env, trace) {
   // Admin & Scoped API authentication
   if (p === '/api/admin/login' && req.method === 'POST') {
     if (req.headers.get('Origin') !== url.origin) return json({ error: 'origin_required' }, 403);
-    if (!await globalAdmission(env, 'login', 500) || !await rate(env, 'login:' + await ipKey(req, env) + ':' + Math.floor(Date.now() / 3600000), 10, 7200000)) return json({ error: 'rate_limit' }, 429);
+    const loginIp = await ipKey(req, env);
+    const failKey = 'login_fail:' + loginIp + ':' + Math.floor(Date.now() / 3600000);
+    if (!await globalAdmission(env, 'login', 500) || !await rate(env, 'login_adm:' + loginIp + ':' + Math.floor(Date.now() / 3600000), 60, 7200000)) {
+      return json({ error: 'rate_limit' }, 429);
+    }
+    const failRow = await env.DB.prepare('SELECT value FROM counters WHERE key=? AND expires_at>?').bind(failKey, Date.now()).first();
+    if (Number(failRow?.value || 0) >= 10) return json({ error: 'rate_limit' }, 429);
     const body = await limitedJson(req, 4096);
     let role;
     if (typeof body.pairing === 'string' && /^[a-f0-9]{64}$/.test(body.pairing)) {
@@ -138,7 +144,10 @@ async function route(req, env, trace) {
           ? 'read'
           : null;
     }
-    if (!role) return json({ error: 'unauthorized' }, 401);
+    if (!role) {
+      await rate(env, failKey, 10, 7200000);
+      return json({ error: 'unauthorized' }, 401);
+    }
     return json(
       { role },
       200,
