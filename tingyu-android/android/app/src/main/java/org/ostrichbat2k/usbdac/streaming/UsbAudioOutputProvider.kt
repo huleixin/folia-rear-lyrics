@@ -296,6 +296,10 @@ class UsbAudioOutputProvider(
 
     override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport {
         val format = formatConfig.format
+        if (!usbSettings.autoMatchSampleRate &&
+            format.sampleRate != usbAudioManager.controlState.value?.sampleRateHz) {
+            return AudioOutputProvider.FormatSupport.UNSUPPORTED
+        }
         val match =
             if (format.pcmEncoding == C.ENCODING_PCM_FLOAT || isPaddedTwentyFourBitContent(format)) {
                 wideIntTargetFormat(format.channelCount, format.sampleRate)

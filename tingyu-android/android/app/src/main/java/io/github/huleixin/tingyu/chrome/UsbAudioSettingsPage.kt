@@ -179,7 +179,9 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                     StatusPill(
                         label = when {
                             snapshot.interfaceClaimed && snapshot.bitPerfectActive -> "Bit-Perfect 直通中"
-                            snapshot.interfaceClaimed -> "USB 独占 · DSP"
+                            snapshot.effectiveRouteId == "usb_exclusive_dac" && snapshot.dspActive -> "USB 独占 · DSP"
+                            snapshot.effectiveRouteId == "usb_exclusive_dac" -> "USB 独占传输 · 待核验直通"
+                            snapshot.interfaceClaimed -> "接口已占用 · 待播放"
                             snapshot.deviceConnected -> "USB DAC 已就绪"
                             else -> "系统音频输出"
                         },
@@ -320,7 +322,7 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                                 )
                                 MetricChip(
                                     label = "时钟同步",
-                                    value = snapshot.syncTypeLabel.ifBlank { "ASYNC/ADAPTIVE" },
+                                    value = snapshot.syncTypeLabel.ifBlank { "未确认" },
                                     palette = palette,
                                 )
                             }
@@ -345,12 +347,12 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                                         palette = palette,
                                         onClick = { outputManager.requestUsbPermissionForCurrentDevice() },
                                     )
-                                } else if (snapshot.outputMode == OutputMode.USB_EXCLUSIVE && !snapshot.interfaceClaimed && snapshot.hifiProEntitled) {
+                                } else if (!snapshot.interfaceClaimed && snapshot.hifiProEntitled) {
                                     ActionChipButton(
                                         label = "立即激活 USB 独占",
                                         primary = true,
                                         palette = palette,
-                                        onClick = { outputManager.retryUsbActivation() },
+                                        onClick = { outputManager.setOutputMode(OutputMode.USB_EXCLUSIVE) },
                                     )
                                 }
                                 ActionChipButton(
@@ -407,7 +409,7 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                         title = "USB 高保真",
                         badge = "免费",
                         badgeTint = greenColor,
-                        description = "走 Android 系统高分辨率 USB 音频路径（支持 Android 14+ 系统 USB 高清属性），无需独占硬件权限，兼容后台多应用混音。",
+                        description = "走 Android 系统 USB 音频路径，无需独占硬件权限，兼容后台多应用混音。实际输出格式由系统决定，此模式不保证 Bit-Perfect。",
                         selected = snapshot.outputMode == OutputMode.USB_HIFI,
                         palette = palette,
                         onClick = { outputManager.setOutputMode(OutputMode.USB_HIFI) },
@@ -522,7 +524,8 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                             title = "内部处理链路",
                             value = when {
                                 snapshot.bitPerfectActive -> "${snapshot.processingBitDepth}-bit 原始直通（零增益 · 零 DSP · 零重采样）"
-                                snapshot.interfaceClaimed -> "${snapshot.processingBitDepth}-bit 高精度 DSP（听屿音效增强）"
+                                snapshot.effectiveRouteId == "usb_exclusive_dac" && snapshot.dspActive -> "${snapshot.processingBitDepth}-bit 高精度 DSP（听屿音效增强）"
+                                snapshot.interfaceClaimed -> "接口已占用，等待传输与格式核验"
                                 else -> "${snapshot.processingBitDepth}-bit 标准链路"
                             },
                             palette = palette,
@@ -577,7 +580,7 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                         )
                         ChainBadge(
                             title = "自动混音过渡",
-                            status = if (!snapshot.automixActive) "独占单轨直通" else "双播放器交叠",
+                            status = if (!snapshot.automixActive) "单轨播放" else "双播放器交叠",
                             clean = !snapshot.automixActive,
                             palette = palette,
                             greenColor = greenColor,
@@ -626,7 +629,7 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
 
                     SettingSwitchRow(
                         title = "自动匹配音源采样率",
-                        subtitle = "根据每首曲目的原始采样率（44.1kHz ~ 384kHz）动态切换 USB DAC 硬件时钟，避免非整数倍插值重采样",
+                        subtitle = "开启时匹配音源时钟；关闭时仅直通与 DAC 当前时钟一致的曲目，其余按异常回退策略处理，不进行独占重采样",
                         checked = snapshot.autoMatchSampleRate,
                         palette = palette,
                         onCheckedChange = { outputManager.setAutoMatchSampleRate(it) },
@@ -1619,7 +1622,7 @@ private fun buildCapabilitySummaryText(snapshot: LivePipelineSnapshot): String {
         appendLine("支持采样率: ${snapshot.supportedSampleRates.joinToString(", ") { formatHz(it) }.ifBlank { "自适应" }}")
         appendLine("支持位深: ${snapshot.supportedBitDepths.joinToString(", ") { "${it}-bit" }.ifBlank { "自适应" }}")
         appendLine("支持声道: ${snapshot.supportedChannels}ch")
-        appendLine("时钟同步模式: ${snapshot.syncTypeLabel.ifBlank { "ASYNC/ADAPTIVE" }}")
+        appendLine("时钟同步模式: ${snapshot.syncTypeLabel.ifBlank { "未确认" }}")
         append("UAC 硬件音量: ${if (snapshot.hardwareVolumeSupported) "支持 (${formatDb(minDb)} ~ ${formatDb(maxDb)})" else "固定满幅输出 (无硬件音量寄存器)"}")
     }
 }

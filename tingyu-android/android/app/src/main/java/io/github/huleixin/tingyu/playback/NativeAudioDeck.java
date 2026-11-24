@@ -30,17 +30,25 @@ final class NativeAudioDeck {
     boolean audioTrackInitialized;
     long audioPositionStartedAt;
     int underruns, sinkErrors, codecErrors;
+    private volatile boolean usbOwner;
+    private Context usbContext;
+    void setUsbOwner(boolean owner){
+        usbOwner=owner;
+        if(owner&&usbContext!=null)io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(usbContext)
+            .selectDeckProcessors(new AudioProcessor[]{processing,spectrum});
+    }
     NativeAudioDeck(ExoPlayer player){this.player=player;spectrum=new PlaybackSpectrumProcessor(bins->{});}
     NativeAudioDeck(Context context,boolean focus,Consumer<int[]> sink){
         this(context,focus,true,sink);
     }
     NativeAudioDeck(Context context,boolean focus,boolean primaryUsbOwner,Consumer<int[]> sink){
+        usbOwner=primaryUsbOwner;usbContext=context;
         spectrum=new PlaybackSpectrumProcessor(sink);
         processing.setBitPerfectBypass(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired());
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(context){
             @Override protected AudioSink buildAudioSink(Context context,boolean floating,boolean params){
                 return io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context)
-                    .buildDeckAudioSink(context,primaryUsbOwner,new AudioProcessor[]{processing,spectrum});
+                    .buildDeckAudioSink(context,new AudioProcessor[]{processing,spectrum},()->usbOwner);
             }
         };
         OkHttpClient http=new OkHttpClient.Builder().connectTimeout(15,TimeUnit.SECONDS).readTimeout(30,TimeUnit.SECONDS).build();

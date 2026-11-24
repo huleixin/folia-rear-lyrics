@@ -83,7 +83,14 @@ import java.nio.ByteBuffer
  * provoking a fresh one, while ongoing fallback playback (`isPlaying` already true) still keeps
  * retrying on every call exactly as before -- e.g. noticing the DAC becoming available mid-stream.
  */
-class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val fallback: AudioSink) :
+class RoutingAudioSink(
+    private val usbAudioManager: UsbAudioManager,
+    private val fallback: AudioSink,
+    private val canUseUsb: () -> Boolean = { true },
+    private val allowFallback: () -> Boolean = { true },
+    private val fallbackVolume: () -> Float = { 1f },
+    private val onUsbSelected: () -> Unit = {},
+) :
     AudioSink {
     private var delegate: AudioSink? = null
     private var pendingListener: AudioSink.Listener? = null
@@ -131,6 +138,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
         val previousFormat: Format?,
     )
     private var pendingSwitch: PendingSwitch? = null
+    private var usbFaulted = false
 
     /**
      * Whatever's already been decided, defaulting to [fallback] without caching that default --
@@ -166,7 +174,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
      */
     private fun current(): AudioSink {
         val existing = delegate
-        if (existing != null && existing !== fallback && existing !== usbAudioManager.resolveActiveSink(trigger = isPlaying)) {
+        if (existing != null && existing !== fallback && (!canUseUsb() || existing !== usbAudioManager.resolveActiveSink(trigger = isPlaying))) {
             delegate = null
             // #51: same reasoning as commitDelegateSwitch's own abandon-case -- without this,
             // the abandoned existing's native thread/USB claim is leaked, since nothing else
@@ -181,9 +189,17 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
                 // delegate -- without it, fallback sits in its own default-paused state forever,
                 // since ExoPlayer only calls play() on this outer sink once per play intent and
                 // never learns this self-heal just switched which delegate we forward to.
-                if (isPlaying) fallback.play()
+                if (isPlaying && allowFallback()) { fallback.setVolume(fallbackVolume()); fallback.play() }
             }
             return fallback
+        }
+        if ((existing == null || existing === fallback) && !usbFaulted && canUseUsb() && isPlaying) {
+            val format = lastConfiguredFormat
+            val usb = usbAudioManager.resolveActiveSink(trigger = false)
+            if (format != null && usb != null && usb.reallySupports(format)) {
+                commitDelegateSwitch(usb, format, lastConfiguredBufferSize, lastConfiguredOutputChannels, null)
+                return usb
+            }
         }
         return existing ?: fallback
     }
@@ -197,7 +213,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
 
     private fun resolveForConfigure(format: Format): AudioSink {
         val existing = delegate
-        val liveUsbSink = usbAudioManager.resolveActiveSink(trigger = isPlaying)
+        val liveUsbSink = if (canUseUsb()) usbAudioManager.resolveActiveSink(trigger = isPlaying) else null
         return if (existing != null &&
             existing !== fallback &&
             existing === liveUsbSink &&
@@ -239,7 +255,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
     ) {
         val existing = delegate
         if (chosen !== existing) {
-            if (existing != null && existing !== fallback) {
+            if (existing != null) {
                 // Abandoning a live USB delegate -- without this, its UsbAudioOutput keeps its
                 // native thread running and the USB interface claimed forever, since nothing
                 // else here ever calls pause()/release() on a delegate this class has simply
@@ -262,7 +278,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
             // while configure() below does its (possibly slow: reclaim + clock relock) work.
             usbAudioManager.reportPlaybackRoute(UsbAudioManager.PlaybackRoute.Switching)
         }
-        if (chosen === fallback) {
+        if (chosen === fallback && allowFallback()) {
             // Force this synchronously, right here, rather than trusting that some earlier
             // release already landed -- Android's AudioPolicyManager picks an AudioTrack's
             // output device essentially instantly when fallback.configure() below opens it, and
@@ -280,6 +296,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
             usbAudioManager.releaseClaim(delayMs = 0, awaitAndroidTakeover = true, deactivateOnTimeout = true)
         }
         val previousDelegate = delegate
+        if (chosen !== fallback) onUsbSelected()
         delegate = chosen
         try {
             chosen.configure(inputFormat, specifiedBufferSize, outputChannels)
@@ -294,7 +311,8 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
         // new track, so if we're already supposed to be playing, the new delegate needs an
         // explicit nudge or it just sits in its own default-paused state forever. See
         // isPlaying's doc comment for the concrete failure this fixes.
-        if (chosen !== previousDelegate && isPlaying) {
+        if (chosen !== previousDelegate && isPlaying && (chosen !== fallback || allowFallback())) {
+            if (chosen === fallback) chosen.setVolume(fallbackVolume())
             chosen.play()
         }
         // Reported fresh on every real configure() call, not just when resolveForConfigure()
@@ -372,12 +390,12 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
     // 44.1/48kHz-only DAC, and the track produces no output at all instead of routing to the
     // normal Android audio path.
     override fun supportsFormat(format: Format): Boolean {
-        val usbSink = usbAudioManager.resolveActiveSink(trigger = false)
+        val usbSink = if (canUseUsb()) usbAudioManager.resolveActiveSink(trigger = false) else null
         return (usbSink != null && usbSink.reallySupports(format)) || fallback.supportsFormat(format)
     }
 
     override fun getFormatSupport(format: Format): Int {
-        val usbSink = usbAudioManager.resolveActiveSink(trigger = false)
+        val usbSink = if (canUseUsb()) usbAudioManager.resolveActiveSink(trigger = false) else null
         val usbSupport = usbSink?.getFormatSupport(format)
         return if (usbSupport != null && usbSupport != AudioSink.SINK_FORMAT_UNSUPPORTED) {
             usbSupport
@@ -398,6 +416,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
         // ABX assignment, which resolveActiveSink() (called from resolveForConfigure() below)
         // consults in place of the user's own bitPerfectMode toggle while a test is active.
         usbAudioManager.rollAbxTrial()
+        usbFaulted = false
         val existing = delegate
         val chosen = resolveForConfigure(inputFormat)
         if (chosen !== existing && existing != null && existing !== fallback && existing.hasPendingData()) {
@@ -425,8 +444,12 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
         // fire-and-forget here -- UsbAudioManager.triggerActivation's own doc comment covers why
         // this doesn't block on it, and how the eventual upgrade to USB still happens (the same
         // mid-track mechanism as a DAC plugged in during an already-playing track).
-        usbAudioManager.triggerActivation()
-        current().play()
+        if (canUseUsb()) usbAudioManager.triggerActivation()
+        val sink = current()
+        if (sink !== fallback || allowFallback()) {
+            if (sink === fallback) sink.setVolume(fallbackVolume())
+            sink.play()
+        }
     }
 
     override fun handleDiscontinuity() = current().handleDiscontinuity()
@@ -447,10 +470,30 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
                 return false
             }
             pendingSwitch = null
+            // The DAC or entitlement may have changed while the old track drained.
+            val liveChosen = resolveForConfigure(pending.format)
             commitDelegateSwitch(
-                pending.chosen, pending.format, pending.bufferSize, pending.outputChannels, pending.previousFormat)
+                liveChosen, pending.format, pending.bufferSize, pending.outputChannels, pending.previousFormat)
         }
-        return current().handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        val sink = current()
+        if (sink === fallback && !allowFallback()) {
+            sink.pause()
+            return false
+        }
+        return try {
+            sink.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        } catch (error: Exception) {
+            if (sink === fallback || (error !is AudioSink.InitializationException && error !is AudioSink.WriteException)) throw error
+            sink.flush()
+            usbFaulted = true
+            delegate = null
+            usbAudioManager.notifyStreamFatalError()
+            lastConfiguredFormat?.let {
+                commitDelegateSwitch(fallback, it, lastConfiguredBufferSize, lastConfiguredOutputChannels, null)
+            }
+            // Retry the same buffer through the selected policy; do not consume it on a failed write.
+            false
+        }
     }
 
     override fun playToEndOfStream() = current().playToEndOfStream()
@@ -490,7 +533,10 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
         current().pause()
     }
 
-    override fun flush() = current().flush()
+    override fun flush() {
+        pendingSwitch = null
+        current().flush()
+    }
 
     override fun reset() {
         isPlaying = false
@@ -498,6 +544,7 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
         // pending data no longer matters, and committing it later against whatever delegate ends
         // up configured next would be stale.
         pendingSwitch = null
+        usbFaulted = false
         // Let the next configure() re-evaluate USB availability (e.g. a DAC plugged in or
         // unplugged since the last track) rather than sticking with whatever was chosen before.
         delegate?.reset()
@@ -507,7 +554,8 @@ class RoutingAudioSink(private val usbAudioManager: UsbAudioManager, private val
     override fun release() {
         isPlaying = false
         pendingSwitch = null
-        delegate?.release()
+        delegate?.takeIf { it !== fallback }?.release()
+        fallback.release()
         delegate = null
     }
 }

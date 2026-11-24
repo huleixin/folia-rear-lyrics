@@ -774,6 +774,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     outgoing.player.addListener(engineListener);throw error;
                 }
                 activeDeck=incoming;player=incoming.player;spectrum=incoming.spectrum;
+                outgoing.setUsbOwner(false);incoming.setUsbOwner(true);
                 formatItem=player.getCurrentMediaItem();sourceTracks=player.getCurrentTracks();
                 spectrum.enabled=analysisRequested;
                 player.addListener(engineListener);attachSleepTimer();

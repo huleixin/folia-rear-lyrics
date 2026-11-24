@@ -42,6 +42,10 @@ interface UsbDacPreferences {
      */
     val bitPerfectMode: Boolean
 
+    /** Host controls: keep safety initialization/caps even when user volume writes are disabled. */
+    val hardwareVolumeEnabled: Boolean get() = true
+    val autoMatchSampleRate: Boolean get() = true
+
     /**
      * The last hardware volume (raw dB*256 Feature Unit units) explicitly set via
      * [UsbAudioManager.setVolume] -- by the physical volume keys or the host app's own settings

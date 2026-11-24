@@ -185,6 +185,15 @@ class ProAuthStore(context: Context) {
             .apply()
     }
 
+    /** Observe server refresh/revocation without exposing the encrypted device token. */
+    fun observeEntitlement(onChanged: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_ENTITLEMENT_JSON) onChanged()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
     @Synchronized
     fun loadEntitlement(): ProEntitlementRecord {
         val rawJson = prefs.getString(KEY_ENTITLEMENT_JSON, null) ?: return ProEntitlementRecord()

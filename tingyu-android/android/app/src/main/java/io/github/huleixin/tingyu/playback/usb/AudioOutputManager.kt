@@ -297,7 +297,14 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     @Volatile private var systemUsbConnected = false
     @Volatile private var systemUsbDeviceName = ""
     @Volatile private var android14BitPerfectSupported = false
-    @Volatile private var lastKnownUsbDeviceCount = 0
+    @Volatile private var knownDeviceNames: Set<String> = emptySet()
+    private var knownAuthorizedNames: Set<String> = emptySet()
+    @Volatile private var exclusiveSessionRequested = false
+    @Volatile private var fallbackBlocked = false
+    @Volatile private var systemFallbackActive = false
+    private var lastEntitled = isHifiProEntitled()
+    private val entitlementExpiryCheck = Runnable { refreshEntitlementGate() }
+    private val entitlementObserver = proStore.observeEntitlement { refreshEntitlementGate() }
 
     @Volatile var onDetachPauseRequired: (() -> Unit)? = null
     @Volatile var onOutputConfigChanged: ((bitPerfectBypass: Boolean) -> Unit)? = null
@@ -306,10 +313,12 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         private val listeners = CopyOnWriteArraySet<UsbDacPreferences.Listener>()
 
         override val enabled: Boolean
-            get() = outputMode == OutputMode.USB_EXCLUSIVE && isHifiProEntitled()
+            get() = outputMode == OutputMode.USB_EXCLUSIVE && exclusiveSessionRequested && !compatibleChannelActive && isHifiProEntitled()
 
         override val bitPerfectMode: Boolean
-            get() = outputMode == OutputMode.USB_EXCLUSIVE && isHifiProEntitled()
+            get() = enabled
+        override val autoMatchSampleRate: Boolean get() = this@AudioOutputManager.autoMatchSampleRate
+        override val hardwareVolumeEnabled: Boolean get() = this@AudioOutputManager.hardwareVolumeEnabled
 
         override var volumeDb: Int?
             get() = if (prefs.contains(KEY_HARDWARE_VOLUME_DB)) prefs.getInt(KEY_HARDWARE_VOLUME_DB, 0) else null
@@ -397,6 +406,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             }
         }
         refreshSnapshot()
+        refreshEntitlementGate()
     }
 
     private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -407,7 +417,50 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     fun isBitPerfectBypassRequired(): Boolean =
         (outputMode == OutputMode.USB_EXCLUSIVE || outputMode == OutputMode.USB_HIFI) &&
             processingMode == ProcessingMode.BIT_PERFECT &&
-            (outputMode != OutputMode.USB_EXCLUSIVE || isHifiProEntitled())
+            !compatibleChannelActive &&
+            (outputMode != OutputMode.USB_EXCLUSIVE || (isHifiProEntitled() && exclusiveSessionRequested && !systemFallbackActive))
+
+    /** Server revocation and local expiry release the driver without altering Sound Pro. */
+    private fun refreshEntitlementGate() {
+        val ent = proStore.loadEntitlement()
+        val entitled = ent.isCurrentlyHifiPro()
+        mainHandler.removeCallbacks(entitlementExpiryCheck)
+        if (entitled && !ent.isInternalTester && !ent.hifiIsLifetime && ent.hifiExpiresAtMs > 0) {
+            mainHandler.postDelayed(entitlementExpiryCheck, (ent.hifiExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(1))
+        }
+        if (lastEntitled && !entitled) {
+            fallbackBlocked = exclusiveSessionRequested
+            exclusiveSessionRequested = false
+            fallbackReason = "Hi-Fi Pro 权益已失效，独占会话已停止，请选择系统输出或重新激活权益"
+            usbPrefs.notifyEnabledChanged()
+            activePrimaryProcessorProvider().forEach { if (it is io.github.huleixin.tingyu.playback.PcmEqualizerProcessor) it.setBitPerfectBypass(false) }
+            onDetachPauseRequired?.invoke()
+            onOutputConfigChanged?.invoke(false)
+        }
+        lastEntitled = entitled
+        refreshSnapshot()
+    }
+
+    /** Runs synchronously on the audio thread BEFORE any fallback samples can reach Android. */
+    internal fun allowSystemFallback(): Boolean {
+        if (outputMode != OutputMode.USB_EXCLUSIVE) return true
+        val currentNames = usbAudioManager.devices.value.map { it.device.deviceName }.toSet()
+        val detached = (knownDeviceNames - currentNames).isNotEmpty()
+        if (fallbackBlocked || (detached && detachPolicy == PlugDetachPolicy.PAUSE) ||
+            (exclusiveSessionRequested && fallbackPolicy == FallbackPolicy.PAUSE_AND_NOTIFY)) {
+            val newlyBlocked = !fallbackBlocked
+            fallbackBlocked = true
+            fallbackReason = if (detached) "USB DAC 已拔出，播放已暂停" else "USB 独占不可用，已按策略暂停；请重试独占或选择系统输出"
+            if (newlyBlocked) onDetachPauseRequired?.invoke()
+            return false
+        }
+        if (!systemFallbackActive) {
+            systemFallbackActive = true
+            activePrimaryProcessorProvider().forEach { if (it is io.github.huleixin.tingyu.playback.PcmEqualizerProcessor) it.setBitPerfectBypass(false) }
+            onOutputConfigChanged?.invoke(false)
+        }
+        return true
+    }
 
     fun shouldSuppressAutomixOverlap(): Boolean =
         outputMode == OutputMode.USB_EXCLUSIVE || isBitPerfectBypassRequired()
@@ -423,14 +476,36 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         processors: Array<AudioProcessor>,
     ): AudioSink {
         val fallbackSink = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(true)
+            .setEnableFloatOutput(false)
             .setAudioProcessors(processors)
             .build()
         if (!isPrimaryDeck) {
             return fallbackSink
         }
         activePrimaryProcessorProvider = { processors }
-        return RoutingAudioSink(usbAudioManager, fallbackSink)
+        return RoutingAudioSink(usbAudioManager, fallbackSink, allowFallback = { allowSystemFallback() },
+            fallbackVolume = { playerVolumeValue }, onUsbSelected = { prepareUsbProcessors() })
+    }
+
+    /** A promoted mixer deck becomes the sole USB owner at the existing promotion boundary. */
+    fun buildDeckAudioSink(context: Context, processors: Array<AudioProcessor>, isOwner: () -> Boolean): AudioSink {
+        val fallback = DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setAudioProcessors(processors).build()
+        if (isOwner()) selectDeckProcessors(processors)
+        return RoutingAudioSink(usbAudioManager, fallback, canUseUsb = isOwner,
+            allowFallback = { !isOwner() || allowSystemFallback() }, fallbackVolume = { playerVolumeValue },
+            onUsbSelected = { prepareUsbProcessors() })
+    }
+
+    private fun prepareUsbProcessors() {
+        systemFallbackActive = false
+        val bypass = isBitPerfectBypassRequired()
+        activePrimaryProcessorProvider().forEach { if (it is io.github.huleixin.tingyu.playback.PcmEqualizerProcessor) it.setBitPerfectBypass(bypass) }
+        onOutputConfigChanged?.invoke(bypass)
+    }
+
+    fun selectDeckProcessors(processors: Array<AudioProcessor>) {
+        activePrimaryProcessorProvider = { processors }
+        usbAudioManager.invalidateAudioSink()
     }
 
     fun setOutputMode(nextMode: OutputMode): JSONObject {
@@ -442,6 +517,10 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         }
         val prev = outputMode
         outputMode = nextMode
+        exclusiveSessionRequested = nextMode == OutputMode.USB_EXCLUSIVE
+        fallbackBlocked = false
+        systemFallbackActive = false
+        if (nextMode != OutputMode.AUTO) prefs.edit().putString("last_usb_mode", nextMode.id).apply()
         prefs.edit().putString(KEY_OUTPUT_MODE, nextMode.id).apply()
         fallbackReason = ""
         UsbDiagnosticsLedger.record(
@@ -485,7 +564,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     }
 
     fun setHardwareVolumeDb(valueDb: Int) {
-        usbAudioManager.setVolume(valueDb)
+        if (hardwareVolumeEnabled) usbAudioManager.setVolume(valueDb)
         refreshSnapshot()
     }
 
@@ -537,6 +616,10 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     }
 
     fun retryUsbActivation() {
+        if (outputMode == OutputMode.USB_EXCLUSIVE) {
+            setOutputMode(OutputMode.USB_EXCLUSIVE)
+            return
+        }
         fallbackReason = ""
         usbAudioManager.retryActivation()
         refreshSnapshot()
@@ -574,18 +657,20 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                 pcmEncoding = enc,
             )
         } else {
-            DecodedPcmFormat(
-                sampleRateHz = sourceFormat.sampleRateHz,
-                bitDepth = sourceFormat.bitDepth.takeIf { it > 0 } ?: 16,
-                channels = sourceFormat.channels.takeIf { it > 0 } ?: 2,
-            )
+            DecodedPcmFormat()
         }
         this.dspActive = dspNeeded
         this.userDspConfigured = userHasDsp
         this.replayGainValue = replayGain
         this.playerVolumeValue = playerVolume
         this.automixEnabled = automixActive
+        val compatibilityChanged = this.compatibleChannelActive != compatibleActive
         this.compatibleChannelActive = compatibleActive
+        if (compatibilityChanged) {
+            usbPrefs.notifyEnabledChanged()
+            activePrimaryProcessorProvider().forEach { if (it is io.github.huleixin.tingyu.playback.PcmEqualizerProcessor) it.setBitPerfectBypass(isBitPerfectBypassRequired()) }
+            onOutputConfigChanged?.invoke(isBitPerfectBypassRequired())
+        }
         if (compatibleActive && outputMode == OutputMode.USB_EXCLUSIVE) {
             fallbackReason = "当前曲目使用兼容解码通道（WebView），无法直连原生 USB 独占驱动，已安全回退系统输出"
             UsbDiagnosticsLedger.record("fallback", "WARN", fallbackReason)
@@ -605,37 +690,27 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     }
 
     private fun handleUsbDeviceListTransition(devices: List<UsbAudioDevice>) {
-        val prevCount = lastKnownUsbDeviceCount
-        val newCount = devices.size
-        lastKnownUsbDeviceCount = newCount
-        if (prevCount > 0 && newCount == 0) {
-            UsbDiagnosticsLedger.record(
-                category = "hotplug",
-                level = "INFO",
-                message = "USB DAC disconnected (detachPolicy=${detachPolicy.id})",
-            )
-            if (detachPolicy == PlugDetachPolicy.PAUSE) {
-                onDetachPauseRequired?.invoke()
-            } else {
-                fallbackReason = "USB DAC 已拔出，已按策略回退到系统输出"
-            }
-        } else if (prevCount == 0 && newCount > 0) {
-            val first = devices.first()
-            UsbDiagnosticsLedger.record(
-                category = "hotplug",
-                level = "INFO",
-                message = "USB DAC attached: ${first.displayName}",
-                fields = mapOf(
-                    "vid" to first.device.vendorId,
-                    "pid" to first.device.productId,
-                    "hasPermission" to first.hasPermission,
-                ),
-            )
-            if (attachPolicy == PlugAttachPolicy.AUTO_SWITCH && first.hasPermission && isHifiProEntitled()) {
-                if (outputMode == OutputMode.USB_EXCLUSIVE) {
-                    usbAudioManager.retryActivation()
-                }
-            }
+        val names = devices.map { it.device.deviceName }.toSet()
+        val removed = knownDeviceNames - names
+        val added = names - knownDeviceNames
+        val authorizedNames = devices.filter { it.hasPermission }.map { it.device.deviceName }.toSet()
+        val newlyAuthorized = authorizedNames - knownAuthorizedNames
+        knownDeviceNames = names
+        knownAuthorizedNames = authorizedNames
+        if (removed.isNotEmpty() && exclusiveSessionRequested) {
+            exclusiveSessionRequested = false
+            fallbackBlocked = detachPolicy == PlugDetachPolicy.PAUSE
+            fallbackReason = "USB DAC 已拔出，已按策略停止独占输出"
+            usbPrefs.notifyEnabledChanged()
+            if (fallbackBlocked) onDetachPauseRequired?.invoke()
+        }
+        if (added.isNotEmpty() && attachPolicy == PlugAttachPolicy.PROMPT) {
+            fallbackReason = "检测到 USB DAC，请在 USB 音频设置中手动选择输出模式"
+            android.widget.Toast.makeText(appContext, fallbackReason, android.widget.Toast.LENGTH_LONG).show()
+        }
+        if (removed.isEmpty() && newlyAuthorized.isNotEmpty() && attachPolicy == PlugAttachPolicy.AUTO_SWITCH && !exclusiveSessionRequested) {
+            val lastMode = OutputMode.fromId(prefs.getString("last_usb_mode", null))
+            if (lastMode != OutputMode.AUTO && (lastMode != OutputMode.USB_EXCLUSIVE || isHifiProEntitled())) setOutputMode(lastMode)
         }
     }
 
@@ -650,29 +725,8 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             }
             systemUsbConnected = usbDev != null
             systemUsbDeviceName = usbDev?.productName?.toString().orEmpty()
-            if (Build.VERSION.SDK_INT >= 34 && usbDev != null) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                val fmt = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(48000)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                    .build()
-                val directMode = runCatching {
-                    val m = AudioManager::class.java.getMethod(
-                        "getDirectPlaybackSupport",
-                        AudioFormat::class.java,
-                        AudioAttributes::class.java,
-                    )
-                    (m.invoke(am, fmt, attrs) as? Int) ?: 0
-                }.getOrDefault(0)
-                // AudioManager.DIRECT_PLAYBACK_BITSTREAM_SUPPORTED == 4
-                android14BitPerfectSupported = (directMode and 4) != 0
-            } else {
-                android14BitPerfectSupported = false
-            }
+            // Direct/offload support is NOT evidence of configured BIT_PERFECT mixer behavior.
+            android14BitPerfectSupported = false
         } catch (_: Throwable) {
             systemUsbConnected = false
             android14BitPerfectSupported = false
@@ -764,7 +818,8 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         val directActive = outputMode == OutputMode.USB_EXCLUSIVE &&
             hifiEntitled &&
             !compatibleChannelActive &&
-            (route is UsbAudioManager.PlaybackRoute.Direct || (claimed && ctrl != null))
+            exclusiveSessionRequested && claimed && stats != null && stats.urbsSubmitted > 0 &&
+            route is UsbAudioManager.PlaybackRoute.Direct && route.bitDepth != null
 
         val effectiveRouteId: String
         val effectiveRouteLabel: String
@@ -790,18 +845,10 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                 outCh = directRoute?.channels?.takeIf { it > 0 } ?: chCount
             }
             outputMode == OutputMode.USB_HIFI && connected -> {
-                effectiveRouteId = if (android14BitPerfectSupported) "system_usb_bitperfect" else "system_usb_hifi"
-                effectiveRouteLabel = if (android14BitPerfectSupported) {
-                    "Android 14+ 系统 USB 高保真 ($devName)"
-                } else {
-                    "Android 系统 USB 高保真 ($devName)"
-                }
-                systemMixer = !android14BitPerfectSupported
-                outRate = if (android14BitPerfectSupported && decodedFormat.sampleRateHz > 0) {
-                    decodedFormat.sampleRateHz
-                } else {
-                    halRate
-                }
+                effectiveRouteId = "system_usb_hifi"
+                effectiveRouteLabel = "Android 系统 USB 输出 ($devName)"
+                systemMixer = true
+                outRate = halRate
                 outBits = decodedFormat.bitDepth.takeIf { it > 0 } ?: 16
                 outCh = decodedFormat.channels.takeIf { it > 0 } ?: 2
             }
@@ -834,19 +881,8 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                 bitPerfectVerdictReason = "非 Bit-Perfect：当前为自动输出模式，经过 Android 系统音频混音器"
             }
             outputMode == OutputMode.USB_HIFI -> {
-                if (!connected) {
-                    bitPerfectHolds = false
-                    bitPerfectVerdictReason = "非 Bit-Perfect：未检测到已连接的 USB DAC 设备"
-                } else if (!android14BitPerfectSupported) {
-                    bitPerfectHolds = false
-                    bitPerfectVerdictReason = "非 Bit-Perfect：当前系统/设备在系统 USB 模式下仍经过 Android 混音器（建议使用 USB 独占模式）"
-                } else if (processingMode == ProcessingMode.DSP_ENHANCED || effectiveDsp) {
-                    bitPerfectHolds = false
-                    bitPerfectVerdictReason = "非 Bit-Perfect：已启用听屿音效 / DSP 增强输出"
-                } else {
-                    bitPerfectHolds = true
-                    bitPerfectVerdictReason = "Bit-Perfect 已生效（Android 14+ 系统 USB 位完美直通）"
-                }
+                bitPerfectHolds = false
+                bitPerfectVerdictReason = "系统 USB 路由与混音行为尚未确认，不能判定为 Bit-Perfect；可选择独占模式"
             }
             outputMode == OutputMode.USB_EXCLUSIVE -> {
                 when {
@@ -873,6 +909,16 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                     processingMode == ProcessingMode.DSP_ENHANCED || effectiveDsp -> {
                         bitPerfectHolds = false
                         bitPerfectVerdictReason = "非 Bit-Perfect（已启用听屿音效 / DSP 增强，通过 USB 独占输出）"
+                    }
+                    decodedFormat.sampleRateHz <= 0 || decodedFormat.channels <= 0 ||
+                        decodedFormat.pcmEncoding !in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT) ||
+                        decodedFormat.bitDepth != outBits || decodedFormat.channels != outCh -> {
+                        bitPerfectHolds = false
+                        bitPerfectVerdictReason = "非 Bit-Perfect：PCM 格式未确认或发生位深/声道转换"
+                    }
+                    ctrl?.feedbackRateMismatchHz != null || ctrl?.activeFormat?.needsImplicitFeedback == true -> {
+                        bitPerfectHolds = false
+                        bitPerfectVerdictReason = "非 Bit-Perfect：设备反馈时钟不一致或需要尚不支持的隐式反馈"
                     }
                     resampling -> {
                         bitPerfectHolds = false

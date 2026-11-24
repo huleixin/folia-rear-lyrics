@@ -265,7 +265,9 @@ class UsbAudioManagerImpl(
             log = diagnosticLogger::log,
         )
     override fun setMuted(muted: Boolean) = controlWriter.setMuted(muted)
-    override fun setVolume(valueDb: Int) = controlWriter.setVolume(valueDb)
+    override fun setVolume(valueDb: Int) {
+        if (usbSettings.hardwareVolumeEnabled) controlWriter.setVolume(valueDb)
+    }
     override fun setMixerGain(inputChannel: Int, outputChannel: Int, valueDb: Int) =
         controlWriter.setMixerGain(inputChannel, outputChannel, valueDb)
 
@@ -699,7 +701,7 @@ class UsbAudioManagerImpl(
     private val volumeChangeReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
-                if (intent.action == UsbAudioTuning.ACTION_VOLUME_CHANGED &&
+                if (usbSettings.hardwareVolumeEnabled && intent.action == UsbAudioTuning.ACTION_VOLUME_CHANGED &&
                     intent.getIntExtra(UsbAudioTuning.EXTRA_VOLUME_STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) {
                     volumeController.onStreamMusicChanged(
                         audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
@@ -842,7 +844,13 @@ class UsbAudioManagerImpl(
      * Returns a plain [DefaultAudioSink] built with a [UsbAudioOutputProvider] rather than a
      * hand-rolled `AudioSink` -- see [UsbAudioOutput]'s doc comment for why.
      */
+    fun invalidateAudioSink() {
+        updateActiveSessionState { it.copy(sink = null) }
+    }
+
     override fun resolveActiveSink(trigger: Boolean): AudioSink? {
+        // Re-check entitlement-backed preferences BEFORE returning a cached raw USB sink.
+        if (!usbSettings.enabled || !usbSettings.bitPerfectMode) return null
         activeSink?.let { return it }
         if (trigger) {
             ensureActivated()
@@ -855,7 +863,7 @@ class UsbAudioManagerImpl(
         if (!bitPerfectWanted || !isBitPerfectCapable()) return null
         val session = activeSession ?: return null
         val processors = audioProcessorsProvider()
-        val builder = DefaultAudioSink.Builder(context)
+        val builder = androidx.media3.exoplayer.audio.UsbPcmAudioSink.Builder(context)
             .setAudioOutputProvider(
                 UsbAudioOutputProvider(this, session, usbSettings, realBitsPerSample, usbSpeedOf(session)))
             .setEnableFloatOutput(true)
