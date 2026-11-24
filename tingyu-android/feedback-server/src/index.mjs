@@ -148,10 +148,13 @@ async function route(req, env, trace) {
       await rate(env, failKey, 10, 7200000);
       return json({ error: 'unauthorized' }, 401);
     }
+    const remember7d = body.remember === true || (typeof body.pairing === 'string' && /^[a-f0-9]{64}$/.test(body.pairing));
+    const ttlMs = remember7d ? 7 * 86400_000 : 3600_000;
+    const maxAgeSec = Math.floor(ttlMs / 1000);
     return json(
-      { role },
+      { role, remember7d },
       200,
-      { 'Set-Cookie': 'ty_session=' + await signed({ kind: 'session', role, exp: Date.now() + 3600000 }, env.FEEDBACK_ADMIN_TOKEN) + '; HttpOnly; Secure; SameSite=Strict; Path=/api/admin; Max-Age=3600' },
+      { 'Set-Cookie': 'ty_session=' + await signed({ kind: 'session', role, exp: Date.now() + ttlMs }, env.FEEDBACK_ADMIN_TOKEN) + `; HttpOnly; Secure; SameSite=Strict; Path=/api/admin; Max-Age=${maxAgeSec}` },
     );
   }
 
