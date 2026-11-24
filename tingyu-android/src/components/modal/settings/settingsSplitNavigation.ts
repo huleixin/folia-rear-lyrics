@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { PageActions } from '../../../types/nativePages';
 import { useSettingsModalStore, type SettingsSubviewId } from '../../../stores/useSettingsModalStore';
 import { isTabletSettingsDualPane } from '../../../utils/nativeShellState';
 import { writeLastSettingsSection } from './navigation/settingsLastSection';
@@ -6,7 +7,25 @@ import type { SettingsSectionId } from './navigation/settingsNavModel';
 
 // src/components/modal/settings/settingsSplitNavigation.ts
 // Shared tablet dual-pane action dispatch & back handling across Settings surfaces.
+let catalogActions: PageActions = {};
+export function retainSettingsCatalogActions(actions: PageActions): void { catalogActions = actions; }
 export function dispatchSettingsSplitAction(action: string): boolean {
+    const catalogAction = catalogActions[action];
+    if (action.startsWith('catalog:') && catalogAction) {
+        const current = useSettingsModalStore.getState();
+        // Directory switches replace the category; tertiary destinations still use the normal stack.
+        const previous = current.settingsModalState;
+        useSettingsModalStore.setState({ isSubSettingsViewOpen: false, settingsModalState: {
+            isOpen: true, initialTab: 'options', initialSubview: null, origin: previous.origin,
+            catalogQuery: previous.catalogQuery, subviewBackStack: [],
+        } });
+        catalogAction({ text: '', value: 0 });
+        if (action.startsWith('catalog:open:')) {
+            const next = useSettingsModalStore.getState().settingsModalState;
+            useSettingsModalStore.setState({ settingsModalState: { ...next, subviewBackStack: [] } });
+        }
+        return true;
+    }
     const store = useSettingsModalStore.getState();
     if (action === 'settings:accounts') {
         store.openSettingsFromIndex('accounts');

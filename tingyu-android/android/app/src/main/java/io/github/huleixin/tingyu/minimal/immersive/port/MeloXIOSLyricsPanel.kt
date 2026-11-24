@@ -534,6 +534,7 @@ private fun MeloXAppleMusicLyricsPanel(
     shellTransitioning: State<Boolean> = MeloXLyricsNeverTransitioning,
 ) {
     // 在循环里读取最新值（LaunchedEffect 不会因它变化而重起），用 state holder 承载。
+    val tabletLyrics = rememberMeloXWindowInfo().supportsPlayerTwoPane
     val scrubPositionMsState = rememberUpdatedState(scrubPositionMs)
     // ★ 拖动进度条期间的「扁平预览」进度（2026-10-19 用户要求）：
     //   1 ⇒ 取消未播放歌词的模糊 / 缩放层级，整篇同层清晰、当前时间点那一行高亮；
@@ -1549,7 +1550,7 @@ private fun MeloXAppleMusicLyricsPanel(
                         // scale≈1.0，吸附到精确 1.0 ⇒ 去掉每帧 saveLayer / 图层重建；其余行
                         // 按台阶量化，使同台阶内不触发逐行 recomposition。台阶在 34sp 文字上
                         // 不可辨，过渡观感逐字节一致。滚动位移 visualOffset 保持连续（平滑）。
-                        val quantizedRowAlpha = meloxQuantizeRowAlpha(rowAlpha)
+                        val quantizedRowAlpha = meloxQuantizeRowAlpha(if (tabletLyrics) maxOf(rowAlpha, .58f * disappearAlpha) else rowAlpha)
                         val quantizedScale = meloxQuantizeLayerScale(scale)
 
                         if (showsInterlude) {
@@ -1586,9 +1587,9 @@ private fun MeloXAppleMusicLyricsPanel(
                             //   `focusBlur` 已经在 `smoothBlurDp` 里取过 `max`，而下游只做
                             //   `max(distanceBlurDp, focusBlurDp, edgeBlurDp)`，所以这里
                             //   `focusBlurDp = 0f` 不会丢信息 —— 反而避免把未平滑的值叠回去。
-                            distanceBlurDp = smoothBlurDp,
+                            distanceBlurDp = if (tabletLyrics) minOf(smoothBlurDp, .6f) else smoothBlurDp,
                             focusBlurDp = 0f,
-                            edgeBlurDp = edgeBlur,
+                            edgeBlurDp = if (tabletLyrics) 0f else edgeBlur,
                             renderingQuality = renderingQuality,
                             showTranslation = MeloXSettingsRuntime.showLyricTranslation &&
                                 !line.translation.isNullOrBlank(),

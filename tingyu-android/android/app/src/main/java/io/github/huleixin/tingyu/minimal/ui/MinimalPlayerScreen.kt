@@ -416,7 +416,7 @@ fun MinimalPlayerScreen(
                 Row(Modifier.fillMaxWidth().weight(1f)){
                     Column(Modifier.weight(1f)){
                         MinimalCoverPage(state,artwork,palette,ink,!dark,clock,!detour,still,coverStackState,coverCaches,
-                            skipTransaction=skipTransaction,onOpenLyrics={},onAudioTools={onOpenTools("quality")},
+                            skipTransaction=skipTransaction,onOpenLyrics={},
                             onOpenArtist={commands.openArtist(it)},coverGesture=Modifier.coverStackDrag(coverStackState,coverController),modifier=Modifier.weight(1f),visiblePage=true)
                         MinimalTransport(playback=playback,controls=state.controls,clock=clock,ink=ink,accent=Color(palette.accent),commands=sheetCommands,light=!dark,
                             onOpenQuality={onOpenTools("quality")},
@@ -461,7 +461,6 @@ fun MinimalPlayerScreen(
                         covers = coverCaches,
                         skipTransaction = skipTransaction,
                         onOpenLyrics = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        onAudioTools = { onOpenTools("quality") },
                         // 歌手名点击 → 动作总线 artistOpen（value = 歌手串里的序号），由 JS 开歌手页。
                         onOpenArtist = { index -> commands.openArtist(index) },
                         // 拖动时封面向反方向漂一点点（CSS 的 parallax），只动图层不重画。
@@ -588,16 +587,12 @@ private fun TopBar(
             ) { LiquidIcon(liked) { shown -> HeartGlyph(shown, if (shown) Color(0xFFFF7B88) else ink.ink, Modifier.size(21.dp)) } }
 
             if (onLyricsPage) {
-                TopIcon("打开完整歌词舞台", onClick = onOpenStage) {
-                    Canvas(Modifier.size(21.dp)) {
-                        val u = size.minDimension / 21f
-                        val w = 1.7f * u
-                        val baseline = 17f * u
-                        listOf(0.9f, 0.55f, 0.75f).forEachIndexed { index, height ->
-                            val x = (5f + index * 5.5f) * u
-                            drawLine(ink.ink, Offset(x, baseline), Offset(x, baseline - 12f * height * u), w, StrokeCap.Round)
-                        }
-                    }
+                val stageInteraction = remember { MutableInteractionSource() }
+                Row(Modifier.height(48.dp).width(112.dp).semantics { contentDescription = "歌词舞台" }
+                    .clickable(interactionSource = stageInteraction, indication = null, onClick = onOpenStage), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                    LyricStageIcon(ink.ink, Modifier.size(28.dp))
+                    Text("歌词舞台", color = ink.ink, fontSize = 14.sp, maxLines = 1, softWrap = false)
                 }
             }
         }

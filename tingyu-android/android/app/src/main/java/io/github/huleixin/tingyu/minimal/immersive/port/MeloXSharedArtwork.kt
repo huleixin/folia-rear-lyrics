@@ -310,6 +310,7 @@ internal fun SharedArtworkDestination(
             maxHeight,
             twoPane,
             window.ultrawidePlayer,
+            if (twoPane && !window.ultrawidePlayer) columnCenterProgress() else 0f,
         )
         // ⚠ 竖屏几何快照必须**先于**图片请求声明（下面只用它兜底，不在本段写）。
         //   真正的锁存发生在本函数末尾、确认容器已是竖形之后。
@@ -340,7 +341,7 @@ internal fun SharedArtworkDestination(
 
         // ★★ 位置改用「容器比例(center fraction)」表达，不用绝对 dp：转屏瞬间容器尺寸会突变，
         //   同一个 x/y 数字进入新容器后含义就变了 ⇒ 封面会先"跳"到错的位置再滑 = "不是直接飞入目标位"。
-        //   竖屏封面水平居中(0.5)、横屏在左列中心(0.43÷2 = 0.215)；纵向中心比例实时锁存
+        //   竖屏封面水平居中(0.5)、横屏在 42% 左列中心；纵向中心比例实时锁存
         //   （横屏容器里算不出竖屏那一份，必须在竖屏时记下）。
         // ⚠ 竖屏几何用**非 state 快照**保存：在 composition 里写 `mutableStateOf` 会触发反复
         //   重组（弹簧每帧都在动）⇒ 封面抖动。非 state 写入不触发任何失效；Compose 跳过本
@@ -391,7 +392,7 @@ internal fun SharedArtworkDestination(
             if (twoPane && window.ultrawidePlayer) {
                 meloXUltrawideArtworkCenterXFrac(maxWidth, maxHeight)
             } else {
-                0.215f + (0.5f - 0.215f) * columnCenterProgress()
+                if (twoPane) ((maxWidth - 24.dp) * .42f / 2f).value / maxWidth.value.coerceAtLeast(1f) else .215f
             }
         }
         // 横屏纵向目标：手机/竖屏恒 0.5；★ H 轮车机档左列是「封面 + 下方控件块」
@@ -400,7 +401,7 @@ internal fun SharedArtworkDestination(
         val landscapeCenterYFracTarget = when {
             twoPane && window.ultrawidePlayer ->
                 meloXUltrawideArtworkCenterYFrac(maxWidth, maxHeight)
-            twoPane -> meloXTabletLandscapeArtworkCenterYFrac(maxWidth, maxHeight)
+            twoPane -> meloXTabletLandscapeArtworkCenterYFrac(maxWidth, maxHeight, columnCenterProgress())
             else -> 0.5f
         }
 

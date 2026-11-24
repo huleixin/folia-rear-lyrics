@@ -146,6 +146,10 @@ internal fun pageIconPaths(context: android.content.Context, name: String): List
 
 @Composable
 internal fun PageIcon(name: String, color: Color, modifier: Modifier, filled: Boolean = false) {
+    if (name == "lyric-stage") {
+        io.github.huleixin.tingyu.minimal.ui.LyricStageIcon(color, modifier)
+        return
+    }
     val context = LocalContext.current
     val paths = remember(name) { pageIconPaths(context, name) }
     val paint = remember {

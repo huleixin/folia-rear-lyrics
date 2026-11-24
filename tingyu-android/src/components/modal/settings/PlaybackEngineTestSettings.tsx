@@ -14,6 +14,7 @@ export default function PlaybackEngineTestSettings({ settingsCardClass }: { sett
     const { t } = useTranslation();
     const { selected, actual, reason, strictMedia3, select, setStrictMedia3 } = usePlaybackEngineTestStore();
     const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+    const [advancedOpen, setAdvancedOpen] = useState(false);
     if (!canSelectPlaybackEngine()) return null;
     const diagnostic = canUsePlaybackEngineTest() || isAndroidNativeRuntime();
     const pendingApply = selected !== PLAYBACK_TEST_SESSION_ENGINE;
@@ -39,6 +40,9 @@ export default function PlaybackEngineTestSettings({ settingsCardClass }: { sett
         {pendingApply && <p className="text-xs leading-relaxed opacity-85" data-settings-style='{"font":12,"weight":600}' data-settings-layout="wrap">{t('playbackEngine.pendingApply', { defaultValue: '已更改引擎选择，请点击下方「停止播放并应用」重新加载生效' })}</p>}
         <button type="button" disabled={busy} className={`${button} w-full ${pendingApply ? 'bg-current/15 font-semibold' : ''}`} onClick={() => void run(() => applyPlaybackEngine(selected), '')} data-settings-style={pendingApply ? '{"minHeight":36,"padding":[12,8,12,8],"font":12,"center":true,"radius":8,"tone":"primary"}' : '{"minHeight":36,"padding":[12,8,12,8],"font":12,"center":true,"radius":8,"border":true}'} data-settings-layout="row">{t('playbackEngine.apply')}</button>
         <p className="text-xs opacity-60 leading-relaxed" data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{t('playbackEngine.note')}</p>
+        {strictMedia3 && <p role="status" className="text-xs font-medium" data-settings-style='{"font":12,"weight":500}' data-settings-layout="wrap">严格原生隔离测试已开启</p>}
+        <button type="button" aria-expanded={advancedOpen} aria-controls="engine-advanced" onClick={() => setAdvancedOpen(!advancedOpen)} className="min-h-11 w-full text-left text-xs" data-settings-style='{"minHeight":44,"padding":[12,8,12,8],"font":12,"radius":8}' data-settings-layout="row">高级诊断 {advancedOpen ? '⌃' : '⌄'}</button>
+        {advancedOpen && <div id="engine-advanced" className="space-y-3" data-settings-style='{"gap":12}' data-settings-layout="column">
         <div className="flex items-center justify-between gap-3 pt-1" data-settings-style='{"align":"between","gap":12,"padding":[4,0,0,0]}' data-settings-layout="row">
             <div className="min-w-0 flex-1 space-y-0.5" data-settings-style='{"gap":2,"grow":true}' data-settings-layout="column">
                 <div className="text-xs font-medium" data-settings-style='{"font":12,"weight":500}' data-settings-layout="wrap">{t('playbackEngine.strictMedia3Title', { defaultValue: '严格原生隔离测试（禁止自动回退兼容）' })}</div>
@@ -55,7 +59,8 @@ export default function PlaybackEngineTestSettings({ settingsCardClass }: { sett
                 notePlaybackTest('export-failed', { error }); setMessage(t('playbackEngine.failed'));
             }); }} data-settings-style='{"minHeight":36,"padding":[12,8,12,8],"font":12,"center":true,"radius":8,"border":true}' data-settings-layout="row">{t('playbackTest.export')}</button>
         </>}
-        {message && <p role="status" className="text-xs leading-relaxed" data-settings-style='{"font":12}' data-settings-layout="wrap">{message}</p>}
         <GraphicsDiagnosticsSettings />
+        </div>}
+        {message && <p role="status" className="text-xs leading-relaxed" data-settings-style='{"font":12}' data-settings-layout="wrap">{message}</p>}
     </div>;
 }

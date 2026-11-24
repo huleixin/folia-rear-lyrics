@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.animation.core.Animatable
@@ -981,7 +982,7 @@ private const val MeloXLandscapeLyricsFocusPositionOverride = 0.47f
 // ============================================================================================
 
 /** 左列：封面下沿 → 曲名行的间距。 */
-private val MeloXTabletLandscapeGap = 28.dp
+private val MeloXTabletLandscapeGap = 14.dp
 
 /** 左列：曲名 / 艺人行高度（两行 20sp 文本 + 收藏 / 更多两枚圆钮）。 */
 private val MeloXTabletLandscapeMetaHeight = 56.dp
@@ -1010,18 +1011,6 @@ private val MeloXTabletLandscapeControlsBlock =
 internal val MeloXTabletLandscapeMargin = 28.dp
 
 /**
- * 双栏「玩家卡片居中」时 `Row` 的横向位移比例（× 行宽）。
- *
- * 左列权重 `.43f` ⇒ 列心落在行宽的 `0.43 ÷ 2 = 0.215`；居中态要把它推到行宽正中 `0.5`
- * ⇒ 位移 = `0.5 − 0.215 = 0.285` × 行宽。
- *
- * ⚠⚠ 必须与 `MeloXIOSNowPlayingSharedHost` 里持久封面层的 `landscapeCenterXFrac`
- *   （`0.215f → 0.5f`）**同解**：两处不同解 ⇒ 封面与左列占位 / 控制条横向错开
- *   （本仓库铁律：封面落点单点真源）。行宽 == SharedHost 的 `maxWidth`（两边边界逐字一致）。
- */
-private const val MeloXTabletColumnCenterShiftFrac = 0.285f
-
-/**
  * 平板横屏右列歌词的底部渐隐带。
  *
  * 手机横屏那条 [MeloXLandscapeLyricsFadeBottom]（56dp）是为了让开底部三键浮层；双栏右列
@@ -1033,9 +1022,9 @@ private val MeloXTabletLandscapeLyricsFadeBottom = 64.dp
  * 平板横屏右列字号倍率。
  *
  * 手机横屏用 [MeloXLandscapeLyricFontMultiplier]（0.85f）是因为右列高度只有封面那么高
- * （≤ 420dp）；双栏右列是**整屏高**，不必收缩 ⇒ 回到面板默认（1.0f）。
+ * （≤ 420dp）；双栏右列是整屏高，用 1.10 倍字号提高阅读舒适度。
  */
-private const val MeloXTabletLandscapeLyricFontMultiplier = 1f
+private const val MeloXTabletLandscapeLyricFontMultiplier = 1.10f
 
 /**
  * 横屏大封面边长。**三处必须同源**：SharedHost 的持久封面、场景主布局的左列占位、
@@ -1127,6 +1116,7 @@ internal fun meloXLandscapeArtworkSize(
     maxHeight: Dp,
     twoPane: Boolean,
     ultrawide: Boolean = false,
+    artworkProgress: Float = 0f,
 ): Dp {
     val cap = minOf(420.dp, maxHeight * .85f, maxWidth * .42f)
     // ★★ 超宽车机（2.2:1+）H 轮（2026-11-07，按用户参考图重做）：
@@ -1170,7 +1160,9 @@ internal fun meloXLandscapeArtworkSize(
     if (!twoPane) return cap.coerceAtLeast(1.dp)
     val budget = maxHeight - MeloXTabletLandscapeGap - MeloXTabletLandscapeControlsBlock -
         MeloXTabletLandscapeMargin * 2f
-    return minOf(cap, budget).coerceAtLeast(160.dp)
+    val lyricSize = minOf(cap, budget).coerceAtLeast(120.dp)
+    val coverSize = minOf(560.dp, maxHeight * .82f, (maxWidth - MeloXTabletLandscapeColumnGap) * .42f - 24.dp).coerceAtLeast(120.dp)
+    return lyricSize + (coverSize - lyricSize) * artworkProgress.coerceIn(0f, 1f)
 }
 
 /**
@@ -1221,10 +1213,9 @@ internal fun meloXUltrawideArtworkCenterYFrac(maxWidth: Dp, maxHeight: Dp): Floa
  * 与场景层左列的 `Arrangement.Center` 严格同解：整块 = 封面 + [MeloXTabletLandscapeGap] +
  * [MeloXTabletLandscapeControlsBlock]，在列内居中 ⇒ 封面中心 = 下边距 + 封面高 / 2。
  */
-internal fun meloXTabletLandscapeArtworkCenterYFrac(maxWidth: Dp, maxHeight: Dp): Float {
-    val size = meloXLandscapeArtworkSize(maxWidth, maxHeight, twoPane = true)
+internal fun meloXTabletLandscapeArtworkCenterYFrac(maxWidth: Dp, maxHeight: Dp, artworkProgress: Float = 0f): Float {
     // 分母兜 1dp，理由同 [meloXUltrawideArtworkCenterXFrac]。
-    return ((MeloXTabletLandscapeMargin + size / 2).value / maxHeight.value.coerceAtLeast(1f))
+    return (.5f - ((MeloXTabletLandscapeGap + MeloXTabletLandscapeControlsBlock) * (1f - artworkProgress.coerceIn(0f, 1f)) / 2f).value / maxHeight.value.coerceAtLeast(1f))
         .coerceIn(0f, 1f)
 }
 
@@ -1437,50 +1428,25 @@ private fun MeloXIOSLandscapeNowPlayingScene(
             // ⚠ 与 SharedHost 持久封面**同一份**尺寸计算（单点在 `meloXLandscapeArtworkSize`），
             //   既给手机横屏的整块限高、也给天际共享元素源封面定尺寸（源 ⇄ 目标 132dp 形变）：
             //   手机横屏 = min(420dp, 85% 高, 42% 宽)；平板双栏还要扣掉左列封面下方整块。
-            val landscapeSize = meloXLandscapeArtworkSize(maxWidth, maxHeight, twoPane, ultrawidePlayer)
-            // 双栏「封面态」整行右移的像素量 = 行宽 × 0.285（**仅平板双栏**）。
-            // 行宽 == 本 Box 的 maxWidth（Row 是 `fillMaxWidth`），也正是 SharedHost
-            // 封面层那一份 maxWidth。
-            // ★ H 轮：车机档恒不位移（左列整块播放器恒在最左），这个值在车机不会被消费。
-            // H 轮：车机档恒不位移（封面 + 控件整块恒在最左）；平板仍用绑定 .43W 的 0.285 定值。
-            val columnShiftPx = constraints.maxWidth * MeloXTabletColumnCenterShiftFrac
+            val landscapeSize = meloXLandscapeArtworkSize(maxWidth, maxHeight, twoPane, ultrawidePlayer, if (twoPane && !ultrawidePlayer) columnCenterProgress() else 0f)
+            // 沿用原有展开/收起进度，改变封面尺寸和左右控件呈现；双栏整体保持居中。
+            val artworkProgress = if (twoPane && !ultrawidePlayer) columnCenterProgress() else 0f
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
                     // ⚠ 双栏**不加** maxContentWidth 限宽：SharedHost 的持久封面横向落点走
-                    //   `maxWidth × 0.215`（= 左列正中），限宽会把这一行整体内缩 ⇒ 封面与左列
+                    //   `(maxWidth - 24dp) × .42 / 2`（左列正中），限宽会把这一行整体内缩 ⇒ 封面与左列
                     //   中心错开（屏越宽偏得越多）。手机横屏保持原限宽，逐像素不变。
                     .then(if (twoPane) Modifier else Modifier.widthIn(max = window.maxContentWidth))
                     .then(
                         if (twoPane) Modifier.fillMaxHeight()
                         else Modifier.height(landscapeSize),
                     )
-                    // ★ 双栏「封面态」整行右移：左列列心 `0.215` → 行宽正中 `0.5`
-                    //   （用户口径 2026-10-07：「不点击歌词按键时左边的部件向右移动到中心，
-                    //     点击歌词后反向回来」）。
-                    //   ⚠ 只平移**整行**、不改右列宽度 ⇒ 歌词不会被压缩重排，只是被推出屏外并
-                    //     同步淡出（见下面右列的 alpha）。位移量必须与 SharedHost 持久封面的
-                    //     `landscapeCenterXFrac` 同解，见 [MeloXTabletColumnCenterShiftFrac]。
-                    //   ⚠ 用 `graphicsLayer` 的 lambda 读进度：每帧只重绘、不重组。
-                    //   手机 / 竖屏 `columnCenterProgress` 恒 0 且不挂图层，逐像素不变。
-                    .then(
-                        if (twoPane && !ultrawidePlayer) {
-                            // ⚠ 用 `offset`（**真实布局位移**）而不是 `graphicsLayer.translationX`：
-                            //   后者只改绘制、不改 `LayoutCoordinates` ⇒ 共享元素（`np-selector` /
-                            //   `np-controls` / `np-lyrics`）会按**未位移**的坐标飞 ⇒ 转屏错位。
-                            //   `offset {}` 的 lambda 里读进度：只重排、不重组。
-                            Modifier.offset {
-                                IntOffset((columnCenterProgress() * columnShiftPx).roundToInt(), 0)
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
             ) {
                 if (twoPane) {
                     // ★ 平板双栏左列 = 封面占位 + 曲名/艺人行 + 控制条，整块在列内垂直居中。
-                    //   内容宽度 = 封面边长且水平居中 ⇒ 与 SharedHost 的 `centerXFrac = 0.215`
+                    //   内容宽度 = 封面边长且水平居中，与 SharedHost 的左列封面中心保持一致。
                     //   （= 左列正中）严格同轴；**封面仍由 SharedHost 持久层绘制**，这里只占位。
                     //   ⚠ 整块高度固定 = `landscapeSize + Gap + ControlsBlock`，SharedHost 正是
                     //     据此反推封面纵向落点 ⇒ 三者必须同步。
@@ -1497,7 +1463,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                     Column(
                         modifier = (
                             if (ultrawidePlayer) Modifier.width(ultrawideLeftColumnWidth)
-                            else Modifier.weight(.43f)
+                            else Modifier.weight(.42f)
                             ).fillMaxHeight(),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1559,6 +1525,9 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                 )
                             }
                         } else {
+                            Box(Modifier.height((MeloXTabletLandscapeGap + MeloXTabletLandscapeControlsBlock) * (1f - artworkProgress))
+                                .clipToBounds().graphicsLayer { alpha = 1f - artworkProgress }) {
+                            Column {
                             Spacer(Modifier.height(MeloXTabletLandscapeGap))
                             TabletLandscapePlayerColumn(
                                 state = state,
@@ -1570,11 +1539,13 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                 modifier = Modifier
                                     .width(landscapeSize)
                                     .height(MeloXTabletLandscapeControlsBlock),
-                                selectorModifier = sharedTransitionScope.npMorphElement(
+                                selectorModifier = if (page == MeloXNowPlayingPage.Artwork) Modifier else sharedTransitionScope.npMorphElement(
                                     "np-selector",
                                     animatedVisibilityScope,
                                 ),
                             )
+                            }
+                            }
                         }
                     }
                 } else {
@@ -1584,7 +1555,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                     //   这里若再画一枚等位副本，转屏进入横屏歌词 / 天际退出时会与持久封面叠成
                     //   「动画封面盖在一张一模一样的静态封面上」（用户报障）。恢复纯占位 Spacer，
                     //   本仓库铁律回归：**SharedHost 持有左列唯一 artwork 实例**。
-                    Spacer(Modifier.weight(.43f).fillMaxHeight())
+                    Spacer(Modifier.weight(.42f).fillMaxHeight())
                 }
                 // ★ G3：车机用更紧的列间距，让控制条 / 歌词 / 队列都贴近封面。
                 Spacer(
@@ -1596,7 +1567,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
 
                 Column(
                     modifier = Modifier
-                        .weight(if (ultrawidePlayer) 1f else .57f)
+                        .weight(if (ultrawidePlayer) 1f else .58f)
                         .fillMaxHeight(),
                 ) {
                     // 曲名栏（64dp）与底部三键（52dp）为浮层（不占流式高度），**不加任何底板 /
@@ -1622,8 +1593,12 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                 //   H 轮：车机的 Artwork 已折叠成 Lyrics ⇒ 本分支车机永不进入。
                                 //   非双栏（手机横屏封面页）逐像素保持原实现。
                                 MeloXNowPlayingPage.Artwork -> if (twoPane) Box(
-                                    Modifier.fillMaxSize(),
-                                ) else Box(
+                                    Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center,
+                                ) {
+                                    TabletLandscapePlayerColumn(state, page, favorite, onShowActions, onShowQuality, ::select,
+                                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().height(MeloXTabletLandscapeControlsBlock),
+                                        selectorModifier = sharedTransitionScope.npMorphElement("np-selector", animatedVisibilityScope))
+                                } else Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         // ★ 2026-10-25：塌缩期间不挂 np-controls 形变（同上）。

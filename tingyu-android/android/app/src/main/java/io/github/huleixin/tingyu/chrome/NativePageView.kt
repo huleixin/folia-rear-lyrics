@@ -51,7 +51,27 @@ internal typealias PageAction = (String, String, Double) -> Unit
                 else -> 280.dp
             }
             when {
-                page.isSettingsCatalogPage() -> NativeSettingsCatalogPage(page, Modifier.fillMaxSize(), action)
+                padWindow.settingsDualPane && page.id == "settings" && settingsRootPage?.isSettingsCatalogPage() == true && !page.isFullscreenSettingsEditor() -> {
+                    Row(Modifier.fillMaxSize().padding(start = if (padWindow.expanded) 104.dp else 0.dp)) {
+                        NativeSettingsCatalogPage(settingsRootPage, Modifier.width((padWindow.settingsDirectoryWidth + 24f).coerceIn(280f, 320f).dp).fillMaxHeight(),
+                            splitPane = true, activeAction = settingsActiveAction, showBack = false, action = settingsSelect)
+                        Box(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(colors)), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                            Box(Modifier.widthIn(max = padWindow.settingsDetailMaxWidth.dp).fillMaxWidth().fillMaxHeight()) {
+                                when {
+                                    splitLyricsMode != null -> (LocalContext.current as? android.app.Activity)?.let { activity ->
+                                        LyricsSettingsSheet(activity = activity, mode = splitLyricsMode, splitPane = true, showBack = false, onClose = onCloseSplitLyrics)
+                                    }
+                                    page.document?.flow != null -> SettingsFlowPage(page.document.flow, page, Modifier.fillMaxSize(), splitPane = true, showBack = page.isDeeperSettingsSubpage(), action = action)
+                                    page.document != null -> NativeSettingsDocumentView(page.document, Modifier.fillMaxSize(), action)
+                                    page.key.startsWith("settings:rear:") -> NativeRearControlPage(page, Modifier.fillMaxSize(), density.fontScale, splitPane = true, showBack = page.isDeeperSettingsSubpage(), action = action)
+                                    page.key != "settings:index" -> NativeSettingsCatalogPage(page, Modifier.fillMaxSize(), splitPane = true, action = action)
+                                    else -> Text("从左侧选择设置分类", Modifier.align(androidx.compose.ui.Alignment.Center), color = PageMuted)
+                                }
+                            }
+                        }
+                    }
+                }
+                page.isSettingsCatalogPage() -> NativeSettingsCatalogPage(page, Modifier.fillMaxSize(), action = action)
                 padWindow.splitPlayer&&page.key.startsWith("library:") -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
                     NativeDirectoryPage(page.copy(bottomClearance=100f),Modifier.width(libraryPaneWidth).fillMaxHeight(),action)
                     Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=androidx.compose.ui.Alignment.Center){Text("选择歌单、专辑或电台查看内容",color=PageMuted)}

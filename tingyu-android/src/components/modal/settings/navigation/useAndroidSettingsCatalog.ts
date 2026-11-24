@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { retainSettingsCatalogActions } from '../settingsSplitNavigation';
 import { useTranslation } from 'react-i18next';
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { useLocalLibraryAutoScanState } from '../../../../hooks/useLocalLibraryAutoScan';
@@ -49,6 +50,9 @@ export function useAndroidSettingsCatalog(
         };
     }, [enabled]);
     const actions: PageActions = {};
+    useEffect(() => {
+        if (enabled && !route) retainSettingsCatalogActions(actions);
+    }, [enabled, route, actions]);
     if (!enabled) return { actions, model: null };
     const store = useSettingsModalStore.getState;
     const caps = { rear, rearAwake, colorOs, localWatch, bravais, suiteChoice: hasLibrarySuiteChoice(), lyricsOutput: nativeLyricsAvailable() };

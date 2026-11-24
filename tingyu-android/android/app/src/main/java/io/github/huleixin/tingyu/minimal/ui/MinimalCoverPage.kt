@@ -133,8 +133,6 @@ fun MinimalCoverPage(
      */
     skipTransaction: SkipTransaction = SkipTransaction(),
     onOpenLyrics: () -> Unit,
-    /** 波形（音质音效入口）：打开原版音质 / 音效面板。 */
-    onAudioTools: () -> Unit = {},
     /** 歌手名点击：参数是歌手串里的第几个名字（0 起）。 */
     onOpenArtist: (Int) -> Unit = {},
     /** 封面的横向漂移（px）：由 pager 的拖动位置给出，0 表示静止。 */
@@ -236,21 +234,7 @@ fun MinimalCoverPage(
                 }
                 Spacer(Modifier.width(12.dp))
                 Box(Modifier.weight(1f))
-                // 波形是音质音效的入口。视觉与原页面完全一致，只是补了 44dp 命中区 ——
-                // 参考图里它不可点，但需求明确要求这个入口能打开音质/音效。
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .semantics { contentDescription = "音质音效" }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onAudioTools,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PlayingWave(playing = playback.playing && active && !previewing, still = still, ink = ink)
-                }
+
             }
 
             if(!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer){

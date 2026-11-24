@@ -92,7 +92,7 @@ internal fun ScenePageSelector(
     onPageSelected: (MeloXNowPlayingPage) -> Unit, compact: Boolean = false,
     useVectorGlyphs: Boolean = compact, modifier: Modifier = Modifier,
 ) {
-    Row(modifier.fillMaxWidth().height(if (compact) 42.dp else 50.dp)
+    Row(modifier.fillMaxWidth().height(50.dp)
         .padding(horizontal = if (compact) MeloXCompactPageSelectorHPadding else 32.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         ScenePageButton(SceneGlyphKind.Lyrics, page == MeloXNowPlayingPage.Lyrics, true, compact) { onPageSelected(MeloXNowPlayingPage.Lyrics) }
@@ -110,6 +110,21 @@ private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Bo
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(if (pressed) .86f else 1f,
         spring(Spring.DampingRatioMediumBouncy, 650f), label = "scene-page-press")
+    val haptic = meloXHaptic()
+    if (kind == SceneGlyphKind.Stage) {
+        Row(Modifier.width(if (compact) 108.dp else 112.dp).height(50.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .semantics { contentDescription = "歌词舞台" }
+            .clickable(enabled = enabled && LocalMeloXPlayerControlsEnabled.current, indication = null,
+                interactionSource = interaction) { meloXSelectionHaptic(haptic); onClick() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+            io.github.huleixin.tingyu.minimal.ui.LyricStageIcon(Color.White.copy(alpha = if (enabled) .95f else .35f), Modifier.size(28.dp))
+            Text("歌词舞台", color = Color.White.copy(alpha = if (enabled) .95f else .35f),
+                fontSize = if (compact) 13.sp else 14.sp, maxLines = 1, softWrap = false)
+        }
+        return
+    }
     val selectionScale by animateFloatAsState(if (selected) 1.04f else 1f,
         spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "scene-page-selected")
     val buttonSize = if (compact) 40.dp else 48.dp
@@ -118,7 +133,6 @@ private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Bo
     val context = LocalContext.current
     val density = LocalDensity.current
     val icon = when (kind) { SceneGlyphKind.Lyrics -> "message-square-quote"; SceneGlyphKind.Stage -> "monitor-play"; else -> "list-music" }
-    val haptic = meloXHaptic()
     val hole = remember(context, density, icon, glyphSize, discSize) {
         val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE; strokeWidth = 2f

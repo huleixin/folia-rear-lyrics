@@ -1332,7 +1332,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             shown.id == "settings" &&
                             shown.document == null &&
                             !shown.key.startsWith("settings:rear:") &&
-                            !shown.isSettingsCatalogPage() &&
+                            shown.key == "settings:index" &&
                             splitLyricsMode == null &&
                             lastSettingsDetailPage != null
                         ) {
@@ -1347,7 +1347,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             shown.id == "settings" &&
                             shown.document == null &&
                             !shown.key.startsWith("settings:rear:") &&
-                            !shown.isSettingsCatalogPage() &&
+                            shown.key == "settings:index" &&
                             liveSettingsRoot?.session == shown.session &&
                             pageNavigations["settings"] == navigation
                         LaunchedEffect(destination, isLiveSettingsIndexReady, shown.session, padSettingsDual) {
@@ -1365,7 +1365,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                     .flatMap { it.items }
                                     .filter { it.action.isNotBlank() && !it.action.startsWith("support:") && !it.disabled }
                                     .map { it.action }
-                                val targetAction = "settings:accounts".takeIf { it in availableActions }
+                                val targetAction = "catalog:open:playback-queue".takeIf { it in availableActions }
+                                    ?: "settings:accounts".takeIf { it in availableActions }
                                     ?: availableActions.firstOrNull()
                                 if (!targetAction.isNullOrBlank()) {
                                     pendingSplitSettingsAction = targetAction

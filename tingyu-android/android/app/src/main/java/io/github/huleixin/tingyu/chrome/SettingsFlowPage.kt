@@ -148,7 +148,7 @@ internal fun SettingsFlowPage(
         val railInset = if (!splitPane && LocalPadWindow.current.expanded) 104.dp else 0.dp
         val safeTopPad = if (splitPane) (page.safeTop + if (LocalPadWindow.current.shortWindow) 14 else 20).dp else (page.safeTop + 24).dp
         val hostBottom = with(density) { LocalNativePageBottomPx.current.toDp() }
-        val bottomPad = if (splitPane) maxOf(hostBottom, (page.safeBottom + if (LocalPadWindow.current.expanded) 96 else 36).dp) else (24 + page.safeBottom).dp
+        val bottomPad = if (splitPane) maxOf(hostBottom, (page.safeBottom + if (LocalPadWindow.current.expanded) 96 else 36).dp) else maxOf(hostBottom, (24 + page.safeBottom).dp)
         val glass = rememberTyTopGlassState(estimateHeaderBottomDp = safeTopPad.value + 60f)
         Box(Modifier.fillMaxSize()) {
             TyTopGlassContentLayer(

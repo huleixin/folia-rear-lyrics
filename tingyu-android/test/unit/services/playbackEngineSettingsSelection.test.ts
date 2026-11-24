@@ -39,3 +39,28 @@ it('carries one native selection check and clean accessible engine labels after 
         }
     } finally { await act(async () => root.unmount()); }
 });
+
+it('keeps ordinary engine actions visible and preserves strict isolation across native fold actions', async () => {
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    usePlaybackEngineTestStore.setState({ selected: 'media3', strictMedia3: true });
+    const host = document.createElement('main'); document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(PlaybackEngineTestSettings, { settingsCardClass: '' })));
+    const capture = () => captureSemanticSettings(host, 'playback', '播放控制');
+    try {
+        let snapshot = capture();
+        expect(snapshot.document.flow!.nodes.some(n => n.title === 'playbackEngine.apply')).toBe(true);
+        expect(host.textContent).toContain('严格原生隔离测试已开启');
+        expect(host.querySelector('[role="switch"]')).toBeNull();
+        for (const expanded of [true, false, true, false]) {
+            const toggle = snapshot.document.flow!.nodes.find(n => n.title.startsWith('高级诊断'))!;
+            await act(async () => snapshot.actions[`act:${toggle.id}`]({}));
+            snapshot = capture();
+            expect(Boolean(host.querySelector('[role="switch"]'))).toBe(expanded);
+            expect(usePlaybackEngineTestStore.getState().strictMedia3).toBe(true);
+            expect(snapshot.document.flow!.nodes.some(n => n.title === 'playbackEngine.apply')).toBe(true);
+            expect(host.textContent).toContain('严格原生隔离测试已开启');
+        }
+    } finally { await act(async () => root.unmount()); usePlaybackEngineTestStore.setState({ strictMedia3: false }); }
+});

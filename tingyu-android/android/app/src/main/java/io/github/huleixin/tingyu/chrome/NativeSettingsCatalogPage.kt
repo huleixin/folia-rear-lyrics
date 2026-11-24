@@ -39,23 +39,23 @@ internal fun NativePage.isSettingsCatalogPage(): Boolean =
     id == "settings" && (key.startsWith("settings:catalog:") || sections.any { it.id == "catalog-search-entry" })
 
 @Composable
-internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, action: PageAction) {
+internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, splitPane: Boolean = false, activeAction: String = "", showBack: Boolean = true, action: PageAction) {
     val palette = LocalInterfacePalette.current
     val root = page.key == "settings:index"
     val back = if (root) "close" else "back"
-    BackHandler(enabled = !LocalWebOverlayActive.current) { action(back, "", 0.0) }
+    BackHandler(enabled = showBack && !LocalWebOverlayActive.current) { action(back, "", 0.0) }
     val bottom = with(LocalDensity.current) { LocalNativePageBottomPx.current.toDp() }
-    val rail = if (LocalPadWindow.current.expanded) 104.dp else 0.dp
+    val rail = if (!splitPane && LocalPadWindow.current.expanded) 104.dp else 0.dp
     Box(modifier.padding(start = rail).imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(top = page.safeTop.dp)) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!root) CatalogHeaderButton("chevron-left", page.leading.ifBlank { "返回" }) { action("back", "", 0.0) }
+                if (!root && showBack) CatalogHeaderButton("chevron-left", page.leading.ifBlank { "返回" }) { action("back", "", 0.0) }
                 Text(page.title, Modifier.weight(1f).padding(start = if (root) 2.dp else 8.dp), color = palette.settingsInk,
                     fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                if (root) CatalogHeaderButton("x", page.trailingLabel.ifBlank { "关闭" }) { action("close", "", 0.0) }
+                if (root && !splitPane) CatalogHeaderButton("x", page.trailingLabel.ifBlank { "关闭" }) { action("close", "", 0.0) }
             }
             page.sections.firstOrNull { it.id == "catalog-input" }?.let { input ->
                 key(page.key) { CatalogSearchInput(input, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), action) {
@@ -92,7 +92,10 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, act
                                     section.items.forEachIndexed { index, item ->
                                         if (index > 0) Spacer(Modifier.fillMaxWidth().padding(start = 58.dp, end = 14.dp)
                                             .height(0.8.dp).background(palette.settingsDivider))
-                                        NativeSettingsRow(item, action = action)
+                                        val selected = activeAction.isNotBlank() && item.action == activeAction
+                                        NativeSettingsRow(item, modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) palette.settingsAccentSurface.copy(alpha = .14f) else androidx.compose.ui.graphics.Color.Transparent),
+                                            selectedAccent = selected, action = action)
                                     }
                                 }
                             }
@@ -160,6 +163,17 @@ private fun CatalogShortcutGridSection(section: NativePageSection, action: PageA
 private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modifier, action: PageAction) {
     val palette = LocalInterfacePalette.current
     val compactCard = LocalConfiguration.current.screenWidthDp < 350
+    if (item.id == "stage-editor") {
+        Row(modifier.heightIn(min = 88.dp).clip(RoundedCornerShape(16.dp)).background(palette.card)
+            .chromeClickable(enabled = item.action.isNotBlank() && !item.disabled, corner = 16.dp, role = Role.Button) { action(item.action, "", 0.0) }
+            .padding(horizontal = 10.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PageIcon("lyric-stage", palette.settingsIcon, Modifier.size(28.dp))
+            Text(item.title, color = palette.settingsInk, fontSize = if (compactCard) 13.sp else 14.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        }
+        return
+    }
     Column(
         modifier
             .heightIn(min = 88.dp)

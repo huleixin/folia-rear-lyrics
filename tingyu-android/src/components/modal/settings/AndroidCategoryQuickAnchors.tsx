@@ -12,7 +12,6 @@ import {
     Search,
     SlidersHorizontal,
     Smartphone,
-    Sparkles,
     Sun,
     Timer,
     UserRound,
@@ -37,6 +36,7 @@ import { nativeLyricsAvailable, openNativeLyricsSettings } from '../../../servic
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { CustomSelect } from '../../shared/CustomSelect';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
+import { LyricStageIcon } from '../../icons/LyricStageIcon';
 import SettingsRow, { SettingsToggle } from './SettingsRow';
 import { settingsDividerClassFor } from './settingsCardClasses';
 import { useRearSettingsController } from './useRearSettingsController';
@@ -322,7 +322,7 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </span>
             </div>
             <div data-settings-anchor="lyricsStageQuick" data-settings-layout="column">
-                <SettingsSectionHeading icon={Sparkles} label={copy('歌词舞台', 'Lyric stage')} />
+                <SettingsSectionHeading icon={LyricStageIcon} label={copy('歌词舞台', 'Lyric stage')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
                     <button
                         type="button"
