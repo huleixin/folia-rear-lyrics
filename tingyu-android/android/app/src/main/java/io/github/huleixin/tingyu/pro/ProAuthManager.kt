@@ -3,6 +3,7 @@ package io.github.huleixin.tingyu.pro
 import android.content.Context
 import android.os.Build
 import io.github.huleixin.tingyu.BuildConfig
+import io.github.huleixin.tingyu.update.BetaAuthStore
 import io.github.huleixin.tingyu.update.UpdateApi
 import io.github.huleixin.tingyu.update.UpdateTrustAnchors
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import java.util.UUID
 class ProAuthManager(
     context: Context,
     private val httpClient: OkHttpClient = UpdateApi.defaultHttpClient(),
+    private val betaStore: BetaAuthStore = BetaAuthStore(context),
 ) {
     private val store = ProAuthStore(context)
 
@@ -103,12 +105,14 @@ class ProAuthManager(
         baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
     ): JSONObject = withContext(Dispatchers.IO) {
         val existing = store.loadEntitlement()
-        val res = if (existing.deviceToken.isNotBlank()) {
-            postSigned("/api/pro/promo/status", JSONObject(), baseUrls)
-        } else {
-            val payload = JSONObject().put("installId", store.getOrCreateProInstallId())
-            postUnsigned("/api/pro/promo/status", payload.toString(), baseUrls)
+        val betaRec = betaStore.loadAuthorization()?.takeIf { it.isCurrentlyValid() }
+        val payload = JSONObject().apply {
+            put("installId", store.getOrCreateProInstallId())
+            if (betaRec != null) {
+                put("betaInstallId", betaStore.getOrCreateBetaInstallId())
+            }
         }
+        val res = postPromoStatus(payload, existing.deviceToken, betaRec?.deviceToken.orEmpty(), baseUrls)
         if (res.optBoolean("ok", false) && res.has("entitlement")) {
             persistServerEntitlement(res)
         }
@@ -193,6 +197,53 @@ class ProAuthManager(
         )
         store.saveEntitlement(record)
         res.put("entitlement", record.toJson())
+    }
+
+    private fun postPromoStatus(
+        payload: JSONObject,
+        proToken: String,
+        betaToken: String,
+        baseUrls: List<String>,
+    ): JSONObject {
+        val path = "/api/pro/promo/status"
+        val rawBody = payload.toString()
+        val bodySha = sha256Hex(rawBody)
+        val proInstallId = payload.optString("installId")
+        val betaInstallId = payload.optString("betaInstallId")
+        for (origin in baseUrls) {
+            try {
+                val builder = Request.Builder()
+                    .url(origin.trimEnd('/') + path)
+                    .post(rawBody.toRequestBody(JSON_MEDIA_TYPE))
+                if (proToken.isNotBlank() && proInstallId.isNotBlank()) {
+                    val proTs = System.currentTimeMillis()
+                    val proNonce = UUID.randomUUID().toString().replace("-", "").take(20)
+                    val proCanonical = "POST|$path|$proInstallId|$proTs|$proNonce|$bodySha"
+                    builder
+                        .header("X-Pro-Token", proToken)
+                        .header("X-Pro-Timestamp", proTs.toString())
+                        .header("X-Pro-Nonce", proNonce)
+                        .header("X-Pro-Signature", store.signPopPayload(proCanonical))
+                }
+                if (betaToken.isNotBlank() && betaInstallId.isNotBlank()) {
+                    val betaTs = System.currentTimeMillis()
+                    val betaNonce = UUID.randomUUID().toString()
+                    val betaCanonical = "POST|$path|$betaInstallId|$betaTs|$betaNonce|$bodySha"
+                    builder
+                        .header("X-Beta-Token", betaToken)
+                        .header("X-Beta-Timestamp", betaTs.toString())
+                        .header("X-Beta-Nonce", betaNonce)
+                        .header("X-Beta-Signature", betaStore.signPopPayload(betaCanonical))
+                }
+                httpClient.newCall(builder.build()).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (raw.isNotBlank()) return JSONObject(raw)
+                }
+            } catch (_: Throwable) {
+                // try next mirror
+            }
+        }
+        return JSONObject().put("ok", false).put("code", "network_error").put("message", "网络不可用，已保留当前本地音效")
     }
 
     private fun postUnsigned(path: String, bodyJson: String, baseUrls: List<String>): JSONObject {

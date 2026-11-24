@@ -427,7 +427,7 @@ async function runAiFreePromptGeneration(
 
 function mapPromoPayloadToSnapshot(
     campaign: ProPromoCampaignPayload | null | undefined,
-    flags: { active?: boolean; visible?: boolean; claimed?: boolean; notice?: string; error?: string },
+    flags: { active?: boolean; visible?: boolean; claimed?: boolean; isPreview?: boolean; soldOut?: boolean; notice?: string; error?: string },
 ): ProPromoCampaignSnapshot {
     if (!campaign || !flags.active) {
         return {
@@ -436,23 +436,38 @@ function mapPromoPayloadToSnapshot(
             error: flags.error ?? '',
         };
     }
+    const isPreview = Boolean(flags.isPreview ?? campaign.isPreview ?? campaign.previewOnly);
+    const endsAt = Number(campaign.endsAt || 0);
+    if (!isPreview && endsAt > 0 && Date.now() >= endsAt) {
+        return {
+            ...createDefaultPromoCampaignSnapshot(),
+            notice: flags.notice ?? '',
+            error: flags.error ?? '',
+        };
+    }
+    const maxClaims = Math.max(0, Number(campaign.maxClaims || 0));
+    const remainingClaims = Math.max(0, Number(campaign.remainingClaims || 0));
+    const claimed = isPreview ? false : Boolean(flags.claimed ?? campaign.claimed);
+    const soldOut = Boolean(flags.soldOut ?? campaign.soldOut ?? (maxClaims > 0 && remainingClaims <= 0));
     return {
         visible: Boolean(flags.visible),
         active: Boolean(flags.active),
-        claimed: Boolean(flags.claimed ?? campaign.claimed),
+        claimed,
+        isPreview,
+        soldOut,
         aiEnabled: campaign.aiEnabled !== false,
         claimPaused: campaign.claimPaused === true,
         campaignId: campaign.id || '',
         name: campaign.name || '听屿音效 Pro · 限免体验活动',
         subtitle: campaign.subtitle || '',
         description: campaign.description || '',
-        maxClaims: Math.max(0, Number(campaign.maxClaims || 0)),
+        maxClaims,
         claimedCount: Math.max(0, Number(campaign.claimedCount || 0)),
-        remainingClaims: Math.max(0, Number(campaign.remainingClaims || 0)),
+        remainingClaims,
         trialDays: Math.max(1, Number(campaign.trialDays || 7)),
         aiCallsPerClaim: Math.max(0, Number(campaign.aiCallsPerClaim || 0)),
         startsAt: Number(campaign.startsAt || 0),
-        endsAt: Number(campaign.endsAt || 0),
+        endsAt,
         claimStatus: campaign.claimStatus || '',
         busy: false,
         notice: flags.notice ?? '',
@@ -1229,10 +1244,14 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         try {
             const res = await TingyuProPlugin.getPromoStatus();
             if (!res || !res.ok) return;
+            const isPreview = Boolean(res.isPreview ?? res.preview ?? res.campaign?.isPreview ?? res.campaign?.previewOnly);
+            const soldOut = Boolean(res.soldOut ?? res.campaign?.soldOut);
             const nextPromo = mapPromoPayloadToSnapshot(res.campaign, {
                 active: res.active,
                 visible: res.visible,
                 claimed: res.claimed,
+                isPreview,
+                soldOut,
             });
             if (res.entitlement) {
                 const ent = normalizeProEntitlementSnapshot(res.entitlement);
@@ -1253,6 +1272,13 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     },
     handleClaimPromoCampaign: async (campaignId) => {
         const currentPromo = get().proPromo;
+        if (currentPromo.isPreview) {
+            const previewMsg = '预览演示：当前活动尚未正式发布，未占用领取名额、未发放实际权益、未消耗 AI 额度。';
+            set({
+                proPromo: { ...currentPromo, busy: false, error: '', notice: previewMsg },
+            });
+            return { ok: false, message: previewMsg };
+        }
         set({
             proPromo: { ...currentPromo, busy: true, error: '', notice: '' },
         });

@@ -152,6 +152,8 @@ export type NativeToolsSnapshot = {
             visible: boolean;
             active: boolean;
             claimed: boolean;
+            isPreview: boolean;
+            soldOut: boolean;
             aiEnabled: boolean;
             claimPaused: boolean;
             campaignId: string;
@@ -375,6 +377,8 @@ function buildEffectsSnapshot() {
             visible: state.proPromo.visible,
             active: state.proPromo.active,
             claimed: state.proPromo.claimed,
+            isPreview: state.proPromo.isPreview,
+            soldOut: state.proPromo.soldOut,
             aiEnabled: state.proPromo.aiEnabled,
             claimPaused: state.proPromo.claimPaused,
             campaignId: state.proPromo.campaignId,

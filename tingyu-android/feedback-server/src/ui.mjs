@@ -832,8 +832,40 @@ export const adminPage = `<!doctype html>
               <label>领取截止时间（留空长期有效）
                 <input id="promo-edit-ends-at" type="datetime-local">
               </label>
+              <div class="span-full sub-card">
+                <label style="flex-direction:row;align-items:center;gap:8px;">
+                  <input id="promo-edit-preview-enabled" type="checkbox" style="width:auto;min-height:auto;">
+                  <span><strong>开启未发布活动真机预览</strong>（仅草稿 / 暂停态有效；普通用户完全不可见，不占名额、不发权益、不扣 AI）</span>
+                </label>
+                <div id="promo-preview-targets-box" style="margin-top:10px;" hidden>
+                  <label style="flex-direction:row;align-items:center;gap:8px;">
+                    <input id="promo-edit-preview-internal" type="checkbox" style="width:auto;min-height:auto;">
+                    <span>允许内部测试 Pro 账号预览（即使已激活永久 Pro 也能预览入口和弹窗）</span>
+                  </label>
+                  <div style="margin-top:8px;">
+                    <div class="row-top" style="margin-bottom:6px;">
+                      <strong style="font-size:12px;">指定私有内测设备预览（beta_devices，可与上面多选）：</strong>
+                      <button type="button" id="btn-promo-reload-preview-devices" class="btn-secondary compact-btn">重新加载设备</button>
+                    </div>
+                    <div id="promo-edit-preview-devices-list" class="stack-list"></div>
+                  </div>
+                </div>
+              </div>
               <button type="submit" class="btn-primary span-full">保存活动配置</button>
             </form>
+          </dialog>
+
+          <!-- 弹窗：后台拟真效果预览（不占名额、不发权益、不耗 AI） -->
+          <dialog id="pro-promo-preview-modal">
+            <div class="modal-head">
+              <div>
+                <h3 id="pro-promo-preview-title">限免活动客户端预览</h3>
+                <p class="muted" style="margin:2px 0 0;font-size:12px;">模拟「听屿音效」首页入口与活动弹窗，不会修改数据库、名额或任何 AI 额度。</p>
+              </div>
+              <button type="button" id="btn-close-promo-preview-modal" class="btn-secondary compact-btn">关闭</button>
+            </div>
+            <div id="pro-promo-preview-modes" class="range-bar" style="margin-bottom:12px;"></div>
+            <div id="pro-promo-preview-stage" class="sub-card"></div>
           </dialog>
         </section>
 

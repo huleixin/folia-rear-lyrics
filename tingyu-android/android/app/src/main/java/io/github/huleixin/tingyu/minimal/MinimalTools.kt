@@ -110,11 +110,13 @@ data class MinimalProEntitlementState(
     val recoveryCode: String = "",
 )
 
-/** 限免体验活动状态（完全由服务端 D1 驱动，关闭时不显示活动入口）。 */
+/** 限免体验活动状态（完全由服务端 D1 驱动，关闭时不显示活动入口；未发布预览仅授权测试/指定内测设备可见）。 */
 data class MinimalPromoCampaignState(
     val visible: Boolean = false,
     val active: Boolean = false,
     val claimed: Boolean = false,
+    val isPreview: Boolean = false,
+    val soldOut: Boolean = false,
     val aiEnabled: Boolean = false,
     val claimPaused: Boolean = false,
     val campaignId: String = "",
@@ -366,6 +368,8 @@ data class MinimalTools(
                 visible = promoJson?.optBoolean("visible", false) ?: false,
                 active = promoJson?.optBoolean("active", false) ?: false,
                 claimed = promoJson?.optBoolean("claimed", false) ?: false,
+                isPreview = promoJson?.optBoolean("isPreview", false) ?: false,
+                soldOut = promoJson?.optBoolean("soldOut", false) ?: false,
                 aiEnabled = promoJson?.optBoolean("aiEnabled", false) ?: false,
                 claimPaused = promoJson?.optBoolean("claimPaused", false) ?: false,
                 campaignId = promoJson?.optString("campaignId", "") ?: "",

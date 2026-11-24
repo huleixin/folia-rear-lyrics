@@ -441,3 +441,204 @@ test('限量并发防超领、防重复领取、Token 硬预算耗尽、紧急�
     const pubAfter = await (await f.call('/api/pro/promo/current')).json();
     assert.equal(pubAfter.visible, false);
 });
+
+function signBetaHeaders(identity, path, rawBody, installIdForCanonical) {
+    const timestamp = Date.now();
+    const nonce = randomUUID();
+    const bodySha = createHash('sha256').update(rawBody).digest('hex');
+    const canonical = `POST|${path}|${installIdForCanonical}|${timestamp}|${nonce}|${bodySha}`;
+    const signature = sign('sha256', Buffer.from(canonical), identity.privateKey).toString('base64');
+    return {
+        'X-Beta-Token': identity.deviceToken,
+        'X-Beta-Timestamp': String(timestamp),
+        'X-Beta-Nonce': nonce,
+        'X-Beta-Signature': signature,
+    };
+}
+
+test('未发布活动预览、指定内测设备预览、永久Pro开发者预览及名额领完状态展示与结束后自动隐藏', async () => {
+    const f = fixture();
+    f.env.PRO_CARD_PEPPER = 'test-pepper-preview-only';
+
+    // 1. 准备一台永久 Pro + 内部测试员设备、一台指定内测设备(developer)、一台普通免费设备、一台未授权预览的内测设备
+    const testerBatch = await (await f.call('/api/admin/pro/cards/batch', {
+        method: 'POST',
+        headers: { ...admin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'internal_test', quantity: 1, durationDays: 0, aiCallsGrant: 500 }),
+    })).json();
+    const testerDev = makeDeviceIdentity('Mi-Dev-Lifetime');
+    const testerRedeem = await (await f.call('/api/pro/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            code: testerBatch.codes[0],
+            installId: testerDev.installId,
+            publicKeySpki: testerDev.publicKeySpki,
+            deviceModel: testerDev.deviceModel,
+        }),
+    })).json();
+    testerDev.deviceToken = testerRedeem.deviceToken;
+
+    const betaInviteDev = await (await f.call('/api/admin/beta/invites', {
+        method: 'POST',
+        headers: { ...admin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'developer', note: '主开发测试机' }),
+    })).json();
+    const allowedBeta = makeDeviceIdentity('Mi-14-Ultra');
+    const betaRedeemRes = await (await f.call('/api/beta/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            code: betaInviteDev.invite.code,
+            installId: allowedBeta.installId,
+            publicKeySpki: allowedBeta.publicKeySpki,
+            deviceModel: allowedBeta.deviceModel,
+        }),
+    })).json();
+    allowedBeta.deviceId = betaRedeemRes.deviceId;
+    allowedBeta.deviceToken = betaRedeemRes.deviceToken;
+
+    const betaInviteOther = await (await f.call('/api/admin/beta/invites', {
+        method: 'POST',
+        headers: { ...admin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'tester', note: '普通内测员' }),
+    })).json();
+    const otherBeta = makeDeviceIdentity('Other-Beta-Phone');
+    const otherBetaRedeem = await (await f.call('/api/beta/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            code: betaInviteOther.invite.code,
+            installId: otherBeta.installId,
+            publicKeySpki: otherBeta.publicKeySpki,
+            deviceModel: otherBeta.deviceModel,
+        }),
+    })).json();
+    otherBeta.deviceId = otherBetaRedeem.deviceId;
+    otherBeta.deviceToken = otherBetaRedeem.deviceToken;
+
+    const freeDev = makeDeviceIdentity('Free-User-Phone');
+
+    // 2. 创建草稿活动并配置「仅指定内测设备 + 内部测试账号预览」，绝不发布
+    const createPreviewRes = await f.call('/api/admin/pro/promos', {
+        method: 'POST',
+        headers: { ...admin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            id: 'promo_preview_draft',
+            name: '听屿音效 Pro · 预览测试活动',
+            maxClaims: 1,
+            trialDays: 7,
+            aiCallsPerClaim: 2,
+            tokenBudget: 10000,
+            previewEnabled: true,
+            previewInternalTesters: true,
+            previewBetaDeviceIds: [allowedBeta.deviceId],
+        }),
+    });
+    assert.equal(createPreviewRes.status, 201);
+    const createdJson = await createPreviewRes.json();
+    assert.equal(createdJson.item.status, 'draft');
+    assert.equal(createdJson.item.previewEnabled, true);
+
+    // 非授权普通用户 & 未入选的其他内测机 & /current 公开接口：全部不可见
+    const pubDuringDraft = await (await f.call('/api/pro/promo/current')).json();
+    assert.equal(pubDuringDraft.visible, false);
+    const freeStatus = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ installId: freeDev.installId }),
+    })).json();
+    assert.equal(freeStatus.visible, false);
+    const otherBetaBody = JSON.stringify({ installId: randomUUID(), betaInstallId: otherBeta.installId });
+    const otherBetaStatus = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...signBetaHeaders(otherBeta, '/api/pro/promo/status', otherBetaBody, otherBeta.installId) },
+        body: otherBetaBody,
+    })).json();
+    assert.equal(otherBetaStatus.visible, false);
+
+    // 内部测试员（含已激活永久 Pro）：可见未发布预览，且保留完整永久权益
+    const testerBody = JSON.stringify({ installId: testerDev.installId });
+    const testerStatus = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: signProHeaders(testerDev, '/api/pro/promo/status', testerBody),
+        body: testerBody,
+    })).json();
+    assert.equal(testerStatus.visible, true);
+    assert.equal(testerStatus.isPreview, true);
+    assert.equal(testerStatus.entitlement.isLifetime, true);
+    assert.equal(testerStatus.campaign.isPreview, true);
+
+    // 被选中的私有内测设备（即使无 Pro 或同时带 Pro）：同样可见未发布预览
+    const allowedBetaBody = JSON.stringify({ installId: randomUUID(), betaInstallId: allowedBeta.installId });
+    const allowedBetaStatus = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...signBetaHeaders(allowedBeta, '/api/pro/promo/status', allowedBetaBody, allowedBeta.installId) },
+        body: allowedBetaBody,
+    })).json();
+    assert.equal(allowedBetaStatus.visible, true);
+    assert.equal(allowedBetaStatus.isPreview, true);
+
+    // 预览模式下尝试领取：被 403 拒绝，不占用任何名额、不产生记录
+    const claimDraftAttempt = await f.call('/api/pro/promo/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            campaignId: 'promo_preview_draft',
+            installId: testerDev.installId,
+            publicKeySpki: testerDev.publicKeySpki,
+        }),
+    });
+    assert.equal(claimDraftAttempt.status, 403);
+    const adminCheckDraft = await (await f.call('/api/admin/pro/promos', { headers: admin })).json();
+    const draftRow = adminCheckDraft.items.find(x => x.id === 'promo_preview_draft');
+    assert.equal(draftRow.claimedCount, 0);
+    assert.equal(draftRow.blockedClaimAttempts, 0);
+
+    // 3. 正式发布后：普通用户立刻可见（无需发新版），名额领完后仍明确显示 soldOut 状态，活动结束后自动隐藏
+    const pubNow = await f.call('/api/admin/pro/promos/promo_preview_draft/publish', { method: 'POST', headers: admin });
+    assert.equal(pubNow.status, 200);
+    const freeAfterPub = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ installId: freeDev.installId }),
+    })).json();
+    assert.equal(freeAfterPub.visible, true);
+    assert.equal(freeAfterPub.isPreview, false);
+    assert.equal(freeAfterPub.soldOut, false);
+
+    // 第一位普通用户抢走唯一 1 个名额
+    const claimWin = await f.call('/api/pro/promo/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            campaignId: 'promo_preview_draft',
+            installId: freeDev.installId,
+            publicKeySpki: freeDev.publicKeySpki,
+            deviceModel: freeDev.deviceModel,
+        }),
+    });
+    assert.equal(claimWin.status, 200);
+
+    // 另一位未领取用户在活动有效期内查询：明确展示 visible=true + soldOut=true（名额已领完）
+    const lateDev = makeDeviceIdentity('Late-User-Phone');
+    const lateStatus = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ installId: lateDev.installId }),
+    })).json();
+    assert.equal(lateStatus.active, true);
+    assert.equal(lateStatus.visible, true);
+    assert.equal(lateStatus.soldOut, true);
+    assert.equal(lateStatus.campaign.remainingClaims, 0);
+
+    // 结束活动后：入口立即自动隐藏，预览开关也同时清零
+    await f.call('/api/admin/pro/promos/promo_preview_draft/end', { method: 'POST', headers: admin });
+    const lateAfterEnd = await (await f.call('/api/pro/promo/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ installId: lateDev.installId }),
+    })).json();
+    assert.equal(lateAfterEnd.active, false);
+    assert.equal(lateAfterEnd.visible, false);
+});

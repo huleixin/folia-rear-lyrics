@@ -389,7 +389,7 @@ async function route(req, env, trace) {
     if (promoClaimsMatch && req.method === 'GET') return listAdminPromoClaims(env, promoClaimsMatch[1], url);
     const promoDraftMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})\/announcement-draft$/.exec(p);
     if (promoDraftMatch && req.method === 'POST') return createPromoAnnouncementDraft(req, env, promoDraftMatch[1], role);
-    const promoActionMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})\/(publish|pause|resume|end|stop_claims|resume_claims|stop_ai|resume_ai)$/.exec(p);
+    const promoActionMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})\/(publish|pause|resume|end|stop_claims|resume_claims|stop_ai|resume_ai|enable_preview|disable_preview)$/.exec(p);
     if (promoActionMatch && req.method === 'POST') return mutateAdminPromoCampaign(env, promoActionMatch[1], promoActionMatch[2], role);
     const promoEditMatch = /^\/api\/admin\/pro\/promos\/([a-zA-Z0-9_-]{1,64})$/.exec(p);
     if (promoEditMatch && req.method === 'PATCH') return saveAdminPromoCampaign(req, env, role, promoEditMatch[1]);

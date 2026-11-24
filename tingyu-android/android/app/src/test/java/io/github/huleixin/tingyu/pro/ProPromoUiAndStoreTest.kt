@@ -21,6 +21,14 @@ import io.github.huleixin.tingyu.minimal.MinimalSoundscapeCard
 import io.github.huleixin.tingyu.minimal.MinimalToolActions
 import io.github.huleixin.tingyu.minimal.MinimalTools
 import io.github.huleixin.tingyu.minimal.ui.MinimalEffectsSheet
+import io.github.huleixin.tingyu.update.BetaAuthStore
+import io.github.huleixin.tingyu.update.BetaAuthorizationRecord
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,5 +212,139 @@ class ProPromoUiAndStoreTest {
         }
         compose.onNodeWithText("已领取 · 立即前往 AI 调音师").performClick()
         compose.onNodeWithText("今天想听到什么感觉？").assertExists()
+    }
+
+    @Test
+    fun `preview and sold-out states behave safely for permanent pro developers`() {
+        val events = mutableListOf<Pair<String, String>>()
+        val actions = object : MinimalToolActions {
+            override val available = true
+            override fun send(action: String, value: Double): Boolean {
+                events += action to value.toString()
+                return true
+            }
+            override fun sendText(action: String, text: String): Boolean {
+                events += action to text
+                return true
+            }
+        }
+        val cards = listOf(
+            MinimalSoundscapeCard("official-galaxy", "银河漫游", "Galaxy", "空间开阔", "开阔声场"),
+        )
+        var promoState by mutableStateOf(
+            MinimalPromoCampaignState(
+                visible = true,
+                active = true,
+                claimed = false,
+                isPreview = true,
+                soldOut = false,
+                campaignId = "promo_preview_1",
+                name = "听屿音效 Pro · 预览测试",
+                maxClaims = 100,
+                claimedCount = 0,
+                remainingClaims = 100,
+                trialDays = 7,
+                aiCallsPerClaim = 2,
+            ),
+        )
+        val permanentProState = MinimalProEntitlementState(
+            tier = "pro",
+            isPro = true,
+            isLifetime = true,
+            isInternalTester = true,
+            entitlementSource = "internal_test",
+            aiCallsRemaining = 10000,
+        )
+
+        compose.setContent {
+            CompositionLocalProvider(LocalInterfacePalette provides InterfacePalette(true, "glacier")) {
+                MinimalEffectsSheet(
+                    tools = MinimalTools(
+                        effects = MinimalEffectsState(
+                            enabled = true,
+                            officialSoundscapes = cards,
+                            pro = permanentProState,
+                            promo = promoState,
+                        ),
+                    ),
+                    light = true,
+                    actions = actions,
+                    onClose = {},
+                )
+            }
+        }
+
+        // 打开音效页时即主动发起一次动态刷新，且永久 Pro 开发者看到「限免预览」标签
+        assertTrue(events.any { it.first == "effectsPromoRefresh" })
+        compose.onNodeWithText("限免预览").performClick()
+        compose.onNodeWithText("未发布预览模式 · 当前仅对管理员授权内部测试/指定内测设备可见，浏览或模拟点击均不占用领取名额、不发放实际权益、不消耗 AI 额度。").assertExists()
+        compose.onNodeWithText("模拟点击领取（预览 · 不占名额）").performClick()
+        compose.onNodeWithText("预览提示：正式上线后普通用户点击此处将立即激活限免权益；本次为预览操作，未占用名额、未发放权益、未消耗任何 AI 额度。").assertExists()
+        // 严禁在预览态发出任何真实领取请求
+        assertFalse(events.any { it.first == "effectsPromoClaim" })
+
+        // 切换为已发布且名额领完态：首页显示「限免·已领完」，弹窗明确展示领完提示
+        compose.runOnIdle {
+            promoState = promoState.copy(isPreview = false, soldOut = true, claimedCount = 100, remainingClaims = 0)
+        }
+        compose.onNodeWithText("限免·已领完").assertExists()
+        compose.onNodeWithText("本期限免体验名额已全部领完，后续开放请关注应用内公告；活动结束后入口将自动隐藏。").assertExists()
+        compose.onNodeWithText("本期限免名额已领完").assertExists()
+    }
+
+    @Test
+    fun `pro auth manager sends both Pro and Beta PoP credentials when querying promo status`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val proStore = ProAuthStore(context)
+        val betaStore = BetaAuthStore(context)
+        proStore.saveEntitlement(
+            ProEntitlementRecord(
+                accountId = "pro_acc_tester",
+                deviceToken = "pro_tok_01234567890123456789012345678901",
+                tier = "pro",
+                isPro = true,
+                isLifetime = true,
+                isInternalTester = true,
+                entitlementSource = "internal_test",
+            ),
+        )
+        betaStore.saveAuthorization(
+            BetaAuthorizationRecord(
+                deviceId = "bdev_dev_phone_1",
+                deviceToken = "beta_tok_01234567890123456789012345678901",
+                role = "developer",
+                note = "开发主测试机",
+                activatedAtMs = System.currentTimeMillis() - 1000L,
+                expiresAtMs = 0L,
+                lastVerifiedAtMs = System.currentTimeMillis() - 1000L,
+            ),
+        )
+
+        var capturedProToken = ""
+        var capturedBetaToken = ""
+        var capturedBetaSig = ""
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedProToken = req.header("X-Pro-Token").orEmpty()
+                capturedBetaToken = req.header("X-Beta-Token").orEmpty()
+                capturedBetaSig = req.header("X-Beta-Signature").orEmpty()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{\"ok\":true,\"active\":true,\"visible\":true,\"isPreview\":true}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val manager = ProAuthManager(context, client, betaStore)
+        val res = manager.getPromoStatus(listOf("https://example.invalid"))
+        assertTrue(res.optBoolean("ok"))
+        assertTrue(res.optBoolean("isPreview"))
+        assertEquals("pro_tok_01234567890123456789012345678901", capturedProToken)
+        assertEquals("beta_tok_01234567890123456789012345678901", capturedBetaToken)
+        assertTrue(capturedBetaSig.isNotBlank())
     }
 }

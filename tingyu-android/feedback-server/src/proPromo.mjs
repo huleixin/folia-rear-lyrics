@@ -1,5 +1,6 @@
 import { json, rate, ipKey, globalAdmission, limitedJson } from './security.mjs';
 import { appendAuditLog } from './releases.mjs';
+import { authenticateBetaDevice } from './beta.mjs';
 import {
     authenticateProDevice,
     formatProEntitlementSnapshot,
@@ -12,15 +13,55 @@ import { createAnnouncementDraftItem } from './announcements.mjs';
 // feedback-server/src/proPromo.mjs
 // 听屿音效 Pro · 限量免费体验活动引擎：
 // 1. 活动参数全服务端 D1 驱动（默认关闭，支持配置名额、体验天数、AI 赠送次数、Token 硬预算与时间窗）。
-// 2. 原子名额扣减（claimed_count < max_claims）与每账户/每绑定设备限领一次保护。
-// 3. 复用 Keystore ECDSA-P256 PoP 设备签名与独立限免字段，绝不降级或覆盖原有正式 Pro / 内部测试权益。
-// 4. 后台活动数据真实统计、紧急停领/停 AI 控制及未发布态活动公告草稿生成。
+// 2. 支持未发布（draft/paused）活动的授权内部测试账号及指定私有内测设备真机预览（严格不占名额、不发权益、不扣 AI）。
+// 3. 原子名额扣减（claimed_count < max_claims）与每账户/每绑定设备限领一次保护。
+// 4. 复用 Keystore ECDSA-P256 PoP 设备签名与独立限免字段，绝不降级或覆盖原有正式 Pro / 内部测试权益。
+// 5. 后台活动数据真实统计、紧急停领/停 AI 控制及未发布态活动公告草稿生成。
 
 const USD_TO_RMB = 7.25;
+const PREVIEW_BETA_DEVICE_ID_RE = /^[a-zA-Z0-9_-]{3,64}$/;
 
 function cleanText(val, maxLen = 120) {
     if (typeof val !== 'string') return '';
     return val.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, maxLen);
+}
+
+function parsePreviewBetaDeviceIds(raw) {
+    let parsed = raw;
+    if (typeof raw === 'string') {
+        try { parsed = JSON.parse(raw); } catch { parsed = []; }
+    }
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set();
+    for (const item of parsed) {
+        const id = typeof item === 'string' ? item.trim() : '';
+        if (PREVIEW_BETA_DEVICE_ID_RE.test(id)) seen.add(id);
+        if (seen.size >= 50) break;
+    }
+    return [...seen];
+}
+
+function isDeviceAuthorizedForPromoPreview(campaign, proAuth, betaAuth) {
+    if (!campaign || campaign.preview_enabled !== 1) return false;
+    if (campaign.status !== 'draft' && campaign.status !== 'paused') return false;
+    if (campaign.preview_internal_testers === 1 && proAuth?.ok && proAuth.account?.is_internal_tester === 1) {
+        return true;
+    }
+    const allowedBetaIds = parsePreviewBetaDeviceIds(campaign.preview_beta_device_ids_json);
+    if (betaAuth?.ok && betaAuth.device?.id && allowedBetaIds.includes(betaAuth.device.id)) {
+        return true;
+    }
+    return false;
+}
+
+async function readAuthorizedPreviewCampaign(env, proAuth, betaAuth) {
+    const canBeInternalTester = Boolean(proAuth?.ok && proAuth.account?.is_internal_tester === 1);
+    const hasBetaDevice = Boolean(betaAuth?.ok && betaAuth.device?.id);
+    if (!canBeInternalTester && !hasBetaDevice) return null;
+    const rows = (await env.DB.prepare(
+        "SELECT * FROM pro_promo_campaigns WHERE preview_enabled=1 AND status IN ('draft','paused') ORDER BY updated_at DESC LIMIT 10",
+    ).all())?.results || [];
+    return rows.find(r => isDeviceAuthorizedForPromoPreview(r, proAuth, betaAuth)) || null;
 }
 
 export function isPromoWithinWindow(campaign, now = Date.now()) {
@@ -43,6 +84,9 @@ export function formatPromoCampaignPublic(campaign, extra = {}) {
     if (!campaign) return null;
     const maxClaims = Math.max(0, Number(campaign.max_claims || 0));
     const claimedCount = Math.max(0, Number(campaign.claimed_count || 0));
+    const remainingClaims = Math.max(0, maxClaims - claimedCount);
+    const isPreview = Boolean(extra.isPreview);
+    const soldOut = Boolean(extra.soldOut ?? (maxClaims > 0 && remainingClaims <= 0));
     return {
         id: campaign.id,
         name: campaign.name,
@@ -53,17 +97,20 @@ export function formatPromoCampaignPublic(campaign, extra = {}) {
         claimPaused: campaign.claim_paused === 1,
         maxClaims,
         claimedCount,
-        remainingClaims: Math.max(0, maxClaims - claimedCount),
+        remainingClaims,
         trialDays: Math.max(1, Number(campaign.trial_days || 7)),
         aiCallsPerClaim: Math.max(0, Number(campaign.ai_calls_per_claim || 0)),
         startsAt: Number(campaign.starts_at || 0),
         endsAt: Number(campaign.ends_at || 0),
         claimed: Boolean(extra.claimed),
         claimStatus: extra.claimStatus || '',
+        isPreview,
+        previewOnly: isPreview,
+        soldOut,
     };
 }
 
-/** GET /api/pro/promo/current — 轻量查询当前开放中的限免活动（关闭时不曝光草稿/已结束活动） */
+/** GET /api/pro/promo/current — 轻量查询当前开放中的限免活动（关闭时不曝光草稿/已结束活动；名额领完在活动期内明确标识 soldOut） */
 export async function getPublicCurrentPromo(req, env) {
     const ip = await ipKey(req, env);
     if (!(await rate(env, `promocur:${ip}:${Math.floor(Date.now() / 60_000)}`, 60, 120_000))) {
@@ -71,18 +118,21 @@ export async function getPublicCurrentPromo(req, env) {
     }
     const now = Date.now();
     const campaign = await readActivePromoCampaign(env, now);
-    if (!campaign || campaign.claim_paused === 1 || Number(campaign.claimed_count || 0) >= Number(campaign.max_claims || 0)) {
-        return json({ ok: true, active: false, visible: false, campaign: null });
+    if (!campaign || campaign.claim_paused === 1) {
+        return json({ ok: true, active: false, visible: false, soldOut: false, isPreview: false, campaign: null });
     }
+    const soldOut = Number(campaign.claimed_count || 0) >= Number(campaign.max_claims || 0);
     return json({
         ok: true,
         active: true,
         visible: true,
-        campaign: formatPromoCampaignPublic(campaign, { claimed: false }),
+        soldOut,
+        isPreview: false,
+        campaign: formatPromoCampaignPublic(campaign, { claimed: false, soldOut, isPreview: false }),
     });
 }
 
-/** POST /api/pro/promo/status — 结合设备身份查询限免活动入口可见性、已领取状态与最新 Pro 权益 */
+/** POST /api/pro/promo/status — 结合设备身份查询限免活动入口可见性、未发布预览权限、已领取状态与最新 Pro 权益 */
 export async function getPromoStatusForDevice(req, env) {
     const ip = await ipKey(req, env);
     if (!(await rate(env, `promostat:${ip}:${Math.floor(Date.now() / 60_000)}`, 60, 120_000))) {
@@ -92,15 +142,44 @@ export async function getPromoStatusForDevice(req, env) {
     if (rawText.length > 8192) return json({ ok: false, code: 'body_too_large', message: '请求体积过大' }, 413);
 
     let proAuth = null;
+    let betaAuth = null;
     let body = {};
+    if (rawText.trim()) {
+        try { body = JSON.parse(rawText); } catch { body = {}; }
+    }
     if (req.headers.has('X-Pro-Signature') || req.headers.has('X-Pro-Token')) {
         proAuth = await authenticateProDevice(req, env, '/api/pro/promo/status', rawText);
-        body = proAuth.body || {};
-    } else if (rawText.trim()) {
-        try { body = JSON.parse(rawText); } catch { body = {}; }
+        if (proAuth?.body) body = proAuth.body;
+    }
+    if (req.headers.has('X-Beta-Signature') || req.headers.has('X-Beta-Token')) {
+        const betaField = body.betaInstallId ? 'betaInstallId' : 'installId';
+        betaAuth = await authenticateBetaDevice(req, env, '/api/pro/promo/status', rawText, betaField);
     }
 
     const now = Date.now();
+    const entitlement = proAuth?.ok ? formatProEntitlementSnapshot(proAuth.account, now) : undefined;
+    const previewCampaign = await readAuthorizedPreviewCampaign(env, proAuth, betaAuth);
+    if (previewCampaign) {
+        const soldOut = Number(previewCampaign.max_claims || 0) > 0
+            && Number(previewCampaign.claimed_count || 0) >= Number(previewCampaign.max_claims || 0);
+        return json({
+            ok: true,
+            active: true,
+            visible: true,
+            claimed: false,
+            isPreview: true,
+            preview: true,
+            soldOut,
+            campaign: formatPromoCampaignPublic(previewCampaign, {
+                claimed: false,
+                claimStatus: 'preview',
+                isPreview: true,
+                soldOut,
+            }),
+            entitlement,
+        });
+    }
+
     const campaign = await readActivePromoCampaign(env, now);
     if (!campaign) {
         return json({
@@ -108,8 +187,11 @@ export async function getPromoStatusForDevice(req, env) {
             active: false,
             visible: false,
             claimed: false,
+            isPreview: false,
+            preview: false,
+            soldOut: false,
             campaign: null,
-            entitlement: proAuth?.ok ? formatProEntitlementSnapshot(proAuth.account, now) : undefined,
+            entitlement,
         });
     }
 
@@ -136,15 +218,28 @@ export async function getPromoStatusForDevice(req, env) {
 
     const claimed = Boolean(claimRow);
     const hasRemaining = Number(campaign.claimed_count || 0) < Number(campaign.max_claims || 0);
-    const visible = Boolean((!campaign.claim_paused && hasRemaining) || claimed);
+    const soldOut = !hasRemaining;
+    const isPrivilegedViewer = Boolean(
+        (proAuth?.ok && (proAuth.account?.is_internal_tester === 1 || (proAuth.account?.tier === 'pro' && proAuth.account?.pro_expires_at === 0)))
+        || (betaAuth?.ok && betaAuth.device?.role === 'developer'),
+    );
+    const visible = Boolean(!campaign.claim_paused || claimed || isPrivilegedViewer);
 
     return json({
         ok: true,
         active: true,
         visible,
         claimed,
-        campaign: formatPromoCampaignPublic(campaign, { claimed, claimStatus: claimRow?.status || '' }),
-        entitlement: proAuth?.ok ? formatProEntitlementSnapshot(proAuth.account, now) : undefined,
+        isPreview: false,
+        preview: false,
+        soldOut,
+        campaign: formatPromoCampaignPublic(campaign, {
+            claimed,
+            claimStatus: claimRow?.status || '',
+            isPreview: false,
+            soldOut,
+        }),
+        entitlement,
     });
 }
 
@@ -185,8 +280,8 @@ export async function claimPromoCampaign(req, env) {
         : await readActivePromoCampaign(env, now);
 
     if (!campaign || !isPromoWithinWindow(campaign, now) || campaign.claim_paused === 1) {
-        if (campaign?.id) await bumpBlockedClaim(env, campaign.id, now);
-        return json({ ok: false, code: 'promo_not_active', message: '限免活动尚未开启、已暂停领取或已结束' }, 403);
+        if (campaign?.id && campaign.status === 'active') await bumpBlockedClaim(env, campaign.id, now);
+        return json({ ok: false, code: 'promo_not_active', message: '限免活动尚未开启（或处于预览模式）、已暂停领取或已结束' }, 403);
     }
 
     const installHash = await hashProSecret(env, 'install', installId.toLowerCase());
@@ -378,6 +473,9 @@ function formatAdminPromoRow(c, stats = {}) {
         totalCallsGranted: Number(stats.totalCallsGranted || 0),
         totalCallsUsed: Number(stats.totalCallsUsed || 0),
         revokedClaimsCount: Number(stats.revokedCount || 0),
+        previewEnabled: c.preview_enabled === 1 && (c.status === 'draft' || c.status === 'paused'),
+        previewInternalTesters: c.preview_internal_testers === 1,
+        previewBetaDeviceIds: parsePreviewBetaDeviceIds(c.preview_beta_device_ids_json),
         createdAt: Number(c.created_at || 0),
         updatedAt: Number(c.updated_at || 0),
     };
@@ -426,6 +524,55 @@ export async function listAdminPromoCampaigns(env) {
     });
 }
 
+async function validatePreviewTargets(env, rawBody, existing, now) {
+    const hasPreviewFields = Object.prototype.hasOwnProperty.call(rawBody, 'previewEnabled')
+        || Object.prototype.hasOwnProperty.call(rawBody, 'previewInternalTesters')
+        || Object.prototype.hasOwnProperty.call(rawBody, 'previewBetaDeviceIds');
+    const previewEnabled = Object.prototype.hasOwnProperty.call(rawBody, 'previewEnabled')
+        ? (rawBody.previewEnabled === true ? 1 : 0)
+        : (existing ? Number(existing.preview_enabled || 0) : 0);
+    const previewInternalTesters = Object.prototype.hasOwnProperty.call(rawBody, 'previewInternalTesters')
+        ? (rawBody.previewInternalTesters === true ? 1 : 0)
+        : (existing ? Number(existing.preview_internal_testers || 0) : 0);
+
+    let previewBetaIds = existing ? parsePreviewBetaDeviceIds(existing.preview_beta_device_ids_json) : [];
+    if (Object.prototype.hasOwnProperty.call(rawBody, 'previewBetaDeviceIds')) {
+        if (rawBody.previewBetaDeviceIds != null && !Array.isArray(rawBody.previewBetaDeviceIds)) {
+            return { error: 'invalid_preview_beta_devices', message: '预览设备列表格式无效', status: 400 };
+        }
+        const rawList = rawBody.previewBetaDeviceIds || [];
+        if (rawList.length > 50 || rawList.some(id => typeof id !== 'string' || !PREVIEW_BETA_DEVICE_ID_RE.test(id.trim()))) {
+            return { error: 'invalid_preview_beta_devices', message: '选择中包含无效的内测设备 ID', status: 400 };
+        }
+        previewBetaIds = [...new Set(rawList.map(id => id.trim()))];
+        if (previewBetaIds.length > 0) {
+            const slots = previewBetaIds.map(() => '?').join(',');
+            const row = await env.DB.prepare(
+                `SELECT COUNT(*) AS count FROM beta_devices WHERE id IN (${slots}) AND status='active' AND (expires_at=0 OR expires_at>?)`,
+            ).bind(...previewBetaIds, now).first();
+            if (Number(row?.count || 0) !== previewBetaIds.length) {
+                return { error: 'invalid_preview_beta_devices', message: '所选设备中包含已过期或已撤销的内测设备，请重新加载设备列表', status: 400 };
+            }
+        }
+    }
+
+    if (hasPreviewFields && previewEnabled === 1) {
+        if (existing?.status === 'ended') {
+            return { error: 'promo_already_ended', message: '已结束的活动不可开启未发布预览', status: 409 };
+        }
+        if (previewInternalTesters !== 1 && previewBetaIds.length === 0) {
+            return { error: 'preview_target_required', message: '开启未发布预览时，请至少勾选「内部测试账号」或指定一台私有内测设备', status: 400 };
+        }
+    }
+
+    return {
+        previewEnabled: existing?.status === 'ended' ? 0 : previewEnabled,
+        previewInternalTesters,
+        previewBetaIdsJson: JSON.stringify(previewBetaIds),
+        previewBetaIds,
+    };
+}
+
 /** POST /api/admin/pro/promos & PATCH /api/admin/pro/promos/:id — 创建或编辑限免活动（新建默认 draft 关闭） */
 export async function saveAdminPromoCampaign(req, env, role, campaignId = null) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
@@ -452,33 +599,59 @@ export async function saveAdminPromoCampaign(req, env, role, campaignId = null) 
         if (maxClaims < Number(existing.claimed_count || 0)) {
             return json({ error: 'max_claims_below_claimed', message: `名额上限不能低于已领取人数 (${existing.claimed_count})` }, 400);
         }
+        const prevTargetCheck = await validatePreviewTargets(env, body, existing, now);
+        if (prevTargetCheck.error) {
+            return json({ error: prevTargetCheck.error, message: prevTargetCheck.message }, prevTargetCheck.status || 400);
+        }
         await env.DB.prepare(
             `UPDATE pro_promo_campaigns
-             SET name=?, subtitle=?, description=?, max_claims=?, trial_days=?, ai_calls_per_claim=?, token_budget=?, starts_at=?, ends_at=?, updated_at=?
+             SET name=?, subtitle=?, description=?, max_claims=?, trial_days=?, ai_calls_per_claim=?, token_budget=?,
+                 starts_at=?, ends_at=?, preview_enabled=?, preview_internal_testers=?, preview_beta_device_ids_json=?, updated_at=?
              WHERE id=?`,
-        ).bind(name, subtitle, description, maxClaims, trialDays, aiCallsPerClaim, tokenBudget, startsAt, endsAt, now, campaignId).run();
+        ).bind(
+            name, subtitle, description, maxClaims, trialDays, aiCallsPerClaim, tokenBudget,
+            startsAt, endsAt,
+            prevTargetCheck.previewEnabled,
+            prevTargetCheck.previewInternalTesters,
+            prevTargetCheck.previewBetaIdsJson,
+            now, campaignId,
+        ).run();
         await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run().catch(() => {});
-        await appendAuditLog(env, { actorRole: role, action: 'pro_promo_updated', channel: 'sound_pro', releaseId: campaignId, detail: { maxClaims, trialDays, aiCallsPerClaim, tokenBudget } }).catch(() => {});
+        await appendAuditLog(env, {
+            actorRole: role,
+            action: 'pro_promo_updated',
+            channel: 'sound_pro',
+            releaseId: campaignId,
+            detail: { maxClaims, trialDays, aiCallsPerClaim, tokenBudget, previewEnabled: prevTargetCheck.previewEnabled === 1 },
+        }).catch(() => {});
         const updated = await env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(campaignId).first();
         return json({ ok: true, item: formatAdminPromoRow(updated) });
     }
 
+    const prevTargetCheck = await validatePreviewTargets(env, body, null, now);
+    if (prevTargetCheck.error) {
+        return json({ error: prevTargetCheck.error, message: prevTargetCheck.message }, prevTargetCheck.status || 400);
+    }
     const newId = cleanText(String(body.id || ''), 48).replace(/[^a-zA-Z0-9_-]/g, '') || `promo_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
     await env.DB.prepare(
         `INSERT INTO pro_promo_campaigns(
             id, name, subtitle, description, status, ai_enabled, claim_paused,
             max_claims, claimed_count, trial_days, ai_calls_per_claim,
             token_budget, tokens_used, requests_count, estimated_cost_usd,
-            blocked_claim_attempts, starts_at, ends_at, announcement_id, created_at, updated_at
-         ) VALUES(?,?,?,?,'draft',1,0,?,0,?,?,?,0,0,0,0,?,?,'',?,?)`,
-    ).bind(newId, name, subtitle, description, maxClaims, trialDays, aiCallsPerClaim, tokenBudget, startsAt, endsAt, now, now).run();
+            blocked_claim_attempts, starts_at, ends_at, announcement_id,
+            preview_enabled, preview_internal_testers, preview_beta_device_ids_json, created_at, updated_at
+         ) VALUES(?,?,?,?,'draft',1,0,?,0,?,?,?,0,0,0,0,?,?,'',?,?,?,?,?)`,
+    ).bind(
+        newId, name, subtitle, description, maxClaims, trialDays, aiCallsPerClaim, tokenBudget, startsAt, endsAt,
+        prevTargetCheck.previewEnabled, prevTargetCheck.previewInternalTesters, prevTargetCheck.previewBetaIdsJson, now, now,
+    ).run();
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run().catch(() => {});
     await appendAuditLog(env, { actorRole: role, action: 'pro_promo_created', channel: 'sound_pro', releaseId: newId, detail: { maxClaims, trialDays, aiCallsPerClaim, tokenBudget } }).catch(() => {});
     const created = await env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(newId).first();
     return json({ ok: true, item: formatAdminPromoRow(created) }, 201);
 }
 
-/** POST /api/admin/pro/promos/:id/:action — 发布 / 暂停 / 恢复 / 结束 / 停领 / 急停 AI */
+/** POST /api/admin/pro/promos/:id/:action — 发布 / 暂停 / 恢复 / 结束 / 停领 / 急停 AI / 未发布真机预览开关 */
 export async function mutateAdminPromoCampaign(env, campaignId, action, role) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
     const existing = await env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(campaignId).first();
@@ -490,13 +663,13 @@ export async function mutateAdminPromoCampaign(env, campaignId, action, role) {
             return json({ error: 'promo_already_ended', message: '已结束的活动不可重新发布或恢复，请新建活动' }, 409);
         }
         await env.DB.prepare(
-            "UPDATE pro_promo_campaigns SET status='active', claim_paused=0, ai_enabled=1, updated_at=? WHERE id=?",
+            "UPDATE pro_promo_campaigns SET status='active', claim_paused=0, ai_enabled=1, preview_enabled=0, updated_at=? WHERE id=?",
         ).bind(now, campaignId).run();
         // 同时确保持久开关按管理员意愿在发布时不自动开公网付费 AI，仅提示可独立开关 promo_ai_enabled
     } else if (action === 'pause') {
         await env.DB.prepare("UPDATE pro_promo_campaigns SET status='paused', updated_at=? WHERE id=?").bind(now, campaignId).run();
     } else if (action === 'end') {
-        await env.DB.prepare("UPDATE pro_promo_campaigns SET status='ended', claim_paused=1, ai_enabled=0, updated_at=? WHERE id=?").bind(now, campaignId).run();
+        await env.DB.prepare("UPDATE pro_promo_campaigns SET status='ended', claim_paused=1, ai_enabled=0, preview_enabled=0, updated_at=? WHERE id=?").bind(now, campaignId).run();
     } else if (action === 'stop_claims') {
         await env.DB.prepare('UPDATE pro_promo_campaigns SET claim_paused=1, updated_at=? WHERE id=?').bind(now, campaignId).run();
     } else if (action === 'resume_claims') {
@@ -505,6 +678,20 @@ export async function mutateAdminPromoCampaign(env, campaignId, action, role) {
         await env.DB.prepare('UPDATE pro_promo_campaigns SET ai_enabled=0, updated_at=? WHERE id=?').bind(now, campaignId).run();
     } else if (action === 'resume_ai') {
         await env.DB.prepare('UPDATE pro_promo_campaigns SET ai_enabled=1, updated_at=? WHERE id=?').bind(now, campaignId).run();
+    } else if (action === 'enable_preview') {
+        if (existing.status === 'ended') {
+            return json({ error: 'promo_already_ended', message: '已结束的活动不可开启未发布预览' }, 409);
+        }
+        if (existing.status === 'active') {
+            return json({ error: 'promo_already_active', message: '活动已正式上线，所有用户与测试设备均可直接查看，无需未发布预览模式' }, 409);
+        }
+        const existingBetaIds = parsePreviewBetaDeviceIds(existing.preview_beta_device_ids_json);
+        const nextInternalTesters = (existing.preview_internal_testers === 1 || existingBetaIds.length === 0) ? 1 : 0;
+        await env.DB.prepare(
+            'UPDATE pro_promo_campaigns SET preview_enabled=1, preview_internal_testers=?, updated_at=? WHERE id=?',
+        ).bind(nextInternalTesters, now, campaignId).run();
+    } else if (action === 'disable_preview') {
+        await env.DB.prepare('UPDATE pro_promo_campaigns SET preview_enabled=0, updated_at=? WHERE id=?').bind(now, campaignId).run();
     } else {
         return json({ error: 'invalid_action' }, 400);
     }

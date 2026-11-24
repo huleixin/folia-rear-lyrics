@@ -73,14 +73,14 @@ async function verifyDevicePopSignature(spkiBase64, signatureBase64, payloadStri
     }
 }
 
-export async function authenticateBetaDevice(req, env, path, rawBodyText) {
+export async function authenticateBetaDevice(req, env, path, rawBodyText, installIdField = 'installId') {
     let body;
     try {
         body = rawBodyText ? JSON.parse(rawBodyText) : {};
     } catch {
         return { ok: false, status: 400, error: 'invalid_json' };
     }
-    const installId = String(body.installId || '').trim();
+    const installId = String(body[installIdField] || '').trim();
     const deviceToken = String(req.headers.get('X-Beta-Token') || body.deviceToken || '').trim();
     const timestamp = Number(req.headers.get('X-Beta-Timestamp') || body.timestamp || 0);
     const nonce = String(req.headers.get('X-Beta-Nonce') || body.nonce || '').trim();

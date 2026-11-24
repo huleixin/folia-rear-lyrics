@@ -33,6 +33,8 @@ export type ProPromoCampaignSnapshot = {
     visible: boolean;
     active: boolean;
     claimed: boolean;
+    isPreview: boolean;
+    soldOut: boolean;
     aiEnabled: boolean;
     claimPaused: boolean;
     campaignId: string;
@@ -69,6 +71,9 @@ export type ProPromoCampaignPayload = {
     endsAt?: number;
     claimed?: boolean;
     claimStatus?: string;
+    isPreview?: boolean;
+    previewOnly?: boolean;
+    soldOut?: boolean;
 };
 
 export type ProBridgePlugin = {
@@ -101,6 +106,9 @@ export type ProBridgePlugin = {
         active?: boolean;
         visible?: boolean;
         claimed?: boolean;
+        isPreview?: boolean;
+        preview?: boolean;
+        soldOut?: boolean;
         code?: string;
         message?: string;
         campaign?: ProPromoCampaignPayload | null;
@@ -145,6 +153,8 @@ export const createDefaultPromoCampaignSnapshot = (): ProPromoCampaignSnapshot =
     visible: false,
     active: false,
     claimed: false,
+    isPreview: false,
+    soldOut: false,
     aiEnabled: false,
     claimPaused: false,
     campaignId: '',

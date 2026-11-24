@@ -525,6 +525,9 @@ fun MinimalEffectsSheet(
     var showOfficialDetail by remember { mutableStateOf(false) }
     var showUserRecipes by remember { mutableStateOf(false) }
     var showPromoDialog by remember { mutableStateOf(initialShowPromoDialog) }
+    LaunchedEffect(Unit) {
+        actions.send("effectsPromoRefresh", 0.0)
+    }
     LaunchedEffect(initialShowPromoDialog) {
         if (initialShowPromoDialog) {
             showPromoDialog = true
@@ -641,26 +644,47 @@ fun MinimalEffectsSheet(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
-                    if (effects.promo.visible) {
+                    val promoNotExpired = effects.promo.isPreview || effects.promo.endsAt == 0L || System.currentTimeMillis() < effects.promo.endsAt
+                    val promoSoldOut = !effects.promo.isPreview && !effects.promo.claimed &&
+                        (effects.promo.soldOut || (effects.promo.maxClaims > 0 && effects.promo.remainingClaims <= 0))
+                    if (effects.promo.visible && promoNotExpired) {
                         Spacer(Modifier.width(8.dp))
+                        val chipBg = when {
+                            promoSoldOut -> theme.card
+                            effects.promo.claimed -> theme.accent.copy(alpha = 0.10f)
+                            else -> theme.accent.copy(alpha = 0.14f)
+                        }
+                        val chipBorder = when {
+                            promoSoldOut -> theme.line
+                            effects.promo.claimed -> theme.accent.copy(alpha = 0.32f)
+                            else -> theme.accent.copy(alpha = 0.48f)
+                        }
+                        val chipLabel = when {
+                            effects.promo.isPreview -> "限免预览"
+                            promoSoldOut -> "限免·已领完"
+                            else -> "限免体验"
+                        }
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(theme.accent.copy(alpha = if (effects.promo.claimed) 0.10f else 0.14f))
+                                .background(chipBg)
                                 .border(
                                     1.dp,
-                                    theme.accent.copy(alpha = if (effects.promo.claimed) 0.32f else 0.48f),
+                                    chipBorder,
                                     RoundedCornerShape(999.dp),
                                 )
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                ) { showPromoDialog = true }
+                                ) {
+                                    actions.send("effectsPromoRefresh", 0.0)
+                                    showPromoDialog = true
+                                }
                                 .padding(horizontal = 9.dp, vertical = 3.dp),
                         ) {
                             Text(
-                                "限免体验",
-                                color = theme.accent,
+                                chipLabel,
+                                color = if (promoSoldOut) theme.muted else theme.accent,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1230,7 +1254,7 @@ fun MinimalEffectsSheet(
                 promo = effects.promo,
                 pro = effects.pro,
                 onClaim = {
-                    if (!effects.promo.busy && effects.promo.active && !effects.promo.claimed) {
+                    if (!effects.promo.isPreview && !effects.promo.busy && effects.promo.active && !effects.promo.claimed) {
                         actions.sendText("effectsPromoClaim", effects.promo.campaignId)
                     }
                 },
@@ -2501,6 +2525,9 @@ private fun PromoCampaignDialog(
     onDismiss: () -> Unit,
 ) {
     val dateFmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA) }
+    var previewTapNotice by remember(promo.campaignId, promo.isPreview) { mutableStateOf("") }
+    val promoSoldOut = !promo.isPreview && !promo.claimed &&
+        (promo.soldOut || (promo.maxClaims > 0 && promo.remainingClaims <= 0))
     val validText = remember(promo.startsAt, promo.endsAt) {
         val start = if (promo.startsAt > 0L) dateFmt.format(java.util.Date(promo.startsAt)) else "即日"
         val end = if (promo.endsAt > 0L) dateFmt.format(java.util.Date(promo.endsAt)) else "名额领完或活动结束"
@@ -2598,6 +2625,24 @@ private fun PromoCampaignDialog(
                     )
                 }
 
+                if (promo.isPreview) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), RoundedCornerShape(11.dp))
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "未发布预览模式 · 当前仅对管理员授权内部测试/指定内测设备可见，浏览或模拟点击均不占用领取名额、不发放实际权益、不消耗 AI 额度。",
+                            color = theme.text,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
+
                 if (pro.isPro || pro.isInternalTester) {
                     Box(
                         Modifier
@@ -2613,9 +2658,32 @@ private fun PromoCampaignDialog(
                             pro.entitlementSource == "promo_trial" -> "活动体验"
                             else -> "正式 Pro"
                         }
+                        val permanentNotice = if (promo.isPreview) {
+                            "你当前已持有「$tierTag」权益，可以正常预览限免入口与活动弹窗，且不占用任何名额。"
+                        } else {
+                            "你当前已持有「$tierTag」权益，浏览或领取活动均不会降低或覆盖原有权益。"
+                        }
                         Text(
-                            "你当前已持有「$tierTag」权益，领取活动不会降低或覆盖原有权益。",
+                            permanentNotice,
                             color = theme.accent,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
+
+                if (promoSoldOut) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFFE5534B).copy(alpha = 0.10f))
+                            .border(1.dp, Color(0xFFE5534B).copy(alpha = 0.40f), RoundedCornerShape(11.dp))
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "本期限免体验名额已全部领完，后续开放请关注应用内公告；活动结束后入口将自动隐藏。",
+                            color = Color(0xFFE5534B),
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
                         )
@@ -2625,42 +2693,52 @@ private fun PromoCampaignDialog(
 
             if (promo.error.isNotEmpty()) {
                 Text(promo.error, color = Color(0xFFE5534B), fontSize = 11.5.sp, lineHeight = 16.sp)
+            } else if (previewTapNotice.isNotEmpty()) {
+                Text(previewTapNotice, color = theme.accent, fontSize = 11.5.sp, lineHeight = 16.sp)
             } else if (promo.notice.isNotEmpty()) {
                 Text(promo.notice, color = theme.accent, fontSize = 11.5.sp, lineHeight = 16.sp)
             }
 
             if (promo.active) {
-                val canClaim = !promo.claimed && !promo.busy && !promo.claimPaused && promo.remainingClaims > 0
+                val canClaim = !promo.isPreview && !promo.claimed && !promo.busy && !promo.claimPaused && !promoSoldOut
+                val ctaClickable = promo.isPreview || promo.claimed || canClaim
                 val ctaLabel = when {
+                    promo.isPreview -> "模拟点击领取（预览 · 不占名额）"
                     promo.claimed -> "已领取 · 立即前往 AI 调音师"
                     promo.busy -> "正在领取…"
                     promo.claimPaused -> "当前已暂停领取"
-                    promo.remainingClaims <= 0 -> "本期限免名额已领完"
+                    promoSoldOut -> "本期限免名额已领完"
                     else -> "立即领取"
                 }
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (promo.claimed || canClaim) theme.accent.copy(alpha = 0.16f) else theme.card)
+                        .background(if (ctaClickable) theme.accent.copy(alpha = 0.16f) else theme.card)
                         .border(
                             1.dp,
-                            if (promo.claimed || canClaim) theme.accent.copy(alpha = 0.55f) else theme.line,
+                            if (ctaClickable) theme.accent.copy(alpha = 0.55f) else theme.line,
                             RoundedCornerShape(12.dp),
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            enabled = promo.claimed || canClaim,
+                            enabled = ctaClickable,
                         ) {
-                            if (promo.claimed) onUseAiNow() else onClaim()
+                            when {
+                                promo.isPreview -> {
+                                    previewTapNotice = "预览提示：正式上线后普通用户点击此处将立即激活限免权益；本次为预览操作，未占用名额、未发放权益、未消耗任何 AI 额度。"
+                                }
+                                promo.claimed -> onUseAiNow()
+                                else -> onClaim()
+                            }
                         }
                         .padding(vertical = 11.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         ctaLabel,
-                        color = if (promo.claimed || canClaim) theme.accent else theme.muted,
+                        color = if (ctaClickable) theme.accent else theme.muted,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )

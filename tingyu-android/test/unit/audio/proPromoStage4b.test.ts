@@ -55,6 +55,8 @@ function createMemoryStorage(): Storage {
 describe('听屿音效 Pro · 限免体验活动客户端联调与权益保护', () => {
     beforeEach(() => {
         vi.restoreAllMocks();
+        proBridge.getPromoStatus.mockReset();
+        proBridge.claimPromoCampaign.mockReset();
         vi.stubGlobal('localStorage', createMemoryStorage());
         useAudioSettingsStore.setState({
             proEntitlement: createFreeEntitlementSnapshot(),
@@ -195,5 +197,108 @@ describe('听屿音效 Pro · 限免体验活动客户端联调与权益保护',
         expect(after.entitlementSource).toBe('internal_test');
         expect(after.paidAiCallsRemaining).toBe(100);
         expect(after.promoAiCallsRemaining).toBe(2);
+    });
+
+    it('未发布预览模式下不调用领取接口、不改变永久 Pro 与 AI 额度；名额领完标注 soldOut 且过期活动自动隐藏', async () => {
+        const now = Date.now();
+        const lifetimeEnt = normalizeProEntitlementSnapshot({
+            ...createFreeEntitlementSnapshot(),
+            accountId: 'pro_dev_preview_1',
+            tier: 'pro',
+            isPro: true,
+            isLifetime: true,
+            proExpiresAt: 0,
+            aiCallsRemaining: 9999,
+            paidAiCallsRemaining: 9999,
+            entitlementSource: 'internal_test',
+            isInternalTester: true,
+            workshopAccess: true,
+            hasBoundDevice: true,
+        });
+        useAudioSettingsStore.setState({ proEntitlement: lifetimeEnt, preferCloudAi: true });
+
+        proBridge.getPromoStatus.mockResolvedValueOnce({
+            ok: true,
+            active: true,
+            visible: true,
+            claimed: false,
+            isPreview: true,
+            preview: true,
+            soldOut: false,
+            campaign: {
+                id: 'promo_initial_7d',
+                name: '听屿音效 Pro · 未发布预览',
+                status: 'draft',
+                maxClaims: 200,
+                claimedCount: 0,
+                remainingClaims: 200,
+                trialDays: 7,
+                aiCallsPerClaim: 2,
+                startsAt: 0,
+                endsAt: 0,
+                isPreview: true,
+            },
+        });
+
+        await useAudioSettingsStore.getState().handleRefreshPromoStatus();
+        const previewState = useAudioSettingsStore.getState().proPromo;
+        expect(previewState.visible).toBe(true);
+        expect(previewState.isPreview).toBe(true);
+        expect(previewState.soldOut).toBe(false);
+
+        const claimAttempt = await useAudioSettingsStore.getState().handleClaimPromoCampaign('promo_initial_7d');
+        expect(claimAttempt.ok).toBe(false);
+        expect(proBridge.claimPromoCampaign).not.toHaveBeenCalled();
+        expect(useAudioSettingsStore.getState().proEntitlement.aiCallsRemaining).toBe(9999);
+        expect(useAudioSettingsStore.getState().proEntitlement.isLifetime).toBe(true);
+
+        // 名额领完时保留 visible=true 且明确标识 soldOut=true
+        proBridge.getPromoStatus.mockResolvedValueOnce({
+            ok: true,
+            active: true,
+            visible: true,
+            claimed: false,
+            isPreview: false,
+            soldOut: true,
+            campaign: {
+                id: 'promo_initial_7d',
+                name: '听屿音效 Pro · 已领完测试',
+                status: 'active',
+                maxClaims: 200,
+                claimedCount: 200,
+                remainingClaims: 0,
+                trialDays: 7,
+                aiCallsPerClaim: 2,
+                endsAt: now + 86400_000,
+                soldOut: true,
+            },
+        });
+        await useAudioSettingsStore.getState().handleRefreshPromoStatus();
+        expect(useAudioSettingsStore.getState().proPromo.visible).toBe(true);
+        expect(useAudioSettingsStore.getState().proPromo.soldOut).toBe(true);
+
+        // 若 endsAt 已过期（即使本地缓存或延迟返回），自动隐藏
+        proBridge.getPromoStatus.mockResolvedValueOnce({
+            ok: true,
+            active: true,
+            visible: true,
+            claimed: false,
+            isPreview: false,
+            soldOut: false,
+            campaign: {
+                id: 'promo_expired',
+                name: '已过期限免',
+                status: 'active',
+                maxClaims: 200,
+                claimedCount: 10,
+                remainingClaims: 190,
+                trialDays: 7,
+                aiCallsPerClaim: 2,
+                endsAt: now - 10_000,
+            },
+        });
+        await useAudioSettingsStore.getState().handleRefreshPromoStatus();
+        expect(useAudioSettingsStore.getState().proPromo.visible).toBe(false);
+        expect(useAudioSettingsStore.getState().proPromo.active).toBe(false);
     });
 });
