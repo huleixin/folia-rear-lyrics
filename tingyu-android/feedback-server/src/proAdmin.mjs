@@ -143,7 +143,7 @@ export async function updateAdminProAiConfig(req, env, role) {
     if (updates.length > 0) {
         await env.DB.batch(updates);
         await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
-        await appendAuditLog(env, { actorRole: role, action: 'pro_ai_config_updated', targetId: 'ai_tuner_config', detail: Object.keys(body) });
+        await appendAuditLog(env, { actorRole: role, action: 'pro_ai_config_updated', channel: 'sound_pro', releaseId: 'ai_tuner_config', detail: Object.keys(body) });
     }
     return json({ ok: true });
 }
@@ -191,7 +191,7 @@ export async function createAdminProCardsBatch(req, env, role) {
 
     await env.DB.batch(stmts);
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
-    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', targetId: batchId, detail: { cardType, quantity, durationDays, aiCallsGrant } });
+    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', channel: 'sound_pro', releaseId: batchId, detail: { cardType, quantity, durationDays, aiCallsGrant } });
 
     return json({ ok: true, batchId, cardType, quantity, codes: plainCodes }, 201);
 }
@@ -229,7 +229,7 @@ export async function mutateAdminProCardStatus(env, cardId, nextStatus, role) {
     if (!['disabled', 'revoked'].includes(nextStatus)) return json({ error: 'invalid_status' }, 400);
     await env.DB.prepare('UPDATE pro_cards SET status=? WHERE id=?').bind(nextStatus, cardId).run();
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
-    await appendAuditLog(env, { actorRole: role, action: `pro_card_${nextStatus}`, targetId: cardId });
+    await appendAuditLog(env, { actorRole: role, action: `pro_card_${nextStatus}`, channel: 'sound_pro', releaseId: cardId });
     return json({ ok: true, status: nextStatus });
 }
 
@@ -251,7 +251,7 @@ export async function setAdminProInternalTester(req, env, accountId, role) {
     const enabled = body.enabled === true ? 1 : 0;
     await env.DB.prepare('UPDATE pro_accounts SET is_internal_tester=?, updated_at=? WHERE id=?').bind(enabled, Date.now(), accountId).run();
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
-    await appendAuditLog(env, { actorRole: role, action: 'pro_tester_whitelist_updated', targetId: accountId, detail: { enabled: enabled === 1 } });
+    await appendAuditLog(env, { actorRole: role, action: 'pro_tester_whitelist_updated', channel: 'sound_pro', releaseId: accountId, detail: { enabled: enabled === 1 } });
     return json({ ok: true, isInternalTester: enabled === 1 });
 }
 
@@ -259,6 +259,6 @@ export async function setAdminProInternalTester(req, env, accountId, role) {
 export async function adminUnbindProDevice(env, deviceId, role) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
     await env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=?").bind(Date.now(), deviceId).run();
-    await appendAuditLog(env, { actorRole: role, action: 'pro_device_unbound', targetId: deviceId });
+    await appendAuditLog(env, { actorRole: role, action: 'pro_device_unbound', channel: 'sound_pro', releaseId: deviceId });
     return json({ ok: true });
 }
