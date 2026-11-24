@@ -72,7 +72,7 @@ async function verifyDevicePopSignature(spkiBase64, signatureBase64, payloadStri
     }
 }
 
-async function authenticateBetaDevice(req, env, path, rawBodyText) {
+export async function authenticateBetaDevice(req, env, path, rawBodyText) {
     let body;
     try {
         body = rawBodyText ? JSON.parse(rawBodyText) : {};

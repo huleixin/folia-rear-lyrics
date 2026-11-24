@@ -2,6 +2,12 @@ import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
 import { OFFICIAL_SOUNDSCAPE_METAS } from '../audio/officialSoundscapes';
+import {
+    AI_TUNER_SIMPLE_PRESETS,
+    getDynamicFeedbackOptions,
+    type AiTunerFeedbackId,
+} from '../audio/aiTunerEngine';
+import { getCurrentAiHistoryEntry } from '../audio/aiTunerStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
 import { playbackQualityDetails } from './playingAudioFormat';
@@ -95,6 +101,26 @@ export type NativeToolsSnapshot = {
         bypass: boolean;
         officialSoundscapes: { id: string; name: string; englishName: string; accentHint: string; tagline: string }[];
         userRecipes: { id: string; name: string }[];
+        aiTuner: {
+            mode: 'simple' | 'free';
+            busy: boolean;
+            testMode: boolean;
+            activeSimplePresetId: string;
+            lastPrompt: string;
+            explanation: string;
+            error: string;
+            notice: string;
+            canUndo: boolean;
+            canRedo: boolean;
+            hasRecipe: boolean;
+            abActive: boolean;
+            abSlot: 'A' | 'B';
+            abWinner: '' | 'A' | 'B';
+            abSummaryA: string;
+            abSummaryB: string;
+            simplePresets: { id: string; title: string; subtitle: string }[];
+            feedbackOptions: { id: string; label: string }[];
+        };
     };
     lyrics: {
         title: string;
@@ -239,8 +265,36 @@ function buildEffectsSnapshot() {
             tagline: m.tagline,
         })),
         userRecipes: collection.recipes
-            .filter(r => r.source === 'user')
+            .filter(r => r.source === 'user' || r.source === 'ai')
             .map(r => ({ id: r.id, name: r.name })),
+        aiTuner: (() => {
+            const ai = state.aiTunerSession;
+            const currentEntry = getCurrentAiHistoryEntry(ai);
+            const activeRecipe = currentEntry?.recipe
+                ?? collection.recipes.find(r => r.id === collection.activeRecipeId)
+                ?? null;
+            const feedbackOptions = getDynamicFeedbackOptions(ai.activeSimplePresetId, activeRecipe);
+            return {
+                mode: ai.mode,
+                busy: state.aiTunerBusy,
+                testMode: true,
+                activeSimplePresetId: ai.activeSimplePresetId ?? '',
+                lastPrompt: ai.lastPrompt,
+                explanation: currentEntry?.explanation ?? '',
+                error: state.aiTunerError ?? '',
+                notice: state.aiTunerNotice ?? '',
+                canUndo: ai.historyIndex > 0,
+                canRedo: ai.historyIndex >= 0 && ai.historyIndex < ai.history.length - 1,
+                hasRecipe: Boolean(currentEntry),
+                abActive: Boolean(ai.abSession?.active),
+                abSlot: (ai.abSession?.activeSlot ?? 'A') as 'A' | 'B',
+                abWinner: (ai.abSession?.winner ?? '') as '' | 'A' | 'B',
+                abSummaryA: ai.abSession?.summaryA ?? '',
+                abSummaryB: ai.abSession?.summaryB ?? '',
+                simplePresets: AI_TUNER_SIMPLE_PRESETS.map(p => ({ id: p.id, title: p.title, subtitle: p.subtitle })),
+                feedbackOptions,
+            };
+        })(),
     };
 }
 
@@ -517,7 +571,7 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         }
         case 'effectsSelectUserRecipe': {
             const store = useAudioSettingsStore.getState();
-            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user');
+            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
             const target = userRecipes[value];
             if (!target) return false;
             const res = store.handleApplySoundRecipe(target.id, { intensity: 1 });
@@ -527,10 +581,92 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         }
         case 'effectsDeleteUserRecipe': {
             const store = useAudioSettingsStore.getState();
-            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user');
+            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
             const target = userRecipes[value];
             if (!target) return false;
             const res = store.handleDeleteSoundRecipe(target.id);
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
+        case 'effectsAiMode': {
+            useAudioSettingsStore.getState().handleSetAiTunerMode(value >= 1 ? 'free' : 'simple');
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiSimplePreset': {
+            const meta = AI_TUNER_SIMPLE_PRESETS[value];
+            if (!meta) return false;
+            useAudioSettingsStore.getState().handleRunAiSimplePreset(meta.id);
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiFeedback': {
+            if (!text) return false;
+            useAudioSettingsStore.getState().handleApplyAiFeedback(text as AiTunerFeedbackId);
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiFreePrompt': {
+            const store = useAudioSettingsStore.getState();
+            void store.handleSubmitAiFreePrompt(text).then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiCancel': {
+            useAudioSettingsStore.getState().handleCancelAiGeneration();
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiAbStart': {
+            useAudioSettingsStore.getState().handleStartAiAbBlind();
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiAbSwitch': {
+            useAudioSettingsStore.getState().handleSwitchAiAbSlot(value >= 1 ? 'B' : 'A');
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiAbPick': {
+            useAudioSettingsStore.getState().handlePickAiAbWinner(value >= 1 ? 'B' : 'A');
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiUndo': {
+            const ok = useAudioSettingsStore.getState().handleUndoAiTuner();
+            lastSent = '';
+            syncNativeTools();
+            return ok;
+        }
+        case 'effectsAiRedo': {
+            const ok = useAudioSettingsStore.getState().handleRedoAiTuner();
+            lastSent = '';
+            syncNativeTools();
+            return ok;
+        }
+        case 'effectsAiRegenerate': {
+            void useAudioSettingsStore.getState().handleRegenerateAiTuner().then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiSave': {
+            const res = useAudioSettingsStore.getState().handleSaveAiRecipe(text || undefined);
             lastSent = '';
             syncNativeTools();
             return res.ok;

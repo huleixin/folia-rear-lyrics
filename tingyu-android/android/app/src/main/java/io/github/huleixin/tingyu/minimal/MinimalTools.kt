@@ -52,6 +52,38 @@ data class MinimalUserRecipeItem(
     val name: String,
 )
 
+data class MinimalAiSimplePreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+)
+
+data class MinimalAiFeedbackOption(
+    val id: String,
+    val label: String,
+)
+
+data class MinimalAiTunerState(
+    val mode: String = "simple",
+    val busy: Boolean = false,
+    val testMode: Boolean = true,
+    val activeSimplePresetId: String = "",
+    val lastPrompt: String = "",
+    val explanation: String = "",
+    val error: String = "",
+    val notice: String = "",
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val hasRecipe: Boolean = false,
+    val abActive: Boolean = false,
+    val abSlot: String = "A",
+    val abWinner: String = "",
+    val abSummaryA: String = "",
+    val abSummaryB: String = "",
+    val simplePresets: List<MinimalAiSimplePreset> = emptyList(),
+    val feedbackOptions: List<MinimalAiFeedbackOption> = emptyList(),
+)
+
 /** 效果器页的投影。 */
 data class MinimalEffectsState(
     val enabled: Boolean = false,
@@ -67,6 +99,7 @@ data class MinimalEffectsState(
     val bypass: Boolean = false,
     val officialSoundscapes: List<MinimalSoundscapeCard> = emptyList(),
     val userRecipes: List<MinimalUserRecipeItem> = emptyList(),
+    val aiTuner: MinimalAiTunerState = MinimalAiTunerState(),
 )
 
 /** 歌词工具页的投影。 */
@@ -199,6 +232,50 @@ data class MinimalTools(
                     )
                 }
             }
+            val aiJson = effectsJson.optJSONObject("aiTuner")
+            val aiPresets = ArrayList<MinimalAiSimplePreset>()
+            val aiPresetsRaw = aiJson?.optJSONArray("simplePresets")
+            if (aiPresetsRaw != null) {
+                (0 until aiPresetsRaw.length()).forEach { index ->
+                    val row = aiPresetsRaw.optJSONObject(index) ?: return@forEach
+                    aiPresets += MinimalAiSimplePreset(
+                        id = row.optString("id", ""),
+                        title = row.optString("title", ""),
+                        subtitle = row.optString("subtitle", ""),
+                    )
+                }
+            }
+            val aiFeedbacks = ArrayList<MinimalAiFeedbackOption>()
+            val aiFeedbacksRaw = aiJson?.optJSONArray("feedbackOptions")
+            if (aiFeedbacksRaw != null) {
+                (0 until aiFeedbacksRaw.length()).forEach { index ->
+                    val row = aiFeedbacksRaw.optJSONObject(index) ?: return@forEach
+                    aiFeedbacks += MinimalAiFeedbackOption(
+                        id = row.optString("id", ""),
+                        label = row.optString("label", ""),
+                    )
+                }
+            }
+            val aiTunerState = MinimalAiTunerState(
+                mode = aiJson?.optString("mode", "simple") ?: "simple",
+                busy = aiJson?.optBoolean("busy", false) ?: false,
+                testMode = aiJson?.optBoolean("testMode", true) ?: true,
+                activeSimplePresetId = aiJson?.optString("activeSimplePresetId", "") ?: "",
+                lastPrompt = aiJson?.optString("lastPrompt", "") ?: "",
+                explanation = aiJson?.optString("explanation", "") ?: "",
+                error = aiJson?.optString("error", "") ?: "",
+                notice = aiJson?.optString("notice", "") ?: "",
+                canUndo = aiJson?.optBoolean("canUndo", false) ?: false,
+                canRedo = aiJson?.optBoolean("canRedo", false) ?: false,
+                hasRecipe = aiJson?.optBoolean("hasRecipe", false) ?: false,
+                abActive = aiJson?.optBoolean("abActive", false) ?: false,
+                abSlot = aiJson?.optString("abSlot", "A") ?: "A",
+                abWinner = aiJson?.optString("abWinner", "") ?: "",
+                abSummaryA = aiJson?.optString("abSummaryA", "") ?: "",
+                abSummaryB = aiJson?.optString("abSummaryB", "") ?: "",
+                simplePresets = aiPresets,
+                feedbackOptions = aiFeedbacks,
+            )
             val effects = MinimalEffectsState(
                 enabled = effectsJson.optBoolean("enabled", false),
                 preset = effectsJson.optString("preset", "flat"),
@@ -212,6 +289,7 @@ data class MinimalTools(
                 bypass = effectsJson.optBoolean("bypass", false),
                 officialSoundscapes = officialList,
                 userRecipes = userRecipeList,
+                aiTuner = aiTunerState,
             )
             val sources = ArrayList<Pair<String, String>>()
             val sourcesRaw = lyricsJson.optJSONArray("sources")

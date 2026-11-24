@@ -37,6 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.huleixin.tingyu.minimal.MinimalAiTunerState
 import io.github.huleixin.tingyu.minimal.MinimalPlayerCommands
 import io.github.huleixin.tingyu.minimal.MinimalQualityOption
 import io.github.huleixin.tingyu.minimal.MinimalToolActions
@@ -505,7 +508,7 @@ fun MinimalEffectsSheet(
     var draggingIntensity by remember { mutableStateOf(false) }
     var localIntensity by remember { mutableFloatStateOf(effects.activeIntensity) }
     var showProControls by remember { mutableStateOf(effects.preset.startsWith("custom")) }
-    var aiToastVisible by remember { mutableStateOf(false) }
+    var showAiTuner by remember { mutableStateOf(effects.aiTuner.hasRecipe || effects.aiTuner.abActive) }
     // 快照 → 本地：只同步没有被拖的条目。version 相同时 gains 内容可能仍变（对比自身）。
     LaunchedEffect(tools) {
         effects.gains.forEachIndexed { index, gain -> if (index < 10 && index != draggingBand) localGains[index] = gain }
@@ -795,39 +798,15 @@ fun MinimalEffectsSheet(
                 }
             }
 
-            // 4. AI 调音师预留入口。
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(theme.card)
-                    .border(1.dp, theme.line, RoundedCornerShape(16.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { aiToastVisible = !aiToastVisible }
-                    .padding(12.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("AI 调音师", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(theme.accent.copy(alpha = 0.12f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text("即将上线", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (aiToastVisible) "第三阶段将通过云端安全接口生成标准调音配方，当前版本暂未开放调用。"
-                    else "支持按自然语言描述自动生成安全调音配方，敬请期待。",
-                    color = theme.muted,
-                    fontSize = 11.5.sp,
-                )
-            }
+            // 4. AI 调音师（第三阶段：小白模式 / 自由调音 / A/B 双方案盲听）。
+            AiTunerStudioBlock(
+                theme = theme,
+                ai = effects.aiTuner,
+                bypass = effects.bypass,
+                expanded = showAiTuner,
+                onToggleExpand = { showAiTuner = !showAiTuner },
+                actions = actions,
+            )
 
             // 5. 下方「专业调音」可展开区域：原免费预设 + 自定义槽位 + 十段 EQ + 效果链。
             Row(
@@ -1387,6 +1366,401 @@ private fun ToolIconButton(theme: ToolsTheme, label: String, onClick: () -> Unit
             ),
         contentAlignment = Alignment.Center,
     ) { content() }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiTunerStudioBlock(
+    theme: ToolsTheme,
+    ai: MinimalAiTunerState,
+    bypass: Boolean,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    actions: MinimalToolActions,
+) {
+    var promptDraft by remember { mutableStateOf(ai.lastPrompt) }
+    var saveNameDraft by remember { mutableStateOf("") }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(theme.card)
+            .border(1.dp, if (expanded) theme.accent.copy(alpha = 0.5f) else theme.line, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggleExpand,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("AI 调音师", color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(theme.accent.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    if (ai.testMode) "测试模式 · 本地模拟" else "云端模型",
+                    color = theme.accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(if (expanded) "收起 ▲" else "体验 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+
+        if (!expanded) {
+            Text(
+                "不懂音频参数也能调出喜欢的声音 · 支持小白快选、自然语言描述与 A/B 双方案盲听。",
+                color = theme.muted,
+                fontSize = 11.5.sp,
+            )
+            return@Column
+        }
+
+        // 双模式切换：小白模式（默认） / 自由调音
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(theme.card.copy(alpha = 0.45f))
+                .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf("simple" to "小白模式（推荐）", "free" to "自由调音").forEachIndexed { idx, (key, label) ->
+                val selected = ai.mode == key
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) theme.accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { actions.send("effectsAiMode", idx.toDouble()) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        color = if (selected) theme.accent else theme.muted,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+
+        if (ai.mode == "simple") {
+            Text("今天想听到什么感觉？", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            ai.simplePresets.chunked(2).forEachIndexed { rowIdx, pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEachIndexed { colIdx, item ->
+                        val idx = rowIdx * 2 + colIdx
+                        val selected = ai.activeSimplePresetId == item.id
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card.copy(alpha = 0.38f))
+                                .border(
+                                    1.dp,
+                                    if (selected) theme.accent.copy(alpha = 0.55f) else theme.line,
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.send("effectsAiSimplePreset", idx.toDouble()) }
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                item.title,
+                                color = if (selected) theme.accent else theme.text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(item.subtitle, color = theme.muted, fontSize = 10.5.sp, lineHeight = 14.sp)
+                        }
+                    }
+                }
+            }
+        } else {
+            Text("用自己的话描述想要的听感", color = theme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = promptDraft,
+                onValueChange = { promptDraft = it.take(240) },
+                placeholder = { Text("例如：像在小型 Livehouse 听歌 / 温柔一点但不要太闷", fontSize = 11.5.sp, color = theme.muted) },
+                singleLine = false,
+                maxLines = 3,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = theme.accent,
+                    unfocusedBorderColor = theme.line,
+                    focusedTextColor = theme.text,
+                    unfocusedTextColor = theme.text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf("想要听起来很有氛围感", "像在小型 Livehouse 听歌", "想让声音温柔一点，但不要太闷").forEach { example ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.card.copy(alpha = 0.45f))
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                promptDraft = example
+                                actions.sendText("effectsAiFreePrompt", example)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(example, color = theme.muted, fontSize = 10.5.sp)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(theme.accent.copy(alpha = 0.16f))
+                        .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (ai.busy) actions.send("effectsAiCancel", 0.0)
+                            else actions.sendText("effectsAiFreePrompt", promptDraft)
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (ai.busy) "生成中 · 点击取消" else "生成音效",
+                        color = theme.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (ai.hasRecipe) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.card.copy(alpha = 0.45f))
+                            .border(1.dp, theme.line, RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsAiRegenerate", 0.0) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("重新生成", color = theme.text, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (ai.error.isNotEmpty()) {
+            Text(ai.error, color = Color(0xFFE5534B), fontSize = 11.5.sp, lineHeight = 16.sp)
+        } else if (ai.notice.isNotEmpty() || ai.explanation.isNotEmpty()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(theme.card.copy(alpha = 0.45f))
+                    .border(1.dp, theme.line, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+            ) {
+                Text(
+                    ai.notice.ifEmpty { ai.explanation },
+                    color = theme.text,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
+
+        // A/B 双方案盲听区
+        if (ai.abActive) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(theme.accent.copy(alpha = 0.08f))
+                    .border(1.dp, theme.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("A/B 双方案盲听（同首歌无缝切换）", color = theme.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("A" to "试听方案 A", "B" to "试听方案 B").forEachIndexed { idx, (slot, label) ->
+                        val active = !bypass && ai.abSlot == slot
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) theme.accent.copy(alpha = 0.2f) else theme.card)
+                                .border(1.dp, if (active) theme.accent else theme.line, RoundedCornerShape(9.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.send("effectsAiAbSwitch", idx.toDouble()) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, color = if (active) theme.accent else theme.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (bypass) theme.accent.copy(alpha = 0.2f) else theme.card)
+                            .border(1.dp, if (bypass) theme.accent else theme.line, RoundedCornerShape(9.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsBypassToggle", 0.0) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("原声", color = if (bypass) theme.accent else theme.muted, fontSize = 12.sp)
+                    }
+                }
+                Text(if (ai.abSlot == "B") ai.abSummaryB else ai.abSummaryA, color = theme.muted, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("我更喜欢 A", "我更喜欢 B").forEachIndexed { idx, label ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(theme.card)
+                                .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.send("effectsAiAbPick", idx.toDouble()) }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, color = theme.accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 动态反馈按钮与历史/A-B/保存操作栏
+        if (ai.hasRecipe) {
+            if (ai.mode == "simple" && ai.feedbackOptions.isNotEmpty() && !ai.abActive) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ai.feedbackOptions.forEach { fb ->
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(theme.card.copy(alpha = 0.45f))
+                                .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.sendText("effectsAiFeedback", fb.id) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(fb.label, color = theme.text, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!ai.abActive) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.card.copy(alpha = 0.45f))
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsAiAbStart", 0.0) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text("A/B 盲听", color = theme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (ai.canUndo) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.card.copy(alpha = 0.45f))
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsAiUndo", 0.0) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text("撤销", color = theme.muted, fontSize = 11.sp)
+                    }
+                }
+                if (ai.canRedo) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.card.copy(alpha = 0.45f))
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { actions.send("effectsAiRedo", 0.0) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text("恢复", color = theme.muted, fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(theme.accent.copy(alpha = 0.16f))
+                        .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            actions.sendText("effectsAiSave", saveNameDraft.trim())
+                            saveNameDraft = ""
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("保存配方", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
 }
 
 // ---- 洛雪音源页 ----

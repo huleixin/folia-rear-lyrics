@@ -23,6 +23,22 @@ import {
 import { resolveOfficialSoundscapeVariant, type SoundscapeStyleMode } from '../audio/officialSoundscapes';
 import { validateAndSanitizeSoundRecipe, type TuningTrustLevel } from '../audio/safeTuningEngine';
 import {
+    applyLocalFeedbackRefinement,
+    generateAbBlindPair,
+    generateSimplePresetRecipe,
+    type AiTunerFeedbackId,
+    type AiTunerMode,
+    type AiTunerSimplePresetId,
+} from '../audio/aiTunerEngine';
+import {
+    getCurrentAiHistoryEntry,
+    pushAiTunerHistory,
+    readStoredAiTunerSession,
+    writeStoredAiTunerSession,
+    type AiTunerSessionState,
+} from '../audio/aiTunerStore';
+import { requestAiTunerGeneration } from '../audio/aiTunerClient';
+import {
     deleteSoundRecipeFromCollection,
     duplicateSoundRecipeInCollection,
     exportSoundRecipeJson,
@@ -202,6 +218,10 @@ export type AudioSettingsState = {
     soundRecipeCollection: SoundRecipeCollectionState;
     soundBypass: boolean;
     isAudioEqualizerOpen: boolean;
+    aiTunerSession: AiTunerSessionState;
+    aiTunerBusy: boolean;
+    aiTunerError: string | null;
+    aiTunerNotice: string | null;
     volume: number;
     isMuted: boolean;
     loopMode: 'off' | 'all' | 'one';
@@ -246,6 +266,18 @@ export type AudioSettingsState = {
     exportActiveSoundRecipeJson: (recipeId?: string) => string | null;
     openAudioEqualizer: () => void;
     closeAudioEqualizer: () => void;
+    handleSetAiTunerMode: (mode: AiTunerMode) => void;
+    handleRunAiSimplePreset: (presetId: AiTunerSimplePresetId) => void;
+    handleApplyAiFeedback: (feedbackId: AiTunerFeedbackId) => void;
+    handleSubmitAiFreePrompt: (prompt: string) => Promise<void>;
+    handleCancelAiGeneration: () => void;
+    handleStartAiAbBlind: () => void;
+    handleSwitchAiAbSlot: (slot: 'A' | 'B') => void;
+    handlePickAiAbWinner: (winner: 'A' | 'B') => void;
+    handleUndoAiTuner: () => boolean;
+    handleRedoAiTuner: () => boolean;
+    handleRegenerateAiTuner: () => Promise<void>;
+    handleSaveAiRecipe: (customName?: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
     handleSetVolume: (val: number) => void;
     /** Sets the mute switch; the same value is a no-op. */
     handleSetMuted: (muted: boolean) => void;
@@ -254,6 +286,8 @@ export type AudioSettingsState = {
     handleSetLoopMode: (mode: 'off' | 'all' | 'one') => void;
     handleToggleLoopMode: () => void;
 };
+
+let activeAiAbortController: AbortController | null = null;
 
 export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     audioQuality: readStoredAudioQuality(),
@@ -280,6 +314,10 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     soundRecipeCollection: readStoredSoundRecipeCollection(),
     soundBypass: readStoredAudioEqualizerSettings().bypass === true,
     isAudioEqualizerOpen: false,
+    aiTunerSession: readStoredAiTunerSession(),
+    aiTunerBusy: false,
+    aiTunerError: null,
+    aiTunerNotice: null,
     volume: readStoredVolume(),
     isMuted: getStoredBoolean('player_is_muted', false),
     loopMode: readStoredLoopMode(),
@@ -633,6 +671,308 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     exportActiveSoundRecipeJson: (recipeId) => exportSoundRecipeJson(get().soundRecipeCollection, recipeId),
     openAudioEqualizer: () => set({ isAudioEqualizerOpen: true }),
     closeAudioEqualizer: () => set({ isAudioEqualizerOpen: false }),
+    handleSetAiTunerMode: (mode) => {
+        const nextSession = { ...get().aiTunerSession, mode };
+        writeStoredAiTunerSession(nextSession);
+        set({ aiTunerSession: nextSession, aiTunerError: null });
+    },
+    handleRunAiSimplePreset: (presetId) => {
+        const session = get().aiTunerSession;
+        const generated = generateSimplePresetRecipe(presetId, session.surpriseStep);
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(generated.recipe, get().audioEqualizerSettings, true),
+            headroomDb: generated.recipe.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession = pushAiTunerHistory({
+            ...session,
+            mode: 'simple',
+            activeSimplePresetId: generated.resolvedPresetId,
+            surpriseStep: generated.nextSurpriseStep,
+            abSession: null,
+        }, {
+            prompt: presetId,
+            explanation: generated.explanation,
+            recipe: generated.recipe,
+            sourceMode: 'local_test',
+        });
+        writeStoredAiTunerSession(nextSession);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: nextSession,
+            aiTunerError: null,
+            aiTunerNotice: generated.explanation,
+        });
+    },
+    handleApplyAiFeedback: (feedbackId) => {
+        const session = get().aiTunerSession;
+        const currentEntry = getCurrentAiHistoryEntry(session);
+        const baseRecipe = currentEntry?.recipe
+            ?? get().soundRecipeCollection.recipes.find(r => r.id === get().soundRecipeCollection.activeRecipeId);
+        if (!baseRecipe) return;
+        const refined = applyLocalFeedbackRefinement(baseRecipe, feedbackId, {
+            currentPresetId: session.activeSimplePresetId,
+            surpriseStep: session.surpriseStep,
+        });
+        if (refined.satisfied) {
+            set({ aiTunerNotice: refined.explanation, aiTunerError: null });
+            return;
+        }
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(refined.recipe, get().audioEqualizerSettings, true),
+            headroomDb: refined.recipe.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession = pushAiTunerHistory({
+            ...session,
+            activeSimplePresetId: refined.nextPresetId ?? session.activeSimplePresetId,
+            surpriseStep: refined.nextSurpriseStep ?? session.surpriseStep,
+            abSession: null,
+        }, {
+            prompt: feedbackId,
+            explanation: refined.explanation,
+            recipe: refined.recipe,
+            sourceMode: 'local_test',
+        });
+        writeStoredAiTunerSession(nextSession);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: nextSession,
+            aiTunerError: null,
+            aiTunerNotice: refined.explanation,
+        });
+    },
+    handleSubmitAiFreePrompt: async (prompt) => {
+        const trimmed = prompt.trim();
+        if (activeAiAbortController) {
+            activeAiAbortController.abort();
+        }
+        const controller = new AbortController();
+        activeAiAbortController = controller;
+        set({ aiTunerBusy: true, aiTunerError: null });
+
+        const session = get().aiTunerSession;
+        const currentEntry = getCurrentAiHistoryEntry(session);
+        const targetChannel = isCapacitorAndroid() ? 'media3' : 'web_audio';
+        const res = await requestAiTunerGeneration({
+            prompt: trimmed,
+            currentRecipe: currentEntry?.recipe ?? null,
+            targetChannel,
+            remoteEnabled: false, // 第三阶段默认关闭真实豆包调用，保持测试模式安全
+            signal: controller.signal,
+        });
+        if (activeAiAbortController === controller) {
+            activeAiAbortController = null;
+        }
+        if (!res.ok) {
+            set({ aiTunerBusy: false, aiTunerError: res.message });
+            return;
+        }
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(res.recipe, get().audioEqualizerSettings, true),
+            headroomDb: res.recipe.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession = pushAiTunerHistory({
+            ...session,
+            mode: 'free',
+            lastPrompt: trimmed,
+            abSession: null,
+        }, {
+            prompt: trimmed,
+            explanation: res.explanation,
+            recipe: res.recipe,
+            sourceMode: res.sourceMode,
+        });
+        writeStoredAiTunerSession(nextSession);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerBusy: false,
+            aiTunerSession: nextSession,
+            aiTunerError: null,
+            aiTunerNotice: res.explanation,
+        });
+    },
+    handleCancelAiGeneration: () => {
+        if (activeAiAbortController) {
+            activeAiAbortController.abort();
+            activeAiAbortController = null;
+        }
+        set({ aiTunerBusy: false, aiTunerNotice: '已取消本次生成，当前音效未改变。' });
+    },
+    handleStartAiAbBlind: () => {
+        const session = get().aiTunerSession;
+        const currentEntry = getCurrentAiHistoryEntry(session);
+        const baseRecipe = currentEntry?.recipe
+            ?? get().soundRecipeCollection.recipes.find(r => r.id === get().soundRecipeCollection.activeRecipeId);
+        if (!baseRecipe) return;
+        const pair = generateAbBlindPair(baseRecipe, isCapacitorAndroid() ? 'media3' : 'web_audio');
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(pair.variantA, get().audioEqualizerSettings, true),
+            headroomDb: pair.variantA.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession: AiTunerSessionState = {
+            ...session,
+            abSession: {
+                active: true,
+                activeSlot: 'A',
+                winner: null,
+                variantA: pair.variantA,
+                variantB: pair.variantB,
+                summaryA: pair.summaryA,
+                summaryB: pair.summaryB,
+            },
+        };
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: nextSession,
+            aiTunerError: null,
+            aiTunerNotice: '已进入 A/B 盲听：正在播放方案 A，可随时切换方案 B 或原声对比。',
+        });
+    },
+    handleSwitchAiAbSlot: (slot) => {
+        const session = get().aiTunerSession;
+        const ab = session.abSession;
+        if (!ab || !ab.active) return;
+        const target = slot === 'B' ? ab.variantB : ab.variantA;
+        const checked = validateAndSanitizeSoundRecipe(target, { trust: 'untrusted' });
+        if (!checked.ok) {
+            set({ aiTunerError: '方案切换校验失败，已保留上一个有效配方。' });
+            return;
+        }
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(checked.recipe, get().audioEqualizerSettings, true),
+            headroomDb: checked.recipe.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: {
+                ...session,
+                abSession: { ...ab, activeSlot: slot },
+            },
+            aiTunerError: null,
+            aiTunerNotice: `正在试听方案 ${slot}（同一首歌曲无缝切换，零 Token 消耗）`,
+        });
+    },
+    handlePickAiAbWinner: (winner) => {
+        const session = get().aiTunerSession;
+        const ab = session.abSession;
+        if (!ab || !ab.active) return;
+        const chosen = winner === 'B' ? ab.variantB : ab.variantA;
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(chosen, get().audioEqualizerSettings, true),
+            headroomDb: chosen.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession = pushAiTunerHistory({
+            ...session,
+            abSession: {
+                ...ab,
+                active: false,
+                activeSlot: winner,
+                winner,
+            },
+        }, {
+            prompt: `ab-pick-${winner}`,
+            explanation: `已选定方案 ${winner} 作为当前听感，可继续微调或直接保存。`,
+            recipe: chosen,
+            sourceMode: 'local_test',
+        });
+        writeStoredAiTunerSession(nextSession);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: nextSession,
+            aiTunerError: null,
+            aiTunerNotice: `已选定方案 ${winner}，可继续微调或点击「保存配方」。`,
+        });
+    },
+    handleUndoAiTuner: () => {
+        const session = get().aiTunerSession;
+        if (session.historyIndex <= 0) return false;
+        const nextIndex = session.historyIndex - 1;
+        const target = session.history[nextIndex];
+        if (!target) return false;
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(target.recipe, get().audioEqualizerSettings, true),
+            headroomDb: target.recipe.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession: AiTunerSessionState = { ...session, historyIndex: nextIndex, abSession: null };
+        writeStoredAiTunerSession(nextSession);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: nextSession,
+            aiTunerNotice: `已撤销回上一步：${target.explanation}`,
+        });
+        return true;
+    },
+    handleRedoAiTuner: () => {
+        const session = get().aiTunerSession;
+        if (session.historyIndex < 0 || session.historyIndex >= session.history.length - 1) return false;
+        const nextIndex = session.historyIndex + 1;
+        const target = session.history[nextIndex];
+        if (!target) return false;
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(target.recipe, get().audioEqualizerSettings, true),
+            headroomDb: target.recipe.params.headroomDb,
+            bypass: false,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        const nextSession: AiTunerSessionState = { ...session, historyIndex: nextIndex, abSession: null };
+        writeStoredAiTunerSession(nextSession);
+        set({
+            audioEqualizerSettings: resolved,
+            soundBypass: false,
+            aiTunerSession: nextSession,
+            aiTunerNotice: `已恢复调整：${target.explanation}`,
+        });
+        return true;
+    },
+    handleRegenerateAiTuner: async () => {
+        const session = get().aiTunerSession;
+        if (session.mode === 'free' && session.lastPrompt) {
+            await get().handleSubmitAiFreePrompt(session.lastPrompt);
+            return;
+        }
+        get().handleRunAiSimplePreset('surprise_me');
+    },
+    handleSaveAiRecipe: (customName) => {
+        const session = get().aiTunerSession;
+        const currentEntry = getCurrentAiHistoryEntry(session);
+        if (!currentEntry) return { ok: false, error: 'no_ai_recipe' };
+        const copy = cloneSoundRecipe(currentEntry.recipe, {
+            name: customName?.trim() || currentEntry.recipe.name,
+            source: 'ai',
+            tier: 'user_custom',
+        });
+        const res = saveSoundRecipeToCollection(get().soundRecipeCollection, copy, {
+            trust: 'untrusted',
+            setActive: true,
+        });
+        if (!res.ok) return res;
+        writeStoredSoundRecipeCollection(res.state);
+        set({
+            soundRecipeCollection: res.state,
+            aiTunerNotice: `已保存 AI 配方「${res.recipe.name}」，之后随时免费使用，零 Token 消耗。`,
+        });
+        return { ok: true, recipe: res.recipe };
+    },
     handleSetVolume: (val) => {
         if (typeof window !== 'undefined') {
             localStorage.setItem('player_volume', String(val));

@@ -20,6 +20,7 @@ import {
 } from '../../../audio/officialSoundscapes';
 import type { SoundRecipe } from '../../../audio/soundRecipe';
 import type { EqualizerStyles } from './equalizerStyles';
+import { AiTunerSection } from './AiTunerSection';
 
 // src/components/panelTab/equalizer/SoundProSection.tsx
 // 听屿音效 Pro 界面区块：官方 Pro 声境卡片、声境强度与另存为个人配方、我的配方及预留 AI 调音师入口。
@@ -311,43 +312,8 @@ export const SoundProSection: React.FC<SoundProSectionProps> = ({
                 </div>
             ) : null}
 
-            {/* 预留第三阶段：AI 调音师入口 */}
-            <button
-                type="button"
-                onClick={onClickAiPreview}
-                className={`flex w-full items-center justify-between gap-3 rounded-2xl border border-dashed px-3.5 py-2.5 text-left transition-colors ${styles.surfaceClass}`}
-            >
-                <div className="flex items-center gap-2.5">
-                    <span
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
-                        style={{
-                            color: styles.selectedAccentColor,
-                            backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.12),
-                        }}
-                    >
-                        <Sparkles size={15} />
-                    </span>
-                    <div>
-                        <div className="flex items-center gap-1.5">
-                            <span className={`text-xs font-semibold ${styles.valueTextClass}`}>
-                                AI 调音师
-                            </span>
-                            <span
-                                className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
-                                style={{
-                                    color: styles.selectedAccentColor,
-                                    backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.12),
-                                }}
-                            >
-                                即将上线
-                            </span>
-                        </div>
-                        <p className={`text-[11px] ${styles.inactiveText}`}>
-                            即将支持按自然语言描述自动生成安全调音配方，敬请期待
-                        </p>
-                    </div>
-                </div>
-            </button>
+            {/* 第三阶段：AI 调音师 */}
+            <AiTunerSection styles={styles} />
         </div>
     );
 };

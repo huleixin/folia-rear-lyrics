@@ -41,6 +41,10 @@ import {
   revokeAllTesters,
   uploadPrivateBetaApk,
 } from './beta.mjs';
+import {
+  getAiTunerStatus,
+  handleAiTunerRequest,
+} from './aiTuner.mjs';
 import { adminPage, adminScript, adminStyle } from './ui.mjs';
 import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
 import { tracedEnvironment } from './trace.mjs';
@@ -71,6 +75,10 @@ async function route(req, env, trace) {
   if (p === '/api/beta/policy' && req.method === 'POST') return getPrivateBetaPolicy(req, env, url);
   if (p === '/api/beta/history' && req.method === 'POST') return getPrivateBetaHistory(req, env);
   if (p === '/api/beta/download' && (req.method === 'GET' || req.method === 'HEAD')) return downloadPrivateBetaApk(req, env, url);
+
+  // Tingyu Sound Pro Stage 3 AI Tuner protected proxy (server-side secret & atomic quota; off by default)
+  if (p === '/api/ai/tuner/status' && req.method === 'POST') return getAiTunerStatus(req, env);
+  if (p === '/api/ai/tuner' && req.method === 'POST') return handleAiTunerRequest(req, env);
 
   // Unified Developer Console static assets & PWA shell
   if (p === '/admin' || p === '/admin/app.js' || p === '/admin/app.css') {
