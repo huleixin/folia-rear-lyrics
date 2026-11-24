@@ -106,7 +106,7 @@ export function getSigningCredentials(env) {
     }
 }
 
-async function verifyHighPrivilegeAuth(req, env, body) {
+export async function verifyHighPrivilegeAuth(req, env, body) {
     const signing = getSigningCredentials(env);
     if (!signing) {
         return { ok: false, status: 503, error: 'publish_signing_not_configured' };

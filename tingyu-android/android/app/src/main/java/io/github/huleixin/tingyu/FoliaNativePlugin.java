@@ -2688,6 +2688,23 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void reportCompatListening(PluginCall call) {
+        try {
+            long deltaSeconds = Math.max(0L, Math.min(86_400L, Long.valueOf(call.getInt("deltaSeconds", 0))));
+            long deltaValidPlays = Math.max(0L, Math.min(500L, Long.valueOf(call.getInt("deltaValidPlays", 0))));
+            boolean flushNow = Boolean.TRUE.equals(call.getBoolean("flushNow", false));
+            io.github.huleixin.tingyu.telemetry.TelemetryManager telemetry =
+                io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(getContext());
+            boolean accepted = telemetry.addCompatListeningProgress(deltaSeconds, deltaValidPlays, System.currentTimeMillis(), flushNow);
+            JSObject res = new JSObject();
+            res.put("accepted", accepted);
+            call.resolve(res);
+        } catch (Exception error) {
+            call.reject("上报兼容播放统计失败", error);
+        }
+    }
+
+    @PluginMethod
     public void getAnnouncementSummary(PluginCall call) {
         try {
             io.github.huleixin.tingyu.update.AnnouncementManager manager =

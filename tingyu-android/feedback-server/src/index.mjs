@@ -20,11 +20,15 @@ import {
 import {
   submitTelemetryHeartbeat,
   submitTelemetryUpdateEvent,
+  submitTelemetryListening,
   syncOfficialDownloadCounts,
   rollupAndPruneTelemetry,
   getAdminTelemetrySummary,
+  getAdminTelemetryListening,
   updateAdminTelemetryConfig,
   invalidateTelemetrySummaryCache,
+  clearEnvTelemetryCaches,
+  isD1QuotaError,
 } from './telemetry.mjs';
 import {
   redeemBetaInvite,
@@ -43,6 +47,19 @@ import {
   revokeAllTesters,
   uploadPrivateBetaApk,
 } from './beta.mjs';
+import {
+  getPromoteCandidates,
+  listPromoteJobs,
+  getPromoteJobDetail,
+  startBetaPromoteJob,
+  retryPromoteStaticSync,
+  runnerClaimPromoteJob,
+  runnerDownloadPromoteApk,
+  runnerUpdatePromoteProgress,
+  runnerFinalizePromote,
+  runnerReportSyncResult,
+  runnerFailPromoteJob,
+} from './promote.mjs';
 import {
   getAiTunerStatus,
   handleAiTunerRequest,
@@ -126,6 +143,7 @@ async function route(req, env, trace) {
   if (p === '/api/public/announcements/metrics' && req.method === 'POST') return recordAnnouncementMetric(req, env);
   if (p === '/api/public/telemetry/heartbeat' && req.method === 'POST') return submitTelemetryHeartbeat(req, env);
   if (p === '/api/public/telemetry/update-event' && req.method === 'POST') return submitTelemetryUpdateEvent(req, env);
+  if (p === '/api/public/telemetry/listening' && req.method === 'POST') return submitTelemetryListening(req, env);
 
   // Private Beta invite redemption & device-bound authenticated endpoints (zero public unauthenticated beta exposure)
   if (p === '/api/beta/redeem' && req.method === 'POST') return redeemBetaInvite(req, env);
@@ -137,6 +155,18 @@ async function route(req, env, trace) {
   if (privateAnnImage && req.method === 'GET') return privateAnnouncementImage(env, decodeURIComponent(privateAnnImage[1]));
   if (p === '/api/beta/announcements' && req.method === 'POST') return getPrivateBetaAnnouncements(req, env);
   if (p === '/api/beta/download' && (req.method === 'GET' || req.method === 'HEAD')) return downloadPrivateBetaApk(req, env, url);
+
+  // Cloud promote runner endpoints (authenticated by PROMOTE_RUNNER_SECRET or single-job signed APK ticket)
+  const runnerMatch = /^\/api\/promote\/runner\/jobs\/([a-zA-Z0-9_-]{1,64})\/(claim|apk|progress|finalize|sync-result|fail)$/.exec(p);
+  if (runnerMatch) {
+    const [, jobId, action] = runnerMatch;
+    if (action === 'apk' && req.method === 'GET') return runnerDownloadPromoteApk(req, env, jobId, url);
+    if (action === 'claim' && req.method === 'POST') return runnerClaimPromoteJob(req, env, jobId, url);
+    if (action === 'progress' && req.method === 'POST') return runnerUpdatePromoteProgress(req, env, jobId);
+    if (action === 'finalize' && req.method === 'POST') return runnerFinalizePromote(req, env, jobId);
+    if (action === 'sync-result' && req.method === 'POST') return runnerReportSyncResult(req, env, jobId);
+    if (action === 'fail' && req.method === 'POST') return runnerFailPromoteJob(req, env, jobId);
+  }
 
   const announcementJob = /^\/api\/announcements\/runner\/(bundle|report|image\/([a-zA-Z0-9._-]{4,80}))$/.exec(p);
   if (announcementJob) return announcementRunner(req, env, announcementJob[2] ? 'image' : announcementJob[1], announcementJob[2]);
@@ -258,18 +288,19 @@ async function route(req, env, trace) {
     // Console overview, operations telemetry, releases, policies, download nodes, and immutable audit logs
     if (p === '/api/admin/overview' && req.method === 'GET') return getConsoleOverview(env, url);
     if (p === '/api/admin/telemetry/summary' && req.method === 'GET') return getAdminTelemetrySummary(url, env);
+    if (p === '/api/admin/telemetry/listening' && req.method === 'GET') return getAdminTelemetryListening(url, env);
     if (p === '/api/admin/telemetry/config' && req.method === 'PATCH') return updateAdminTelemetryConfig(req, env, role);
     if (p === '/api/admin/downloads/sync' && req.method === 'POST') {
       if (role !== 'admin') return json({ error: 'admin_required' }, 403);
       const syncResult = await syncOfficialDownloadCounts(env, { force: true });
-      invalidateTelemetrySummaryCache();
+      clearEnvTelemetryCaches(env);
       return json({ ok: true, ...syncResult });
     }
     if (p === '/api/admin/nodes/probe-all' && req.method === 'POST') {
       if (role !== 'admin') return json({ error: 'admin_required' }, 403);
       const probed = await probeAllActiveNodes(env, { force: true });
       const downloads = await syncOfficialDownloadCounts(env, { force: true });
-      invalidateTelemetrySummaryCache();
+      clearEnvTelemetryCaches(env);
       return json({ ok: true, items: probed, downloads });
     }
     if (p === '/api/admin/releases' && req.method === 'GET') return listReleases(url, env);
@@ -319,6 +350,15 @@ async function route(req, env, trace) {
     if (betaDevRevoke && req.method === 'POST') return revokeAdminBetaDevice(req, env, betaDevRevoke[1], role);
     const betaApkUp = /^\/api\/admin\/beta\/apks\/([a-zA-Z0-9._-]{1,96})$/.exec(p);
     if (betaApkUp && req.method === 'PUT') return uploadPrivateBetaApk(req, env, betaApkUp[1], role);
+
+    // Private Beta One-Click Promote to Stable (cloud streaming workflow)
+    if (p === '/api/admin/beta/promote/candidates' && req.method === 'GET') return getPromoteCandidates(env);
+    if (p === '/api/admin/beta/promote/jobs' && req.method === 'GET') return listPromoteJobs(env);
+    const promJobMatch = /^\/api\/admin\/beta\/promote\/jobs\/([a-zA-Z0-9_-]{1,64})$/.exec(p);
+    if (promJobMatch && req.method === 'GET') return getPromoteJobDetail(env, promJobMatch[1]);
+    const promRetryMatch = /^\/api\/admin\/beta\/promote\/jobs\/([a-zA-Z0-9_-]{1,64})\/retry-sync$/.exec(p);
+    if (promRetryMatch && req.method === 'POST') return retryPromoteStaticSync(req, env, promRetryMatch[1], role);
+    if (p === '/api/admin/beta/promote' && req.method === 'POST') return startBetaPromoteJob(req, env, role);
 
     // Tingyu Sound Pro Admin Console endpoints
     if (p === '/api/admin/pro/overview' && req.method === 'GET') return getAdminProOverview(env, url);
@@ -373,7 +413,7 @@ async function route(req, env, trace) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const started = Date.now(), url = new URL(req.url), tracked = ['/api/feedback', '/api/feedback/challenge'].includes(url.pathname);
     const trace = {
       kind: 'feedback-request',
@@ -391,7 +431,24 @@ export default {
     } catch (e) {
       const safe = ['invalid_category', 'unsafe_or_unknown_fields', 'description_required', 'log_too_large', 'body_too_large', 'json_only_archives_rejected', 'empty_body', 'invalid_json'];
       const code = safe.includes(e?.message) ? e.message : ['d1_unavailable', 'r2_unavailable'].includes(e?.message) ? e.message : 'request_failed';
-      response = json({ error: code }, safe.includes(code) ? 400 : 503);
+      if (isD1QuotaError(e)) {
+        if (url.pathname === '/api/public/telemetry/heartbeat' || url.pathname === '/api/public/telemetry/listening') {
+          response = json({ ok: true, accepted: false, throttleMode: 'paused_quota_guard', nextIntervalSec: 3600 });
+        } else if (url.pathname === '/api/public/telemetry/update-event') {
+          response = json({ ok: true, accepted: false });
+        } else {
+          response = json({ error: 'd1_unavailable' }, 503, { 'Retry-After': '900' });
+        }
+      } else {
+        response = json({ error: code }, safe.includes(code) ? 400 : 503);
+      }
+    }
+    const annWrite = ['POST', 'PATCH'].includes(req.method)
+      && /^\/api\/admin\/announcements(?:\/ann-[a-zA-Z0-9_-]+(?:\/(?:publish|withdraw))?)?$/.test(url.pathname);
+    if (ctx && response.ok && annWrite && env.GITHUB_DISPATCH_TOKEN) {
+      ctx.waitUntil(response.clone().json().then(data => {
+        if (data.distribution?.cloudflare === 'signed' && data.distribution.cnb !== 'synced') return dispatchAnnouncementSync(env);
+      }).catch(() => {}));
     }
     if (tracked) {
       response.headers.set('X-Feedback-Request-ID', trace.requestId);
@@ -415,10 +472,11 @@ export default {
     return response;
   },
   async scheduled(_controller, env) {
+    try { await pruneAnnouncementMetricKeys(env); } catch (e) { console.error('prune_ann_metrics_failed', e?.message); }
+    try { await dispatchAnnouncementSync(env); } catch (e) { console.error('announcement_cnb_dispatch_failed', e?.message); }
     try { await cleanup(env); } catch (e) { console.error('cleanup_failed', e?.message); }
     try { await probeAllActiveNodes(env, { force: false }); } catch (e) { console.error('probe_nodes_failed', e?.message); }
     try { await syncOfficialDownloadCounts(env, { force: false }); } catch (e) { console.error('sync_downloads_failed', e?.message); }
     try { await rollupAndPruneTelemetry(env); } catch (e) { console.error('telemetry_rollup_failed', e?.message); }
-    try { await pruneAnnouncementMetricKeys(env); } catch (e) { console.error('prune_ann_metrics_failed', e?.message); }
   },
 };

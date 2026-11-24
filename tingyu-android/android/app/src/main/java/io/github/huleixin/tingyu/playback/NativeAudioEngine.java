@@ -356,17 +356,32 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     }
     private NativeAudioEngine(Context context){
         this.context=context;
-        listeningTracker.attachContext(context, snapshot -> main.post(() -> {
-            io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(context)
-                .onListeningProgress(listeningTracker.snapshotDailyEffectiveSeconds(), true);
-            if (listener != null && !sourceId.isEmpty()) {
-                JSObject event = new JSObject();
-                event.put("type", "listening-session");
-                event.put("sourceId", sourceId);
-                event.put("session", snapshot.toJson());
-                listener.accept(event);
+        listeningTracker.attachContext(context, new NativeListeningTracker.Listener() {
+            @Override
+            public void onSessionFinalized(NativeListeningTracker.SessionSnapshot snapshot) {
+                main.post(() -> {
+                    io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(context)
+                        .onListeningProgress(
+                            listeningTracker.snapshotDailyEffectiveSeconds(),
+                            listeningTracker.snapshotDailyValidPlays(),
+                            true
+                        );
+                    if (listener != null && !sourceId.isEmpty()) {
+                        JSObject event = new JSObject();
+                        event.put("type", "listening-session");
+                        event.put("sourceId", sourceId);
+                        event.put("session", snapshot.toJson());
+                        listener.accept(event);
+                    }
+                });
             }
-        }));
+
+            @Override
+            public void onDailyTotalsChanged(java.util.Map<String, Long> dailySeconds, java.util.Map<String, Long> dailyValidPlays, boolean flushNow) {
+                main.post(() -> io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(context)
+                    .onListeningProgress(dailySeconds, dailyValidPlays, flushNow));
+            }
+        });
         PlaybackTestDiagnostics.note("engine-create-start",new JSObject());
         PlaybackDiagnostics.initialize(context);
         android.media.AudioManager audioManager=(android.media.AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
@@ -450,7 +465,9 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 if(!songKey.equals(item.mediaId))resetTrackRecovery();
                 songKey=item.mediaId;songUri=item.localConfiguration.uri.toString();endedHandoff=false;continuationExhausted=false;requestedNextFrom="";staleNudges=0;
                 cancelBufferingWatchdog();lastOutputCheckKey="";
-                listeningTracker.onTrackOrPlayState(player.isPlaying(),SystemClock.elapsedRealtime(),System.currentTimeMillis(),currentListeningMeta(item));
+                boolean forceNewSession = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                    || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO;
+                listeningTracker.onTrackTransition(player.isPlaying(),SystemClock.elapsedRealtime(),System.currentTimeMillis(),currentListeningMeta(item),forceNewSession);
                 double rawReplay=queued.optDouble("replayGain",1);
                 replayGain=(!Double.isFinite(rawReplay)||rawReplay<=0)?1.0:rawReplay;
                 activeDeck.processing.configure(equalizerSettings,replayGain);
@@ -698,6 +715,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             }
             @Override public void onPositionDiscontinuity(Player.PositionInfo old,Player.PositionInfo next,int reason){
                 if(reason!=Player.DISCONTINUITY_REASON_SEEK){syncRearTrack();return;}
+                // 拖动进度条/外部 seek 仅重新锚定采样时刻，绝不将跳转位置误算为有效收听时长。
+                listeningTracker.onSeekAnchor(player.isPlaying(),SystemClock.elapsedRealtime(),System.currentTimeMillis());
                 // 背屏的时间轴锚点以前只有「换歌 / 播放状态变化 / 按钮 seek」三个入口：
                 // 通知栏、蓝牙、车载端发起的 seek 走的是 MediaSession.onSeekTo → player.seekTo，
                 // 只触发这一个回调。当时没有同步 RearNativeTrack，于是背屏继续按旧锚点外推，

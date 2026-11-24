@@ -5,7 +5,7 @@ import worker from '../src/index.mjs';
 import {sanitizeFeedback} from '../../src/services/feedback/schema.mjs';
 import {signed} from '../src/security.mjs';
 
-// Real SQLite SQL/transactions plus a fault-injectable R2 adapter; not a cloud test.
+// Real SQLite SQL/transactions plus a conditional, fault-injectable R2 adapter; not a cloud test.
 export function fixture(){
   const sql=new DatabaseSync(':memory:');
   const migrations = [
@@ -14,18 +14,24 @@ export function fixture(){
     '../migrations/0003_release_console.sql',
     '../migrations/0004_telemetry_and_downloads.sql',
     '../migrations/0005_private_beta.sql',
+    '../migrations/0006_beta_promote.sql',
     '../migrations/0006_ai_tuner.sql',
     '../migrations/0007_pro_cards_and_ai.sql',
     '../migrations/0008_announcements_and_dual_node.sql',
     '../migrations/0008_pro_admin_enhancements.sql',
     '../migrations/0009_announcement_image_visibility.sql',
+    '../migrations/0010_listening_telemetry.sql',
     '../migrations/0011_pro_promo_campaigns.sql',
+    '../migrations/0012_listening_plays_and_rollups.sql',
   ];
   sql.exec('PRAGMA foreign_keys=ON;'+migrations.map(m=>readFileSync(new URL(m,import.meta.url),'utf8')).join('\n'));
   sql.exec("UPDATE settings SET value='true' WHERE key='uploads_enabled'");
   let failFinalize=false;const objects=new Map();
+  let etag = 0;
   const DB={
+    queries: [],
     prepare(query){
+      this.queries.push(query);
       let args=[];
       return {
         bind(...a){args=a;return this;},
@@ -47,7 +53,30 @@ export function fixture(){
     },
     async batch(items){sql.exec('BEGIN');try{const out=items.map(i=>i.execute());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}
   };
-  const bucket={failPut:false,failDelete:false,async put(key,body){if(this.failPut)throw Error('injected');objects.set(key,{body:Buffer.from(body),uploaded:new Date()});},async get(key,opts){const o=objects.get(key);if(!o)return null;if(opts?.range){const {offset=0,length=o.body.byteLength}=opts.range;return {body:new Uint8Array(o.body).slice(offset,offset+length),arrayBuffer:async()=>new Uint8Array(o.body).slice(offset,offset+length).buffer};}return {body:new Uint8Array(o.body),arrayBuffer:async()=>new Uint8Array(o.body).buffer};},async delete(key){if(this.failDelete)throw Error('injected');objects.delete(key);},async list({prefix,cursor,limit}){const all=[...objects].filter(([k])=>k.startsWith(prefix)).sort(),start=Number(cursor)||0;return {objects:all.slice(start,start+limit).map(([key,o])=>({key,uploaded:o.uploaded})),truncated:all.length>start+limit,cursor:String(start+limit)};}};
+  const bucket={
+    failPut:false,
+    failDelete:false,
+    async put(key,body,{onlyIf}={}){
+      if(this.failPut)throw Error('injected');
+      const current = objects.get(key);
+      if(onlyIf?.etagDoesNotMatch === '*' && current) return null;
+      if(onlyIf?.etagMatches && onlyIf.etagMatches !== current?.etag) return null;
+      const item = {body:Buffer.from(body),uploaded:new Date(),etag:String(++etag)};
+      objects.set(key,item);
+      return {etag:item.etag};
+    },
+    async get(key,opts){
+      const o=objects.get(key);
+      if(!o)return null;
+      if(opts?.range){
+        const {offset=0,length=o.body.byteLength}=opts.range;
+        return {body:new Uint8Array(o.body).slice(offset,offset+length),arrayBuffer:async()=>new Uint8Array(o.body).slice(offset,offset+length).buffer};
+      }
+      return {etag:o.etag,body:new Uint8Array(o.body),arrayBuffer:async()=>new Uint8Array(o.body).buffer,json:async()=>JSON.parse(o.body.toString())};
+    },
+    async delete(key){if(this.failDelete)throw Error('injected');objects.delete(key);},
+    async list({prefix,cursor,limit}){const all=[...objects].filter(([k])=>k.startsWith(prefix)&&(!cursor||k>cursor)).sort(([a],[b])=>a<b?-1:a>b?1:0);const page=all.slice(0,limit);return {objects:page.map(([key,o])=>({key,uploaded:o.uploaded})),truncated:all.length>limit,cursor:page.at(-1)?.[0]};}
+  };
   const env={DB,LOGS_BUCKET:bucket,FEEDBACK_READ_TOKEN:'test-read-only-not-a-secret',FEEDBACK_ADMIN_TOKEN:'test-admin-only-not-a-secret',UPLOADS_ENABLED:'true',POW_BITS:'16',DAILY_UPLOAD_LIMIT:'100',STORAGE_LIMIT_BYTES:'268435456'};
   const call=(path,options={})=>worker.fetch(new Request('https://test.invalid'+path,options),env);
   return {env,sql,objects,bucket,call,failFinalize:()=>{failFinalize=true;}};

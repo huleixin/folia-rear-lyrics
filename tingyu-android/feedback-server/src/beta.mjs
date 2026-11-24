@@ -749,13 +749,19 @@ export async function uploadPrivateBetaApk(req, env, releaseId, role) {
 
     const now = Date.now();
     await env.DB.prepare(
-        `INSERT OR REPLACE INTO beta_apk_objects(release_id, r2_key, sha256, size_bytes, version_name, version_code, uploaded_at)
-         VALUES(?,?,?,?,?,?,?)`,
-    ).bind(releaseId, r2Key, actualSha256, buf.byteLength, release.version_name, release.version_code, now).run();
+        `INSERT OR REPLACE INTO beta_apk_objects(release_id, r2_key, sha256, size_bytes, version_name, version_code, uploaded_at, protected_for_promote)
+         VALUES(?,?,?,?,?,?,?,COALESCE((SELECT protected_for_promote FROM beta_apk_objects WHERE release_id=?), 0))`,
+    ).bind(releaseId, r2Key, actualSha256, buf.byteLength, release.version_name, release.version_code, now, releaseId).run();
 
-    // 保留最近 2 个内测 APK 对象，自动清理历史旧内测包以节省 R2 免费空间
+    // 保留最近 2 个未受保护的内测 APK 对象，同时严格保护待转正（protected_for_promote=1 或存在进行中转正任务）的安装包不被误删
     const oldObjs = (await env.DB.prepare(
-        'SELECT release_id, r2_key FROM beta_apk_objects ORDER BY uploaded_at DESC LIMIT 20 OFFSET 2',
+        `SELECT release_id, r2_key FROM beta_apk_objects
+         WHERE protected_for_promote = 0
+           AND release_id NOT IN (
+               SELECT source_release_id FROM promote_jobs
+               WHERE status IN ('queued','verifying_apk','uploading_cnb','uploading_github','verifying_nodes','publishing_policy','syncing_static')
+           )
+         ORDER BY uploaded_at DESC LIMIT 20 OFFSET 2`,
     ).all()).results;
     for (const old of oldObjs) {
         if (old.release_id === releaseId) continue;

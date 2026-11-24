@@ -30,6 +30,8 @@ public final class NativeListeningTracker {
 
     public static final long MIN_EFFECTIVE_MS = 30_000L;
     private static final long MAX_STEP_MS = 5_000L;
+    private static final long PERIODIC_PERSIST_INTERVAL_MS = 10_000L;
+    private static final String KEY_DAILY_PLAYS = "daily_valid_plays_v1";
     private static final int MAX_PENDING = 500;
     private static final int MAX_DAILY_RETENTION = 35;
     private static final String PREFS = "tingyu_native_listening_sessions";
@@ -122,12 +124,16 @@ public final class NativeListeningTracker {
 
     public interface Listener {
         void onSessionFinalized(SessionSnapshot snapshot);
+        default void onDailyTotalsChanged(Map<String, Long> dailySeconds, Map<String, Long> dailyValidPlays, boolean flushNow) {}
     }
 
     private final List<SessionSnapshot> pending = new ArrayList<>();
     private final Map<String, Long> dailyEffectiveMs = new TreeMap<>();
+    private final Map<String, Long> dailyValidPlays = new TreeMap<>();
     private final Map<String, Long> activeDayDeltasMs = new HashMap<>();
     private boolean activeCommittedToDaily = false;
+    private boolean activeValidPlayCounted = false;
+    private long lastPeriodicPersistMs = 0L;
     private SharedPreferences prefs;
     private Listener listener;
 
@@ -162,10 +168,14 @@ public final class NativeListeningTracker {
     }
 
     public synchronized void onTrackOrPlayState(boolean isPlaying, long elapsedMs, long wallMs, TrackMeta meta) {
+        onTrackTransition(isPlaying, elapsedMs, wallMs, meta, false);
+    }
+
+    public synchronized void onTrackTransition(boolean isPlaying, long elapsedMs, long wallMs, TrackMeta meta, boolean forceNewSession) {
         accumulateLocked(elapsedMs, wallMs);
         String nextKey = meta == null ? "" : meta.songKey;
         String currentKey = activeMeta == null ? "" : activeMeta.songKey;
-        if (!nextKey.equals(currentKey)) {
+        if (forceNewSession || !nextKey.equals(currentKey)) {
             finalizeActiveLocked(wallMs);
             if (meta != null && !nextKey.isEmpty()) {
                 activeId = "native:" + UUID.randomUUID().toString();
@@ -174,6 +184,8 @@ public final class NativeListeningTracker {
                 accumulatedMs = 0L;
                 activeDayDeltasMs.clear();
                 activeCommittedToDaily = false;
+                activeValidPlayCounted = false;
+                lastPeriodicPersistMs = 0L;
             } else {
                 clearActiveLocked();
             }
@@ -184,8 +196,15 @@ public final class NativeListeningTracker {
                 activeMeta = meta;
             }
         }
+        boolean stoppedPlaying = lastKnownPlaying && !isPlaying;
         lastKnownPlaying = isPlaying;
         lastPlayingElapsedMs = isPlaying ? elapsedMs : -1L;
+        if (stoppedPlaying && (activeCommittedToDaily || activeValidPlayCounted)) {
+            savePersistedLocked();
+            if (listener != null) {
+                listener.onDailyTotalsChanged(snapshotDailyEffectiveSeconds(), snapshotDailyValidPlays(), false);
+            }
+        }
     }
 
     public synchronized void onTick(boolean isPlaying, long elapsedMs, long wallMs) {
@@ -194,12 +213,22 @@ public final class NativeListeningTracker {
         lastPlayingElapsedMs = isPlaying ? elapsedMs : -1L;
     }
 
+    public synchronized void onSeekAnchor(boolean isPlaying, long elapsedMs, long wallMs) {
+        lastKnownPlaying = isPlaying;
+        lastPlayingElapsedMs = isPlaying ? elapsedMs : -1L;
+    }
+
     public synchronized void onEndedOrStopped(long elapsedMs, long wallMs) {
         accumulateLocked(elapsedMs, wallMs);
         lastKnownPlaying = false;
         lastPlayingElapsedMs = -1L;
+        boolean hadPending = !dailyEffectiveMs.isEmpty() || !dailyValidPlays.isEmpty();
+        boolean hadEffective = isEffectiveSession(activeMeta, accumulatedMs);
         finalizeActiveLocked(wallMs);
         clearActiveLocked();
+        if (!hadEffective && hadPending && listener != null) {
+            listener.onDailyTotalsChanged(snapshotDailyEffectiveSeconds(), snapshotDailyValidPlays(), true);
+        }
     }
 
     public synchronized SessionSnapshot peekActive(boolean isPlaying, long elapsedMs, long wallMs) {
@@ -219,6 +248,15 @@ public final class NativeListeningTracker {
         return Collections.unmodifiableMap(result);
     }
 
+    public synchronized Map<String, Long> snapshotDailyValidPlays() {
+        Map<String, Long> result = new TreeMap<>();
+        for (Map.Entry<String, Long> entry : dailyValidPlays.entrySet()) {
+            Long plays = entry.getValue();
+            if (plays != null && plays > 0L) result.put(entry.getKey(), plays);
+        }
+        return Collections.unmodifiableMap(result);
+    }
+
     public synchronized List<SessionSnapshot> drainPending() {
         List<SessionSnapshot> copy = new ArrayList<>(pending);
         pending.clear();
@@ -229,6 +267,7 @@ public final class NativeListeningTracker {
     public synchronized void clearAll() {
         pending.clear();
         dailyEffectiveMs.clear();
+        dailyValidPlays.clear();
         clearActiveLocked();
         savePersistedLocked();
     }
@@ -266,6 +305,7 @@ public final class NativeListeningTracker {
             }
             cursor = sliceEnd;
         }
+        boolean changed = false;
         if (!activeCommittedToDaily && isEffectiveSession(activeMeta, accumulatedMs)) {
             activeCommittedToDaily = true;
             for (Map.Entry<String, Long> entry : activeDayDeltasMs.entrySet()) {
@@ -273,7 +313,21 @@ public final class NativeListeningTracker {
             }
             activeDayDeltasMs.clear();
             pruneDailyLocked();
+            changed = true;
+        }
+        if (!activeValidPlayCounted && accumulatedMs >= MIN_EFFECTIVE_MS) {
+            activeValidPlayCounted = true;
+            String playDay = formatDay(new Date(endWallMs));
+            dailyValidPlays.put(playDay, dailyValidPlays.getOrDefault(playDay, 0L) + 1L);
+            pruneDailyLocked();
+            changed = true;
+        }
+        if (activeCommittedToDaily && (changed || (accumulatedMs - lastPeriodicPersistMs >= PERIODIC_PERSIST_INTERVAL_MS))) {
+            lastPeriodicPersistMs = accumulatedMs;
             savePersistedLocked();
+            if (listener != null) {
+                listener.onDailyTotalsChanged(snapshotDailyEffectiveSeconds(), snapshotDailyValidPlays(), false);
+            }
         }
     }
 
@@ -285,6 +339,15 @@ public final class NativeListeningTracker {
     private void pruneDailyLocked() {
         while (dailyEffectiveMs.size() > MAX_DAILY_RETENTION) {
             Iterator<String> it = dailyEffectiveMs.keySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            } else {
+                break;
+            }
+        }
+        while (dailyValidPlays.size() > MAX_DAILY_RETENTION) {
+            Iterator<String> it = dailyValidPlays.keySet().iterator();
             if (it.hasNext()) {
                 it.next();
                 it.remove();
@@ -314,6 +377,12 @@ public final class NativeListeningTracker {
             activeDayDeltasMs.clear();
             pruneDailyLocked();
         }
+        if (!activeValidPlayCounted && accumulatedMs >= MIN_EFFECTIVE_MS) {
+            activeValidPlayCounted = true;
+            String playDay = formatDay(new Date(wallMs));
+            dailyValidPlays.put(playDay, dailyValidPlays.getOrDefault(playDay, 0L) + 1L);
+            pruneDailyLocked();
+        }
         SessionSnapshot snapshot = buildSnapshotLocked(wallMs);
         if (pending.size() >= MAX_PENDING) pending.remove(0);
         pending.add(snapshot);
@@ -330,6 +399,8 @@ public final class NativeListeningTracker {
         lastKnownPlaying = false;
         activeDayDeltasMs.clear();
         activeCommittedToDaily = false;
+        activeValidPlayCounted = false;
+        lastPeriodicPersistMs = 0L;
     }
 
     private void loadPersistedLocked() {
@@ -351,8 +422,18 @@ public final class NativeListeningTracker {
                 long val = dailyObj.optLong(k, 0L);
                 if (val > 0L) dailyEffectiveMs.put(k, val);
             }
-            pruneDailyLocked();
         } catch (Exception ignored) {}
+        try {
+            String rawPlays = prefs.getString(KEY_DAILY_PLAYS, "{}");
+            JSONObject playsObj = new JSONObject(rawPlays);
+            Iterator<String> keys = playsObj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                long val = playsObj.optLong(k, 0L);
+                if (val > 0L) dailyValidPlays.put(k, val);
+            }
+        } catch (Exception ignored) {}
+        pruneDailyLocked();
     }
 
     private void savePersistedLocked() {
@@ -364,9 +445,16 @@ public final class NativeListeningTracker {
             for (Map.Entry<String, Long> entry : dailyEffectiveMs.entrySet()) {
                 dailyObj.put(entry.getKey(), entry.getValue());
             }
+            JSONObject playsObj = new JSONObject();
+            for (Map.Entry<String, Long> entry : dailyValidPlays.entrySet()) {
+                if (entry.getValue() != null && entry.getValue() > 0L) {
+                    playsObj.put(entry.getKey(), entry.getValue());
+                }
+            }
             prefs.edit()
                 .putString(KEY_PENDING, array.toString())
                 .putString(KEY_DAILY_MS, dailyObj.toString())
+                .putString(KEY_DAILY_PLAYS, playsObj.toString())
                 .apply();
         } catch (Exception ignored) {}
     }

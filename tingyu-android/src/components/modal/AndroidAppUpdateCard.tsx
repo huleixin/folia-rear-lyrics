@@ -89,9 +89,9 @@ export default function AndroidAppUpdateCard() {
         const plugin = getFoliaPlugin();
         try {
             const res = await plugin?.setTelemetryEnabled?.({ enabled: nextVal });
-            if (res && typeof res.enabled === 'boolean') {
-                setTelemetryEnabledState(res.enabled);
-            }
+            const effective = res && typeof res.enabled === 'boolean' ? res.enabled : nextVal;
+            setTelemetryEnabledState(effective);
+            window.dispatchEvent(new CustomEvent('tingyu-telemetry-status-changed', { detail: { enabled: effective } }));
         } catch {
             setTelemetryEnabledState(!nextVal);
         }

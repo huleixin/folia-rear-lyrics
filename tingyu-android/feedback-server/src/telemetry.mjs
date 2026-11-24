@@ -7,11 +7,14 @@
 // 4. 免费额度熔断保护：独立每日写入预算，接近上限自动降频或暂停非必要统计，优先保障软件内更新、版本发布、用户反馈与管理鉴权。
 
 import { json, hash, limitedJson, rate, ipKey } from './security.mjs';
+import { readTelemetrySnapshot, invalidateSnapshotMemory } from './telemetry-cache.mjs';
 
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/huleixin/folia-rear-lyrics/releases?per_page=100';
 const CNB_RELEASES_API = 'https://api.cnb.cool/tingyu-2026/releases/-/releases?page=1&pageSize=50';
+const LISTENING_SNAPSHOT_KEY = 'internal-cache/telemetry-listening-v1.json';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALLOWED_HEARTBEAT_KEYS = new Set([
     'installId',
     'versionName',
@@ -22,6 +25,21 @@ const ALLOWED_HEARTBEAT_KEYS = new Set([
     'isForeground',
     'isPlaying',
     'previousVersionCode',
+    'listening',
+]);
+const ALLOWED_LISTENING_KEYS = new Set([
+    'installId',
+    'day',
+    'effectiveSeconds',
+    'validPlays',
+    'schemaVersion',
+    'items',
+]);
+const ALLOWED_LISTENING_ITEM_KEYS = new Set([
+    'day',
+    'effectiveSeconds',
+    'validPlays',
+    'schemaVersion',
 ]);
 const ALLOWED_EVENT_KEYS = new Set([
     'installId',
@@ -38,9 +56,15 @@ const ALLOWED_UPDATE_EVENTS = new Set([
     'verify_failed',
 ]);
 
-let summaryCache = { key: '', expiresAt: 0, payload: null };
+const summaryCache = new WeakMap();
+const listeningSummaryCache = new WeakMap();
 let lastDownloadSyncAt = 0;
 const memRateBuckets = new Map();
+
+export function isD1QuotaError(error) {
+    const msg = String(error?.message || error || '').toLowerCase();
+    return msg.includes('exceeded') || msg.includes('limit') || msg.includes('quota') || msg.includes('too many requests');
+}
 
 function memRateCount(key, ttlMs) {
     const now = Date.now();
@@ -60,7 +84,13 @@ function memRateCount(key, ttlMs) {
 }
 
 export function invalidateTelemetrySummaryCache() {
-    summaryCache = { key: '', expiresAt: 0, payload: null };
+    memRateBuckets.clear();
+}
+
+export function clearEnvTelemetryCaches(env) {
+    summaryCache.delete(env.DB);
+    listeningSummaryCache.delete(env.DB);
+    invalidateSnapshotMemory(env);
     memRateBuckets.clear();
 }
 
@@ -82,13 +112,15 @@ function cleanShortText(val, maxLen = 48) {
 
 async function getTelemetrySettings(env) {
     const rows = (await env.DB.prepare(
-        "SELECT key, value FROM settings WHERE key IN ('telemetry_enabled','telemetry_interval_sec','telemetry_daily_write_budget','telemetry_started_day')",
+        "SELECT key, value FROM settings WHERE key IN ('telemetry_enabled','telemetry_interval_sec','telemetry_daily_write_budget','telemetry_started_day','listening_started_day','listening_plays_started_day')",
     ).all()).results;
     const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
     const enabled = map.telemetry_enabled !== 'false';
     const baseIntervalSec = Math.max(300, Math.min(7200, Number(map.telemetry_interval_sec) || 900));
     const dailyBudget = Math.max(1000, Math.min(90000, Number(map.telemetry_daily_write_budget) || 40000));
     const startedDay = map.telemetry_started_day || '';
+    const listeningStartedDay = map.listening_started_day || '';
+    const listeningPlaysStartedDay = map.listening_plays_started_day || '';
 
     const today = toCnDay();
     const writeKey = `telemetry_writes:${today}`;
@@ -119,6 +151,8 @@ async function getTelemetrySettings(env) {
         usedWrites,
         throttleMode,
         startedDay,
+        listeningStartedDay,
+        listeningPlaysStartedDay,
         today,
         writeKey,
     };
@@ -136,9 +170,55 @@ async function deriveDeviceHash(env, installId) {
     return hash(`ty-anon-device-v1:${salt}:${installId.toLowerCase()}`);
 }
 
+function parseListeningEntry(raw, cfg) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'invalid_listening_payload' };
+    for (const k of Object.keys(raw)) {
+        if (!ALLOWED_LISTENING_ITEM_KEYS.has(k)) return { error: 'invalid_fields' };
+    }
+    const day = typeof raw.day === 'string' ? raw.day.trim() : '';
+    const effectiveSeconds = Number(raw.effectiveSeconds);
+    const validPlays = raw.validPlays === undefined ? 0 : Number(raw.validPlays);
+    const schemaVersion = Number(raw.schemaVersion ?? 1);
+    if (!DAY_RE.test(day)) return { error: 'invalid_day' };
+    if (!Number.isInteger(effectiveSeconds) || effectiveSeconds < 0 || effectiveSeconds > 86_400) {
+        return { error: 'invalid_effective_seconds' };
+    }
+    if (!Number.isInteger(validPlays) || validPlays < 0 || validPlays > 2000) {
+        return { error: 'invalid_valid_plays' };
+    }
+    if (effectiveSeconds === 0 && validPlays === 0) {
+        return { error: 'invalid_effective_seconds' };
+    }
+    if (!Number.isInteger(schemaVersion) || schemaVersion < 1 || schemaVersion > 10) {
+        return { error: 'invalid_schema_version' };
+    }
+    const maxFutureDay = shiftCnDay(cfg.today, 1);
+    const minPastDay = shiftCnDay(cfg.today, -40);
+    if (day > maxFutureDay || day < minPastDay) {
+        return { error: 'day_out_of_range' };
+    }
+    return { day, effectiveSeconds, validPlays, schemaVersion };
+}
+
+function appendListeningUpsertStatements(env, statements, deviceHash, entry, now) {
+    statements.push(
+        env.DB.prepare(
+            `INSERT INTO telemetry_listening_devices(device_hash, day, effective_seconds, valid_plays, schema_version, updated_at)
+             VALUES(?, ?, ?, ?, ?, ?)
+             ON CONFLICT(device_hash, day) DO UPDATE SET
+                 effective_seconds = MAX(telemetry_listening_devices.effective_seconds, excluded.effective_seconds),
+                 valid_plays = MAX(telemetry_listening_devices.valid_plays, excluded.valid_plays),
+                 schema_version = MAX(telemetry_listening_devices.schema_version, excluded.schema_version),
+                 updated_at = excluded.updated_at
+             WHERE excluded.effective_seconds > telemetry_listening_devices.effective_seconds
+                OR excluded.valid_plays > telemetry_listening_devices.valid_plays`,
+        ).bind(deviceHash, entry.day, entry.effectiveSeconds, entry.validPlays, entry.schemaVersion, now),
+    );
+}
+
 /**
  * POST /api/public/telemetry/heartbeat
- * 匿名在线活跃设备低频心跳接口（严格字段白名单、去重防刷、免费额度熔断保护）。
+ * 匿名在线活跃设备低频心跳接口（严格字段白名单、去重防刷、免费额度熔断保护；可选附带今日收听增量）。
  */
 export async function submitTelemetryHeartbeat(req, env) {
     const body = await limitedJson(req, 2048);
@@ -188,6 +268,13 @@ export async function submitTelemetryHeartbeat(req, env) {
         });
     }
 
+    let piggybackListening = null;
+    if (body.listening !== undefined && body.listening !== null) {
+        const parsed = parseListeningEntry(body.listening, cfg);
+        if (parsed.error) return json({ error: parsed.error }, 400);
+        piggybackListening = parsed;
+    }
+
     // 2. 仅当同 IP 短时间并发偏高（>= 4 次 / 10 分钟）时升级为跨实例 D1 速率限制，节省常规单设备每次心跳的 counters 写入
     let extraRateWrites = 0;
     if (localIpHits >= 4) {
@@ -213,10 +300,11 @@ export async function submitTelemetryHeartbeat(req, env) {
         }
     }
 
-    // 8 分钟内同版本同日期的重复心跳直接内存级去重返回，零 D1 写入！
+    // 8 分钟内同版本同日期的重复心跳（且无随包收听数据时）直接内存级去重返回，零 D1 写入！
     const minDedupGapMs = Math.min(480_000, Math.floor(cfg.effectiveIntervalSec * 750));
     if (
-        existing
+        !piggybackListening
+        && existing
         && existing.version_code === versionCode
         && existing.last_seen_day === today
         && now - existing.last_seen_at < minDedupGapMs
@@ -332,6 +420,23 @@ export async function submitTelemetryHeartbeat(req, env) {
         writeCount++;
     }
 
+    if (piggybackListening) {
+        appendListeningUpsertStatements(env, statements, deviceHash, piggybackListening, now);
+        writeCount++;
+        if (!cfg.listeningStartedDay || piggybackListening.day < cfg.listeningStartedDay) {
+            statements.push(
+                env.DB.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES('listening_started_day', ?)").bind(piggybackListening.day),
+                env.DB.prepare("UPDATE settings SET value=? WHERE key='listening_started_day' AND (value='' OR value > ?)").bind(piggybackListening.day, piggybackListening.day),
+            );
+        }
+        if (piggybackListening.validPlays > 0 && (!cfg.listeningPlaysStartedDay || piggybackListening.day < cfg.listeningPlaysStartedDay)) {
+            statements.push(
+                env.DB.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES('listening_plays_started_day', ?)").bind(piggybackListening.day),
+                env.DB.prepare("UPDATE settings SET value=? WHERE key='listening_plays_started_day' AND (value='' OR value > ?)").bind(piggybackListening.day, piggybackListening.day),
+            );
+        }
+    }
+
     const totalWrites = writeCount + extraRateWrites;
     if (totalWrites > 0) {
         statements.push(
@@ -341,6 +446,13 @@ export async function submitTelemetryHeartbeat(req, env) {
         );
     }
     await env.DB.batch(statements);
+    if (piggybackListening) {
+        listeningSummaryCache.delete(env.DB);
+        if (piggybackListening.day < today) {
+            await refreshListeningRollupDay(env, piggybackListening.day, now);
+            invalidateSnapshotMemory(env, LISTENING_SNAPSHOT_KEY);
+        }
+    }
 
     return json({
         ok: true,
@@ -682,29 +794,116 @@ export async function syncOfficialDownloadCounts(env, { force = false } = {}) {
     };
 }
 
+function dailyDeviceStats(env, day) {
+    return env.DB.prepare(
+        'SELECT count(*) AS dau, sum(is_new = 1) AS new_devs FROM telemetry_device_days WHERE day=?',
+    ).bind(day).first();
+}
+
+function dailyListeningStats(env, day) {
+    return env.DB.prepare(
+        'SELECT COALESCE(SUM(effective_seconds), 0) AS sec, COUNT(*) AS devs, COALESCE(SUM(valid_plays), 0) AS plays FROM telemetry_listening_devices WHERE day=?',
+    ).bind(day).first();
+}
+
+async function refreshListeningRollupDay(env, day, now = Date.now()) {
+    const row = await dailyListeningStats(env, day);
+    const sec = Number(row?.sec || 0);
+    const devs = Number(row?.devs || 0);
+    const plays = Number(row?.plays || 0);
+    if (devs === 0 && sec === 0 && plays === 0) return;
+    await env.DB.prepare(
+        `INSERT INTO telemetry_daily_rollups(
+            day, dau, new_devices, ret_1d_cohort, ret_1d_retained, ret_7d_cohort, ret_7d_retained,
+            listening_seconds, listening_devices, valid_plays, updated_at
+         ) VALUES(?, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?)
+         ON CONFLICT(day) DO UPDATE SET
+            listening_seconds = MAX(telemetry_daily_rollups.listening_seconds, excluded.listening_seconds),
+            listening_devices = MAX(telemetry_daily_rollups.listening_devices, excluded.listening_devices),
+            valid_plays = MAX(telemetry_daily_rollups.valid_plays, excluded.valid_plays),
+            updated_at = MAX(telemetry_daily_rollups.updated_at, excluded.updated_at)`,
+    ).bind(day, sec, devs, plays, now).run();
+}
+
+async function syncPastListeningDaysIntoRollups(env, minDay, today, now = Date.now()) {
+    const missingOrStale = (await env.DB.prepare(
+        `SELECT d.day,
+                COALESCE(SUM(d.effective_seconds), 0) AS sec,
+                COUNT(*) AS devs,
+                COALESCE(SUM(d.valid_plays), 0) AS plays,
+                MAX(d.updated_at) AS max_upd
+         FROM telemetry_listening_devices d
+         LEFT JOIN telemetry_daily_rollups r ON r.day = d.day
+         WHERE d.day >= ? AND d.day < ?
+         GROUP BY d.day
+         HAVING max_upd > COALESCE(r.updated_at, 0)
+             OR (sec > 0 AND COALESCE(r.listening_seconds, 0) = 0)
+             OR (plays > 0 AND COALESCE(r.valid_plays, 0) = 0)`,
+    ).bind(minDay, today).all()).results;
+    if (!missingOrStale.length) return 0;
+    const stmts = missingOrStale.map(row => env.DB.prepare(
+        `INSERT INTO telemetry_daily_rollups(
+            day, dau, new_devices, ret_1d_cohort, ret_1d_retained, ret_7d_cohort, ret_7d_retained,
+            listening_seconds, listening_devices, valid_plays, updated_at
+         ) VALUES(?, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?)
+         ON CONFLICT(day) DO UPDATE SET
+            listening_seconds = MAX(telemetry_daily_rollups.listening_seconds, excluded.listening_seconds),
+            listening_devices = MAX(telemetry_daily_rollups.listening_devices, excluded.listening_devices),
+            valid_plays = MAX(telemetry_daily_rollups.valid_plays, excluded.valid_plays),
+            updated_at = MAX(telemetry_daily_rollups.updated_at, excluded.updated_at)`,
+    ).bind(row.day, Number(row.sec || 0), Number(row.devs || 0), Number(row.plays || 0), now));
+    for (let i = 0; i < stmts.length; i += 40) {
+        await env.DB.batch(stmts.slice(i, i + 40));
+    }
+    return stmts.length;
+}
+
+async function rollupMonth(env, month, untilDay, refreshBefore, now) {
+    const saved = await env.DB.prepare('SELECT updated_at FROM telemetry_monthly_rollups WHERE month=?').bind(month).first();
+    if (saved?.updated_at >= refreshBefore) return;
+    const totals = await env.DB.prepare(
+        'SELECT count(DISTINCT device_hash) AS mau, sum(is_new = 1) AS new_devs FROM telemetry_device_days WHERE day >= ? AND day < ?',
+    ).bind(month + '-01', untilDay).first();
+    if (!totals?.mau) return;
+    await env.DB.prepare(
+        `INSERT INTO telemetry_monthly_rollups(month, mau, new_devices, updated_at) VALUES(?,?,?,?)
+         ON CONFLICT(month) DO UPDATE SET mau=excluded.mau, new_devices=excluded.new_devices, updated_at=excluded.updated_at
+         WHERE telemetry_monthly_rollups.updated_at < excluded.updated_at`,
+    ).bind(month, totals.mau, Number(totals.new_devs || 0), now).run();
+}
+
 /**
- * 定时归档昨日/历史日活、留存率、月活，并清理超过 45 天的细粒度 `telemetry_device_days` 明细记录。
+ * 定时归档昨日/历史日活、留存率、月活及听歌汇总，并清理超期细粒度明细记录。
  */
 export async function rollupAndPruneTelemetry(env) {
     const now = Date.now();
     const today = toCnDay(now);
 
-    // 聚合最近 10 天的日度指标（确保次日留存与 7 日留存在跨天后自动回填准确分子分母）
+    const recent = await env.DB.prepare(
+        'SELECT day, updated_at FROM telemetry_daily_rollups WHERE day >= ? AND day <= ?',
+    ).bind(shiftCnDay(today, -9), today).all();
+    const finalized = new Map(recent.results.map(row => [row.day, toCnDay(row.updated_at)]));
+
     for (let offset = 0; offset <= 9; offset++) {
         const targetDay = shiftCnDay(today, -offset);
-        const dayStats = await env.DB.prepare(
-            'SELECT count(*) AS dau, sum(is_new = 1) AS new_devs FROM telemetry_device_days WHERE day=?',
-        ).bind(targetDay).first();
-        const dau = Number(dayStats?.dau || 0);
-        const newDevs = Number(dayStats?.new_devs || 0);
-        if (dau === 0 && offset > 1) continue;
-
         const nextDay = shiftCnDay(targetDay, 1);
         const dayPlus7 = shiftCnDay(targetDay, 7);
+        const lastObservation = dayPlus7 <= today ? dayPlus7 : nextDay <= today ? nextDay : targetDay;
+        const needRetentionRollup = !(finalized.get(targetDay) > lastObservation);
+        const listeningStats = await dailyListeningStats(env, targetDay);
+        const lSec = Number(listeningStats?.sec || 0);
+        const lDevs = Number(listeningStats?.devs || 0);
+        const lPlays = Number(listeningStats?.plays || 0);
+        if (!needRetentionRollup && lDevs === 0) continue;
+
+        const dayStats = needRetentionRollup ? await dailyDeviceStats(env, targetDay) : null;
+        const dau = Number(dayStats?.dau || 0);
+        const newDevs = Number(dayStats?.new_devs || 0);
+        if (dau === 0 && lDevs === 0 && offset > 1) continue;
 
         let ret1Cohort = 0;
         let ret1Retained = 0;
-        if (nextDay <= today) {
+        if (needRetentionRollup && nextDay <= today) {
             ret1Cohort = newDevs;
             if (ret1Cohort > 0) {
                 const r1 = await env.DB.prepare(
@@ -718,7 +917,7 @@ export async function rollupAndPruneTelemetry(env) {
 
         let ret7Cohort = 0;
         let ret7Retained = 0;
-        if (dayPlus7 <= today) {
+        if (needRetentionRollup && dayPlus7 <= today) {
             ret7Cohort = newDevs;
             if (ret7Cohort > 0) {
                 const r7 = await env.DB.prepare(
@@ -732,38 +931,48 @@ export async function rollupAndPruneTelemetry(env) {
 
         await env.DB.prepare(
             `INSERT INTO telemetry_daily_rollups(
-                day, dau, new_devices, ret_1d_cohort, ret_1d_retained, ret_7d_cohort, ret_7d_retained, updated_at
-            ) VALUES(?,?,?,?,?,?,?,?)
+                day, dau, new_devices, ret_1d_cohort, ret_1d_retained, ret_7d_cohort, ret_7d_retained,
+                listening_seconds, listening_devices, valid_plays, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(day) DO UPDATE SET
-                dau=excluded.dau,
-                new_devices=excluded.new_devices,
-                ret_1d_cohort=excluded.ret_1d_cohort,
-                ret_1d_retained=excluded.ret_1d_retained,
-                ret_7d_cohort=excluded.ret_7d_cohort,
-                ret_7d_retained=excluded.ret_7d_retained,
-                updated_at=excluded.updated_at`,
-        ).bind(targetDay, dau, newDevs, ret1Cohort, ret1Retained, ret7Cohort, ret7Retained, now).run();
+                dau = CASE WHEN ? THEN excluded.dau ELSE telemetry_daily_rollups.dau END,
+                new_devices = CASE WHEN ? THEN excluded.new_devices ELSE telemetry_daily_rollups.new_devices END,
+                ret_1d_cohort = CASE WHEN ? THEN excluded.ret_1d_cohort ELSE telemetry_daily_rollups.ret_1d_cohort END,
+                ret_1d_retained = CASE WHEN ? THEN excluded.ret_1d_retained ELSE telemetry_daily_rollups.ret_1d_retained END,
+                ret_7d_cohort = CASE WHEN ? THEN excluded.ret_7d_cohort ELSE telemetry_daily_rollups.ret_7d_cohort END,
+                ret_7d_retained = CASE WHEN ? THEN excluded.ret_7d_retained ELSE telemetry_daily_rollups.ret_7d_retained END,
+                listening_seconds = MAX(telemetry_daily_rollups.listening_seconds, excluded.listening_seconds),
+                listening_devices = MAX(telemetry_daily_rollups.listening_devices, excluded.listening_devices),
+                valid_plays = MAX(telemetry_daily_rollups.valid_plays, excluded.valid_plays),
+                updated_at = excluded.updated_at`,
+        ).bind(
+            targetDay, dau, newDevs, ret1Cohort, ret1Retained, ret7Cohort, ret7Retained,
+            lSec, lDevs, lPlays, now,
+            needRetentionRollup ? 1 : 0, needRetentionRollup ? 1 : 0,
+            needRetentionRollup ? 1 : 0, needRetentionRollup ? 1 : 0,
+            needRetentionRollup ? 1 : 0, needRetentionRollup ? 1 : 0,
+        ).run();
     }
 
-    // 更新当月月活聚合
-    const curMonth = today.slice(0, 7);
-    const mRow = await env.DB.prepare(
-        'SELECT count(DISTINCT device_hash) AS mau, sum(is_new = 1) AS new_devs FROM telemetry_device_days WHERE day LIKE ?',
-    ).bind(`${curMonth}-%`).first();
-    if (Number(mRow?.mau || 0) > 0) {
-        await env.DB.prepare(
-            `INSERT INTO telemetry_monthly_rollups(month, mau, new_devices, updated_at)
-             VALUES(?,?,?,?)
-             ON CONFLICT(month) DO UPDATE SET mau=excluded.mau, new_devices=excluded.new_devices, updated_at=excluded.updated_at`,
-        ).bind(curMonth, Number(mRow.mau || 0), Number(mRow.new_devs || 0), now).run();
-    }
-
-    // 清理超过 45 天的日活去重明细与超过 180 天的下载快照（保留永久 rollup 聚合表，控制 D1 存储零膨胀）
     const cutoff45d = shiftCnDay(today, -45);
+    const cutoff90d = shiftCnDay(today, -90);
+    // 先把过去任意未归档的听歌明细同步进 telemetry_daily_rollups，保证 90 天后剪裁明细时历史总计零丢失
+    await syncPastListeningDaysIntoRollups(env, '2026-01-01', today, now);
+
+    const monthStart = today.slice(0, 7) + '-01';
+    const priorMonth = shiftCnDay(monthStart, -1).slice(0, 7);
+    if (priorMonth + '-01' >= cutoff45d) {
+        const end = Date.parse(monthStart + 'T00:00:00+08:00');
+        await rollupMonth(env, priorMonth, monthStart, end, now);
+    }
+    await rollupMonth(env, today.slice(0, 7), shiftCnDay(today, 1), now - 2 * 3600_000, now);
+
+    // 清理超期明细（永久 rollup 聚合表完整保留，控制 D1 存储零膨胀）
     const cutoff180d = shiftCnDay(today, -180);
     await env.DB.batch([
         env.DB.prepare('DELETE FROM telemetry_device_days WHERE day < ?').bind(cutoff45d),
         env.DB.prepare('DELETE FROM release_download_snapshots WHERE day < ?').bind(cutoff180d),
+        env.DB.prepare('DELETE FROM telemetry_listening_devices WHERE day < ?').bind(cutoff90d),
     ]);
 }
 
@@ -912,9 +1121,53 @@ export async function queryDownloadAnalytics(env, { sinceDay, untilDay }) {
     };
 }
 
+// One device scan supplies all three distributions. Distinct active windows share one detail scan.
+async function loadTelemetryDistributions(env, day7Start, day30Start, activeCutoffMs) {
+    const [devices, activity] = await Promise.all([
+        env.DB.prepare(
+            'SELECT version_name, version_code, channel, android_version, device_model, last_seen_day, last_seen_at FROM telemetry_devices',
+        ).all(),
+        env.DB.prepare(
+            `SELECT count(*) AS active30d, sum(last_day >= ?) AS active7d FROM (
+               SELECT max(day) AS last_day FROM telemetry_device_days WHERE day >= ? GROUP BY device_hash
+             )`,
+        ).bind(day7Start, day30Start).first(),
+    ]);
+    const versions = new Map();
+    const android = new Map();
+    const models = new Map();
+    for (const row of devices.results) {
+        const recent = row.last_seen_at >= activeCutoffMs ? 1 : 0;
+        if (row.last_seen_day < day30Start) continue;
+        const key = JSON.stringify([row.version_name, row.version_code, row.channel]);
+        const version = versions.get(key) || {
+            version_name: row.version_name, version_code: row.version_code, channel: row.channel, devices: 0, active_recent: 0,
+        };
+        version.devices++;
+        version.active_recent += recent;
+        versions.set(key, version);
+        const os = row.android_version || '未知';
+        const model = row.device_model || '未知型号';
+        android.set(os, (android.get(os) || 0) + 1);
+        models.set(model, (models.get(model) || 0) + 1);
+    }
+    const ranked = (map, limit) => [...map]
+        .map(([label, devs]) => ({ label, devices: devs }))
+        .sort((a, b) => b.devices - a.devices || (a.label < b.label ? 1 : a.label > b.label ? -1 : 0))
+        .slice(0, limit);
+    return {
+        totalDevices: devices.results.length,
+        active7d: Number(activity?.active7d || 0),
+        active30d: Number(activity?.active30d || 0),
+        versions: [...versions.values()].sort((a, b) => b.version_code - a.version_code),
+        android: ranked(android, 12),
+        models: ranked(models, 15),
+    };
+}
+
 /**
  * GET /api/admin/telemetry/summary
- * 管理员专用运营统计总览接口（支持时间范围筛选 + 30 秒缓存保护 D1 读取额度）。
+ * 管理员专用运营统计总览接口（支持时间范围筛选 + 10 分钟 R2 共享分布快照 + 60 秒内存缓存保护 D1 读取额度）。
  */
 export async function getAdminTelemetrySummary(url, env) {
     const now = Date.now();
@@ -935,9 +1188,12 @@ export async function getAdminTelemetrySummary(url, env) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(u)) untilDay = u;
     }
 
-    const cacheKey = `${range}:${sinceDay}:${untilDay}`;
-    if (!forceFresh && summaryCache.key === cacheKey && summaryCache.expiresAt > now && summaryCache.payload) {
-        return json(summaryCache.payload);
+    const cacheKey = JSON.stringify([today, range, sinceDay, untilDay]);
+    const summaries = summaryCache.get(env.DB) || new Map();
+    summaryCache.set(env.DB, summaries);
+    const cached = summaries.get(cacheKey);
+    if (!forceFresh && cached?.expiresAt > now) {
+        return json(cached.payload, 200, { 'X-Tingyu-Telemetry-Cache': 'hit' });
     }
 
     // 若尚未同步过官方下载统计且非本地单测域名，自动执行一次轻量同步
@@ -947,60 +1203,35 @@ export async function getAdminTelemetrySummary(url, env) {
         await syncOfficialDownloadCounts(env, { force: true });
     }
 
-    // 确保今日/近期 rollup 最新
-    await rollupAndPruneTelemetry(env);
-
     const cfg = await getTelemetrySettings(env);
     const activeCutoffMs = now - cfg.activeWindowMinutes * 60_000;
     const yesterday = shiftCnDay(today, -1);
     const day7Start = shiftCnDay(today, -6);
     const day30Start = shiftCnDay(today, -29);
+    const snapshot = await readTelemetrySnapshot(
+        env,
+        `${today}:${cfg.activeWindowMinutes}`,
+        now,
+        () => loadTelemetryDistributions(env, day7Start, day30Start, activeCutoffMs),
+    );
+    const distributions = snapshot.payload;
 
     const [
         activeNowRow,
-        totalDevicesRow,
         todayRow,
         yesterdayRow,
-        active7dRow,
-        active30dRow,
         dailyRollups,
         monthlyRollups,
-        versionDistRows,
-        androidDistRows,
-        modelDistRows,
         updateRollupRows,
         stablePolicyRow,
         feedbackByVerRows,
         issueByVerRows,
     ] = await Promise.all([
         env.DB.prepare('SELECT count(*) AS c FROM telemetry_devices WHERE last_seen_at >= ?').bind(activeCutoffMs).first(),
-        env.DB.prepare('SELECT count(*) AS c FROM telemetry_devices').first(),
-        env.DB.prepare('SELECT count(*) AS dau, sum(is_new = 1) AS new_devs FROM telemetry_device_days WHERE day=?').bind(today).first(),
-        env.DB.prepare('SELECT count(*) AS dau, sum(is_new = 1) AS new_devs FROM telemetry_device_days WHERE day=?').bind(yesterday).first(),
-        env.DB.prepare('SELECT count(DISTINCT device_hash) AS c FROM telemetry_device_days WHERE day >= ?').bind(day7Start).first(),
-        env.DB.prepare('SELECT count(DISTINCT device_hash) AS c FROM telemetry_device_days WHERE day >= ?').bind(day30Start).first(),
+        dailyDeviceStats(env, today),
+        dailyDeviceStats(env, yesterday),
         env.DB.prepare('SELECT * FROM telemetry_daily_rollups WHERE day >= ? AND day <= ? ORDER BY day ASC').bind(sinceDay, untilDay).all(),
         env.DB.prepare('SELECT * FROM telemetry_monthly_rollups ORDER BY month ASC LIMIT 12').all(),
-        env.DB.prepare(
-            `SELECT version_name, version_code, channel, count(*) AS devices,
-                    sum(last_seen_at >= ?) AS active_recent
-             FROM telemetry_devices
-             WHERE last_seen_day >= ?
-             GROUP BY version_name, version_code, channel
-             ORDER BY version_code DESC`,
-        ).bind(activeCutoffMs, day30Start).all(),
-        env.DB.prepare(
-            `SELECT CASE WHEN android_version='' THEN '未知' ELSE android_version END AS label, count(*) AS devices
-             FROM telemetry_devices
-             WHERE last_seen_day >= ?
-             GROUP BY label ORDER BY devices DESC LIMIT 12`,
-        ).bind(day30Start).all(),
-        env.DB.prepare(
-            `SELECT CASE WHEN device_model='' THEN '未知型号' ELSE device_model END AS label, count(*) AS devices
-             FROM telemetry_devices
-             WHERE last_seen_day >= ?
-             GROUP BY label ORDER BY devices DESC LIMIT 15`,
-        ).bind(day30Start).all(),
         env.DB.prepare(
             `SELECT mirror_id, version_code, version_name,
                     sum(download_started) AS started,
@@ -1059,14 +1290,14 @@ export async function getAdminTelemetrySummary(url, env) {
         : { cohortDay: null, cohortSize: 0, retained: 0, ratePercent: null };
 
     // 版本分布占比与最新正式版使用率
-    const active30Total = versionDistRows.results.reduce((s, r) => s + Number(r.devices || 0), 0);
+    const active30Total = distributions.versions.reduce((s, r) => s + Number(r.devices || 0), 0);
     const latestStableCode = Number(stablePolicyRow?.latest_version_code || 0);
     const latestStableName = stablePolicyRow?.latest_version_name || '';
     let latestStableDevices = 0;
     let privateBetaDevices = 0;
     let legacyTestingDevices = 0;
 
-    const byVersion = versionDistRows.results.map(r => {
+    const byVersion = distributions.versions.map(r => {
         const count = Number(r.devices || 0);
         if (latestStableCode > 0 && r.version_code === latestStableCode && r.channel === 'stable') {
             latestStableDevices += count;
@@ -1163,6 +1394,13 @@ export async function getAdminTelemetrySummary(url, env) {
             };
         });
 
+    const dailyTrend = new Map(dailyRollups.results.map(r => [r.day, { day: r.day, dau: r.dau, newDevices: r.new_devices }]));
+    for (const [day, row] of [[yesterday, yesterdayRow], [today, todayRow]]) {
+        if (day >= sinceDay && day <= untilDay) {
+            dailyTrend.set(day, { day, dau: Number(row?.dau || 0), newDevices: Number(row?.new_devs || 0) });
+        }
+    }
+
     const payload = {
         range: { mode: range, sinceDay, untilDay },
         coverageMeta: {
@@ -1180,9 +1418,9 @@ export async function getAdminTelemetrySummary(url, env) {
             activeRecentDevices: Number(activeNowRow?.c || 0),
             dauToday: Number(todayRow?.dau || 0),
             dauYesterday: Number(yesterdayRow?.dau || 0),
-            active7d: Number(active7dRow?.c || 0),
-            active30d: Number(active30dRow?.c || 0),
-            totalObservedDevices: Number(totalDevicesRow?.c || 0),
+            active7d: distributions.active7d,
+            active30d: distributions.active30d,
+            totalObservedDevices: distributions.totalDevices,
             newToday: Number(todayRow?.new_devs || 0),
             newYesterday: Number(yesterdayRow?.new_devs || 0),
             latestStableVersionName: latestStableName,
@@ -1197,11 +1435,7 @@ export async function getAdminTelemetrySummary(url, env) {
             day7: ret7d,
         },
         trends: {
-            dailyActiveAndNew: dailyRollups.results.map(r => ({
-                day: r.day,
-                dau: r.dau,
-                newDevices: r.new_devices,
-            })),
+            dailyActiveAndNew: [...dailyTrend.values()].sort((a, b) => a.day.localeCompare(b.day)),
             monthlyActive: monthlyRollups.results.map(r => ({
                 month: r.month,
                 mau: r.mau,
@@ -1210,8 +1444,8 @@ export async function getAdminTelemetrySummary(url, env) {
         },
         distributions: {
             byVersion,
-            byAndroidVersion: androidDistRows.results,
-            byDeviceModel: modelDistRows.results,
+            byAndroidVersion: distributions.android,
+            byDeviceModel: distributions.models,
         },
         updateFunnel: {
             downloadStarted: dlStarted,
@@ -1228,14 +1462,12 @@ export async function getAdminTelemetrySummary(url, env) {
         downloads,
         versionHealthMatrix,
         generatedAt: now,
+        distributionsObservedAt: snapshot.observedAt,
     };
 
-    summaryCache = {
-        key: cacheKey,
-        expiresAt: now + 30_000,
-        payload,
-    };
-    return json(payload);
+    if (summaries.size >= 16) summaries.delete(summaries.keys().next().value);
+    if (snapshot.status !== 'stale') summaries.set(cacheKey, { expiresAt: now + 60_000, payload });
+    return json(payload, 200, { 'X-Tingyu-Telemetry-Cache': snapshot.status });
 }
 
 /**
@@ -1265,6 +1497,393 @@ export async function updateAdminTelemetryConfig(req, env, role) {
     }
     if (!statements.length) return json({ error: 'no_valid_fields' }, 400);
     await env.DB.batch(statements);
-    invalidateTelemetrySummaryCache();
+    clearEnvTelemetryCaches(env);
     return json({ ok: true, config: await getTelemetrySettings(env) });
+}
+
+/**
+ * POST /api/public/telemetry/listening
+ * 匿名设备每日累计有效听歌时长与有效播放次数（>=30秒算1次）上报。
+ * 支持单日 `{ installId, day, effectiveSeconds, validPlays?, schemaVersion }` 及离线补传批量 `{ installId, schemaVersion, items: [...] }`，
+ * 服务端严格采用按 (device_hash, day) 取 MAX 幂等合并，杜绝重复/重试/回放导致的膨胀。
+ */
+export async function submitTelemetryListening(req, env) {
+    let body;
+    try {
+        body = await limitedJson(req, 4096);
+    } catch (err) {
+        const code = ['json_only_archives_rejected', 'empty_body', 'body_too_large'].includes(err?.message) ? err.message : 'invalid_json';
+        return json({ error: code }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json({ error: 'invalid_payload' }, 400);
+    }
+    for (const k of Object.keys(body)) {
+        if (!ALLOWED_LISTENING_KEYS.has(k)) {
+            return json({ error: 'invalid_fields' }, 400);
+        }
+    }
+    const installId = typeof body.installId === 'string' ? body.installId.trim() : '';
+    if (!UUID_V4_RE.test(installId)) return json({ error: 'invalid_install_id' }, 400);
+
+    const cfg = await getTelemetrySettings(env);
+    const defaultSchema = Number(body.schemaVersion ?? 2);
+    if (!Number.isInteger(defaultSchema) || defaultSchema < 1 || defaultSchema > 10) {
+        return json({ error: 'invalid_schema_version' }, 400);
+    }
+
+    const rawItems = Array.isArray(body.items) ? body.items : [{
+        day: body.day,
+        effectiveSeconds: body.effectiveSeconds,
+        validPlays: body.validPlays,
+        schemaVersion: body.schemaVersion ?? 1,
+    }];
+    if (!rawItems.length || rawItems.length > 14) {
+        return json({ error: 'invalid_items_count' }, 400);
+    }
+
+    const entries = [];
+    const seenDays = new Map();
+    for (const raw of rawItems) {
+        const parsed = parseListeningEntry({ schemaVersion: defaultSchema, ...raw }, cfg);
+        if (parsed.error) return json({ error: parsed.error }, 400);
+        const prev = seenDays.get(parsed.day);
+        if (prev) {
+            prev.effectiveSeconds = Math.max(prev.effectiveSeconds, parsed.effectiveSeconds);
+            prev.validPlays = Math.max(prev.validPlays, parsed.validPlays);
+            prev.schemaVersion = Math.max(prev.schemaVersion, parsed.schemaVersion);
+        } else {
+            seenDays.set(parsed.day, parsed);
+            entries.push(parsed);
+        }
+    }
+
+    if (!cfg.enabled || cfg.throttleMode === 'paused_quota_guard') {
+        return json({ ok: true, accepted: false, throttleMode: cfg.throttleMode });
+    }
+
+    const now = Date.now();
+    const ip = await ipKey(req, env);
+    const rlBucket = Math.floor(now / 600_000);
+    const hits = memRateCount(`tellis:${ip}:${rlBucket}`, 600_000);
+    if (hits > 60) {
+        return json({ error: 'rate_limit' }, 429);
+    }
+    if (hits >= 8 && !(await rate(env, `tellis:${ip}:${rlBucket}`, 60, 1200_000))) {
+        return json({ error: 'rate_limit' }, 429);
+    }
+
+    const deviceHash = await deriveDeviceHash(env, installId);
+    const statements = [];
+    let earliestDay = '';
+    let earliestPlaysDay = '';
+    for (const entry of entries) {
+        appendListeningUpsertStatements(env, statements, deviceHash, entry, now);
+        if (!earliestDay || entry.day < earliestDay) earliestDay = entry.day;
+        if (entry.validPlays > 0 && (!earliestPlaysDay || entry.day < earliestPlaysDay)) {
+            earliestPlaysDay = entry.day;
+        }
+    }
+    if (earliestDay && (!cfg.listeningStartedDay || earliestDay < cfg.listeningStartedDay)) {
+        statements.push(
+            env.DB.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES('listening_started_day', ?)").bind(earliestDay),
+            env.DB.prepare("UPDATE settings SET value=? WHERE key='listening_started_day' AND (value='' OR value > ?)").bind(earliestDay, earliestDay),
+        );
+    }
+    if (earliestPlaysDay && (!cfg.listeningPlaysStartedDay || earliestPlaysDay < cfg.listeningPlaysStartedDay)) {
+        statements.push(
+            env.DB.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES('listening_plays_started_day', ?)").bind(earliestPlaysDay),
+            env.DB.prepare("UPDATE settings SET value=? WHERE key='listening_plays_started_day' AND (value='' OR value > ?)").bind(earliestPlaysDay, earliestPlaysDay),
+        );
+    }
+
+    const results = await env.DB.batch(statements);
+    const upsertChanges = results.slice(0, entries.length).reduce((s, r) => s + Number(r?.meta?.changes || 0), 0);
+    if (upsertChanges > 0) {
+        await recordTelemetryWrites(env, cfg.writeKey, upsertChanges);
+        listeningSummaryCache.delete(env.DB);
+        let invalidatedSnapshot = false;
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (entry.day < cfg.today && Number(results[i]?.meta?.changes || 0) > 0) {
+                await refreshListeningRollupDay(env, entry.day, now);
+                invalidatedSnapshot = true;
+            }
+        }
+        if (invalidatedSnapshot) invalidateSnapshotMemory(env, LISTENING_SNAPSHOT_KEY);
+    }
+
+    const primary = entries[entries.length - 1];
+    return json({
+        ok: true,
+        accepted: true,
+        day: primary.day,
+        effectiveSeconds: primary.effectiveSeconds,
+        validPlays: primary.validPlays,
+        count: entries.length,
+    });
+}
+
+const DURATION_BUCKET_DEFS = [
+    ['0_5m', '0 - 5 分钟', 0, 300],
+    ['5_15m', '5 - 15 分钟', 300, 900],
+    ['15_30m', '15 - 30 分钟', 900, 1800],
+    ['30_60m', '30 - 60 分钟', 1800, 3600],
+    ['60_120m', '60 - 120 分钟', 3600, 7200],
+    ['120m_plus', '120 分钟以上', 7200, Number.MAX_SAFE_INTEGER],
+];
+
+async function loadListeningPeriodSnapshot(env, sinceDay, untilDay, today, now) {
+    // 确保最近 45 天内的历史听歌明细已归档到 telemetry_daily_rollups（避免后续直查明细扫描）
+    await syncPastListeningDaysIntoRollups(env, shiftCnDay(today, -45), today, now);
+
+    const [periodDistinctRow, cumulativeDistinctRow, bucketRows, rangeRow] = await Promise.all([
+        env.DB.prepare(
+            'SELECT COUNT(DISTINCT device_hash) AS devs FROM telemetry_listening_devices WHERE day >= ? AND day <= ?',
+        ).bind(sinceDay, untilDay).first(),
+        env.DB.prepare(
+            'SELECT COUNT(DISTINCT device_hash) AS devs, MIN(day) AS min_day, MAX(day) AS max_day FROM telemetry_listening_devices',
+        ).first(),
+        env.DB.prepare(
+            `SELECT SUM(CASE WHEN total_sec < 300 THEN 1 ELSE 0 END) AS b0_5,
+                    SUM(CASE WHEN total_sec >= 300 AND total_sec < 900 THEN 1 ELSE 0 END) AS b5_15,
+                    SUM(CASE WHEN total_sec >= 900 AND total_sec < 1800 THEN 1 ELSE 0 END) AS b15_30,
+                    SUM(CASE WHEN total_sec >= 1800 AND total_sec < 3600 THEN 1 ELSE 0 END) AS b30_60,
+                    SUM(CASE WHEN total_sec >= 3600 AND total_sec < 7200 THEN 1 ELSE 0 END) AS b60_120,
+                    SUM(CASE WHEN total_sec >= 7200 THEN 1 ELSE 0 END) AS b120p
+             FROM (
+                SELECT device_hash, SUM(effective_seconds) AS total_sec
+                FROM telemetry_listening_devices
+                WHERE day >= ? AND day <= ?
+                GROUP BY device_hash
+             )`,
+        ).bind(sinceDay, untilDay).first(),
+        env.DB.prepare(
+            'SELECT MIN(day) AS min_day, MAX(day) AS max_day FROM telemetry_daily_rollups WHERE listening_seconds > 0 OR listening_devices > 0 OR valid_plays > 0',
+        ).first(),
+    ]);
+
+    const rawCounts = [
+        Number(bucketRows?.b0_5 || 0),
+        Number(bucketRows?.b5_15 || 0),
+        Number(bucketRows?.b15_30 || 0),
+        Number(bucketRows?.b30_60 || 0),
+        Number(bucketRows?.b60_120 || 0),
+        Number(bucketRows?.b120p || 0),
+    ];
+    const totalDevices = rawCounts.reduce((s, n) => s + n, 0);
+    const buckets = DURATION_BUCKET_DEFS.map(([key, label], idx) => ({
+        key,
+        label,
+        devices: rawCounts[idx],
+        sharePercent: totalDevices > 0 ? Number(((rawCounts[idx] / totalDevices) * 100).toFixed(1)) : 0,
+    }));
+
+    const minCandidates = [rangeRow?.min_day, cumulativeDistinctRow?.min_day].filter(Boolean).sort();
+    const maxCandidates = [rangeRow?.max_day, cumulativeDistinctRow?.max_day].filter(Boolean).sort();
+
+    return {
+        periodParticipatingDevices: Number(periodDistinctRow?.devs || 0),
+        cumulativeParticipatingDevices: Number(cumulativeDistinctRow?.devs || 0),
+        actualDataSinceDay: minCandidates[0] || null,
+        actualDataUntilDay: maxCandidates.length ? maxCandidates[maxCandidates.length - 1] : null,
+        durationDistribution: buckets,
+    };
+}
+
+/**
+ * GET /api/admin/telemetry/listening?range=today|7d|30d|month|custom&since=YYYY-MM-DD&until=YYYY-MM-DD
+ * 开发者管理后台匿名听歌时长与有效播放次数聚合统计接口（兼容无历史数据区间，绝不伪造 0）。
+ */
+export async function getAdminTelemetryListening(url, env) {
+    const now = Date.now();
+    const today = toCnDay(now);
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const rawRange = url.searchParams.get('range') || '7d';
+    const forceFresh = url.searchParams.get('fresh') === '1';
+
+    let mode = ['today', '7d', '30d', 'month', 'custom'].includes(rawRange) ? rawRange : '7d';
+    let sinceDay = shiftCnDay(today, -6);
+    let untilDay = today;
+    if (mode === 'today') {
+        sinceDay = today;
+    } else if (mode === '30d') {
+        sinceDay = shiftCnDay(today, -29);
+    } else if (mode === 'month') {
+        sinceDay = monthStart;
+    } else if (mode === 'custom') {
+        const s = cleanShortText(url.searchParams.get('since') || '', 10);
+        const u = cleanShortText(url.searchParams.get('until') || '', 10);
+        if (DAY_RE.test(s)) sinceDay = s;
+        if (DAY_RE.test(u)) untilDay = u <= today ? u : today;
+        if (sinceDay > untilDay) sinceDay = untilDay;
+        if (shiftCnDay(untilDay, -89) > sinceDay) sinceDay = shiftCnDay(untilDay, -89);
+    }
+
+    const cacheKey = JSON.stringify([today, mode, sinceDay, untilDay]);
+    const cacheMap = listeningSummaryCache.get(env.DB) || new Map();
+    listeningSummaryCache.set(env.DB, cacheMap);
+    const memCached = cacheMap.get(cacheKey);
+    if (!forceFresh && memCached?.expiresAt > now) {
+        return json(memCached.payload, 200, { 'X-Tingyu-Telemetry-Cache': 'hit' });
+    }
+
+    const settingRows = (await env.DB.prepare(
+        "SELECT key, value FROM settings WHERE key IN ('listening_started_day','listening_plays_started_day','listening_min_version_code','listening_min_version_name','telemetry_enabled')",
+    ).all()).results;
+    const sMap = Object.fromEntries(settingRows.map(r => [r.key, r.value]));
+    const configuredStartedDay = sMap.listening_started_day || '';
+    const configuredPlaysStartedDay = sMap.listening_plays_started_day || '';
+    const minSupportedVersionCode = Number(sMap.listening_min_version_code || 361);
+    const minSupportedVersionName = sMap.listening_min_version_name || '1.5.145';
+
+    // 实时获取今日汇总，历史日期全部优先走日度聚合表 + R2 10 分钟共享快照
+    const [todayRow, pastRollups, cumulativePastRow, monthPastRow, snapshot] = await Promise.all([
+        env.DB.prepare(
+            'SELECT COALESCE(SUM(effective_seconds), 0) AS total_seconds, COUNT(*) AS listening_devices, COALESCE(SUM(valid_plays), 0) AS valid_plays FROM telemetry_listening_devices WHERE day = ?',
+        ).bind(today).first(),
+        env.DB.prepare(
+            'SELECT day, listening_seconds, listening_devices, valid_plays FROM telemetry_daily_rollups WHERE day >= ? AND day <= ? AND day < ? ORDER BY day ASC',
+        ).bind(sinceDay, untilDay, today).all(),
+        env.DB.prepare(
+            'SELECT COALESCE(SUM(listening_seconds), 0) AS total_seconds, COALESCE(SUM(valid_plays), 0) AS valid_plays, MIN(CASE WHEN listening_seconds > 0 OR listening_devices > 0 THEN day ELSE NULL END) AS first_day, MIN(CASE WHEN valid_plays > 0 THEN day ELSE NULL END) AS first_plays_day FROM telemetry_daily_rollups WHERE day < ?',
+        ).bind(today).first(),
+        env.DB.prepare(
+            'SELECT COALESCE(SUM(listening_seconds), 0) AS total_seconds, COALESCE(SUM(valid_plays), 0) AS valid_plays FROM telemetry_daily_rollups WHERE day >= ? AND day < ?',
+        ).bind(monthStart, today).first(),
+        readTelemetrySnapshot(
+            env,
+            cacheKey,
+            forceFresh ? now + 600_000 : now,
+            () => loadListeningPeriodSnapshot(env, sinceDay, untilDay, today, now),
+            LISTENING_SNAPSHOT_KEY,
+        ),
+    ]);
+
+    const todayTotalSeconds = Number(todayRow?.total_seconds || 0);
+    const todayListeningDevices = Number(todayRow?.listening_devices || 0);
+    const todayValidPlays = Number(todayRow?.valid_plays || 0);
+    const todayAvgSeconds = todayListeningDevices > 0 ? Math.round(todayTotalSeconds / todayListeningDevices) : 0;
+
+    // 同步合并当今天数据到快照派生字段（当有新上报时确保覆盖开始日期与最新范围准确）
+    const snap = snapshot.payload || {};
+    const startedCandidates = [configuredStartedDay, cumulativePastRow?.first_day, snap.actualDataSinceDay, todayListeningDevices > 0 ? today : ''].filter(Boolean).sort();
+    const startedDay = startedCandidates[0] || null;
+    const playsCandidates = [configuredPlaysStartedDay, cumulativePastRow?.first_plays_day, todayValidPlays > 0 ? today : ''].filter(Boolean).sort();
+    const playsStartedDay = playsCandidates[0] || null;
+    const actualDataSinceDay = startedDay || snap.actualDataSinceDay || null;
+    const untilCandidates = [snap.actualDataUntilDay, todayListeningDevices > 0 ? today : ''].filter(Boolean).sort();
+    const actualDataUntilDay = untilCandidates.length ? untilCandidates[untilCandidates.length - 1] : null;
+
+    const byDay = new Map();
+    for (const r of pastRollups.results || []) {
+        const sec = Number(r.listening_seconds || 0);
+        const devs = Number(r.listening_devices || 0);
+        const plays = Number(r.valid_plays || 0);
+        if (sec > 0 || devs > 0 || plays > 0) {
+            byDay.set(r.day, {
+                day: r.day,
+                totalSeconds: sec,
+                listeningDevices: devs,
+                avgSeconds: devs > 0 ? Math.round(sec / devs) : 0,
+                validPlays: plays,
+            });
+        }
+    }
+    if (today >= sinceDay && today <= untilDay && (todayTotalSeconds > 0 || todayListeningDevices > 0 || todayValidPlays > 0)) {
+        byDay.set(today, {
+            day: today,
+            totalSeconds: todayTotalSeconds,
+            listeningDevices: todayListeningDevices,
+            avgSeconds: todayAvgSeconds,
+            validPlays: todayValidPlays,
+        });
+    }
+
+    const trend = [];
+    let periodTotalSeconds = 0;
+    let periodValidPlays = 0;
+    let periodDeviceDays = 0;
+    let cursorDay = sinceDay;
+    let guard = 0;
+    while (cursorDay <= untilDay && guard < 95) {
+        const row = byDay.get(cursorDay);
+        const hasDurationData = Boolean((startedDay && cursorDay >= startedDay) || row);
+        const hasPlaysData = Boolean((playsStartedDay && cursorDay >= playsStartedDay) || (row && row.validPlays > 0));
+        const sec = hasDurationData ? Number(row?.totalSeconds || 0) : null;
+        const devs = hasDurationData ? Number(row?.listeningDevices || 0) : null;
+        const avg = hasDurationData ? (devs > 0 ? Math.round(sec / devs) : 0) : null;
+        const plays = hasPlaysData ? Number(row?.validPlays || 0) : null;
+        if (hasDurationData) {
+            periodTotalSeconds += Number(sec || 0);
+            periodDeviceDays += Number(devs || 0);
+        }
+        if (hasPlaysData) {
+            periodValidPlays += Number(plays || 0);
+        }
+        trend.push({
+            day: cursorDay,
+            hasData: hasDurationData,
+            hasPlaysData,
+            totalSeconds: sec,
+            listeningDevices: devs,
+            avgSeconds: avg,
+            validPlays: plays,
+        });
+        cursorDay = shiftCnDay(cursorDay, 1);
+        guard++;
+    }
+
+    const periodParticipatingDevices = mode === 'today'
+        ? todayListeningDevices
+        : Math.max(Number(snap.periodParticipatingDevices || 0), today >= sinceDay && today <= untilDay ? todayListeningDevices : 0);
+    const periodAvgSeconds = periodParticipatingDevices > 0
+        ? Math.round(periodTotalSeconds / periodParticipatingDevices)
+        : 0;
+
+    const monthTotalSeconds = Number(monthPastRow?.total_seconds || 0) + todayTotalSeconds;
+    const monthValidPlays = Number(monthPastRow?.valid_plays || 0) + todayValidPlays;
+    const cumulativeTotalSeconds = Number(cumulativePastRow?.total_seconds || 0) + todayTotalSeconds;
+    const cumulativeValidPlays = Number(cumulativePastRow?.valid_plays || 0) + todayValidPlays;
+    const cumulativeParticipatingDevices = Math.max(Number(snap.cumulativeParticipatingDevices || 0), todayListeningDevices);
+
+    const payload = {
+        range: { mode, sinceDay, untilDay },
+        coverageMeta: {
+            telemetryEnabled: sMap.telemetry_enabled !== 'false',
+            startedDay,
+            playsStartedDay,
+            minSupportedVersionCode,
+            minSupportedVersionName,
+            activeParticipatingDevices: periodParticipatingDevices,
+            cumulativeParticipatingDevices,
+            actualDataSinceDay,
+            actualDataUntilDay,
+            perCapitaFormulaNote: '人均听歌时长 = 统计周期内累计有效听歌时长 ÷ 实际参与匿名听歌统计去重设备数（仅统计开启「匿名使用统计」且产生有效听歌行为的设备；历史未接入前日期显示「暂无数据」，绝不补造为 0）。',
+        },
+        kpis: {
+            todayTotalSeconds,
+            todayListeningDevices,
+            todayAvgSeconds,
+            todayValidPlays: (playsStartedDay && today >= playsStartedDay) || todayValidPlays > 0 ? todayValidPlays : null,
+            monthTotalSeconds,
+            monthValidPlays,
+            monthListeningDevices: periodParticipatingDevices,
+            periodTotalSeconds,
+            periodParticipatingDevices,
+            periodDeviceDays,
+            periodAvgSeconds,
+            periodValidPlays: playsStartedDay || periodValidPlays > 0 ? periodValidPlays : null,
+            cumulativeTotalSeconds,
+            cumulativeValidPlays: playsStartedDay || cumulativeValidPlays > 0 ? cumulativeValidPlays : null,
+            cumulativeParticipatingDevices,
+        },
+        trend,
+        durationDistribution: snap.durationDistribution || DURATION_BUCKET_DEFS.map(([key, label]) => ({ key, label, devices: 0, sharePercent: 0 })),
+        generatedAt: now,
+    };
+
+    if (cacheMap.size >= 16) cacheMap.delete(cacheMap.keys().next().value);
+    if (snapshot.status !== 'stale') cacheMap.set(cacheKey, { expiresAt: now + 60_000, payload });
+    return json(payload, 200, { 'X-Tingyu-Telemetry-Cache': snapshot.status });
 }

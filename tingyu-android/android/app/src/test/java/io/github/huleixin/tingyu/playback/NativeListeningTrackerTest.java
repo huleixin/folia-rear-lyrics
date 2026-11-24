@@ -80,5 +80,54 @@ public final class NativeListeningTrackerTest {
         assertEquals("short15", drained.get(0).meta.songKey);
         assertEquals(12.0, drained.get(0).seconds, 0.01);
         assertFalse(tracker.snapshotDailyEffectiveSeconds().isEmpty());
+        // Short 12s play is below 30s valid-play threshold
+        assertTrue(tracker.snapshotDailyValidPlays().isEmpty());
+    }
+
+    @Test
+    public void countsValidPlayOncePerSessionRespectsSeekAndIncrementsOnLoopRestart() {
+        NativeListeningTracker tracker = new NativeListeningTracker();
+        long wall = 1_732_377_600_000L; // mid-day
+        long elapsed = 0L;
+
+        // First session: play 15s, seek jump (anchor reset), pause 20s, resume 20s -> 35s >= 30s => 1 valid play
+        tracker.onTrackOrPlayState(true, elapsed, wall, track("s1", 240_000L));
+        for (int i = 0; i < 3; i++) {
+            elapsed += 5_000L; wall += 5_000L;
+            tracker.onTick(true, elapsed, wall);
+        }
+        tracker.onSeekAnchor(true, elapsed, wall);
+        tracker.onTrackOrPlayState(false, elapsed, wall, track("s1", 240_000L));
+        elapsed += 20_000L; wall += 20_000L;
+        tracker.onTrackOrPlayState(true, elapsed, wall, track("s1", 240_000L));
+        for (int i = 0; i < 4; i++) {
+            elapsed += 5_000L; wall += 5_000L;
+            tracker.onTick(true, elapsed, wall);
+        }
+        assertEquals(1, tracker.snapshotDailyValidPlays().values().stream().mapToLong(Long::longValue).sum());
+
+        // Playing 60s more in the same session MUST NOT increment validPlays again
+        for (int i = 0; i < 12; i++) {
+            elapsed += 5_000L; wall += 5_000L;
+            tracker.onTick(true, elapsed, wall);
+        }
+        assertEquals(1, tracker.snapshotDailyValidPlays().values().stream().mapToLong(Long::longValue).sum());
+
+        // Single-track loop repeat (forceNewSession = true) starts session 2; <30s adds 0, >=30s adds 2nd play
+        tracker.onTrackTransition(true, elapsed, wall, track("s1", 240_000L), true);
+        for (int i = 0; i < 7; i++) {
+            elapsed += 5_000L; wall += 5_000L;
+            tracker.onTick(true, elapsed, wall);
+        }
+        assertEquals(2, tracker.snapshotDailyValidPlays().values().stream().mapToLong(Long::longValue).sum());
+
+        // New track skipped at 15s adds 0 valid plays
+        tracker.onTrackTransition(true, elapsed, wall, track("s2", 240_000L), true);
+        for (int i = 0; i < 3; i++) {
+            elapsed += 5_000L; wall += 5_000L;
+            tracker.onTick(true, elapsed, wall);
+        }
+        tracker.onEndedOrStopped(elapsed, wall);
+        assertEquals(2, tracker.snapshotDailyValidPlays().values().stream().mapToLong(Long::longValue).sum());
     }
 }

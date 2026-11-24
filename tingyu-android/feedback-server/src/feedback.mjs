@@ -78,8 +78,18 @@ export async function cleanup(env,now=Date.now()){
   for(const row of rows.results){try{if(row.log_key)await env.LOGS_BUCKET.delete(row.log_key);await env.DB.prepare('DELETE FROM feedback WHERE id=?').bind(row.id).run();}catch{/* keep ledger until R2 deletion succeeds */}}
   await env.DB.batch([env.DB.prepare('DELETE FROM counters WHERE expires_at<?').bind(now),env.DB.prepare('DELETE FROM challenges WHERE expires_at<?').bind(now),env.DB.prepare('DELETE FROM pairings WHERE expires_at<?').bind(now)]);
   let cursor;
-  do{const page=await env.LOGS_BUCKET.list({prefix:'logs/',limit:100,cursor});
-    for(const obj of page.objects){if(+obj.uploaded>now-7200000)continue;const linked=await env.DB.prepare('SELECT id FROM feedback WHERE log_key=?').bind(obj.key).first();if(!linked)await env.LOGS_BUCKET.delete(obj.key);}
-    cursor=page.truncated?page.cursor:undefined;
-  }while(cursor);
+  do {
+    const page = await env.LOGS_BUCKET.list({ prefix: 'logs/', limit: 100, cursor });
+    const oldKeys = page.objects.filter(obj => +obj.uploaded <= now - 7200000).map(obj => obj.key);
+    if (oldKeys.length) {
+      // One ledger scan per R2 page also supports historical objects with nonstandard keys.
+      const placeholders = oldKeys.map(() => '?').join(',');
+      const linked = await env.DB.prepare('SELECT log_key FROM feedback WHERE log_key IN (' + placeholders + ')')
+        .bind(...oldKeys).all();
+      const referencedKeys = new Set(linked.results.map(row => row.log_key));
+      const orphans = oldKeys.filter(key => !referencedKeys.has(key));
+      for (const key of orphans) await env.LOGS_BUCKET.delete(key);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
 }
