@@ -83,6 +83,73 @@ class PlayerOverlayThemeTest {
         mount {MinimalEffectsSheet(tools,palette.light,actions,{})}
         verifyAllPalettes("effects") {compose.onNodeWithText("听屿音效").assertIsDisplayed()}
     }
+    @Test fun effectsHomeConvergedCollapsedAndFollowUpWorks() {
+        val textEvents = mutableListOf<Pair<String, String>>()
+        val richActions = object: MinimalToolActions {
+            override val available = true
+            override fun send(action: String, value: Double): Boolean { events += action; return true }
+            override fun sendText(action: String, text: String): Boolean { textEvents += action to text; return true }
+        }
+        val richTools = tools.copy(
+            effects = MinimalEffectsState(
+                enabled = true,
+                officialSoundscapes = listOf(
+                    MinimalSoundscapeCard("official-galaxy", "银河漫游", "Galaxy", "开阔声场 · 空气感", "空间舒展、清澈通透"),
+                    MinimalSoundscapeCard("official-pulse", "深海律动", "Pulse", "紧致低频 · 律动", "低频下潜有力、节奏分明"),
+                    MinimalSoundscapeCard("official-whisper", "耳畔温柔", "Whisper", "温润人声 · 亲近", "人声贴耳温润、齿音柔和"),
+                    MinimalSoundscapeCard("official-vintage", "黄金年代", "Vintage", "模拟暖色 · 复古", "轻度模拟饱和与胶片微暖染色"),
+                ),
+                aiTuner = MinimalAiTunerState(
+                    mode = "free",
+                    hasRecipe = true,
+                    lastPrompt = "像在小型 Livehouse 听歌",
+                    explanation = "拓宽声场并加入适度空间感。",
+                    simplePresets = listOf(
+                        MinimalAiSimplePreset("more_impact", "更震撼一点", "鼓点与低音更有力量"),
+                        MinimalAiSimplePreset("live_concert", "像在演唱会", "空间开阔，更有现场氛围"),
+                        MinimalAiSimplePreset("vocal_front", "唱歌的人就在面前", "人声更贴近、咬字更清晰"),
+                        MinimalAiSimplePreset("warm_gentle", "温柔舒服一点", "久听不累，减少刺耳感"),
+                        MinimalAiSimplePreset("crisp_clear", "声音更清楚一点", "细节更通透，层次更分明"),
+                        MinimalAiSimplePreset("surprise_me", "我也不知道，帮我试几个", "智能轮换不同风格给你试听"),
+                    ),
+                ),
+                pro = MinimalProEntitlementState(
+                    tier = "pro",
+                    isPro = true,
+                    isLifetime = true,
+                    aiCallsRemaining = 10000,
+                ),
+            ),
+        )
+        mount { MinimalEffectsSheet(richTools, palette.light, richActions, {}) }
+        compose.waitForIdle()
+        // 1. 首页默认只直接展开顶部三按钮 + 官方 Pro 声境 2×2；其余四块均默认收起
+        compose.onNodeWithText("听屿音效已开启").assertIsDisplayed()
+        compose.onNodeWithText("原声 A/B 对比").assertIsDisplayed()
+        compose.onNodeWithText("一键恢复").assertIsDisplayed()
+        compose.onNodeWithText("官方 Pro 声境").assertIsDisplayed()
+        compose.onNodeWithText("银河漫游").assertIsDisplayed()
+        compose.onNodeWithText("我的音效配方（0）").assertExists()
+        compose.onNodeWithText("AI 调音师").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("云端豆包 AI").assertIsDisplayed()
+        compose.onNodeWithText("听屿音效 Pro · 已激活").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("剩余 AI 10000 次").assertIsDisplayed()
+        compose.onNodeWithText("专业调音（免费预设 · 十段 EQ · 效果链）").performScrollTo().assertIsDisplayed()
+        // 收起态不出现技术开关、调音来源、模式切换、连续追加、卡密输入等噪音
+        compose.onNodeWithText("调音来源").assertDoesNotExist()
+        compose.onNodeWithText("本地智能调音").assertDoesNotExist()
+        compose.onNodeWithText("小白模式（推荐）").assertDoesNotExist()
+        compose.onNodeWithText("还想怎么调？").assertDoesNotExist()
+        // 2. 展开 AI 调音师（处于自由调音 + hasRecipe = true），验证连续追加「还想怎么调？」与「继续调音」
+        compose.onNodeWithText("AI 调音师").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("小白模式（推荐）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("自由调音").assertIsDisplayed()
+        compose.onNodeWithText("调音来源").assertDoesNotExist()
+        compose.onNodeWithText("还想怎么调？").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("再温柔一点").performScrollTo().performClick()
+        assertTrue(textEvents.any { it.first == "effectsAiContinue" && it.second == "再温柔一点" })
+    }
     @Test fun lyricsKeepsEditedOffsetWhileGlobalThemeChanges() {
         mount {MinimalLyricsToolsSheet(tools,palette.light,actions,transport,"all",false,{}, {})}
         compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("375")

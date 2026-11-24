@@ -313,10 +313,10 @@ function buildEffectsSnapshot() {
                 abSummaryB: ai.abSession?.summaryB ?? '',
                 simplePresets: AI_TUNER_SIMPLE_PRESETS.map(p => ({ id: p.id, title: p.title, subtitle: p.subtitle })),
                 feedbackOptions,
-                preferCloudAi: cloudActive,
+                preferCloudAi: cloudAvailable,
                 cloudAvailable,
                 cloudReason,
-                sourceLabel: cloudActive ? '云端豆包 AI' : '本地智能调音',
+                sourceLabel: '云端豆包 AI',
             };
         })(),
         pro: {
@@ -654,6 +654,16 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         case 'effectsAiFreePrompt': {
             const store = useAudioSettingsStore.getState();
             void store.handleSubmitAiFreePrompt(text).then(() => {
+                lastSent = '';
+                syncNativeTools();
+            });
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsAiContinue': {
+            const store = useAudioSettingsStore.getState();
+            void store.handleContinueAiPrompt(text).then(() => {
                 lastSent = '';
                 syncNativeTools();
             });

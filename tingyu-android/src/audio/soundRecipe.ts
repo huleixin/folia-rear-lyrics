@@ -276,3 +276,36 @@ export const migrateLegacySoundRecipe = (raw: unknown, now = Date.now()): SoundR
 };
 
 export const serializeSoundRecipe = (recipe: SoundRecipe): string => JSON.stringify(recipe, null, 2);
+
+const PRESET_DISPLAY_LABELS: Record<string, string> = {
+    flat: '原声均衡',
+    lofi: 'Lo-Fi',
+    radio: '收音机',
+    hall: '大厅',
+    vocal: '人声',
+    bass: '低音增强',
+    custom1: '自定义方案 1',
+    custom2: '自定义方案 2',
+};
+
+const OFFICIAL_DISPLAY_NAMES: Record<string, string> = {
+    'official-galaxy': '银河漫游',
+    'official-pulse': '深海律动',
+    'official-whisper': '耳畔温柔',
+    'official-vintage': '黄金年代',
+};
+
+/** 将内部预设/配方 ID 解析为用户可理解的中文「当前音效」名称，绝不暴露 CUSTOM1 或 official-galaxy 等内部标识。 */
+export const resolveDisplaySoundEffectName = (
+    eqSettings: Pick<AudioEqualizerSettings, 'enabled' | 'preset' | 'bypass'>,
+    activeRecipe?: Pick<SoundRecipe, 'id' | 'name'> | null,
+): string => {
+    if (!eqSettings.enabled) return '已关闭（原声）';
+    if (eqSettings.bypass) return '原声直通对比';
+    if (activeRecipe && activeRecipe.id && activeRecipe.id !== 'builtin-flat') {
+        if (OFFICIAL_DISPLAY_NAMES[activeRecipe.id]) return OFFICIAL_DISPLAY_NAMES[activeRecipe.id];
+        if (activeRecipe.name?.trim()) return activeRecipe.name.trim();
+    }
+    if (OFFICIAL_DISPLAY_NAMES[eqSettings.preset]) return OFFICIAL_DISPLAY_NAMES[eqSettings.preset];
+    return PRESET_DISPLAY_LABELS[eqSettings.preset] ?? '原声均衡';
+};

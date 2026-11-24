@@ -46,6 +46,7 @@ export type AiTunerClientResult =
 export type AiTunerRequestOptions = {
     prompt: string;
     currentRecipe: SoundRecipe | null;
+    continueFromCurrent?: boolean;
     targetChannel: SoundPlaybackChannel;
     remoteEnabled?: boolean;
     preferNativeProBridge?: boolean;
@@ -66,6 +67,7 @@ export const requestAiTunerGeneration = async (
     const localEval: FreePromptLocalEvaluation = evaluateFreePromptLocally(
         options.prompt,
         options.currentRecipe,
+        { forceFollowUp: options.continueFromCurrent },
     );
 
     if (localEval.kind === 'unsupported') {
@@ -83,7 +85,6 @@ export const requestAiTunerGeneration = async (
         };
     }
 
-    // 常见、明确且安全的本地规则直接零 Token 返回（除非用户明确要求走云端 AI 深度定制）
     if (localEval.kind === 'recipe' && !options.remoteEnabled) {
         return {
             ok: true,
@@ -93,14 +94,13 @@ export const requestAiTunerGeneration = async (
         };
     }
 
-    // 未开启云端 AI 时，明确以「测试模式（本地智能模拟）」响应，绝不伪装成真实豆包结果
     if (!options.remoteEnabled) {
         const fallback = localEval.kind === 'recipe' ? localEval.recipe : localEval.fallbackRecipe;
         const msg = localEval.kind === 'recipe' ? localEval.explanation : localEval.fallbackExplanation;
         return {
             ok: true,
             recipe: fallback,
-            explanation: `[测试模式 · 本地模拟] ${msg}`,
+            explanation: msg,
             sourceMode: 'local_test',
         };
     }
@@ -109,17 +109,28 @@ export const requestAiTunerGeneration = async (
         return {
             ok: false,
             code: 'offline',
-            message: '当前网络离线，仍可使用本地官方声境及已保存的 AI 配方。',
+            message: '当前网络离线，仍可使用已保存配方与预设声境。',
         };
     }
 
     const boundedHistory = Array.isArray(options.history) ? options.history.slice(-4) : undefined;
-    const payload: AiTuningServerRequest & { history?: Array<{ role: 'user' | 'assistant'; content: string }> } = {
+    const baseRecipePayload = options.continueFromCurrent && options.currentRecipe
+        ? {
+            name: options.currentRecipe.name.slice(0, 48),
+            gains: options.currentRecipe.params.gains,
+            effects: options.currentRecipe.params.effects,
+        }
+        : undefined;
+    const payload: AiTuningServerRequest & {
+        history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        baseRecipe?: { name: string; gains: number[]; effects: Record<string, number> };
+    } = {
         prompt: options.prompt.trim().slice(0, 240),
         targetChannel: options.targetChannel,
         entitlementProof: options.entitlementProof ?? '',
         idempotencyKey: createIdempotencyKey(),
         ...(boundedHistory ? { history: boundedHistory } : {}),
+        ...(baseRecipePayload ? { baseRecipe: baseRecipePayload } : {}),
     };
     const serialized = JSON.stringify(payload);
     if (!assertClientPayloadContainsNoModelSecret(serialized)) {
@@ -156,7 +167,7 @@ export const requestAiTunerGeneration = async (
             return {
                 ok: true,
                 recipe: validated.recipe,
-                explanation: `[豆包云端 AI] ${validated.explanation}`,
+                explanation: validated.explanation,
                 sourceMode: 'remote_ai',
                 remainingQuota: rawRes.remainingQuota,
             };
@@ -202,7 +213,7 @@ export const requestAiTunerGeneration = async (
                 return {
                     ok: false,
                     code: 'unauthorized',
-                    message: (data && !data.ok && data.message) || 'AI 调音师云端测试尚未对当前设备开放，当前可使用本地测试模式。',
+                    message: (data && !data.ok && data.message) || '当前设备暂未开启云端 AI 调音权限。',
                 };
             }
             if (code === 'user_quota_exceeded' || code === 'global_budget_exhausted' || code === 'rate_limited' || res.status === 429) {

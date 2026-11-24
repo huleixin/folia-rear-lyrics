@@ -9,6 +9,7 @@ import {
     parseAndValidateStructuredAiPayload,
 } from '../../../src/audio/aiTunerEngine';
 import { requestAiTunerGeneration } from '../../../src/audio/aiTunerClient';
+import { resolveDisplaySoundEffectName } from '../../../src/audio/soundRecipe';
 import { useAudioSettingsStore } from '../../../src/stores/useAudioSettingsStore';
 import { registerNativeTools, runNativeToolsAction } from '../../../src/services/nativeMinimalTools';
 
@@ -161,5 +162,35 @@ describe('听屿音效 Pro 第三阶段 · AI 智能调音师', () => {
             r => r.name === '我的夜间专属调音',
         );
         expect(saved?.source).toBe('ai');
+    });
+
+    it('自由调音支持基于当前已生成配方连续追加微调，且「当前音效」只返回可理解中文名', async () => {
+        await useAudioSettingsStore.getState().handleSubmitAiFreePrompt('像在小型 Livehouse 听歌');
+        const firstHist = useAudioSettingsStore.getState().aiTunerSession.history;
+        const baseRecipe = firstHist[firstHist.length - 1]?.recipe;
+        expect(baseRecipe).toBeDefined();
+        expect(baseRecipe!.params.effects.width).toBeGreaterThan(1.2);
+
+        // 追加“再温柔一点”：必须基于 Livehouse 当前配方追加，不推翻声场宽度
+        await useAudioSettingsStore.getState().handleContinueAiPrompt('温柔一点');
+        const nextHist = useAudioSettingsStore.getState().aiTunerSession.history;
+        expect(nextHist.length).toBe(firstHist.length + 1);
+        const refinedRecipe = nextHist[nextHist.length - 1]?.recipe;
+        expect(refinedRecipe!.params.effects.width).toBeGreaterThan(1.2);
+        expect(refinedRecipe!.params.effects.lowpass).toBeLessThanOrEqual(13800);
+
+        // 当前音效展示名称不允许暴露 CUSTOM1 / official-galaxy 等内部标识
+        expect(resolveDisplaySoundEffectName(
+            { enabled: true, preset: 'custom1', bypass: false },
+            { id: 'official-galaxy', name: '银河漫游' },
+        )).toBe('银河漫游');
+        expect(resolveDisplaySoundEffectName(
+            { enabled: true, preset: 'custom1', bypass: false },
+            null,
+        )).toBe('自定义方案 1');
+        expect(resolveDisplaySoundEffectName(
+            { enabled: false, preset: 'custom1', bypass: false },
+            null,
+        )).toBe('已关闭（原声）');
     });
 });

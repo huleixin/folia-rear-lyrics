@@ -103,7 +103,13 @@ class ProAuthManager(
         payload: JSONObject,
         baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
     ): JSONObject = withContext(Dispatchers.IO) {
-        postSigned("/api/ai/tuner", payload, baseUrls)
+        val res = postSigned("/api/ai/tuner", payload, baseUrls)
+        if (res.optBoolean("ok", false) && res.has("remainingQuota")) {
+            val existing = store.loadEntitlement()
+            val nextCalls = res.optInt("remainingQuota", existing.aiCallsRemaining).coerceAtLeast(0)
+            store.saveEntitlement(existing.copy(aiCallsRemaining = nextCalls, lastVerifiedAtMs = System.currentTimeMillis()))
+        }
+        res
     }
 
     private fun persistServerEntitlement(res: JSONObject) {

@@ -72,8 +72,8 @@ export const AI_TUNER_SIMPLE_PRESETS: readonly AiTunerSimplePresetMeta[] = [
     {
         id: 'surprise_me',
         title: '我也不知道，帮我试几个',
-        subtitle: '本地智能轮换不同风格给你试听',
-        plainSummary: '已从本地安全风格库挑选了一款听感给你试听，不满意可随时换一个。',
+        subtitle: '智能轮换不同风格给你试听',
+        plainSummary: '已为你挑选了一款听感给你试听，不满意可随时换一个。',
     },
 ];
 
@@ -421,6 +421,7 @@ const IMPOSSIBLE_DSP_PATTERNS: Array<{ pattern: RegExp; message: string }> = [
 export const evaluateFreePromptLocally = (
     rawPrompt: string,
     baseRecipe: SoundRecipe | null,
+    options: { forceFollowUp?: boolean } = {},
 ): FreePromptLocalEvaluation => {
     const prompt = rawPrompt.replace(/\s+/g, ' ').trim();
     if (prompt.length < 2) {
@@ -439,7 +440,10 @@ export const evaluateFreePromptLocally = (
 
     const baseGains = baseRecipe ? [...baseRecipe.params.gains] : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     const baseEffects = baseRecipe ? { ...baseRecipe.params.effects } : createNeutralAudioEffects();
-    const isFollowUp = Boolean(baseRecipe) && /(不要太|再|少一点|多一点|加一点|减一点|太闷|太吵|太刺|更)/i.test(prompt);
+    const isFollowUp = Boolean(baseRecipe) && (
+        options.forceFollowUp === true
+        || /(不要太|再|少一点|多一点|加一点|减一点|太闷|太吵|太刺|别那么|更)/i.test(prompt)
+    );
 
     const gains = isFollowUp ? [...baseGains] : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     const effects: AudioEffectSettings = isFollowUp ? { ...baseEffects } : createNeutralAudioEffects();
@@ -476,7 +480,7 @@ export const evaluateFreePromptLocally = (
         effects.lowpass = Math.max(effects.lowpass, 18200);
         notes.push('清理沉闷中低频并提升细节通透度');
     }
-    if (/(震撼|低音|重低音|动感|炸|带劲|鼓点)/i.test(prompt)) {
+    if (/(震撼|低音|重低音|动感|炸|带劲|鼓点)/i.test(prompt) && !/(别那么猛|少点低音|低音太多|减一点低|低频别|别那么轰)/i.test(prompt)) {
         matched = true;
         gains[0] += 3.8;
         gains[1] += 3.0;
@@ -484,7 +488,7 @@ export const evaluateFreePromptLocally = (
         effects.punch = Math.min(0.62, effects.punch + 0.34);
         notes.push('强化低频下潜与鼓点冲击力');
     }
-    if (/(人声|贴耳|靠前|主唱|咬字)/i.test(prompt)) {
+    if (/(人声|贴耳|靠前|主唱|咬字|近一点)/i.test(prompt)) {
         matched = true;
         gains[0] -= 1.5;
         gains[4] += 1.8;
@@ -493,9 +497,9 @@ export const evaluateFreePromptLocally = (
         effects.width = Math.min(effects.width, 0.96);
         notes.push('突出人声频段，让演唱更靠前清晰');
     }
-    if (/(不要太吵|太吵|刺耳|少点低音|低音太多)/i.test(prompt)) {
+    if (/(不要太吵|太吵|刺耳|少点低音|低音太多|低频别|别那么猛|别那么轰)/i.test(prompt)) {
         matched = true;
-        if (/(低音)/i.test(prompt)) {
+        if (/(低音|低频)/i.test(prompt)) {
             gains[0] -= 2.4;
             gains[1] -= 1.8;
             effects.punch = Math.max(0, effects.punch - 0.15);

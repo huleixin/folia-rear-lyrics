@@ -39,7 +39,7 @@ class SettingsCatalogLayoutTest {
         } else {
             listOf(
                 Triple("stage-editor", "歌词舞台", "catalog:open:stage-editor"),
-                Triple("effects", "均衡器与听屿音效", "catalog:open:effects"),
+                Triple("effects", "听屿音效", "catalog:open:effects"),
                 Triple("accounts", "音乐平台账号", "catalog:open:accounts"),
                 Triple("sleep", "睡眠定时", "catalog:open:sleep"),
             )
@@ -111,14 +111,14 @@ class SettingsCatalogLayoutTest {
         }
         compose.waitForIdle()
 
-        val planBTitles = listOf("歌词舞台", "均衡器与听屿音效", "音乐平台账号", "睡眠定时")
+        val planBTitles = listOf("歌词舞台", "听屿音效", "音乐平台账号", "睡眠定时")
         planBTitles.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
         compose.onNodeWithText("播放设置").assertDoesNotExist()
         compose.onNodeWithText("背屏歌词").assertDoesNotExist()
 
         // Verify 2x2 geometry: row 1 left/right equal top, row 2 left/right equal top, column alignment matches.
         val bStage = compose.onNodeWithText("歌词舞台").fetchSemanticsNode().boundsInRoot
-        val bEffects = compose.onNodeWithText("均衡器与听屿音效").fetchSemanticsNode().boundsInRoot
+        val bEffects = compose.onNodeWithText("听屿音效").fetchSemanticsNode().boundsInRoot
         val bAccounts = compose.onNodeWithText("音乐平台账号").fetchSemanticsNode().boundsInRoot
         val bSleep = compose.onNodeWithText("睡眠定时").fetchSemanticsNode().boundsInRoot
         assertTrue(abs(bStage.top - bEffects.top) < 2f)
@@ -127,7 +127,7 @@ class SettingsCatalogLayoutTest {
         assertTrue(bEffects.left > bStage.right)
         assertTrue(bSleep.left > bAccounts.right)
 
-        compose.onNodeWithText("均衡器与听屿音效").performClick()
+        compose.onNodeWithText("听屿音效").performClick()
         assertEquals(listOf("catalog:open:effects"), clicked)
 
         // Transition smoothly to Plan A when rear display hardware capability is reported.
@@ -139,7 +139,7 @@ class SettingsCatalogLayoutTest {
         listOf("歌词舞台", "背屏歌词", "音乐平台账号", "睡眠定时").forEach {
             compose.onNodeWithText(it).assertIsDisplayed()
         }
-        compose.onNodeWithText("均衡器与听屿音效").assertDoesNotExist()
+        compose.onNodeWithText("听屿音效").assertDoesNotExist()
 
         compose.onNodeWithText("背屏歌词").performClick()
         compose.onNodeWithText("音乐平台账号").performClick()
@@ -181,7 +181,7 @@ class SettingsCatalogLayoutTest {
             widthDp = w
             palette = p
             compose.waitForIdle()
-            listOf("歌词舞台", "均衡器与听屿音效", "音乐平台账号", "睡眠定时").forEach {
+            listOf("歌词舞台", "听屿音效", "音乐平台账号", "睡眠定时").forEach {
                 compose.onNodeWithText(it).assertIsDisplayed()
             }
         }

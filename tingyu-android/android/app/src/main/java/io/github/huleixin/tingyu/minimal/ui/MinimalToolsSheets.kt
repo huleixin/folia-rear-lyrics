@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -461,7 +463,7 @@ fun MinimalQualitySheet(
                 Text("正在准备新音质，原音频继续播放…", color = theme.muted, fontSize = 12.sp)
             }
             ToolsCard(theme) {
-                ToolsEntryRow(theme, "音效调节器", "均衡器与音频效果", onClick = onOpenEffects)
+                ToolsEntryRow(theme, "听屿音效", "声境、AI 调音与十段均衡", onClick = onOpenEffects)
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -526,7 +528,7 @@ fun MinimalEffectsSheet(
     val activeOfficial = effects.officialSoundscapes.find { it.id == effects.activeRecipeId }
     ToolsSheetScaffold(
         title = "听屿音效",
-        subtitle = "官方 Pro 声境与专业调音",
+        subtitle = "",
         light = light,
         heightFraction = 0.92f,
         onClose = onClose,
@@ -538,15 +540,16 @@ fun MinimalEffectsSheet(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. 顶部：音效总开关 + 原声 A/B 对比 + 一键恢复。
+            // 1. 顶部操作区：固定三个统一样式并列按钮。
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val activeOn = effects.enabled && !effects.bypass
                 Box(
                     Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (activeOn) theme.accent.copy(alpha = 0.14f) else theme.card)
                         .border(1.dp, if (activeOn) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
@@ -555,17 +558,21 @@ fun MinimalEffectsSheet(
                             indication = null,
                             onClick = { actions.send("effectsToggle", 0.0) },
                         )
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (effects.enabled) "音频处理已开启" else "音频处理已关闭",
+                        if (effects.enabled) "听屿音效已开启" else "听屿音效已关闭",
                         color = if (activeOn) theme.accent else theme.muted,
-                        fontSize = 12.5.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
                     Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (effects.bypass) theme.accent.copy(alpha = 0.14f) else theme.card)
                         .border(1.dp, if (effects.bypass) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
@@ -574,17 +581,21 @@ fun MinimalEffectsSheet(
                             indication = null,
                             onClick = { actions.send("effectsBypassToggle", 0.0) },
                         )
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (effects.bypass) "原声 A/B：原声直通" else "原声 A/B 对比",
+                        if (effects.bypass) "原声直通中" else "原声 A/B 对比",
                         color = if (effects.bypass) theme.accent else theme.text,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
                     Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
                         .background(theme.card)
                         .border(1.dp, theme.line, RoundedCornerShape(999.dp))
@@ -593,25 +604,24 @@ fun MinimalEffectsSheet(
                             indication = null,
                             onClick = { actions.send("effectsRestoreDefault", 0.0) },
                         )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("一键恢复", color = theme.muted, fontSize = 12.sp)
+                    Text(
+                        "一键恢复",
+                        color = theme.muted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
-            // 2. 优先展示「官方 Pro 声境」四款卡片（两行两列，无需下拉即可直达）+「自然 / 鲜明」双模式切换。
+            // 2. 官方 Pro 声境（首页核心模块：标题 + 右上角自然/鲜明 + 等高 2×2 卡片）。
             if (effects.officialSoundscapes.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("官方 Pro 声境", color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(theme.accent.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text("PRO · 限时全免试听", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Text("官方 Pro 声境", color = theme.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
                     Row(
                         Modifier
@@ -644,13 +654,18 @@ fun MinimalEffectsSheet(
                     }
                 }
                 effects.officialSoundscapes.chunked(2).forEachIndexed { rowIdx, pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         pair.forEachIndexed { colIdx, card ->
                             val cardIndex = rowIdx * 2 + colIdx
                             val selected = effects.enabled && effects.activeRecipeId == card.id
                             Column(
                                 Modifier
                                     .weight(1f)
+                                    .fillMaxHeight()
+                                    .heightIn(min = 96.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) theme.accent.copy(alpha = 0.13f) else theme.card)
                                     .border(
@@ -662,7 +677,8 @@ fun MinimalEffectsSheet(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
                                     ) { actions.send("effectsSelectOfficial", cardIndex.toDouble()) }
-                                    .padding(12.dp),
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -670,14 +686,33 @@ fun MinimalEffectsSheet(
                                         color = if (selected) theme.accent else theme.text,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(card.englishName, color = theme.muted, fontSize = 10.5.sp)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        card.englishName,
+                                        color = theme.muted.copy(alpha = 0.72f),
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                    )
                                 }
-                                Spacer(Modifier.height(3.dp))
-                                Text(card.accentHint, color = if (selected) theme.accent.copy(alpha = 0.9f) else theme.muted, fontSize = 10.5.sp)
-                                Spacer(Modifier.height(5.dp))
-                                Text(card.tagline, color = theme.muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    card.accentHint,
+                                    color = if (selected) theme.accent.copy(alpha = 0.9f) else theme.muted,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    card.tagline,
+                                    color = theme.muted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -802,70 +837,75 @@ fun MinimalEffectsSheet(
                 }
             }
 
-            // 3. 我的音效配方（默认折叠）。
-            if (effects.userRecipes.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(theme.card)
-                        .border(1.dp, if (showUserRecipes) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(14.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { showUserRecipes = !showUserRecipes }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("我的音效配方（${effects.userRecipes.size}）", color = theme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (showUserRecipes) "点击收起个人配方列表" else "点击展开个人已保存配方", color = theme.muted, fontSize = 11.sp)
-                    }
+            // 3. 我的音效配方（固定第 3 位，默认折叠）。
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(theme.card)
+                    .border(1.dp, if (showUserRecipes) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(16.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { showUserRecipes = !showUserRecipes }
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("我的音效配方（${effects.userRecipes.size}）", color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
                     Text(if (showUserRecipes) "收起 ▲" else "展开 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                if (!showUserRecipes) {
+                    Text("点击展开个人已保存配方", color = theme.muted, fontSize = 11.5.sp)
                 }
                 AnimatedVisibility(
                     visible = showUserRecipes,
                     enter = expandVertically(tween(200)) + fadeIn(tween(180)),
                     exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
                 ) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    effects.userRecipes.forEachIndexed { userIdx, recipe ->
-                        val selected = effects.enabled && effects.activeRecipeId == recipe.id
+                    if (effects.userRecipes.isEmpty()) {
+                        Text("暂无已保存配方，可在 AI 调音师或声境微调中保存。", color = theme.muted, fontSize = 11.5.sp)
+                    } else {
                         Row(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card)
-                                .border(1.dp, if (selected) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { actions.send("effectsSelectUserRecipe", userIdx.toDouble()) }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(recipe.name, color = if (selected) theme.accent else theme.text, fontSize = 12.sp)
-                            if (!recipe.id.startsWith("migrated-")) {
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "×",
-                                    color = theme.muted,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) { actions.send("effectsDeleteUserRecipe", userIdx.toDouble()) },
-                                )
+                            effects.userRecipes.forEachIndexed { userIdx, recipe ->
+                                val selected = effects.enabled && effects.activeRecipeId == recipe.id
+                                Row(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card.copy(alpha = 0.5f))
+                                        .border(1.dp, if (selected) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(999.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { actions.send("effectsSelectUserRecipe", userIdx.toDouble()) }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(recipe.name, color = if (selected) theme.accent else theme.text, fontSize = 12.sp)
+                                    if (!recipe.id.startsWith("migrated-")) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "×",
+                                            color = theme.muted,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) { actions.send("effectsDeleteUserRecipe", userIdx.toDouble()) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                }
             }
 
-            // 4. AI 调音师（第三阶段：小白模式 / 自由调音 / A/B 双方案盲听）。
+            // 4. AI 调音师（固定第 4 位，默认收起）。
             AiTunerStudioBlock(
                 theme = theme,
                 ai = effects.aiTuner,
@@ -875,32 +915,35 @@ fun MinimalEffectsSheet(
                 actions = actions,
             )
 
-            // 4b. 听屿音效 Pro 权益与卡密兑换中心（第四阶段）。
+            // 5. 听屿音效 Pro（固定第 5 位，默认收起）。
             ProEntitlementCard(
                 theme = theme,
                 pro = effects.pro,
                 actions = actions,
             )
 
-            // 5. 下方「专业调音」可展开区域：原免费预设 + 自定义槽位 + 十段 EQ + 效果链。
-            Row(
+            // 6. 专业调音（固定第 6 位，默认收起）。
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(theme.card)
-                    .border(1.dp, theme.line, RoundedCornerShape(14.dp))
+                    .border(1.dp, if (showProControls) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(16.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { showProControls = !showProControls }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("专业调音（免费预设 · 十段 EQ · 效果链）", color = theme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (showProControls) "点击收起详细滑杆" else "点击展开原有 6 种预设、十段均衡器与后级参数", color = theme.muted, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("专业调音（免费预设 · 十段 EQ · 效果链）", color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text(if (showProControls) "收起 ▲" else "展开 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
-                Text(if (showProControls) "收起 ▲" else "展开 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                if (!showProControls) {
+                    Text("点击展开原有 6 种预设、十段均衡与后级参数", color = theme.muted, fontSize = 11.5.sp)
+                }
             }
 
             AnimatedVisibility(
@@ -1459,6 +1502,7 @@ private fun AiTunerStudioBlock(
     actions: MinimalToolActions,
 ) {
     var promptDraft by remember { mutableStateOf(ai.lastPrompt) }
+    var followUpDraft by remember { mutableStateOf("") }
     var saveNameDraft by remember { mutableStateOf("") }
 
     Column(
@@ -1467,7 +1511,7 @@ private fun AiTunerStudioBlock(
             .clip(RoundedCornerShape(16.dp))
             .background(theme.card)
             .border(1.dp, if (expanded) theme.accent.copy(alpha = 0.5f) else theme.line, RoundedCornerShape(16.dp))
-            .padding(12.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -1489,7 +1533,7 @@ private fun AiTunerStudioBlock(
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(
-                    ai.sourceLabel.ifEmpty { if (ai.testMode) "本地智能调音" else "云端豆包 AI" },
+                    "云端豆包 AI",
                     color = theme.accent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1501,67 +1545,15 @@ private fun AiTunerStudioBlock(
 
         if (!expanded) {
             Text(
-                "不懂音频参数也能调出喜欢的声音 · 支持小白快选、自然语言描述与 A/B 双方案盲听。",
+                "不懂音频参数也能调出喜欢的声音，支持小白模式、自然语言描述与 A/B 双方案盲听。",
                 color = theme.muted,
                 fontSize = 11.5.sp,
+                lineHeight = 16.sp,
             )
             return@Column
         }
 
-        // 调音来源：本地智能（免费，零 Token） / 云端豆包 AI（需有效 Pro 或内部测试权益 + 剩余额度）
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("调音来源", color = theme.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (ai.preferCloudAi) "云端豆包 · 按次计费" else "本地计算 · 零消耗",
-                    color = if (ai.preferCloudAi) theme.accent else theme.muted,
-                    fontSize = 10.5.sp,
-                )
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(theme.card.copy(alpha = 0.45f))
-                    .border(1.dp, theme.line, RoundedCornerShape(12.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf(false to "本地智能（免费）", true to "云端豆包 AI").forEach { (isCloud, label) ->
-                    val selected = ai.preferCloudAi == isCloud
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) theme.accent.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { actions.send("effectsAiCloudToggle", if (isCloud) 1.0 else 0.0) }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            label,
-                            color = if (selected) theme.accent else theme.muted,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
-                }
-            }
-            if (!ai.cloudAvailable && ai.cloudReason.isNotEmpty()) {
-                Text(
-                    "云端不可用原因：${ai.cloudReason}",
-                    color = theme.muted,
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp,
-                )
-            }
-        }
-
-        // 交互方式：小白模式（默认） / 自由调音
+        // 模式区：仅保留小白模式（推荐） / 自由调音 二选一
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1598,13 +1590,18 @@ private fun AiTunerStudioBlock(
         if (ai.mode == "simple") {
             Text("今天想听到什么感觉？", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             ai.simplePresets.chunked(2).forEachIndexed { rowIdx, pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     pair.forEachIndexed { colIdx, item ->
                         val idx = rowIdx * 2 + colIdx
                         val selected = ai.activeSimplePresetId == item.id
                         Column(
                             Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = 66.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) theme.accent.copy(alpha = 0.14f) else theme.card.copy(alpha = 0.38f))
                                 .border(
@@ -1617,15 +1614,25 @@ private fun AiTunerStudioBlock(
                                     indication = null,
                                 ) { actions.send("effectsAiSimplePreset", idx.toDouble()) }
                                 .padding(10.dp),
+                            verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
                                 item.title,
                                 color = if (selected) theme.accent else theme.text,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(item.subtitle, color = theme.muted, fontSize = 10.5.sp, lineHeight = 14.sp)
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                item.subtitle,
+                                color = theme.muted,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -1635,7 +1642,7 @@ private fun AiTunerStudioBlock(
             OutlinedTextField(
                 value = promptDraft,
                 onValueChange = { promptDraft = it.take(240) },
-                placeholder = { Text("例如：像在小型 Livehouse 听歌 / 温柔一点但不要太闷", fontSize = 11.5.sp, color = theme.muted) },
+                placeholder = { Text("例如：像在小型 Livehouse 听歌 / 温柔一点，但不要太闷", fontSize = 11.5.sp, color = theme.muted) },
                 singleLine = false,
                 maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -1682,7 +1689,7 @@ private fun AiTunerStudioBlock(
                             indication = null,
                         ) {
                             if (ai.busy) actions.send("effectsAiCancel", 0.0)
-                            else actions.sendText("effectsAiFreePrompt", promptDraft)
+                            else if (promptDraft.trim().isNotEmpty()) actions.sendText("effectsAiFreePrompt", promptDraft.trim())
                         }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -1703,11 +1710,91 @@ private fun AiTunerStudioBlock(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) { actions.send("effectsAiRegenerate", 0.0) }
+                            ) { if (!ai.busy) actions.send("effectsAiRegenerate", 0.0) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("重新生成", color = theme.text, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // 生成成功后：支持基于当前已生成配方连续追加微调
+            if (ai.hasRecipe) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(theme.card.copy(alpha = 0.36f))
+                        .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("还想怎么调？", color = theme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = followUpDraft,
+                        onValueChange = { followUpDraft = it.take(160) },
+                        placeholder = { Text("输入追加描述，例如：再温柔一点 / 人声再近一点 / 低频别那么猛", fontSize = 11.sp, color = theme.muted) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = theme.accent,
+                            unfocusedBorderColor = theme.line,
+                            focusedTextColor = theme.text,
+                            unfocusedTextColor = theme.text,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("再温柔一点", "人声再近一点", "低频别那么猛").forEach { tweak ->
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(theme.card)
+                                    .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        if (!ai.busy) {
+                                            followUpDraft = tweak
+                                            actions.sendText("effectsAiContinue", tweak)
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            ) {
+                                Text(tweak, color = theme.muted, fontSize = 10.5.sp)
+                            }
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.accent.copy(alpha = 0.14f))
+                            .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                val nextText = followUpDraft.trim()
+                                if (!ai.busy && nextText.isNotEmpty()) {
+                                    actions.sendText("effectsAiContinue", nextText)
+                                    followUpDraft = ""
+                                }
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (ai.busy) "正在微调..." else "继续调音",
+                            color = theme.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -1912,8 +1999,8 @@ private fun ProEntitlementCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(theme.card)
-            .border(1.dp, if (pro.isPro) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(16.dp))
-            .padding(12.dp),
+            .border(1.dp, if (expanded) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(16.dp))
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -1926,9 +2013,9 @@ private fun ProEntitlementCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (pro.isPro) "听屿音效 Pro · 已激活" else "听屿音效 Pro · 卡密与权益",
+                if (pro.isPro) "听屿音效 Pro · 已激活" else "听屿音效 Pro · 未激活",
                 color = theme.text,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.width(8.dp))
@@ -1939,23 +2026,23 @@ private fun ProEntitlementCard(
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(
-                    if (pro.isPro) "剩余 AI ${pro.aiCallsRemaining} 次" else "免费版",
+                    "剩余 AI ${pro.aiCallsRemaining} 次",
                     color = theme.accent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text(if (expanded) "收起 ▲" else "管理 ▼", color = theme.accent, fontSize = 12.sp)
+            Text(if (expanded) "收起 ▲" else "管理 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
 
         val expiryLabel = when {
-            !pro.isPro -> "当前可使用 10 段 EQ、6 种免费预设、小白本地调音与官方声境试听。"
-            pro.isLifetime -> "永久 Pro 权益生效中 · 含官方声境鲜明模式与声境工坊预留权益。"
-            pro.proExpiresAt > 0L -> "有效期至 ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(pro.proExpiresAt))} · 剩余 AI ${pro.aiCallsRemaining} 次"
-            else -> "Pro 权益生效中 · 剩余 AI ${pro.aiCallsRemaining} 次"
+            !pro.isPro -> "兑换卡密即可解锁官方声境鲜明模式与云端豆包 AI 调音权益。"
+            pro.isLifetime -> "永久 Pro 权益生效中，含官方声境鲜明模式与声境工坊预留权益。"
+            pro.proExpiresAt > 0L -> "有效期至 ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(pro.proExpiresAt))}，含官方声境鲜明模式与声境工坊预留权益。"
+            else -> "Pro 权益生效中，含官方声境鲜明模式与声境工坊预留权益。"
         }
-        Text(expiryLabel, color = theme.muted, fontSize = 11.sp, lineHeight = 15.sp)
+        Text(expiryLabel, color = theme.muted, fontSize = 11.5.sp, lineHeight = 16.sp)
 
         AnimatedVisibility(
             visible = expanded,

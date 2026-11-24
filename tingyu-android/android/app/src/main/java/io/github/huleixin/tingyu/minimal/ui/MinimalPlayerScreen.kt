@@ -710,7 +710,7 @@ internal fun MoreMenuPanel(
     ) {
         listOf(
             Triple("音质选择", qualityMode, MenuGlyph.AudioLines),
-            Triple("均衡器与音效", if (effectsOn) "已开启" else "已关闭", MenuGlyph.Sliders),
+            Triple("听屿音效", if (effectsOn) "已开启" else "已关闭", MenuGlyph.Sliders),
             Triple("播放器风格", "当前：经典极简", MenuGlyph.Tune),
             Triple("歌词工具", "", MenuGlyph.Captions),
             Triple("睡眠定时", "", MenuGlyph.Tune),

@@ -285,6 +285,7 @@ export type AudioSettingsState = {
     handleRunAiSimplePreset: (presetId: AiTunerSimplePresetId) => void;
     handleApplyAiFeedback: (feedbackId: AiTunerFeedbackId) => void;
     handleSubmitAiFreePrompt: (prompt: string) => Promise<void>;
+    handleContinueAiPrompt: (prompt: string) => Promise<void>;
     handleCancelAiGeneration: () => void;
     handleStartAiAbBlind: () => void;
     handleSwitchAiAbSlot: (slot: 'A' | 'B') => void;
@@ -311,6 +312,87 @@ export type AudioSettingsState = {
 };
 
 let activeAiAbortController: AbortController | null = null;
+
+async function runAiFreePromptGeneration(
+    get: () => AudioSettingsState,
+    set: (partial: Partial<AudioSettingsState>) => void,
+    rawPrompt: string,
+    continueFromCurrent: boolean,
+): Promise<void> {
+    const trimmed = rawPrompt.trim();
+    const session = get().aiTunerSession;
+    const currentEntry = getCurrentAiHistoryEntry(session);
+    const fallbackActive = get().soundRecipeCollection.recipes.find(
+        r => r.id === get().soundRecipeCollection.activeRecipeId && r.id !== 'builtin-flat',
+    ) ?? null;
+    const baseRecipe = continueFromCurrent ? (currentEntry?.recipe ?? fallbackActive) : null;
+    const isFollowUp = Boolean(continueFromCurrent && baseRecipe);
+
+    if (activeAiAbortController) {
+        activeAiAbortController.abort();
+    }
+    const controller = new AbortController();
+    activeAiAbortController = controller;
+    set({ aiTunerBusy: true, aiTunerError: null });
+
+    const targetChannel = isCapacitorAndroid() ? 'media3' : 'web_audio';
+    const useCloud = canUseCloudAiTuning(get().proEntitlement);
+    const recentHistory = session.history.slice(-2).flatMap(h => ([
+        { role: 'user' as const, content: h.prompt },
+        { role: 'assistant' as const, content: h.explanation },
+    ]));
+    const res = await requestAiTunerGeneration({
+        prompt: trimmed,
+        currentRecipe: baseRecipe,
+        continueFromCurrent: isFollowUp,
+        targetChannel,
+        remoteEnabled: useCloud,
+        preferNativeProBridge: useCloud && isCapacitorAndroid(),
+        history: recentHistory,
+        signal: controller.signal,
+    });
+    if (activeAiAbortController === controller) {
+        activeAiAbortController = null;
+    }
+    if (!res.ok) {
+        set({ aiTunerBusy: false, aiTunerError: res.message });
+        return;
+    }
+    const resolved = resolveAudioEqualizerSettings({
+        ...equalizerSettingsFromRecipe(res.recipe, get().audioEqualizerSettings, true),
+        headroomDb: res.recipe.params.headroomDb,
+        bypass: false,
+    });
+    writeStoredAudioEqualizerSettings(resolved);
+    const nextSession = pushAiTunerHistory({
+        ...session,
+        mode: 'free',
+        lastPrompt: isFollowUp ? session.lastPrompt : trimmed,
+        abSession: null,
+    }, {
+        prompt: trimmed,
+        explanation: res.explanation,
+        recipe: res.recipe,
+        sourceMode: res.sourceMode,
+    });
+    writeStoredAiTunerSession(nextSession);
+    const currentEnt = get().proEntitlement;
+    const nextEnt = (res.sourceMode === 'remote_ai' && typeof res.remainingQuota === 'number')
+        ? { ...currentEnt, aiCallsRemaining: Math.max(0, res.remainingQuota) }
+        : currentEnt;
+    if (nextEnt !== currentEnt) {
+        writeCachedProEntitlement(nextEnt);
+    }
+    set({
+        audioEqualizerSettings: resolved,
+        soundBypass: false,
+        aiTunerBusy: false,
+        aiTunerSession: nextSession,
+        proEntitlement: nextEnt,
+        aiTunerError: null,
+        aiTunerNotice: res.explanation,
+    });
+}
 
 export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     audioQuality: readStoredAudioQuality(),
@@ -776,72 +858,10 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         });
     },
     handleSubmitAiFreePrompt: async (prompt) => {
-        const trimmed = prompt.trim();
-        if (activeAiAbortController) {
-            activeAiAbortController.abort();
-        }
-        const controller = new AbortController();
-        activeAiAbortController = controller;
-        set({ aiTunerBusy: true, aiTunerError: null });
-
-        const session = get().aiTunerSession;
-        const currentEntry = getCurrentAiHistoryEntry(session);
-        const targetChannel = isCapacitorAndroid() ? 'media3' : 'web_audio';
-        const useCloud = get().preferCloudAi && canUseCloudAiTuning(get().proEntitlement);
-        const recentHistory = session.history.slice(-2).flatMap(h => ([
-            { role: 'user' as const, content: h.prompt },
-            { role: 'assistant' as const, content: h.explanation },
-        ]));
-        const res = await requestAiTunerGeneration({
-            prompt: trimmed,
-            currentRecipe: currentEntry?.recipe ?? null,
-            targetChannel,
-            remoteEnabled: useCloud,
-            preferNativeProBridge: useCloud && isCapacitorAndroid(),
-            history: recentHistory,
-            signal: controller.signal,
-        });
-        if (activeAiAbortController === controller) {
-            activeAiAbortController = null;
-        }
-        if (!res.ok) {
-            set({ aiTunerBusy: false, aiTunerError: res.message });
-            return;
-        }
-        const resolved = resolveAudioEqualizerSettings({
-            ...equalizerSettingsFromRecipe(res.recipe, get().audioEqualizerSettings, true),
-            headroomDb: res.recipe.params.headroomDb,
-            bypass: false,
-        });
-        writeStoredAudioEqualizerSettings(resolved);
-        const nextSession = pushAiTunerHistory({
-            ...session,
-            mode: 'free',
-            lastPrompt: trimmed,
-            abSession: null,
-        }, {
-            prompt: trimmed,
-            explanation: res.explanation,
-            recipe: res.recipe,
-            sourceMode: res.sourceMode,
-        });
-        writeStoredAiTunerSession(nextSession);
-        const currentEnt = get().proEntitlement;
-        const nextEnt = (res.sourceMode === 'remote_ai' && typeof res.remainingQuota === 'number')
-            ? { ...currentEnt, aiCallsRemaining: Math.max(0, res.remainingQuota) }
-            : currentEnt;
-        if (nextEnt !== currentEnt) {
-            writeCachedProEntitlement(nextEnt);
-        }
-        set({
-            audioEqualizerSettings: resolved,
-            soundBypass: false,
-            aiTunerBusy: false,
-            aiTunerSession: nextSession,
-            proEntitlement: nextEnt,
-            aiTunerError: null,
-            aiTunerNotice: res.explanation,
-        });
+        await runAiFreePromptGeneration(get, set, prompt, false);
+    },
+    handleContinueAiPrompt: async (prompt) => {
+        await runAiFreePromptGeneration(get, set, prompt, true);
     },
     handleCancelAiGeneration: () => {
         if (activeAiAbortController) {
@@ -1013,7 +1033,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         writeStoredSoundRecipeCollection(res.state);
         set({
             soundRecipeCollection: res.state,
-            aiTunerNotice: `已保存 AI 配方「${res.recipe.name}」，之后随时免费使用，零 Token 消耗。`,
+            aiTunerNotice: `已保存「${res.recipe.name}」，可随时在「我的音效配方」中使用。`,
         });
         return { ok: true, recipe: res.recipe };
     },
@@ -1040,9 +1060,11 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             const ent = await TingyuProPlugin.getStatus();
             if (!ent || typeof ent !== 'object') return;
             writeCachedProEntitlement(ent);
+            const cloudReady = canUseCloudAiTuning(ent);
             set((state) => ({
                 proEntitlement: ent,
-                aiTunerError: canUseCloudAiTuning(ent) ? null : state.aiTunerError,
+                preferCloudAi: cloudReady,
+                aiTunerError: cloudReady ? null : state.aiTunerError,
             }));
         } catch {
             // 非原生或插件不可用时保留本地缓存快照。
@@ -1065,6 +1087,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             set((state) => ({
                 proBusy: false,
                 proEntitlement: res.entitlement,
+                preferCloudAi: cloudReady,
                 proRecoveryCode: res.recoveryCode || get().proRecoveryCode,
                 proNotice: notice,
                 proError: null,
@@ -1091,6 +1114,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             set((state) => ({
                 proBusy: false,
                 proEntitlement: res.entitlement,
+                preferCloudAi: cloudReady,
                 proNotice: 'Pro 权益与 AI 额度已恢复到当前设备。',
                 proError: null,
                 aiTunerError: cloudReady ? null : state.aiTunerError,
@@ -1112,6 +1136,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
                 set((state) => ({
                     proBusy: false,
                     proEntitlement: res.entitlement,
+                    preferCloudAi: cloudReady,
                     proNotice: '已同步最新 Pro 权益与 AI 额度。',
                     aiTunerError: cloudReady ? null : state.aiTunerError,
                 }));

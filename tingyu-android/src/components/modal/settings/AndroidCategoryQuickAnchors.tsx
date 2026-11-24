@@ -22,6 +22,7 @@ import type { Theme } from '../../../types';
 import { isAndroidNativeRuntime } from '../../../utils/platform';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
+import { resolveDisplaySoundEffectName } from '../../../audio/soundRecipe';
 import { QUALITY_LABELS } from '../../../stores/useAudioToolsStore';
 import { useSleepTimerStore } from '../../../stores/useSleepTimerStore';
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
@@ -71,6 +72,11 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
     const setAudioQuality = useAudioSettingsStore(state => state.setAudioQuality);
     const eqSettings = useAudioSettingsStore(state => state.audioEqualizerSettings);
     const setEqSettings = useAudioSettingsStore(state => state.handleSetAudioEqualizerSettings);
+    const soundRecipeCollection = useAudioSettingsStore(state => state.soundRecipeCollection);
+    const activeSoundRecipe = soundRecipeCollection.recipes.find(
+        r => r.id === soundRecipeCollection.activeRecipeId,
+    ) ?? null;
+    const displaySoundEffectName = resolveDisplaySoundEffectName(eqSettings, activeSoundRecipe);
 
     const keepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.keepScreenOnEnabled);
     const setKeepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.setKeepScreenOnEnabled);
@@ -229,19 +235,19 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </div>
             </div>
 
-            {/* 3. 均衡器与听屿音效（音质与音效分类：内联总开关 + 复杂编辑器入口） */}
+            {/* 3. 听屿音效（音质与音效分类：内联总开关 + 听屿音效入口） */}
             <div data-settings-anchor="audioEffectsQuick" data-settings-layout="column">
-                <SettingsSectionHeading icon={SlidersHorizontal} label={copy('均衡器与听屿音效', 'Equalizer & sound effects')} />
+                <SettingsSectionHeading icon={SlidersHorizontal} label={copy('听屿音效', 'Tingyu Sound')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
                     <SettingsRow
-                        title={copy('启用均衡器与音效处理', 'Enable equalizer & audio effects')}
-                        description={copy(`当前预设：${eqSettings.preset.toUpperCase()}`, `Current preset: ${eqSettings.preset.toUpperCase()}`)}
+                        title={copy('启用听屿音效', 'Enable Tingyu Sound')}
+                        description={copy(`当前音效：${displaySoundEffectName}`, `Current effect: ${displaySoundEffectName}`)}
                         dividerClass={dividerClass}
                         control={
                             <SettingsToggle
                                 checked={eqSettings.enabled}
                                 onChange={() => setEqSettings({ ...eqSettings, enabled: !eqSettings.enabled })}
-                                ariaLabel={copy('启用均衡器与音效处理', 'Enable equalizer & audio effects')}
+                                ariaLabel={copy('启用听屿音效', 'Enable Tingyu Sound')}
                                 offClass={toggleOffBackgroundClass}
                                 onColor={theme?.secondaryColor}
                             />
@@ -257,10 +263,10 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                         <div className="flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
                             <div className="space-y-1 min-w-0" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                                 <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                    {copy('打开均衡器与音效编辑器', 'Open equalizer & effects editor')}
+                                    {copy('听屿音效', 'Tingyu Sound')}
                                 </div>
                                 <div className="text-xs opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
-                                    {copy('调节 10 段频谱增益、声场宽度、空间混响、动态增强与高低通滤波', 'Adjust 10-band EQ, stereo width, reverb, punch and filters')}
+                                    {copy('查看官方 Pro 声境、AI 调音师、个人配方与十段均衡调节', 'Official Pro soundscapes, AI tuner, recipes & 10-band EQ')}
                                 </div>
                             </div>
                             <ChevronRight size={18} className="shrink-0 opacity-55" />

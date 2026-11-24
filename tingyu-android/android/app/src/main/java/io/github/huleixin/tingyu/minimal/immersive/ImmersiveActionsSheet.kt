@@ -29,7 +29,7 @@ internal fun ImmersiveActionsSheet(
                 Triple("播放器风格", "当前：沉浸极简", onOpenStyle),
                 Triple("定时关闭", "", onSleep),
                 Triple("音质与音频信息", "", { onTools("quality") }),
-                Triple("均衡器与音效", "", { onTools("effects") }),
+                Triple("听屿音效", "", { onTools("effects") }),
                 Triple("歌词设置", "", { onTools("lyrics") }),
                 Triple("播放设置", "", { commands.openPlaybackSettings(); Unit }),
             ).forEach { (title, subtitle, action) ->

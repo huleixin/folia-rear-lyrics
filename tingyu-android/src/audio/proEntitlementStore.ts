@@ -89,7 +89,7 @@ export const canUseCloudAiTuning = (ent: ProEntitlementSnapshot, nowMs = Date.no
 
 export const resolveCloudAiUnavailableReason = (ent: ProEntitlementSnapshot, nowMs = Date.now()): string => {
     if (!isProActive(ent, nowMs) && !ent.isInternalTester) {
-        return '当前未激活 Pro 权益或内部测试白名单，无法使用云端豆包 AI。';
+        return '请先兑换 Pro 卡密或加入内部测试白名单，且确保剩余 AI 额度大于 0。';
     }
     if (ent.aiCallsRemaining <= 0) {
         return '当前账户剩余云端 AI 调音额度为 0 次，可使用本地智能调音或联系管理员补充额度。';

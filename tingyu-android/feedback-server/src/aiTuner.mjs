@@ -402,7 +402,25 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         })).filter(h => h.content)
         : [];
 
-    const systemPrompt = `${SYSTEM_PROMPT_TEMPLATE}\n目标通道: ${targetChannel}。`;
+    // 可选：连续追加调音携带当前生效配方摘要，确保豆包基于当前配方做增量微调而非重头再来
+    let baseRecipeSummary = '';
+    if (body?.baseRecipe && typeof body.baseRecipe === 'object' && Array.isArray(body.baseRecipe.gains) && body.baseRecipe.gains.length === 10) {
+        const cleanGains = body.baseRecipe.gains.map(g => Math.max(-9, Math.min(9, Number(Number(g || 0).toFixed(1)))));
+        const cleanEff = {};
+        if (body.baseRecipe.effects && typeof body.baseRecipe.effects === 'object') {
+            for (const [k, b] of Object.entries(ALLOWED_EFFECT_BOUNDS)) {
+                const rawVal = Number(body.baseRecipe.effects[k]);
+                if (Number.isFinite(rawVal)) {
+                    cleanEff[k] = Math.max(b.min, Math.min(b.max, b.round ? Math.round(rawVal) : Number(rawVal.toFixed(3))));
+                }
+            }
+        }
+        const safeName = String(body.baseRecipe.name || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 32);
+        baseRecipeSummary = JSON.stringify({ name: safeName, gains: cleanGains, effects: cleanEff }).slice(0, 360);
+    }
+
+    const systemPrompt = `${SYSTEM_PROMPT_TEMPLATE}\n目标通道: ${targetChannel}。`
+        + (baseRecipeSummary ? `\n当前配方基线（请在此基础上按用户最新追加要求微调，不得推翻重来）：${baseRecipeSummary}` : '');
     const estimatedInputTokens = estimateConservativeTokens(systemPrompt)
         + estimateConservativeTokens(prompt)
         + safeHistory.reduce((sum, h) => sum + estimateConservativeTokens(h.content) + 12, 0)
