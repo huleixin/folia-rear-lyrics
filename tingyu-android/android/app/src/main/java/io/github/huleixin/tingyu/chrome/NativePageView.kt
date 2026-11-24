@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +53,10 @@ internal typealias PageAction = (String, String, Double) -> Unit
             }
             when {
                 padWindow.settingsDualPane && page.id == "settings" && settingsRootPage?.isSettingsCatalogPage() == true && !page.isFullscreenSettingsEditor() -> {
-                    Row(Modifier.fillMaxSize().padding(start = if (padWindow.expanded) 104.dp else 0.dp)) {
+                    // Document pages paint only the detail pane; keep the directory and rail gutter
+                    // opaque during window changes so backdrop layers cannot retain old rows.
+                    Row(Modifier.fillMaxSize().background(Brush.verticalGradient(colors)).clipToBounds()
+                        .padding(start = if (padWindow.expanded) 104.dp else 0.dp)) {
                         NativeSettingsCatalogPage(settingsRootPage, Modifier.width((padWindow.settingsDirectoryWidth + 24f).coerceIn(280f, 320f).dp).fillMaxHeight(),
                             splitPane = true, activeAction = settingsActiveAction, showBack = false, action = settingsSelect)
                         Box(Modifier.weight(1f).fillMaxHeight().background(Brush.verticalGradient(colors)), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
