@@ -89,6 +89,9 @@ export type NativeToolsSnapshot = {
         effects: Record<string, number>;
         activeRecipeId: string;
         activeIntensity: number;
+        styleMode: 'natural' | 'vivid';
+        vintageVinylNoise: boolean;
+        headroomDb: number;
         bypass: boolean;
         officialSoundscapes: { id: string; name: string; englishName: string; accentHint: string; tagline: string }[];
         userRecipes: { id: string; name: string }[];
@@ -224,6 +227,9 @@ function buildEffectsSnapshot() {
         effects,
         activeRecipeId: collection.activeRecipeId,
         activeIntensity: collection.activeIntensity,
+        styleMode: collection.activeStyleMode,
+        vintageVinylNoise: collection.vintageVinylNoise,
+        headroomDb: eq.headroomDb ?? 0,
         bypass: state.soundBypass,
         officialSoundscapes: OFFICIAL_SOUNDSCAPE_METAS.map(m => ({
             id: m.id,
@@ -486,6 +492,20 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             const store = useAudioSettingsStore.getState();
             store.handleSetSoundRecipeIntensity(Math.min(100, Math.max(0, value)) / 100);
             lastSent = '';
+            return true;
+        }
+        case 'effectsStyleMode': {
+            const store = useAudioSettingsStore.getState();
+            store.handleSetSoundscapeStyleMode(value >= 1 ? 'vivid' : 'natural');
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'effectsVintageNoise': {
+            const store = useAudioSettingsStore.getState();
+            store.handleToggleVintageVinylNoise(!store.soundRecipeCollection.vintageVinylNoise);
+            lastSent = '';
+            syncNativeTools();
             return true;
         }
         case 'effectsSaveCustom': {

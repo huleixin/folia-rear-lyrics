@@ -20,6 +20,7 @@ import {
     scaleSoundRecipeIntensity,
     type SoundRecipe,
 } from '../audio/soundRecipe';
+import { resolveOfficialSoundscapeVariant, type SoundscapeStyleMode } from '../audio/officialSoundscapes';
 import { validateAndSanitizeSoundRecipe, type TuningTrustLevel } from '../audio/safeTuningEngine';
 import {
     deleteSoundRecipeFromCollection,
@@ -227,6 +228,8 @@ export type AudioSettingsState = {
         options?: { trust?: TuningTrustLevel; intensity?: number },
     ) => { ok: boolean; error?: string; warnings?: string[] };
     handleSetSoundRecipeIntensity: (intensity: number) => void;
+    handleSetSoundscapeStyleMode: (mode: SoundscapeStyleMode) => void;
+    handleToggleVintageVinylNoise: (enabled: boolean) => void;
     handleSaveActiveAsCustomRecipe: (name?: string) => { ok: boolean; error?: string; recipe?: SoundRecipe };
     handleSaveSoundRecipe: (
         recipeInput: unknown,
@@ -412,7 +415,12 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         const intensity = typeof options.intensity === 'number' && Number.isFinite(options.intensity)
             ? Math.min(1, Math.max(0, options.intensity))
             : 1;
-        const scaled = scaleSoundRecipeIntensity(checked.recipe, intensity);
+        const variant = resolveOfficialSoundscapeVariant(
+            checked.recipe,
+            collection.activeStyleMode,
+            { vintageVinylNoise: collection.vintageVinylNoise },
+        );
+        const scaled = scaleSoundRecipeIntensity(variant, intensity);
         const nextCollection: SoundRecipeCollectionState = {
             ...collection,
             previousRecipeId: collection.activeRecipeId !== checked.recipe.id ? collection.activeRecipeId : collection.previousRecipeId,
@@ -434,7 +442,12 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         const collection = get().soundRecipeCollection;
         const active = collection.recipes.find(r => r.id === collection.activeRecipeId);
         if (!active) return;
-        const scaled = scaleSoundRecipeIntensity(active, clamped);
+        const variant = resolveOfficialSoundscapeVariant(
+            active,
+            collection.activeStyleMode,
+            { vintageVinylNoise: collection.vintageVinylNoise },
+        );
+        const scaled = scaleSoundRecipeIntensity(variant, clamped);
         const nextCollection: SoundRecipeCollectionState = {
             ...collection,
             activeIntensity: clamped,
@@ -448,12 +461,67 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         writeStoredSoundRecipeCollection(nextCollection);
         set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection });
     },
+    handleSetSoundscapeStyleMode: (mode) => {
+        const nextMode: SoundscapeStyleMode = mode === 'vivid' ? 'vivid' : 'natural';
+        const collection = get().soundRecipeCollection;
+        const active = collection.recipes.find(r => r.id === collection.activeRecipeId);
+        const nextCollection: SoundRecipeCollectionState = { ...collection, activeStyleMode: nextMode };
+        if (!active) {
+            writeStoredSoundRecipeCollection(nextCollection);
+            set({ soundRecipeCollection: nextCollection });
+            return;
+        }
+        const variant = resolveOfficialSoundscapeVariant(
+            active,
+            nextMode,
+            { vintageVinylNoise: collection.vintageVinylNoise },
+        );
+        const scaled = scaleSoundRecipeIntensity(variant, collection.activeIntensity);
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(scaled, get().audioEqualizerSettings, get().audioEqualizerSettings.enabled),
+            headroomDb: scaled.params.headroomDb,
+            bypass: get().soundBypass,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection });
+    },
+    handleToggleVintageVinylNoise: (enabled) => {
+        const collection = get().soundRecipeCollection;
+        const nextCollection: SoundRecipeCollectionState = { ...collection, vintageVinylNoise: enabled };
+        const active = collection.recipes.find(r => r.id === collection.activeRecipeId);
+        if (!active || active.id !== 'official-vintage') {
+            writeStoredSoundRecipeCollection(nextCollection);
+            set({ soundRecipeCollection: nextCollection });
+            return;
+        }
+        const variant = resolveOfficialSoundscapeVariant(
+            active,
+            collection.activeStyleMode,
+            { vintageVinylNoise: enabled },
+        );
+        const scaled = scaleSoundRecipeIntensity(variant, collection.activeIntensity);
+        const resolved = resolveAudioEqualizerSettings({
+            ...equalizerSettingsFromRecipe(scaled, get().audioEqualizerSettings, get().audioEqualizerSettings.enabled),
+            headroomDb: scaled.params.headroomDb,
+            bypass: get().soundBypass,
+        });
+        writeStoredAudioEqualizerSettings(resolved);
+        writeStoredSoundRecipeCollection(nextCollection);
+        set({ audioEqualizerSettings: resolved, soundRecipeCollection: nextCollection });
+    },
     handleSaveActiveAsCustomRecipe: (name) => {
         const collection = get().soundRecipeCollection;
         const active = collection.recipes.find(r => r.id === collection.activeRecipeId);
         if (!active) return { ok: false, error: 'recipe_not_found' };
-        const scaled = scaleSoundRecipeIntensity(active, collection.activeIntensity);
-        const customName = name?.trim() || `${active.name.replace(/\s+(Galaxy|Pulse|Whisper|Vintage)$/i, '')} · 我的配方`;
+        const variant = resolveOfficialSoundscapeVariant(
+            active,
+            collection.activeStyleMode,
+            { vintageVinylNoise: collection.vintageVinylNoise },
+        );
+        const scaled = scaleSoundRecipeIntensity(variant, collection.activeIntensity);
+        const modeTag = collection.activeStyleMode === 'vivid' ? '鲜明' : '自然';
+        const customName = name?.trim() || `${active.name.replace(/\s+(Galaxy|Pulse|Whisper|Vintage)$/i, '')}(${modeTag}) · 我的配方`;
         const copy = cloneSoundRecipe(scaled, { name: customName, source: 'user', tier: 'user_custom' });
         const res = saveSoundRecipeToCollection(collection, copy, { trust: 'user_explicit', setActive: true });
         if (!res.ok) return res;

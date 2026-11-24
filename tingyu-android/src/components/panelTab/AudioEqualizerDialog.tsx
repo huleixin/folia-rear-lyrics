@@ -46,6 +46,8 @@ const AudioEqualizerDialog: React.FC<AudioEqualizerDialogProps> = ({ isDaylight,
     const setSoundBypass = useAudioSettingsStore(state => state.handleSetSoundBypass);
     const applySoundRecipe = useAudioSettingsStore(state => state.handleApplySoundRecipe);
     const setRecipeIntensity = useAudioSettingsStore(state => state.handleSetSoundRecipeIntensity);
+    const setStyleMode = useAudioSettingsStore(state => state.handleSetSoundscapeStyleMode);
+    const toggleVintageNoise = useAudioSettingsStore(state => state.handleToggleVintageVinylNoise);
     const saveActiveAsCustom = useAudioSettingsStore(state => state.handleSaveActiveAsCustomRecipe);
     const deleteUserRecipe = useAudioSettingsStore(state => state.handleDeleteSoundRecipe);
     const restoreDefaultRecipe = useAudioSettingsStore(state => state.handleRestoreDefaultSoundRecipe);
@@ -277,12 +279,23 @@ const AudioEqualizerDialog: React.FC<AudioEqualizerDialogProps> = ({ isDaylight,
                 styles={styles}
                 activeRecipeId={soundRecipeCollection.activeRecipeId}
                 activeIntensity={soundRecipeCollection.activeIntensity}
+                styleMode={soundRecipeCollection.activeStyleMode}
+                vintageVinylNoise={soundRecipeCollection.vintageVinylNoise}
+                headroomDb={draft.headroomDb ?? 0}
                 soundBypass={soundBypass}
                 equalizerEnabled={draft.enabled}
                 userRecipes={userSavedRecipes}
                 showProControls={showProControls}
                 onSelectOfficial={handleSelectOfficial}
                 onChangeIntensity={handleChangeIntensity}
+                onChangeStyleMode={(mode) => {
+                    setStyleMode(mode);
+                    syncDraftFromStore();
+                }}
+                onToggleVintageNoise={() => {
+                    toggleVintageNoise(!soundRecipeCollection.vintageVinylNoise);
+                    syncDraftFromStore();
+                }}
                 onSaveAsCustom={handleSaveAsCustom}
                 onSelectUserRecipe={handleSelectUserRecipe}
                 onDeleteUserRecipe={(id) => {

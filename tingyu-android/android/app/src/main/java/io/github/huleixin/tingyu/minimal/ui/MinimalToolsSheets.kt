@@ -588,7 +588,7 @@ fun MinimalEffectsSheet(
                 }
             }
 
-            // 2. 优先展示「官方 Pro 声境」四款卡片（两行两列，无需下拉即可直达）。
+            // 2. 优先展示「官方 Pro 声境」四款卡片（两行两列，无需下拉即可直达）+「自然 / 鲜明」双模式切换。
             if (effects.officialSoundscapes.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("官方 Pro 声境", color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -600,6 +600,36 @@ fun MinimalEffectsSheet(
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text("PRO · 限时全免试听", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(theme.card)
+                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        listOf("natural" to "自然", "vivid" to "鲜明").forEachIndexed { modeIdx, (modeKey, modeLabel) ->
+                            val isModeSelected = effects.styleMode == modeKey
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (isModeSelected) theme.accent.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { actions.send("effectsStyleMode", modeIdx.toDouble()) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    modeLabel,
+                                    color = if (isModeSelected) theme.accent else theme.muted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isModeSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
                     }
                 }
                 effects.officialSoundscapes.chunked(2).forEachIndexed { rowIdx, pair ->
@@ -643,18 +673,26 @@ fun MinimalEffectsSheet(
                 }
             }
 
-            // 选中官方声境详情：声境强度滑杆 + 另存为个人配方。
+            // 选中官方声境详情：声境强度滑杆 + 黄金年代底噪可选开关 + 另存为个人配方。
             if (activeOfficial != null && effects.enabled) {
                 ToolsCard(theme) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
+                            val modeLabel = if (effects.styleMode == "vivid") "鲜明" else "自然"
                             Text(
-                                "${activeOfficial.name} ${activeOfficial.englishName}" + if (effects.bypass) "（原声对比旁路中）" else "",
+                                "${activeOfficial.name} · $modeLabel" + if (effects.bypass) "（原声对比旁路中）" else "",
                                 color = theme.text,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(activeOfficial.tagline, color = theme.muted, fontSize = 11.sp)
+                            if (effects.headroomDb < 0f) {
+                                Text(
+                                    "已保留 ${String.format("%.1f", effects.headroomDb)} dB 防削波余量（原声 A/B 为真实 0 dB 直通）",
+                                    color = theme.muted.copy(alpha = 0.85f),
+                                    fontSize = 10.5.sp,
+                                )
+                            }
                         }
                         Box(
                             Modifier
@@ -691,6 +729,30 @@ fun MinimalEffectsSheet(
                             actions.send("effectsIntensity", (localIntensity * 100).roundToInt().toDouble())
                         },
                     )
+                    if (activeOfficial.id == "official-vintage") {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (effects.vintageVinylNoise) theme.accent.copy(alpha = 0.10f) else theme.card)
+                                .border(1.dp, if (effects.vintageVinylNoise) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(10.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { actions.send("effectsVintageNoise", 0.0) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("黑胶轻氛围底噪（默认关闭）", color = theme.text, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                if (effects.vintageVinylNoise) "已开启" else "已关闭",
+                                color = if (effects.vintageVinylNoise) theme.accent else theme.muted,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
 

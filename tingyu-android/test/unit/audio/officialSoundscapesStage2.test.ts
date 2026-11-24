@@ -146,7 +146,7 @@ describe('听屿音效 Pro 第二阶段：四大官方 Pro 声境与完整音效
         act(() => {
             findButton('另存为个人配方')?.click();
         });
-        expect(bodyText()).toContain('银河漫游 · 我的配方');
+        expect(bodyText()).toContain('银河漫游(自然) · 我的配方');
 
         act(() => {
             useAudioSettingsStore.getState().closeAudioEqualizer();

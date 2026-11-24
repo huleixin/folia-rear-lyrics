@@ -13,7 +13,7 @@ import {
     type SoundRecipe,
     type SoundRecipeTier,
 } from './soundRecipe';
-import { OFFICIAL_PRO_SOUNDSCAPES, isOfficialSoundscapeId } from './officialSoundscapes';
+import { OFFICIAL_PRO_SOUNDSCAPES, isOfficialSoundscapeId, type SoundscapeStyleMode } from './officialSoundscapes';
 import {
     validateAndSanitizeSoundRecipe,
     type TuningTrustLevel,
@@ -30,6 +30,10 @@ export type SoundRecipeCollectionState = {
     previousRecipeId: string | null;
     /** 当前配方应用强度 [0, 1]，默认 1 */
     activeIntensity: number;
+    /** 官方声境风格模式：自然（默认）或 鲜明 */
+    activeStyleMode: SoundscapeStyleMode;
+    /** 黄金年代可选黑胶氛围底噪，默认关闭 */
+    vintageVinylNoise: boolean;
     recipes: SoundRecipe[];
 };
 
@@ -75,6 +79,8 @@ export const createInitialSoundRecipeCollection = (
         activeRecipeId,
         previousRecipeId: null,
         activeIntensity: 1,
+        activeStyleMode: 'natural',
+        vintageVinylNoise: false,
         recipes,
     };
 };
@@ -112,6 +118,8 @@ export const readStoredSoundRecipeCollection = (
             activeRecipeId: activeExists ? parsed.activeRecipeId! : DEFAULT_SOUND_RECIPE_ID,
             previousRecipeId: prevExists ? parsed.previousRecipeId! : null,
             activeIntensity: rawIntensity,
+            activeStyleMode: parsed.activeStyleMode === 'vivid' ? 'vivid' : 'natural',
+            vintageVinylNoise: parsed.vintageVinylNoise === true,
             recipes,
         };
     } catch {

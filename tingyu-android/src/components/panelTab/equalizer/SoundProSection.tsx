@@ -16,6 +16,7 @@ import {
     OFFICIAL_SOUNDSCAPE_METAS,
     isOfficialSoundscapeId,
     type OfficialSoundscapeId,
+    type SoundscapeStyleMode,
 } from '../../../audio/officialSoundscapes';
 import type { SoundRecipe } from '../../../audio/soundRecipe';
 import type { EqualizerStyles } from './equalizerStyles';
@@ -27,12 +28,17 @@ type SoundProSectionProps = {
     styles: EqualizerStyles;
     activeRecipeId: string;
     activeIntensity: number;
+    styleMode: SoundscapeStyleMode;
+    vintageVinylNoise: boolean;
+    headroomDb: number;
     soundBypass: boolean;
     equalizerEnabled: boolean;
     userRecipes: SoundRecipe[];
     showProControls: boolean;
     onSelectOfficial: (id: OfficialSoundscapeId) => void;
     onChangeIntensity: (intensity: number) => void;
+    onChangeStyleMode: (mode: SoundscapeStyleMode) => void;
+    onToggleVintageNoise: () => void;
     onSaveAsCustom: () => void;
     onSelectUserRecipe: (recipe: SoundRecipe) => void;
     onDeleteUserRecipe: (id: string) => void;
@@ -51,12 +57,17 @@ export const SoundProSection: React.FC<SoundProSectionProps> = ({
     styles,
     activeRecipeId,
     activeIntensity,
+    styleMode,
+    vintageVinylNoise,
+    headroomDb,
     soundBypass,
     equalizerEnabled,
     userRecipes,
     showProControls,
     onSelectOfficial,
     onChangeIntensity,
+    onChangeStyleMode,
+    onToggleVintageNoise,
     onSaveAsCustom,
     onSelectUserRecipe,
     onDeleteUserRecipe,
@@ -89,19 +100,41 @@ export const SoundProSection: React.FC<SoundProSectionProps> = ({
                             PRO · 限时全免试听
                         </span>
                     </div>
-                    <button
-                        type="button"
-                        onClick={onToggleProControls}
-                        className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${styles.buttonClass}`}
-                        style={showProControls ? {
-                            color: styles.selectedAccentColor,
-                            borderColor: colorWithAlpha(styles.selectedAccentColor, 0.45),
-                            backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.1),
-                        } : undefined}
-                    >
-                        <SlidersHorizontal size={12} />
-                        {showProControls ? '收起专业调音' : '专业调音'}
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <div className={`inline-flex rounded-full border p-0.5 ${styles.surfaceClass}`}>
+                            {(['natural', 'vivid'] as const).map((modeKey) => {
+                                const selectedMode = styleMode === modeKey;
+                                return (
+                                    <button
+                                        key={modeKey}
+                                        type="button"
+                                        onClick={() => onChangeStyleMode(modeKey)}
+                                        aria-pressed={selectedMode}
+                                        className="rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+                                        style={selectedMode ? {
+                                            color: styles.selectedAccentColor,
+                                            backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.16),
+                                        } : undefined}
+                                    >
+                                        {modeKey === 'natural' ? '自然' : '鲜明'}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={onToggleProControls}
+                            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${styles.buttonClass}`}
+                            style={showProControls ? {
+                                color: styles.selectedAccentColor,
+                                borderColor: colorWithAlpha(styles.selectedAccentColor, 0.45),
+                                backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.1),
+                            } : undefined}
+                        >
+                            <SlidersHorizontal size={12} />
+                            {showProControls ? '收起专业调音' : '专业调音'}
+                        </button>
+                    </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -178,8 +211,13 @@ export const SoundProSection: React.FC<SoundProSectionProps> = ({
                                 {soundBypass ? '（原声对比旁路中）' : ''}
                             </div>
                             <div className={`mt-0.5 text-[11px] ${styles.inactiveText}`}>
-                                {activeOfficial.description}
+                                {styleMode === 'vivid' ? activeOfficialMeta.vividHint : activeOfficialMeta.naturalHint}
                             </div>
+                            {headroomDb < 0 ? (
+                                <div className={`mt-0.5 text-[10px] ${styles.inactiveText}`}>
+                                    已保留 {headroomDb.toFixed(1)} dB 防削波余量（原声 A/B 为真实 0 dB 直通）
+                                </div>
+                            ) : null}
                         </div>
                         <button
                             type="button"
@@ -210,6 +248,23 @@ export const SoundProSection: React.FC<SoundProSectionProps> = ({
                             {Math.round(activeIntensity * 100)}%
                         </span>
                     </div>
+
+                    {activeOfficial.id === 'official-vintage' ? (
+                        <button
+                            type="button"
+                            onClick={onToggleVintageNoise}
+                            aria-pressed={vintageVinylNoise}
+                            className={`mt-2.5 flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-[11px] transition-colors ${styles.buttonClass}`}
+                            style={vintageVinylNoise ? {
+                                color: styles.selectedAccentColor,
+                                borderColor: colorWithAlpha(styles.selectedAccentColor, 0.45),
+                                backgroundColor: colorWithAlpha(styles.selectedAccentColor, 0.1),
+                            } : undefined}
+                        >
+                            <span>黑胶轻氛围底噪（默认关闭）</span>
+                            <span className="font-semibold">{vintageVinylNoise ? '已开启' : '已关闭'}</span>
+                        </button>
+                    ) : null}
                 </div>
             ) : null}
 

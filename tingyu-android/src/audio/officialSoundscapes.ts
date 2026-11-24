@@ -14,12 +14,16 @@ export type OfficialSoundscapeId =
     | 'official-whisper'
     | 'official-vintage';
 
+export type SoundscapeStyleMode = 'natural' | 'vivid';
+
 export type OfficialSoundscapeMeta = {
     id: OfficialSoundscapeId;
     name: string;
     englishName: string;
     tagline: string;
     accentHint: string;
+    naturalHint: string;
+    vividHint: string;
 };
 
 const withEffects = (overrides: Partial<AudioEffectSettings>): AudioEffectSettings => ({
@@ -66,6 +70,8 @@ export const OFFICIAL_SOUNDSCAPE_METAS: readonly OfficialSoundscapeMeta[] = [
         englishName: 'Galaxy',
         tagline: '空间舒展、清澈通透，适度拓宽立体声场',
         accentHint: '开阔声场 · 空气感',
+        naturalHint: '自然舒展的立体声场与清澈泛音',
+        vividHint: '更宽广的空间感与空气延展（保留防削波余量）',
     },
     {
         id: 'official-pulse',
@@ -73,6 +79,8 @@ export const OFFICIAL_SOUNDSCAPE_METAS: readonly OfficialSoundscapeMeta[] = [
         englishName: 'Pulse',
         tagline: '低频下潜有力、节奏分明，抑制中低频轰头',
         accentHint: '紧致低频 · 律动',
+        naturalHint: '紧致低频下潜与适度动态冲击',
+        vividHint: '更强低频瞬态与清晰节奏分离度',
     },
     {
         id: 'official-whisper',
@@ -80,13 +88,17 @@ export const OFFICIAL_SOUNDSCAPE_METAS: readonly OfficialSoundscapeMeta[] = [
         englishName: 'Whisper',
         tagline: '人声贴耳温润、齿音柔和，适合抒情与清唱',
         accentHint: '温润人声 · 亲近',
+        naturalHint: '温润近场人声与柔和极高频过渡',
+        vividHint: '更贴耳的人声结像与柔和背景聚焦',
     },
     {
         id: 'official-vintage',
         name: '黄金年代',
         englishName: 'Vintage',
-        tagline: '轻度模拟饱和与胶片微暖染色，避免过度失真与底噪',
+        tagline: '轻度模拟饱和与胶片微暖染色，默认零底噪',
         accentHint: '模拟暖色 · 复古',
+        naturalHint: '微暖模拟饱和与柔和滚降（默认零底噪）',
+        vividHint: '更浓郁的胶片温润染色与带宽收束（仍默认零底噪）',
     },
 ];
 
@@ -139,7 +151,7 @@ export const OFFICIAL_PRO_SOUNDSCAPES: readonly SoundRecipe[] = [
     buildOfficialRecipe(
         'official-vintage',
         '黄金年代 Vintage',
-        '轻度模拟饱和、微弱磁带抖晃与柔和滚降，保留温暖复古染色而无明显底噪。',
+        '轻度模拟饱和与微弱磁带温润染色，默认关闭底噪与 BitCrush，避免误判为故障噪声。',
         [-1.5, 0.5, 2, 2, 1.5, 1, 0, -1.5, -3.5, -5.5],
         withEffects({
             highpass: 75,
@@ -147,14 +159,100 @@ export const OFFICIAL_PRO_SOUNDSCAPES: readonly SoundRecipe[] = [
             drive: 0.22,
             crush: 0,
             wow: 0.14,
-            noise: 0.06,
+            noise: 0,
             width: 0.85,
             space: 0.18,
             punch: 0.28,
         }),
-        '有意保留极低底噪（6%）与零 BitCrush，避免引入粗糙数码失真。',
+        '默认零底噪（noise=0）与零 BitCrush，可在需要时手动开启轻度黑胶氛围。',
     ),
 ];
+
+export const OFFICIAL_PRO_VIVID_VARIANTS: Record<OfficialSoundscapeId, { gains: number[]; effects: AudioEffectSettings }> = {
+    'official-galaxy': {
+        gains: [-1.5, -0.5, 0, -1, -1.5, 0, 2, 3.5, 4.5, 4],
+        effects: withEffects({
+            highpass: 40,
+            lowpass: 20000,
+            drive: 0.06,
+            width: 1.6,
+            space: 0.62,
+            punch: 0.18,
+        }),
+    },
+    'official-pulse': {
+        gains: [6.5, 5.5, 2.5, -2.5, -2, 0, 2, 3.5, 2.5, 1],
+        effects: withEffects({
+            highpass: 28,
+            lowpass: 19000,
+            drive: 0.14,
+            width: 1.24,
+            space: 0.12,
+            punch: 0.62,
+        }),
+    },
+    'official-whisper': {
+        gains: [-3, -1.5, 0, 1.5, 3, 4.5, 3.5, 1.5, -1, -2.5],
+        effects: withEffects({
+            highpass: 100,
+            lowpass: 15000,
+            drive: 0.1,
+            width: 0.84,
+            space: 0.16,
+            punch: 0.32,
+        }),
+    },
+    'official-vintage': {
+        gains: [-2.5, 1, 3, 3, 2.5, 1.5, 0, -2.5, -5, -7.5],
+        effects: withEffects({
+            highpass: 95,
+            lowpass: 7200,
+            drive: 0.36,
+            crush: 0,
+            wow: 0.24,
+            noise: 0,
+            width: 0.72,
+            space: 0.24,
+            punch: 0.4,
+        }),
+    },
+};
+
+export const VINTAGE_OPTIONAL_VINYL_NOISE = 0.06;
+
+export const resolveOfficialSoundscapeVariant = (
+    recipe: SoundRecipe,
+    mode: SoundscapeStyleMode,
+    options: { vintageVinylNoise?: boolean } = {},
+): SoundRecipe => {
+    const isOfficial = isOfficialSoundscapeId(recipe.id);
+    const base = isOfficial && mode === 'vivid'
+        ? (() => {
+            const v = OFFICIAL_PRO_VIVID_VARIANTS[recipe.id as OfficialSoundscapeId];
+            return {
+                ...recipe,
+                params: {
+                    gains: [...v.gains],
+                    effects: { ...v.effects },
+                    headroomDb: calculateSuggestedHeadroomDb(v.gains, v.effects),
+                },
+            };
+        })()
+        : recipe;
+
+    if (recipe.id === 'official-vintage' && options.vintageVinylNoise === true) {
+        const effects = { ...base.params.effects, noise: VINTAGE_OPTIONAL_VINYL_NOISE };
+        return {
+            ...base,
+            params: {
+                ...base.params,
+                effects,
+                headroomDb: calculateSuggestedHeadroomDb(base.params.gains, effects),
+            },
+        };
+    }
+    return base;
+};
 
 export const isOfficialSoundscapeId = (id: string): id is OfficialSoundscapeId => (
     OFFICIAL_PRO_SOUNDSCAPES.some(r => r.id === id)
