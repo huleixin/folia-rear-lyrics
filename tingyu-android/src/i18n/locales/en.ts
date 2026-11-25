@@ -6,7 +6,10 @@ import {cloudFeedbackEn} from '../cloudFeedbackCopy';
 export default {
   libraryV2: libraryV2En,
   searchSettings: {"sourceLoading": "Loading", "sourceFailed": "Temporarily unavailable", "sourceCount": "{{count}} results", "title": "Search settings", "sources": "Aggregate search sources", "scope": "These switches only affect aggregate search. Single-source search remains available.", "priority": "Preferred source", "automatic": "Automatic", "ranking": "Result ranking", "sort": "Sort order", "relevance": "Relevance", "local": "Local first", "provider": "Preferred source first", "rankingNote": "Exact matches remain ahead of less relevant results.", "privacy": "History and privacy", "record": "Record search history", "recordHint": "Stored on this device. Turning this off keeps existing searches.", "clear": "Clear all search history", "clearHint": "Only search terms will be removed. Listening history, preferences, playlists and files are kept.", "confirm": "Clear", "cancel": "Cancel"},
-    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"local":{"full":"Local music","short":"Local"}},
+    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"appleMusic":{"full":"Apple Music","short":"Apple Music"},"local":{"full":"Local music","short":"Local"}},
+  "appleMusic": {
+    "libraryPlaylistName": "All songs"
+  },
   licenses: {"title": "Third-party open-source licenses", "openError": "Licenses are temporarily unavailable. Please retry."},
   playerStyles: {"title": "Player style", "classic": "Classic Minimal", "immersive": "Immersive Minimal", "choose": "Choose style"},
   audioCache: audioCacheEn,
@@ -764,6 +767,12 @@ export default {
     "providerUserAlbumsUnavailable": "{{provider}} does not provide the user's album library.",
     "providerLibraryUnavailable": "{{provider}} does not provide a playlist library.",
     "songUnavailable": "Song has been taken down",
+    "externalPlayerMovedOn": "The player moved to another track; playback is paused",
+    "externalPlaybackStalled": "The player stalled and playback is stopped there. Press play to try again.",
+    "externalPlaybackStalledRetrying": "The player stalled; trying again…",
+    "externalBypassTitle": "This song plays in the platform's own player",
+    "externalBypassBody": "Its sound does not pass through Tingyu, so the equalizer and effects here do not change what you hear. The settings are kept and apply to other songs as usual.",
+    "externalReplayGainBypassed": "Plays in the platform's own player; no ReplayGain is applied",
     "songUnavailableSkipping": "Song has been taken down, skipping",
     "songUnavailablePrompt": "Song has been taken down. Auto-skipping in {{seconds}}s",
     "songUnavailableAlternativeTitle": "Alternate version available",
@@ -1711,6 +1720,9 @@ export default {
     "loginNoteQishui": "Scan with the Douyin app and confirm authorization",
     "loginTitleFnMusic": "Sign in to fnOS Music",
     "loginNoteFnMusic": "Enter your fnOS Music server address, account and password",
+    "loginTitleAppleMusic": "Sign in to Apple Music",
+    "loginNoteAppleMusic": "Sign in using the Apple window. Your password stays with Apple.",
+    "appleMusicLinuxUnsupported": "Not supported on Linux yet",
     "welcome": "Welcome to Folia",
     "lattice": "Queue collage",
     "latticeLabel": "Queue collage",
@@ -1969,6 +1981,7 @@ export default {
     "qq": "QQ Music",
     "kugou": "Kugou Music",
     "amll": "AMLLDB",
+    "appleMusic": "Apple Music",
   },
   "globalLyricOffset": {
     "title": "Global Timing Offset",

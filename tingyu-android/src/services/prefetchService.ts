@@ -266,8 +266,8 @@ const prefetchSong = async (
         coverUrl: existing?.coverUrl || null,
     };
 
-    // Prefetch audio URL (if not cached or expired)
-    if (!data.audioUrl) {
+    // Prefetch audio URL (if not cached or expired; external routes have no URL)
+    if (!omni.canPlayExternally(song) && !data.audioUrl) {
         const resolved = await resolvePrefetchAudioUrl(song, audioQuality, signal);
         if (resolved) {
             data.audioUrl = resolved.audioUrl;

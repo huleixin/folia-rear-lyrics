@@ -6,7 +6,10 @@ import {cloudFeedbackZh} from '../cloudFeedbackCopy';
 export default {
   libraryV2: libraryV2Zh,
   searchSettings: {"sourceLoading": "加载中", "sourceFailed": "暂时加载失败", "sourceCount": "{{count}} 条结果", "title": "搜索设置", "sources": "综合搜索来源", "scope": "仅影响综合搜索；仍可单独搜索某个平台，不影响正在播放的音乐。", "priority": "优先搜索来源", "automatic": "自动", "ranking": "结果排序", "sort": "排序方式", "relevance": "综合匹配", "local": "优先本地", "provider": "平台优先", "rankingNote": "精确匹配始终优先于相关性较低的结果。", "privacy": "历史与隐私", "record": "记录搜索历史", "recordHint": "仅保存在本机；关闭后保留已有记录，不再新增。", "clear": "清空全部搜索历史", "clearHint": "仅删除搜索词，不删除收听历史、推荐偏好、收藏、歌单或本地文件。", "confirm": "清空", "cancel": "取消"},
-    musicProviders: {"netease":{"full":"网易云音乐","short":"网易云"},"qq":{"full":"QQ音乐","short":"QQ音乐"},"kugou":{"full":"酷狗音乐","short":"酷狗"},"bodian":{"full":"波点音乐","short":"波点"},"qishui":{"full":"汽水音乐","short":"汽水"},"fnmusic":{"full":"飞牛音乐","short":"飞牛"},"local":{"full":"本地音乐","short":"本地"}},
+    musicProviders: {"netease":{"full":"网易云音乐","short":"网易云"},"qq":{"full":"QQ音乐","short":"QQ音乐"},"kugou":{"full":"酷狗音乐","short":"酷狗"},"bodian":{"full":"波点音乐","short":"波点"},"qishui":{"full":"汽水音乐","short":"汽水"},"fnmusic":{"full":"飞牛音乐","short":"飞牛"},"appleMusic":{"full":"Apple Music","short":"Apple Music"},"local":{"full":"本地音乐","short":"本地"}},
+  "appleMusic": {
+    "libraryPlaylistName": "全部歌曲"
+  },
   licenses: {"title": "第三方开源许可证", "openError": "许可证页面暂不可用，请重试"},
   playerStyles: {"title": "播放器风格", "classic": "经典极简", "immersive": "沉浸极简", "choose": "选择风格"},
   audioCache: audioCacheZh,
@@ -754,6 +757,12 @@ export default {
     "providerUserAlbumsUnavailable": "{{provider}} 暂未提供用户专辑库。",
     "providerLibraryUnavailable": "{{provider}} 暂未提供歌单库。",
     "songUnavailable": "歌曲已下架",
+    "externalPlayerMovedOn": "播放器已换到其他歌曲，已暂停",
+    "externalPlaybackStalled": "播放器卡住了，已停在原处。可再点播放重试",
+    "externalPlaybackStalledRetrying": "播放器卡住了，正在重试…",
+    "externalBypassTitle": "这首歌由平台自己的播放器播放",
+    "externalBypassBody": "声音不经过听屿，这里的均衡器和音效不会改变你听到的声音。设置会保留，播放其他歌曲时照常生效。",
+    "externalReplayGainBypassed": "由平台自己的播放器播放，不应用 ReplayGain",
     "songUnavailableSkipping": "歌曲已下架，正在跳过",
     "songUnavailablePrompt": "歌曲已下架，{{seconds}} 秒后自动跳过",
     "songUnavailableAlternativeTitle": "",
@@ -1701,6 +1710,9 @@ export default {
     "loginNoteQishui": "请使用抖音 App 扫码并确认授权",
     "loginTitleFnMusic": "登录飞牛音乐",
     "loginNoteFnMusic": "输入你的飞牛（fnOS）音乐服务器地址与账号密码",
+    "loginTitleAppleMusic": "登录 Apple Music",
+    "loginNoteAppleMusic": "请在 Apple 窗口中登录，密码只会交给 Apple。",
+    "appleMusicLinuxUnsupported": "Linux 暂未支援",
     "welcome": "欢迎使用听屿",
     "lattice": "队列拼贴",
     "latticeLabel": "队列拼贴",
@@ -1960,6 +1972,7 @@ export default {
     "qq": "QQ 音乐",
     "kugou": "酷狗音乐",
     "amll": "AMLLDB",
+    "appleMusic": "Apple Music",
   },
   "globalLyricOffset": {
     "title": "全局时间偏移",

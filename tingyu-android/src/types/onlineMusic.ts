@@ -83,6 +83,8 @@ export interface ProviderCapabilities {
     userAlbums?: boolean;
     /** The provider accepts a listening report for a track the user actually played. */
     playbackReports?: boolean;
+    /** The provider plays audio inside its own companion player outside Folia's audio elements. */
+    externalPlayback?: boolean;
 }
 
 export interface ProviderAvailability {
@@ -412,9 +414,18 @@ export interface OnlinePlaybackReportProvider {
     reportPlayback(song: SongResult, report: ProviderPlaybackReport): Promise<void>;
 }
 
+export interface ProviderLyricSearchAlias {
+    song: SongResult;
+    title: string;
+    artist: string;
+    album?: string;
+}
+
 export interface OnlineLyricsProvider {
+    getSearchAlias?(song: SongResult): Promise<ProviderLyricSearchAlias | null>;
     getLyrics(song: SongResult, context?: { userId?: MediaId | null }): Promise<ProviderLyricsResult>;
     getChorusRanges?(songId: MediaId): Promise<ChorusRange[]>;
+    prefersOwnWordByWord?: boolean;
 }
 
 export interface OnlineSongMetadataProvider {
@@ -514,6 +525,41 @@ export interface ProviderLoginForm {
     errorKeys?: Record<string, string>;
 }
 
+export interface ProviderLikedSongIds {
+    ids: MediaId[];
+    /** True when every favorites page was read completely so missing IDs represent unlikes. */
+    whole: boolean;
+}
+
+export interface ProviderExternalPlaybackStatus {
+    live?: boolean;
+    mediaId: string;
+    isPlaying: boolean;
+    positionMs: number;
+    durationMs: number;
+    ended: boolean;
+    seeking?: boolean;
+    starting?: boolean;
+    stalled?: boolean;
+    movedOn?: boolean;
+    unplayable?: 'content-restricted' | 'no-audio';
+}
+
+export interface OnlineExternalPlaybackProvider {
+    canPlay?(song: SongResult): boolean;
+    prepareNext?(song: SongResult, upcoming: SongResult[]): Promise<void>;
+    isPrepared?(song: SongResult): boolean;
+    play(song: SongResult, startSec: number): Promise<void>;
+    adopt?(song: SongResult): void;
+    pause(): Promise<void>;
+    resume(): Promise<void>;
+    seek(seconds: number): Promise<void>;
+    setVolume?(volume: number): Promise<void>;
+    setRepeatOne?(enabled: boolean): Promise<void>;
+    getStatus(song: SongResult): Promise<ProviderExternalPlaybackStatus>;
+    isStatusForSong(song: SongResult, status: ProviderExternalPlaybackStatus): boolean;
+}
+
 export interface OnlineAuthProvider {
     getLoginStatus(): Promise<ProviderUser | null>;
     logout(): Promise<void>;
@@ -550,6 +596,7 @@ export interface OnlineAuthProvider {
 }
 
 export interface OnlineLibraryProvider {
+    getSongLikeId?(song: SongResult): MediaId;
     getUserPlaylists(userId: MediaId, limit: number, offset: number): Promise<ProviderPage<ProviderCollection>>;
     getLikedSongIds?(userId: MediaId): Promise<MediaId[]>;
     /** Full liked-track records, used when a provider needs more than the song id (e.g. KuGou fileId). */
@@ -629,6 +676,7 @@ export interface OnlineMusicProvider {
     getSongPageUrl?(song: SongResult): string | null;
     search?: OnlineSearchProvider;
     playback?: OnlinePlaybackProvider;
+    externalPlayback?: OnlineExternalPlaybackProvider;
     playbackReports?: OnlinePlaybackReportProvider;
     lyrics?: OnlineLyricsProvider;
     auth?: OnlineAuthProvider;

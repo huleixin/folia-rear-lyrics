@@ -98,6 +98,7 @@ const LOGIN_COPY_BY_PROVIDER: Readonly<Record<string, { title: string; note: str
     bodian: { title: 'home.loginTitleBodian', note: 'home.loginNoteBodian' },
     qishui: { title: 'home.loginTitleQishui', note: 'home.loginNoteQishui' },
     fnmusic: { title: 'home.loginTitleFnMusic', note: 'home.loginNoteFnMusic' },
+    appleMusic: { title: 'home.loginTitleAppleMusic', note: 'home.loginNoteAppleMusic' },
 };
 const NETEASE_LOGIN_COPY = { title: 'home.loginTitle', note: 'home.loginNote' };
 

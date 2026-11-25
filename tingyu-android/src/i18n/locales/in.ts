@@ -4,7 +4,10 @@ import {audioCacheIn} from '../audioCacheCopy';
 import {cloudFeedbackId} from '../cloudFeedbackCopy';
 export default {
   searchSettings: {"sourceLoading": "Memuat", "sourceFailed": "Sementara tidak tersedia", "sourceCount": "{{count}} hasil", "title": "Pengaturan pencarian", "sources": "Sumber pencarian gabungan", "scope": "Hanya memengaruhi pencarian gabungan. Pencarian per sumber tetap tersedia.", "priority": "Sumber pilihan", "automatic": "Otomatis", "ranking": "Urutan hasil", "sort": "Urutkan hasil", "relevance": "Relevansi", "local": "Lokal lebih dahulu", "provider": "Sumber pilihan lebih dahulu", "rankingNote": "Kecocokan tepat tetap mendahului hasil yang kurang relevan.", "privacy": "Riwayat dan privasi", "record": "Catat riwayat pencarian", "recordHint": "Disimpan di perangkat ini. Menonaktifkan tidak menghapus riwayat lama.", "clear": "Hapus seluruh riwayat pencarian", "clearHint": "Hanya kata pencarian dihapus. Riwayat dengar, preferensi, daftar putar dan berkas tetap tersimpan.", "confirm": "Hapus", "cancel": "Batal"},
-    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"local":{"full":"Musik lokal","short":"Lokal"}},
+    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"appleMusic":{"full":"Apple Music","short":"Apple Music"},"local":{"full":"Musik lokal","short":"Lokal"}},
+  "appleMusic": {
+    "libraryPlaylistName": "Semua lagu"
+  },
   licenses: {"title": "Lisensi sumber terbuka pihak ketiga", "openError": "Lisensi belum tersedia. Silakan coba lagi."},
   playerStyles: {"title": "Gaya pemutar", "classic": "Minimal klasik", "immersive": "Minimal imersif", "choose": "Pilih gaya"},
   audioCache: audioCacheIn,
@@ -523,6 +526,12 @@ export default {
     "providerUserAlbumsUnavailable": "{{provider}} tidak menyediakan koleksi album pengguna.",
     "providerLibraryUnavailable": "{{provider}} tidak menyediakan perpustakaan playlist.",
     "songUnavailable": "Lagu telah dihapus",
+    "externalPlayerMovedOn": "Pemutar berpindah ke lagu lain; pemutaran dijeda",
+    "externalPlaybackStalled": "Pemutar macet dan pemutaran berhenti di situ. Tekan putar untuk mencoba lagi.",
+    "externalPlaybackStalledRetrying": "Pemutar macet; mencoba lagi…",
+    "externalBypassTitle": "Lagu ini diputar di pemutar milik platform",
+    "externalBypassBody": "Suaranya tidak melewati Tingyu, jadi ekualiser dan efek di sini tidak mengubah yang Anda dengar. Pengaturan tetap disimpan dan berlaku untuk lagu lain seperti biasa.",
+    "externalReplayGainBypassed": "Diputar di pemutar milik platform; ReplayGain tidak diterapkan",
     "songUnavailableSkipping": "Lagu telah dihapus, dilewati",
     "songUnavailablePrompt": "Lagu telah dihapus. Akan dilewati otomatis dalam {{seconds}} detik",
     "songUnavailableAlternativeTitle": "Versi alternatif tersedia",
@@ -1464,6 +1473,9 @@ export default {
     "loginNoteQishui": "Pindai dengan aplikasi Douyin dan konfirmasi otorisasi",
     "loginTitleFnMusic": "Masuk ke fnOS Music",
     "loginNoteFnMusic": "Masukkan alamat server fnOS Music, akun, dan kata sandi Anda",
+    "loginTitleAppleMusic": "Masuk ke Apple Music",
+    "loginNoteAppleMusic": "Masuk melalui jendela Apple. Kata sandi Anda hanya diberikan kepada Apple.",
+    "appleMusicLinuxUnsupported": "Linux belum didukung",
     "welcome": "Selamat datang di Folia",
     "lattice": "Kolase antrean",
     "latticeLabel": "Kolase antrean",
@@ -1719,7 +1731,8 @@ export default {
     "netease": "NetEase Cloud Music",
     "qq": "QQ Music",
     "kugou": "Kugou Music",
-    "amll": "AMLLDB"
+    "amll": "AMLLDB",
+    "appleMusic": "Apple Music"
   },
   "globalLyricOffset": {
     "title": "Offset Waktu Global",

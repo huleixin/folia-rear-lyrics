@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { ArrowLeft, CheckCircle2, AlertCircle, UserRound, LogOut, RefreshCw, LogIn, ChevronRight, KeyRound } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, AlertCircle, UserRound, LogOut, RefreshCw, LogIn, ChevronRight, KeyRound, Loader2 } from 'lucide-react';
 import { omni } from '../../../services/onlineMusic/omni';
 import { useOnlineProviderAccountStore, type OnlineProviderAccountState } from '../../../stores/useOnlineProviderAccountStore';
 import { clearProviderAccountSnapshot, loadProviderAccountSnapshot, saveProviderAccountSnapshot } from '../../../services/onlineMusic/providerAccountCache';
@@ -258,7 +258,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 if (qr?.key) void omni.cancelQrLogin(providerId, qr.key).catch(() => {});
                 return;
             }
-            if (!qr?.key || !qr?.imageUrl) {
+            const usesWindow = omni.usesLoginWindow(providerId);
+            if (!qr?.key || (!qr?.imageUrl && !usesWindow)) {
                 const recovered = await refreshProviderAccount(providerId);
                 if (!recovered) {
                     setNotice(`${omni.getProviderLabel(providerId, false)}暂未返回二维码，请重试`);
@@ -274,7 +275,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 method,
                 canReturnToMethods,
                 methods,
-                statusText: '等待扫码',
+                statusText: usesWindow ? '请在弹出的 Apple 窗口中登录，密码只会交给 Apple。' : '等待扫码',
                 expired: false,
             });
             const poll = async () => {
@@ -1006,12 +1007,22 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                     }}
                 >
                     <div className="flex flex-col items-center py-3 gap-3">
-                        <img
-                            src={qrLogin.imageUrl}
-                            alt="登录二维码"
-                            className="rounded-2xl bg-white p-2"
-                            style={{ width: 200, height: 200, objectFit: 'contain' }}
-                        />
+                        {qrLogin.imageUrl ? (
+                            <img
+                                src={qrLogin.imageUrl}
+                                alt="登录二维码"
+                                className="rounded-2xl bg-white p-2"
+                                style={{ width: 200, height: 200, objectFit: 'contain' }}
+                            />
+                        ) : (
+                            <div
+                                className="rounded-2xl flex flex-col items-center justify-center gap-2 p-4 text-center"
+                                style={{ width: 200, height: 140, background: tokens.cardBg, border: `1px solid ${tokens.border}` }}
+                            >
+                                <Loader2 className="animate-spin opacity-70" size={26} />
+                                <span className="text-[12px] opacity-75">正在等待登录确认…</span>
+                            </div>
+                        )}
                         <p className="text-[13px] m-0 font-medium" style={{ color: qrLogin.expired ? '#EF4444' : tokens.muted }}>
                             {qrLogin.statusText}
                         </p>

@@ -233,7 +233,7 @@ export function resolvePlatformTargetQuality(
         }
         return preferred;
     }
-    if (providerId === 'fnmusic') {
+    if (providerId === 'fnmusic' || providerId === 'appleMusic') {
         return 'standard';
     }
     // LX / custom or unknown providers: keep basic 4-tier compatibility for non-4-tier preferences
@@ -397,6 +397,15 @@ export function getPlatformQualityOptions(
             makeOption('high', 'fnmusic', 'conventional', '飞牛传输原始文件，不区分音质档位', 'api-unsupported'),
             makeOption('lossless', 'fnmusic', 'lossless', '飞牛传输原始文件，不区分音质档位', 'api-unsupported'),
             makeOption('hires', 'fnmusic', 'lossless', '飞牛传输原始文件，不区分音质档位', 'api-unsupported'),
+        ];
+    }
+
+    if (providerId === 'appleMusic') {
+        return [
+            makeOption('standard', 'appleMusic', 'conventional', 'Apple Music 独立网页媒体通道（自适应流）', 'available'),
+            makeOption('high', 'appleMusic', 'conventional', '由系统 Apple Music WebView 管理流质量', 'api-unsupported'),
+            makeOption('lossless', 'appleMusic', 'lossless', 'DRM 外部播放器不开放音质档位切换', 'api-unsupported'),
+            makeOption('hires', 'appleMusic', 'lossless', 'DRM 外部播放器不开放音质档位切换', 'api-unsupported'),
         ];
     }
 

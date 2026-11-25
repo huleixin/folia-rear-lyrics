@@ -14,6 +14,7 @@ import { isMainStageActive } from '../utils/stageActivity';
 import { isAndroidNativeRuntime } from '../utils/platform';
 import { playbackWorkPolicy, startPlaybackWorkScheduler } from '../utils/playbackWorkScheduler';
 import { nativeAudioSpectrum } from '../services/nativeAudioElement';
+import { getExternalPosition, isExternalPaused, isExternalPlaybackSounding } from '../services/onlineMusic/externalPlayback';
 
 // src/hooks/usePlaybackVisualizerBridge.ts
 
@@ -147,7 +148,22 @@ export function usePlaybackVisualizerBridge({
             audioBands.spectrum?.set(EMPTY_FREQUENCY_DATA);
         }
 
-        if (isActuallyPlaying && audioElement) {
+        if (isExternalPlaybackSounding()) {
+            const nextTime = getExternalPosition();
+            currentTime.set(nextTime);
+            const effectiveLyricTime = nextTime - lyricTimelineOffsetMs / 1000;
+            lyricCurrentTime.set(effectiveLyricTime);
+            if (lyrics) {
+                const foundIndex = findLatestActiveLineIndex(lyrics.lines, effectiveLyricTime);
+                if (foundIndex !== currentLineIndexRef.current) {
+                    currentLineIndexRef.current = foundIndex;
+                    setCurrentLineIndex(foundIndex);
+                }
+            } else if (currentLineIndexRef.current !== -1) {
+                currentLineIndexRef.current = -1;
+                setCurrentLineIndex(-1);
+            }
+        } else if (isActuallyPlaying && audioElement) {
             const time = audioElement.currentTime;
             currentTime.set(time);
 
@@ -293,6 +309,9 @@ export function usePlaybackVisualizerBridge({
 
     // The rear publisher must sample independently of this WebView's RAF lifecycle.
     return useCallback<RearPlaybackClockReader>(() => {
+        if (isExternalPlaybackSounding()) {
+            return { currentTime: getExternalPosition(), playbackRate: 1, advancing: !isExternalPaused() };
+        }
         const audio = getDisplayElement?.() ?? audioRef.current;
         const playing = Boolean(audio && !audio.paused && !audio.ended);
         const synthetic = activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics'

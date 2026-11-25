@@ -9,6 +9,7 @@ import { qqProvider } from './qqProvider';
 import { bodianProvider } from './bodianProvider';
 import { qishuiProvider } from './qishui/qishuiProvider';
 import { fnmusicProvider } from './fnmusic/fnmusicProvider';
+import { appleMusicProvider } from './appleMusic/appleMusicProvider';
 
 // src/services/onlineMusic/providerRegistry.ts
 
@@ -73,6 +74,11 @@ export const canPlayOnlineMusicSong = (song: SongResult): boolean => {
     return providerSupports(provider, 'playback') && Boolean(provider?.playback);
 };
 
+export const canPlaySongExternally = (song: SongResult): boolean => {
+    const provider = getOnlineMusicProviderForSong(song);
+    return providerSupports(provider, 'externalPlayback') && Boolean(provider?.externalPlayback);
+};
+
 export const requireOnlineMusicProviderForSong = (song: SongResult): OnlineMusicProvider => {
     const sourceRef = getPlaybackSourceRef(song);
     if (sourceRef.kind !== 'online') {
@@ -87,5 +93,6 @@ registerOnlineMusicProvider(qqProvider);
 registerOnlineMusicProvider(bodianProvider);
 registerOnlineMusicProvider(qishuiProvider);
 registerOnlineMusicProvider(fnmusicProvider);
+registerOnlineMusicProvider(appleMusicProvider);
 
 installLxProviders(registerOnlineMusicProvider, unregisterOnlineMusicProvider, getOnlineMusicProvider);

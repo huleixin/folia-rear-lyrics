@@ -29,6 +29,7 @@ import type {
     OnlineMusicProvider,
     PersonalFmRequestOptions,
     ProviderCatalogEntityKind,
+    ProviderExternalPlaybackStatus,
     ProviderLoginForm,
     LoginSelfCheckResult,
     QrLoginMethod,
@@ -50,6 +51,7 @@ import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAcc
 import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 import { saveSongReplayGain } from './resourceCache';
 import {
+    canPlaySongExternally,
     getOnlineMusicProvider,
     getOnlineMusicProviderForSong,
     getOnlineMusicProviderRegistryVersion,
@@ -226,7 +228,8 @@ export const omni = {
         const likedSongIds = source.providerId === 'netease' && fallbackLikedSongIds
             ? fallbackLikedSongIds
             : accountLikedSongIds || [];
-        const songKey = String(source.mediaId);
+        const likeId = getOnlineMusicProvider(source.providerId)?.library?.getSongLikeId?.(song) ?? source.mediaId;
+        const songKey = String(likeId);
         for (const id of likedSongIds) {
             if (String(id) === songKey) return true;
         }
@@ -389,9 +392,22 @@ export const omni = {
         return auth.resolveQrLoginMethods?.() ?? auth.getQrLoginMethods?.() ?? [];
     },
 
+    usesLoginWindow(providerId: OmniProviderId): boolean {
+        const auth = requireOnlineMusicProvider(providerId).auth;
+        return Boolean(auth?.startLogin && auth?.openLoginPage && !auth?.createQr);
+    },
+
+    async signInRanOut(providerId: OmniProviderId): Promise<void> {
+        await getOnlineMusicProvider(providerId)?.auth?.signInRanOut?.();
+    },
+
     async createQrLogin(providerId: OmniProviderId, methodId?: string): Promise<{ key: string; imageUrl: string }> {
         const provider = requireOnlineMusicProvider(providerId);
         const auth = provider.auth;
+        if (auth?.startLogin && !auth.createQr) {
+            const key = await auth.startLogin(methodId);
+            return { key, imageUrl: '' };
+        }
         if (!auth?.getQrKey || !auth.createQr) return unsupported(providerId, 'qr-login');
         const key = await auth.getQrKey(methodId);
         return { key, imageUrl: await auth.createQr(key) };
@@ -399,13 +415,16 @@ export const omni = {
 
     async checkQrLogin(providerId: OmniProviderId, key: string): Promise<QrLoginState> {
         const provider = requireOnlineMusicProvider(providerId);
-        if (!provider.auth?.checkQr) return unsupported(providerId, 'qr-login');
-        return provider.auth.checkQr(key);
+        const check = provider.auth?.checkQr ?? provider.auth?.checkLogin;
+        if (!check) return unsupported(providerId, 'qr-login');
+        return check(key) as Promise<QrLoginState>;
     },
 
     // 没有这个能力就静默 no-op：netease / kugou 的扫码流程完全不受影响。
     async cancelQrLogin(providerId: OmniProviderId, key: string): Promise<void> {
-        await requireOnlineMusicProvider(providerId).auth?.cancelQr?.(key);
+        const auth = requireOnlineMusicProvider(providerId).auth;
+        await auth?.cancelQr?.(key);
+        await auth?.cancelLogin?.(key);
     },
 
     // 诊断是失败之后的补救手段，自己不能再失败：provider 没实现就回空，抛错就把错误写进报告。
@@ -709,7 +728,75 @@ export const omni = {
     },
 
     canPlaySong(song: SongResult): boolean {
-        return Boolean(getOnlineMusicProviderForSong(song)?.playback);
+        const provider = getOnlineMusicProviderForSong(song);
+        return Boolean(provider?.playback) || (canPlaySongExternally(song) && provider?.externalPlayback?.canPlay?.(song) !== false);
+    },
+
+    canPlayExternally(song: SongResult): boolean {
+        return canPlaySongExternally(song);
+    },
+
+    async playSongExternally(song: SongResult, startSec = 0): Promise<void> {
+        const provider = providerForSong(song);
+        if (!providerSupports(provider, 'externalPlayback') || !provider.externalPlayback) {
+            return unsupported(provider.id, 'externalPlayback');
+        }
+        return provider.externalPlayback.play(song, startSec);
+    },
+
+    adoptExternalPlayback(song: SongResult): void {
+        getOnlineMusicProviderForSong(song)?.externalPlayback?.adopt?.(song);
+    },
+
+    isExternalPlaybackPrepared(song: SongResult): boolean {
+        return getOnlineMusicProviderForSong(song)?.externalPlayback?.isPrepared?.(song) === true;
+    },
+
+    async prepareExternalPlaybackQueue(song: SongResult, upcoming: SongResult[]): Promise<void> {
+        const provider = providerForSong(song);
+        if (!provider.externalPlayback?.prepareNext) return;
+        await provider.externalPlayback.prepareNext(song, upcoming);
+    },
+
+    async pauseExternalPlayback(song: SongResult): Promise<void> {
+        const provider = providerForSong(song);
+        if (!provider.externalPlayback) return unsupported(provider.id, 'externalPlayback');
+        await provider.externalPlayback.pause();
+    },
+
+    async resumeExternalPlayback(song: SongResult): Promise<void> {
+        const provider = providerForSong(song);
+        if (!provider.externalPlayback) return unsupported(provider.id, 'externalPlayback');
+        await provider.externalPlayback.resume();
+    },
+
+    async seekExternalPlayback(song: SongResult, seconds: number): Promise<void> {
+        const provider = providerForSong(song);
+        if (!provider.externalPlayback) return unsupported(provider.id, 'externalPlayback');
+        await provider.externalPlayback.seek(seconds);
+    },
+
+    async setExternalPlaybackVolume(song: SongResult, volume: number): Promise<void> {
+        const provider = providerForSong(song);
+        if (!provider.externalPlayback?.setVolume) return;
+        await provider.externalPlayback.setVolume(volume);
+    },
+
+    async setExternalPlaybackRepeatOne(song: SongResult, enabled: boolean): Promise<void> {
+        const provider = providerForSong(song);
+        const player = provider.externalPlayback;
+        if (!player?.setRepeatOne) return;
+        await (player.setRepeatOne(enabled) ?? Promise.resolve());
+    },
+
+    async getExternalPlaybackStatus(song: SongResult): Promise<ProviderExternalPlaybackStatus> {
+        const provider = providerForSong(song);
+        if (!provider.externalPlayback) return unsupported(provider.id, 'externalPlayback');
+        return provider.externalPlayback.getStatus(song);
+    },
+
+    isExternalPlaybackStatusForSong(song: SongResult, status: ProviderExternalPlaybackStatus): boolean {
+        return getOnlineMusicProviderForSong(song)?.externalPlayback?.isStatusForSong(song, status) === true;
     },
 
     async getAudioSource(song: SongResult, quality: AudioQualityPreference, options: PlaybackSourceOptions = {}): Promise<OmniAudioSource | null> {
@@ -1060,11 +1147,13 @@ export const omni = {
         // S4: useNeteaseLibrary now observes this store directly; the historical note above no longer applies.
         assertAccount();
         const latest = useOnlineProviderAccountStore.getState().accounts[source.providerId];
-        const likedSongIds = (latest?.likedSongIds || []).filter(id => String(id) !== songKey);
+        const likeId = provider.library?.getSongLikeId?.(song) ?? source.mediaId;
+        const likeKey = String(likeId);
+        const likedSongIds = (latest?.likedSongIds || []).filter(id => String(id) !== songKey && String(id) !== likeKey);
         const likedSongFileIds = { ...(latest?.likedSongFileIds || {}) };
         delete likedSongFileIds[songKey];
         useOnlineProviderAccountStore.getState().updateAccount(source.providerId, {
-            likedSongIds: liked ? [...likedSongIds, source.mediaId] : likedSongIds,
+            likedSongIds: liked ? [...likedSongIds, likeId] : likedSongIds,
             likedSongFileIds,
         });
         await persistProviderLikedSongIds(source.providerId);

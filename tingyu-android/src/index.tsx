@@ -15,6 +15,7 @@ import { installAndroidDisplayFrameRate } from './services/androidDisplayFrameRa
 import { installAndroidPhoneFitPreference } from './services/androidPhoneLayout';
 import { installKeepScreenOnPreference } from './services/androidKeepScreenOn';
 import { installFnMusicAndroidBridge } from './services/onlineMusic/fnmusic/fnmusicAndroidBridge';
+import { installAppleMusicAndroidBridge } from './services/onlineMusic/appleMusic/appleMusicAndroidBridge';
 // import { installCoverSizeAudit } from './services/debug/coverSizeSamples';
 // @ts-ignore
 globalThis.Buffer = Buffer;
@@ -49,5 +50,6 @@ installAndroidPhoneFitPreference();
 installKeepScreenOnPreference();
 void installNativeAndroidBridge();
 installFnMusicAndroidBridge();
+installAppleMusicAndroidBridge();
 
 void import('./bootstrap');

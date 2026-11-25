@@ -18,6 +18,8 @@ export type PlaybackNavigationOptions = {
     transition?: 'manual' | 'automatic';
     /** Reconcile an item already started by the native queue, without loading it again. */
     nativeHandoff?: { uri:string;position:number;playing:boolean };
+    /** Resume offset in seconds when starting or seeking into an external track. */
+    startAtSec?: number;
     shouldNavigateToPlayer?: boolean;
     unavailableSkipCount?: number;
     unifiedQueue?: SongResult[];

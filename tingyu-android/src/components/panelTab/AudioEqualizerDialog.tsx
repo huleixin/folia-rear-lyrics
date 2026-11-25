@@ -22,6 +22,7 @@ import EqualizerBandGrid from './equalizer/EqualizerBandGrid';
 import { SoundProSection } from './equalizer/SoundProSection';
 import { buildEqualizerStyles } from './equalizer/equalizerStyles';
 import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
+import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 
 // src/components/panelTab/AudioEqualizerDialog.tsx
@@ -37,6 +38,7 @@ const PRESET_IDS: AudioEqualizerModeId[] = [...AUDIO_SOUND_PRESET_IDS, ...AUDIO_
 const AudioEqualizerDialog: React.FC<AudioEqualizerDialogProps> = ({ isDaylight, theme }) => {
     const { t } = useTranslation();
     const settings = useAudioSettingsStore(state => state.audioEqualizerSettings);
+    const isExternalRoute = usePlaybackStore(state => state.playbackRoute === 'external');
     const soundRecipeCollection = useAudioSettingsStore(state => state.soundRecipeCollection);
     const soundBypass = useAudioSettingsStore(state => state.soundBypass);
     const isOpen = useAudioSettingsStore(state => state.isAudioEqualizerOpen);
@@ -216,6 +218,12 @@ const AudioEqualizerDialog: React.FC<AudioEqualizerDialogProps> = ({ isDaylight,
         >
             {/* display:contents，布局一如从前；在的意义只是让这扇对话框自己也能被思索命中。 */}
             <div data-ponder="audio-equalizer" className="contents">
+            {isExternalRoute && (
+                <div className="mb-4 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-left">
+                    <p className="text-xs font-semibold text-amber-300">{t('status.externalBypassTitle')}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed opacity-80">{t('status.externalBypassBody')}</p>
+                </div>
+            )}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                     <button

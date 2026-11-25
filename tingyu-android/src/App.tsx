@@ -87,6 +87,10 @@ import { useQqLibrary } from './hooks/useQqLibrary';
 import { useBodianLibrary } from './hooks/useBodianLibrary';
 import { useQishuiLibrary } from './hooks/useQishuiLibrary';
 import { useFnMusicLibrary } from './hooks/useFnMusicLibrary';
+import { useAppleMusicLibrary } from './hooks/useAppleMusicLibrary';
+import { useExternalPlaybackBridge } from './components/app/playback/bridges/useExternalPlaybackBridge';
+import { useExternalAutomixGate } from './components/app/playback/externalPlaybackGate';
+import { isExternalRoute, previewExternalPlaybackVolume, seekExternalPlayback } from './services/onlineMusic/externalPlayback';
 import { useLibraryAccountController } from './library/app/useLibraryAccountController';
 import { createLibraryAccountSwitchCleanupPort } from './library/app/createLibraryAccountPort';
 import { useAppWallToolsHost } from './components/app/wall-tools/useAppWallToolsHost';
@@ -603,6 +607,7 @@ export default function App() {
             const nextVolume = pendingVolumePreviewRef.current;
             if (nextVolume !== null) {
                 syncOutputGain(nextVolume, 0.015);
+                previewExternalPlaybackVolume(nextVolume);
             }
         });
     }, [syncOutputGain]);
@@ -789,6 +794,7 @@ export default function App() {
     const { refresh: refreshBodianLibrary, logout: logoutBodianLibrary } = useBodianLibrary();
     const { refresh: refreshQishuiLibrary, logout: logoutQishuiLibrary } = useQishuiLibrary();
     const { refresh: refreshFnMusicLibrary, logout: logoutFnMusicLibrary } = useFnMusicLibrary();
+    const { refresh: refreshAppleMusicLibrary, logout: logoutAppleMusicLibrary } = useAppleMusicLibrary();
     const onlineProviderRefreshers = useMemo<Partial<Record<OnlineProviderId, () => Promise<unknown>>>>(() => ({
         netease: refreshUserData,
         kugou: refreshKugouLibrary,
@@ -796,7 +802,8 @@ export default function App() {
         bodian: refreshBodianLibrary,
         qishui: refreshQishuiLibrary,
         fnmusic: refreshFnMusicLibrary,
-    }), [refreshKugouLibrary, refreshQqLibrary, refreshBodianLibrary, refreshQishuiLibrary, refreshFnMusicLibrary, refreshUserData]);
+        appleMusic: refreshAppleMusicLibrary,
+    }), [refreshAppleMusicLibrary, refreshBodianLibrary, refreshFnMusicLibrary, refreshKugouLibrary, refreshQqLibrary, refreshQishuiLibrary, refreshUserData]);
     const onlineProviderLogouts = useMemo<Partial<Record<OnlineProviderId, () => Promise<void>>>>(() => ({
         netease: handleLogout,
         kugou: logoutKugouLibrary,
@@ -804,7 +811,8 @@ export default function App() {
         bodian: logoutBodianLibrary,
         qishui: logoutQishuiLibrary,
         fnmusic: logoutFnMusicLibrary,
-    }), [handleLogout, logoutKugouLibrary, logoutQqLibrary, logoutBodianLibrary, logoutQishuiLibrary, logoutFnMusicLibrary]);
+        appleMusic: logoutAppleMusicLibrary,
+    }), [handleLogout, logoutAppleMusicLibrary, logoutBodianLibrary, logoutFnMusicLibrary, logoutKugouLibrary, logoutQqLibrary, logoutQishuiLibrary]);
 
     // 在线账户 controller（Library v2 · A4）：扫码登录、选平台、切换确认与登出都在 core，App 只交出 per-provider 的
     // 刷新与登出，以及确认切换后的播放清理端口。端口读的三样（audio / automix 句柄、歌词写入）都是稳定引用，建一次。
@@ -1191,13 +1199,15 @@ export default function App() {
         return getLocalSongArrayBuffer((local ?? song) as unknown as LocalSong);
     }, [localSongs]);
 
+    const externalAutomixBlocked = useExternalAutomixGate();
+
     const automix = useAutomixDecks({
         audioRef,
         audioContextRef,
         currentSongKeyRef: currentSongRef,
         coverUrl,
         loopMode: effectiveLoopMode,
-        isEnabled: automixEnabled && !isNowPlayingStageActive,
+        isEnabled: automixEnabled && !isNowPlayingStageActive && !externalAutomixBlocked,
         transition: transitionSettings,
         onAdvanceTrack: () => {
             // Same advance the end of a track would trigger, only early enough for the outgoing
@@ -1471,7 +1481,9 @@ export default function App() {
         syncStageLyricsClock,
         pauseDuringTransition: handlePauseDuringTransition,
         isTransitionAudible: automix.isTransitionAudible,
+        onPlaySong: playSong,
     });
+    useExternalPlaybackBridge({ handleNextTrack, skipAfterPlaybackFailure });
     useNavidromeScrobbleReporter({
         audioRef,
         currentSong,
@@ -1715,6 +1727,8 @@ export default function App() {
         duration,
         activeAudio: audioRef.current,
         songKey: currentSong ? getPlaybackSongKey(currentSong) : undefined,
+        playbackRoute: usePlaybackStore(state => state.playbackRoute),
+        hasExternalSong: Boolean(currentSong && omni.canPlayExternally(currentSong)),
     });
     // 播放页空闲时连指针一起隐藏。复用控制栏的自动隐藏时钟（3 秒无鼠标移动），不新开计时器：
     // 只有「自动隐藏」模式下才成立，`always-hidden` 是常驻隐藏、没有唤回时机，不参与。
@@ -2106,6 +2120,11 @@ export default function App() {
         return true;
     };
     const seekMainAudio = useCallback((time: number) => {
+        if (isExternalRoute()) {
+            seekExternalPlayback(time);
+            void publishStagePlayerPlaybackUpdate();
+            return;
+        }
         // A seek is a statement that playback should go on, same as it is on a paused track. If a
         // pause is still fading out, take it back (the audio never stopped) so the pending pause
         // cannot land after the seek.

@@ -5,6 +5,7 @@ import { applyOnlineAudioSourceMetadata, loadOnlineSongAudioSource, loadOnlineSo
 import { getSongReplacement, isSongUnavailable } from '../services/onlineMusic/songAvailability';
 import { getSongResourceCacheKey } from '../services/onlineMusic/resourceKeys';
 import { omni } from '../services/onlineMusic/omni';
+import { announceExternalPlayback, beginExternalPlayback, isExternalRoute, stopExternalPlayback } from '../services/onlineMusic/externalPlayback';
 import { shufflePlayback } from '../services/shufflePlayback';
 import { getCachedSongCoverUrl, hasCachedSongAudio } from '../services/onlineMusic/resourceCache';
 import { getPrefetchedData, invalidateAndRefetch, prefetchNearbySongs, refreshPrefetchAfterQueueEdit } from '../services/prefetchService';
@@ -48,7 +49,7 @@ import { shuffleQueueInRounds, useShuffleRoundTracking } from '../components/app
 import { usePersonalFmLookahead } from '../components/app/playback/start/usePersonalFmLookahead';
 import { shuffledCopy } from '../utils/shuffledCopy';
 import { noteLyricsDiagnostic } from '../utils/lyricsDiagnostics';
-import { setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlayerState, usePlaybackStore } from '../stores/usePlaybackStore';
+import { setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlaybackRoute, setPlayerState, usePlaybackStore } from '../stores/usePlaybackStore';
 import { useTranslation } from 'react-i18next';
 import { currentTime } from '../stores/motionSignals';
 import { setIsPanelOpen, setPanelTab } from '../stores/useAppViewStore';
@@ -698,6 +699,10 @@ export function usePlaybackQueueController({
         }
 
         if (isLocal) {
+            if (isExternalRoute()) {
+                stopExternalPlayback('local song started');
+                setPlaybackRoute('web');
+            }
             // 从库里按 id 取这一首的最新记录，而不是只信 localSongs 状态：邻近预热、匹配写回都先落库，
             // 状态里的对象可能还是旧快照，拿旧快照会在出声前重新提取封面、出声后重新联网匹配。读不到时退回状态里的记录。
             const localData = (await getLocalSong(song.localRef.songId))
@@ -730,6 +735,10 @@ export function usePlaybackQueueController({
         }
 
         if (isNavidrome) {
+            if (isExternalRoute()) {
+                stopExternalPlayback('navidrome song started');
+                setPlaybackRoute('web');
+            }
             const navidromeSong = resolveNavidromePlaybackCarrier(song);
             if (!navidromeSong) {
                 restoreFmModeIfNotLanded();
@@ -748,6 +757,109 @@ export function usePlaybackQueueController({
                 isCurrent: isLatestPlaybackRequest,
             });
             return;
+        }
+
+        if (omni.canPlayExternally(song)) {
+            endHeldTransition?.();
+            playbackFade.flush();
+            audioRef.current?.pause();
+            retireBlobUrl(blobUrlRef.current);
+            blobUrlRef.current = null;
+            clearPendingUnavailableSkip();
+            setStatusMsg(prev => prev?.persistent ? null : prev);
+
+            const songKey = getPlaybackSongKey(song);
+            fmModeBeforePendingPlayRef.current = null;
+            shouldAutoPlayRef.current = false;
+            const landedGeneration = ++playbackGenerationRef.current;
+            pendingResumeTimeRef.current = null;
+            lastAudioRecoverySourceRef.current = null;
+            currentOnlineAudioUrlFetchedAtRef.current = null;
+
+            setLyrics(null);
+            noteLyricsDiagnostic('queue:reset', song);
+            setCurrentLineIndex(-1);
+            const startAtSec = options.startAtSec ?? 0;
+            currentTime.set(startAtSec);
+            setDuration((song.durationMs ?? 0) / 1000);
+            setCurrentSong(song);
+            currentSongRef.current = songKey;
+            setCachedCoverUrl(null);
+            setAudioSrc(null);
+            setIsLyricsLoading(true);
+            if (queue.length > 0 || playQueue.length === 0) {
+                setPlayQueue(newQueue);
+            }
+            void persistLastPlaybackCache(song, newQueue);
+            if (shouldNavigateToPlayer) {
+                navigateToPlaybackView();
+            }
+            setPlayerState(PlayerState.IDLE);
+
+            void getCachedSongCoverUrl(song).then(cachedCoverUrl => {
+                if (currentSongRef.current !== songKey || playbackGenerationRef.current !== landedGeneration) {
+                    if (cachedCoverUrl?.startsWith('blob:')) URL.revokeObjectURL(cachedCoverUrl);
+                    return;
+                }
+                if (cachedCoverUrl) setCachedCoverUrl(cachedCoverUrl);
+            }).catch(error => console.warn('[Playback] Optional artwork load failed', error));
+
+            void (async () => {
+                try {
+                    noteLyricsDiagnostic('queue:load:start', song);
+                    const isCurrentLyrics = () => currentSongRef.current === songKey && playbackGenerationRef.current === landedGeneration;
+                    const lyricData = getPrefetchedData(song, audioQuality);
+                    await loadOnlineSongLyrics(song, lyricData, userId, {
+                        isCurrent: isCurrentLyrics,
+                        onLyrics: resolvedLyrics => { if (isCurrentLyrics()) setLyrics(resolvedLyrics); },
+                        onPureMusicChange: isPureMusic => {
+                            if (!isCurrentLyrics()) return;
+                            setCurrentSong(prev => prev && isSamePlaybackSong(prev, song) ? { ...prev, isPureMusic } : prev);
+                        },
+                        onStateChange: state => {
+                            if (!isCurrentLyrics()) return;
+                            setCurrentSong(prev => prev && isSamePlaybackSong(prev, song) ? { ...prev, onlineLyricsState: state ?? undefined } : prev);
+                        },
+                        onAutoMatchStart: () => {
+                            if (!isCurrentLyrics()) return;
+                            setStatusMsg({ type: 'info', text: t('status.matchingBestLyrics') });
+                        },
+                        onDone: () => {
+                            if (!isCurrentLyrics()) return;
+                            noteLyricsDiagnostic('queue:load:done', song);
+                            setIsLyricsLoading(false);
+                        },
+                    });
+                } catch {
+                    if (currentSongRef.current === songKey && playbackGenerationRef.current === landedGeneration) {
+                        setIsLyricsLoading(false);
+                    }
+                }
+            })();
+
+            try {
+                await beginExternalPlayback(song, startAtSec);
+                if (currentSongRef.current !== songKey || playbackGenerationRef.current !== landedGeneration) {
+                    return;
+                }
+                announceExternalPlayback();
+            } catch (error) {
+                if (!isLatestPlaybackRequest()) return;
+                const failure = classifyPlaybackError(error, { stage: 'resolve-url', providerId });
+                presentOnlineFailure(failure);
+                return;
+            }
+
+            void restoreCachedThemeForSong(song).catch(() => {});
+            if (newQueue.length > 1) {
+                prefetchNearbySongs(song, newQueue, audioQuality, userId);
+            }
+            return;
+        }
+
+        if (isExternalRoute()) {
+            stopExternalPlayback('web online song started');
+            setPlaybackRoute('web');
         }
 
         prefetched = getPrefetchedData(song, audioQuality);

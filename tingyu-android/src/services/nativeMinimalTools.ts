@@ -232,6 +232,9 @@ export function registerNativeTools(next: NativeToolsHandlers | null): void {
  */
 export async function openNativeToolPage(page: NativeToolPage): Promise<boolean> {
     if (page==='lx' || !isAndroidNativeRuntime()) return false;
+    if (page === 'effects' && usePlaybackStore.getState().playbackRoute === 'external') {
+        return false;
+    }
     try {
         if (!(await canUseComposeChrome())) return false;
         await chromeNative.openMinimalTools({ page: PAGE_INDEX[page] });

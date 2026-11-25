@@ -1,7 +1,9 @@
 import { useCallback, useEffect } from 'react';
 import type React from 'react';
+import { useTranslation } from 'react-i18next';
 import type { MotionValue } from 'framer-motion';
 import { omni } from '../services/onlineMusic/omni';
+import { isExternalPaused, isExternalPlaybackSounding, isExternalRoute, seekExternalPlayback } from '../services/onlineMusic/externalPlayback';
 import { playbackFade } from '../services/playbackFade';
 import { PlayerState } from '../types';
 import type { ReplayGainMode, SongResult, StageLoopMode, StatusMessage } from '../types';
@@ -94,6 +96,7 @@ export function usePlaybackInteractionBridge({
     resumePlayback,
     syncStageLyricsClock,
 }: UsePlaybackInteractionBridgeParams) {
+    const { t } = useTranslation();
     // Read here rather than passed in: all store fields or a module-level motion signal.
     const currentView = useAppViewStore(state => state.view);
     const isPanelOpen = useAppViewStore(state => state.isPanelOpen);
@@ -159,6 +162,15 @@ export function usePlaybackInteractionBridge({
             return;
         }
 
+        if (isExternalRoute()) {
+            if (isExternalPaused()) {
+                startPlaybackFromInteraction();
+            } else {
+                pausePlayback();
+            }
+            return;
+        }
+
         if (audioRef.current) {
             if (!audioRef.current.paused && !audioRef.current.ended) {
                 pausePlayback();
@@ -179,8 +191,12 @@ export function usePlaybackInteractionBridge({
 
     const handleChangeReplayGainMode = useCallback((mode: ReplayGainMode) => {
         setReplayGainMode(mode);
+        if (isExternalRoute() || (currentSong && omni.canPlayExternally(currentSong))) {
+            setStatusMsg({ type: 'info', text: t('status.externalReplayGainBypassed') });
+            return;
+        }
         setStatusMsg({ type: 'info', text: getReplayGainModeLabel(mode) });
-    }, [setReplayGainMode, setStatusMsg]);
+    }, [currentSong, setReplayGainMode, setStatusMsg, t]);
 
     const handleContainerClick = useCallback(() => {
         if (isPanelOpen) {
@@ -253,7 +269,7 @@ export function usePlaybackInteractionBridge({
                     break;
                 }
                 case 'Space':
-                    if (currentSong && (audioSrc || isNowPlayingStageActive || (activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics'))) {
+                    if (currentSong && (audioSrc || isExternalPlaybackSounding() || omni.canPlayExternally(currentSong) || isNowPlayingStageActive || (activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics'))) {
                         event.preventDefault();
                         if (isNowPlayingStageActive) {
                             return;
@@ -291,7 +307,9 @@ export function usePlaybackInteractionBridge({
                         // Off the motion value, not the element: during a blend that value is driven
                         // by the deck on screen, which is the track this key is meant to move.
                         const nextTime = Math.max(0, currentTime.get() - 5);
-                        if (!seekDuringTransition?.(nextTime) && audioRef.current) {
+                        if (isExternalRoute()) {
+                            seekExternalPlayback(nextTime, { resume: false });
+                        } else if (!seekDuringTransition?.(nextTime) && audioRef.current) {
                             audioRef.current.currentTime = nextTime;
                         }
                     }
@@ -327,7 +345,9 @@ export function usePlaybackInteractionBridge({
                         // the element holds the ARRIVING track's length, and clamping this track's
                         // position against it lands past its end.
                         const nextTime = Math.min(duration || 0, currentTime.get() + 5);
-                        if (!seekDuringTransition?.(nextTime) && audioRef.current) {
+                        if (isExternalRoute()) {
+                            seekExternalPlayback(nextTime, { resume: false });
+                        } else if (!seekDuringTransition?.(nextTime) && audioRef.current) {
                             audioRef.current.currentTime = nextTime;
                         }
                     }

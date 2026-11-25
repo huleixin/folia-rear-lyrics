@@ -68,7 +68,9 @@ const buildLoginModalProps = (
         title: view.title,
         note: view.note,
         qrCodeImg: session.qrImageUrl,
-        statusText: view.status ?? '',
+        statusText: session.phase === 'waiting' && omni.usesLoginWindow(session.providerId)
+            ? t('home.loginNoteAppleMusic')
+            : (view.status ?? ''),
         state: toModalState(session.phase),
         retryLabel: view.retryLabel,
         closeLabel: view.closeLabel,
