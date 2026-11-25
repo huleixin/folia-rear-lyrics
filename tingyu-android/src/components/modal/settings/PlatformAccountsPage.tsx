@@ -7,7 +7,9 @@ import { useOnlineProviderAccountStore, type OnlineProviderAccountState } from '
 import { clearProviderAccountSnapshot, loadProviderAccountSnapshot, saveProviderAccountSnapshot } from '../../../services/onlineMusic/providerAccountCache';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { registerModalBack, runTopModalBack } from '../../../services/modalBackStack';
-import type { OnlineProviderId, QrLoginMethod } from '../../../types/onlineMusic';
+import { OnlineProviderError, type OnlineProviderId, type ProviderLoginForm, type QrLoginMethod } from '../../../types/onlineMusic';
+import { useTranslation } from 'react-i18next';
+import { fnMusicBridgeStatus } from '../../../services/onlineMusic/fnmusic/fnmusicTransport';
 import MobileSheet from '../../shared/MobileSheet';
 import { useLiquidReduced } from '../../shared/useLiquidReduced';
 import { TY_DURATION, TY_EASE } from '../../shared/motionTokens';
@@ -110,6 +112,7 @@ export function selectQrLoginStep(methods: readonly QrLoginMethod[]):
 }
 
 export default function PlatformAccountsPage({ onClose }: { onClose: () => void }) {
+    const { t } = useTranslation();
     const tokens = useSheetThemeTokens();
     const reduced = useLiquidReduced();
     const accounts = useOnlineProviderAccountStore(s => s.accounts);
@@ -154,6 +157,10 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const [managingId, setManagingId] = useState<OnlineProviderId | null>(null);
     const [confirmLogoutId, setConfirmLogoutId] = useState<OnlineProviderId | null>(null);
     const [methodPicker, setMethodPicker] = useState<{ providerId: OnlineProviderId; methods: readonly QrLoginMethod[] } | null>(null);
+    const [formLogin, setFormLogin] = useState<{ providerId: OnlineProviderId; form: ProviderLoginForm } | null>(null);
+    const [formValues, setFormValues] = useState<Record<string, string>>({});
+    const [formErrorKey, setFormErrorKey] = useState<string | null>(null);
+    const [formBusy, setFormBusy] = useState(false);
     const [qrLogin, setQrLogin] = useState<{
         providerId: OnlineProviderId;
         key: string;
@@ -357,6 +364,23 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                     }
                 }
             }
+            const loginForm = omni.getLoginForm(providerId);
+            if (loginForm) {
+                setFormErrorKey(null);
+                setFormValues({});
+                setFormLogin({ providerId, form: loginForm });
+                if (providerId === 'fnmusic') {
+                    void fnMusicBridgeStatus().then(status => {
+                        if (!status) return;
+                        setFormValues(prev => ({
+                            base: prev.base || status.base || '',
+                            username: prev.username || status.username || '',
+                            password: prev.password || '',
+                        }));
+                    }).catch(() => {});
+                }
+                return;
+            }
             const methods = await omni.resolveQrLoginMethods(providerId);
             const step = selectQrLoginStep(methods);
             if (step.kind === 'pick') {
@@ -387,8 +411,65 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
         }
     };
 
+    const submitFormLogin = async () => {
+        if (!formLogin || formBusy) return;
+        const canSubmit = formLogin.form.fields.every(f => !f.required || Boolean((formValues[f.key] ?? '').trim()));
+        if (!canSubmit) return;
+        setFormBusy(true);
+        setFormErrorKey(null);
+        try {
+            await omni.submitLoginForm(formLogin.providerId, formValues);
+            await refreshProviderAccount(formLogin.providerId);
+            setFormLogin(null);
+        } catch (error) {
+            const code = error instanceof OnlineProviderError ? error.code : null;
+            setFormErrorKey(code ? formLogin.form.errorKeys?.[code] ?? 'login.formErrorUnknown' : 'login.formErrorUnknown');
+        } finally {
+            setFormBusy(false);
+        }
+    };
+
+    const formLoginSheet = formLogin ? (
+        <MobileSheet
+            title={`登录 ${omni.getProviderLabel(formLogin.providerId, false)}`}
+            subtitle={formLogin.form.noteKey ? t(formLogin.form.noteKey) : undefined}
+            onClose={() => { if (!formBusy) setFormLogin(null); }}
+        >
+            <div className="flex flex-col gap-3 py-1">
+                {formLogin.form.fields.map(field => (
+                    <label key={field.key} className="block text-[13px]" style={{ color: tokens.muted }}>
+                        <span>{field.labelKey ? t(field.labelKey) : (field.label ?? field.key)}</span>
+                        <input
+                            type={field.type === 'text' ? 'text' : field.type}
+                            value={formValues[field.key] ?? ''}
+                            onChange={e => setFormValues(prev => ({ ...prev, [field.key]: e.target.value }))}
+                            placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder}
+                            disabled={formBusy}
+                            className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-[14px] outline-none"
+                            style={{ background: tokens.cardBg, color: tokens.text, border: `1px solid ${tokens.border}` }}
+                        />
+                    </label>
+                ))}
+                {formErrorKey && (
+                    <div className="rounded-xl px-3 py-2 text-[12px] text-red-500" style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.32)' }}>
+                        {t(formErrorKey)}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    disabled={formBusy || !formLogin.form.fields.every(f => !f.required || Boolean((formValues[f.key] ?? '').trim()))}
+                    onClick={() => void submitFormLogin()}
+                    className="mt-1 w-full rounded-full py-2.5 text-[14px] font-semibold disabled:opacity-45"
+                    style={{ background: tokens.primaryBtnBg, color: tokens.primaryBtnText }}
+                >
+                    {formBusy ? '正在登录…' : (formLogin.form.submitLabelKey ? t(formLogin.form.submitLabelKey) : '登录')}
+                </button>
+            </div>
+        </MobileSheet>
+    ) : null;
+
     const managingAccount = managingId ? accounts[managingId] : undefined;
-    const qrOverlayActive = Boolean(methodPicker || qrLogin);
+    const qrOverlayActive = Boolean(methodPicker || qrLogin || formLogin);
     const accountsFlow: NativeSettingsFlow | null = nativeSplitPane ? (() => {
         if (managingId) {
             const managedLabel = omni.getProviderLabel(managingId, false);
@@ -542,7 +623,9 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                     </MobileSheet>
                 )}
 
-                {qrLogin && (
+                {formLoginSheet}
+                {formLoginSheet}
+            {qrLogin && (
                     <MobileSheet
                         title={qrLogin.method
                             ? `${omni.getProviderLabel(qrLogin.providerId, false)} · ${qrMethodLabel(qrLogin.method)}`
@@ -908,6 +991,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 </MobileSheet>
             )}
 
+            {formLoginSheet}
             {qrLogin && (
                 <MobileSheet
                     title={qrLogin.method

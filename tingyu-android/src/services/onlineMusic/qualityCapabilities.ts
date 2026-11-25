@@ -233,6 +233,9 @@ export function resolvePlatformTargetQuality(
         }
         return preferred;
     }
+    if (providerId === 'fnmusic') {
+        return 'standard';
+    }
     // LX / custom or unknown providers: keep basic 4-tier compatibility for non-4-tier preferences
     if (['master', 'jyeffect', 'atmos_master', 'sky', 'vivid', 'dolby'].includes(preferred)) {
         return 'hires';
@@ -385,6 +388,15 @@ export function getPlatformQualityOptions(
             makeOption('high', 'bodian', 'conventional', '320kbps MP3', 'available'),
             makeOption('lossless', 'bodian', 'lossless', '2000k FLAC 无损', 'available'),
             makeOption('hires', 'bodian', 'lossless', '波点接口最高提供无损 FLAC', 'api-unsupported'),
+        ];
+    }
+
+    if (providerId === 'fnmusic') {
+        return [
+            makeOption('standard', 'fnmusic', 'conventional', '飞牛 NAS 原始音频流', 'available'),
+            makeOption('high', 'fnmusic', 'conventional', '飞牛传输原始文件，不区分音质档位', 'api-unsupported'),
+            makeOption('lossless', 'fnmusic', 'lossless', '飞牛传输原始文件，不区分音质档位', 'api-unsupported'),
+            makeOption('hires', 'fnmusic', 'lossless', '飞牛传输原始文件，不区分音质档位', 'api-unsupported'),
         ];
     }
 

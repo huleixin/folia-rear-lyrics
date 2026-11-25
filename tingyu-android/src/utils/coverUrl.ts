@@ -35,6 +35,20 @@ export const resolveLocalCoverThumbnailSize = (size: number): number => {
         ?? LOCAL_COVER_THUMBNAIL_SIZES[LOCAL_COVER_THUMBNAIL_SIZES.length - 1];
 };
 
+const liveFnMusicCoverUrl = (urlObj: URL, size?: number): string | null => {
+    const isFnScheme = urlObj.protocol === 'folia-fnmusic:' && urlObj.hostname === 'cover';
+    const isFnLoopback = urlObj.hostname === '127.0.0.1' && urlObj.pathname.endsWith('/cover') && urlObj.searchParams.has('coverId');
+    if (!isFnScheme && !isFnLoopback) return null;
+    if (size !== undefined) urlObj.searchParams.set('size', String(size));
+    const origin = typeof window === 'undefined'
+        ? null
+        : (window as unknown as { __foliaFnMusicOrigin?: string | null }).__foliaFnMusicOrigin;
+    if (typeof origin === 'string' && origin) {
+        return `${origin}/cover?${urlObj.searchParams.toString()}`;
+    }
+    return `folia-fnmusic://cover?${urlObj.searchParams.toString()}`;
+};
+
 const withLocalCoverThumbnailSize = (url: URL, size: number): string => {
     url.searchParams.set('size', String(resolveLocalCoverThumbnailSize(size)));
     return url.toString();
@@ -131,6 +145,8 @@ export const getOriginalCoverUrl = (url: string | null | undefined): string => {
             urlObj.pathname = urlObj.pathname.replace(GOOGLE_COVER_SIZE_PATTERN, '=s0');
             return urlObj.toString();
         }
+        const fnMusicOrigin = liveFnMusicCoverUrl(urlObj);
+        if (fnMusicOrigin) return fnMusicOrigin;
         return isQqCoverUrl(urlObj) ? withQqCoverSize(urlObj, null) : trimmedUrl;
     } catch {
         return trimmedUrl;
@@ -181,6 +197,11 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
 
         if (urlObj.protocol === 'folia-cover:') {
             return withLocalCoverThumbnailSize(urlObj, normalizedSize);
+        }
+
+        const fnMusicSized = liveFnMusicCoverUrl(urlObj, normalizedSize);
+        if (fnMusicSized) {
+            return fnMusicSized;
         }
 
         if (isKugouCoverUrl(urlObj)) {

@@ -14,6 +14,7 @@ import { installNativeAndroidBridge } from './services/nativeAndroidBridge';
 import { installAndroidDisplayFrameRate } from './services/androidDisplayFrameRate';
 import { installAndroidPhoneFitPreference } from './services/androidPhoneLayout';
 import { installKeepScreenOnPreference } from './services/androidKeepScreenOn';
+import { installFnMusicAndroidBridge } from './services/onlineMusic/fnmusic/fnmusicAndroidBridge';
 // import { installCoverSizeAudit } from './services/debug/coverSizeSamples';
 // @ts-ignore
 globalThis.Buffer = Buffer;
@@ -47,5 +48,6 @@ installAndroidPhoneFitPreference();
 // 屏幕常亮：启动时套用保存的开关状态（安卓走原生窗口标志）。
 installKeepScreenOnPreference();
 void installNativeAndroidBridge();
+installFnMusicAndroidBridge();
 
 void import('./bootstrap');

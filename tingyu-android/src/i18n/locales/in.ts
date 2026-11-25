@@ -4,7 +4,7 @@ import {audioCacheIn} from '../audioCacheCopy';
 import {cloudFeedbackId} from '../cloudFeedbackCopy';
 export default {
   searchSettings: {"sourceLoading": "Memuat", "sourceFailed": "Sementara tidak tersedia", "sourceCount": "{{count}} hasil", "title": "Pengaturan pencarian", "sources": "Sumber pencarian gabungan", "scope": "Hanya memengaruhi pencarian gabungan. Pencarian per sumber tetap tersedia.", "priority": "Sumber pilihan", "automatic": "Otomatis", "ranking": "Urutan hasil", "sort": "Urutkan hasil", "relevance": "Relevansi", "local": "Lokal lebih dahulu", "provider": "Sumber pilihan lebih dahulu", "rankingNote": "Kecocokan tepat tetap mendahului hasil yang kurang relevan.", "privacy": "Riwayat dan privasi", "record": "Catat riwayat pencarian", "recordHint": "Disimpan di perangkat ini. Menonaktifkan tidak menghapus riwayat lama.", "clear": "Hapus seluruh riwayat pencarian", "clearHint": "Hanya kata pencarian dihapus. Riwayat dengar, preferensi, daftar putar dan berkas tetap tersimpan.", "confirm": "Hapus", "cancel": "Batal"},
-    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"local":{"full":"Musik lokal","short":"Lokal"}},
+    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"local":{"full":"Musik lokal","short":"Lokal"}},
   licenses: {"title": "Lisensi sumber terbuka pihak ketiga", "openError": "Lisensi belum tersedia. Silakan coba lagi."},
   playerStyles: {"title": "Gaya pemutar", "classic": "Minimal klasik", "immersive": "Minimal imersif", "choose": "Pilih gaya"},
   audioCache: audioCacheIn,
@@ -94,7 +94,23 @@ export default {
     "failed": "Gagal mengganti mode. Tutup lirik belakang dan tunggu daya layar pulih."
 },
   "login": {
-    "rowChecking": "Memeriksa status masuk…"
+    "rowChecking": "Memeriksa status masuk…",
+    "formLoggedInRefreshFailed": "Berhasil masuk, namun gagal menyegarkan informasi akun",
+    "formErrorUnknown": "Gagal masuk, periksa kembali lalu coba lagi",
+    "submit": "Masuk"
+  },
+  "fnmusic": {
+    "serverUrl": "Alamat server",
+    "serverUrlPlaceholder": "cth. http://192.168.1.10:5666 atau FN ID (cth. mynas)",
+    "username": "Akun",
+    "usernamePlaceholder": "Akun fnOS Music atau akun NAS",
+    "password": "Kata sandi",
+    "login": "Masuk",
+    "loginNote": "Masukkan alamat server fnOS Music (alamat LAN atau FN ID), akun, dan kata sandi",
+    "errorBadCredentials": "Akun atau kata sandi salah",
+    "errorNetwork": "Tidak dapat menghubungi server. Periksa alamat dan koneksi Anda.",
+    "errorBadResponse": "Server mengembalikan respons yang tidak terduga",
+    "errorBadServerUrl": "Alamat server tidak valid, cth. http://192.168.1.10:5666"
   },
   "mobileLibrary": {
     "shufflePlay": "Putar acak"
@@ -1446,6 +1462,8 @@ export default {
   "home": {
     "loginTitleQishui": "Masuk ke Qishui Music dengan Douyin",
     "loginNoteQishui": "Pindai dengan aplikasi Douyin dan konfirmasi otorisasi",
+    "loginTitleFnMusic": "Masuk ke fnOS Music",
+    "loginNoteFnMusic": "Masukkan alamat server fnOS Music, akun, dan kata sandi Anda",
     "welcome": "Selamat datang di Folia",
     "lattice": "Kolase antrean",
     "latticeLabel": "Kolase antrean",

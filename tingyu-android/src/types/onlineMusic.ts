@@ -88,6 +88,7 @@ export interface ProviderCapabilities {
 export interface ProviderAvailability {
     configured: boolean;
     reason?: 'not-configured' | 'runtime-unavailable';
+    messageKey?: string;
 }
 
 export interface ProviderAccountSummary {
@@ -386,6 +387,7 @@ export const resolveSearchCapabilities = (search: OnlineSearchProvider | undefin
 });
 
 export interface OnlinePlaybackProvider {
+    audioQualityLevels?: AudioQualityPreference[];
     getSongDetail(id: MediaId): Promise<UnifiedSong | null>;
     getAudioSource(song: SongResult, quality: AudioQualityPreference): Promise<ProviderAudioSource | null>;
     getAvailability?(song: SongResult): ProviderSongAvailability;
@@ -486,9 +488,46 @@ export type LoginSelfCheckResult = {
     credentialStore?: { encryptionAvailable?: boolean; backend?: string | null; error?: string } | null;
 };
 
+export type LoginState = QrLoginState;
+
+export type LoginFailureDetail = {
+    case: string;
+    message?: string;
+    code?: string;
+};
+
+export interface ProviderLoginFormField {
+    key: string;
+    type: 'text' | 'url' | 'password';
+    labelKey?: string;
+    label?: string;
+    placeholderKey?: string;
+    placeholder?: string;
+    required?: boolean;
+}
+
+export interface ProviderLoginForm {
+    fields: ProviderLoginFormField[];
+    submitLabelKey?: string;
+    submitLabel?: string;
+    noteKey?: string;
+    errorKeys?: Record<string, string>;
+}
+
 export interface OnlineAuthProvider {
     getLoginStatus(): Promise<ProviderUser | null>;
     logout(): Promise<void>;
+    getLoginTexts?(): { title: string; note?: string };
+    getLoginForm?(): ProviderLoginForm;
+    submitLoginForm?(values: Record<string, string>): Promise<unknown>;
+    startLogin?(methodId?: string): Promise<string>;
+    checkLogin?(key: string): Promise<LoginState>;
+    cancelLogin?(key: string): Promise<void>;
+    describeLoginFailure?(step: string, error: unknown): LoginFailureDetail | null;
+    showsKeptAccountAtStart?: boolean;
+    signInRanOut?(): void | Promise<void>;
+    openLoginPage?(key: string): Promise<void>;
+    opensLoginPageItself?(key: string): boolean;
     getQrLoginMethods?(): QrLoginMethod[];
     // 需要远端能力发现的 provider 在这里等待结果；UI 用同一份返回值决定单步或多步流程。
     resolveQrLoginMethods?(): Promise<QrLoginMethod[]>;
@@ -555,9 +594,11 @@ export interface OnlineRecommendationProvider {
 }
 
 export interface OnlineMutationProvider {
+    canSubscribe?(): boolean;
     canAddToPlaylist?(playlist: ProviderCollection): boolean;
     /** 这个歌单能不能进编辑模式加删歌（「我喜欢」另走 likeSong）；不实现视为能。只有 QQ 需要它：自建但非普通目录的歌单不收写入。 */
     canEditPlaylistTracks?(playlist: ProviderCollection): boolean;
+    createPlaylist?(name: string): Promise<ProviderCollection>;
     likeSong?(
         song: MediaId | SongResult,
         liked: boolean,
@@ -576,7 +617,10 @@ export interface OnlineMusicProvider {
     id: OnlineProviderId;
     displayName: string;
     shortName?: string;
+    shortNameKey?: string;
+    mark?: { letter: string; color: string };
     getAvailability?(): ProviderAvailability;
+    describeFailure?(operation: string, error: unknown): LoginFailureDetail | null;
     capabilities: ProviderCapabilities;
     normalizeSong(raw: unknown): UnifiedSong;
     normalizeUser?(raw: unknown): ProviderUser;

@@ -29,6 +29,7 @@ import type {
     OnlineMusicProvider,
     PersonalFmRequestOptions,
     ProviderCatalogEntityKind,
+    ProviderLoginForm,
     LoginSelfCheckResult,
     QrLoginMethod,
     QrLoginState,
@@ -365,6 +366,16 @@ export const omni = {
         const provider = requireOnlineMusicProvider(providerId);
         if (!provider.auth) return unsupported(providerId, 'auth');
         await provider.auth.logout();
+    },
+
+    getLoginForm(providerId: OmniProviderId): ProviderLoginForm | null {
+        return getOnlineMusicProvider(providerId)?.auth?.getLoginForm?.() ?? null;
+    },
+
+    async submitLoginForm(providerId: OmniProviderId, values: Record<string, string>): Promise<unknown> {
+        const auth = requireOnlineMusicProvider(providerId).auth;
+        if (!auth?.submitLoginForm) return unsupported(providerId, 'form-login');
+        return auth.submitLoginForm(values);
     },
 
     // 没有这个能力就回空数组，UI 据此走单步流程；netease / kugou 完全不受影响。

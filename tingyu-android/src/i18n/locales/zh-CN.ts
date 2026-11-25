@@ -6,7 +6,7 @@ import {cloudFeedbackZh} from '../cloudFeedbackCopy';
 export default {
   libraryV2: libraryV2Zh,
   searchSettings: {"sourceLoading": "加载中", "sourceFailed": "暂时加载失败", "sourceCount": "{{count}} 条结果", "title": "搜索设置", "sources": "综合搜索来源", "scope": "仅影响综合搜索；仍可单独搜索某个平台，不影响正在播放的音乐。", "priority": "优先搜索来源", "automatic": "自动", "ranking": "结果排序", "sort": "排序方式", "relevance": "综合匹配", "local": "优先本地", "provider": "平台优先", "rankingNote": "精确匹配始终优先于相关性较低的结果。", "privacy": "历史与隐私", "record": "记录搜索历史", "recordHint": "仅保存在本机；关闭后保留已有记录，不再新增。", "clear": "清空全部搜索历史", "clearHint": "仅删除搜索词，不删除收听历史、推荐偏好、收藏、歌单或本地文件。", "confirm": "清空", "cancel": "取消"},
-    musicProviders: {"netease":{"full":"网易云音乐","short":"网易云"},"qq":{"full":"QQ音乐","short":"QQ音乐"},"kugou":{"full":"酷狗音乐","short":"酷狗"},"bodian":{"full":"波点音乐","short":"波点"},"qishui":{"full":"汽水音乐","short":"汽水"},"local":{"full":"本地音乐","short":"本地"}},
+    musicProviders: {"netease":{"full":"网易云音乐","short":"网易云"},"qq":{"full":"QQ音乐","short":"QQ音乐"},"kugou":{"full":"酷狗音乐","short":"酷狗"},"bodian":{"full":"波点音乐","short":"波点"},"qishui":{"full":"汽水音乐","short":"汽水"},"fnmusic":{"full":"飞牛音乐","short":"飞牛"},"local":{"full":"本地音乐","short":"本地"}},
   licenses: {"title": "第三方开源许可证", "openError": "许可证页面暂不可用，请重试"},
   playerStyles: {"title": "播放器风格", "classic": "经典极简", "immersive": "沉浸极简", "choose": "选择风格"},
   audioCache: audioCacheZh,
@@ -232,7 +232,23 @@ export default {
     "viewNote": "会记住上次停留在封面页还是歌词页。"
   },
   "login": {
-    "rowChecking": "正在确认登录状态…"
+    "rowChecking": "正在确认登录状态…",
+    "formLoggedInRefreshFailed": "登录成功，但未能刷新账号信息，请稍后重试",
+    "formErrorUnknown": "登录失败，请检查后重试",
+    "submit": "登录"
+  },
+  "fnmusic": {
+    "serverUrl": "服务器地址",
+    "serverUrlPlaceholder": "例如: http://192.168.1.10:5666 或纯 FN ID（如 mynas）",
+    "username": "账号",
+    "usernamePlaceholder": "飞牛音乐账号或 NAS 账号",
+    "password": "密码",
+    "login": "登录",
+    "loginNote": "输入你的飞牛（fnOS）音乐服务器地址（局域网地址或纯 FN ID）与账号密码",
+    "errorBadCredentials": "账号或密码错误",
+    "errorNetwork": "无法连接服务器，请检查地址与网络",
+    "errorBadResponse": "服务器返回了无法识别的响应",
+    "errorBadServerUrl": "服务器地址无效，例如：http://192.168.1.10:5666"
   },
   "mobileLibrary": {
     "onlineMusic": "在线音乐", "localMusicMode": "本地音乐",
@@ -1683,6 +1699,8 @@ export default {
   "home": {
     "loginTitleQishui": "用抖音扫码登录汽水音乐",
     "loginNoteQishui": "请使用抖音 App 扫码并确认授权",
+    "loginTitleFnMusic": "登录飞牛音乐",
+    "loginNoteFnMusic": "输入你的飞牛（fnOS）音乐服务器地址与账号密码",
     "welcome": "欢迎使用听屿",
     "lattice": "队列拼贴",
     "latticeLabel": "队列拼贴",

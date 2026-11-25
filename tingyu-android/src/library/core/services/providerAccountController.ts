@@ -72,7 +72,7 @@ type LoginState = {
     providerId: OnlineProviderId;
     methods: readonly QrLoginMethod[];
     selectedMethodId: string | null;
-    stage: 'resolving-methods' | 'choosing-method' | 'session';
+    stage: 'resolving-methods' | 'choosing-method' | 'form' | 'session';
     sessionId: number | null;
 };
 
@@ -347,6 +347,20 @@ export const createProviderAccountController = (deps: LibraryAccountControllerDe
         const selection = resolveProviderSelection(findProvider(providerId));
         if (selection.kind === 'unavailable') return { status: 'unavailable', providerId, reason: selection.reason };
         const attempt = ++loginSeq;
+        if (auth.getLoginForm?.(providerId)) {
+            batch(() => {
+                session.stop();
+                login = {
+                    id: attempt,
+                    providerId,
+                    methods: NO_METHODS,
+                    selectedMethodId: null,
+                    stage: 'form',
+                    sessionId: null,
+                };
+            });
+            return { status: 'started', providerId, sessionId: attempt, step: 'form' };
+        }
         batch(() => {
             // 单一在途登录：先停旧会话（keyed 取消），旧会话不会再在后台替旧平台确认（A0 记下的潜在 bug）。
             session.stop();
@@ -476,6 +490,32 @@ export const createProviderAccountController = (deps: LibraryAccountControllerDe
         batch(() => complete(result.status === 'switched' ? 'completed' : 'activation-declined'));
     };
 
+    const submitFormLogin = async (providerId: OnlineProviderId, values: Record<string, string>): Promise<LibraryLoginCompletion> => {
+        const complete = (outcome: LibraryLoginCompletion['outcome']): LibraryLoginCompletion => {
+            const completion = { sessionId: 0, providerId, outcome };
+            batch(() => { lastLoginCompletion = completion; });
+            return completion;
+        };
+        if (disposed || !auth.submitLoginForm) return complete('activation-declined');
+        await auth.submitLoginForm(providerId, values);
+        if (disposed) return complete('activation-declined');
+        let refreshed = false;
+        try {
+            refreshed = await providerAccounts.refresh(providerId) !== false;
+        } catch (error) {
+            log('warn', 'login:refresh-error', { providerId, ...describeLoginError(error) });
+        }
+        if (!refreshed) return complete('refresh-failed');
+        const needsActivation = providerId !== activeProviderId();
+        batch(() => {
+            login = null;
+        });
+        if (!needsActivation) return complete('completed');
+        const result = await openSwitchRequest(providerId, 'activate-after-login');
+        if (disposed) return complete('activation-declined');
+        return complete(result.status === 'switched' ? 'completed' : 'activation-declined');
+    };
+
     // ─── 选平台与登出 ───────────────────────────────────────────────────
 
     const selectProvider = async (providerId: OnlineProviderId): Promise<LibrarySelectProviderResult> => {
@@ -531,6 +571,7 @@ export const createProviderAccountController = (deps: LibraryAccountControllerDe
         startLogin,
         selectLoginMethod,
         retryLogin,
+        submitFormLogin,
         closeLogin,
         restartLoginBackend,
         buildLoginDiagnosticReport,

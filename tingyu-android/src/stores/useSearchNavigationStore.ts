@@ -19,7 +19,7 @@ import { useSearchHistoryStore } from './useSearchHistoryStore';
 const LAST_HOME_VIEW_TAB_KEY = 'last_home_view_tab';
 export const LAST_SEARCH_SOURCE_KEY = 'tingyu_last_search_source_v1';
 const DEFAULT_SEARCH_LIMIT = 30;
-const BUILTIN_ONLINE_PROVIDERS = new Set<string>(['qq', 'netease', 'kugou', 'bodian', 'qishui']);
+const BUILTIN_ONLINE_PROVIDERS = new Set<string>(['qq', 'netease', 'kugou', 'bodian', 'qishui', 'fnmusic']);
 const NON_SEARCH_VIEW_TABS = new Set<string>(['playlist', 'albums', 'radio']);
 
 export type SearchSource = 'aggregate' | OnlineProviderId | 'local' | 'navidrome';

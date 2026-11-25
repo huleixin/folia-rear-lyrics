@@ -771,6 +771,10 @@ declare global {
 
   interface Window {
     electron?: {
+      fnmusicRequest?: (
+        operation: string,
+        params?: import('./services/onlineMusic/fnmusic/fnmusicTransport').FnMusicBridgeParams,
+      ) => Promise<import('./services/onlineMusic/fnmusic/fnmusicTransport').FnMusicBridgeResult>;
       qishuiRequest?: (operation: import('./services/onlineMusic/qishui/qishuiProtocol').QishuiOperation, params: import('./services/onlineMusic/qishui/qishuiProtocol').QishuiParams) => Promise<import('./services/onlineMusic/qishui/qishuiProtocol').QishuiBridgeResult>;
             webUtils?: {
         /** Resolves the OS path of a dropped File (File.path was removed in modern Electron). */

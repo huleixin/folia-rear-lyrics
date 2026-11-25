@@ -219,6 +219,7 @@ public class MainActivity extends BridgeActivity {
             registerPlugin(io.github.huleixin.tingyu.glass.TingyuGlassPlugin.class);
         }
         registerPlugin(io.github.huleixin.tingyu.coloros.FoliaColorOsLyricsPlugin.class);
+        registerPlugin(FoliaFnMusicPlugin.class);
         // 窗口底色必须等于原生首页首帧的渐变首色（LaunchSurface）。原先深色用 #09090B，
         // 与页面真实的深绿底（#102D25 起）不同色，冷启动/重建时「窗口已起、内容未绘」
         // 的那 0.3~0.5s 就是录屏 68723 里那块纯黑色圆角窗口。
