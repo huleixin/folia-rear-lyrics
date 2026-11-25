@@ -7,7 +7,7 @@ import { useMediaSessionBridge } from '@/hooks/useMediaSessionBridge';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '@/stores/useAutomixSettingsStore';
-import { usePlaybackEngineTestStore } from '@/stores/usePlaybackEngineTestStore';
+import { migrateLegacyStrictMedia3Flag, PLAYBACK_TEST_STRICT_MEDIA3_KEY, usePlaybackEngineTestStore } from '@/stores/usePlaybackEngineTestStore';
 import { PlayerState } from '@/types';
 
 const state = vi.hoisted(() => ({
@@ -40,11 +40,13 @@ describe('OPPO PKT110 dual-channel isolation & Android MediaSession guards', () 
         document.body.innerHTML = '';
     });
 
-    it('blocks compatible fallback in strictMedia3 mode when probe fails or decoder errors', async () => {
+    it('migrates legacy strictMedia3 flag and allows normal compatible fallback on probe failure or decoder error', async () => {
         (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
         vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
         vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-        usePlaybackEngineTestStore.setState({ strictMedia3: true });
+        localStorage.setItem(PLAYBACK_TEST_STRICT_MEDIA3_KEY, 'true');
+        migrateLegacyStrictMedia3Flag();
+        expect(localStorage.getItem(PLAYBACK_TEST_STRICT_MEDIA3_KEY)).toBeNull();
         usePlaybackStore.setState({ audioSrc: 'https://audio.example/qishui.m4a', currentSong: null, replayGainMode: 'off', playerState: PlayerState.PLAYING });
         useAudioSettingsStore.setState({ audioEqualizerSettings: { ...savedAudio.audioEqualizerSettings, enabled: false } });
         useAutomixSettingsStore.setState({ automixEnabled: false });
@@ -62,23 +64,21 @@ describe('OPPO PKT110 dual-channel isolation & Android MediaSession guards', () 
 
         try {
             await act(async () => root.render(h(Probe)));
-            expect(deckState.suppressBrowserSource).toBe(true);
+            expect(deckState.suppressBrowserSource).toBe(false);
             expect(deckState.nativeReady).toBe(false);
-            expect(state.compatiblePlayback).not.toHaveBeenCalled();
-            expect(host.querySelector('audio')?.hasAttribute('src')).toBe(false);
             expect(usePlaybackEngineTestStore.getState()).toMatchObject({
-                actual: 'blocked',
-                reason: 'strict-media3-native-unavailable',
-                strictMedia3: true,
+                actual: 'web',
+                reason: 'native-unavailable',
+                strictMedia3: false,
             });
             expect(state.reportEngineState).toHaveBeenCalledWith(expect.objectContaining({
                 selectedEngine: 'media3',
-                actualEngine: 'blocked',
-                reason: 'strict-media3-native-unavailable',
-                strictMedia3: true,
+                actualEngine: 'compatible',
+                reason: 'native-unavailable',
+                strictMedia3: false,
             }));
 
-            // Verify decoder error fallback is also blocked in strictMedia3 mode.
+            // Verify decoder error falls back to compatible channel normally.
             let listener!: (event: any) => void;
             state.probe.mockResolvedValue({ supported: true, engine: 'media3' });
             state.addListener.mockImplementation(async (_name, fn) => { listener = fn; return { remove: async () => {} }; });
@@ -91,11 +91,10 @@ describe('OPPO PKT110 dual-channel isolation & Android MediaSession guards', () 
                 listener({ id: prep.id, sequence: prep.sequence, type: 'state', status: 1, position: 0, duration: 100, buffered: 0, paused: true, playing: false, errorCode: 4005 });
                 await new Promise(resolve => setTimeout(resolve, 0));
             });
-            expect(state.compatiblePlayback).not.toHaveBeenCalled();
-            expect(deckState.suppressBrowserSource).toBe(true);
+            expect(deckState.suppressBrowserSource).toBe(false);
             expect(usePlaybackEngineTestStore.getState()).toMatchObject({
-                actual: 'blocked',
-                reason: 'strict-media3-track-decoder-fallback',
+                actual: 'web',
+                reason: 'track-decoder-fallback',
             });
             await act(async () => root2.unmount());
         } finally {

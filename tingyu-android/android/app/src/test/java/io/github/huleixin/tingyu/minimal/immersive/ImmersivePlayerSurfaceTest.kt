@@ -230,4 +230,58 @@ class ImmersivePlayerSurfaceTest {
         assertTrue("Queue events: $queueEvents", queueEvents.containsAll(listOf(MinimalActions.QUEUE_OPEN, MinimalActions.PLAYBACK_MODE, MinimalActions.QUEUE_PLAY)))
         assertTrue(transportEvents.isEmpty())
     }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-160dpi")
+    fun tabletQueueHeaderButtonsRemainClickableDuringPageTransition() {
+        val queueEvents = mutableListOf<String>()
+        val queueCommands = BridgeMinimalCommands(MinimalCommandSender { action, _ -> queueEvents += action; true }) { true }
+        val state = MinimalPlayerState(
+            lyrics = MinimalLyrics(
+                songKey = "q",
+                epoch = "transition",
+                status = MinimalLyricsStatus.READY,
+                lines = listOf(MinimalLyricLine(0.0, 10.0, "Transition lyrics")),
+            ),
+        )
+        val queue = MinimalQueue(
+            version = 1,
+            currentIndex = 0,
+            currentKey = "q",
+            mode = "off",
+            total = 1,
+            items = listOf(MinimalQueueItem("q#0", "q", "Transition queue fixture", "Artist")),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLiquidReduced provides true, LocalPadWindow provides PadWindow(1280f, 800f)) {
+                ImmersivePlayerHost(
+                    state,
+                    MinimalArtwork(),
+                    queueCommands,
+                    queue,
+                    true,
+                    0,
+                    {},
+                    {},
+                    {},
+                    {},
+                    Modifier.fillMaxSize(),
+                    initialPage = io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Lyrics,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        visible(hasContentDescription("播放队列")).performClick()
+        compose.mainClock.advanceTimeBy(40)
+
+        val mode = visible(hasContentDescription("播放模式：顺序播放，点击切换"))
+        val locate = visible(hasContentDescription("定位当前歌曲"))
+        val root = compose.onRoot()
+        root.performTouchInput { click(mode.fetchSemanticsNode().boundsInRoot.center) }
+        root.performTouchInput { click(locate.fetchSemanticsNode().boundsInRoot.center) }
+
+        assertTrue("Queue events: $queueEvents", queueEvents.contains(MinimalActions.PLAYBACK_MODE))
+        assertTrue("Queue events: $queueEvents", queueEvents.contains(MinimalActions.QUEUE_OPEN))
+    }
 }

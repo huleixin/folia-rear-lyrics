@@ -34,9 +34,27 @@ export type PlaybackGraph = {
     /** False when a deck was missing, so automix will stay idle. Audio still flows. */
     decksConnected: boolean;
     equalizer: ReturnType<typeof connectAudioEqualizerGraph>;
-    applySafetyHeadroom: (headroomDb: number, bypassed: boolean) => void;
+    applySafetyHeadroom: (headroomDb: number, bypassed: boolean, nextSettings?: AudioEqualizerSettings) => void;
     setAnalysisEnabled: (enabled: boolean) => void;
     dispose: () => void;
+};
+
+const PERCEPTUAL_BAND_WEIGHTS = [0.04, 0.06, 0.10, 0.14, 0.16, 0.18, 0.14, 0.10, 0.05, 0.03] as const;
+
+const computeUnifiedPreampLinear = (settings: AudioEqualizerSettings): number => {
+    if (!settings.enabled || settings.bypass) return 1;
+    const headroomDb = Number.isFinite(settings.headroomDb) ? Math.min(0, Math.max(-18, settings.headroomDb!)) : 0;
+    const eqShiftDb = settings.gains.reduce(
+        (sum, gain, i) => sum + (Number.isFinite(gain) ? gain : 0) * (PERCEPTUAL_BAND_WEIGHTS[i] ?? 0),
+        0,
+    );
+    const hp = settings.effects?.highpass ?? 20;
+    const lp = settings.effects?.lowpass ?? 20000;
+    const hpLossDb = hp > 20 ? Math.min(3.5, Math.max(0, (Math.log(hp / 20) / Math.LN2) * 0.45)) : 0;
+    const lpLossDb = lp < 20000 ? Math.min(2.5, Math.max(0, (Math.log(20000 / Math.max(500, lp)) / Math.LN2) * 0.45)) : 0;
+    const compDb = Math.min(6.0, Math.max(0.0, -headroomDb * 0.80 - eqShiftDb * 0.70 + (hpLossDb + lpLossDb) * 0.75));
+    const totalDb = headroomDb + compDb;
+    return Math.abs(totalDb) < 1e-4 ? 1 : Math.pow(10, totalDb / 20);
 };
 
 export const buildPlaybackGraph = ({
@@ -92,13 +110,13 @@ export const buildPlaybackGraph = ({
         enabled: settings.enabled && !settings.bypass,
     });
 
-    const applySafetyHeadroom = (headroomDb: number, bypassed: boolean) => {
-        const safeDb = bypassed || !Number.isFinite(headroomDb) ? 0 : Math.min(0, Math.max(-18, headroomDb));
-        const linear = safeDb < 0 ? Math.pow(10, safeDb / 20) : 1;
+    equalizerOutput.gain.value = computeUnifiedPreampLinear(settings);
+    const applySafetyHeadroom = (headroomDb: number, bypassed: boolean, nextSettings?: AudioEqualizerSettings) => {
+        const effectiveSettings = nextSettings ?? { ...settings, headroomDb, enabled: !bypassed, bypass: bypassed };
+        const linear = bypassed ? 1 : computeUnifiedPreampLinear(effectiveSettings);
         equalizerOutput.gain.cancelScheduledValues(context.currentTime);
         equalizerOutput.gain.setTargetAtTime(linear, context.currentTime, 0.015);
     };
-    applySafetyHeadroom(settings.headroomDb ?? 0, !settings.enabled || Boolean(settings.bypass));
 
     // After the volume so the fade multiplies whatever level the listener chose, and before the
     // analyser so the visualiser fades with the sound.

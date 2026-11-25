@@ -2,180 +2,22 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 11,
+  "policyRevision": 13,
   "policyAction": "normal",
   "updateEnabled": true,
-  "latestVersionName": "1.5.134",
-  "latestVersionCode": 350,
-  "minSupportedVersionCode": 350,
-  "releaseId": "rel-stable-1.5.134-350",
-  "gitCommit": "2133b60b",
-  "releaseNotes": "听屿 v1.5.134 正式版更新\n\n本次更新带来听歌足迹报告、五大平台排行榜扩展、设置系统重构及后台与锁屏播放体验加固。\n\n✨ 新增功能\n\n• 听歌足迹报告与分享：新增「听歌足迹」统计页面与首页概览卡片，支持查看累计听歌时长、常听歌手与歌曲分布，并可生成 9:16 分享长图。\n\n• 五大音乐平台排行榜扩展：推荐页「排行榜」现已接入 QQ 音乐、网易云音乐、酷狗音乐、汽水音乐与酷我音乐五大平台共 17 个官方真实榜单，支持直达榜单详情与歌单操作。\n\n🎵 功能优化\n\n• 后台播放与锁屏协同加固：统一由原生播放服务维护单一媒体会话、MEDIA_PLAYBACK 前台服务及 WakeLock 持有，避免与 WebView 媒体会话冲突；兼容播放模式补齐原生音频焦点控制与 AudioContext 自动唤醒。\n\n• 设置搜索与分组归位：「系统与关于」拆分为「系统与支持」「关于与更新」八大分类，同步优化设置搜索定位与歌词舞台、极简歌词、视频层设置归位。\n\n🎨 界面体验\n\n• 设置首页 2×2 设备自适应快捷卡片：依据设备背屏能力智能展示常用功能入口，减少无意义跳转，常用开关直接内联至分类页面。\n\n• 视觉与密度优化：提升设置图标辨识度与页面信息密度，统一紧凑卡片间距，兼容浅色与深色主题。\n\n🛠 问题修复\n\n• 修复设置中「公告中心」入口点击无法打开的问题。\n\n• 修复睡眠定时原生动作响应异常、听歌足迹页面菜单误显及部分场景下提前创建空闲播放器实例的问题。\n\n• 完善后台播放冻结双线程诊断与诊断报告采集，便于持续定位极端机型后台行为。",
-  "richNotes": {
-    "schemaVersion": 1,
-    "blocks": [
-      {
-        "type": "heading",
-        "level": 1,
-        "runs": [
-          {
-            "text": "听屿 v1.5.134 正式版更新",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "callout",
-        "tone": "accent",
-        "runs": [
-          {
-            "text": "本次更新带来听歌足迹报告、五大平台排行榜扩展、设置系统重构及后台与锁屏播放体验加固。",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "✨ 新增功能",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "听歌足迹报告与分享：",
-              "bold": true
-            },
-            {
-              "text": "新增「听歌足迹」统计页面与首页概览卡片，支持查看累计听歌时长、常听歌手与歌曲分布，并可生成 9:16 分享长图。"
-            }
-          ],
-          [
-            {
-              "text": "五大音乐平台排行榜扩展：",
-              "bold": true
-            },
-            {
-              "text": "推荐页「排行榜」现已接入 QQ 音乐、网易云音乐、酷狗音乐、汽水音乐与酷我音乐五大平台共 17 个官方真实榜单，支持直达榜单详情与歌单操作。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "🎵 功能优化",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "后台播放与锁屏协同加固：",
-              "bold": true
-            },
-            {
-              "text": "统一由原生播放服务维护单一媒体会话、MEDIA_PLAYBACK 前台服务及 WakeLock 持有，避免与 WebView 媒体会话冲突；兼容播放模式补齐原生音频焦点控制与 AudioContext 自动唤醒。"
-            }
-          ],
-          [
-            {
-              "text": "设置搜索与分组归位：",
-              "bold": true
-            },
-            {
-              "text": "「系统与关于」拆分为「系统与支持」「关于与更新」八大分类，同步优化设置搜索定位与歌词舞台、极简歌词、视频层设置归位。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "🎨 界面体验",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "设置首页 2×2 设备自适应快捷卡片：",
-              "bold": true
-            },
-            {
-              "text": "依据设备背屏能力智能展示常用功能入口，减少无意义跳转，常用开关直接内联至分类页面。"
-            }
-          ],
-          [
-            {
-              "text": "视觉与密度优化：",
-              "bold": true
-            },
-            {
-              "text": "提升设置图标辨识度与页面信息密度，统一紧凑卡片间距，兼容浅色与深色主题。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "🛠 问题修复",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "修复设置中「公告中心」入口点击无法打开的问题。"
-            }
-          ],
-          [
-            {
-              "text": "修复睡眠定时原生动作响应异常、听歌足迹页面菜单误显及部分场景下提前创建空闲播放器实例的问题。"
-            }
-          ],
-          [
-            {
-              "text": "完善后台播放冻结双线程诊断与诊断报告采集，便于持续定位极端机型后台行为。"
-            }
-          ]
-        ]
-      }
-    ]
-  },
-  "publishedAt": "2026-11-23T22:35:03.361Z",
-  "publishedAtEpochMs": 1795473303361,
-  "policyExpiresAt": "2026-12-23T22:35:03.361Z",
-  "policyExpiresAtEpochMs": 1798065303361,
+  "latestVersionName": "1.5.151",
+  "latestVersionCode": 367,
+  "minSupportedVersionCode": 367,
+  "releaseId": "rel-stable-1.5.151-367",
+  "gitCommit": "12b1ae41",
+  "releaseNotes": "听屿 1.5.151 正式版更新\n\n为喜欢的音乐找到合适的声音，享受更顺手的播放与平板体验。\n\n听屿音效 Pro\n\n新增官方声境，提供自然与鲜明两种风格，并支持强度调整与效果对比。打开播放页的音效入口，选择喜欢的声境，即可调整聆听感受。\n\nAI 智能调音\n\n根据音乐和聆听偏好生成个人音效方案，支持继续描述想要的声音并细调。满意的配方可以保存，方便随时使用。AI 调音需有效权益和可用次数。\n\n外接音频设备设置\n\n新增 USB 音频设备设置页，可查看连接状态，选择独占输出与原样输出等选项。使用兼容设备并取得 Hi-Fi Pro 权益后，可在音质设置中配置；实际支持情况以设备为准。\n\n平板与播放体验\n\n优化不同屏幕尺寸及横竖屏下的播放页、歌词、队列和设置布局。歌词舞台的控制入口与显示方式更清晰，查看歌词与切换歌曲更方便。",
+  "publishedAt": "2026-11-24T17:18:34.073Z",
+  "publishedAtEpochMs": 1795540714073,
+  "policyExpiresAt": "2026-12-24T17:18:34.073Z",
+  "policyExpiresAtEpochMs": 1798132714073,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 59504854,
-  "sha256": "aea2381151ec3dd7b5eea48d58f13639f047edd972a5c51cfd1fdac09bf38a70",
+  "apkSizeBytes": 60889933,
+  "sha256": "a30cc23fc1dfb9c2a05a27272a0922d4bedde1d422c1153db6787228f2819571",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -188,11 +30,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.134/tingyu-1.5.134-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.151/tingyu-1.5.151-release.apk",
       "priority": 1
+    },
+    {
+      "id": "github-backup",
+      "label": "GitHub 备用节点",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.151/tingyu-1.5.151-release.apk",
+      "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEQCIAzvgMM+jpQc6JNGYvf6OPDajudeZRsT32KBsZSFslS7AiAeBL/PgvqPrPbf8hzZU274cDiArFBLgLv/JT8OCCKNFA=="
+  "signature": "MEYCIQDiP8hUyF+yfBujci1dtoux86NklpV/i6U/NC9eW3kq0QIhAK8Pnzldk00j9wy8vXqV/PdBD1yfP7aEwTDN0I8ALLE5"
 }

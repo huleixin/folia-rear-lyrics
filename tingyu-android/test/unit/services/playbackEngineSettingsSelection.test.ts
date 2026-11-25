@@ -3,19 +3,19 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import PlaybackEngineTestSettings from '@/components/modal/settings/PlaybackEngineTestSettings';
-import { usePlaybackEngineTestStore } from '@/stores/usePlaybackEngineTestStore';
+import { migrateLegacyStrictMedia3Flag, PLAYBACK_TEST_STRICT_MEDIA3_KEY, usePlaybackEngineTestStore } from '@/stores/usePlaybackEngineTestStore';
+import { PLAYBACK_TEST_SELECTION_KEY } from '@/utils/playbackEngineTestBuild';
 import { captureSemanticSettings } from '@/services/nativeSettingsSemantic';
 import type { SettingsLayoutNode } from '@/types/settingsLayout';
 
 // test/unit/services/playbackEngineSettingsSelection.test.ts
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/services/playbackEngineTest', () => ({
-    canSelectPlaybackEngine: () => true, canUsePlaybackEngineTest: () => false,
-    applyPlaybackEngine: vi.fn(), exportPlaybackTestLog: vi.fn(), loadPlaybackTestTone: vi.fn(),
+    canSelectPlaybackEngine: () => true,
+    applyPlaybackEngine: vi.fn(),
 }));
-vi.mock('@/components/modal/settings/GraphicsDiagnosticsSettings', () => ({ default: () => null }));
 const layoutText = (node: SettingsLayoutNode): string => [node.text ?? '', ...(node.children ?? []).map(layoutText)].join(' ');
-afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+afterEach(() => { document.body.innerHTML = ''; localStorage.clear(); vi.unstubAllGlobals(); });
 
 it('carries one native selection check and clean accessible engine labels after either choice', async () => {
     vi.stubGlobal('PointerEvent', MouseEvent);
@@ -40,27 +40,24 @@ it('carries one native selection check and clean accessible engine labels after 
     } finally { await act(async () => root.unmount()); }
 });
 
-it('keeps ordinary engine actions visible and preserves strict isolation across native fold actions', async () => {
+it('removes retired strict-isolation and advanced diagnostics UI and migrates legacy storage without resetting engine choice', async () => {
     vi.stubGlobal('PointerEvent', MouseEvent);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    usePlaybackEngineTestStore.setState({ selected: 'media3', strictMedia3: true });
+    localStorage.setItem(PLAYBACK_TEST_STRICT_MEDIA3_KEY, 'true');
+    localStorage.setItem(PLAYBACK_TEST_SELECTION_KEY, 'web');
+    expect(migrateLegacyStrictMedia3Flag()).toBe(true);
+    expect(localStorage.getItem(PLAYBACK_TEST_STRICT_MEDIA3_KEY)).toBeNull();
+    expect(localStorage.getItem(PLAYBACK_TEST_SELECTION_KEY)).toBe('web');
+
+    usePlaybackEngineTestStore.setState({ selected: 'media3' });
     const host = document.createElement('main'); document.body.append(host);
     const root = createRoot(host);
     await act(async () => root.render(createElement(PlaybackEngineTestSettings, { settingsCardClass: '' })));
-    const capture = () => captureSemanticSettings(host, 'playback', '播放控制');
     try {
-        let snapshot = capture();
+        const snapshot = captureSemanticSettings(host, 'playback', '播放控制');
         expect(snapshot.document.flow!.nodes.some(n => n.title === 'playbackEngine.apply')).toBe(true);
-        expect(host.textContent).toContain('严格原生隔离测试已开启');
+        expect(host.textContent).not.toContain('严格原生隔离测试已开启');
+        expect(host.textContent).not.toContain('高级诊断');
         expect(host.querySelector('[role="switch"]')).toBeNull();
-        for (const expanded of [true, false, true, false]) {
-            const toggle = snapshot.document.flow!.nodes.find(n => n.title.startsWith('高级诊断'))!;
-            await act(async () => snapshot.actions[`act:${toggle.id}`]({}));
-            snapshot = capture();
-            expect(Boolean(host.querySelector('[role="switch"]'))).toBe(expanded);
-            expect(usePlaybackEngineTestStore.getState().strictMedia3).toBe(true);
-            expect(snapshot.document.flow!.nodes.some(n => n.title === 'playbackEngine.apply')).toBe(true);
-            expect(host.textContent).toContain('严格原生隔离测试已开启');
-        }
-    } finally { await act(async () => root.unmount()); usePlaybackEngineTestStore.setState({ strictMedia3: false }); }
+    } finally { await act(async () => root.unmount()); }
 });

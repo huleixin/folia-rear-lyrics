@@ -15,20 +15,22 @@ import org.json.JSONObject;
  */
 public final class PcmEqualizerProcessor extends BaseAudioProcessor {
     private static final double[] HZ={31,62,125,250,500,1000,2000,4000,8000,16000};
+    private static final double[] BAND_WEIGHTS={0.04,0.06,0.10,0.14,0.16,0.18,0.14,0.10,0.05,0.03};
+    private static final double LIMITER_THRESHOLD=0.90;
     private volatile Settings requested=new Settings(false,false,new double[10],1,1);
     private volatile boolean bitPerfectBypass=false;
     private Settings applied;
     private Filter[][] filters=new Filter[0][];
-    private double gain=1,headroomGain=1;
+    private double gain=1,preampGain=1,limiterGain=1;
     private final PcmEffects effects=new PcmEffects();
     private double[] frame=new double[0];
     private volatile boolean supportedFormat=true;
     private volatile int lastSampleRate=0,lastChannelCount=0,lastEncoding=C.ENCODING_PCM_16BIT;
 
     static final class Settings {
-        final boolean enabled,bypassed;final double[] gains;final double replay,headroom;JSONObject effects;
-        Settings(boolean enabled,boolean bypassed,double[] gains,double replay,double headroom){
-            this.enabled=enabled;this.bypassed=bypassed;this.gains=gains.clone();this.replay=replay;this.headroom=headroom;
+        final boolean enabled,bypassed;final double[] gains;final double replay,preamp;JSONObject effects;
+        Settings(boolean enabled,boolean bypassed,double[] gains,double replay,double preamp){
+            this.enabled=enabled;this.bypassed=bypassed;this.gains=gains.clone();this.replay=replay;this.preamp=preamp;
         }
     }
 
@@ -37,7 +39,8 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
             this.bitPerfectBypass=bypass;
             if(bypass){
                 gain=1.0;
-                headroomGain=1.0;
+                preampGain=1.0;
+                limiterGain=1.0;
             }
         }
     }
@@ -53,15 +56,27 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
         boolean bypassed=value!=null&&value.optBoolean("bypass",false);
         boolean enabled=value!=null&&value.optBoolean("enabled")&&!bypassed;
         double headroomDb=value==null?0:clamp(value.optDouble("headroomDb",0),-18,0);
-        double safeHeadroom=enabled&&headroomDb<0?Math.pow(10,headroomDb/20.0):1.0;
-        Settings next=new Settings(enabled,bypassed,gains,safeReplay,safeHeadroom);
-        next.effects=enabled&&value!=null?value.optJSONObject("effects"):null;requested=next;
+        JSONObject fx=enabled&&value!=null?value.optJSONObject("effects"):null;
+        double preamp=1.0;
+        if(enabled){
+            double eqShiftDb=0;
+            for(int i=0;i<10;i++)eqShiftDb+=gains[i]*BAND_WEIGHTS[i];
+            double hp=fx==null?20:clamp(fx.optDouble("highpass",20),20,2000);
+            double lp=fx==null?20000:clamp(fx.optDouble("lowpass",20000),500,20000);
+            double hpLoss=hp>20?Math.min(3.5,Math.max(0.0,(Math.log(hp/20.0)/Math.log(2.0))*0.45)):0.0;
+            double lpLoss=lp<20000?Math.min(2.5,Math.max(0.0,(Math.log(20000.0/lp)/Math.log(2.0))*0.45)):0.0;
+            double compDb=clamp(-headroomDb*0.80-eqShiftDb*0.70+(hpLoss+lpLoss)*0.75,0.0,6.0);
+            double totalDb=headroomDb+compDb;
+            preamp=Math.abs(totalDb)<1e-4?1.0:Math.pow(10,totalDb/20.0);
+        }
+        Settings next=new Settings(enabled,bypassed,gains,safeReplay,preamp);
+        next.effects=fx;requested=next;
     }
 
     public boolean hasUserDspConfigured(){
         Settings s=requested;
         if(s.bypassed||!s.enabled)return false;
-        if(s.headroom!=1||PcmEffects.needed(s.effects))return true;
+        if(Math.abs(s.preamp-1)>1e-6||PcmEffects.needed(s.effects))return true;
         for(double db:s.gains)if(db!=0)return true;
         return false;
     }
@@ -71,7 +86,7 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
         Settings s=requested;
         if(s.replay!=1)return true;
         if(s.bypassed||!s.enabled)return false;
-        if(s.headroom!=1||PcmEffects.needed(s.effects))return true;
+        if(Math.abs(s.preamp-1)>1e-6||PcmEffects.needed(s.effects))return true;
         for(double db:s.gains)if(db!=0)return true;
         return false;
     }
@@ -146,8 +161,10 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
     @Override protected void onFlush(){
         applied=null;
         filters=new Filter[0][];
-        gain=bitPerfectBypass?1.0:requested.replay;
-        headroomGain=bitPerfectBypass?1.0:requested.headroom;
+        Settings s=requested;
+        gain=bitPerfectBypass?1.0:s.replay;
+        preampGain=bitPerfectBypass?1.0:s.preamp;
+        limiterGain=1.0;
         effects.reset();
     }
 
@@ -158,6 +175,7 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
         int encoding=inputAudioFormat.encoding;
         int sampleBytes=bytesPerSample(encoding);
         if(settings!=applied){
+            boolean firstAfterFlush=(applied==null);
             if(filters.length!=channels){
                 filters=new Filter[channels][10];
                 for(int c=0;c<channels;c++)for(int b=0;b<10;b++)filters[c][b]=new Filter();
@@ -166,6 +184,11 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
             applied=settings;
             frame=new double[channels];
             effects.configure(settings.effects,settings.enabled,inputAudioFormat.sampleRate,channels);
+            if(firstAfterFlush&&!bitPerfectBypass){
+                gain=settings.replay;
+                preampGain=settings.preamp;
+                limiterGain=1.0;
+            }
         }
         ByteBuffer output=replaceOutputBuffer(input.remaining()).order(ByteOrder.LITTLE_ENDIAN);
         input.order(ByteOrder.LITTLE_ENDIAN);
@@ -175,20 +198,27 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
             output.flip();
             return;
         }
-        // A short slew keeps live ReplayGain and headroom changes from discontinuously stepping the waveform.
+        // A short slew keeps live ReplayGain and preamp changes from discontinuously stepping the waveform.
         double slew=Math.min(1,1.0/(inputAudioFormat.sampleRate*.015));
+        double limAttack=Math.exp(-1.0/(inputAudioFormat.sampleRate*0.0005));
+        double limRelease=Math.exp(-1.0/(inputAudioFormat.sampleRate*0.080));
         int frameBytes=channels*sampleBytes;
         while(input.remaining()>=frameBytes){
             gain+=(settings.replay-gain)*slew;
-            headroomGain+=(settings.headroom-headroomGain)*slew;
+            preampGain+=(settings.preamp-preampGain)*slew;
             for(int c=0;c<channels;c++){
                 double sample=readNormalizedSample(input,encoding);
                 for(int b=0;b<10;b++)sample=filters[c][b].apply(sample);
-                frame[c]=sample*gain*headroomGain;
+                frame[c]=sample*gain*preampGain;
             }
             effects.apply(frame);
+            double framePeak=0;
+            for(int c=0;c<channels;c++)framePeak=Math.max(framePeak,Math.abs(frame[c]));
+            double targetLim=framePeak>LIMITER_THRESHOLD?LIMITER_THRESHOLD/framePeak:1.0;
+            double limCoeff=targetLim<limiterGain?limAttack:limRelease;
+            limiterGain=limCoeff*limiterGain+(1.0-limCoeff)*targetLim;
             for(int c=0;c<channels;c++){
-                writeNormalizedSample(output,encoding,softClip(frame[c]));
+                writeNormalizedSample(output,encoding,softClip(frame[c]*limiterGain));
             }
         }
         while(input.hasRemaining())output.put(input.get());

@@ -259,6 +259,7 @@ export function usePlaybackAudioBridge({
         graphRef.current.applySafetyHeadroom(
             audioEqualizerSettings.headroomDb ?? 0,
             !audioEqualizerSettings.enabled || Boolean(audioEqualizerSettings.bypass),
+            audioEqualizerSettings,
         );
     }, [audioContextRef, audioEqualizerSettings]);
 

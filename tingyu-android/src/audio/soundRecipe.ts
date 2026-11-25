@@ -81,11 +81,11 @@ export const calculateSuggestedHeadroomDb = (
 ): number => {
     const maxBoost = gains.reduce((acc, g) => (g > acc ? g : acc), 0);
     const positiveSum = gains.reduce((acc, g) => (g > 0 ? acc + g : acc), 0);
-    const eqMargin = Math.max(maxBoost * 0.55, positiveSum * 0.14);
-    const punchMargin = effects.punch * 2.5;
-    const spaceMargin = effects.space * 1.5;
-    const widthMargin = effects.width > 1 ? (effects.width - 1) * 1.5 : 0;
-    const total = Math.min(9, Math.max(0, eqMargin + punchMargin + spaceMargin + widthMargin));
+    const eqMargin = Math.max(maxBoost * 0.42, positiveSum * 0.10);
+    const spaceMargin = effects.space * 0.8;
+    const widthMargin = effects.width > 1 ? (effects.width - 1) * 0.9 : 0;
+    // Combine non-correlated peak margins sub-linearly so stacking effects does not stack redundant attenuation.
+    const total = Math.min(6, Math.max(0, eqMargin + Math.hypot(spaceMargin, widthMargin)));
     return Number((-Math.round(total * 10) / 10).toFixed(1));
 };
 

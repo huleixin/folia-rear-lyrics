@@ -242,6 +242,68 @@ public final class SoundProDspVerificationTest {
         assertEquals("原声旁路输出必须与原始输入完全一致", expected, bp.getOutput());
     }
 
+    @Test
+    public void verifyTrackChangeNoInitialVolumeSpikeAndLoudnessConsistency() throws Exception {
+        // 构造接近真实音乐频谱与动态的多频复合信号（-14 dBFS RMS）
+        int rate = 48000, channels = 2, frames = 24000; // 500ms
+        ByteBuffer musicIn = ByteBuffer.allocateDirect(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
+        for (int n = 0; n < frames; n++) {
+            double x = 0.14 * Math.sin(2.0 * Math.PI * 110.0 * n / rate)
+                + 0.14 * Math.sin(2.0 * Math.PI * 440.0 * n / rate)
+                + 0.10 * Math.sin(2.0 * Math.PI * 1500.0 * n / rate)
+                + 0.06 * Math.sin(2.0 * Math.PI * 6000.0 * n / rate);
+            short s = (short) Math.round(Math.max(-1.0, Math.min(1.0, x)) * 32767.0);
+            musicIn.putShort(s);
+            musicIn.putShort(s);
+        }
+        musicIn.flip();
+
+        double[] rawMetrics = measureRmsAndPeak(musicIn.duplicate());
+        double rawRms = rawMetrics[0];
+
+        // 覆盖内置音效预设与声境：lofi, radio, bass, plus all 8 soundscape modes
+        Map<String, RecipeSpec> all = new LinkedHashMap<>(recipes());
+        all.put("builtin-lofi", new RecipeSpec("builtin-lofi", new double[]{-4, -2, 0, 2, 3, 2, 0, -3, -7, -10}, 90, 6000, 0.28, 0.45, 0.32, 0.0, 0.7, 0.16, 0.4, -1.4));
+        all.put("builtin-radio", new RecipeSpec("builtin-radio", new double[]{-12, -8, -3, 2, 4, 4, 2, -3, -8, -12}, 420, 3800, 0.42, 0.30, 0.10, 0.0, 0.12, 0.0, 0.6, -1.8));
+        all.put("builtin-bass", new RecipeSpec("builtin-bass", new double[]{6, 5, 3, 1, 0, -1, -1, 0, 1, 2}, 20, 20000, 0.10, 0.0, 0.0, 0.0, 1.15, 0.0, 0.45, -2.7));
+
+        for (RecipeSpec spec : all.values()) {
+            PcmEqualizerProcessor p = openProcessor(spec, rate, channels, true, false);
+            // 模拟切歌：先播放一首，再 flush 切到下一首，检查前 15ms 与稳态（200ms-500ms）的 RMS 比值
+            p.queueInput(musicIn.duplicate());
+            p.getOutput();
+            p.flush();
+            p.queueInput(musicIn.duplicate());
+            ByteBuffer out = p.getOutput();
+            out.order(ByteOrder.LITTLE_ENDIAN);
+
+            int headSamples = (int) (rate * 0.015) * channels;
+            int steadyStart = (int) (rate * 0.200) * channels;
+            double headSq = 0, steadySq = 0;
+            int totalSamples = out.remaining() / 2;
+            int steadyCount = 0;
+            double peak = 0;
+            for (int i = 0; i < totalSamples; i++) {
+                double v = out.getShort() / 32768.0;
+                peak = Math.max(peak, Math.abs(v));
+                if (i < headSamples) headSq += v * v;
+                if (i >= steadyStart) { steadySq += v * v; steadyCount++; }
+            }
+            double headRms = Math.sqrt(headSq / headSamples);
+            double steadyRms = Math.sqrt(steadySq / steadyCount);
+            double spikeRatio = headRms / Math.max(1e-6, steadyRms);
+            double loudnessRatio = steadyRms / Math.max(1e-6, rawRms);
+            double loudnessDb = 20.0 * Math.log10(Math.max(1e-6, loudnessRatio));
+            System.out.printf("[DSP-Verify][TrackChange] %s headRms=%.4f steadyRms=%.4f spikeRatio=%.3f loudnessDiff=%.2fdB peak=%.4f%n",
+                spec.id, headRms, steadyRms, spikeRatio, loudnessDb, peak);
+
+            assertTrue("切歌瞬间前15ms不得出现明显音量突增: " + spec.id + " spikeRatio=" + spikeRatio, spikeRatio <= 1.25);
+            assertTrue("开启音效后稳态响度应与原声接近(±3.5dB内): " + spec.id + " diff=" + loudnessDb + "dB",
+                loudnessDb >= -3.5 && loudnessDb <= 3.5);
+            assertTrue("输出峰值不得削波溢出: " + spec.id + " peak=" + peak, peak <= 1.0);
+        }
+    }
+
     private double measureRms(RecipeSpec spec, double hz, int channels, boolean stereoOffset) throws Exception {
         PcmEqualizerProcessor p = openProcessor(spec, 48000, channels, true, false);
         p.queueInput(sineBuffer(48000, channels, hz, 0.35, 24000, stereoOffset));

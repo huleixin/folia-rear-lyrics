@@ -1584,7 +1584,12 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                             //   左列那一整块播放器恒在、大字歌词常驻右侧（参考图形态）。
                             targetState = if (twoPane) panePage else page,
                             modifier = Modifier.fillMaxSize(),
-                            transitionSpec = { meloXContentEnter() togetherWith meloXContentExit() },
+                            // 转场期间让目标页保持在旧页之上，避免旧页抢占队列头部按钮的触摸命中。
+                            transitionSpec = {
+                                (meloXContentEnter() togetherWith meloXContentExit()).apply {
+                                    targetContentZIndex = 1f
+                                }
+                            },
                             label = "landscape-player-page",
                         ) { destination ->
                             when (destination) {
