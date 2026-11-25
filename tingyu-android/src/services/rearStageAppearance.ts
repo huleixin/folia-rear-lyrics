@@ -5,7 +5,7 @@ import { normalizeRearRandomPolicy } from './rearRandomVisualizer';
 
 // src/services/rearStageAppearance.ts
 // Only visual fields may cross scopes. Song, clock, seed and rear geometry stay live.
-export const rearVisualKeys=['theme','subtitleTheme','isDaylight','visualizerMode','randomVisualizer','visualizerFrameRate','visualizerTunings','background','lyricsFontScale','subtitleFontScale','visualizerOpacity','subtitleOverlayOpacity','subtitleOverlayBackground','subtitleUpcomingLyricsBlur','showHarmonySubtitle','harmonySubtitleBackground','staticMode','hideTranslationSubtitle','showSubtitleTranslation','subtitleContentMode','cappellaCustomEmojiImages','cappellaCustomAvatarImages','monetPortraitImage','temperaLayerImageAssets'] as const;
+export const rearVisualKeys=['theme','subtitleTheme','isDaylight','visualizerMode','randomVisualizer','visualizerFrameRate','visualizerTunings','background','lyricsFontScale','subtitleFontScale','visualizerOpacity','subtitleOverlayOpacity','subtitleOverlayBackground','subtitleUpcomingLyricsBlur','showHarmonySubtitle','harmonySubtitleBackground','staticMode','hideTranslationSubtitle','showSubtitleTranslation','subtitleContentMode','subtitleOverlayLayout','cappellaCustomEmojiImages','cappellaCustomAvatarImages','monetPortraitImage','temperaLayerImageAssets'] as const;
 export type RearVisualConfig=Pick<ObsBrowserSourceConfig,typeof rearVisualKeys[number]>;
 export type RearAppearanceData={version:1;mode:'follow'|'independent';profile:{visual:RearVisualConfig;font:RearUploadedFont|null;themes?:DualTheme}|null};
 export function captureRearVisual(config:ObsBrowserSourceConfig):RearVisualConfig{

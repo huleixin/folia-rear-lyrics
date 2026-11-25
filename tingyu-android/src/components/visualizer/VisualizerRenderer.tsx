@@ -55,7 +55,7 @@ const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, ...props 
         </>
     );
     const rearSafe = resolvedProps.rearSafeArea ?? getRearSafeInset();
-    return rearSafe && (mode === 'nebbia' || mode === 'machi')
+    return rearSafe && (mode === 'nebbia' || mode === 'machi' || mode === 'metaphor')
         ? <RearStageReadingProvider key={mode} area={rearSafe}>{content}</RearStageReadingProvider>
         : content;
 };

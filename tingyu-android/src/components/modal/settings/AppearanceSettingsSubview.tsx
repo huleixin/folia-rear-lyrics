@@ -25,6 +25,7 @@ import MobilePlayerDisplaySetting from './MobilePlayerDisplaySetting';
 import { snapshotPlayerStyle, restorePlayerStyle } from '../../../stores/usePlayerStyleStore';
 import AiProviderSettings from './AiProviderSettings';
 import { extractCfgFromInput } from '../../../utils/obsUrl';
+import { parseSubtitleOverlayLayout } from '../../../utils/lyrics/subtitleOverlayLayout';
 import { buildCurrentObsUrl } from '../../../services/obs/currentObsUrl';
 import { ObsCopyUrlButton } from '../../shared/ObsCopyUrlButton';
 import { resolveWebObsTarget, selectWebObsSource } from '../../../services/obs/webObsTarget';
@@ -188,6 +189,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         hidePlayerTranslationSubtitle: state.hidePlayerTranslationSubtitle,
         showSubtitleTranslation: state.showSubtitleTranslation,
         subtitleContentMode: state.subtitleContentMode,
+        subtitleOverlayLayout: state.subtitleOverlayLayout,
         subtitleOverlayBackground: state.subtitleOverlayBackground,
         subtitleUpcomingLyricsBlur: state.subtitleUpcomingLyricsBlur,
         showHarmonySubtitle: state.showHarmonySubtitle,
@@ -205,6 +207,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         handleToggleHidePlayerTranslationSubtitle: state.handleToggleHidePlayerTranslationSubtitle,
         handleToggleShowSubtitleTranslation: state.handleToggleShowSubtitleTranslation,
         handleSetSubtitleContentMode: state.handleSetSubtitleContentMode,
+        handleSetSubtitleOverlayLayout: state.handleSetSubtitleOverlayLayout,
         handleToggleSubtitleOverlayBackground: state.handleToggleSubtitleOverlayBackground,
         handleToggleSubtitleUpcomingLyricsBlur: state.handleToggleSubtitleUpcomingLyricsBlur,
         handleSetSubtitleOverlayOpacity: state.handleSetSubtitleOverlayOpacity,
@@ -452,6 +455,12 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                     || config.subtitleContentMode === 'both'
                     || config.subtitleContentMode === 'none')) {
                 storeTypographySettings.handleSetSubtitleContentMode(config.subtitleContentMode);
+            }
+            const parsedSubtitleOverlayLayout = has('subtitleOverlayLayout')
+                ? parseSubtitleOverlayLayout(config.subtitleOverlayLayout)
+                : null;
+            if (parsedSubtitleOverlayLayout) {
+                storeTypographySettings.handleSetSubtitleOverlayLayout(parsedSubtitleOverlayLayout);
             }
             if (has('subtitleOverlayBackground')) {
                 storeTypographySettings.handleToggleSubtitleOverlayBackground(Boolean(config.subtitleOverlayBackground));

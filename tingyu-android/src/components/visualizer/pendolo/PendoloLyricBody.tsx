@@ -24,6 +24,8 @@ interface Props {
     maxTextWidth: number;
     subtitleFontFamily: string;
     subtitleTracks: PendoloSubtitleTrackSpec[];
+    mirrored?: boolean;
+    standLyrics?: boolean;
 }
 
 const PendoloLyricBody: React.FC<Props> = ({
@@ -40,9 +42,21 @@ const PendoloLyricBody: React.FC<Props> = ({
     maxTextWidth,
     subtitleFontFamily,
     subtitleTracks,
+    mirrored = false,
+    standLyrics = false,
 }) => {
     const { theme, subtitleTheme, currentTime } = shared;
     const isFocal = item.isActive;
+    const effectiveMirrored = !anchored && mirrored;
+    const effectiveStand = !anchored && standLyrics;
+    const sideSign = effectiveMirrored ? -1 : 1;
+    const textOrigin = anchored
+        ? 'left top'
+        : effectiveStand
+            ? 'center center'
+            : effectiveMirrored
+                ? 'right center'
+                : 'left center';
     const primaryTextColor = theme.primaryColor || '#FFFFFF';
     const accentTextColor = theme.accentColor || '#3B82F6';
     const secondaryTextColor = theme.secondaryColor || '#9CA3AF';
@@ -51,16 +65,18 @@ const PendoloLyricBody: React.FC<Props> = ({
             data-pendolo-current={isFocal ? item.index : undefined}
             className="inline-block"
             style={{
-                rotate: anchored ? 0 : textRotationCorrectionDeg,
-                transformOrigin: 'left center',
+                rotate: anchored || effectiveStand ? 0 : textRotationCorrectionDeg,
+                x: effectiveStand ? (effectiveMirrored ? '50%' : '-50%') : 0,
+                transformOrigin: textOrigin,
                 WebkitTransform: 'translateZ(0)',
             }}
         >
             <div
                 className="relative inline-block"
                 style={{
-                    transform: `rotate(${item.angleDeg * 0.35}deg) scale(${item.scale}) translateZ(0)`,
-                    transformOrigin: anchored ? 'left top' : 'left center',
+                    transform: `rotate(${anchored ? item.angleDeg * 0.35 : effectiveStand ? 0 : sideSign * item.angleDeg * 0.35}deg) scale(${item.scale}) translateZ(0)`,
+                    transformOrigin: textOrigin,
+                    textAlign: effectiveStand ? 'center' : effectiveMirrored ? 'right' : undefined,
                     isolation: 'isolate',
                 }}
             >
@@ -68,7 +84,7 @@ const PendoloLyricBody: React.FC<Props> = ({
                     initial={false}
                     animate={{ scale: chorusPresentation.haloScale }}
                     transition={{ duration: chorusPresentation.transitionDuration, ease: 'easeOut' }}
-                    style={{ transformOrigin: anchored ? 'left top' : 'left center' }}
+                    style={{ transformOrigin: textOrigin }}
                 >
                     {chorusPresentation.isActive && (
                         <motion.div
@@ -79,7 +95,7 @@ const PendoloLyricBody: React.FC<Props> = ({
                             transition={{ duration: chorusPresentation.transitionDuration, ease: 'easeOut' }}
                             style={{
                                 inset: '-0.7em -1.1em',
-                                background: `radial-gradient(circle at 42% 50%, ${colorWithAlpha(
+                                background: `radial-gradient(circle at ${effectiveMirrored ? 58 : 42}% 50%, ${colorWithAlpha(
                                     accentTextColor,
                                     0.14 * chorusPresentation.haloOpacity
                                 )} 0%, ${colorWithAlpha(
@@ -90,7 +106,7 @@ const PendoloLyricBody: React.FC<Props> = ({
                             }}
                         />
                     )}
-                    <div style={{ transform: 'translateY(-50%)' }}>
+                    <div style={{ transform: effectiveStand ? 'translateY(-100%)' : 'translateY(-50%)' }}>
                         {showChorusMarker && (
                             <span
                                 aria-hidden
@@ -98,7 +114,7 @@ const PendoloLyricBody: React.FC<Props> = ({
                                 style={{
                                     width: '0.42em',
                                     height: '0.42em',
-                                    left: '-0.95em',
+                                    ...(effectiveMirrored ? { right: '-0.95em' } : { left: '-0.95em' }),
                                     top: '0.52em',
                                     backgroundColor: accentTextColor,
                                     boxShadow: `0 0 7px ${colorWithAlpha(accentTextColor, 0.58)}`,
@@ -120,6 +136,8 @@ const PendoloLyricBody: React.FC<Props> = ({
                                     isChorus={chorusPresentation.isActive}
                                     accentMix={chorusPresentation.accentMix}
                                     chorusGlowMultiplier={chorusPresentation.glowMultiplier}
+                                    alignRight={effectiveMirrored}
+                                    alignCenter={effectiveStand}
                                 />
                             ) : (
                                 <div

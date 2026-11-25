@@ -119,11 +119,25 @@ const compressCladdagh = (t: any): any => ({
     fsr: t.focusScaleRatio,
     rs: t.radiusScale,
     etd: t.ellipseTiltDeg,
+    sal: t.showAxisLine,
+    lso: t.letterSpacingOffset,
+    px: t.positionX,
+    py: t.positionY,
+    str: t.showTranslation,
+    trs: t.translationScale,
+    tlso: t.translationLetterSpacingOffset,
 });
 const decompressCladdagh = (o: any): any => ({
     focusScaleRatio: o.fsr !== undefined ? o.fsr : DEFAULT_CLADDAGH_TUNING.focusScaleRatio,
     radiusScale: o.rs !== undefined ? o.rs : DEFAULT_CLADDAGH_TUNING.radiusScale,
     ellipseTiltDeg: o.etd !== undefined ? o.etd : DEFAULT_CLADDAGH_TUNING.ellipseTiltDeg,
+    showAxisLine: o.sal !== undefined ? o.sal : DEFAULT_CLADDAGH_TUNING.showAxisLine,
+    letterSpacingOffset: o.lso !== undefined ? o.lso : DEFAULT_CLADDAGH_TUNING.letterSpacingOffset,
+    positionX: o.px !== undefined ? o.px : DEFAULT_CLADDAGH_TUNING.positionX,
+    positionY: o.py !== undefined ? o.py : DEFAULT_CLADDAGH_TUNING.positionY,
+    showTranslation: o.str !== undefined ? o.str : DEFAULT_CLADDAGH_TUNING.showTranslation,
+    translationScale: o.trs !== undefined ? o.trs : DEFAULT_CLADDAGH_TUNING.translationScale,
+    translationLetterSpacingOffset: o.tlso !== undefined ? o.tlso : DEFAULT_CLADDAGH_TUNING.translationLetterSpacingOffset,
 });
 
 const compressCappella = (t: any): any => ({
@@ -336,6 +350,8 @@ const decompressSoraBackground = (o: any): any => ({
 const compressMonet = (t: any): any => ({
     kce: t.keywordColoringEnabled,
     msd: t.showDescription,
+    mdv: t.descriptionVisibility,
+    mcd: t.customDescription,
     mav: t.showAudioVisualization,
     mas: t.audioStyle,
     mfs: t.fontScale,
@@ -343,10 +359,14 @@ const compressMonet = (t: any): any => ({
     pox: t.portraitOffsetX,
     mpy: t.portraitStyle,
     mpdh: t.showPortraitDragHanger,
+    mphv: t.portraitHangerVisibility,
+    mml: t.mirrorLayout,
 });
 const decompressMonet = (o: any): any => ({
     keywordColoringEnabled: o.kce !== undefined ? o.kce : DEFAULT_MONET_TUNING.keywordColoringEnabled,
     showDescription: o.msd !== undefined ? o.msd : DEFAULT_MONET_TUNING.showDescription,
+    ...(o.mdv !== undefined ? { descriptionVisibility: o.mdv } : {}),
+    ...(o.mcd !== undefined ? { customDescription: o.mcd } : {}),
     showAudioVisualization: o.mav !== undefined ? o.mav : DEFAULT_MONET_TUNING.showAudioVisualization,
     audioStyle: o.mas || DEFAULT_MONET_TUNING.audioStyle,
     fontScale: o.mfs !== undefined ? o.mfs : DEFAULT_MONET_TUNING.fontScale,
@@ -354,6 +374,8 @@ const decompressMonet = (o: any): any => ({
     portraitOffsetX: o.pox !== undefined ? o.pox : DEFAULT_MONET_TUNING.portraitOffsetX,
     portraitStyle: o.mpy || DEFAULT_MONET_TUNING.portraitStyle,
     showPortraitDragHanger: o.mpdh !== undefined ? o.mpdh : DEFAULT_MONET_TUNING.showPortraitDragHanger,
+    ...(o.mphv !== undefined ? { portraitHangerVisibility: o.mphv } : {}),
+    ...(o.mml !== undefined ? { mirrorLayout: o.mml } : {}),
 });
 
 const compressPendolo = (t: any): any => ({
@@ -361,12 +383,26 @@ const compressPendolo = (t: any): any => ({
     scg: t.showCenterGradient,
     sco: t.showCoverOnWatchFace,
     elg: t.enableLineGlow,
+    ...(t.mirrorLayout ? { pml: true } : {}),
+    ...(t.tiltDeg ? { ptd: t.tiltDeg } : {}),
+    ...(t.tiltAxisDeg ? { pta: t.tiltAxisDeg } : {}),
+    ...(t.parallaxDepth !== undefined && t.parallaxDepth !== DEFAULT_PENDOLO_TUNING.parallaxDepth ? { ppd: t.parallaxDepth } : {}),
+    ...(t.hubView ? { phv: true } : {}),
+    ...(t.hubViewHeight !== undefined && t.hubViewHeight !== DEFAULT_PENDOLO_TUNING.hubViewHeight ? { phvh: t.hubViewHeight } : {}),
+    ...(t.hubViewBack !== undefined && t.hubViewBack !== DEFAULT_PENDOLO_TUNING.hubViewBack ? { phvb: t.hubViewBack } : {}),
 });
 const decompressPendolo = (o: any): any => ({
     showGearDecor: o.sgd || DEFAULT_PENDOLO_TUNING.showGearDecor,
     showCenterGradient: o.scg !== undefined ? o.scg : DEFAULT_PENDOLO_TUNING.showCenterGradient,
     showCoverOnWatchFace: o.sco !== undefined ? o.sco : DEFAULT_PENDOLO_TUNING.showCoverOnWatchFace,
     enableLineGlow: o.elg !== undefined ? o.elg : DEFAULT_PENDOLO_TUNING.enableLineGlow,
+    ...(o.pml !== undefined ? { mirrorLayout: o.pml } : {}),
+    ...(o.ptd !== undefined ? { tiltDeg: o.ptd } : {}),
+    ...(o.pta !== undefined ? { tiltAxisDeg: o.pta } : {}),
+    ...(o.ppd !== undefined ? { parallaxDepth: o.ppd } : {}),
+    ...(o.phv !== undefined ? { hubView: o.phv } : {}),
+    ...(o.phvh !== undefined ? { hubViewHeight: o.phvh } : {}),
+    ...(o.phvb !== undefined ? { hubViewBack: o.phvb } : {}),
 });
 
 const compressSonnet = (t: any): any => ({
@@ -521,6 +557,7 @@ export const compressConfig = (config: any): string => {
     if (config.hidePlayerTranslationSubtitle !== undefined) minified.hpts = config.hidePlayerTranslationSubtitle;
     if (config.showSubtitleTranslation !== undefined) minified.sst = config.showSubtitleTranslation;
     if (config.subtitleContentMode !== undefined) minified.scm = config.subtitleContentMode;
+    if (config.subtitleOverlayLayout !== undefined) minified.sovl = config.subtitleOverlayLayout;
     if (config.subtitleOverlayBackground !== undefined) minified.sob = config.subtitleOverlayBackground;
     if (config.subtitleUpcomingLyricsBlur !== undefined) minified.sulb = config.subtitleUpcomingLyricsBlur;
     if (config.subtitleOverlayOpacity !== undefined) minified.soo = config.subtitleOverlayOpacity;
@@ -666,6 +703,7 @@ export const decompressConfig = (str: string): any => {
         if (parsed.hpts !== undefined) decompressed.hidePlayerTranslationSubtitle = parsed.hpts;
         if (parsed.sst !== undefined) decompressed.showSubtitleTranslation = parsed.sst;
         if (parsed.scm !== undefined) decompressed.subtitleContentMode = parsed.scm;
+        if (parsed.sovl !== undefined) decompressed.subtitleOverlayLayout = parsed.sovl;
         if (parsed.sob !== undefined) decompressed.subtitleOverlayBackground = parsed.sob;
         if (parsed.sulb !== undefined) decompressed.subtitleUpcomingLyricsBlur = parsed.sulb;
         if (parsed.soo !== undefined) decompressed.subtitleOverlayOpacity = parsed.soo;
@@ -724,6 +762,7 @@ export const decompressConfig = (str: string): any => {
             'stageRenderSettings', 'rearStageAppearance', 'desktopLyricsStyle', 'theme', 'visualizerMode', 'randomVisualizerModePerSong', 'randomVisualizerModes', 'visualizerBackgroundMode', 'backgroundOpacity',
             'useCoverColorBg', 'disableVisualizerGeometricBackground', 'disableVisualizerVignette', 'staticMode',
             'visualizerOpacity', 'hidePlayerTranslationSubtitle', 'showSubtitleTranslation', 'subtitleContentMode',
+            'subtitleOverlayLayout',
             'subtitleOverlayBackground', 'subtitleUpcomingLyricsBlur', 'subtitleOverlayOpacity',
             'showHarmonySubtitle', 'harmonySubtitleBackground',
             'lyricsFontStyle', 'lyricsFontScale', 'lyricsFontWeight', 'lyricsFontFallbackFamilies',

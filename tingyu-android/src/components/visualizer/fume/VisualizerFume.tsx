@@ -63,6 +63,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
         hideTranslationSubtitle = false,
         showSubtitleTranslation = true,
         subtitleContentMode,
+        subtitleOverlayLayout,
         paused = false,
     } = props;
     const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -393,6 +394,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 showSubtitleTranslation={showSubtitleTranslation}
                 subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
             />
         </VisualizerShell>
     );

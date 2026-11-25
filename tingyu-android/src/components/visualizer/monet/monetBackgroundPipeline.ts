@@ -52,7 +52,7 @@ const resolveSourceUrl = ({
 
 const loadImage = async (src: string): Promise<HTMLImageElement> => {
     const image = new Image();
-    if (src.startsWith('http://') || src.startsWith('https://')) {
+    if (!src.startsWith('blob:') && !src.startsWith('data:')) {
         image.crossOrigin = 'anonymous';
     }
     image.decoding = 'async';
@@ -366,7 +366,21 @@ export const resolveMonetBackgroundDataUrl = (options: BuildMonetBackgroundOptio
         return cached;
     }
 
-    const next = buildMonetBackgroundDataUrl(options).catch(() => null);
+    const forget = () => {
+        if (monetBackgroundCache.get(cacheKey) === next) {
+            monetBackgroundCache.delete(cacheKey);
+        }
+    };
+    const next = buildMonetBackgroundDataUrl(options).then(
+        (url) => {
+            if (url === null) forget();
+            return url;
+        },
+        () => {
+            forget();
+            return null;
+        },
+    );
     monetBackgroundCache.set(cacheKey, next);
     return next;
 };

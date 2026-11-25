@@ -4,13 +4,14 @@ import {
     resolvePendoloClockworkAnchors,
     type PendoloClockworkFrameInput,
 } from './pendoloClockworkScene';
+import { PENDOLO_PART_BASE_SUFFIX, resolvePendoloPartHeight } from './pendoloParallax';
 
 // src/components/visualizer/pendolo/pendoloClockworkMeshes.ts
 // Cached local-space mesh with per-vertex partId; one draw, uniform transform table.
 
 /** x,y,rgba,partId */
 export const PENDOLO_MESH_STRIDE = 7;
-export const PENDOLO_MAX_PARTS = 32;
+export const PENDOLO_MAX_PARTS = 44;
 /** Canvas2D's default miterLimit; sharper joins are bevelled, as Canvas2D does. */
 const PENDOLO_MITER_LIMIT = 10;
 
@@ -26,6 +27,14 @@ export interface PendoloCachedPart {
     getOrigin: (motion: PendoloMotionSample) => { x: number; y: number };
     /** Spin around origin in radians. */
     getRotation: (motion: PendoloMotionSample) => number;
+    height: number;
+}
+
+export interface PendoloOccluderFace {
+    fanStart: number;
+    fanCount: number;
+    holeStart: number;
+    holeCount: number;
 }
 
 export interface PendoloCachedScene {
@@ -33,12 +42,31 @@ export interface PendoloCachedScene {
     data: Float32Array;
     parts: PendoloCachedPart[];
     vertexCount: number;
+    faceData?: Float32Array;
+    faces?: PendoloOccluderFace[];
 }
+
+type PendoloGearOutline = {
+    partKey: string;
+    lineWidth: number;
+    rgba: [number, number, number, number];
+} & (
+    | { kind: 'polyline'; pts: Array<{ x: number; y: number }> }
+    | { kind: 'circle'; cx: number; cy: number; radius: number; segments: number }
+);
 
 class PendoloMeshBuilder {
     private data: number[] = [];
 
     private activePartId = 0;
+
+    activePartKey = '';
+
+    gearOutlines: PendoloGearOutline[] | null = null;
+
+    faceOutlines: Array<{ partKey: string; pts: Array<{ x: number; y: number }>; filled: boolean }> | null = null;
+
+    faceHoles: Array<{ partKey: string; cx: number; cy: number; radius: number }> | null = null;
 
     get vertexCount() {
         return this.data.length / PENDOLO_MESH_STRIDE;
@@ -223,6 +251,28 @@ class PendoloMeshBuilder {
         }
     }
 
+    appendWall(
+        points: Array<{ x: number; y: number }>,
+        topPartId: number,
+        bottomPartId: number,
+        rgba: [number, number, number, number],
+    ) {
+        const [r, g, b, a] = rgba;
+        const vert = (p: { x: number; y: number }, partId: number) => {
+            this.data.push(p.x, p.y, r, g, b, a, partId);
+        };
+        for (let i = 0; i < points.length; i++) {
+            const p0 = points[i];
+            const p1 = points[(i + 1) % points.length];
+            vert(p0, topPartId);
+            vert(p0, bottomPartId);
+            vert(p1, topPartId);
+            vert(p1, topPartId);
+            vert(p0, bottomPartId);
+            vert(p1, bottomPartId);
+        }
+    }
+
     appendArrowHead(tipX: number, tipY: number, rgba: [number, number, number, number]) {
         const [r, g, b, a] = rgba;
         this.pushTri(tipX, tipY - 4, tipX + 8, tipY, tipX, tipY + 4, r, g, b, a);
@@ -258,6 +308,7 @@ export const buildPendoloClockworkCacheKey = (input: PendoloClockworkFrameInput)
         input.showGearDecor,
         input.primaryTextColor,
         input.accentTextColor,
+        input.parallaxScalePx ? 'parallax' : '',
     ].join('|')
 );
 
@@ -293,6 +344,8 @@ const appendGearLocal = (
     const pts = gearTeethPointsLocal(radius, teethCount, toothDepth);
     if (fill) mesh.appendFilledPolygonFromCenter(0, 0, pts, parseRgba(fill));
     mesh.appendPolyline(pts, lineWidth, parseRgba(stroke), true);
+    mesh.gearOutlines?.push({ partKey: mesh.activePartKey, kind: 'polyline', pts, lineWidth, rgba: parseRgba(stroke) });
+    mesh.faceOutlines?.push({ partKey: mesh.activePartKey, pts, filled: Boolean(fill) });
 };
 
 const appendSpokedWheelLocal = (
@@ -301,8 +354,12 @@ const appendSpokedWheelLocal = (
     stroke: string, lineWidth: number,
 ) => {
     const rgba = parseRgba(stroke);
-    mesh.appendCircleStroke(0, 0, hubR, lineWidth, rgba);
-    mesh.appendCircleStroke(0, 0, rimR, lineWidth, rgba);
+    const circle = (cx: number, cy: number, radius: number, segments = 64) => {
+        mesh.appendCircleStroke(cx, cy, radius, lineWidth, rgba, segments);
+        mesh.gearOutlines?.push({ partKey: mesh.activePartKey, kind: 'circle', cx, cy, radius, segments, lineWidth, rgba });
+    };
+    circle(0, 0, hubR);
+    circle(0, 0, rimR);
     const angleStep = (Math.PI * 2) / spokeCount;
     for (let i = 0; i < spokeCount; i++) {
         const a = i * angleStep;
@@ -316,7 +373,8 @@ const appendSpokedWheelLocal = (
     const holeR = (rimR - hubR) * 0.22;
     for (let i = 0; i < spokeCount; i++) {
         const a = i * angleStep + angleStep * 0.5;
-        mesh.appendCircleStroke(midR * Math.cos(a), midR * Math.sin(a), holeR, lineWidth, rgba, 24);
+        circle(midR * Math.cos(a), midR * Math.sin(a), holeR, 24);
+        mesh.faceHoles?.push({ partKey: mesh.activePartKey, cx: midR * Math.cos(a), cy: midR * Math.sin(a), radius: holeR });
     }
 };
 
@@ -384,11 +442,18 @@ export const buildPendoloClockworkCachedScene = (
             }
             partId = parts.length;
             partKeys.set(transformKey, partId);
-            parts.push({ getOrigin, getRotation });
+            parts.push({ getOrigin, getRotation, height: resolvePendoloPartHeight(transformKey) });
         }
         mesh.setActivePartId(partId);
+        mesh.activePartKey = transformKey;
         build();
     };
+    const parallax = Boolean(input.parallaxScalePx);
+    if (parallax) {
+        mesh.gearOutlines = [];
+        mesh.faceOutlines = [];
+        mesh.faceHoles = [];
+    }
 
     pushPart('main-static', () => {
         const ringRgba = parseRgba(palette.primaryAlpha15);
@@ -398,6 +463,8 @@ export const buildPendoloClockworkCachedScene = (
         const bevel = parseRgba(palette.bevelRing);
         mesh.appendCircleStroke(0, 0, baseRadius * 0.88, 0.8, bevel);
         mesh.appendCircleStroke(0, 0, baseRadius * 0.92, 0.8, bevel);
+    }, mainOrigin, fixedRotation(0));
+    pushPart('main-jewel', () => {
         appendJewelLocal(mesh, 4.5, 2.5, palette.jewelStrokeColor, palette.jewelFillColor, 1.2, 0.8);
     }, mainOrigin, fixedRotation(0));
 
@@ -571,12 +638,98 @@ export const buildPendoloClockworkCachedScene = (
         mesh.appendArrowHead(centerX + anchors.focalAxisEndRadius, centerY, axis);
     }, fixedOrigin(0, 0), fixedRotation(0));
 
+    if (!parallax || !mesh.gearOutlines?.length) {
+        return {
+            key,
+            data: mesh.toFloat32(),
+            parts,
+            vertexCount: mesh.vertexCount,
+        };
+    }
+
+    const base = new PendoloMeshBuilder();
+    const baseIds = new Map<string, number>();
+    for (const outline of mesh.gearOutlines) {
+        const sourceId = partKeys.get(outline.partKey);
+        if (sourceId === undefined) continue;
+        const source = parts[sourceId];
+        let baseId = baseIds.get(outline.partKey);
+        if (baseId === undefined) {
+            if (parts.length >= PENDOLO_MAX_PARTS) {
+                console.warn('[pendoloClockworkMeshes] exceeded PENDOLO_MAX_PARTS (gear bases)');
+                continue;
+            }
+            baseId = parts.length;
+            baseIds.set(outline.partKey, baseId);
+            parts.push({
+                getOrigin: source.getOrigin,
+                getRotation: source.getRotation,
+                height: resolvePendoloPartHeight(`${outline.partKey}${PENDOLO_PART_BASE_SUFFIX}`),
+            });
+        }
+        base.setActivePartId(baseId);
+        if (outline.kind === 'polyline') {
+            const [wr, wg, wb, wa] = outline.rgba;
+            base.appendWall(outline.pts, sourceId, baseId, [wr, wg, wb, wa * PENDOLO_GEAR_WALL_ALPHA]);
+            base.setActivePartId(baseId);
+            base.appendPolyline(outline.pts, outline.lineWidth, outline.rgba, true);
+        } else {
+            base.appendCircleStroke(outline.cx, outline.cy, outline.radius, outline.lineWidth, outline.rgba, outline.segments);
+        }
+    }
+    const front = base.toFloat32();
+    const back = mesh.toFloat32();
+    const data = new Float32Array(front.length + back.length);
+    data.set(front, 0);
+    data.set(back, front.length);
+    const occluders = buildOccluderFaces(mesh, partKeys, parseRgba(palette.secondGearFill));
     return {
         key,
-        data: mesh.toFloat32(),
+        data,
         parts,
-        vertexCount: mesh.vertexCount,
+        vertexCount: base.vertexCount + mesh.vertexCount,
+        faceData: occluders.data,
+        faces: occluders.faces,
     };
+};
+
+const PENDOLO_GEAR_WALL_ALPHA = 0.18;
+
+const HOLE_FACE_PART: Record<string, string> = {
+    'second-spoke': 'second-spin',
+};
+
+const buildOccluderFaces = (
+    mesh: PendoloMeshBuilder,
+    partKeys: Map<string, number>,
+    unfilledRgba: [number, number, number, number],
+) => {
+    const out = new PendoloMeshBuilder();
+    const faces: PendoloOccluderFace[] = [];
+    const holeRgba: [number, number, number, number] = [0, 0, 0, 0];
+    for (const face of mesh.faceOutlines ?? []) {
+        const partId = partKeys.get(face.partKey);
+        if (partId === undefined) continue;
+        const fanStart = out.vertexCount;
+        out.setActivePartId(partId);
+        out.appendFilledPolygonFromCenter(0, 0, face.pts, face.filled ? holeRgba : unfilledRgba);
+        const fanCount = out.vertexCount - fanStart;
+        const holeStart = out.vertexCount;
+        for (const hole of mesh.faceHoles ?? []) {
+            const owner = HOLE_FACE_PART[hole.partKey] ?? hole.partKey;
+            if (owner !== face.partKey) continue;
+            const holePart = partKeys.get(hole.partKey);
+            if (holePart === undefined) continue;
+            out.setActivePartId(holePart);
+            const pts = Array.from({ length: 24 }, (_, i) => {
+                const a = (i * Math.PI * 2) / 24;
+                return { x: hole.cx + hole.radius * Math.cos(a), y: hole.cy + hole.radius * Math.sin(a) };
+            });
+            out.appendFilledPolygonFromCenter(hole.cx, hole.cy, pts, holeRgba);
+        }
+        faces.push({ fanStart, fanCount, holeStart, holeCount: out.vertexCount - holeStart });
+    }
+    return { data: out.toFloat32(), faces };
 };
 
 /** Fills parallel origin/rotation tables for the single-draw uniform path. */

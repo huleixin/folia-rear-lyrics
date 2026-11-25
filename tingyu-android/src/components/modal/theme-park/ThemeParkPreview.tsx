@@ -9,6 +9,7 @@ import {
     CappellaEmojiImage,
     MonetPortraitImage,
     SubtitleContentMode,
+    SubtitleOverlayLayout,
     Theme,
     VisualizerMode,
 } from '../../../types';
@@ -40,6 +41,7 @@ const ThemePreviewLayer: React.FC<{
     monetPortraitImage?: MonetPortraitImage | null;
     showSubtitleTranslation: boolean;
     subtitleContentMode?: SubtitleContentMode;
+    subtitleOverlayLayout?: SubtitleOverlayLayout;
     lyricsFontScale: number;
     currentTime: ReturnType<typeof useMotionValue<number>>;
     currentLineIndex: number;
@@ -62,6 +64,7 @@ const ThemePreviewLayer: React.FC<{
     monetPortraitImage,
     showSubtitleTranslation,
     subtitleContentMode,
+    subtitleOverlayLayout,
     lyricsFontScale,
     currentTime,
     currentLineIndex,
@@ -108,6 +111,7 @@ const ThemePreviewLayer: React.FC<{
                         lyricsFontScale={lyricsFontScale}
                         showSubtitleTranslation={showSubtitleTranslation}
                         subtitleContentMode={subtitleContentMode}
+                        subtitleOverlayLayout={subtitleOverlayLayout}
                         cappellaCustomEmojiImages={cappellaCustomEmojiImages}
                         cappellaCustomAvatarImages={cappellaCustomAvatarImages}
                         monetPortraitImage={monetPortraitImage}
@@ -170,6 +174,7 @@ const ThemePreview: React.FC<{
     monetPortraitImage?: MonetPortraitImage | null;
     showSubtitleTranslation: boolean;
     subtitleContentMode?: SubtitleContentMode;
+    subtitleOverlayLayout?: SubtitleOverlayLayout;
     lyricsFontScale: number;
     currentTime: ReturnType<typeof useMotionValue<number>>;
     currentLineIndex: number;
@@ -191,6 +196,7 @@ const ThemePreview: React.FC<{
     monetPortraitImage,
     showSubtitleTranslation,
     subtitleContentMode,
+    subtitleOverlayLayout,
     lyricsFontScale,
     currentTime,
     currentLineIndex,
@@ -236,6 +242,7 @@ const ThemePreview: React.FC<{
                     monetPortraitImage={monetPortraitImage}
                     showSubtitleTranslation={showSubtitleTranslation}
                     subtitleContentMode={subtitleContentMode}
+                    subtitleOverlayLayout={subtitleOverlayLayout}
                     lyricsFontScale={lyricsFontScale}
                     currentTime={currentTime}
                     currentLineIndex={currentLineIndex}

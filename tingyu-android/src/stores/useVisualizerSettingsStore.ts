@@ -1,9 +1,10 @@
 import { normalizeMachiTuning } from '../components/visualizer/machi/machiTuning';
 import { DEFAULT_MACHI_TUNING, type MachiTuning } from '../components/visualizer/machi/types';
-import { readStoredMachiTuning } from './visualizerSettingsPersistence';
+import { readStoredMachiTuning, readStoredMetaphorTuning, readStoredNebbiaTuning } from './visualizerSettingsPersistence';
 import { normalizeNebbiaTuning, readNebbiaRender } from '../components/visualizer/nebbia/nebbiaTuning';
 import { DEFAULT_NEBBIA_TUNING, type NebbiaTuning } from '../components/visualizer/nebbia/types';
-import { readStoredNebbiaTuning } from './visualizerSettingsPersistence';
+import { normalizeMetaphorTuning } from '../components/visualizer/metaphor/metaphorTuning';
+import { DEFAULT_METAPHOR_TUNING, type MetaphorTuning } from '../components/visualizer/metaphor/types';
 import type { StageRenderSettings } from '../types/lyricRenderQuality';
 import { normalizeStageRenderSettings, readStageRenderSettings, STAGE_QUALITY_STORAGE_KEY } from '../utils/stageQualitySettings';
 import { setStageRenderSettings } from '../utils/stageQualityRuntime';
@@ -32,7 +33,7 @@ import { buildStoredCappellaEmojiPack, clearCustomCappellaEmojiPack, isSupported
 import { buildStoredMonetBackgroundImage, clearMonetBackgroundImage, isSupportedMonetBackgroundFile, saveMonetBackgroundImage } from '../services/monetBackgroundImage';
 import { buildStoredMonetPortraitImage, clearMonetPortraitImage, isSupportedMonetPortraitFile, saveMonetPortraitImage } from '../services/monetPortraitImage';
 import { setStatusMessage } from './useStatusMessageStore';
-import { LUMIERE_TUNING_STORAGE_KEY, VISUALIZER_OPACITY_STORAGE_KEY, clampCladdaghEllipseTiltDeg, clampCladdaghFocusScaleRatio, clampCladdaghLetterSpacingOffset, clampCladdaghRadiusScale, clampClassicBreathingFloatMultiplier, clampClassicWordSpacing, clampFumeBackgroundObjectOpacity, clampFumeCameraSpeed, clampFumeGlowIntensity, clampFumeHeroScale, clampFumeTextHoldRatio, clampPartitaStagger, clampUnit, readStoredBackgroundOpacity, readStoredCadenzaTuning, readStoredCappellaTuning, readStoredCladdaghTuning, readStoredClassicTuning, readStoredDioramaTuning, readStoredFumeTuning, readStoredLatentBackgroundTuning, readStoredLumiereTuning, readStoredMonetBackgroundTuning, readStoredMonetTuning, readStoredNomandBackgroundTuning, readStoredPartitaTuning, readStoredPendoloTuning, readStoredSonnetTuning, readStoredSoraBackgroundTuning, readStoredTemperaTuning, readStoredTiltTuning, readStoredUrlBackgroundList, readStoredUrlBackgroundSelectedId, readStoredVisualizerBackgroundMode, readStoredVisualizerFrameRate, readStoredVisualizerMode, readStoredVisualizerOpacity, resolveCappellaAvatarSource, resolveFumeCameraTrackingMode, resolvePendoloNumber, resolveStoredDioramaTuning, resolveStoredLatentBackgroundTuning, resolveStoredMonetBackgroundTuning, resolveStoredMonetTuning, resolveStoredNomandBackgroundTuning, resolveStoredSoraBackgroundTuning, sanitizeTemperaLayerImages } from './visualizerSettingsPersistence';
+import { LUMIERE_TUNING_STORAGE_KEY, VISUALIZER_OPACITY_STORAGE_KEY, clampCladdaghEllipseTiltDeg, clampCladdaghFocusScaleRatio, clampCladdaghLetterSpacingOffset, clampCladdaghPosition, clampCladdaghRadiusScale, clampCladdaghTranslationScale, clampClassicBreathingFloatMultiplier, clampClassicWordSpacing, clampFumeBackgroundObjectOpacity, clampFumeCameraSpeed, clampFumeGlowIntensity, clampFumeHeroScale, clampFumeTextHoldRatio, clampPartitaStagger, clampUnit, readStoredBackgroundOpacity, readStoredCadenzaTuning, readStoredCappellaTuning, readStoredCladdaghTuning, readStoredClassicTuning, readStoredDioramaTuning, readStoredFumeTuning, readStoredLatentBackgroundTuning, readStoredLumiereTuning, readStoredMonetBackgroundTuning, readStoredMonetTuning, readStoredNomandBackgroundTuning, readStoredPartitaTuning, readStoredPendoloTuning, readStoredSonnetTuning, readStoredSoraBackgroundTuning, readStoredTemperaTuning, readStoredTiltTuning, readStoredUrlBackgroundList, readStoredUrlBackgroundSelectedId, readStoredVisualizerBackgroundMode, readStoredVisualizerFrameRate, readStoredVisualizerMode, readStoredVisualizerOpacity, resolveCappellaAvatarSource, resolveFumeCameraTrackingMode, resolveMonetChromeVisibility, resolvePendoloNumber, resolveStoredDioramaTuning, resolveStoredLatentBackgroundTuning, resolveStoredMonetBackgroundTuning, resolveStoredMonetTuning, resolveStoredNomandBackgroundTuning, resolveStoredSoraBackgroundTuning, sanitizeTemperaLayerImages } from './visualizerSettingsPersistence';
 import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
 import { useVisualizerAssetStore } from './useVisualizerAssetStore';
 import { normalizeLumiereTuning } from '../utils/lumiereTuning';
@@ -78,6 +79,9 @@ export type VisualizerSettingsState = {
     nebbiaTuning: NebbiaTuning;
     handleSetNebbiaTuning: (patch: Partial<NebbiaTuning>) => void;
     handleResetNebbiaTuning: () => void;
+    metaphorTuning: MetaphorTuning;
+    handleSetMetaphorTuning: (patch: Partial<MetaphorTuning>) => void;
+    handleResetMetaphorTuning: () => void;
     handleToggleDisableVisualizerVignette: (disable: boolean) => void;
     handleToggleDisableVisualizerGeometricBackground: (disable: boolean) => void;
     handleSetBackgroundOpacity: (opacity: number) => void;
@@ -207,6 +211,18 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         const next = normalizeNebbiaTuning(DEFAULT_NEBBIA_TUNING);
         if (typeof localStorage !== 'undefined') localStorage.setItem('nebbia_tuning', JSON.stringify(next));
         set({ nebbiaTuning: next });
+    },
+    metaphorTuning: readStoredMetaphorTuning(),
+    handleSetMetaphorTuning: patch => {
+        const next = normalizeMetaphorTuning({ ...get().metaphorTuning, ...patch });
+        if (typeof localStorage !== 'undefined') localStorage.setItem('metaphor_tuning', JSON.stringify(next));
+        set({ metaphorTuning: next });
+    },
+    handleResetMetaphorTuning: () => {
+        const next = normalizeMetaphorTuning(DEFAULT_METAPHOR_TUNING);
+        if (typeof localStorage !== 'undefined') localStorage.setItem('metaphor_tuning', JSON.stringify(next));
+        set({ metaphorTuning: next });
+        setStatusMessage({ type: 'info', text: i18n.t('notifications.metaphorReset') });
     },
     hanabiTuning: readStoredHanabiTuning(),
     handleSetHanabiTuning: patch => {
@@ -456,6 +472,11 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
             ellipseTiltDeg: clampCladdaghEllipseTiltDeg(patch.ellipseTiltDeg ?? prev.ellipseTiltDeg, prev.ellipseTiltDeg),
             showAxisLine: patch.showAxisLine ?? prev.showAxisLine,
             letterSpacingOffset: clampCladdaghLetterSpacingOffset(patch.letterSpacingOffset ?? prev.letterSpacingOffset, prev.letterSpacingOffset),
+            positionX: clampCladdaghPosition(patch.positionX ?? prev.positionX, prev.positionX ?? 0),
+            positionY: clampCladdaghPosition(patch.positionY ?? prev.positionY, prev.positionY ?? 0),
+            showTranslation: patch.showTranslation ?? prev.showTranslation ?? false,
+            translationScale: clampCladdaghTranslationScale(patch.translationScale ?? prev.translationScale, prev.translationScale ?? 1),
+            translationLetterSpacingOffset: clampCladdaghLetterSpacingOffset(patch.translationLetterSpacingOffset ?? prev.translationLetterSpacingOffset, prev.translationLetterSpacingOffset ?? 0),
         };
         if (typeof window !== 'undefined') {
             localStorage.setItem('claddagh_tuning', JSON.stringify(next));
@@ -490,6 +511,42 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
             enableLineGlow: typeof patch.enableLineGlow === 'boolean'
                 ? patch.enableLineGlow
                 : prev.enableLineGlow ?? DEFAULT_PENDOLO_TUNING.enableLineGlow,
+            mirrorLayout: typeof patch.mirrorLayout === 'boolean'
+                ? patch.mirrorLayout
+                : prev.mirrorLayout ?? DEFAULT_PENDOLO_TUNING.mirrorLayout,
+            tiltDeg: resolvePendoloNumber(
+                patch.tiltDeg,
+                prev.tiltDeg ?? DEFAULT_PENDOLO_TUNING.tiltDeg ?? 0,
+                -70,
+                70,
+            ),
+            tiltAxisDeg: resolvePendoloNumber(
+                patch.tiltAxisDeg,
+                prev.tiltAxisDeg ?? DEFAULT_PENDOLO_TUNING.tiltAxisDeg ?? 0,
+                -90,
+                90,
+            ),
+            parallaxDepth: resolvePendoloNumber(
+                patch.parallaxDepth,
+                prev.parallaxDepth ?? DEFAULT_PENDOLO_TUNING.parallaxDepth ?? 1,
+                0,
+                2,
+            ),
+            hubView: typeof patch.hubView === 'boolean'
+                ? patch.hubView
+                : prev.hubView ?? DEFAULT_PENDOLO_TUNING.hubView,
+            hubViewHeight: resolvePendoloNumber(
+                patch.hubViewHeight,
+                prev.hubViewHeight ?? DEFAULT_PENDOLO_TUNING.hubViewHeight ?? 1.4,
+                0.5,
+                3.0,
+            ),
+            hubViewBack: resolvePendoloNumber(
+                patch.hubViewBack,
+                prev.hubViewBack ?? DEFAULT_PENDOLO_TUNING.hubViewBack ?? 1.2,
+                0,
+                3.0,
+            ),
         };
         if (typeof window !== 'undefined') {
             localStorage.setItem('pendolo_tuning', JSON.stringify(next));
@@ -743,9 +800,15 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
     },
     handleSetMonetTuning: (patch) => {
         const prev = get().monetTuning;
+        const descriptionVisibility = resolveMonetChromeVisibility(patch.descriptionVisibility, patch.showDescription, prev.descriptionVisibility);
+        const portraitHangerVisibility = resolveMonetChromeVisibility(patch.portraitHangerVisibility, patch.showPortraitDragHanger, prev.portraitHangerVisibility);
         const next = resolveStoredMonetTuning({
             ...prev,
             ...patch,
+            descriptionVisibility,
+            showDescription: descriptionVisibility !== 'hidden',
+            portraitHangerVisibility,
+            showPortraitDragHanger: portraitHangerVisibility !== 'hidden',
         });
         if (typeof window !== 'undefined') {
             localStorage.setItem('monet_tuning', JSON.stringify(next));
@@ -968,8 +1031,10 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     handleSetHanabiTuning: state.handleSetHanabiTuning,
     handleSetNebbiaTuning: state.handleSetNebbiaTuning,
     handleSetMachiTuning: state.handleSetMachiTuning,
+    handleSetMetaphorTuning: state.handleSetMetaphorTuning,
     handleResetNebbiaTuning: state.handleResetNebbiaTuning,
     handleResetMachiTuning: state.handleResetMachiTuning,
+    handleResetMetaphorTuning: state.handleResetMetaphorTuning,
     handleResetHanabiTuning: state.handleResetHanabiTuning,
     handleSetMonetBackgroundTuning: state.handleSetMonetBackgroundTuning,
     handleSetMonetTuning: state.handleSetMonetTuning,
@@ -998,6 +1063,7 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     hanabiTuning: state.hanabiTuning,
     nebbiaTuning: state.nebbiaTuning,
     machiTuning: state.machiTuning,
+    metaphorTuning: state.metaphorTuning,
     monetBackgroundTuning: state.monetBackgroundTuning,
     monetTuning: state.monetTuning,
     nomandBackgroundTuning: state.nomandBackgroundTuning,

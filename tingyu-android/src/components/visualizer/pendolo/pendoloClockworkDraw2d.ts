@@ -220,6 +220,11 @@ export const drawPendoloClockwork2d = (
         ctx.globalAlpha = 0.42 * (isFullDecor ? 1.0 : 0.6); // Base opacity
         // Draw square image covering the circle
         const size = coverRadius * 2;
+        if (input.mirrored) {
+            ctx.translate(centerX, 0);
+            ctx.scale(-1, 1);
+            ctx.translate(-centerX, 0);
+        }
         ctx.drawImage(coverImage, centerX - coverRadius, centerY - coverRadius, size, size);
         ctx.restore();
     }
