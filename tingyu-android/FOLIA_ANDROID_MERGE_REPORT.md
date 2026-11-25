@@ -255,3 +255,33 @@ pm run typecheck 全面通过。
 - Android 原生单元测试 1311 项全部通过，其中 `RearLaunchRouteTest` 按新语义覆盖「锁屏不可见必须迁移」。
 - 正式包重新构建，Web 资产重新同步并逐个哈希核验。
 - 未连接真机：锁屏背屏保持、网易云可播曲目与深色下拉框观感需安装后确认。
+
+
+---
+
+## Folia Android `v0.7.27-android.449` → `v0.7.29-android.492` 完整选择性增量移植（1.5.154 / 370）
+
+### 可复现基线
+
+| 项目 | 版本 / Tag | 固定 Commit |
+| --- | --- | --- |
+| 听屿起始工作区基线 | 1.5.153 / 369 | `9dd7a614` |
+| 上游起始基线 | `whycfawa/folia-android` `v0.7.27-android.449` | `37ba4903a7148883d75492f0f07afbda2c68f647` |
+| 上游目标基线 | `whycfawa/folia-android` `v0.7.29-android.492` | `5fbeacdfcc88f4b24426e0015073ed8c287ee9e3` |
+| 交付版本号 | 1.5.154 / 370（`private_beta` 内测渠道） | 见 Git 提交记录 |
+
+本次严格以本地开发工作区及保留项（1.5.152 DSP 增益修复、1.5.153 播放引擎测试入口清理、Media3 / USB 独占、Compose 原生设置页、小米背屏与 Pro 权益）为基线，按阶段选择性移植：
+
+| 阶段 | 分阶段提交 | 移植内容 | 适配 / 保留 / 不引入边界 |
+| --- | --- | --- | --- |
+| 阶段一：歌词舞台全面升级 | `2a6fdc17` | 新增「隐喻」舞台（布局、镜头、关键字着色、纯音乐/长间奏、设置/预览/随机池/背屏独立配置与摄像头安全区）；莫奈镜像/隐藏肖像/自定义描述/显示切换与本地首帧背景修正；时计倾斜/视差/轮心视角；回环位置/环形翻译；自由多行字幕与缺失回退；TTML 折行扫字、慢速跳动与和声时间轴修复 | 保留听屿共享 `MotionValue` 歌词时钟、背屏安全区与所有原生/桌面/蓝牙歌词契约，未重建整套歌词架构 |
+| 阶段二：性能与资源管理升级 | `0549a2ac` | 设备性能检测（可取消、校准刷新率与 CPU 基准、仅给推荐档位不强改手动设置）；减少切歌整树重复渲染与异步任务取消；QQ/酷狗分用途封面尺寸与 OKLCH 取色缓存优化；GPU 着色器/纹理/排版缓存、隐藏停绘与上下文丢失恢复；本地曲库分批索引预取与大曲库（1000/5000/10000 首）基准测试 | 保留现有 `appDatabase` 用户曲库（不清空不重建）、原生封面缓存及帧预算；未引入上游实验性 Vulkan 舞台 |
+| 阶段三：账号与播放体验优化 | `97a475f5` | 账号 `checking`/`unknown`/`hydration` 冷启动防闪烁；酷狗概念版 VIP 与 401/300018 区分；无重复随机轮次（`shuffleRound`）；歌单页与歌手热门歌曲直接随机播放；私人 FM 单曲循环与边界预取 | 保留全部现有平台账号凭据、Cookie/Token 与退出登录逻辑，不要求已有用户重登 |
+| 阶段四：飞牛音乐（fnMusic） | `6cd14d97` | 新增 `FoliaFnMusicPlugin.java`（Keystore AES-256-GCM 凭据加密并迁移旧明文、公网/FN Connect 严格 TLS 校验证书与主机名、内网直连回退与本机 `127.0.0.1` 代理）与 `fnmusic` Provider、表单登录、`useFnMusicLibrary`、`coverUrl` 本机代理地址重写、音质声明 | 使用听屿原生 Keystore 安全存储方案替代上游明文存储；保留现有登录弹窗与设置账号管理双入口 |
+| 阶段五：Apple Music | `7f632a4e` | 新增 `FoliaAppleMusicPlugin.java`（严格校验 `music.apple.com` 的 EME `RESOURCE_PROTECTED_MEDIA_ID`）与 `appleMusicBridge.js`、`appleMusicProvider`、`useAppleMusicLibrary`、独立 `externalPlayback` 路线、窗口式交互登录与 Apple Music 诊断段落 | Apple Music 通过独立 WebView MusicKit 发声，与 Media3 互不干扰（切歌互停/让权、禁混音交叉）；不绕过 DRM/Widevine；对外部路线屏蔽听屿 DSP/EQ/ReplayGain 假调控并在音质窗标注自适应流说明 |
+
+### 未引入项目（按基线约束明确记录）
+
+- 不引入 Folia Desktop / Electron / mpv `hifi` IPC 或实验性 Vulkan 渲染器。
+- 未改动 1.5.152 DSP 增益链及 1.5.153 播放引擎正常通道逻辑。
+- 未连接到真机环境：Apple Music Widevine EME 真机播放、飞牛内网/FN Connect 实机拉流及背屏实机观感与功耗需在真机内测验收。
