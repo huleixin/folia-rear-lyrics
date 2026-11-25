@@ -1217,6 +1217,8 @@ export interface StatusMessage {
   cancelLabel?: string;
   onCancel?: () => void;
   persistent?: boolean;
+  /** Protects timed skip countdowns from being cleared by ordinary non-sticky status updates. */
+  sticky?: boolean;
 }
 
 // Netease / Search API Types

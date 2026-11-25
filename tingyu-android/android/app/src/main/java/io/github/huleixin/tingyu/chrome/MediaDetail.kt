@@ -162,7 +162,8 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
         }
         controls.items.drop(1).forEach{item->
             Box(Modifier.size(44.dp,42.dp).clip(RoundedCornerShape(99.dp)).background(LocalInterfacePalette.current.mediaSubtle).clickable(enabled=!item.disabled){action(item.action,"",0.0)},contentAlignment=Alignment.Center){
-                PageIcon(if(item.id=="subscribe")"heart"else"plus",if(item.selected)PlaylistJade else PageInk,Modifier.size(24.dp),filled=item.id=="subscribe"&&item.selected)
+                val iconName=when(item.id){"subscribe"->"heart";"shuffle"->"shuffle";else->"plus"}
+                PageIcon(iconName,if(item.selected)PlaylistJade else PageInk,Modifier.size(if(item.id=="shuffle")20.dp else 24.dp),filled=item.id=="subscribe"&&item.selected)
             }
         }
     }

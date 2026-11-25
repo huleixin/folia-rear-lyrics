@@ -18,6 +18,7 @@ export type CollectionActions = {
     playTrackInFullList: (track: SongResult) => void;
     enqueueTrack: (track: SongResult) => void;
     playScope: () => void;
+    shuffleScope: () => void;
     enqueueScope: () => void;
     reload: () => void;
     resumeSync: () => void;
@@ -56,6 +57,10 @@ export const useCollectionActions = ({
         playScope: () => {
             const tracks = latest.current.view.contextTracks;
             if (tracks.length > 0) latest.current.port.playAll(tracks);
+        },
+        shuffleScope: () => {
+            const tracks = latest.current.view.contextTracks;
+            if (tracks.length > 0) latest.current.port.playAll(tracks, { shuffle: true });
         },
         enqueueScope: () => {
             const tracks = latest.current.view.contextTracks;

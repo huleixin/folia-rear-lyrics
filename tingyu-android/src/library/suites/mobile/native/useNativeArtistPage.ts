@@ -19,7 +19,7 @@ export function useNativeArtistPage(root:RefObject<HTMLElement|null>,props:Libra
     selectTab:(tab:'songs'|'albums')=>void,play:(song:SongResult)=>void,menu:(song:SongResult|'artist')=>void) {
     const {t}=useTranslation(),[offset,setOffset]=useState(0);
     const snapshot=props.resource?.getSnapshot();
-    const actions:PageActions={back:props.onBack,menu:()=>menu('artist'),playAll:model.actions.playScope,reload:model.actions.reload,
+    const actions:PageActions={back:props.onBack,menu:()=>menu('artist'),playAll:model.actions.playScope,shuffleAll:model.actions.shuffleScope,reload:model.actions.reload,
         resume:model.actions.retryAlbums,filter:e=>{model.setQuery(e.text??'');setOffset(0)},
         songs:()=>{setOffset(0);selectTab('songs')},albums:()=>{setOffset(0);selectTab('albums')},
         range:e=>setOffset(Math.max(0,Math.floor((e.value??0)/100)*100))};
@@ -31,7 +31,10 @@ export function useNativeArtistPage(root:RefObject<HTMLElement|null>,props:Libra
         return{id:key,title:song.name,...catalogBadgePageFields(song,t),subtitle:getSongArtistLabel(song),image:absolutePageImage(getSongCoverUrl(song)),
             action:`play:${index}:${key}`,secondary:`menu:${index}:${key}`,secondaryLabel:'⋮',disabled:isSongUnavailable(song)};
     });
-    const sections:PageSection[]=[{id:'play',layout:'chips',items:[{id:'play',title:t('mobileLibrary.playAll'),action:'playAll',disabled:!model.playableTopSongs.length}]},
+    const sections:PageSection[]=[{id:'play',layout:'chips',items:[
+        {id:'play',title:t('mobileLibrary.playAll'),action:'playAll',disabled:!model.playableTopSongs.length},
+        {id:'shuffle',title:t('mobileLibrary.shufflePlay'),action:'shuffleAll',disabled:!model.playableTopSongs.length},
+    ]},
         {id:'tabs',layout:'chips',items:[{id:'songs',title:t('mobileLibrary.topSongs'),action:'songs',selected:tab==='songs'},
             {id:'albums',title:t('mobileLibrary.albums',{count:model.albums.length}),action:'albums',selected:tab==='albums'}]},
         {id:'filter',layout:'input',value:model.query,placeholder:t('mobileLibrary.filterArtist'),action:'filter'},

@@ -93,6 +93,12 @@ export default {
     "lyricInfo": "LyricInfo menyediakan lirik melalui sesi media. Lirik pulau memerlukan modul tampilan terpisah yang mendukung LyricInfo; layar belakang boleh mati.",
     "failed": "Gagal mengganti mode. Tutup lirik belakang dan tunggu daya layar pulih."
 },
+  "login": {
+    "rowChecking": "Memeriksa status masuk…"
+  },
+  "mobileLibrary": {
+    "shufflePlay": "Putar acak"
+  },
   "mobileSettings": { "playbackStartup": "Pemutaran saat mulai", "playerDisplay": "Tampilan pemutar", "immersiveTitle": "Bilah kontrol bawah", "immersiveDescription": "Cerdas: sembunyikan setelah 5 detik tanpa interaksi saat memutar; ketuk panggung untuk menampilkan atau menyembunyikan. Tetap terlihat saat dijeda atau gagal. Selalu tampil: bilah selalu terlihat.", "stageControlsSmart": "Cerdas (default)", "stageControlsAlways": "Selalu tampil" },
   "libraryBravais": {
     "suiteName": "Dinding Bravais",
@@ -856,6 +862,7 @@ export default {
       "directory-remove-root": { "title": "Hapus folder impor terfokus", "description": "Minta konfirmasi untuk menghapus folder akar impor yang terfokus beserta lagunya dari pustaka lokal" },
       "directory-clear-ignore": { "title": "Pulihkan folder terabaikan yang terfokus", "description": "Berhenti mengabaikan folder yang terfokus dan pindai ulang" },
       "artist-play-top-songs": { "title": "Putar lagu populer", "description": "Putar lagu populer artis yang bisa diputar, mulai dari yang pertama" },
+      "artist-shuffle-top-songs": { "title": "Putar acak lagu populer", "description": "Acak lalu putar lagu populer artis yang bisa diputar" },
       "artist-enqueue-top-songs": { "title": "Antrekan lagu populer", "description": "Tambahkan lagu populer artis ke antrean putar" },
       "artist-reload": { "title": "Muat ulang artis", "description": "Muat ulang halaman artis dari sumbernya" },
       "artist-retry-albums": { "title": "Lanjutkan memuat album", "description": "Coba lagi halaman album yang gagal dan lanjutkan memuat sisanya" },
@@ -967,6 +974,7 @@ export default {
       "settings-toggle-transcode-fallback": { "title": "Konversi audio yang tidak didukung", "description": "Alihkan pemulihan Electron untuk audio lokal dan Navidrome yang tidak dapat didekode Chromium" },
       "settings-toggle-playback-fade": { "title": "Fade saat jeda dan lanjut", "description": "Alihkan fade singkat saat menjeda dan melanjutkan pemutaran" },
       "settings-toggle-auto-skip-unplayable": { "title": "Lewati lagu yang tidak dapat diputar", "description": "Alihkan hitung mundur untuk melewati lagu yang dibatasi atau gagal diputar tanpa alasan yang jelas" },
+      "settings-toggle-shuffle-round-no-repeat": { "title": "Acak tanpa mengulang putaran", "description": "Alihkan pengacakan agar lagu yang belum didengar diputar lebih dulu sampai satu putaran selesai" },
       "settings-toggle-bottom-subtitle-overlay": { "title": "Alihkan overlay subtitle bawah", "description": "Tampilkan atau sembunyikan seluruh overlay subtitle bawah" },
       "settings-cycle-subtitle-content-mode": { "title": "Putar mode konten subtitle", "description": "Putar konten subtitle antara terjemahan, romanisasi, dan romanisasi plus terjemahan" },
       "settings-toggle-subtitle-background": { "title": "Alihkan latar subtitle", "description": "Tampilkan atau sembunyikan latar belakang subtitle untuk keterbacaan" },
@@ -2722,6 +2730,8 @@ export default {
     "playbackFadeDesc": "Kecilkan suara sebentar sebelum menjeda dan naikkan kembali saat melanjutkan, bukan memotongnya. Fade dilewati bila audio tidak melalui mesin audio.",
     "autoSkipUnplayable": "Lewati lagu yang tidak dapat diputar",
     "autoSkipUnplayableDesc": "Bila lagu memerlukan langganan atau pembelian, hanya tersedia pratinjau, diblokir di wilayah Anda, atau gagal diputar tanpa alasan yang jelas, hitung mundur lalu lewati ke lagu berikutnya, seperti lagu yang telah dihapus. Lagu yang memerlukan login dan masalah jaringan tidak pernah dilewati.",
+    "shuffleRoundNoRepeat": "Acak tanpa mengulang putaran",
+    "shuffleRoundNoRepeatDesc": "Saat mengacak antrean atau memutar acak daftar putar maupun artis, lagu yang belum didengar ditempatkan sebelum yang sudah didengar hingga satu putaran penuh selesai.",
     "allowSimultaneousPlayback": "Izinkan pemutaran bersamaan dengan aplikasi lain",
     "allowSimultaneousPlaybackDesc": "Saat diaktifkan, Tingyu dapat terus memutar musik meskipun aplikasi lain memutar suara.",
     "audioOutputDevice": "Perangkat Output Saat Ini",

@@ -64,7 +64,7 @@ export type HomeModelDeps = {
     stageSource?: StageSource | null;
     openStagePlayer: () => Promise<void>;
     theme: HomeSurfaceProps['theme'];
-    playAll: (songs: SongResult[]) => void;
+    playAll: (songs: SongResult[], options?: { shuffle?: boolean }) => void;
     addAllToQueue: (songs: SongResult[], options?: { suppressToast?: boolean }) => number | void;
     addSongToQueue: (song: SongResult) => void;
     onStatusMessage?: HomeSurfaceProps['onStatusMessage'];

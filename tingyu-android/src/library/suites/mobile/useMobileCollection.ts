@@ -73,6 +73,11 @@ export function useMobileCollection(props: LibraryCollectionSurfaceProps) {
             if (first) startResourceCache(first);
             baseActions.playScope();
         },
+        shuffleScope: () => {
+            const first = view.contextTracks[0];
+            if (first) startResourceCache(first);
+            baseActions.shuffleScope();
+        },
     }), [baseActions, view.contextTracks, startResourceCache]);
     const selectTrack = useLibraryTrackPlayback(props.playback.playTrack, props.playback.togglePlayback);
     const playTrack = useCallback(
@@ -93,6 +98,7 @@ export function useMobileCollection(props: LibraryCollectionSurfaceProps) {
         setSortField: sortActions.setField,
         setSortDirection: sortActions.setDirection,
         playFiltered: actions.playScope,
+        shufflePlayFiltered: actions.shuffleScope,
         enqueueFiltered: actions.enqueueScope,
         reloadOnlineCollection: actions.reload,
         mutationSnapshot: mutations,

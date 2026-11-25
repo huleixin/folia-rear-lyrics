@@ -10,6 +10,7 @@ import type { LocalSongFolderSortDirection, LocalSongFolderSortField } from '../
 
 export type GridSurfaceActionId =
     | 'play-filtered'
+    | 'shuffle-play-filtered'
     | 'enqueue-filtered'
     | 'sort-file-name'
     | 'sort-modified-date'

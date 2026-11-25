@@ -231,6 +231,9 @@ export default {
     "viewDescription": "Minimal changes only how the player page looks. Lyrics, playback and the rear screen are untouched.",
     "viewNote": "The last page you were on is remembered."
   },
+  "login": {
+    "rowChecking": "Checking sign-in…"
+  },
   "mobileLibrary": {
     "onlineMusic": "Online", "localMusicMode": "On device",
     "localMusicSource": "On device", "localMusicSourceHint": "{{count}} local songs", "localDiscoverSubtitle": "Discover the music you keep",
@@ -301,6 +304,7 @@ export default {
     "importPlaylist": "Import playlist file",
     "refresh": "Refresh",
     "playAll": "Play all",
+    "shufflePlay": "Shuffle",
     "save": "Save",
     "saved": "Saved",
     "filter": "Search this playlist",
@@ -357,6 +361,7 @@ export default {
     "enterPlayer": "Open the player",
     "enterLattice": "Open Lattice",
     "playAll": "Play all",
+    "shufflePlay": "Shuffle",
     "enqueueAll": "Add to queue",
     "seamBack": "Back",
     "seamCollapseStrip": "Collapse the info strip",
@@ -1098,6 +1103,7 @@ export default {
       "directory-remove-root": { "title": "Remove the focused imported folder", "description": "Ask to remove the focused imported root folder and its songs from the local library" },
       "directory-clear-ignore": { "title": "Restore the focused ignored folder", "description": "Stop ignoring the focused folder and scan it again" },
       "artist-play-top-songs": { "title": "Play top songs", "description": "Play the artist's playable top songs from the first one" },
+      "artist-shuffle-top-songs": { "title": "Shuffle top songs", "description": "Shuffle and play the artist's playable top songs" },
       "artist-enqueue-top-songs": { "title": "Queue top songs", "description": "Add the artist's top songs to the play queue" },
       "artist-reload": { "title": "Reload artist", "description": "Load the artist page again from the source" },
       "artist-retry-albums": { "title": "Resume loading albums", "description": "Retry the album page that failed and keep loading the rest" },
@@ -1209,6 +1215,7 @@ export default {
       "settings-toggle-transcode-fallback": { "title": "Transcode unsupported audio", "description": "Toggle Electron recovery for local and Navidrome audio Chromium cannot decode" },
       "settings-toggle-playback-fade": { "title": "Fade on pause and resume", "description": "Toggle the short fade when pausing and resuming playback" },
       "settings-toggle-auto-skip-unplayable": { "title": "Skip unplayable songs", "description": "Toggle counting down to a skip when a song is restricted or fails for an unknown reason" },
+      "settings-toggle-shuffle-round-no-repeat": { "title": "Shuffle without repeating rounds", "description": "Toggle keeping unheard tracks ahead of heard ones until a round completes" },
       "settings-toggle-bottom-subtitle-overlay": { "title": "Toggle bottom subtitle overlay", "description": "Show or hide the whole bottom subtitle overlay" },
       "settings-cycle-subtitle-content-mode": { "title": "Cycle subtitle content mode", "description": "Cycle subtitle content between translation, romanization, and romanization plus translation" },
       "settings-toggle-subtitle-background": { "title": "Toggle subtitle background", "description": "Show or hide the readability background behind visualizer subtitles" },
@@ -3277,6 +3284,8 @@ export default {
     "playbackFadeDesc": "Fade the sound out briefly before pausing and back in when resuming, instead of cutting it. Skips the fade when audio is not routed through the audio engine.",
     "autoSkipUnplayable": "Skip songs that can't be played",
     "autoSkipUnplayableDesc": "When a song needs a membership or purchase, is preview-only, is blocked in your region or fails for an unknown reason, count down and skip to the next one, as with a taken-down song. Songs that need you to sign in, and network problems, are never skipped.",
+    "shuffleRoundNoRepeat": "Shuffle without repeating rounds",
+    "shuffleRoundNoRepeatDesc": "When shuffling the queue or playing a playlist or artist in random order, unheard songs go ahead of heard ones until the full round finishes.",
     "allowSimultaneousPlayback": "Allow simultaneous playback with other apps",
     "allowSimultaneousPlaybackDesc": "When enabled, Tingyu continues playing music while other apps play audio.",
     "audioOutputDevice": "Current Output Device",
@@ -5044,6 +5053,7 @@ export default {
       "localFolderActions": {
         "panel": "Source actions",
         "playAll": "Play all",
+    "shufflePlay": "Shuffle",
         "reimport": "Re-import",
         "organize": "Organize song info",
         "remove": "Remove from library"
@@ -5060,6 +5070,7 @@ export default {
       "onlineCollectionActions": {
         "panel": "Online collection actions",
         "playAll": "Play all",
+    "shufflePlay": "Shuffle",
         "addQueue": "Add to queue",
         "addPlaylist": "Add to playlist",
         "providerAction": "Source-specific action",

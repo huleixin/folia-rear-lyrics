@@ -43,7 +43,10 @@ import { getProviderSongMetadata } from '../services/onlineMusic/songMetadata';
 import { markNativeQueueAdoption } from '../services/nativeAudioElement';
 import { resolveLocalSongLyrics } from '../utils/lyrics/localSongLyrics';
 import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
-import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
+import { clearStatusMessage, setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
+import { shuffleQueueInRounds, useShuffleRoundTracking } from '../components/app/playback/shuffle/useShuffleRoundTracking';
+import { usePersonalFmLookahead } from '../components/app/playback/start/usePersonalFmLookahead';
+import { shuffledCopy } from '../utils/shuffledCopy';
 import { noteLyricsDiagnostic } from '../utils/lyricsDiagnostics';
 import { setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlayerState, usePlaybackStore } from '../stores/usePlaybackStore';
 import { useTranslation } from 'react-i18next';
@@ -448,18 +451,19 @@ export function usePlaybackQueueController({
         let remainingSeconds = Math.ceil(UNAVAILABLE_SKIP_CONFIRM_TIMEOUT_MS / 1000);
         const skip = () => {
             clearPendingUnavailableSkip();
-            setStatusMsg(null);
+            clearStatusMessage(true);
             onSkip();
         };
         const cancel = () => {
             clearPendingUnavailableSkip();
-            setStatusMsg(null);
+            clearStatusMessage(true);
             onCancel?.();
         };
         const buildMessage = (seconds: number): StatusMessage => ({
             type: 'error',
             text: t(messageKey, { seconds }),
             persistent: true,
+            sticky: true,
             actionLabel: t('status.skipUnavailableAction'),
             cancelLabel: t('status.cancel'),
             onAction: skip,
@@ -555,6 +559,7 @@ export function usePlaybackQueueController({
         // 新请求取代上一首的替代版本弹窗。
         setPendingUnavailableReplacement(null);
         clearPendingUnavailableSkip();
+        clearStatusMessage(true);
         setStatusMsg(prev => prev?.persistent ? null : prev);
         const shouldNavigateToPlayer = options.shouldNavigateToPlayer ?? true;
         const wasFmMode = usePlaybackStore.getState().isFmMode;
@@ -993,8 +998,20 @@ export function usePlaybackQueueController({
         userId,
     ]);
 
-    const playOnlineQueueFromStart = useCallback((songs: SongResult[]) => {
+    const playOnlineQueueFromStart = useCallback((songs: SongResult[], options?: { shuffle?: boolean }) => {
         const retainedSongs = getPlayableOnlineQueue(songs);
+        if (options?.shuffle) {
+            const shuffledQueue = useAudioSettingsStore.getState().shuffleRoundNoRepeat
+                ? shuffleQueueInRounds(retainedSongs, null)
+                : shuffledCopy(retainedSongs);
+            const firstPlayable = shuffledQueue.find(isQueueSongPlayable);
+            if (!firstPlayable) {
+                setStatusMsg({ type: 'error', text: t('status.noPlayableSongs') });
+                return;
+            }
+            void playSong(firstPlayable, shuffledQueue, false);
+            return;
+        }
         const firstPlayableSong = retainedSongs.find(isQueueSongPlayable);
         if (!firstPlayableSong) {
             setStatusMsg({ type: 'error', text: t('status.noPlayableSongs') });
@@ -1280,20 +1297,23 @@ export function usePlaybackQueueController({
         );
 
         if (failure) {
+            const failedSong = options.failedSongKey
+                ? playQueue.find(queued => getPlaybackSongKey(queued) === options.failedSongKey) ?? currentSong
+                : currentSong;
             // 与点歌失败相同：只有走倒计时的原因才累计连跳次数（见 presentOnlineFailure）。
             const skipCountAfterSkip = isAutoSkipFailure(failure, 'mid-playback', { autoSkipUnplayable: readAutoSkipUnplayable() }) ? skipCount + 1 : 0;
             presentPlaybackFailure({
-                failure, song: currentSong, context: 'mid-playback', skipCount,
+                failure, song: failedSong, context: 'mid-playback', skipCount,
                 isCurrent: isFailedPlaybackCurrent,
-                retry: options.retry ?? (currentSong ? () => {
+                retry: options.retry ?? (failedSong ? () => {
                     const live = usePlaybackStore.getState();
-                    void latestQueueActionsRef.current.playSong(currentSong, live.playQueue, live.isFmMode, { shouldNavigateToPlayer: false });
+                    void latestQueueActionsRef.current.playSong(failedSong, live.playQueue, live.isFmMode, { shouldNavigateToPlayer: false });
                 } : undefined),
                 skip: hasNextTrack ? () => void latestQueueActionsRef.current.handleNextTrack({
                     allowStopOnMissing: true,
                     shouldNavigateToPlayer: false,
                     unavailableSkipCount: skipCountAfterSkip,
-                    fromSong: currentSong ?? undefined,
+                    fromSong: failedSong ?? undefined,
                 }) : undefined,
             }, presenterDeps);
             return;
@@ -1611,27 +1631,50 @@ export function usePlaybackQueueController({
         });
     }, [handleStagePlayerQueueRequest]);
 
+    usePersonalFmLookahead(isNowPlayingStageActive);
+
+    const reshuffleRoundQueue = useCallback((nextQueue: SongResult[], activeSong: SongResult) => {
+        setPlayQueue(nextQueue);
+        void persistLastPlaybackCache(activeSong, nextQueue);
+        if (nextQueue.length > 1) {
+            invalidateAndRefetch(activeSong, nextQueue, audioQuality, userId);
+        }
+    }, [audioQuality, persistLastPlaybackCache, setPlayQueue, userId]);
+
+    useShuffleRoundTracking({
+        currentSong,
+        playQueue,
+        isFmMode,
+        isStageActive: isNowPlayingStageActive,
+        reshuffle: reshuffleRoundQueue,
+    });
+
     const shuffleQueue = useCallback(() => {
         if (isNowPlayingStageActive) return;
         if (!playQueue || playQueue.length <= 1) return;
 
-        const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
-        let songsToShuffle: SongResult[] = [];
-        let firstSong: SongResult | null = null;
-
-        if (currentSongKey) {
-            firstSong = playQueue.find(song => getPlaybackSongKey(song) === currentSongKey) || null;
-            songsToShuffle = playQueue.filter(song => getPlaybackSongKey(song) !== currentSongKey);
+        let nextQueue: SongResult[];
+        if (useAudioSettingsStore.getState().shuffleRoundNoRepeat) {
+            nextQueue = shuffleQueueInRounds(playQueue, currentSong);
         } else {
-            songsToShuffle = [...playQueue];
-        }
+            const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
+            let songsToShuffle: SongResult[] = [];
+            let firstSong: SongResult | null = null;
 
-        for (let index = songsToShuffle.length - 1; index > 0; index -= 1) {
-            const randomIndex = Math.floor(Math.random() * (index + 1));
-            [songsToShuffle[index], songsToShuffle[randomIndex]] = [songsToShuffle[randomIndex], songsToShuffle[index]];
-        }
+            if (currentSongKey) {
+                firstSong = playQueue.find(song => getPlaybackSongKey(song) === currentSongKey) || null;
+                songsToShuffle = playQueue.filter(song => getPlaybackSongKey(song) !== currentSongKey);
+            } else {
+                songsToShuffle = [...playQueue];
+            }
 
-        const nextQueue = firstSong ? [firstSong, ...songsToShuffle] : songsToShuffle;
+            for (let index = songsToShuffle.length - 1; index > 0; index -= 1) {
+                const randomIndex = Math.floor(Math.random() * (index + 1));
+                [songsToShuffle[index], songsToShuffle[randomIndex]] = [songsToShuffle[randomIndex], songsToShuffle[index]];
+            }
+
+            nextQueue = firstSong ? [firstSong, ...songsToShuffle] : songsToShuffle;
+        }
 
         setPlayQueue(nextQueue);
         setStatusMsg({ type: 'success', text: t('status.queueShuffled') || 'Queue Shuffled' });

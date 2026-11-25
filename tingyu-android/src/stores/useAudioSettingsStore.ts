@@ -101,6 +101,9 @@ export const PLAYBACK_FADE_KEY = 'folia_playback_fade_enabled';
  */
 export const AUTO_SKIP_UNPLAYABLE_KEY = 'folia_auto_skip_unplayable';
 
+/** Whether queue/collection shuffling keeps unplayed tracks in the current round ahead of played ones. Off by default. */
+export const SHUFFLE_ROUND_NO_REPEAT_KEY = 'folia_shuffle_round_no_repeat';
+
 /** Whether Tingyu keeps playing when another app requests or plays audio. Off by default. */
 export const ALLOW_SIMULTANEOUS_PLAYBACK_KEY = 'folia_allow_simultaneous_playback';
 
@@ -247,9 +250,11 @@ export type AudioSettingsState = {
     isMuted: boolean;
     loopMode: 'off' | 'all' | 'one';
     shuffleEnabled: boolean;
+    shuffleRoundNoRepeat: boolean;
     handleSetShuffleEnabled: (enabled: boolean) => void;
     handleSetPlaybackMode: (mode: PlaybackMode) => void;
-    handleTogglePlaybackMode: () => void;
+    handleTogglePlaybackMode: (isFmMode?: boolean) => void;
+    handleToggleShuffleRoundNoRepeat: (enable: boolean) => void;
     setAudioQuality: (quality: AudioQuality) => void;
     handleToggleMediaCache: (enable: boolean) => void;
     handleSetMediaCacheLimitGb: (gigabytes: number) => void;
@@ -317,7 +322,7 @@ export type AudioSettingsState = {
     handleToggleMute: () => void;
     /** Sets the repeat mode; the mode already in effect is a no-op. */
     handleSetLoopMode: (mode: 'off' | 'all' | 'one') => void;
-    handleToggleLoopMode: () => void;
+    handleToggleLoopMode: (isFmMode?: boolean) => void;
 };
 
 let activeAiAbortController: AbortController | null = null;
@@ -490,6 +495,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     playbackFadeEnabled: getStoredBoolean(PLAYBACK_FADE_KEY, true),
     // Off unless asked for: skipping a song the listener picked is not something to do by default.
     autoSkipUnplayable: getStoredBoolean(AUTO_SKIP_UNPLAYABLE_KEY, false),
+    shuffleRoundNoRepeat: getStoredBoolean(SHUFFLE_ROUND_NO_REPEAT_KEY, false),
     allowSimultaneousPlayback: (() => {
         const enabled = getStoredBoolean(ALLOW_SIMULTANEOUS_PLAYBACK_KEY, false);
         if (enabled) syncNativeAudioFocusPolicy(true);
@@ -569,6 +575,10 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     handleToggleAutoSkipUnplayable: (enable) => {
         setStoredBoolean(AUTO_SKIP_UNPLAYABLE_KEY, enable);
         set({ autoSkipUnplayable: enable });
+    },
+    handleToggleShuffleRoundNoRepeat: (enable) => {
+        setStoredBoolean(SHUFFLE_ROUND_NO_REPEAT_KEY, enable);
+        set({ shuffleRoundNoRepeat: enable });
     },
     handleToggleAllowSimultaneousPlayback: (enable) => {
         setStoredBoolean(ALLOW_SIMULTANEOUS_PLAYBACK_KEY, enable);
@@ -1432,18 +1442,20 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         // full-width pill at the top of the screen would be a second, louder copy of it over the
         // lyrics.
     },
-    handleTogglePlaybackMode: () => {
+    handleTogglePlaybackMode: (isFmMode = false) => {
         const state = get();
+        if (isFmMode) {
+            state.handleSetPlaybackMode(state.loopMode === 'one' ? 'order' : 'one');
+            return;
+        }
         state.handleSetPlaybackMode(nextPlaybackMode(resolvePlaybackMode(state.shuffleEnabled, state.loopMode)));
     },
     /**
      * The old name for the same button. Kept because the remote/headset cycle and the desktop
-     * floating bar call it by this name; there is no separate three-step loop any more, because a
-     * control that skips 随机 while the other view offers it is exactly the inconsistency this
-     * unified.
+     * floating bar call it by this name; in Personal FM it toggles strictly between order and single-track loop.
      */
-    handleToggleLoopMode: () => {
-        get().handleTogglePlaybackMode();
+    handleToggleLoopMode: (isFmMode = false) => {
+        get().handleTogglePlaybackMode(isFmMode);
     },
 }));
 

@@ -176,7 +176,9 @@ const KG_VIP_STORAGE_TTL_MS = 6 * 60 * 60 * 1000;
 const KG_AUTH_REFRESH_TTL_MS = 50 * 60 * 1000;
 // 缺 vip_token 时的重试间隔：取不到就每 5 分钟再试一次，而不是每一首都打一次登录接口。
 const KG_VIP_TOKEN_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const KG_CONCEPT_CLAIM_INTERVAL_MS = 10 * 60 * 1000;
 let kgVipTokenRefreshAt = 0;
+let kgConceptClaimAt = 0;
 // 单个登录网关的上限：一条不响应的线路不能把换取 vip_token 这件事整体拖住。
 const KG_AUTH_REFRESH_BASE_DEADLINE_MS = 8000;
 const KG_LOGIN_AES_KEY = 'c24f74ca2820225badc01946dba4fdf7';
@@ -321,6 +323,7 @@ async function clearLegacyKugouPlatformSession() {
   };
   kgAuthRefreshPromise = null;
   kgVipTokenRefreshAt = 0;
+  kgConceptClaimAt = 0;
   kgPlayUrlCache.clear();
 }
 
@@ -2978,6 +2981,32 @@ function normalizePlayUrl(url) {
   return 'http://fs.open.kugou.com/' + url.replace(/^\/+/, '');
 }
 
+/**
+ * Decides whether a failed track fetch should attempt a daily concept-edition VIP claim:
+ * blocked (or concept vipType=6/33 without vip_token), logged in, no vip_token, not marked as full VIP,
+ * and past the rate-limit interval. Exported as a pure helper for unit tests.
+ */
+export function shouldClaimConceptVipOnFailure(input) {
+  const { blocked, loggedIn, hasVipToken, isVip } = input || {};
+  if (!blocked || !loggedIn || hasVipToken || isVip) return false;
+  const now = Number(input.now) || Date.now();
+  const lastAttemptAt = Number(input.lastAttemptAt) || 0;
+  const intervalMs = Number(input.intervalMs) > 0 ? Number(input.intervalMs) : KG_CONCEPT_CLAIM_INTERVAL_MS;
+  return (now - lastAttemptAt) > intervalMs;
+}
+
+function chinaCalendarDate(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(date);
+    const value = (type) => parts.find((part) => part.type === type)?.value || '';
+    return `${value('year')}-${value('month')}-${value('day')}`;
+  } catch (_) {
+    return new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+}
+
 export async function handleKGSongUrl(hash, albumId, albumAudioId, quality, cookieHeader, qualityHashes) {
   hash = String(hash || '').trim().toLowerCase();
   albumId = String(albumId || '').trim();
@@ -3119,6 +3148,45 @@ export async function handleKGSongUrl(hash, albumId, albumAudioId, quality, cook
         hasVipToken: currentVipToken,
         vipType: Number(login.vipType) || 0,
       });
+    }
+
+    // Concept VIP accounts (vipType=6/33) may be flagged isVip=true without playable listen-song VIP entitlement
+    // until today's daily listen-song benefit is claimed and upgraded on the server.
+    const stillBlocked = trackerResult.blocked || trackerResult.status === 2;
+    const cacheAfterRetry = await loadKGVipSessionCache(login.userId);
+    const hasVipTokenAfterRetry = !!resolveKGEffectiveVipToken(cookieHeader, cacheAfterRetry);
+    const conceptAccount = !hasVipTokenAfterRetry && (Number(login.vipType) === 6 || Number(login.vipType) === 33);
+    const shouldClaim = shouldClaimConceptVipOnFailure({
+      blocked: stillBlocked || conceptAccount,
+      loggedIn: login.loggedIn,
+      hasVipToken: hasVipTokenAfterRetry,
+      isVip: conceptAccount ? false : !!login.isVip,
+      lastAttemptAt: kgConceptClaimAt,
+      intervalMs: KG_CONCEPT_CLAIM_INTERVAL_MS,
+    });
+    if (shouldClaim) {
+      kgConceptClaimAt = Date.now();
+      try {
+        const claimDay = chinaCalendarDate();
+        noteLibraryStep('kugou', 'vip:claim-on-fail:start', { day: claimDay });
+        await claimKGYouthDayVip(cookieHeader, claimDay);
+        await upgradeKGYouthDayVip(cookieHeader, login.userId);
+        const afterClaim = await resolveKGSongPlayUrl(playHash, albumId, albumAudioId, cookieHeader, login, qualityCode);
+        if (afterClaim && afterClaim.url) {
+          writeKGPlayUrlCache(cacheKey, afterClaim.url);
+          noteLibraryStep('kugou', 'url:hit', {
+            source: `${afterClaim.source}+concept-claim`,
+            ms: Date.now() - resolveStartedAt,
+            target: describeKGSchemeAndHost(afterClaim.url),
+          });
+          return successPayload(afterClaim.url, afterClaim.source);
+        }
+        noteLibraryStep('kugou', 'vip:claim-on-fail:miss', { status: (afterClaim && afterClaim.tracker && afterClaim.tracker.status) || 0 });
+      } catch (error) {
+        noteLibraryStep('kugou', 'vip:claim-on-fail:error', {
+          message: error instanceof Error ? error.message.slice(0, 120) : String(error).slice(0, 120),
+        });
+      }
     }
   } catch (_) {}
   const blocked = trackerResult.blocked || trackerResult.status === 2;

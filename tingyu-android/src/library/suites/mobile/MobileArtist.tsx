@@ -1,6 +1,6 @@
 import React, { useCallback, useState, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, MoreVertical, Play, Search } from 'lucide-react';
+import { ArrowLeft, MoreVertical, Play, Search, Shuffle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SongResult } from '../../../types';
 import type { LibraryArtistSurfaceProps } from '../../core/contracts/suite';
@@ -96,6 +96,15 @@ function MobileArtist(props: LibraryArtistSurfaceProps) {
                             <Play size={18} fill="currentColor" />
                         </span>
                         {t('mobileLibrary.playAll')}
+                    </button>
+                    <button
+                        className="ml-save"
+                        disabled={!model.playableTopSongs.length}
+                        onClick={model.actions.shuffleScope}
+                        aria-label={t('mobileLibrary.shufflePlay')}
+                    >
+                        <Shuffle size={18} />
+                        {t('mobileLibrary.shufflePlay')}
                     </button>
                 </div>
             </header>

@@ -58,7 +58,7 @@ describe('core collection surface', () => {
 
 /** 网格那样什么分支都打开的参数：每个命令都可用，好看出声明过滤掉了哪些。 */
 const everything = (declaredActions?: LibraryDeclaredActions): GridSurfaceParams => ({
-    ...core({ supportsLocalTrackSorting: true }),
+    ...core({ supportsLocalTrackSorting: true, shufflePlayFiltered: vi.fn() }),
     hasInfoPanel: true,
     hasTrackList: true,
     canResyncFolder: true,

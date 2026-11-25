@@ -39,7 +39,7 @@ export function useNativeCollectionPage(root:RefObject<HTMLElement|null>,props:L
         tracks:model.view.displayTracks,matchIndexes:indexes??undefined,scope:collectionIdentity,dataKey,
         clearFilter:()=>{model.setQuery('');setFilterOpen(false)},
     });
-    const actions:PageActions={back:props.onBack,menu:onCollectionMenu,playAll:model.actions.playScope,enqueueAll:model.actions.enqueueScope,
+    const actions:PageActions={back:props.onBack,menu:onCollectionMenu,playAll:model.actions.playScope,shuffleAll:model.actions.shuffleScope,enqueueAll:model.actions.enqueueScope,
         reload:model.actions.reload,resume:model.actions.resumeSync,subscribe:onSubscribe,locateCurrent:locate,
         filterToggle:()=>setFilterOpen(true),filterClose:()=>setFilterOpen(false),filter:e=>model.setQuery(e.text??''),range:e=>requestRange(e.value??0)};
     const items=useMemo(()=>Array.from({length:Math.max(0,Math.min(NATIVE_TRACK_WINDOW,total-offset))},(_,local)=>{
@@ -53,6 +53,7 @@ export function useNativeCollectionPage(root:RefObject<HTMLElement|null>,props:L
     const controls: Array<{ id: string; title: string; action: string; disabled?: boolean }> = [];
     if (total > 0) {
         controls.push({ id: 'play', title: t('mobileLibrary.playAll'), action: 'playAll', disabled: !model.actions.capabilities.scope.enabled });
+        controls.push({ id: 'shuffle', title: t('mobileLibrary.shufflePlay'), action: 'shuffleAll', disabled: !model.actions.capabilities.scope.enabled });
     }
     if(model.mutations.capabilities.subscribe.supported)controls.push({id:'subscribe',title:t(model.mutations.subscribed?'mobileLibrary.saved':'mobileLibrary.save'),action:'subscribe',disabled:!model.mutations.capabilities.subscribe.enabled});
     const creator=model.snapshot?.detail?.creator??props.collection.creator;

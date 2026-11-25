@@ -39,7 +39,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 const collection = { source: 'online' as const, providerId: 'qq' as const, type: 'playlist', id: 'real-id', name: '很长的真实歌单标题仍然来自资源', coverUrl: '/cover.jpg', trackCount: 397 };
 const actions = (): CollectionActions => ({
     capabilities: { scope: { supported: true, enabled: true, pending: false }, reload: { supported: false, enabled: false, pending: false, reason: 'unsupported' } },
-    playTrack: vi.fn(), playTrackInFullList: vi.fn(), enqueueTrack: vi.fn(), playScope: vi.fn(), enqueueScope: vi.fn(), reload: vi.fn(), resumeSync: vi.fn(),
+    playTrack: vi.fn(), playTrackInFullList: vi.fn(), enqueueTrack: vi.fn(), playScope: vi.fn(), shuffleScope: vi.fn(), enqueueScope: vi.fn(), reload: vi.fn(), resumeSync: vi.fn(),
 });
 const song = (id: number): SongResult => ({ id: String(id), name: `Song ${id}`, artists: [{ id: 1, name: 'Artist' }], album: { id: 1, name: 'Album', coverUrl: '/album.jpg' }, durationMs: 200000, sourceRef: { kind: 'online', providerId: 'qq', mediaId: String(id) } });
 describe('playlist header preserves truthful metadata and existing actions', () => {
@@ -58,15 +58,15 @@ describe('playlist header preserves truthful metadata and existing actions', () 
     it('delegates play, enqueue and subscribe without introducing a second queue', () => {
         const handlers = actions(), save = vi.fn();
         act(() => root.render(h(MobilePlaylistHeader, { collection, name: collection.name, count: 397, actions: handlers, canSubscribe: true, subscribeEnabled: true, subscribed: false, onSubscribe: save })));
-        act(() => { host.querySelector<HTMLButtonElement>('.ml-playlist-play')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.enqueue"]')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.save"]')!.click(); });
-        expect(handlers.playScope).toHaveBeenCalledOnce(); expect(handlers.enqueueScope).toHaveBeenCalledOnce(); expect(save).toHaveBeenCalledOnce();
+        act(() => { host.querySelector<HTMLButtonElement>('.ml-playlist-play')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.shufflePlay"]')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.enqueue"]')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.save"]')!.click(); });
+        expect(handlers.playScope).toHaveBeenCalledOnce(); expect(handlers.shuffleScope).toHaveBeenCalledOnce(); expect(handlers.enqueueScope).toHaveBeenCalledOnce(); expect(save).toHaveBeenCalledOnce();
     });
     it('keeps unavailable actions disabled, omits unsupported controls and blank descriptions', () => {
         const handlers = actions(); handlers.capabilities.scope.enabled = false;
         act(() => root.render(h(MobilePlaylistHeader, { collection, name: collection.name, count: 0, actions: handlers, canSubscribe: false, subscribeEnabled: false, subscribed: false, onSubscribe: vi.fn() })));
         expect(host.querySelector('.ml-playlist-description')).toBeNull();
         expect(host.querySelector('.ml-playlist-creator')?.textContent).toBe('QQ音乐');
-        expect(host.querySelectorAll('.ml-playlist-auxiliary button')).toHaveLength(1);
+        expect(host.querySelectorAll('.ml-playlist-auxiliary button')).toHaveLength(2);
         act(() => host.querySelector<HTMLButtonElement>('.ml-playlist-play')!.click());
         expect(handlers.playScope).not.toHaveBeenCalled();
     });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, Heart, Play, Plus } from 'lucide-react';
+import { ChevronDown, Heart, Play, Plus, Shuffle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LibraryCollectionDescriptor } from '../../core/contracts/collection';
 import type { ProviderCollection } from '../../../types/onlineMusic';
@@ -51,6 +51,10 @@ export default function MobilePlaylistHeader({
                 <Play size={20} fill="currentColor" />{t('mobileLibrary.playAll')}
             </button>
             <div className="ml-playlist-auxiliary">
+                {actions.capabilities.scope.supported && <button
+                    className="ml-playlist-action" disabled={!actions.capabilities.scope.enabled}
+                    onClick={actions.shuffleScope} aria-label={t('mobileLibrary.shufflePlay')} title={t('mobileLibrary.shufflePlay')}
+                ><Shuffle size={20} /></button>}
                 {actions.capabilities.scope.supported && <button
                     className="ml-playlist-action" disabled={!actions.capabilities.scope.enabled}
                     onClick={actions.enqueueScope} aria-label={t('mobileLibrary.enqueue')} title={t('mobileLibrary.enqueue')}

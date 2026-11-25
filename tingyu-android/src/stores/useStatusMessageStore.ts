@@ -22,11 +22,15 @@ type StatusMessageState = {
 
 export const useStatusMessageStore = create<StatusMessageState>((set) => ({
     message: null,
-    setMessage: (next) => set(state => ({
-        message: typeof next === 'function'
+    setMessage: (next) => set(state => {
+        const message = typeof next === 'function'
             ? (next as (prev: StatusMessage | null) => StatusMessage | null)(state.message)
-            : next,
-    })),
+            : next;
+        // Timed unavailable/unplayable prompts own the toast slot until their own skip/cancel callbacks clear them.
+        if (state.message?.sticky && message === null) return state;
+        if (state.message?.sticky && message && !message.sticky && message !== state.message) return state;
+        return { message };
+    }),
 }));
 
 /**
@@ -36,6 +40,13 @@ export const useStatusMessageStore = create<StatusMessageState>((set) => ({
  */
 export const setStatusMessage: StatusSetter = (next) => {
     useStatusMessageStore.getState().setMessage(next);
+};
+
+/** Explicitly dismisses the current toast, including a sticky countdown prompt when forced. */
+export const clearStatusMessage = (force = false): void => {
+    const current = useStatusMessageStore.getState().message;
+    if (current?.sticky && !force) return;
+    useStatusMessageStore.setState({ message: null });
 };
 
 /** Subscribe to the current toast. Only the component that renders it should call this. */

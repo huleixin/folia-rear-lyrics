@@ -415,9 +415,17 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                                 Box(Modifier.padding(start = start, end = end)) { NativeListeningBars(section, action) }
                             }
                             !library && section.id == "play" && page.key.contains("artist:") -> item(key = section.id) {
-                                Row(Modifier.fillMaxWidth().padding(start = start, end = end, bottom = 16.dp)) {
-                                    section.items.firstOrNull()?.let { item ->
-                                        PagePill(item.title, { action(item.action, "", 0.0) }, selected = true, enabled = !item.disabled, height = 36.dp, font = 14, trailing = "play")
+                                Row(Modifier.fillMaxWidth().padding(start = start, end = end, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    section.items.forEachIndexed { index, item ->
+                                        PagePill(
+                                            item.title,
+                                            { action(item.action, "", 0.0) },
+                                            selected = index == 0,
+                                            enabled = !item.disabled,
+                                            height = 36.dp,
+                                            font = 14,
+                                            trailing = if (item.id == "shuffle") "shuffle" else "play",
+                                        )
                                     }
                                 }
                             }

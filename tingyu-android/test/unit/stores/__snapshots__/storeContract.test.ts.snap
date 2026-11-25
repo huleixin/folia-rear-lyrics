@@ -38,6 +38,7 @@ exports[`store contract > keeps every localStorage key the stores read or write 
   "folia_netease_scrobble",
   "folia_playback_fade_enabled",
   "folia_ponder_seen",
+  "folia_shuffle_round_no_repeat",
   "folia_transition_animation",
   "folia_transition_animation_card",
   "folia_transition_mode",

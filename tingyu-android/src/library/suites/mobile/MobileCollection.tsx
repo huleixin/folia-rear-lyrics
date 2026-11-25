@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, MoreVertical, Play, Heart, Search, X } from 'lucide-react';
+import { ArrowLeft, MoreVertical, Play, Heart, Search, Shuffle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LibraryCollectionSurfaceProps } from '../../core/contracts/suite';
 import type { SongResult } from '../../../types';
@@ -135,6 +135,15 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
                                         <Play size={18} fill="currentColor" />
                                     </span>
                                     {t('mobileLibrary.playAll')}
+                                </button>
+                                <button
+                                    className="ml-save"
+                                    disabled={!model.actions.capabilities.scope.enabled}
+                                    onClick={model.actions.shuffleScope}
+                                    aria-label={t('mobileLibrary.shufflePlay')}
+                                >
+                                    <Shuffle size={18} />
+                                    {t('mobileLibrary.shufflePlay')}
                                 </button>
                                 <span className="ml-spacer" />
                                 {model.mutations.capabilities.subscribe.supported && (
