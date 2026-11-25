@@ -1377,6 +1377,7 @@ export interface LocalSong {
   titleOrigin: import('./types/localLibrary').LocalSongTitleOrigin;
   importedMetadata: import('./types/localLibrary').LocalSongImportedMetadata;
   onlineMetadata?: import('./types/localLibrary').LocalSongOnlineMetadata;
+  albumContextKey?: string; // Derived on every write (sanitizeLocalSongForStorage); indexed folder + imported album key for import grouping
   trackNumber?: number;
   discNumber?: number;
   embeddedMetadataVersion?: number;

@@ -105,6 +105,9 @@ export function bindVisualizerTickerRate(ticker: { maxFPS: number; started?: boo
     return () => { rateListeners.delete(update); suspensionListeners.delete(suspend);lowListeners.delete(lowUpdate);lowPulses.delete(pulse); };
 }
 export const hasVisualizerFrameChannel = () => typeof window !== 'undefined' && owner === window && queue !== null;
+export const getVisualizerFrameChannelRate = (): VisualizerFrameRate | null => (
+    hasVisualizerFrameChannel() ? queue!.getFrameRate() : null
+);
 export const requestVisualizerAnimationFrame = (callback: FrameRequestCallback): number => (
     lowPower ? (()=>{const id=-(nextLowHandle++);lowCallbacks.set(id,callback);scheduleLow();return id;})() : hasVisualizerFrameChannel() ? queue!.requestAnimationFrame(callback) : window.requestAnimationFrame(callback)
 );

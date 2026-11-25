@@ -10,7 +10,14 @@ import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { usePlaybackEngineTestStore } from '../stores/usePlaybackEngineTestStore';
 import { readCrashDiagnostics, readDiagnosticsHeartbeats, readNativePlaybackFailureTrace } from './crashDiagnostics';
 import { readPlaybackContinuitySnapshot } from './mediaDiagnostics';
-import { readFrameTimingSnapshot, runCpuProbe } from './frameTimingDiagnostics';
+import { readFrameTimingSnapshot, readFpsHistory, runCpuProbe } from './frameTimingDiagnostics';
+import { getGlobalVisualizerFrameRate } from './frameRateLimiter';
+import {
+    readAndroidDisplayFrameRateInfo,
+    readAndroidDisplayFrameRateJournal,
+    readLastDisplayFrameRateRequest,
+    sampleAndroidDisplayFrameRate,
+} from '../services/androidDisplayFrameRate';
 import { readLastAiThemeAttempt, readAiThemeAttempts, readFailedAiThemeAttempts } from './aiThemeDiagnostics';
 import { isAiConfigured, readAiSettings } from '../services/aiSettings';
 import { isNeutralAudioEffects } from './audioEffects';
@@ -222,6 +229,83 @@ export const resolveStutterAttribution = (input: StutterAttributionInput): strin
     return 'clean';
 };
 
+/** 把逐秒的刷新率压成「每 10 秒一个 min/max」，再从序列里找回落点，报告才读得下来。 */
+const summarizeDisplayHistory = (journal: Array<{ ageMs: number; hz: number }>): string[] => {
+    if (journal.length === 0) return ['  history: (no samples yet)'];
+    const ordered = journal.slice().sort((a, b) => b.ageMs - a.ageMs);
+    const values = ordered.map(point => point.hz);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+    const spanSeconds = Math.max(0, Math.round((ordered[0]!.ageMs - ordered[ordered.length - 1]!.ageMs) / 1000));
+    const bucketMs = 10_000;
+    const buckets = new Map<number, { min: number; max: number }>();
+    for (const point of ordered) {
+        const bucket = Math.floor(point.ageMs / bucketMs);
+        const current = buckets.get(bucket);
+        buckets.set(bucket, current
+            ? { min: Math.min(current.min, point.hz), max: Math.max(current.max, point.hz) }
+            : { min: point.hz, max: point.hz });
+    }
+    const lines = [
+        `  history: span=${spanSeconds}s points=${ordered.length} min=${min.toFixed(1)}Hz max=${max.toFixed(1)}Hz avg=${avg.toFixed(1)}Hz`,
+        `  history buckets (10s each, min/max, oldest→newest): ${[...buckets.entries()]
+            .sort((a, b) => b[0] - a[0])
+            .map(([, bucket]) => `${bucket.min.toFixed(0)}/${bucket.max.toFixed(0)}`)
+            .join(' ') || '(none)'}`,
+    ];
+    // 回落点：前面至少三秒都在高刷，然后落到 70Hz 以下 —— 就是「不动就掉到 60」的那一刻。
+    for (let index = 3; index < ordered.length; index += 1) {
+        const before = ordered.slice(index - 3, index).every(point => point.hz >= 90);
+        if (!before || ordered[index]!.hz > 70) continue;
+        let end = index;
+        while (end + 1 < ordered.length && ordered[end + 1]!.hz <= 70) end += 1;
+        lines.push(`  history drop: at -${(ordered[index]!.ageMs / 1000).toFixed(0)}s `
+            + `(from ${ordered[index - 1]!.hz.toFixed(0)}Hz to ${ordered[index]!.hz.toFixed(0)}Hz, `
+            + `stayed ${((ordered[end]!.ageMs - ordered[index]!.ageMs) / 1000).toFixed(0)}s)`);
+        break;
+    }
+    return lines;
+};
+
+const readDisplayFrameRateLines = async (): Promise<string[]> => {
+    const setting = readLocalStorageValue('visualizer_frame_rate');
+    const limiter = getGlobalVisualizerFrameRate();
+    const info = await readAndroidDisplayFrameRateInfo();
+    const sample = await sampleAndroidDisplayFrameRate(2000);
+    const journal = await readAndroidDisplayFrameRateJournal();
+    const request = readLastDisplayFrameRateRequest();
+    const hz = (value: number | undefined) => (typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}Hz` : 'n/a');
+    return [
+        `  setting: ${setting} limiter: ${limiter}`,
+        info
+            ? `  system: refresh=${hz(info.refreshRate)} mode=${info.modeWidth ?? '?'}x${info.modeHeight ?? '?'}@${hz(info.modeRefreshRate)}`
+                + ` window=${hz(info.preferredRefreshRate)} min=${hz(info.preferredMinRefreshRate)} max=${hz(info.preferredMaxRefreshRate)}`
+                + ` view-requested=${hz(info.requestedFrameRate)}`
+                + ` screenOn=${info.screenOn === true ? 'yes' : 'no'}`
+            : '  system: (native display info unavailable)',
+        info?.supportedModes?.length
+            ? `  supported modes: ${info.supportedModes.join(', ')}`
+            : '  supported modes: n/a',
+        sample && sample.samples.length
+            ? `  sampled ${((sample.samples.length - 1) / 10).toFixed(1)}s: min=${hz(Math.min(...sample.samples))}`
+                + ` max=${hz(Math.max(...sample.samples))}`
+                + ` avg=${hz(sample.samples.reduce((sum, value) => sum + value, 0) / sample.samples.length)}`
+                + ` points=${sample.samples.length} values=${sample.samples.map(value => value.toFixed(0)).join(',')}`
+            : '  sampled: (unavailable)',
+        request
+            ? `  request: requested=${request.fps}Hz ok=${request.ok ? 'yes' : 'no'}`
+                + `${request.viewReadback === undefined ? '' : ` view-readback=${request.viewReadback.toFixed(1)}Hz`}`
+                + `${request.windowPreferred === undefined ? '' : ` window=${request.windowPreferred.toFixed(1)}Hz`}`
+                + `${request.windowMin === undefined ? '' : ` min=${request.windowMin.toFixed(1)}Hz`}`
+                + `${request.windowMax === undefined ? '' : ` max=${request.windowMax.toFixed(1)}Hz`}`
+                + `${request.windowModeId === undefined ? '' : ` mode-id=${request.windowModeId}`}`
+                + `${request.error ? ` error=${request.error}` : ''} at=${request.at}`
+            : '  request: (none sent this session)',
+        ...(journal ? summarizeDisplayHistory(journal) : ['  history: (unavailable)']),
+    ];
+};
+
 /**
  * 帧间隔分位数说明界面掉不掉帧，longtask 说明是不是我们自己的脚本占住主线程，
  * 核数 / 内存 / 处理器探针说明设备本身够不够用。三条凑在一起才能分清
@@ -266,9 +350,11 @@ const readFrameTimingLines = (): string[] => {
             + ` recent-window=${stats.count}`,
         `  device: cores=${frames.cores ?? 'n/a'}`
             + ` memory=${frames.memoryGb === null ? 'n/a' : `${frames.memoryGb}GB`} class=${frames.deviceClass}`,
-        `  display: refresh=${frames.refreshHz === null ? 'n/a' : `${frames.refreshHz}Hz`}`
+        `  display: refresh=${frames.refreshHz === null ? 'n/a' : `${frames.refreshHz}Hz (estimated from frame intervals)`}`
             + ` viewport=${typeof window === 'undefined' ? '' : `${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`}`,
         `  fps: recent-second=${fps(frames.recentSecondFps)} worst-second=${fps(frames.worstSecondFps)}`,
+        // 逐秒时间线：和 display frame rate 的 history 摆在一起，才看得出「屏幕 120、页面 60」。
+        `  fps history (1s buckets, oldest→newest): ${readFpsHistory().map(value => value.toFixed(0)).join(',') || '(none)'}`,
         `  frame time: p50=${percent(stats.p50Ms)} p90=${percent(stats.p90Ms)} p95=${percent(stats.p95Ms)}`
             + ` p99=${percent(stats.p99Ms)} max=${percent(stats.maxMs)}`,
         // 「日常播放不卡、一移动就掉帧」：移动中的帧单独一行，直接和上面的整体分位数对比。
@@ -1163,6 +1249,10 @@ export const buildDiagnosticReport = async (): Promise<string> => {
         '',
         'visualizer backgrounds:',
         ...readVisualizerBackgroundLines(),
+        '',
+        // 刷新率现场：设置档位、系统当前值、屏幕档位、申请值与两秒采样，先分清是谁把帧降下来的。
+        'display frame rate:',
+        ...(await readDisplayFrameRateLines()),
         '',
         // 卡顿分流：帧耗时 + 长任务 + 处理器探针，用来区分我们的渲染开销和设备性能。
         'frame timing:',

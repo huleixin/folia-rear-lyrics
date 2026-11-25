@@ -366,6 +366,199 @@ public class FoliaNativePlugin extends Plugin {
         call.resolve(result);
     }
 
+    /**
+     * 向系统申请这个页面的刷新率：安卓 16（API 36）用 View.setRequestedFrameRate，更早的系统只能
+     * 改窗口的 preferredRefreshRate；fps<=0 表示撤回申请，交回系统自适应。系统不保证照办
+     * （省电策略、温度、屏幕档位都会把它压下来），所以只把申请值交回去，不承诺结果。
+     */
+    @PluginMethod
+    public void setDisplayFrameRate(PluginCall call) {
+        Integer requested = call.getInt("fps");
+        final float fps = requested == null || requested <= 0 ? 0f : Math.max(24f, Math.min(144f, requested));
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No activity");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                WebView frameWebView = activity instanceof com.getcapacitor.BridgeActivity
+                    ? ((com.getcapacitor.BridgeActivity) activity).getBridge().getWebView()
+                    : null;
+                if (Build.VERSION.SDK_INT >= 36 && frameWebView != null) {
+                    frameWebView.setRequestedFrameRate(fps);
+                }
+                WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+                attributes.preferredRefreshRate = fps;
+                writeRefreshRateBounds(attributes, fps);
+                int modeId = displayModeIdFor(activity, fps);
+                if (modeId != 0 || fps <= 0f) {
+                    attributes.preferredDisplayModeId = modeId;
+                }
+                activity.getWindow().setAttributes(attributes);
+                JSObject result = new JSObject();
+                result.put("fps", fps);
+                result.put("viewReadback", requestedFrameRateOf(activity));
+                WindowManager.LayoutParams applied = activity.getWindow().getAttributes();
+                result.put("windowPreferred", applied.preferredRefreshRate);
+                result.put("windowMin", readRefreshRateBound(applied, "preferredMinDisplayRefreshRate"));
+                result.put("windowMax", readRefreshRateBound(applied, "preferredMaxDisplayRefreshRate"));
+                result.put("windowModeId", applied.preferredDisplayModeId);
+                call.resolve(result);
+            } catch (Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    private static void writeRefreshRateBounds(WindowManager.LayoutParams attributes, float fps) {
+        for (String name : new String[]{"preferredMinDisplayRefreshRate", "preferredMaxDisplayRefreshRate"}) {
+            try {
+                java.lang.reflect.Field field = WindowManager.LayoutParams.class.getDeclaredField(name);
+                field.setAccessible(true);
+                field.setFloat(attributes, fps);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static float readRefreshRateBound(WindowManager.LayoutParams attributes, String name) {
+        try {
+            java.lang.reflect.Field field = WindowManager.LayoutParams.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.getFloat(attributes);
+        } catch (Throwable ignored) {
+            return 0f;
+        }
+    }
+
+    private static int displayModeIdFor(Activity activity, float fps) {
+        if (fps <= 0f) return 0;
+        try {
+            DisplayManager manager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
+            Display display = manager == null ? null : manager.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) return 0;
+            int bestId = 0;
+            float bestDelta = Float.MAX_VALUE;
+            for (Display.Mode mode : display.getSupportedModes()) {
+                float delta = Math.abs(mode.getRefreshRate() - fps);
+                if (delta < bestDelta) {
+                    bestDelta = delta;
+                    bestId = mode.getModeId();
+                }
+            }
+            return bestId;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static float requestedFrameRateOf(Activity activity) {
+        try {
+            if (Build.VERSION.SDK_INT >= 36 && activity instanceof com.getcapacitor.BridgeActivity) {
+                WebView webView = ((com.getcapacitor.BridgeActivity) activity).getBridge().getWebView();
+                if (webView != null) return webView.getRequestedFrameRate();
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0f;
+    }
+
+    @PluginMethod
+    public void getDisplayFrameRateInfo(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No activity");
+            return;
+        }
+        activity.runOnUiThread(() -> readDisplayFrameRateInfo(call, activity));
+    }
+
+    private void readDisplayFrameRateInfo(PluginCall call, Activity activity) {
+        try {
+            DisplayManager displayManager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
+            Display display = displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) {
+                JSObject missing = new JSObject();
+                missing.put("error", "no default display");
+                call.resolve(missing);
+                return;
+            }
+            Display.Mode mode = display.getMode();
+            JSONArray modes = new JSONArray();
+            for (Display.Mode supported : display.getSupportedModes()) {
+                modes.put(supported.getModeId() + ":" + supported.getRefreshRate() + "Hz@"
+                    + supported.getPhysicalWidth() + "x" + supported.getPhysicalHeight());
+            }
+            JSObject result = new JSObject();
+            result.put("refreshRate", display.getRefreshRate());
+            result.put("modeId", mode.getModeId());
+            result.put("modeRefreshRate", mode.getRefreshRate());
+            result.put("modeWidth", mode.getPhysicalWidth());
+            result.put("modeHeight", mode.getPhysicalHeight());
+            result.put("supportedModes", modes);
+            WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+            result.put("preferredRefreshRate", attributes.preferredRefreshRate);
+            result.put("preferredMinRefreshRate", readRefreshRateBound(attributes, "preferredMinDisplayRefreshRate"));
+            result.put("preferredMaxRefreshRate", readRefreshRateBound(attributes, "preferredMaxDisplayRefreshRate"));
+            result.put("requestedFrameRate", requestedFrameRateOf(activity));
+            result.put("resumed", activity instanceof com.getcapacitor.BridgeActivity
+                && ((com.getcapacitor.BridgeActivity) activity).getBridge() != null);
+            PowerManager power = (PowerManager) activity.getSystemService(Activity.POWER_SERVICE);
+            result.put("screenOn", power != null && power.isInteractive());
+            call.resolve(result);
+        } catch (Exception error) {
+            JSObject failure = new JSObject();
+            failure.put("error", error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.resolve(failure);
+        }
+    }
+
+    @PluginMethod
+    public void getDisplayFrameRateJournal(PluginCall call) {
+        try {
+            JSObject result = new JSObject();
+            result.put("samples", DisplayFrameRateJournal.snapshot());
+            call.resolve(result);
+        } catch (Exception error) {
+            JSObject failure = new JSObject();
+            failure.put("error", error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.resolve(failure);
+        }
+    }
+
+    @PluginMethod
+    public void sampleDisplayFrameRate(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No activity");
+            return;
+        }
+        Integer requested = call.getInt("durationMs");
+        final int durationMs = requested == null ? 2000 : Math.max(200, Math.min(6000, requested));
+        final Handler handler = new Handler(Looper.getMainLooper());
+        final JSONArray samples = new JSONArray();
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            try {
+                DisplayManager displayManager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
+                Display display = displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+                if (display != null) samples.put(display.getRefreshRate());
+            } catch (Exception ignored) {
+            }
+            if (android.os.SystemClock.elapsedRealtime() - startedAt >= durationMs) {
+                JSObject result = new JSObject();
+                result.put("samples", samples);
+                result.put("requestedFrameRate", requestedFrameRateOf(activity));
+                call.resolve(result);
+                return;
+            }
+            handler.postDelayed(tick[0], 100);
+        };
+        handler.post(tick[0]);
+    }
+
     static boolean emitBackPressed() {
         return emitBackPressed(false);
     }

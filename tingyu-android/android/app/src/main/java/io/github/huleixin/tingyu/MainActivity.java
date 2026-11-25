@@ -541,6 +541,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        // 前台时每秒记一次系统刷新率，供「复制诊断数据」导出回落过程。
+        DisplayFrameRateJournal.start(this);
         io.github.huleixin.tingyu.lyrics.DesktopLyricsController.setAppVisible(true);
         getStageOrientation().resume();
         io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("resume", true);
@@ -556,6 +558,12 @@ public class MainActivity extends BridgeActivity {
         PhoneFitCutout.apply(this);
         io.github.huleixin.tingyu.update.UpdateManager.getInstance(this).onAppForegroundResume(this);
         io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(this).onForegroundChanged(true);
+    }
+
+    @Override
+    public void onPause() {
+        DisplayFrameRateJournal.stop();
+        super.onPause();
     }
 
     @Override

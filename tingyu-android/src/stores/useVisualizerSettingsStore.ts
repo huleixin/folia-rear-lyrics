@@ -25,6 +25,7 @@ import { resolveTemperaTuningDefaults } from '../services/temperaTuningDefaults'
 import { resolveLumiereTuningDefaults } from '../services/lumiereTuningDefaults';
 import { DEFAULT_CADENZA_TUNING, DEFAULT_CAPPELLA_TUNING, DEFAULT_CLADDAGH_TUNING, DEFAULT_CLASSIC_TUNING, DEFAULT_DIORAMA_TUNING, DEFAULT_FUME_TUNING, DEFAULT_LATENT_BACKGROUND_TUNING, DEFAULT_LUMIERE_TUNING, DEFAULT_MONET_BACKGROUND_TUNING, DEFAULT_MONET_TUNING, DEFAULT_NOMAND_BACKGROUND_TUNING, DEFAULT_PARTITA_TUNING, DEFAULT_PENDOLO_TUNING, DEFAULT_SONNET_TUNING, DEFAULT_SORA_BACKGROUND_TUNING, DEFAULT_TEMPERA_TUNING, DEFAULT_TILT_TUNING, type CadenzaTuning, type CappellaTuning, type CladdaghTuning, type ClassicTuning, type DioramaTuning, type FumeTuning, type LatentBackgroundTuning, type LumiereTuning, type MonetBackgroundTuning, type MonetTuning, type NomandBackgroundTuning, type PartitaTuning, type PendoloTuning, type SonnetTuning, type SoraBackgroundTuning, type TemperaTuning, type TiltTuning, type UrlBackgroundItem, type VisualizerBackgroundMode, type VisualizerFrameRate, type VisualizerMode } from '../types';
 import { VISUALIZER_FRAME_RATE_STORAGE_KEY, setGlobalVisualizerFrameRate } from '../utils/frameRateLimiter';
+import { applyAndroidDisplayFrameRate } from '../services/androidDisplayFrameRate';
 import { GLOW_BLUR_QUANTIZE_STORAGE_KEY, readStoredGlowBlurQuantize, setGlowBlurQuantized } from '../utils/glowBlurQuantize';
 import { sanitizeUrlBackgroundItem, sanitizeUrlBackgroundList } from '../utils/urlBackground';
 import i18n from '../i18n/config';
@@ -343,6 +344,8 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
             localStorage.setItem(VISUALIZER_FRAME_RATE_STORAGE_KEY, String(frameRate));
         }
         setGlobalVisualizerFrameRate(frameRate);
+        // 把档位同时告诉系统：不然屏幕在没触摸输入时会自己回落，选 120 也白选。
+        applyAndroidDisplayFrameRate(frameRate);
         set({ visualizerFrameRate: frameRate });
     },
     handleSetVisualizerMode: (mode, options) => {

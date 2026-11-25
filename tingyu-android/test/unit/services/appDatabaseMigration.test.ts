@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { APP_DATABASE_NAME, appDatabase } from '../../../src/services/appDatabase';
 import { getFromCache, getSessionData, getThemeRegistryEntries } from '../../../src/services/db';
@@ -79,8 +80,8 @@ describe('AppDatabase native v6 migration', () => {
 
         await appDatabase.open();
 
-        // 与 appDatabase.ts 最新 version() 同步：v2 = local_play_history（播放历史）。
-        expect(appDatabase.verno).toBe(3);
+        // 与 appDatabase.ts 最新 version() 同步：v4 = albumContextKey 索引。
+        expect(appDatabase.verno).toBe(4);
         expect(appDatabase.appearance_profiles.schema.primKey.name).toBe('id');
         expect(await getSessionData()).toMatchObject({ fileName: 'song.mp3' });
         expect(await getFromCache('last_song')).toEqual({ id: 42 });
@@ -122,12 +123,71 @@ describe('AppDatabase native v6 migration', () => {
         await appDatabase.open();
 
         const storedSong = await appDatabase.local_music.get('legacy-cover-song');
-        // 与 appDatabase.ts 最新 version() 同步：v3 = listening_sessions（听歌统计）。
-        expect(appDatabase.verno).toBe(3);
+        // 与 appDatabase.ts 最新 version() 同步：v4 = albumContextKey 索引。
+        expect(appDatabase.verno).toBe(4);
         expect(appDatabase.appearance_profiles.schema.primKey.name).toBe('id');
         expect((storedSong as typeof storedSong & { embeddedCover?: Blob })?.embeddedCover).toBeInstanceOf(Blob);
         expect(appDatabase.local_music.schema.indexes.map(index => index.name)).toContain('localCoverAssetId');
         expect(await appDatabase.local_cover_assets.count()).toBe(0);
+    });
+
+    it('backfills albumContextKey and preserves v3 user tables when upgrading from v3 to v4', async () => {
+        const previous = new Dexie(APP_DATABASE_NAME);
+        previous.version(3).stores({
+            session: '',
+            api_cache: 'key',
+            user_cache: 'key',
+            media_cache: 'key',
+            metadata_cache: 'key',
+            local_music: 'id, localCoverAssetId',
+            theme_registry: 'fingerprint',
+            local_library_entities: 'id, kind, *normalizedAliases, mergedInto, needsReview, createdAt',
+            local_library_assignments: 'songId, *artistEntityIds, albumEntityId, artistOrigin, albumOrigin',
+            local_cover_assets: 'id',
+            appearance_profiles: 'id',
+            local_play_history: 'songId, lastPlayedAt',
+            listening_sessions: 'id, startedAt, songKey, [providerId+accountKey], [songKey+startedAt]',
+        });
+        const base = {
+            fileName: 'a.flac',
+            titleOrigin: 'import',
+            duration: 1,
+            fileSize: 1,
+            mimeType: 'audio/flac',
+            addedAt: 1,
+        };
+        await previous.table('local_music').bulkPut([
+            {
+                ...base,
+                id: 'with-album',
+                filePath: 'Lib/Artist/Album/a.flac',
+                folderName: 'Lib/Artist/Album',
+                title: 'A',
+                importedMetadata: { title: 'A', titleSource: 'embedded', artistNames: ['Artist'], albumName: 'Album' },
+            },
+            {
+                ...base,
+                id: 'without-album',
+                filePath: 'Lib/Loose/b.flac',
+                folderName: 'Lib/Loose',
+                title: 'B',
+                importedMetadata: { title: 'B', titleSource: 'filename', artistNames: [] },
+            },
+        ]);
+        await previous.table('local_play_history').put({ songId: 'with-album', playCount: 3, lastPlayedAt: 100, firstPlayedAt: 10 });
+        await previous.table('appearance_profiles').put({ id: 'default', data: { accent: '#123456' } });
+        previous.close();
+
+        await appDatabase.open();
+
+        const key = 'lib/artist/album\u0000\u0000album';
+        expect(appDatabase.verno).toBe(4);
+        expect(appDatabase.local_music.schema.indexes.map(index => index.name)).toContain('albumContextKey');
+        expect((await appDatabase.local_music.get('with-album'))?.albumContextKey).toBe(key);
+        expect((await appDatabase.local_music.get('without-album'))?.albumContextKey).toBeUndefined();
+        expect(await appDatabase.local_music.where('albumContextKey').equals(key).primaryKeys()).toEqual(['with-album']);
+        expect(await appDatabase.local_play_history.get('with-album')).toMatchObject({ playCount: 3 });
+        expect(await appDatabase.appearance_profiles.get('default')).toMatchObject({ data: { accent: '#123456' } });
     });
 });
 
