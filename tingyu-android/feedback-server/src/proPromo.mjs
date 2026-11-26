@@ -1,4 +1,4 @@
-import { json, rate, ipKey, globalAdmission, limitedJson } from './security.mjs';
+import { json, rate, edgeRate, ipKey, globalAdmission, limitedJson } from './security.mjs';
 import { appendAuditLog } from './releases.mjs';
 import { authenticateBetaDevice } from './beta.mjs';
 import {
@@ -113,7 +113,7 @@ export function formatPromoCampaignPublic(campaign, extra = {}) {
 /** GET /api/pro/promo/current — 轻量查询当前开放中的限免活动（关闭时不曝光草稿/已结束活动；名额领完在活动期内明确标识 soldOut） */
 export async function getPublicCurrentPromo(req, env) {
     const ip = await ipKey(req, env);
-    if (!(await rate(env, `promocur:${ip}:${Math.floor(Date.now() / 60_000)}`, 60, 120_000))) {
+    if (!(await edgeRate(env, 'promocur', ip, 60))) {
         return json({ ok: false, code: 'rate_limit', message: '请求过于频繁，请稍后再试' }, 429);
     }
     const now = Date.now();
@@ -135,7 +135,7 @@ export async function getPublicCurrentPromo(req, env) {
 /** POST /api/pro/promo/status — 结合设备身份查询限免活动入口可见性、未发布预览权限、已领取状态与最新 Pro 权益 */
 export async function getPromoStatusForDevice(req, env) {
     const ip = await ipKey(req, env);
-    if (!(await rate(env, `promostat:${ip}:${Math.floor(Date.now() / 60_000)}`, 60, 120_000))) {
+    if (!(await edgeRate(env, 'promostat', ip, 60))) {
         return json({ ok: false, code: 'rate_limit', message: '请求过于频繁，请稍后再试' }, 429);
     }
     const rawText = await req.text();

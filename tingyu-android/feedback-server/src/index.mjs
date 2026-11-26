@@ -26,7 +26,6 @@ import {
   getAdminTelemetrySummary,
   getAdminTelemetryListening,
   updateAdminTelemetryConfig,
-  invalidateTelemetrySummaryCache,
   clearEnvTelemetryCaches,
   isD1QuotaError,
 } from './telemetry.mjs';
@@ -471,8 +470,13 @@ export default {
     response.headers.set('Access-Control-Expose-Headers', 'CF-Ray,X-Feedback-Request-ID,X-Feedback-Stage,Retry-After');
     return response;
   },
-  async scheduled(_controller, env) {
-    try { await pruneAnnouncementMetricKeys(env); } catch (e) { console.error('prune_ann_metrics_failed', e?.message); }
+  async scheduled(controller, env) {
+    // Dedup keys include the UTC day. Delayed expiry does not affect current metrics.
+    const scheduledAt = new Date(controller.scheduledTime);
+    if (scheduledAt.getUTCHours() % 6 === 0 && scheduledAt.getUTCMinutes() === 0) {
+      try { await pruneAnnouncementMetricKeys(env); } catch (e) { console.error('prune_ann_metrics_failed', e?.message); }
+    }
+    try { await env.TELEMETRY_PRESENCE?.getByName('active').prune(); } catch (e) { console.error('telemetry_presence_prune_failed', e?.message); }
     try { await dispatchAnnouncementSync(env); } catch (e) { console.error('announcement_cnb_dispatch_failed', e?.message); }
     try { await cleanup(env); } catch (e) { console.error('cleanup_failed', e?.message); }
     try { await probeAllActiveNodes(env, { force: false }); } catch (e) { console.error('probe_nodes_failed', e?.message); }

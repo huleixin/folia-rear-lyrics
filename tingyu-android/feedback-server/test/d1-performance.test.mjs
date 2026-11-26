@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { fixture, admin, payload, submission } from './harness.mjs';
 import { cleanup } from '../src/feedback.mjs';
 import { pruneAnnouncementMetricKeys } from '../src/announcements.mjs';
-import { getAdminTelemetrySummary, rollupAndPruneTelemetry, shiftCnDay, toCnDay } from '../src/telemetry.mjs';
+import { getAdminTelemetrySummary, invalidateTelemetrySummaryCache, rollupAndPruneTelemetry, shiftCnDay, syncOfficialDownloadCounts, toCnDay } from '../src/telemetry.mjs';
 
 // Production quota regressions using real SQLite transactions and a conditional R2 test double.
 const installId = '550e8400-e29b-41d4-a716-446655440004';
@@ -32,6 +32,56 @@ test('parallel heartbeats and event retries count one device, one boot upgrade a
   assert.equal(f.sql.prepare('SELECT count(*) AS n FROM telemetry_device_days').get().n, 1);
   assert.equal(f.sql.prepare('SELECT sum(install_confirmed) AS n FROM telemetry_update_rollups').get().n, 1);
   assert.equal(f.sql.prepare('SELECT sum(download_succeeded) AS n FROM telemetry_update_rollups').get().n, 1);
+});
+
+test('routine presence and unchanged listening reports avoid D1 writes while live activity counts once', async () => {
+  invalidateTelemetrySummaryCache();
+  const f = fixture();
+  const active = new Set();
+  f.env.TELEMETRY_PRESENCE = { getByName: () => ({
+    async touch(device) { active.add(device); return true; },
+    async activeSince() { return [...active]; },
+  }) };
+  const heartbeat = {
+    installId, versionName: '1.5.145', versionCode: 361, channel: 'stable',
+    listening: { day: toCnDay(), effectiveSeconds: 300, validPlays: 2, schemaVersion: 1 },
+  };
+  const url = '/api/public/telemetry/heartbeat';
+  assert.equal((await post(f, url, heartbeat)).status, 200);
+  const used = () => f.sql.prepare("SELECT value FROM metrics WHERE key LIKE 'telemetry_writes:%'").get().value;
+  const budgetBefore = used();
+  f.sql.prepare('UPDATE telemetry_devices SET last_seen_at=?').run(Date.now() - 30 * 60_000);
+  const before = f.sql.prepare('SELECT last_seen_at FROM telemetry_devices').get().last_seen_at;
+  assert.equal((await post(f, url, heartbeat)).status, 200);
+  assert.equal(used(), budgetBefore);
+  assert.equal(f.sql.prepare('SELECT last_seen_at FROM telemetry_devices').get().last_seen_at, before);
+  const result = await f.call('/api/admin/telemetry/summary?range=today', { headers: admin });
+  const summary = await result.json();
+  assert.equal(summary.kpis.activeRecentDevices, 1);
+  assert.equal(summary.kpis.dauToday, 1);
+  const listening = f.sql.prepare('SELECT effective_seconds, valid_plays FROM telemetry_listening_devices').get();
+  assert.equal(listening.effective_seconds, 300);
+  assert.equal(listening.valid_plays, 2);
+});
+
+test('official download sync preserves unknown counts and skips unchanged release and day snapshots', async t => {
+  const f = fixture();
+  let officialCount = 12;
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{
+    tag_name: 'v1.5.98', published_at: '2026-11-20T00:00:00Z',
+    assets: [{ id: 1, name: 'app.apk', download_count: officialCount }],
+  }]));
+  const sync = () => syncOfficialDownloadCounts(f.env, { force: true });
+  await sync();
+  f.env.DB.queries.length = 0;
+  await sync();
+  assert.ok(f.env.DB.queries.every(sql => !sql.startsWith('INSERT INTO release_download_')));
+  const read = table => f.sql.prepare(`SELECT github_downloads, cnb_downloads FROM ${table}`).get();
+  assert.equal(read('release_download_stats').cnb_downloads, null);
+  officialCount = 13;
+  await sync();
+  assert.equal(read('release_download_stats').github_downloads, 13);
+  assert.equal(read('release_download_snapshots').github_downloads, 13);
 });
 
 test('summary misses share one distribution scan across ranges and leave archive writes to cron', async () => {
@@ -64,6 +114,7 @@ test('summary misses share one distribution scan across ranges and leave archive
     assert.equal(summary.distributions.byDeviceModel.length, 2);
   }
   assert.equal(f.env.DB.queries.filter(scan).length, 1);
+  assert.ok(f.env.DB.queries.every(query => !query.includes('SELECT max(day) AS last_day')));
   assert.equal(f.sql.prepare('SELECT count(*) AS n FROM telemetry_daily_rollups').get().n, 0);
   await rollupAndPruneTelemetry(f.env);
   const yesterday = f.sql.prepare('SELECT * FROM telemetry_daily_rollups WHERE day=?').get(shiftCnDay(today, -1));

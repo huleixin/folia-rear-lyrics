@@ -7,7 +7,7 @@ import {
     validateRichTextDoc,
     richTextToPlainText,
 } from '../../shared/updateProtocol.mjs';
-import { json, hash, equal, limitedJson, rate, ipKey } from './security.mjs';
+import { json, hash, equal, limitedJson, edgeRate, ipKey } from './security.mjs';
 
 // feedback-server/src/releases.mjs
 // 统一开发者管理中心：版本候选管理、下载节点核验、受控策略签名发布、紧急解除强制更新、防篡改哈希链审计及反馈联动。
@@ -202,8 +202,7 @@ export async function publicUpdatePolicy(req, env, channel) {
     if (!ALLOWED_CHANNELS.includes(channel)) {
         return json({ error: 'invalid_channel' }, 404);
     }
-    const rlKey = 'pubupd:' + (await ipKey(req, env)) + ':' + Math.floor(Date.now() / 60_000);
-    if (!(await rate(env, rlKey, 90, 120_000))) {
+    if (!(await edgeRate(env, 'pubupd', await ipKey(req, env), 90))) {
         return json({ error: 'rate_limit' }, 429);
     }
     const row = await env.DB.prepare(
@@ -230,8 +229,7 @@ export async function publicReleaseHistory(req, env, url) {
     if (!ALLOWED_CHANNELS.includes(channel)) {
         return json({ error: 'invalid_channel' }, 404);
     }
-    const rlKey = 'pubhist:' + (await ipKey(req, env)) + ':' + Math.floor(Date.now() / 60_000);
-    if (!(await rate(env, rlKey, 90, 120_000))) {
+    if (!(await edgeRate(env, 'pubhist', await ipKey(req, env), 90))) {
         return json({ error: 'rate_limit' }, 429);
     }
     const rows = (await env.DB.prepare(

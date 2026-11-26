@@ -9,7 +9,7 @@ import {
     signAnnouncementFeed,
 } from '../../shared/updateProtocol.mjs';
 import { scrubText } from '../../src/services/feedback/schema.mjs';
-import { json, limitedJson, hash, ipKey, rate, signed, verified } from './security.mjs';
+import { json, limitedJson, hash, ipKey, edgeRate, signed, verified } from './security.mjs';
 import { appendAuditLog, getSigningCredentials } from './releases.mjs';
 
 // feedback-server/src/announcements.mjs
@@ -277,8 +277,7 @@ export async function listAnnouncementTargetDevices(env, role) {
 }
 
 export async function publicAnnouncementsFeed(req, env) {
-    const rlKey = 'pubann:' + (await ipKey(req, env)) + ':' + Math.floor(Date.now() / 60_000);
-    if (!(await rate(env, rlKey, 120, 120_000))) {
+    if (!(await edgeRate(env, 'pubann', await ipKey(req, env), 120))) {
         return json({ error: 'rate_limit' }, 429);
     }
     const now = Date.now();
@@ -362,7 +361,7 @@ export async function privateAnnouncementImage(env, ticket) {
 
 export async function recordAnnouncementMetric(req, env) {
     const ip = await ipKey(req, env);
-    if (!(await rate(env, `annmet:${ip}:${Math.floor(Date.now() / 60_000)}`, 120, 120_000))) {
+    if (!(await edgeRate(env, 'annmet', ip, 120))) {
         return json({ error: 'rate_limit' }, 429);
     }
     const body = await limitedJson(req, 2048);
@@ -405,7 +404,9 @@ export async function recordAnnouncementMetric(req, env) {
 }
 
 export async function pruneAnnouncementMetricKeys(env, now = Date.now()) {
-    await env.DB.prepare('DELETE FROM announcement_metric_dedup WHERE expires_at < ?').bind(now).run();
+    await env.DB.prepare(
+        'DELETE FROM announcement_metric_dedup WHERE rowid IN (SELECT rowid FROM announcement_metric_dedup WHERE expires_at < ? LIMIT 1500)',
+    ).bind(now).run();
 }
 
 export async function listAdminAnnouncements(env, role = 'admin') {
