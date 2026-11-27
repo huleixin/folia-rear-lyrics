@@ -164,9 +164,15 @@ const OnlineProviderLoginModal = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0 : TY_DURATION.panelExit }}
-            className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl p-4"
+            className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl"
             data-folia-keyboard-window="true"
-            style={{ position: 'fixed', padding: 16 }}
+            style={{
+                position: 'fixed',
+                paddingTop: 'max(16px, var(--folia-main-inset-top, 0px))',
+                paddingBottom: 'max(16px, var(--folia-main-inset-bottom, 0px))',
+                paddingLeft: 'max(16px, var(--folia-main-inset-left, 0px))',
+                paddingRight: 'max(16px, var(--folia-main-inset-right, 0px))',
+            }}
             role="dialog"
             aria-modal="true"
             aria-label={title}
@@ -177,8 +183,12 @@ const OnlineProviderLoginModal = ({
                 exit={{ scale: 0.92, opacity: 0, y: 12 }}
                 transition={reduced ? { duration: 0 } : TY_SPRING.panel}
                 // 失败后加宽成两栏；矮窗口里放不下时在卡片内滚动，而不是被上下裁掉。
-                className={`bg-zinc-900/90 border border-white/10 p-8 rounded-3xl w-full max-h-full overflow-y-auto text-center relative shadow-2xl ${twoColumns ? 'max-w-3xl' : 'max-w-sm'}`}
-                style={{maxWidth:twoColumns?768:384,maxHeight:'calc(100dvh - 32px)',boxSizing:'border-box'}}
+                className={`bg-zinc-900/90 border border-white/10 p-6 sm:p-8 rounded-3xl w-full max-h-full overflow-y-auto text-center relative shadow-2xl ${twoColumns ? 'max-w-3xl' : 'max-w-sm'}`}
+                style={{
+                    maxWidth: twoColumns ? 768 : 384,
+                    maxHeight: 'calc(100dvh - max(32px, var(--folia-main-inset-top, 0px) + var(--folia-main-inset-bottom, 0px) + 16px))',
+                    boxSizing: 'border-box',
+                }}
             >
                 <button
                     type="button"

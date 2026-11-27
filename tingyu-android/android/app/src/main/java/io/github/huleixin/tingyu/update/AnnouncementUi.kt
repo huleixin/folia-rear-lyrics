@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.huleixin.tingyu.chrome.LocalInterfacePalette
 import io.github.huleixin.tingyu.chrome.SettingsFullScreenFrame
 import io.github.huleixin.tingyu.chrome.settingsFlowTheme
 import java.text.SimpleDateFormat
@@ -120,7 +120,7 @@ private fun handleAnnouncementButton(
 }
 
 @Composable
-private fun AnnouncementPopupDialog(
+internal fun AnnouncementPopupDialog(
     item: AnnouncementItem,
     nodeLabel: String,
     safeTopDp: Float,
@@ -129,18 +129,12 @@ private fun AnnouncementPopupDialog(
     onButtonClick: (AnnouncementButton, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dark = isSystemInDarkTheme()
-    val cardBg = if (dark) Color(0xFF171B24) else Color(0xFFFDFEFF)
-    val subtleBg = if (dark) Color(0xFF212734) else Color(0xFFF2F5FA)
-    val text = if (dark) Color(0xFFF2F4F8) else Color(0xFF171A21)
-    val muted = if (dark) Color(0xFF9BA5B8) else Color(0xFF5D677A)
-    val accent = Color(0xFF4C8BF5)
-    val line = if (dark) Color(0xFF2B3242) else Color(0xFFDCE3EE)
+    val colors = rememberUpdateDialogColors()
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.54f))
+            .background(colors.scrim)
             .clickable(onClick = onDismiss)
             .padding(
                 start = 20.dp,
@@ -155,8 +149,8 @@ private fun AnnouncementPopupDialog(
                 .widthIn(max = 440.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(cardBg)
-                .border(1.dp, line, RoundedCornerShape(22.dp))
+                .background(colors.dialogBg)
+                .border(1.dp, colors.border, RoundedCornerShape(22.dp))
                 .clickable(enabled = false) {}
                 .padding(20.dp),
         ) {
@@ -167,20 +161,20 @@ private fun AnnouncementPopupDialog(
             ) {
                 Text(
                     text = kindBadgeLabel(item.kind),
-                    color = accent,
+                    color = colors.badgeNormalText,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(accent.copy(alpha = 0.14f))
+                        .background(colors.badgeNormalBg)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
                 if (nodeLabel.isNotBlank()) {
-                    Text(text = nodeLabel, color = muted, fontSize = 11.sp)
+                    Text(text = nodeLabel, color = colors.muted, fontSize = 11.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text(text = item.title, color = text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(text = item.title, color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Column(
                 modifier = Modifier
@@ -190,11 +184,11 @@ private fun AnnouncementPopupDialog(
             ) {
                 AnnouncementRichTextView(
                     doc = item.richContent,
-                    textColor = text,
-                    mutedColor = muted,
-                    accentColor = accent,
-                    surfaceSubtle = subtleBg,
-                    dividerColor = line,
+                    textColor = colors.ink,
+                    mutedColor = colors.muted,
+                    accentColor = colors.primaryBtnBg,
+                    surfaceSubtle = colors.cardBg,
+                    dividerColor = colors.border,
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -210,16 +204,19 @@ private fun AnnouncementPopupDialog(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(btn2.label, color = text, fontSize = 13.5.sp)
+                        Text(btn2.label, color = colors.ink, fontSize = 13.5.sp)
                     }
                 }
                 Button(
                     onClick = { onButtonClick(btn1, true) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryBtnBg,
+                        contentColor = colors.primaryBtnText,
+                    ),
                 ) {
-                    Text(btn1.label, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(btn1.label, color = colors.primaryBtnText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -252,7 +249,7 @@ internal fun AnnouncementCenterPage(
             Text(detail.title, color = theme.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "\${kindBadgeLabel(detail.kind)} · \${formatAnnouncementTime(detail.publishedAtEpochMs)}",
+                text = "${kindBadgeLabel(detail.kind)} · ${formatAnnouncementTime(detail.publishedAtEpochMs)}",
                 color = theme.muted,
                 fontSize = 12.sp,
             )
@@ -277,10 +274,11 @@ internal fun AnnouncementCenterPage(
                         ) { Text(secondary.label, color = theme.text) }
                     }
                     if (primary != null) {
+                        val onAccent = LocalInterfacePalette.current.onAccent
                         Button(
                             onClick = { handleAnnouncementButton(context, manager, detail, primary, true, onActionRoute) },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent, contentColor = theme.text),
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent, contentColor = onAccent),
                         ) { Text(primary.label) }
                     }
                 }

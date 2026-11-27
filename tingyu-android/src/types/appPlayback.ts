@@ -22,6 +22,8 @@ export type PlaybackNavigationOptions = {
     startAtSec?: number;
     shouldNavigateToPlayer?: boolean;
     unavailableSkipCount?: number;
+    /** 本轮自动接续已经跳过过的曲目 key，避免在同一轮接续里重复尝试或循环。 */
+    skippedContinuationKeys?: string[];
     unifiedQueue?: SongResult[];
     /**
      * Set only by the automix blend's own advance. That play skips extension `beforePlay` hooks:

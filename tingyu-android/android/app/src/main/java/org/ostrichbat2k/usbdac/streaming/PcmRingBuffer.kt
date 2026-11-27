@@ -36,10 +36,17 @@ class PcmRingBuffer(capacityBytes: Int) {
 
     fun availableToWrite(): Int = synchronized(lock) { buffer.size - size }
 
-    /** Writes as much of [src] (from its current position to its limit) as there's room for. */
-    fun write(src: ByteBuffer): Int =
+    /**
+     * Writes as much of [src] (from its current position to its limit) as there's room for,
+     * floored to an exact multiple of [frameBytes] when `frameBytes > 1` so partial PCM frames
+     * never enter the USB ring buffer or shift channel phase on backpressure retries.
+     */
+    @JvmOverloads
+    fun write(src: ByteBuffer, frameBytes: Int = 1): Int =
         synchronized(lock) {
-            val toWrite = minOf(src.remaining(), buffer.size - size)
+            val safeFrameBytes = if (frameBytes > 1) frameBytes else 1
+            val maxWritable = minOf(src.remaining(), buffer.size - size)
+            val toWrite = (maxWritable / safeFrameBytes) * safeFrameBytes
             var written = 0
             while (written < toWrite) {
                 val chunk = minOf(toWrite - written, buffer.size - writePos)

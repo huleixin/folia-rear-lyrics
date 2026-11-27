@@ -2,22 +2,207 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 13,
+  "policyRevision": 14,
   "policyAction": "normal",
   "updateEnabled": true,
-  "latestVersionName": "1.5.151",
-  "latestVersionCode": 367,
-  "minSupportedVersionCode": 367,
-  "releaseId": "rel-stable-1.5.151-367",
-  "gitCommit": "12b1ae41",
-  "releaseNotes": "听屿 1.5.151 正式版更新\n\n为喜欢的音乐找到合适的声音，享受更顺手的播放与平板体验。\n\n听屿音效 Pro\n\n新增官方声境，提供自然与鲜明两种风格，并支持强度调整与效果对比。打开播放页的音效入口，选择喜欢的声境，即可调整聆听感受。\n\nAI 智能调音\n\n根据音乐和聆听偏好生成个人音效方案，支持继续描述想要的声音并细调。满意的配方可以保存，方便随时使用。AI 调音需有效权益和可用次数。\n\n外接音频设备设置\n\n新增 USB 音频设备设置页，可查看连接状态，选择独占输出与原样输出等选项。使用兼容设备并取得 Hi-Fi Pro 权益后，可在音质设置中配置；实际支持情况以设备为准。\n\n平板与播放体验\n\n优化不同屏幕尺寸及横竖屏下的播放页、歌词、队列和设置布局。歌词舞台的控制入口与显示方式更清晰，查看歌词与切换歌曲更方便。",
-  "publishedAt": "2026-11-24T17:18:34.073Z",
-  "publishedAtEpochMs": 1795540714073,
-  "policyExpiresAt": "2026-12-24T17:18:34.073Z",
-  "policyExpiresAtEpochMs": 1798132714073,
+  "latestVersionName": "1.5.170",
+  "latestVersionCode": 386,
+  "minSupportedVersionCode": 386,
+  "releaseId": "rel-stable-1.5.170-386",
+  "gitCommit": "22ecdf01",
+  "releaseNotes": "听屿 1.5.170 正式版更新\n\n带来全新「隐喻」歌词舞台、更完善的归屿视觉与平板体验、多音乐平台接入、多交流群入口以及播放与外接声卡稳定性全面提升。\n\n新增功能\n\n• 新增「隐喻」歌词舞台风格：以水墨流动意境结合音乐律动呈现歌词与镜头变化，支持自由调节节奏与视觉细节。\n\n• 新增 Apple Music 与飞牛音乐支持：进一步丰富在线音乐来源，支持在「音乐平台账号」中登录并同步个人曲库与歌单。\n\n• 新增听屿合伙人 2 群及多交流群卡片：「加入听屿交流群」升级为多群卡片列表，新增 听屿合伙人 2 群（群号 [number-redacted]）与 1 群（群号 991539402）入口，支持实时状态查看、一键加群及快速复制群号。\n\n• 新增「设备性能检测」与切歌倒计时：可在画质设置中实测不同渲染档位与帧率表现并获取推荐配置；播放尾声支持显示下一首切换倒计时。\n\n• 新增「洗牌一轮不重复」与本地曲库移除恢复：随机播放优先覆盖尚未听过的歌曲；本地音乐支持批量移出资料库或文件夹并随时恢复，保留手机本地原文件、收藏与歌单记录。\n\n---\n\n体验优化\n\n• 归屿样式与平板交互全面完善：平板端左侧导航栏与底部播放器完整支持「归屿」轻盈磨砂材质与流光指示效果；手机端归屿迷你播放器支持实时歌词同步显示；小尺寸平板完整播放页布局与操作手感更协调。\n\n• 舞台与字幕自由度升级：支持 1 至 3 行底部字幕自由组合（当前句、下一句、翻译与罗马音），并增强莫奈、回环与时计舞台的镜像布局及视差调节能力。\n\n• 账号状态与登录页体验优化：清晰区分已登录、网络异常、凭证过期与校验中状态，避免网络波动导致误退出；优化 Apple Music 网页登录页与系统状态栏、底部手势区的安全间距。\n\n• 车载蓝牙歌词与推荐列表优化：提升车载与蓝牙音频设备识别准确率，完善多种歌词排版与时间偏移调节；优化推荐首页刷新展示与试听曲目快捷登录提示。\n\n---\n\n问题修复\n\n• 修复部分外接 USB 声卡在独占模式下切歌偶发卡顿、中断或输出状态异常的问题，提升高品质音频直通稳定性。\n\n• 修复部分场景下播放完当前曲目后未能顺利自动切换下一首、或遇到暂不可播曲目时未能顺畅接续的问题。\n\n• 修复公告弹窗与详情页在部分主题模式下的配色与文案显示问题，整体界面与交互体验更加稳定统一。",
+  "richNotes": {
+    "schemaVersion": 1,
+    "blocks": [
+      {
+        "type": "heading",
+        "level": 1,
+        "runs": [
+          {
+            "text": "听屿 1.5.170 正式版更新",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "callout",
+        "tone": "accent",
+        "runs": [
+          {
+            "text": "带来全新「隐喻」歌词舞台、更完善的归屿视觉与平板体验、多音乐平台接入、多交流群入口以及播放与外接声卡稳定性全面提升。"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "新增功能",
+            "bold": true,
+            "color": "accent"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "新增「隐喻」歌词舞台风格：",
+              "bold": true
+            },
+            {
+              "text": "以水墨流动意境结合音乐律动呈现歌词与镜头变化，支持自由调节节奏与视觉细节。"
+            }
+          ],
+          [
+            {
+              "text": "新增 Apple Music 与飞牛音乐支持：",
+              "bold": true
+            },
+            {
+              "text": "进一步丰富在线音乐来源，支持在「音乐平台账号」中登录并同步个人曲库与歌单。"
+            }
+          ],
+          [
+            {
+              "text": "新增听屿合伙人 2 群及多交流群卡片：",
+              "bold": true
+            },
+            {
+              "text": "「加入听屿交流群」升级为多群卡片列表，新增"
+            },
+            {
+              "text": " 听屿合伙人 2 群（群号 1053984987）",
+              "bold": true,
+              "color": "accent"
+            },
+            {
+              "text": "与 1 群（群号 991539402）入口，支持实时状态查看、一键加群及快速复制群号。"
+            }
+          ],
+          [
+            {
+              "text": "新增「设备性能检测」与切歌倒计时：",
+              "bold": true
+            },
+            {
+              "text": "可在画质设置中实测不同渲染档位与帧率表现并获取推荐配置；播放尾声支持显示下一首切换倒计时。"
+            }
+          ],
+          [
+            {
+              "text": "新增「洗牌一轮不重复」与本地曲库移除恢复：",
+              "bold": true
+            },
+            {
+              "text": "随机播放优先覆盖尚未听过的歌曲；本地音乐支持批量移出资料库或文件夹并随时恢复，保留手机本地原文件、收藏与歌单记录。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "体验优化",
+            "bold": true,
+            "color": "accent"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "归屿样式与平板交互全面完善：",
+              "bold": true
+            },
+            {
+              "text": "平板端左侧导航栏与底部播放器完整支持「归屿」轻盈磨砂材质与流光指示效果；手机端归屿迷你播放器支持实时歌词同步显示；小尺寸平板完整播放页布局与操作手感更协调。"
+            }
+          ],
+          [
+            {
+              "text": "舞台与字幕自由度升级：",
+              "bold": true
+            },
+            {
+              "text": "支持 1 至 3 行底部字幕自由组合（当前句、下一句、翻译与罗马音），并增强莫奈、回环与时计舞台的镜像布局及视差调节能力。"
+            }
+          ],
+          [
+            {
+              "text": "账号状态与登录页体验优化：",
+              "bold": true
+            },
+            {
+              "text": "清晰区分已登录、网络异常、凭证过期与校验中状态，避免网络波动导致误退出；优化 Apple Music 网页登录页与系统状态栏、底部手势区的安全间距。"
+            }
+          ],
+          [
+            {
+              "text": "车载蓝牙歌词与推荐列表优化：",
+              "bold": true
+            },
+            {
+              "text": "提升车载与蓝牙音频设备识别准确率，完善多种歌词排版与时间偏移调节；优化推荐首页刷新展示与试听曲目快捷登录提示。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "问题修复",
+            "bold": true,
+            "color": "accent"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "修复部分外接 USB 声卡在独占模式下切歌偶发卡顿、中断或输出状态异常的问题，提升高品质音频直通稳定性。"
+            }
+          ],
+          [
+            {
+              "text": "修复部分场景下播放完当前曲目后未能顺利自动切换下一首、或遇到暂不可播曲目时未能顺畅接续的问题。"
+            }
+          ],
+          [
+            {
+              "text": "修复公告弹窗与详情页在部分主题模式下的配色与文案显示问题，整体界面与交互体验更加稳定统一。"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "publishedAt": "2026-11-27T03:11:21.299Z",
+  "publishedAtEpochMs": 1795749081299,
+  "policyExpiresAt": "2026-12-27T03:11:21.299Z",
+  "policyExpiresAtEpochMs": 1798341081299,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 60889933,
-  "sha256": "a30cc23fc1dfb9c2a05a27272a0922d4bedde1d422c1153db6787228f2819571",
+  "apkSizeBytes": 61452450,
+  "sha256": "2f588fd07c5fe19c43eb48f9177ed68299f1c1aba5370cba617c788c6028ebf8",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -30,17 +215,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.151/tingyu-1.5.151-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.170/tingyu-1.5.170-release.apk",
       "priority": 1
     },
     {
       "id": "github-backup",
       "label": "GitHub 备用节点",
-      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.151/tingyu-1.5.151-release.apk",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.170/tingyu-1.5.170-release.apk",
       "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEYCIQDiP8hUyF+yfBujci1dtoux86NklpV/i6U/NC9eW3kq0QIhAK8Pnzldk00j9wy8vXqV/PdBD1yfP7aEwTDN0I8ALLE5"
+  "signature": "MEUCIEOJD1FAATsPoQ7OBc9t1ezfCLHoqEsuG21tCRMhN2vWAiEA01pMeNtkV0NX2CiNa2NYuSx2pWhBU2IwDg+VGGmoWP8="
 }

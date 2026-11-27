@@ -582,9 +582,13 @@ private fun TopBar(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             TopIcon(
                 label = if (liked) "取消喜欢" else "喜欢",
-                enabled = !likeDisabled,
+                enabled = true,
                 onClick = { commands.like() },
-            ) { LiquidIcon(liked) { shown -> HeartGlyph(shown, if (shown) Color(0xFFFF7B88) else ink.ink, Modifier.size(21.dp)) } }
+            ) {
+                Box(Modifier.graphicsLayer { alpha = if (likeDisabled) 0.55f else 1f }) {
+                    LiquidIcon(liked) { shown -> HeartGlyph(shown, if (shown) Color(0xFFFF7B88) else ink.ink, Modifier.size(21.dp)) }
+                }
+            }
 
             if (onLyricsPage) {
                 val stageInteraction = remember { MutableInteractionSource() }

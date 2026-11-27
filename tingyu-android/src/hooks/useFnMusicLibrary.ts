@@ -22,11 +22,34 @@ export const useFnMusicLibrary = () => {
                 await clearProviderAccountSnapshot('fnmusic');
                 return false;
             }
-            store.updateAccount('fnmusic', { freshness: 'refreshing', error: undefined });
+            const existing = store.accounts.fnmusic;
+            if (existing?.user) {
+                store.updateAccount('fnmusic', { freshness: 'refreshing', error: undefined });
+            } else {
+                const cached = await loadProviderAccountSnapshot('fnmusic').catch(() => null);
+                if (generation.current !== current) return false;
+                if (cached) {
+                    store.updateAccount('fnmusic', {
+                        status: 'authenticated',
+                        user: cached.user,
+                        collections: cached.collections,
+                        likedSongIds: cached.likedSongIds,
+                        hydration: 'ready',
+                        freshness: 'refreshing',
+                        lastUpdatedAt: cached.savedAt,
+                        error: undefined,
+                    });
+                } else {
+                    store.updateAccount('fnmusic', { freshness: 'refreshing', error: undefined });
+                }
+            }
+            const hadAuthenticatedUser = Boolean(
+                useOnlineProviderAccountStore.getState().accounts.fnmusic?.user,
+            );
             const user = await omni.getLoginStatus('fnmusic');
             if (generation.current !== current) return false;
             if (!user) {
-                store.clearAccount('fnmusic');
+                store.clearAccount('fnmusic', hadAuthenticatedUser ? 'auth-required' : undefined);
                 await pendingSave.current.catch(() => {});
                 await clearProviderAccountSnapshot('fnmusic');
                 return false;

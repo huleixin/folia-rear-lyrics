@@ -26,6 +26,8 @@ final class NativeAudioDeck {
     final ExoPlayer player;
     final PlaybackSpectrumProcessor spectrum;
     final PcmEqualizerProcessor processing=new PcmEqualizerProcessor();
+    final PlaybackSpectrumProcessor usbSpectrum;
+    final PcmEqualizerProcessor usbProcessing=new PcmEqualizerProcessor();
     boolean focusManaged;
     boolean audioTrackInitialized;
     long audioPositionStartedAt;
@@ -35,20 +37,24 @@ final class NativeAudioDeck {
     void setUsbOwner(boolean owner){
         usbOwner=owner;
         if(owner&&usbContext!=null)io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(usbContext)
-            .selectDeckProcessors(new AudioProcessor[]{processing,spectrum});
+            .selectDeckProcessors(new AudioProcessor[]{usbProcessing,usbSpectrum});
     }
-    NativeAudioDeck(ExoPlayer player){this.player=player;spectrum=new PlaybackSpectrumProcessor(bins->{});}
+    NativeAudioDeck(ExoPlayer player){this.player=player;spectrum=new PlaybackSpectrumProcessor(bins->{});usbSpectrum=new PlaybackSpectrumProcessor(bins->{});spectrum.setMirror(usbSpectrum);processing.setConfigMirror(usbProcessing);}
     NativeAudioDeck(Context context,boolean focus,Consumer<int[]> sink){
         this(context,focus,true,sink);
     }
     NativeAudioDeck(Context context,boolean focus,boolean primaryUsbOwner,Consumer<int[]> sink){
         usbOwner=primaryUsbOwner;usbContext=context;
         spectrum=new PlaybackSpectrumProcessor(sink);
-        processing.setBitPerfectBypass(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired());
+        usbSpectrum=new PlaybackSpectrumProcessor(sink);
+        spectrum.setMirror(usbSpectrum);
+        processing.setConfigMirror(usbProcessing);
+        processing.setBitPerfectBypass(false);
+        usbProcessing.setBitPerfectBypass(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired());
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(context){
             @Override protected AudioSink buildAudioSink(Context context,boolean floating,boolean params){
                 return io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context)
-                    .buildDeckAudioSink(context,new AudioProcessor[]{processing,spectrum},()->usbOwner);
+                    .buildDeckAudioSink(context,new AudioProcessor[]{processing,spectrum},new AudioProcessor[]{usbProcessing,usbSpectrum},()->usbOwner);
             }
         };
         OkHttpClient http=new OkHttpClient.Builder().connectTimeout(15,TimeUnit.SECONDS).readTimeout(30,TimeUnit.SECONDS).build();

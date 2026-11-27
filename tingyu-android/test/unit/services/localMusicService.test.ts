@@ -1,3 +1,4 @@
+import { removeLibraryFolders, removeLibrarySongs, restoreLibraryItems } from '@/services/localLibraryRemovalService';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseBlob } from 'music-metadata';
 import {
@@ -40,6 +41,7 @@ import { audio, block, flac, jpeg, picture } from '../utils/flacMetadataFixtures
 // test/unit/services/localMusicService.test.ts
 // Covers local folder import root reuse and subfolder resync routing.
 
+vi.mock('@/services/localLibraryRemovalService', () => ({ removeLibraryFolders: vi.fn(), removeLibrarySongs: vi.fn(), restoreLibraryItems: vi.fn() }));
 vi.mock('@/services/db', () => ({
     deleteDirHandle: vi.fn(),
     deleteLocalLibrarySnapshot: vi.fn(),
@@ -235,7 +237,7 @@ describe('localMusicService', () => {
         vi.mocked(getLocalLibrarySnapshot).mockResolvedValue(null);
         vi.mocked(getDirHandles).mockResolvedValue({});
         vi.mocked(saveDirHandles).mockResolvedValue(undefined);
-        vi.mocked(saveLocalSongs).mockResolvedValue(undefined);
+        vi.mocked(saveLocalSongs).mockImplementation(async songs => songs);
         vi.mocked(saveLocalLibrarySnapshot).mockResolvedValue(undefined);
         vi.mocked(getFromCache).mockResolvedValue([]);
         useLyricSettingsStore.setState({ localLyricFormatOrder: [...DEFAULT_LOCAL_LYRIC_FORMAT_ORDER] });
@@ -723,106 +725,30 @@ describe('localMusicService', () => {
         expect(saveLocalLibrarySnapshot).toHaveBeenCalledWith(expect.objectContaining({ rootFolderName: 'Other' }));
     });
 
-    it('removes the external cover cache when deleting a local song', async () => {
+    it('removes songs reversibly and retains covers and source handles', async () => {
         await deleteLocalMusicSong('local-track-01');
-
-        expect(deleteLocalSong).toHaveBeenCalledWith('local-track-01');
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_local-track-01');
+        expect(removeLibrarySongs).toHaveBeenCalledWith(['local-track-01']);
+        expect(deleteLocalSong).not.toHaveBeenCalled(); expect(removeCachedCover).not.toHaveBeenCalled();
     });
-
-    it('removes every external cover cache when deleting a folder tree', async () => {
-        vi.mocked(getLocalSongs).mockResolvedValue([
-            createSong({ id: 'song-1' }),
-            createSong({
-                id: 'song-2',
-                folderName: 'Music/Disc 1/Sub',
-                filePath: 'Music/Disc 1/Sub/Track 02.mp3',
-            }),
-            createSong({
-                id: 'song-3',
-                folderName: 'Other',
-                filePath: 'Other/Track 03.mp3',
-            }),
-        ]);
-
+    it('excludes folder paths without deleting songs, covers or directory access', async () => {
         await deleteFolderSongs('Music/Disc 1');
-
-        expect(deleteLocalSongs).toHaveBeenCalledWith(['song-1', 'song-2']);
-        expect(removeCachedCover).toHaveBeenCalledTimes(2);
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_song-1');
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_song-2');
+        expect(removeLibraryFolders).toHaveBeenCalledWith(['Music/Disc 1']);
+        expect(deleteLocalSongs).not.toHaveBeenCalled(); expect(removeCachedCover).not.toHaveBeenCalled();
+        expect(deleteDirHandle).not.toHaveBeenCalled(); expect(deleteLocalLibrarySnapshot).not.toHaveBeenCalled();
     });
-
-    it('persists a deleted child as ignored, skips its contents, and restores it after clearing ignore', async () => {
-        let snapshot: LocalLibrarySnapshot | null = null;
-        vi.mocked(getLocalLibrarySnapshot).mockImplementation(async () => snapshot);
-        vi.mocked(saveLocalLibrarySnapshot).mockImplementation(async value => { snapshot = value; });
-        const ignoredChild = new FakeDirectoryHandle('Disc 1', [new FakeFileHandle('Hidden.mp3')]);
-        const traverseChild = vi.spyOn(ignoredChild, 'values');
-        const root = new FakeDirectoryHandle('Music', [ignoredChild]);
-        vi.mocked(getDirHandles).mockResolvedValue({ Music: root as unknown as FileSystemDirectoryHandle });
-
-        await deleteFolderSongs('Music/Disc 1');
-        expect(snapshot!.ignoredFolderPaths).toEqual(['Music/Disc 1']);
-        expect(snapshot!.tree.children[0]).toMatchObject({ ignored: true, files: [], children: [] });
-        expect(deleteDirHandle).not.toHaveBeenCalled();
-
-        expect(await resyncAllFolders()).toEqual([]);
-        expect(traverseChild).not.toHaveBeenCalled();
-        expect(snapshot!.tree.children[0]).toMatchObject({ ignored: true, relativePath: 'Music/Disc 1' });
-
-        await clearFolderIgnore('Music/Disc 1');
-        expect(snapshot!.ignoredFolderPaths).toEqual([]);
-        expect(snapshot!.tree.children[0].ignored).not.toBe(true);
-        expect(traverseChild).toHaveBeenCalled();
-        expect(saveLocalSongs).toHaveBeenCalledWith([
-            expect.objectContaining({ filePath: 'Music/Disc 1/Hidden.mp3' }),
-        ]);
+    it('restores the exclusion before reimporting a folder', async () => {
+        vi.mocked(getDirHandles).mockResolvedValue({});
+        await expect(clearFolderIgnore('Music/Disc 1')).rejects.toThrow('Missing persisted directory handle for reimport');
+        expect(restoreLibraryItems).toHaveBeenCalledWith([], ['Music/Disc 1']);
     });
-
-    it('matches ignored paths literally without excluding similarly named siblings', async () => {
-        let snapshot: LocalLibrarySnapshot | null = null;
-        vi.mocked(getLocalLibrarySnapshot).mockImplementation(async () => snapshot);
-        vi.mocked(saveLocalLibrarySnapshot).mockImplementation(async value => { snapshot = value; });
-        const root = new FakeDirectoryHandle('Music', [
-            new FakeDirectoryHandle('[Live]', [new FakeFileHandle('Hidden.mp3')]),
-            new FakeDirectoryHandle('[Live] 2', [new FakeFileHandle('Keep.mp3')]),
-        ]);
-        vi.mocked(getDirHandles).mockResolvedValue({ Music: root as unknown as FileSystemDirectoryHandle });
-        await deleteFolderSongs('Music/[Live]');
-
-        expect(await resyncFolder('Music')).toEqual([
-            expect.objectContaining({ filePath: 'Music/[Live] 2/Keep.mp3' }),
-        ]);
-    });
-
-    it('cleans cover cache when deleting a selected batch by song id', async () => {
-        vi.mocked(getLocalSongs).mockResolvedValue([createSong({ id: 'song-1' })]);
-
-        await deleteSongsByIds(['song-1', 'song-1']);
-
-        expect(deleteLocalSongs).toHaveBeenCalledWith(['song-1']);
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_song-1');
-    });
-
-    it('removes an imported root even when it contains no music', async () => {
-        vi.mocked(getLocalSongs).mockResolvedValue([]);
-
-        await removeImportedRoot('EmptyRoot');
-
-        expect(deleteDirHandle).toHaveBeenCalledWith('EmptyRoot');
-        expect(deleteLocalLibrarySnapshot).toHaveBeenCalledWith('EmptyRoot');
+    it('batch removal delegates to persistent tombstones', async () => {
+        await deleteSongsByIds(['song-1', 'song-2']);
+        expect(removeLibrarySongs).toHaveBeenCalledWith(['song-1', 'song-2']);
         expect(deleteLocalSongs).not.toHaveBeenCalled();
     });
-
-    it('clears ignored children when deleting their entire root from folder details', async () => {
-        vi.mocked(getLocalLibrarySnapshot).mockResolvedValue({
-            rootFolderName: 'Music', scannedAt: 1, ignoredFolderPaths: ['Music/Hidden'],
-            tree: { name: 'Music', relativePath: 'Music', hash: '', files: [], children: [] },
-        });
-        await deleteFolderSongs('Music');
-        expect(deleteDirHandle).toHaveBeenCalledWith('Music');
-        expect(deleteLocalLibrarySnapshot).toHaveBeenCalledWith('Music');
-        expect(saveLocalLibrarySnapshot).not.toHaveBeenCalled();
+    it('empty imported roots remain recoverable', async () => {
+        await removeImportedRoot('EmptyRoot');
+        expect(removeLibraryFolders).toHaveBeenCalledWith(['EmptyRoot']);
+        expect(deleteDirHandle).not.toHaveBeenCalled(); expect(deleteLocalLibrarySnapshot).not.toHaveBeenCalled();
     });
 });

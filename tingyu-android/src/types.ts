@@ -1359,6 +1359,11 @@ export interface LocalSong {
   fileHandle?: FileSystemFileHandle; // For re-accessing the file (not persisted, stored in memory)
   nativeAudioUrl?: string; // Android MediaStore-backed stream URL
   nativeAudioRef?: string; // Android-side audio handle; the stream URL is rebuilt per launch
+  sourceUri?: string; // Original SAF/MediaStore document, independent from the imported playback copy
+  sourcePath?: string; // Original volume + path, preserving filename case
+  identityAliases?: string[]; // Proven file locators or complete SHA-256 content hashes
+  removedAt?: number; // Recoverable library removal; the source and user associations are retained
+  excludedFolderPaths?: string[]; // Folder rules are independent from individual removals
   duration: number; // milliseconds
   fileSize: number; // bytes
   fileLastModified?: number; // milliseconds since epoch

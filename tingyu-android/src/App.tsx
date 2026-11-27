@@ -1097,6 +1097,7 @@ export default function App() {
         handleNextTrack,
         handlePrevTrack,
         skipAfterPlaybackFailure,
+        cancelAutomaticContinuation,
         handleStageExternalPlayRequest,
         shuffleQueue,
         clearQueue,
@@ -1179,6 +1180,7 @@ export default function App() {
         updateCacheSize,
         loadLocalSongs,
         loadLocalPlaylists,
+        onRefreshLocalSongs,
         localMusicUpdatedEvent: LOCAL_MUSIC_UPDATED_EVENT,
         blobUrlRef,
         volumePreviewFrameRef,
@@ -1482,7 +1484,23 @@ export default function App() {
         pauseDuringTransition: handlePauseDuringTransition,
         isTransitionAudible: automix.isTransitionAudible,
         onPlaySong: playSong,
+        onPauseRequested: cancelAutomaticContinuation,
     });
+    useEffect(() => {
+        const onNativeContinuationExhausted = (event: Event) => {
+            const detail = (event as CustomEvent<{ skippedCount?: number; reason?: string }>).detail;
+            const skippedCount = detail?.skippedCount ?? 0;
+            setPlayerState(PlayerState.IDLE);
+            setStatusMsg({
+                type: 'error',
+                text: skippedCount > 0
+                    ? t('status.continuationExhaustedSkipped', { count: skippedCount })
+                    : t('status.continuationExhaustedNone'),
+            });
+        };
+        window.addEventListener('tingyu-native-continuation-exhausted', onNativeContinuationExhausted);
+        return () => window.removeEventListener('tingyu-native-continuation-exhausted', onNativeContinuationExhausted);
+    }, [setPlayerState, setStatusMsg, t]);
     useExternalPlaybackBridge({ handleNextTrack, skipAfterPlaybackFailure });
     useNavidromeScrobbleReporter({
         audioRef,
@@ -2643,6 +2661,7 @@ export default function App() {
     // the progress bar, the duration, the queue, or the player state.
     const renderAudioDeck = (deck: AutomixDeckId, register: (element: HTMLAudioElement | null) => void) => (
         <audio
+            data-main-playback-deck={deck}
             key={deck}
             ref={register}
             src={playbackDeck.suppressBrowserSource?undefined:automix.deckSrc(deck)}
@@ -2717,6 +2736,7 @@ export default function App() {
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
                 if (!e.currentTarget.ended) {
+                    cancelAutomaticContinuation();
                     setPlayerState(PlayerState.PAUSED);
                 }
             }}

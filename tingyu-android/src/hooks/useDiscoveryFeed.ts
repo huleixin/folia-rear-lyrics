@@ -6,7 +6,7 @@ import {
     computeVisibleDiscoverySources,
     resolveEffectiveDiscoverySource,
 } from '../stores/useDiscoverySettingsStore';
-import { discoverySources, readDiscovery, type DiscoveryResult } from '../services/discovery/service';
+import { discoverySources, isDiscoveryProviderExcluded, readDiscovery, type DiscoveryResult } from '../services/discovery/service';
 
 export function useDiscoveryFeed(active: boolean) {
     const accounts = useOnlineProviderAccountStore(state => state.accounts);
@@ -61,14 +61,31 @@ export function useDiscoveryFeed(active: boolean) {
         const controller = new AbortController();
         setState(previous => ({ owner, results: previous.owner === owner ? previous.results : [], busy: true }));
         void (async () => {
+            const isMixed = effectiveSource === 'all';
+            const readOptions = isMixed ? { requireAuthenticated: true } : undefined;
+            let mixedSongCount = 0;
+            const fetchedKinds = new Map<string, 'daily' | 'fm'>();
             for (const source of selected) {
                 if (controller.signal.aborted) break;
                 if (!songsVisible) continue;
                 const capability = omni.getRecommendationCapabilities(source.providerId);
                 const kind = capability.daily ? 'daily' : 'fm';
                 if (!capability[kind]) continue;
-                const result = await readDiscovery(source.providerId, kind, controller.signal, forceRefresh);
+                fetchedKinds.set(source.providerId, kind);
+                if (isMixed && isDiscoveryProviderExcluded(source.providerId, accounts)) {
+                    setState(previous => ({
+                        owner,
+                        busy: true,
+                        results: [
+                            ...previous.results.filter(item => item.providerId !== source.providerId || item.kind !== kind),
+                            { providerId: source.providerId, kind, songs: [], collections: [], status: 'login' },
+                        ],
+                    }));
+                    continue;
+                }
+                const result = await readDiscovery(source.providerId, kind, controller.signal, forceRefresh, readOptions);
                 if (!controller.signal.aborted) {
+                    if (result.status === 'ready') mixedSongCount += result.songs.length;
                     setState(previous => ({
                         owner,
                         busy: true,
@@ -76,11 +93,28 @@ export function useDiscoveryFeed(active: boolean) {
                     }));
                 }
             }
+            if (songsVisible && isMixed && mixedSongCount < 12) {
+                for (const source of selected) {
+                    if (controller.signal.aborted) break;
+                    if (source.status !== 'authenticated') continue;
+                    const capability = omni.getRecommendationCapabilities(source.providerId);
+                    if (!capability.fm || fetchedKinds.get(source.providerId) === 'fm') continue;
+                    const fmResult = await readDiscovery(source.providerId, 'fm', controller.signal, forceRefresh, readOptions);
+                    if (!controller.signal.aborted && fmResult.status === 'ready' && fmResult.songs.length > 0) {
+                        setState(previous => ({
+                            owner,
+                            busy: true,
+                            results: [...previous.results.filter(item => item.providerId !== source.providerId || item.kind !== 'fm'), fmResult],
+                        }));
+                    }
+                }
+            }
             if (collectionsVisible) {
                 for (const source of selected) {
                     if (controller.signal.aborted) break;
                     if (!omni.getRecommendationCapabilities(source.providerId).collections) continue;
-                    const result = await readDiscovery(source.providerId, 'collections', controller.signal, forceRefresh);
+                    if (isMixed && isDiscoveryProviderExcluded(source.providerId, accounts)) continue;
+                    const result = await readDiscovery(source.providerId, 'collections', controller.signal, forceRefresh, readOptions);
                     if (!controller.signal.aborted) {
                         setState(previous => ({
                             owner,

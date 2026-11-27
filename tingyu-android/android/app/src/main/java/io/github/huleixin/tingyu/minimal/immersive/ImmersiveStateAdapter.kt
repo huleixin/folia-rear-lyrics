@@ -35,7 +35,7 @@ class MeloXPlaybackUiState(
     fun previous() { commands?.previous() }
     fun next() { commands?.next() }
     fun togglePlayPause() { commands?.toggle() }
-    fun like() { if (!controls.likeDisabled) commands?.like() }
+    fun like() { commands?.like() }
     fun openStage() { commands?.openStage() }
     fun beginVolumeDrag() { systemVolume?.dragging = true }
     fun endVolumeDrag() { systemVolume?.dragging = false }

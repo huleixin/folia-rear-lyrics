@@ -75,7 +75,9 @@ public class TingyuChromePlugin extends Plugin {
         try {
             String mode=call.getString("mode");
             String style=call.getString("style");
+            String dock=call.getString("dock");
             if(mode!=null||style!=null)host().setAppearance(mode!=null?mode:InterfaceAppearance.mode(getContext()),style!=null?style:InterfaceAppearance.style(getContext()));
+            if(dock!=null)host().updateDockStyle(dock);
             call.resolve(appearanceState());
         } catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
@@ -92,7 +94,7 @@ public class TingyuChromePlugin extends Plugin {
         } catch(Exception error) { call.reject(error.getMessage(), error); }
     }); }
     private JSObject appearanceState(){return new JSObject().put("mode",InterfaceAppearance.mode(getContext()))
-        .put("style",InterfaceAppearance.style(getContext())).put("systemLight",InterfaceAppearance.systemLight(getContext())).put("light",InterfaceAppearance.light(getContext()));}
+        .put("style",InterfaceAppearance.style(getContext())).put("dock",ChromeDockStyle.INSTANCE.style(getContext())).put("systemLight",InterfaceAppearance.systemLight(getContext())).put("light",InterfaceAppearance.light(getContext()));}
     @Override protected void handleOnConfigurationChanged(android.content.res.Configuration config){
         notifyListeners("appearanceChanged",appearanceState());
         InterfaceAppearance.applyBars(getActivity());
@@ -286,6 +288,22 @@ public class TingyuChromePlugin extends Plugin {
     }); }
     @PluginMethod public void shell(PluginCall call) { getActivity().runOnUiThread(() -> {
         try { host().shell(call.getData(),()->{call.resolve();return kotlin.Unit.INSTANCE;}); } catch(Exception error){call.reject(error.getMessage(),error);}
+    }); }
+    @PluginMethod public void statusMessage(PluginCall call) { getActivity().runOnUiThread(() -> {
+        try {
+            boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", false));
+            String text = call.getString("text", "");
+            if (!visible || text == null || text.trim().isEmpty()) {
+                if (host != null) host.clearStatusToast();
+            } else {
+                String type = call.getString("type", "info");
+                boolean persistent = Boolean.TRUE.equals(call.getBoolean("persistent", false));
+                host().showStatusToast(type != null ? type : "info", text, persistent);
+            }
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(error.getMessage(), error);
+        }
     }); }
     @PluginMethod public void getStageControlBlock(PluginCall call) { getActivity().runOnUiThread(() -> {
         try { call.resolve(JSObject.fromJSONObject(host().stageControlBlockSnapshot())); }

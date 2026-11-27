@@ -1,5 +1,11 @@
 import { cacheAudioPlaylist, cacheAudioTrack } from '../../../services/audioPlaylistCache';
 import { canFavoriteSong, toggleFavoriteSong } from '../../../services/library/songActions';
+import {
+    resolveOptimisticFavorite,
+    useOptimisticFavoriteStore,
+} from '../../../services/library/optimisticFavorites';
+import { useLibraryStore } from '../../../stores/useLibraryStore';
+import { resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
 import { omni } from '../../../services/onlineMusic/omni';
 import { getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
 import { isCapacitorAndroid } from '../../../platform/runtime';
@@ -246,12 +252,29 @@ export default function MobileCollectionMenu({
         handlers.enqueue = () => { model.actions.enqueueTrack(target.song); onClose(); };
         items.push({ id: 'enqueue', label: t('mobileLibrary.enqueue'), icon: 'plus' });
         if (!localSongId && canFavoriteSong(target.song)) {
-            const onlineLiked = omni.isSongLiked(target.song);
+            const source = getPlaybackSourceRef(target.song);
+            const optimisticOverrides = useOptimisticFavoriteStore.getState().overrides;
+            const starredNavidrome = useLibraryStore.getState().starredNavidromeSongIds;
+            const baseOnlineLiked = source.kind === 'navidrome'
+                ? starredNavidrome.has(resolveNavidromePlaybackCarrier(target.song)?.navidromeData.id ?? String(source.mediaId))
+                : omni.isSongLiked(target.song);
+            const onlineLiked = resolveOptimisticFavorite(target.song, baseOnlineLiked, optimisticOverrides);
             handlers.favoriteTrack = () => {
                 onClose();
-                void toggleFavoriteSong(target.song)
-                    .then(next => setStatusMessage({ type: 'success', text: next ? '已收藏歌曲' : '已取消收藏' }))
-                    .catch(() => setStatusMessage({ type: 'error', text: '收藏失败，请先登录对应平台或稍后重试' }));
+                const expectedNext = !onlineLiked;
+                let task: Promise<boolean>;
+                try {
+                    task = toggleFavoriteSong(target.song, { currentLiked: onlineLiked });
+                } catch (error) {
+                    const detail = error instanceof Error && error.message ? error.message : '';
+                    setStatusMessage({ type: 'error', text: detail ? `收藏失败 (${detail})` : '收藏失败，请先登录对应平台或稍后重试' });
+                    return;
+                }
+                setStatusMessage({ type: 'success', text: expectedNext ? '已收藏歌曲' : '已取消收藏' });
+                void task.catch(error => {
+                    const detail = error instanceof Error && error.message ? error.message : '';
+                    setStatusMessage({ type: 'error', text: detail ? `收藏失败 (${detail})` : '收藏失败，请先登录对应平台或稍后重试' });
+                });
             };
             items.push({
                 id: 'favoriteTrack',

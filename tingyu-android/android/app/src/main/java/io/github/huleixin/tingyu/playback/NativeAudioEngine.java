@@ -458,7 +458,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             main.post(()->{
                 if(released)return;
                 if(activeDeck!=null){
-                    activeDeck.processing.setBitPerfectBypass(bypass);
+                    activeDeck.processing.setBitPerfectBypass(false);
+                    activeDeck.usbProcessing.setBitPerfectBypass(bypass);
                 }
                 if(bypass&&mixer!=null&&mixer.overlapping()){
                     mixer.cancel();
@@ -498,8 +499,13 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 listeningTracker.onTrackTransition(player.isPlaying(),SystemClock.elapsedRealtime(),System.currentTimeMillis(),currentListeningMeta(item),forceNewSession);
                 double rawReplay=queued.optDouble("replayGain",1);
                 replayGain=(!Double.isFinite(rawReplay)||rawReplay<=0)?1.0:rawReplay;
+                boolean bitPerfectNow=isBitPerfectBypassActive();
+                activeDeck.processing.setBitPerfectBypass(false);
+                activeDeck.usbProcessing.setBitPerfectBypass(bitPerfectNow);
                 activeDeck.processing.configure(equalizerSettings,replayGain);
-                if((mixer==null||!mixer.overlapping())&&volume>0.001f&&player.getVolume()<=0.001f){
+                if(bitPerfectNow&&player.getVolume()<0.999f){
+                    player.setVolume(1.0f);
+                }else if(!bitPerfectNow&&(mixer==null||!mixer.overlapping())&&volume>0.001f&&player.getVolume()<=0.001f){
                     player.setVolume(volume);
                     PlaybackDiagnostics.note("volume-restored",new JSObject().put("where","media-transition")
                         .put("song",PlaybackDiagnostics.anonKey(songKey)).put("volume",volume));
@@ -582,7 +588,10 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 if(isPlaying)errorSkips=0;
                 // 真的播出声 = 这首歌没问题：连续跳过的计数在这里清零，
                 // 否则一份开头坏几首的歌单会在后面被误判成"全是坏歌"。
-                if(isPlaying)consecutiveSkips=0;
+                if(isPlaying){
+                    consecutiveSkips=0;
+                    BackgroundContinuation.get().notePlaybackStarted();
+                }
                 listeningTracker.onTrackOrPlayState(isPlaying,SystemClock.elapsedRealtime(),System.currentTimeMillis(),currentListeningMeta(player.getCurrentMediaItem()));
                 // Backscreen clock authority: the WebView that used to feed it is frozen in the
                 // background, so playing state and position must also be readable natively.
@@ -601,6 +610,14 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     .put("interruption",!playWhenReady&&reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
                         ?"private-output-lost":!playWhenReady&&reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS?"focus-lost":"")
                     .put("song",PlaybackDiagnostics.anonKey(songKey)));
+                String pauseReasonSource=!playWhenReady?(
+                    reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY?"noisy_output":
+                    reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS?"focus_loss":
+                    reason==Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM?"end_of_item":
+                    reason==Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE?"remote_pause":"user_or_bridge_pause"
+                ):"play_ready";
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).notePlayerState(
+                    player.getPlaybackState(),playWhenReady,reason,player.getPlaybackSuppressionReason(),pauseReasonSource);
                 if(!playWhenReady&&(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
                         ||reason==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)){
                     retryGeneration++;
@@ -616,7 +633,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     .put("playing",player.isPlaying()).put("song",PlaybackDiagnostics.anonKey(songKey)));
                 if(reason==Player.PLAYBACK_SUPPRESSION_REASON_NONE&&player.getPlayWhenReady()&&!desiredPaused&&!sourceId.isEmpty()){
                     activeDeck.configureFocus(!allowSimultaneousPlayback,true);
-                    player.setVolume(volume);
+                    player.setVolume(targetPlayerVolume());
                 }
                 syncRearTrack();
                 io.github.huleixin.tingyu.FoliaPlaybackService.nativePlaybackChanged(true);
@@ -657,6 +674,13 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     syncRearTrack();
                     checkPlaybackOutput(p);
                 }
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).notePlayerState(
+                    p.getPlaybackState(),
+                    p.getPlayWhenReady(),
+                    backgroundReadyChangeReason,
+                    p.getPlaybackSuppressionReason(),
+                    (p.getPlaybackState()==Player.STATE_BUFFERING&&p.getPlayWhenReady()&&!desiredPaused())
+                        ?"transient_buffering":(p.isPlaying()?"playing":(desiredPaused()?"user_or_bridge_pause":"state_transition")));
                 if(p.getPlaybackState()==Player.STATE_BUFFERING&&p.getPlayWhenReady()&&!desiredPaused()
                         &&p.getPlaybackSuppressionReason()==Player.PLAYBACK_SUPPRESSION_REASON_NONE&&!sourceId.isEmpty()){
                     armBufferingWatchdog();
@@ -691,7 +715,12 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 long posMs=Math.max(0L,player.getCurrentPosition());
                 long urlAgeMs=adoptedAt>0?SystemClock.elapsedRealtime()-adoptedAt:-1L;
                 int upstreamStatus=upstreamStatusOf(error);
-                PlaybackDiagnostics.note("player-error",new JSObject().put("code",error.errorCode)
+                PlaybackExceptionDetails.Details errDetails=PlaybackExceptionDetails.describe(error);
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.LivePipelineSnapshot usbSnap=null;
+                try{
+                    usbSnap=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).getSnapshot().getValue();
+                }catch(Exception ignored){}
+                JSObject errorEvent=new JSObject().put("code",error.errorCode)
                     .put("name",error.getErrorCodeName()).put("song",PlaybackDiagnostics.anonKey(songKey))
                     .put("positionMs",posMs)
                     .put("index",player.getCurrentMediaItemIndex()).put("items",player.getMediaItemCount())
@@ -704,7 +733,56 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     .put("redirectSeen",redirectSeen(error))
                     .put("proxied",proxied)
                     .put("upstreamStatus",upstreamStatus)
-                    .put("urlAgeMs",urlAgeMs));
+                    .put("urlAgeMs",urlAgeMs)
+                    .put("playerSessionId",engineSessionId)
+                    .put("trackGen",retryGeneration)
+                    .put("exClass",errDetails.exceptionClass)
+                    .put("exMsg",errDetails.message)
+                    .put("failingCheck",errDetails.failingCheck)
+                    .put("causes",errDetails.causeChain)
+                    .put("stackTop",errDetails.stackTop);
+                if(!errDetails.renderer.isEmpty())errorEvent.put("renderer",errDetails.renderer);
+                if(!errDetails.rendererFormat.isEmpty())errorEvent.put("rendererFmt",errDetails.rendererFormat);
+                if(usbSnap!=null){
+                    errorEvent.put("usbMode",usbSnap.getOutputMode().getId())
+                        .put("usbRoute",usbSnap.getEffectiveRouteId())
+                        .put("usbClaimed",usbSnap.getInterfaceClaimed())
+                        .put("usbBitPerfect",usbSnap.getBitPerfectActive());
+                }
+                PlaybackDiagnostics.note("player-error",errorEvent);
+                boolean usbRelevantError=error.errorCode==PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
+                    ||error.errorCode==PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+                    ||error.errorCode==PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                    ||errDetails.causeChain.contains("BufferUnderflowException")
+                    ||errDetails.stackTop.contains("AudioSink")
+                    ||errDetails.stackTop.contains("PcmAudioUtil")
+                    ||(usbSnap!=null&&usbSnap.getOutputMode()==io.github.huleixin.tingyu.playback.usb.AudioOutputManager.OutputMode.USB_EXCLUSIVE);
+                if(usbRelevantError){
+                    java.util.Map<String,Object> usbFields=new java.util.LinkedHashMap<>();
+                    usbFields.put("code",error.errorCode);
+                    usbFields.put("name",error.getErrorCodeName());
+                    usbFields.put("song",PlaybackDiagnostics.anonKey(songKey));
+                    usbFields.put("posMs",posMs);
+                    usbFields.put("retries",networkRetries);
+                    usbFields.put("playerSessionId",engineSessionId);
+                    usbFields.put("trackGen",retryGeneration);
+                    usbFields.put("exClass",errDetails.exceptionClass);
+                    usbFields.put("failingCheck",errDetails.failingCheck);
+                    usbFields.put("causes",errDetails.causeChain);
+                    usbFields.put("stackTop",errDetails.stackTop);
+                    if(!errDetails.renderer.isEmpty())usbFields.put("renderer",errDetails.renderer);
+                    if(!errDetails.rendererFormat.isEmpty())usbFields.put("rendererFmt",errDetails.rendererFormat);
+                    if(usbSnap!=null){
+                        usbFields.put("usbMode",usbSnap.getOutputMode().getId());
+                        usbFields.put("usbRoute",usbSnap.getEffectiveRouteId());
+                        usbFields.put("claimed",usbSnap.getInterfaceClaimed());
+                        usbFields.put("bitPerfect",usbSnap.getBitPerfectActive());
+                    }
+                    io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                        "player_error","ERROR",
+                        "Media3 code="+error.errorCode+" "+errDetails.failingCheck,
+                        usbFields);
+                }
                 if(desiredPaused())return;
                 if(waitForPlaybackNetwork(error))return;
                 if(recoverCachedAudio(error))return;
@@ -770,13 +848,13 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 player.removeListener(engineListener);cancelFade();
                 try{outgoing.configureFocus(false,false);incoming.configureFocus(!allowSimultaneousPlayback,true);incoming.player.play();}
                 catch(RuntimeException error){
-                    incoming.configureFocus(false,false);outgoing.configureFocus(!allowSimultaneousPlayback,true);outgoing.spectrum.enabled=analysisRequested;
+                    incoming.configureFocus(false,false);outgoing.configureFocus(!allowSimultaneousPlayback,true);outgoing.spectrum.setEnabled(analysisRequested);
                     outgoing.player.addListener(engineListener);throw error;
                 }
                 activeDeck=incoming;player=incoming.player;spectrum=incoming.spectrum;
                 outgoing.setUsbOwner(false);incoming.setUsbOwner(true);
                 formatItem=player.getCurrentMediaItem();sourceTracks=player.getCurrentTracks();
-                spectrum.enabled=analysisRequested;
+                spectrum.setEnabled(analysisRequested);
                 player.addListener(engineListener);attachSleepTimer();
                 engineListener.onMediaItemTransition(player.getCurrentMediaItem(),Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);
                 syncRearTrack();emit("state",true);
@@ -880,7 +958,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 case "detach":mixer.cancel();resetNetworkWait();io.github.huleixin.tingyu.RearNativeTrack.clear();BackgroundContinuation.get().cancel();desiredPaused=true;retryGeneration++;cancelFade();PlaybackDiagnostics.note("engine-detach",new JSObject().put("song",PlaybackDiagnostics.anonKey(songKey))
                         .put("positionMs",Math.max(0,player.getCurrentPosition())));sourceId="";player.stop();player.clearMediaItems();io.github.huleixin.tingyu.RearNativeTrack.clear();SleepTimerController.get(context).nativeDetached();main.removeCallbacks(heartbeat);supervision.continuation(false,supervision.generation());supervision.satisfied();main.removeCallbacks(superviseTick);break;
                 case "seek":mixer.cancel();player.seekTo(Math.max(0,value.optLong("position")));break;
-                case "volume":volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",1)));cancelFade();if(!mixer.overlapping())player.setVolume(volume);break;
+                case "volume":volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",1)));cancelFade();if(!mixer.overlapping())player.setVolume(targetPlayerVolume());break;
                 case "configure":configure(value);break;
                 case "snapshot":{
                     // Sent by the element whenever the page becomes visible again: the one reliable
@@ -1213,13 +1291,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     if(waitForPlaybackNetwork(error))return;
                     PlaybackDiagnostics.note("skip-retry",new JSObject()
                         .put("attempt",attempt).put("song",PlaybackDiagnostics.anonKey(target))
-                        .put("reason",decision.reason));
-                    // 原生续播补进的条目：先重新解析并登记新地址再重试。旧逻辑只会
-                    // prepare 同一个 URI —— 地址失效（临时直链过期、代理转发被上游拒）时
-                    // 重试必然复现同一错误，这正是真机上 31 次 502 里大部分的重试消耗。
-                    // 刷新失败（网络抖动/解析失败）退回原来的原地重试，有界性由
-                    // PlaybackSkipPolicy 的重试上限保证，行为不变。
-                    if(refreshCurrentItemBeforeRetry(target,generation,token,Math.max(0L,player.getCurrentPosition()),null))return;
+                        .put("reason",decision.reason).put("code",error.errorCode));
+                    // Only refresh URLs for online HTTP/network failures; never refresh local files,
+                    // 1004 runtime check failures, or AudioSink/decoder failures.
+                    if(UrlRefreshPolicy.canRefreshOnRetry(error.errorCode,target)
+                        &&refreshCurrentItemBeforeRetry(target,generation,token,Math.max(0L,player.getCurrentPosition()),null))return;
                     failure=null;player.prepare();player.play();
                 },Math.max(400L,attempt*800L));
                 return true;
@@ -1351,7 +1427,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     .put("song",PlaybackDiagnostics.anonKey(target)).put("refreshed",true)
                     .put("positionMs",resumePosition)
                     .put("quality",fresh.quality).put("proxy",fresh.proxy()));
-                failure=null;networkRetries=0;player.prepare();player.play();
+                failure=null;player.prepare();player.play();
             });
         },"tingyu-retry-refresh");
         worker.setDaemon(true);
@@ -1408,10 +1484,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
 
     /** 下一首原生能不能自己取到地址。 */
     private boolean nativeReady(){
-        NativePlaylist list=NativePlaylist.get();
-        NativePlaylist.Step step=list.canDecide(songKey)?list.advance(songKey):null;
-        if(step==null||step.outcome!=NativePlaylist.Outcome.ADVANCE||!step.hasTrack())return false;
-        return canResolveNatively(step.track);
+        return BackgroundContinuation.get().hasResolvableSuccessor(songKey);
     }
 
     /** 是否正因为队列空而等待原生解析（区分"等原生"与"真的没歌了"）。 */
@@ -1881,11 +1954,12 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         emit("queue-request",false);
     }
     private void configure(JSObject value){
-        fade=value.optBoolean("fade",fade);analysisRequested=value.optBoolean("analysis",analysisRequested);spectrum.enabled=analysisRequested;
+        fade=value.optBoolean("fade",fade);analysisRequested=value.optBoolean("analysis",analysisRequested);spectrum.setEnabled(analysisRequested);
         if(value.optJSONObject("equalizer")!=null)equalizerSettings=copy(value.optJSONObject("equalizer"));
         if(value.has("replayGain"))replayGain=value.optDouble("replayGain",1);
         boolean bitPerfectBypass=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired();
-        activeDeck.processing.setBitPerfectBypass(bitPerfectBypass);
+        activeDeck.processing.setBitPerfectBypass(false);
+        activeDeck.usbProcessing.setBitPerfectBypass(bitPerfectBypass);
         activeDeck.processing.configure(equalizerSettings,replayGain);
         if(mixer!=null)mixer.configure(value.optJSONObject("mix"));
         if(value.has("volume")){volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",volume)));if(mixer==null||!mixer.overlapping())player.setVolume(bitPerfectBypass?1.0f:volume);}
@@ -1900,7 +1974,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             io.github.huleixin.tingyu.playback.usb.AudioOutputManager usbMgr=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context);
             JSObject spec=audioSpecSnapshot();
             androidx.media3.common.Format decoded=player==null?null:player.getAudioFormat();
-            boolean dspNeeded=activeDeck!=null&&activeDeck.processing.needed();
+            boolean dspNeeded=activeDeck!=null&&(isBitPerfectBypassActive()?activeDeck.usbProcessing.needed():activeDeck.processing.needed());
             boolean userHasDsp=activeDeck!=null&&activeDeck.processing.hasUserDspConfigured();
             boolean mixEnabled=mixer!=null&&mixer.enabled();
             usbMgr.notifySourceAndDecodedFormat(spec,decoded,dspNeeded,userHasDsp,replayGain,volume,mixEnabled,decoderClaimed);
@@ -1913,10 +1987,15 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setAudioOffloadPreferences(
             new TrackSelectionParameters.AudioOffloadPreferences.Builder().setAudioOffloadMode(mode).build()).build());
     }
+    private boolean isBitPerfectBypassActive(){
+        try{return io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired();}
+        catch(Exception ignored){return false;}
+    }
+    private float targetPlayerVolume(){return isBitPerfectBypassActive()?1.0f:volume;}
     private boolean needsClock(){return player.getPlayWhenReady()&&player.getPlaybackState()!=Player.STATE_ENDED&&player.getPlayerError()==null;}
     private void cancelFade(){
         fadeGeneration++;
-        if((mixer==null||!mixer.overlapping())&&player!=null)player.setVolume(volume);
+        if((mixer==null||!mixer.overlapping())&&player!=null)player.setVolume(targetPlayerVolume());
     }
 
     private void armBufferingWatchdog(){
@@ -1972,8 +2051,12 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private void checkPlaybackOutput(Player p){
         if(sourceId.isEmpty()||desiredPaused()||!p.getPlayWhenReady())return;
         boolean restored=false;
-        if((mixer==null||!mixer.overlapping())&&volume>0.001f&&p.getVolume()<=0.001f){
-            p.setVolume(volume);
+        float desiredVolume=targetPlayerVolume();
+        if((mixer==null||!mixer.overlapping())&&desiredVolume>0.001f&&p.getVolume()<=0.001f){
+            p.setVolume(desiredVolume);
+            restored=true;
+        }else if(isBitPerfectBypassActive()&&p.getVolume()<0.999f){
+            p.setVolume(1.0f);
             restored=true;
         }
         String checkKey=songKey+"|"+p.isPlaying()+"|"+p.getPlaybackSuppressionReason()+"|"+restored;
@@ -2200,6 +2283,12 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         if(desiredPaused&&(!wasPaused||action.equals("stop"))){
             PlaybackDiagnostics.note("transport-pause",new JSObject().put("action",action).put("external",external)
                 .put("song",PlaybackDiagnostics.anonKey(songKey)));
+            if(player!=null){
+                String src=sleepStopped?"sleep_timer":(action.equals("stop")?"user_stop":(external?"external_pause":"user_pause"));
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).notePlayerState(
+                    player.getPlaybackState(),false,Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                    player.getPlaybackSuppressionReason(),src);
+            }
         }
         if(desiredPaused)releaseHandoff();
         if(desiredPaused){
@@ -2221,19 +2310,22 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 return;
             }
             sleepStopped=false;if(player.getPlaybackState()==Player.STATE_IDLE&&player.getCurrentMediaItem()!=null){failure=null;networkRetries=0;player.prepare();}
-            mixer.wake();boolean fadeIn=fade&&!player.isPlaying()&&!mixer.overlapping();if(!mixer.overlapping())player.setVolume(fadeIn?0:volume);player.play();emit("state",external);
+            boolean bitPerfect=isBitPerfectBypassActive();
+            float effectiveVol=bitPerfect?1.0f:volume;
+            mixer.wake();boolean fadeIn=!bitPerfect&&fade&&!player.isPlaying()&&!mixer.overlapping();if(!mixer.overlapping())player.setVolume(fadeIn?0:effectiveVol);player.play();emit("state",external);
             // Pressing play on a drained window is an explicit "I still want music": re-arm the
             // refill schedule instead of leaving the session parked.
             if(player.getPlaybackState()==Player.STATE_ENDED){supervision.satisfied();main.postDelayed(()->superviseQueue("user-play"),200);}
             if(fadeIn){long generation=fadeGeneration,start=SystemClock.elapsedRealtime();main.post(new Runnable(){public void run(){
-                if(generation!=fadeGeneration)return;float progress=Math.min(1,(SystemClock.elapsedRealtime()-start)/200f);player.setVolume(volume*progress);
+                if(generation!=fadeGeneration)return;float progress=Math.min(1,(SystemClock.elapsedRealtime()-start)/200f);player.setVolume(targetPlayerVolume()*progress);
                 if(progress<1)main.postDelayed(this,16);
             }});}return;}
-        if(!fade||!player.isPlaying()){player.pause();player.setVolume(volume);emit("state",external);return;}
+        boolean bitPerfectPause=isBitPerfectBypassActive();
+        if(bitPerfectPause||!fade||!player.isPlaying()){player.pause();player.setVolume(targetPlayerVolume());emit("state",external);return;}
         long generation=fadeGeneration,start=SystemClock.elapsedRealtime();float startVolume=player.getVolume();
         main.post(new Runnable(){public void run(){if(generation!=fadeGeneration)return;
             float progress=Math.min(1,(SystemClock.elapsedRealtime()-start)/200f);player.setVolume(startVolume*(1-progress));
-            if(progress<1)main.postDelayed(this,16);else{player.pause();player.setVolume(volume);emit("state",external);}
+            if(progress<1)main.postDelayed(this,16);else{player.pause();player.setVolume(targetPlayerVolume());emit("state",external);}
         }});
     }
     public JSObject snapshot(String type,boolean external){
@@ -2266,6 +2358,10 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         value.put("status",player.getPlaybackState());
         if(player.getPlaybackState()==Player.STATE_ENDED&&supervision.waiting()&&!desiredPaused()){
             value.put("awaitingNext",!continuationExhausted).put("continuationUnavailable",continuationExhausted);
+            if(continuationExhausted){
+                value.put("continuationSkippedCount",BackgroundContinuation.get().lastSkippedCount())
+                    .put("continuationSkipReason",BackgroundContinuation.get().lastSkipReason());
+            }
         }
         if(failure!=null){value.put("errorCode",failure.errorCode);value.put("message",failure.getErrorCodeName());if(DecoderFallbackOffer.decoderError(failure.errorCode))value.put("compatibilityClaimed",decoderClaimed);}
         if("decoder-offer".equals(type)&&offeredDecoderFailure!=null)value.put("decoderOffer",decoderTicket).put("errorCode",offeredDecoderFailure.errorCode).put("message",offeredDecoderFailure.getErrorCodeName());

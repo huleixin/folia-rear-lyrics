@@ -306,10 +306,37 @@
             };
             return window.__foliaPlayError;
           }
-          const mk = window.MusicKit?.getInstance();
-          const modern = mk?.api?.v3;
-          const legacy = mk?.api;
-          const call = typeof modern?.music === "function" ? modern.music.bind(modern) : typeof legacy?.music === "function" ? (path2, query, options2) => options2 ? legacy.music(path2, query, options2.fetchOptions) : legacy.music(path2, query) : null;
+          const resolveCall = () => {
+            const inst = window.MusicKit?.getInstance?.();
+            const modernApi = inst?.api?.v3;
+            const legacyApi = inst?.api;
+            const fn = typeof modernApi?.music === "function"
+              ? modernApi.music.bind(modernApi)
+              : typeof legacyApi?.music === "function"
+                ? (path2, query, options2) => options2 ? legacyApi.music(path2, query, options2.fetchOptions) : legacyApi.music(path2, query)
+                : null;
+            return { mk: inst, call: fn };
+          };
+          let { mk, call } = resolveCall();
+          if (request.operation !== "diagnostics" && request.operation !== "logout" && !call) {
+            const deadline = Date.now() + 4500;
+            while (!call && Date.now() < deadline) {
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              ({ mk, call } = resolveCall());
+            }
+          }
+          if (request.operation === "logout") {
+            window.__foliaStorefront = null;
+            window.__foliaAccountStorefront = "";
+            window.__foliaSubscribed = null;
+            window.__foliaStart = null;
+            window.__foliaPlayError = null;
+            try {
+              if (typeof mk?.unauthorize === "function") await mk.unauthorize();
+            } catch {
+            }
+            return { ok: true, data: {} };
+          }
           if (request.operation !== "diagnostics" && !call) return { ok: false, error: "not-ready" };
           const primeAndroidStorefront = async () => {
             if (window.__foliaCompanionHost !== "android" || !call) return;
@@ -845,20 +872,44 @@
             }
             return { ok: true, data: {} };
           }
+          if (request.operation === "accountStatus") {
+            const authorized = mk?.isAuthorized === true || Boolean(mk?.musicUserToken);
+            if (!authorized) {
+              return { ok: false, error: "auth-required" };
+            }
+            if (typeof navigator !== "undefined" && navigator.onLine === false) {
+              return { ok: false, error: "request-failed" };
+            }
+          }
           let account = window.__foliaStorefront;
           if (!account || request.operation === "accountStatus") {
-            account = await call("v1/me/storefront");
+            try {
+              account = await call("v1/me/storefront");
+            } catch (storeErr) {
+              const errMsg = String(storeErr?.message || storeErr?.name || storeErr || "");
+              const isAuthErr = /unauthoriz|not.?authoriz|auth.?required|401|403/i.test(errMsg)
+                || (mk?.isAuthorized === false && !mk?.musicUserToken);
+              return { ok: false, error: isAuthErr ? "auth-required" : "request-failed" };
+            }
             const id = account?.data?.data?.[0]?.id;
             window.__foliaStorefront = typeof id === "string" && /^[a-z]{2}$/.test(id) ? account : null;
           }
           const store = account?.data?.data?.[0]?.id;
           if (typeof store !== "string" || !/^[a-z]{2}$/.test(store)) {
             const status2 = Number(account?.status);
-            return { ok: false, error: status2 === 401 || status2 === 403 ? "auth-required" : "storefront-unavailable" };
+            if (status2 === 401 || status2 === 403 || mk?.isAuthorized === false) {
+              return { ok: false, error: "auth-required" };
+            }
+            return { ok: false, error: status2 === 0 || status2 >= 500 ? "request-failed" : "storefront-unavailable" };
           }
           if (request.operation === "accountStatus") {
-            const profile = await call("v1/me/social-profile");
-            const item = profile?.data?.data?.[0];
+            let item = null;
+            try {
+              const profile = await call("v1/me/social-profile");
+              item = profile?.data?.data?.[0] ?? null;
+            } catch {
+              item = null;
+            }
             let identity = typeof item?.id === "string" && item.id && item.id.length <= 512 ? item.id : "";
             const nickname = typeof item?.attributes?.name === "string" ? item.attributes.name.slice(0, 256) : "";
             if (!identity) {

@@ -110,6 +110,7 @@ public final class PlaybackSkipPolicy {
     // ---- Media3 错误码（androidx.media3.common.PlaybackException，真实常量表） ----
     public static final int CODE_UNSPECIFIED = 1000;
     public static final int CODE_TIMEOUT = 1002;
+    public static final int CODE_FAILED_RUNTIME_CHECK = 1004;
     public static final int CODE_IO_UNSPECIFIED = 2000;
     public static final int CODE_IO_NETWORK_CONNECTION_FAILED = 2001;
     public static final int CODE_IO_NETWORK_CONNECTION_TIMEOUT = 2002;
@@ -124,6 +125,7 @@ public final class PlaybackSkipPolicy {
     public static final int CODE_DECODING_FAILED = 4001;
     public static final int CODE_DECODING_FORMAT_EXCLUDED = 4002;
     public static final int CODE_AUDIO_TRACK_INIT_FAILED = 5001;
+    public static final int CODE_AUDIO_TRACK_WRITE_FAILED = 5002;
 
     /** 这首失败属于哪一类。httpStatus 优先于 Media3 错误码。 */
     public static Kind classify(int code) { return classify(code, 0); }

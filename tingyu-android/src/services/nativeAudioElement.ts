@@ -31,6 +31,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
     let lastSample=-Infinity,seekTarget:number|null=null,seekUntil=0,announcedTrack='';
     let error:(MediaError & {nativeCode?:number})|null=null,options:NativeAudioOptions={fade:true,analysis:false,loop:false};
     let pending:{resolve:()=>void;reject:(error:unknown)=>void;timer:ReturnType<typeof setTimeout>}|null=null;
+    let notifiedContinuationExhausted=false;
     const event=(name:string)=>{if(!disposed)element.dispatchEvent(new Event(name));};
     const time=()=>Math.max(0,Math.min(duration||Infinity,position+(playing&&!paused?(performance.now()-anchor)/1000*rate:0)));
     const rejectPending=(reason:unknown)=>{if(pending){clearTimeout(pending.timer);pending.reject(reason);pending=null;}};
@@ -124,12 +125,22 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             if(value.awaitingNext||value.continuationUnavailable){
                 // Native still owns this boundary. The normal ended handler would start a second JS advance.
                 ended=false;playing=false;
-                if(value.continuationUnavailable){if(!paused){paused=true;event('pause');}}
-                else if(!value.paused){paused=false;if(wasPlaying)event('waiting');}
+                if(value.continuationUnavailable){
+                    if(!paused){paused=true;event('pause');}
+                    if(!notifiedContinuationExhausted){
+                        notifiedContinuationExhausted=true;
+                        window.dispatchEvent(new CustomEvent('tingyu-native-continuation-exhausted',{detail:{
+                            skippedCount:value.continuationSkippedCount??0,
+                            reason:value.continuationSkipReason??'',
+                        }}));
+                    }
+                }
+                else if(!value.paused){notifiedContinuationExhausted=false;paused=false;if(wasPlaying)event('waiting');}
                 return;
             }
             const finished=!ended;ended=true;paused=true;playing=false;if(finished)event('ended');return;
         }
+        if(value.playing&&!value.paused)notifiedContinuationExhausted=false;
         if(value.sequence>=lastIntent||value.external){
             if(value.external)requestedPlaying=!value.paused;
             const previous=paused;paused=value.paused;
@@ -241,7 +252,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             rejectPending(abort());source=uri;track=key;id=uri?crypto.randomUUID():'';sequence=0;lastIntent=0;lastEventRevision=-1;
             formatUri=undefined;trackGeneration=-1;
             if(id)claimNativeFormat(id);
-            requestedPlaying=false;
+            requestedPlaying=false;notifiedContinuationExhausted=false;
             position=0;duration=0;buffered=0;lastSample=-Infinity;seekTarget=null;anchor=performance.now();paused=true;playing=false;ended=false;error=null;ready=1;metadata=false;bands.spectrum.fill(0);
             event('loadstart');if(!uri)return;
             const preparing=id;

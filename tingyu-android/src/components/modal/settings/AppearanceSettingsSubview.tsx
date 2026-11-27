@@ -1,6 +1,7 @@
 import {useRearStageAppearanceStore} from '../../../stores/useRearStageAppearanceStore';
 import { snapshotDesktopLyricsStyle, restoreDesktopLyricsStyle } from '../../../services/nativeLyrics';
 import InterfaceAppearanceSetting from './InterfaceAppearanceSetting';
+import DockStyleSetting from './DockStyleSetting';
 import MobileRandomVisualizerSettings from './MobileRandomVisualizerSettings';
 import { isAndroidNativeRuntime } from '../../../utils/platform';
 import React, { useState } from 'react';
@@ -656,6 +657,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
     return (
         <div className="space-y-6" data-settings-style='{"gap":24}' data-settings-layout="column">
             <div data-settings-anchor="interfaceAppearance"><InterfaceAppearanceSetting /></div>
+            <div data-settings-anchor="dockStyle"><DockStyleSetting /></div>
             <MobilePlayerDisplaySetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} />
             <MobileRandomVisualizerSettings />
             {/* Section 1: Lyrics Animation & Player View */}

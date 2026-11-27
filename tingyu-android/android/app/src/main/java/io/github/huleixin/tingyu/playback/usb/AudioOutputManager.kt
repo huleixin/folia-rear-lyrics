@@ -150,6 +150,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         val maxVolumePercent: Int = 85,
         val sourceFormat: SourceChainFormat = SourceChainFormat(),
         val decodedFormat: DecodedPcmFormat = DecodedPcmFormat(),
+        val sinkInputFormat: DecodedPcmFormat = DecodedPcmFormat(),
         val processingBitDepth: Int = 16,
         val finalOutputSampleRateHz: Int = 48000,
         val finalOutputBitDepth: Int = 16,
@@ -172,6 +173,11 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         val systemUsbConnected: Boolean = false,
         val systemUsbDeviceName: String = "",
         val android14BitPerfectSupported: Boolean = false,
+        val exclusiveConfigured: Boolean = false,
+        val exclusiveSessionRequested: Boolean = false,
+        val exclusiveSessionState: String = "disabled",
+        val lastUsbFailureCode: String = "",
+        val lastUsbFailureDetail: String = "",
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("outputMode", outputMode.id)
@@ -221,6 +227,12 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                 put("channels", decodedFormat.channels)
                 put("pcmEncoding", decodedFormat.pcmEncoding)
             })
+            put("sinkInputFormat", JSONObject().apply {
+                put("sampleRateHz", sinkInputFormat.sampleRateHz)
+                put("bitDepth", sinkInputFormat.bitDepth)
+                put("channels", sinkInputFormat.channels)
+                put("pcmEncoding", sinkInputFormat.pcmEncoding)
+            })
             put("processingBitDepth", processingBitDepth)
             put("finalOutputSampleRateHz", finalOutputSampleRateHz)
             put("finalOutputBitDepth", finalOutputBitDepth)
@@ -242,6 +254,11 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             put("systemUsbConnected", systemUsbConnected)
             put("systemUsbDeviceName", systemUsbDeviceName)
             put("android14BitPerfectSupported", android14BitPerfectSupported)
+            put("exclusiveConfigured", exclusiveConfigured)
+            put("exclusiveSessionRequested", exclusiveSessionRequested)
+            put("exclusiveSessionState", exclusiveSessionState)
+            put("lastUsbFailureCode", lastUsbFailureCode)
+            put("lastUsbFailureDetail", lastUsbFailureDetail)
             if (pipelineStats != null) {
                 put("pipelineStats", JSONObject().apply {
                     put("urbsSubmitted", pipelineStats.urbsSubmitted)
@@ -287,6 +304,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
 
     @Volatile private var sourceFormat = SourceChainFormat()
     @Volatile private var decodedFormat = DecodedPcmFormat()
+    @Volatile private var lastStateDiagnosticKey: String = ""
     @Volatile private var dspActive = false
     @Volatile private var userDspConfigured = false
     @Volatile private var replayGainValue = 1.0
@@ -299,7 +317,14 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     @Volatile private var android14BitPerfectSupported = false
     @Volatile private var knownDeviceNames: Set<String> = emptySet()
     private var knownAuthorizedNames: Set<String> = emptySet()
-    @Volatile private var exclusiveSessionRequested = false
+    @Volatile private var exclusiveSessionRequested =
+        outputMode == OutputMode.USB_EXCLUSIVE && isHifiProEntitled()
+    @Volatile private var lastUsbFailureCode = ""
+    @Volatile private var lastUsbFailureDetail = ""
+    // Dedup key for the route-transition ledger; deliberately separate from the high-frequency
+    // stats/control collectors so a 20-track skip sequence leaves a readable trail instead of
+    // flooding the 80-entry USB ledger with identical rows.
+    @Volatile private var lastRouteDiagnosticKey = ""
     @Volatile private var fallbackBlocked = false
     @Volatile private var systemFallbackActive = false
     private var lastEntitled = isHifiProEntitled()
@@ -372,8 +397,69 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     val snapshot: StateFlow<LivePipelineSnapshot> = _snapshot.asStateFlow()
 
     init {
+        UsbDiagnosticsLedger.initialize(appContext)
+        UsbDiagnosticsLedger.record(
+            category = "lifecycle",
+            level = "INFO",
+            message = "AudioOutputManager initialized: mode=${outputMode.id} exclusiveRequested=$exclusiveSessionRequested",
+            fields = mapOf(
+                "mode" to outputMode.id,
+                "exclusiveRequested" to exclusiveSessionRequested,
+                "entitled" to isHifiProEntitled(),
+                "attachPolicy" to attachPolicy.id,
+                "detachPolicy" to detachPolicy.id,
+                "fallbackPolicy" to fallbackPolicy.id,
+            ),
+        )
         inspectSystemUsbDevices()
         registerSystemAudioDeviceCallback()
+        usbAudioManager.onPermissionOutcome = { device, granted ->
+            if (granted && device != null) {
+                lastUsbFailureCode = ""
+                lastUsbFailureDetail = ""
+                fallbackBlocked = false
+                fallbackReason = ""
+                if (outputMode == OutputMode.USB_EXCLUSIVE && isHifiProEntitled()) {
+                    exclusiveSessionRequested = true
+                    usbPrefs.notifyEnabledChanged()
+                }
+            } else if (!granted) {
+                val label = device?.productName ?: device?.deviceName ?: "USB DAC"
+                val msg = "未获得 $label 的 USB 独占访问权限（系统授权被拒绝或取消），请重新点击「申请 USB 权限」并允许授权"
+                lastUsbFailureCode = "permission_denied"
+                lastUsbFailureDetail = msg
+                fallbackReason = msg
+                if (outputMode == OutputMode.USB_EXCLUSIVE &&
+                    exclusiveSessionRequested &&
+                    fallbackPolicy == FallbackPolicy.PAUSE_AND_NOTIFY
+                ) {
+                    fallbackBlocked = true
+                    onDetachPauseRequired?.invoke()
+                }
+            }
+            refreshSnapshot()
+        }
+        usbAudioManager.onActivationOutcome = { success, code, reason ->
+            if (success) {
+                lastUsbFailureCode = ""
+                lastUsbFailureDetail = ""
+                if (fallbackReason.contains("失败") || fallbackReason.contains("权限")) {
+                    fallbackReason = ""
+                }
+            } else {
+                lastUsbFailureCode = code
+                lastUsbFailureDetail = reason
+                if (reason.isNotBlank()) fallbackReason = reason
+                if (outputMode == OutputMode.USB_EXCLUSIVE &&
+                    exclusiveSessionRequested &&
+                    fallbackPolicy == FallbackPolicy.PAUSE_AND_NOTIFY
+                ) {
+                    fallbackBlocked = true
+                    onDetachPauseRequired?.invoke()
+                }
+            }
+            refreshSnapshot()
+        }
         try {
             usbAudioManager.start()
         } catch (t: Throwable) {
@@ -441,6 +527,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         refreshSnapshot()
     }
 
+
     /** Runs synchronously on the audio thread BEFORE any fallback samples can reach Android. */
     internal fun allowSystemFallback(): Boolean {
         if (outputMode != OutputMode.USB_EXCLUSIVE) return true
@@ -451,11 +538,25 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             val newlyBlocked = !fallbackBlocked
             fallbackBlocked = true
             fallbackReason = if (detached) "USB DAC 已拔出，播放已暂停" else "USB 独占不可用，已按策略暂停；请重试独占或选择系统输出"
-            if (newlyBlocked) onDetachPauseRequired?.invoke()
+            if (newlyBlocked) {
+                UsbDiagnosticsLedger.record(
+                    category = "fallback",
+                    level = "WARN",
+                    message = "System fallback blocked (detached=$detached policy=${fallbackPolicy.id})",
+                    fields = mapOf("detached" to detached, "fallbackPolicy" to fallbackPolicy.id),
+                )
+                onDetachPauseRequired?.invoke()
+            }
             return false
         }
         if (!systemFallbackActive) {
             systemFallbackActive = true
+            UsbDiagnosticsLedger.record(
+                category = "fallback",
+                level = "WARN",
+                message = "Switching to system fallback (detached=$detached)",
+                fields = mapOf("detached" to detached, "fallbackPolicy" to fallbackPolicy.id),
+            )
             activePrimaryProcessorProvider().forEach { if (it is io.github.huleixin.tingyu.playback.PcmEqualizerProcessor) it.setBitPerfectBypass(false) }
             onOutputConfigChanged?.invoke(false)
         }
@@ -488,9 +589,18 @@ class AudioOutputManager private constructor(private val appContext: Context) {
     }
 
     /** A promoted mixer deck becomes the sole USB owner at the existing promotion boundary. */
-    fun buildDeckAudioSink(context: Context, processors: Array<AudioProcessor>, isOwner: () -> Boolean): AudioSink {
-        val fallback = DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setAudioProcessors(processors).build()
-        if (isOwner()) selectDeckProcessors(processors)
+    fun buildDeckAudioSink(context: Context, processors: Array<AudioProcessor>, isOwner: () -> Boolean): AudioSink =
+        buildDeckAudioSink(context, processors, processors, isOwner)
+
+    /** Builds the Media3 AudioSink keeping fallback and USB processor instances strictly isolated. */
+    fun buildDeckAudioSink(
+        context: Context,
+        fallbackProcessors: Array<AudioProcessor>,
+        usbProcessors: Array<AudioProcessor>,
+        isOwner: () -> Boolean,
+    ): AudioSink {
+        val fallback = DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setAudioProcessors(fallbackProcessors).build()
+        if (isOwner()) selectDeckProcessors(usbProcessors)
         return RoutingAudioSink(usbAudioManager, fallback, canUseUsb = isOwner,
             allowFallback = { !isOwner() || allowSystemFallback() }, fallbackVolume = { playerVolumeValue },
             onUsbSelected = { prepareUsbProcessors() })
@@ -520,6 +630,8 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         exclusiveSessionRequested = nextMode == OutputMode.USB_EXCLUSIVE
         fallbackBlocked = false
         systemFallbackActive = false
+        lastUsbFailureCode = ""
+        lastUsbFailureDetail = ""
         if (nextMode != OutputMode.AUTO) prefs.edit().putString("last_usb_mode", nextMode.id).apply()
         prefs.edit().putString(KEY_OUTPUT_MODE, nextMode.id).apply()
         fallbackReason = ""
@@ -557,21 +669,25 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         refreshSnapshot()
     }
 
+
     fun setHardwareVolumeEnabled(enabled: Boolean) {
         hardwareVolumeEnabled = enabled
         prefs.edit().putBoolean(KEY_HARDWARE_VOLUME_ENABLED, enabled).apply()
         refreshSnapshot()
     }
 
+
     fun setHardwareVolumeDb(valueDb: Int) {
         if (hardwareVolumeEnabled) usbAudioManager.setVolume(valueDb)
         refreshSnapshot()
     }
 
+
     fun setHardwareMuted(muted: Boolean) {
         usbAudioManager.setMuted(muted)
         refreshSnapshot()
     }
+
 
     fun setMaxVolumePercent(percent: Int) {
         val clamped = percent.coerceIn(10, 100)
@@ -580,11 +696,13 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         refreshSnapshot()
     }
 
+
     fun setAttachPolicy(policy: PlugAttachPolicy) {
         attachPolicy = policy
         prefs.edit().putString(KEY_ATTACH_POLICY, policy.id).apply()
         refreshSnapshot()
     }
+
 
     fun setDetachPolicy(policy: PlugDetachPolicy) {
         detachPolicy = policy
@@ -592,11 +710,13 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         refreshSnapshot()
     }
 
+
     fun setFallbackPolicy(policy: FallbackPolicy) {
         fallbackPolicy = policy
         prefs.edit().putString(KEY_FALLBACK_POLICY, policy.id).apply()
         refreshSnapshot()
     }
+
 
     fun requestUsbPermissionForCurrentDevice(): Boolean {
         val dev = usbAudioManager.devices.value.firstOrNull() ?: return false
@@ -624,6 +744,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         usbAudioManager.retryActivation()
         refreshSnapshot()
     }
+
 
     fun notifySourceAndDecodedFormat(
         sourceSpec: JSONObject?,
@@ -678,6 +799,53 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         refreshSnapshot()
     }
 
+
+    fun notePlayerState(
+        playbackState: Int,
+        playWhenReady: Boolean,
+        playWhenReadyReason: Int,
+        suppressionReason: Int,
+        pauseSource: String,
+    ) {
+        val transientBuffering = playbackState == androidx.media3.common.Player.STATE_BUFFERING && playWhenReady
+        usbAudioManager.setTransientBufferingPause(transientBuffering, pauseSource)
+        if (outputMode != OutputMode.USB_EXCLUSIVE && usbAudioManager.devices.value.isEmpty()) {
+            return
+        }
+        val stateName = when (playbackState) {
+            androidx.media3.common.Player.STATE_IDLE -> "IDLE"
+            androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"
+            androidx.media3.common.Player.STATE_READY -> "READY"
+            androidx.media3.common.Player.STATE_ENDED -> "ENDED"
+            else -> playbackState.toString()
+        }
+        val stats = usbAudioManager.pipelineStats.value
+        val sinkIn = usbAudioManager.currentSinkInputFormat()
+        val key = "$stateName|$playWhenReady|$playWhenReadyReason|$suppressionReason|$pauseSource"
+        if (key != lastStateDiagnosticKey) {
+            lastStateDiagnosticKey = key
+            UsbDiagnosticsLedger.record(
+                category = "player_usb_state",
+                level = if (transientBuffering) "WARN" else "INFO",
+                message = "Player state $stateName playWhenReady=$playWhenReady src=$pauseSource",
+                fields = mapOf(
+                    "state" to stateName,
+                    "playWhenReady" to playWhenReady,
+                    "pwrReason" to playWhenReadyReason,
+                    "suppression" to suppressionReason,
+                    "pauseSource" to pauseSource,
+                    "transientBuffering" to transientBuffering,
+                    "claimed" to usbAudioManager.interfaceClaimed.value,
+                    "urbsSubmitted" to (stats?.urbsSubmitted ?: 0L),
+                    "underruns" to (stats?.underrunCount ?: 0),
+                    "bufferedBytes" to (stats?.bufferedBytes ?: 0),
+                    "sinkInBits" to sinkIn[1],
+                    "sinkInRate" to sinkIn[0],
+                ),
+            )
+        }
+    }
+
     fun refreshSnapshot() {
         rebuildSnapshot(
             usbAudioManager.devices.value,
@@ -704,7 +872,9 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             usbPrefs.notifyEnabledChanged()
             if (fallbackBlocked) onDetachPauseRequired?.invoke()
         }
-        if (added.isNotEmpty() && attachPolicy == PlugAttachPolicy.PROMPT) {
+        if (added.isNotEmpty() && attachPolicy == PlugAttachPolicy.PROMPT &&
+            !(outputMode == OutputMode.USB_EXCLUSIVE && exclusiveSessionRequested)
+        ) {
             fallbackReason = "检测到 USB DAC，请在 USB 音频设置中手动选择输出模式"
             android.widget.Toast.makeText(appContext, fallbackReason, android.widget.Toast.LENGTH_LONG).show()
         }
@@ -739,17 +909,35 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             am.registerAudioDeviceCallback(
                 object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                        val types = addedDevices?.joinToString(",") { it.type.toString() }.orEmpty()
                         inspectSystemUsbDevices()
+                        if (types.isNotEmpty()) {
+                            UsbDiagnosticsLedger.record(
+                                category = "audio_device",
+                                level = "INFO",
+                                message = "System audio devices added: types=[$types] systemUsb=$systemUsbConnected",
+                                fields = mapOf("types" to types, "systemUsb" to systemUsbConnected),
+                            )
+                        }
                         refreshSnapshot()
                     }
 
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                        val types = removedDevices?.joinToString(",") { it.type.toString() }.orEmpty()
                         val hadUsb = removedDevices?.any {
                             it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
                                 it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                                 it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
                         } == true
                         inspectSystemUsbDevices()
+                        if (types.isNotEmpty()) {
+                            UsbDiagnosticsLedger.record(
+                                category = "audio_device",
+                                level = if (hadUsb) "WARN" else "INFO",
+                                message = "System audio devices removed: types=[$types] hadUsb=$hadUsb",
+                                fields = mapOf("types" to types, "hadUsb" to hadUsb, "systemUsb" to systemUsbConnected),
+                            )
+                        }
                         if (hadUsb && detachPolicy == PlugDetachPolicy.PAUSE) {
                             onDetachPauseRequired?.invoke()
                         }
@@ -815,11 +1003,20 @@ class AudioOutputManager private constructor(private val appContext: Context) {
 
         val halRate = usbAudioManager.halOutputSampleRate().takeIf { it > 0 } ?: 48000
         val bypassWanted = isBitPerfectBypassRequired()
-        val directActive = outputMode == OutputMode.USB_EXCLUSIVE &&
+        val directRoute = route as? UsbAudioManager.PlaybackRoute.Direct
+        val exclusiveRouteRequested = outputMode == OutputMode.USB_EXCLUSIVE &&
             hifiEntitled &&
             !compatibleChannelActive &&
-            exclusiveSessionRequested && claimed && stats != null && stats.urbsSubmitted > 0 &&
-            route is UsbAudioManager.PlaybackRoute.Direct && route.bitDepth != null
+            exclusiveSessionRequested
+        val directActive = exclusiveRouteRequested && claimed && stats != null &&
+            stats.urbsSubmitted > 0 && directRoute?.bitDepth != null
+        // RoutingAudioSink's reported route is the authority for *where samples go*. The old
+        // logic treated "not enough live stats right now" as "Android system mixer", which made
+        // the screen flip to 系统混音 for a few hundred ms on every format-change track even though
+        // the same USB session/claim was still the actual output. Keep the route state separate
+        // from the stricter Bit-Perfect proof (claim + first submitted URB + exact PCM match).
+        val usbTransportActive = exclusiveRouteRequested && directRoute != null && connected
+        val usbTransportSwitching = exclusiveRouteRequested && route is UsbAudioManager.PlaybackRoute.Switching
 
         val effectiveRouteId: String
         val effectiveRouteLabel: String
@@ -829,11 +1026,14 @@ class AudioOutputManager private constructor(private val appContext: Context) {
         val outCh: Int
 
         when {
-            directActive -> {
+            usbTransportActive -> {
                 effectiveRouteId = "usb_exclusive_dac"
-                effectiveRouteLabel = "USB 独占直通 ($devName)"
+                effectiveRouteLabel = if (directActive) {
+                    "USB 独占直通 ($devName)"
+                } else {
+                    "USB 独占直通 · 传输确认中 ($devName)"
+                }
                 systemMixer = false
-                val directRoute = route as? UsbAudioManager.PlaybackRoute.Direct
                 outRate = directRoute?.sampleRateHz?.takeIf { it > 0 }
                     ?: ctrl?.sampleRateHz?.takeIf { it > 0 }
                     ?: decodedFormat.sampleRateHz.takeIf { it > 0 }
@@ -843,6 +1043,18 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                     ?: decodedFormat.bitDepth.takeIf { it > 0 }
                     ?: 16
                 outCh = directRoute?.channels?.takeIf { it > 0 } ?: chCount
+            }
+            usbTransportSwitching -> {
+                effectiveRouteId = "usb_exclusive_dac"
+                effectiveRouteLabel = "USB 独占直通 · 切换中 ($devName)"
+                systemMixer = false
+                outRate = ctrl?.sampleRateHz?.takeIf { it > 0 }
+                    ?: decodedFormat.sampleRateHz.takeIf { it > 0 }
+                    ?: 48000
+                outBits = ctrl?.activeFormat?.bitResolution
+                    ?: decodedFormat.bitDepth.takeIf { it > 0 }
+                    ?: 16
+                outCh = chCount
             }
             outputMode == OutputMode.USB_HIFI && connected -> {
                 effectiveRouteId = "system_usb_hifi"
@@ -862,8 +1074,40 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             }
         }
 
+        val routeDiagnosticKey = when (val r = route) {
+            is UsbAudioManager.PlaybackRoute.Direct ->
+                "direct:${r.bitDepth}:${r.sampleRateHz}:${r.channels}"
+            is UsbAudioManager.PlaybackRoute.Fallback ->
+                "fallback:${r.bitDepth}:${r.sampleRateHz}:${r.channels}"
+            else -> "switching"
+        }
+        if (routeDiagnosticKey != lastRouteDiagnosticKey) {
+            lastRouteDiagnosticKey = routeDiagnosticKey
+            UsbDiagnosticsLedger.record(
+                category = "route",
+                level = if (route is UsbAudioManager.PlaybackRoute.Fallback) "WARN" else "INFO",
+                message = "Playback route: $routeDiagnosticKey",
+                fields = mapOf(
+                    "mode" to outputMode.id,
+                    "claimed" to claimed,
+                    "exclusiveRequested" to exclusiveSessionRequested,
+                    "systemFallbackActive" to systemFallbackActive,
+                    "urbsSubmitted" to (stats?.urbsSubmitted ?: 0),
+                    "systemMixer" to systemMixer,
+                    "bitPerfect" to directActive,
+                ),
+            )
+        }
+
         val decRate = decodedFormat.sampleRateHz.takeIf { it > 0 } ?: outRate
         val decBits = decodedFormat.bitDepth.takeIf { it > 0 } ?: outBits
+        val sinkInRaw = usbAudioManager.currentSinkInputFormat()
+        val sinkInput = DecodedPcmFormat(
+            sampleRateHz = sinkInRaw[0],
+            bitDepth = sinkInRaw[1],
+            channels = sinkInRaw[2],
+            pcmEncoding = sinkInRaw[3],
+        )
         val resampling = decRate > 0 && outRate > 0 && decRate != outRate
         val effectiveDsp = !bypassWanted && dspActive
         val swGain = !bypassWanted && (kotlin.math.abs(replayGainValue - 1.0) > 1e-4 || playerVolumeValue < 0.999f)
@@ -900,10 +1144,16 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                     }
                     !directActive -> {
                         bitPerfectHolds = false
-                        bitPerfectVerdictReason = if (fallbackReason.isNotBlank()) {
-                            "非 Bit-Perfect：$fallbackReason"
-                        } else {
-                            "非 Bit-Perfect：USB 独占会话待激活或当前曲目开始播放时自动接管"
+                        bitPerfectVerdictReason = when {
+                            fallbackReason.isNotBlank() -> "非 Bit-Perfect：$fallbackReason"
+                            route is UsbAudioManager.PlaybackRoute.Fallback ->
+                                "非 Bit-Perfect：当前曲目已回退 Android 系统输出"
+                            directRoute != null ->
+                                "非 Bit-Perfect：USB 独占直通已建立，正在等待首帧 PCM/URB 确认"
+                            route is UsbAudioManager.PlaybackRoute.Switching ->
+                                "非 Bit-Perfect：USB 独占输出正在切换曲目，等待新格式协商完成"
+                            else ->
+                                "非 Bit-Perfect：USB 独占会话待激活或当前曲目开始播放时自动接管"
                         }
                     }
                     processingMode == ProcessingMode.DSP_ENHANCED || effectiveDsp -> {
@@ -912,9 +1162,15 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                     }
                     decodedFormat.sampleRateHz <= 0 || decodedFormat.channels <= 0 ||
                         decodedFormat.pcmEncoding !in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT) ||
-                        decodedFormat.bitDepth != outBits || decodedFormat.channels != outCh -> {
+                        decodedFormat.bitDepth != outBits || decodedFormat.channels != outCh ||
+                        (sinkInput.bitDepth in listOf(16, 24, 32) && sinkInput.bitDepth != outBits) -> {
                         bitPerfectHolds = false
-                        bitPerfectVerdictReason = "非 Bit-Perfect：PCM 格式未确认或发生位深/声道转换"
+                        bitPerfectVerdictReason =
+                            if (sinkInput.bitDepth in listOf(16, 24, 32) && sourceFormat.confirmed && sourceFormat.bitDepth > sinkInput.bitDepth) {
+                                "非 Bit-Perfect：解码输出为 ${sinkInput.bitDepth}-bit（源文件 ${sourceFormat.bitDepth}-bit，DAC 实际输出 ${outBits}-bit）"
+                            } else {
+                                "非 Bit-Perfect：PCM 格式未确认或发生位深/声道转换"
+                            }
                     }
                     ctrl?.feedbackRateMismatchHz != null || ctrl?.activeFormat?.needsImplicitFeedback == true -> {
                         bitPerfectHolds = false
@@ -938,6 +1194,22 @@ class AudioOutputManager private constructor(private val appContext: Context) {
                 bitPerfectHolds = false
                 bitPerfectVerdictReason = "非 Bit-Perfect"
             }
+        }
+
+        val exclusiveConfigured = outputMode == OutputMode.USB_EXCLUSIVE && hifiEntitled
+        val exclusiveSessionState = when {
+            outputMode != OutputMode.USB_EXCLUSIVE -> "disabled"
+            !hifiEntitled -> "not_entitled"
+            compatibleChannelActive -> "compatible_channel_fallback"
+            !connected -> if (fallbackBlocked) "paused_fallback_blocked" else "waiting_device"
+            !hasPerm -> if (lastUsbFailureCode == "permission_denied") "permission_denied" else "waiting_permission"
+            directActive -> "active"
+            usbTransportActive -> "transport_confirming"
+            usbTransportSwitching -> "switching"
+            lastUsbFailureCode.isNotEmpty() && (fallbackBlocked || route is UsbAudioManager.PlaybackRoute.Fallback) -> "claim_or_stream_failed"
+            fallbackBlocked -> "paused_fallback_blocked"
+            !exclusiveSessionRequested -> "disarmed_after_detach"
+            else -> "waiting_activation"
         }
 
         _snapshot.value = LivePipelineSnapshot(
@@ -968,6 +1240,7 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             maxVolumePercent = usbPrefs.maxVolumePercent,
             sourceFormat = sourceFormat,
             decodedFormat = decodedFormat,
+            sinkInputFormat = sinkInput,
             processingBitDepth = decBits,
             finalOutputSampleRateHz = outRate,
             finalOutputBitDepth = outBits,
@@ -990,6 +1263,11 @@ class AudioOutputManager private constructor(private val appContext: Context) {
             systemUsbConnected = systemUsbConnected,
             systemUsbDeviceName = systemUsbDeviceName,
             android14BitPerfectSupported = android14BitPerfectSupported,
+            exclusiveConfigured = exclusiveConfigured,
+            exclusiveSessionRequested = exclusiveSessionRequested,
+            exclusiveSessionState = exclusiveSessionState,
+            lastUsbFailureCode = lastUsbFailureCode,
+            lastUsbFailureDetail = lastUsbFailureDetail,
         )
     }
 

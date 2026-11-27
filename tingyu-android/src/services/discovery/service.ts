@@ -2,11 +2,14 @@ import { omni } from '../onlineMusic/omni';
 import type { SongResult } from '../../types';
 import type { ProviderCollection } from '../../types/onlineMusic';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { useOnlineProviderAccountStore, type OnlineProviderAccountState } from '../../stores/useOnlineProviderAccountStore';
+import { isProviderAccountKnownUnauthenticated } from './accountFilter';
 import { DiscoveryRequestCache } from './requestCache';
 
 export type DiscoveryKind = 'daily' | 'fm' | 'collections';
 export type DiscoveryResult = { providerId: string; kind: DiscoveryKind; songs: SongResult[];
     collections: ProviderCollection[]; status: 'ready' | 'empty' | 'error' | 'login' | 'loading' | 'unsupported' };
+export type ReadDiscoveryOptions = { requireAuthenticated?: boolean };
 const requests = new DiscoveryRequestCache();
 export const discoveryDay = () => new Date().toLocaleDateString('sv-SE');
 export function discoverySources() {
@@ -15,6 +18,17 @@ export function discoverySources() {
             && Object.values(omni.getRecommendationCapabilities(source.providerId)).some(Boolean);
         } catch { return false; }
     });
+}
+export function isDiscoveryProviderExcluded(
+    providerId: string,
+    accounts: Record<string, OnlineProviderAccountState | undefined> = useOnlineProviderAccountStore.getState().accounts,
+): boolean {
+    try {
+        const requiresAccount = Boolean(omni.getProviderCapabilities(providerId).auth);
+        return isProviderAccountKnownUnauthenticated(providerId, accounts, requiresAccount);
+    } catch {
+        return false;
+    }
 }
 export function discoveryOwner(providerId: string) {
     const source = omni.getProviderSummaries().find(item => item.providerId === providerId);
@@ -29,13 +43,26 @@ export function requiresAccountForDiscovery(providerId: string, kind: DiscoveryK
     return true;
 }
 
-export async function readDiscovery(providerId: string, kind: DiscoveryKind, signal?: AbortSignal, refresh = false): Promise<DiscoveryResult> {
+export async function readDiscovery(
+    providerId: string,
+    kind: DiscoveryKind,
+    signal?: AbortSignal,
+    refresh = false,
+    options?: ReadDiscoveryOptions,
+): Promise<DiscoveryResult> {
     const base = { providerId, kind, songs: [], collections: [] };
     const source = discoverySources().find(item => item.providerId === providerId);
     let capabilities;
     try { capabilities = omni.getRecommendationCapabilities(providerId); } catch { return { ...base, status: 'unsupported' }; }
     if (!source || !capabilities[kind]) return { ...base, status: 'unsupported' };
     if (source.hydration !== 'ready' && source.requiresAccount) return { ...base, status: 'loading' };
+    if (options?.requireAuthenticated && isProviderAccountKnownUnauthenticated(
+        providerId,
+        useOnlineProviderAccountStore.getState().accounts,
+        Boolean(source.requiresAccount),
+    )) {
+        return { ...base, status: 'login' };
+    }
     if (requiresAccountForDiscovery(providerId, kind, Boolean(source.requiresAccount)) && source.status !== 'authenticated') {
         return { ...base, status: 'login' };
     }
@@ -63,6 +90,7 @@ export async function readDiscovery(providerId: string, kind: DiscoveryKind, sig
 export async function readLivePersonalFm(
     providerId: string,
     signal?: AbortSignal,
+    options?: ReadDiscoveryOptions,
 ): Promise<DiscoveryResult> {
     const base: DiscoveryResult = { providerId, kind: 'fm', songs: [], collections: [], status: 'empty' };
     const source = discoverySources().find(item => item.providerId === providerId);
@@ -70,6 +98,13 @@ export async function readLivePersonalFm(
     try { capabilities = omni.getRecommendationCapabilities(providerId); } catch { return { ...base, status: 'unsupported' }; }
     if (!source || !capabilities.fm) return { ...base, status: 'unsupported' };
     if (source.hydration !== 'ready' && source.requiresAccount) return { ...base, status: 'loading' };
+    if (options?.requireAuthenticated && isProviderAccountKnownUnauthenticated(
+        providerId,
+        useOnlineProviderAccountStore.getState().accounts,
+        Boolean(source.requiresAccount),
+    )) {
+        return { ...base, status: 'login' };
+    }
     if (requiresAccountForDiscovery(providerId, 'fm', Boolean(source.requiresAccount)) && source.status !== 'authenticated') {
         return { ...base, status: 'login' };
     }

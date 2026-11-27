@@ -4,6 +4,7 @@ import { resolvePlayerChromeHidden, useAndroidMobilePlayerStage } from '../../..
 import { useTranslation } from 'react-i18next';
 import { DAYLIGHT_THEME, DEFAULT_THEME } from '../../../services/baseThemes';
 import { resolveSongLiked } from '../../../utils/resolveSongLiked';
+import { useOptimisticFavoriteStore } from '../../../services/library/optimisticFavorites';
 import { getOnlineProviderIdForSong } from '../../../utils/appPlaybackGuards';
 import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { useAppChromeStore } from '../../../stores/useAppChromeStore';
@@ -94,6 +95,7 @@ export const usePlayerPanelModel = ({
     useOnlineProviderAccountStore(state => (
         currentSongProviderId ? state.accounts[currentSongProviderId]?.likedSongIds : undefined
     ));
+    useOptimisticFavoriteStore(state => state.overrides);
 
     // Recomputed every render, never memoised. `isLocalSongLiked` arrives through
     // useStableActionSurface, so its identity is permanent (see the warning in

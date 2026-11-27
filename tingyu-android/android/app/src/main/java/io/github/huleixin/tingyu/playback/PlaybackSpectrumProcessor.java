@@ -26,10 +26,19 @@ public final class PlaybackSpectrumProcessor extends BaseAudioProcessor {
     private final AtomicBoolean pending=new AtomicBoolean();
     private volatile long generation;
     private final java.util.function.LongSupplier clock;
+    private volatile PlaybackSpectrumProcessor enabledMirror;
 
     public PlaybackSpectrumProcessor(Consumer<int[]> sink){this(sink,SystemClock::elapsedRealtime);}
     public PlaybackSpectrumProcessor(Consumer<int[]> sink,java.util.function.LongSupplier clock){this.sink=sink;this.clock=clock;}
-    public void setEnabled(boolean enabled){this.enabled=enabled;}
+    public void setMirror(PlaybackSpectrumProcessor mirror){
+        this.enabledMirror=mirror;
+        if(mirror!=null)mirror.setEnabled(enabled);
+    }
+    public void setEnabled(boolean enabled){
+        this.enabled=enabled;
+        PlaybackSpectrumProcessor mirror=this.enabledMirror;
+        if(mirror!=null)mirror.setEnabled(enabled);
+    }
 
     @Override protected AudioFormat onConfigure(AudioFormat format){
         return PcmEqualizerProcessor.isSupportedPcmEncoding(format.encoding)&&format.sampleRate>0&&format.channelCount>0
@@ -67,5 +76,9 @@ public final class PlaybackSpectrumProcessor extends BaseAudioProcessor {
     }
 
     @Override protected void onFlush(){generation++;cursor=0;lastEmission=0;java.util.Arrays.fill(samples,0);}
-    void close(){enabled=false;generation++;worker.shutdownNow();}
+    void close(){
+        enabled=false;generation++;worker.shutdownNow();
+        PlaybackSpectrumProcessor mirror=this.enabledMirror;
+        if(mirror!=null)mirror.close();
+    }
 }

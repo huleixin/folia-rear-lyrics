@@ -43,11 +43,14 @@ export const useAppleMusicLibrary = () => {
                     store.updateAccount('appleMusic', { freshness: 'refreshing', error: undefined });
                 }
             }
+            const hadAuthenticatedUser = Boolean(
+                useOnlineProviderAccountStore.getState().accounts.appleMusic?.user,
+            );
             const user = await omni.getLoginStatus('appleMusic');
             if (generation.current !== current) return false;
             if (!user) {
                 await omni.signInRanOut?.('appleMusic');
-                store.clearAccount('appleMusic');
+                store.clearAccount('appleMusic', hadAuthenticatedUser ? 'auth-required' : undefined);
                 await pendingSave.current.catch(() => {});
                 await clearProviderAccountSnapshot('appleMusic');
                 return false;
@@ -142,7 +145,13 @@ export const useAppleMusicLibrary = () => {
 
     useEffect(() => {
         void refresh();
-        return () => { generation.current++; };
+        if (typeof window === 'undefined') return () => { generation.current++; };
+        const onWindowClosed = () => { void refresh(); };
+        window.addEventListener('tingyu-apple-music-window-closed', onWindowClosed);
+        return () => {
+            generation.current++;
+            window.removeEventListener('tingyu-apple-music-window-closed', onWindowClosed);
+        };
     }, [refresh]);
 
     return { refresh, logout };

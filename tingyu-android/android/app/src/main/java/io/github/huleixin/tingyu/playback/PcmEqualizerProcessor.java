@@ -19,6 +19,7 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
     private static final double LIMITER_THRESHOLD=0.90;
     private volatile Settings requested=new Settings(false,false,new double[10],1,1);
     private volatile boolean bitPerfectBypass=false;
+    private volatile PcmEqualizerProcessor configMirror;
     private Settings applied;
     private Filter[][] filters=new Filter[0][];
     private double gain=1,preampGain=1,limiterGain=1;
@@ -42,6 +43,16 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
                 preampGain=1.0;
                 limiterGain=1.0;
             }
+        }
+    }
+
+    public void setConfigMirror(PcmEqualizerProcessor mirror){
+        this.configMirror=mirror;
+        if(mirror!=null){
+            Settings s=requested;
+            Settings copy=new Settings(s.enabled,s.bypassed,s.gains,s.replay,s.preamp);
+            copy.effects=s.effects;
+            mirror.requested=copy;
         }
     }
 
@@ -71,6 +82,12 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
         }
         Settings next=new Settings(enabled,bypassed,gains,safeReplay,preamp);
         next.effects=fx;requested=next;
+        PcmEqualizerProcessor mirror=this.configMirror;
+        if(mirror!=null){
+            Settings mirrorSettings=new Settings(enabled,bypassed,gains,safeReplay,preamp);
+            mirrorSettings.effects=fx;
+            mirror.requested=mirrorSettings;
+        }
     }
 
     public boolean hasUserDspConfigured(){

@@ -59,6 +59,8 @@ const seedSimulatedLibrary = async (count: number) => {
     }));
     await appDatabase.local_library_entities.bulkPut([...artistEntities, ...albumEntities]);
 
+    // This scale benchmark starts from an already migrated v5 library.
+    await appDatabase.user_cache.put({ key: 'local_identity_v5', data: true, timestamp: 1 });
     const CHUNK = 1000;
     for (let start = 0; start < count; start += CHUNK) {
         const end = Math.min(count, start + CHUNK);

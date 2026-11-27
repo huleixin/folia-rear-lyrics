@@ -56,6 +56,7 @@ public final class PlaybackDiagnostics {
         if (context == null) return;
         Context app = context.getApplicationContext();
         if (app == null) app = context;
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.initialize(app);
         prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         lanes = new DiagnosticLanes(load(KEY_CRITICAL, DiagnosticLanes.MAX_CRITICAL),
             load(KEY_ROUTINE, DiagnosticLanes.MAX_ROUTINE));

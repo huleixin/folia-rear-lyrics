@@ -69,7 +69,6 @@ describe('folder removal path rules', () => {
         await createLocalDirectoryActions(port).remove(scopeOf('folder:Music/Alpha/Live', 'folder:Music/Alpha'));
         expect(calls).toEqual([
             ['deleteFolderSongs', 'Music/Alpha'],
-            ['deleteSongsByIds', ['1', '2', '3']],
             ['refreshLibrary'],
         ]);
     });
@@ -88,7 +87,6 @@ describe('folder removal path rules', () => {
         await createLocalDirectoryActions(port).remove(scopeOf('folder:Extra'));
         expect(calls).toEqual([
             ['deleteFolderSongs', 'Extra'],
-            ['deleteSongsByIds', ['5']],
             ['refreshLibrary'],
         ]);
     });
@@ -182,13 +180,13 @@ describe('local directory batch actions', () => {
                 calls.push(['after', actions.getSnapshot().pending?.action]);
             },
         });
-        expect(calls.map(call => call[0])).toEqual(['deleteFolderSongs', 'deleteSongsByIds', 'refreshLibrary', 'after']);
+        expect(calls.map(call => call[0])).toEqual(['deleteFolderSongs', 'refreshLibrary', 'after']);
         expect(calls.at(-1)).toEqual(['after', 'remove']);
     });
 
     it('reports a failing service as failed and frees the controller', async () => {
         const { port } = createPort();
-        port.deleteSongsByIds = vi.fn(async () => { throw new Error('disk'); });
+        port.deleteFolderSongs = vi.fn(async () => { throw new Error('disk'); });
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         const actions = createLocalDirectoryActions(port);
         expect(await actions.remove(scopeOf('folder:Music/Beta'))).toEqual({ ok: false, reason: 'failed', message: 'disk' });

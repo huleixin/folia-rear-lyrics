@@ -8,7 +8,7 @@
 
 import { create } from 'zustand';
 import {isAndroidNativeRuntime} from '../utils/platform';
-import {INTERFACE_THEME_KEY,INTERFACE_APPEARANCE_KEY,migrateInterfaceAppearance,validInterfaceAppearance,type InterfaceAppearance} from '../services/interfaceAppearance';
+import {INTERFACE_THEME_KEY,INTERFACE_APPEARANCE_KEY,INTERFACE_DOCK_KEY,migrateInterfaceAppearance,validInterfaceAppearance,migrateDockStyle,validDockStyle,type InterfaceAppearance,type DockStyle} from '../services/interfaceAppearance';
 import {resolveInterfaceTheme,type InterfaceThemeId} from '../theme/interfaceThemes.generated';
 import i18n from '../i18n/config';
 
@@ -57,6 +57,8 @@ export type ThemeSettingsState = {
     interfaceSystemLight: boolean;
     setInterfaceAppearance: (mode: InterfaceAppearance) => void;
     setInterfaceSystemLight: (light: boolean) => void;
+    dockStyle: DockStyle;
+    setDockStyle: (style: DockStyle) => void;
     useCoverColorBg: boolean;
     staticMode: boolean;
     disableHomeDynamicBackground: boolean;
@@ -79,10 +81,16 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
         set({interfaceTheme:theme});
     },
     interfaceSystemLight: readSystemThemeIsDaylight() ?? false,
+    dockStyle: migrateDockStyle(typeof localStorage === 'undefined' ? null : localStorage.getItem(INTERFACE_DOCK_KEY)),
     setInterfaceAppearance: (mode) => {
         if(!validInterfaceAppearance(mode))return;
         localStorage.setItem(INTERFACE_APPEARANCE_KEY, mode);
         set({interfaceAppearance: mode});
+    },
+    setDockStyle: (style) => {
+        if(!validDockStyle(style))return;
+        localStorage.setItem(INTERFACE_DOCK_KEY, style);
+        set({dockStyle: style});
     },
     setInterfaceSystemLight: (light) => set({interfaceSystemLight: light}),
     useCoverColorBg: getStoredBoolean('use_cover_color_bg', false),

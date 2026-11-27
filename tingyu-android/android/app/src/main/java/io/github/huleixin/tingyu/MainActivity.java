@@ -74,6 +74,10 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
         if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK
+            && FoliaAppleMusicPlugin.handleActiveBackPress(this)) {
+            return true;
+        }
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK
             && getStageOrientation().overridesPhoneFit()) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) getStageOrientation().handleBack();
             return true;
@@ -337,6 +341,7 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (FoliaAppleMusicPlugin.handleActiveBackPress(MainActivity.this)) return;
                 // Native owns this first Back, even before any WebView listener is ready.
                 if (getStageOrientation().handleBack()) return;
                 // Let the WebView close its own settings/effects layer first. When nothing is open the
@@ -558,6 +563,7 @@ public class MainActivity extends BridgeActivity {
             }
         }
         PhoneFitCutout.apply(this);
+        FoliaAppleMusicPlugin.refreshActiveInsets();
         io.github.huleixin.tingyu.update.UpdateManager.getInstance(this).onAppForegroundResume(this);
         io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(this).onForegroundChanged(true);
     }
@@ -649,7 +655,10 @@ public class MainActivity extends BridgeActivity {
         getStageOrientation().configurationChanged();
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
-            webView.post(() -> restoreAdaptiveLayout(webView));
+            webView.post(() -> {
+                restoreAdaptiveLayout(webView);
+                FoliaAppleMusicPlugin.refreshActiveInsets();
+            });
         }
     }
 

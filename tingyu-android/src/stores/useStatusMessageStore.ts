@@ -1,6 +1,22 @@
 import { create } from 'zustand';
 import type React from 'react';
 import type { StatusMessage } from '../types';
+import { chromeNative, PREHIDE_COMPOSE_CHROME } from '../services/nativeChrome';
+
+function syncNativeStatusMessage(message: StatusMessage | null): void {
+    if (!PREHIDE_COMPOSE_CHROME || typeof chromeNative?.statusMessage !== 'function') return;
+    const text = message?.text?.trim() ?? '';
+    void chromeNative.statusMessage(
+        text
+            ? {
+                visible: true,
+                type: message?.type ?? 'info',
+                text,
+                persistent: Boolean(message?.persistent || message?.sticky),
+            }
+            : { visible: false },
+    ).catch(() => undefined);
+}
 
 // src/stores/useStatusMessageStore.ts
 // The app's single toast/status channel.
@@ -40,6 +56,7 @@ export const useStatusMessageStore = create<StatusMessageState>((set) => ({
  */
 export const setStatusMessage: StatusSetter = (next) => {
     useStatusMessageStore.getState().setMessage(next);
+    syncNativeStatusMessage(useStatusMessageStore.getState().message);
 };
 
 /** Explicitly dismisses the current toast, including a sticky countdown prompt when forced. */
@@ -47,6 +64,7 @@ export const clearStatusMessage = (force = false): void => {
     const current = useStatusMessageStore.getState().message;
     if (current?.sticky && !force) return;
     useStatusMessageStore.setState({ message: null });
+    syncNativeStatusMessage(null);
 };
 
 /** Subscribe to the current toast. Only the component that renders it should call this. */

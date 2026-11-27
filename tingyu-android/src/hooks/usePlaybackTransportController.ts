@@ -51,6 +51,7 @@ type UsePlaybackTransportControllerParams = {
     isTransitionAudible?: () => boolean;
     /** Used to resume a restored external track whose companion player is not loaded yet. */
     onPlaySong?: (song: SongResult, queue: SongResult[], isFm: boolean, options?: PlaybackNavigationOptions) => Promise<void>;
+    onPauseRequested?: () => void;
 };
 
 // Owns play and pause transport behavior across main playback and Stage lyric-only playback.
@@ -70,6 +71,7 @@ export function usePlaybackTransportController({
     pauseDuringTransition,
     isTransitionAudible,
     onPlaySong,
+    onPauseRequested,
 }: UsePlaybackTransportControllerParams) {
     // Read here rather than passed in: store fields, a module-level motion signal, or i18n.
     const { t } = useTranslation();
@@ -239,6 +241,7 @@ export function usePlaybackTransportController({
         if (isNowPlayingStageActive) {
             return;
         }
+        onPauseRequested?.();
         transportRevision.current++;
         wantsPlayback.current = false;
         pendingReady.current?.abort();

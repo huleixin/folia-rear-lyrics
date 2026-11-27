@@ -32,6 +32,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +72,7 @@ internal class UsbDeviceDiscoveryImpl(
     private val onDeviceDetached: () -> Unit,
     private val onRefreshed: (List<UsbAudioDevice>) -> Unit = {},
     private val log: (String) -> Unit = {},
+    private val onPermissionResult: (UsbDevice?, Boolean) -> Unit = { _, _ -> },
 ) : UsbDeviceDiscovery {
     private val _devices = MutableStateFlow<List<UsbAudioDevice>>(emptyList())
     override val devices: StateFlow<List<UsbAudioDevice>> = _devices.asStateFlow()
@@ -100,21 +102,47 @@ internal class UsbDeviceDiscoveryImpl(
                         refresh()
                     }
                     actionUsbPermission -> {
-                        val device = intentDevice(intent)
-                        val granted =
-                            intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                        L.i("USB permission result for ${device?.deviceName}: granted=$granted")
-                        if (device != null) {
-                            val label = device.productName ?: device.deviceName
-                            log(
-                                if (granted) "USB DAC permission granted: $label"
-                                else "USB DAC permission denied: $label")
-                        }
-                        refresh()
+                        handlePermissionIntent(intent)
                     }
                 }
             }
         }
+
+    internal fun handlePermissionIntent(intent: Intent) {
+        val device = intentDevice(intent)
+        val hasDeviceExtra = device != null
+        val hasGrantedExtra = intent.hasExtra(UsbManager.EXTRA_PERMISSION_GRANTED)
+        val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+        L.i(
+            "USB permission result for ${device?.deviceName ?: "null"}: " +
+                "granted=$granted hasDeviceExtra=$hasDeviceExtra hasGrantedExtra=$hasGrantedExtra"
+        )
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            category = "permission",
+            level = if (granted && device != null) "INFO" else "WARN",
+            message = "USB permission broadcast: device=${device?.productName ?: device?.deviceName ?: "null"} granted=$granted",
+            fields = mapOf(
+                "device" to (device?.productName ?: device?.deviceName ?: ""),
+                "vid" to (device?.vendorId ?: 0),
+                "pid" to (device?.productId ?: 0),
+                "granted" to granted,
+                "hasDeviceExtra" to hasDeviceExtra,
+                "hasGrantedExtra" to hasGrantedExtra,
+                "action" to (intent.action ?: ""),
+            ),
+        )
+        if (device != null) {
+            val label = device.productName ?: device.deviceName
+            log(
+                if (granted) "USB DAC permission granted: $label"
+                else "USB DAC permission denied: $label"
+            )
+        } else {
+            log("USB DAC permission result missing device extra (granted=$granted)")
+        }
+        onPermissionResult(device, granted)
+        refresh()
+    }
 
     private fun intentDevice(intent: Intent): UsbDevice? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -127,6 +155,7 @@ internal class UsbDeviceDiscoveryImpl(
     override fun start() {
         if (started) return
         started = true
+        activeInstances.add(this)
 
         val filter =
             IntentFilter().apply {
@@ -145,13 +174,25 @@ internal class UsbDeviceDiscoveryImpl(
 
     /** Requests permission to use [device]. The result arrives asynchronously via broadcast. */
     override fun requestPermission(device: UsbDevice) {
-        val permissionIntent =
-            PendingIntent.getBroadcast(
-                context,
-                0,
-                Intent(actionUsbPermission).setPackage(context.packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            category = "permission",
+            level = "INFO",
+            message = "Requesting USB permission dialog for ${device.productName ?: device.deviceName}",
+            fields = mapOf(
+                "device" to (device.productName ?: device.deviceName),
+                "vid" to device.vendorId,
+                "pid" to device.productId,
+                "hasPermissionAlready" to usbManager.hasPermission(device),
+            ),
+        )
+        val explicitIntent =
+            Intent(actionUsbPermission)
+                .setPackage(context.packageName)
+                .setClass(context, UsbPermissionReceiver::class.java)
+        val flags =
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val permissionIntent = PendingIntent.getBroadcast(context, device.deviceId, explicitIntent, flags)
         usbManager.requestPermission(device, permissionIntent)
     }
 
@@ -192,4 +233,34 @@ internal class UsbDeviceDiscoveryImpl(
 
     private fun UsbDevice.isAudioDevice(): Boolean =
         (0 until interfaceCount).any { getInterface(it).interfaceClass == UsbConstants.USB_CLASS_AUDIO }
+
+    companion object {
+        private val activeInstances = CopyOnWriteArraySet<UsbDeviceDiscoveryImpl>()
+
+        @JvmStatic
+        fun dispatchPermissionBroadcast(context: Context, intent: Intent) {
+            var dispatched = false
+            for (instance in activeInstances) {
+                if (intent.action == null || intent.action == instance.actionUsbPermission) {
+                    instance.handlePermissionIntent(intent)
+                    dispatched = true
+                }
+            }
+            if (!dispatched) {
+                val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                }
+                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.initialize(context)
+                io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                    category = "permission",
+                    level = "WARN",
+                    message = "USB permission broadcast arrived with no active discovery instance (granted=$granted)",
+                    fields = mapOf("device" to (device?.productName ?: device?.deviceName ?: ""), "granted" to granted),
+                )
+            }
+        }
+    }
 }

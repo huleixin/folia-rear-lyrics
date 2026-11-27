@@ -45,6 +45,7 @@ export type DiagnosticBundleParts = {
 };
 
 export type DiagnosticEnvironment = {
+    versionName?: string;
     versionCode?: number;
     buildId?: string;
     model?: string;
@@ -91,6 +92,7 @@ export const collectDiagnosticEnvironment = async (): Promise<DiagnosticEnvironm
     try {
         const result = await plugin.diagnosticSession();
         return {
+            versionName: result?.versionName,
             versionCode: result?.versionCode,
             buildId: result?.buildId,
             model: result?.model,
@@ -116,6 +118,8 @@ export const collectDiagnosticMetadata = async (): Promise<Record<string, unknow
         generatedAt: new Date().toISOString(),
         app: {
             versionName: appVersion(),
+            nativeVersionName: environment.versionName ?? appVersion(),
+            versionCode: environment.versionCode,
             buildType: buildType(),
             buildId: environment.buildId ?? '',
             packageName: 'io.github.huleixin.tingyu',
@@ -355,8 +359,15 @@ export const exportDiagnosticPackage = async (
             withDiagnostics: draft.includeDiagnostics,
             screenshots: bundle.screenshots.length,
         });
+        const metadataObj = (() => {
+            try {
+                return JSON.parse(bundle.metadata) as Record<string, unknown>;
+            } catch {
+                return {};
+            }
+        })();
         const result = await plugin.exportDiagnosticPackage({
-            metadata: bundle.metadata,
+            metadata: metadataObj,
             // events 留空：原生把「上一会话 + 本次内存环」拼好，避免重复。
             events: '',
             errors: bundle.errors,

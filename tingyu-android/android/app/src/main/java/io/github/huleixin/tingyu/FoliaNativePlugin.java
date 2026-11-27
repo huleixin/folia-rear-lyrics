@@ -1586,6 +1586,7 @@ public class FoliaNativePlugin extends Plugin {
         result.put("bytes", io.github.huleixin.tingyu.diagnostics.DiagnosticLog.sessionFileBytes());
         result.put("zipBytes", io.github.huleixin.tingyu.diagnostics.DiagnosticPackage.totalBytes(getContext()));
         // 环境信息放在同一个调用里：前端只需要一次桥往返就能拼 metadata.json。
+        result.put("versionName", BuildConfig.VERSION_NAME);
         result.put("buildId", BuildConfig.BUILD_ID);
         result.put("versionCode", BuildConfig.VERSION_CODE);
         result.put("manufacturer", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
@@ -1624,6 +1625,35 @@ public class FoliaNativePlugin extends Plugin {
         io.github.huleixin.tingyu.diagnostics.DiagnosticLog.install(getContext());
         try {
             org.json.JSONObject metadata = call.getObject("metadata");
+            if (metadata == null) {
+                String rawMetadata = call.getString("metadata", "");
+                if (rawMetadata != null && !rawMetadata.trim().isEmpty()) {
+                    try {
+                        metadata = new org.json.JSONObject(rawMetadata);
+                    } catch (Exception ignored) {
+                        metadata = new org.json.JSONObject();
+                    }
+                } else {
+                    metadata = new org.json.JSONObject();
+                }
+            }
+            org.json.JSONObject appMeta = metadata.optJSONObject("app");
+            if (appMeta == null) {
+                appMeta = new org.json.JSONObject();
+                metadata.put("app", appMeta);
+            }
+            if (!appMeta.has("versionName") || appMeta.optString("versionName", "").isEmpty()) {
+                appMeta.put("versionName", BuildConfig.VERSION_NAME);
+            }
+            appMeta.put("nativeVersionName", BuildConfig.VERSION_NAME);
+            appMeta.put("versionCode", BuildConfig.VERSION_CODE);
+            if (!appMeta.has("buildId") || appMeta.optString("buildId", "").isEmpty()) {
+                appMeta.put("buildId", BuildConfig.BUILD_ID);
+            }
+            appMeta.put("nativeBuildId", BuildConfig.BUILD_ID);
+            if (!appMeta.has("packageName") || appMeta.optString("packageName", "").isEmpty()) {
+                appMeta.put("packageName", getContext().getPackageName());
+            }
             org.json.JSONArray screenshots = call.getArray("screenshots");
             String title = call.getString("title", "听屿 诊断包");
             // events 默认由原生拼：上一个会话（崩溃前）+ 本次会话内存环。前端已经通过
@@ -2148,20 +2178,30 @@ public class FoliaNativePlugin extends Plugin {
                     if (displayName == null || displayName.isEmpty()) displayName = "track-" + System.currentTimeMillis();
                     String safeName = "imported-" + stableFileId(displayName, fileSize, uri.toString());
                     File target = new File(directory, safeName);
-                    if (!target.isFile() || target.length() != fileSize) {
+                    File temporary = File.createTempFile("audio-import-", ".tmp", directory);
+                    String contentHash;
+                    try {
                         try (InputStream source = resolver.openInputStream(uri);
-                             OutputStream sink = new FileOutputStream(target)) {
-                            if (source == null) continue;
-                            byte[] buffer = new byte[128 * 1024];
-                            int read;
-                            while ((read = source.read(buffer)) != -1) {
-                                sink.write(buffer, 0, read);
-                            }
+                             OutputStream sink = new FileOutputStream(temporary)) {
+                            contentHash = LocalAudioIdentity.hashAndCopy(source, sink);
                         }
+                        // Replace only a complete copy, including same-size source edits.
+                        // File.renameTo is available on the app's minSdk; do not rely on
+                        // java.nio.file.Files.move being present on Android 7 devices.
+                        replaceImportedAudioFile(temporary, target);
+                    } finally {
+                        if (temporary.exists()) temporary.delete();
                     }
 
                     JSObject track = new JSObject();
                     track.put("id", safeName);
+                    track.put("sourceUri", uri.toString());
+                    String originalPath = LocalAudioIdentity.sourcePath(getContext(), uri);
+                    track.put("sourcePath", originalPath);
+                    long sourceModified = queryLastModified(getContext(), resolver, uri);
+                    if (sourceModified > 0) track.put("dateModified", sourceModified);
+                    track.put("contentHash", contentHash);
+
                     track.put("fileName", displayName);
                     String folderPath = folders.get(uri.toString());
                     track.put("folderPath", folderPath);
@@ -2221,7 +2261,7 @@ public class FoliaNativePlugin extends Plugin {
         int dot = candidate.lastIndexOf('.');
         String base = dot > 0 ? candidate.substring(0, dot) : candidate;
         String extension = dot > 0 ? candidate.substring(dot) : "";
-        String stamp = Integer.toHexString((sourceUri + ':' + displayName + ':' + fileSize).hashCode());
+        String stamp = LocalAudioIdentity.uriStamp(sourceUri);
         String name = base + "-" + stamp + extension;
         return name;
     }
@@ -2241,6 +2281,30 @@ public class FoliaNativePlugin extends Plugin {
         } catch (Exception ignored) {
         }
         return -1;
+    }
+
+    private static long queryLastModified(Context context, ContentResolver resolver, Uri uri) {
+        try (Cursor cursor = resolver.query(uri, new String[]{"last_modified", "date_modified"}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                for (int index = 0; index < cursor.getColumnCount(); index++) {
+                    if (cursor.isNull(index)) continue;
+                    long value = cursor.getLong(index);
+                    if (value <= 0) continue;
+                    return value < 100000000000L ? value * 1000L : value;
+                }
+            }
+        } catch (Exception ignored) { }
+        String path = LocalAudioIdentity.sourcePath(context, uri);
+        return path == null ? 0L : new File(path).lastModified();
+    }
+
+    private static void replaceImportedAudioFile(File temporary, File target) throws IOException {
+        if (target.exists() && !target.delete()) {
+            throw new IOException("Cannot replace existing imported audio file");
+        }
+        if (!temporary.renameTo(target)) {
+            throw new IOException("Cannot commit imported audio file");
+        }
     }
 
     @PluginMethod
@@ -2386,6 +2450,29 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     /** 音频还在不在、多大、什么类型。用来判断「文件被删了 / 权限被回收了」。 */
+    @PluginMethod
+    public void localAudioIdentity(PluginCall call) {
+        JSArray refs = call.getArray("refs", new JSArray());
+        new Thread(() -> {
+            JSArray identities = new JSArray();
+            for (int index = 0; index < Math.min(refs.length(), 12); index++) {
+                String ref = refs.optString(index, "");
+                JSObject item = new JSObject();
+                item.put("ref", ref);
+                try (InputStream source = LocalAudioAccess.open(getContext(), ref)) {
+                    item.put("hash", LocalAudioIdentity.hashAndCopy(source, null));
+                    item.put("path", LocalAudioAccess.absolutePath(getContext(), ref));
+                } catch (Exception error) {
+                    item.put("unreadable", true);
+                }
+                identities.put(item);
+            }
+            JSObject result = new JSObject();
+            result.put("identities", identities);
+            call.resolve(result);
+        }, "tingyu-local-identity").start();
+    }
+
     @PluginMethod
     public void localAudioInfo(PluginCall call) {
         final String ref = call.getString("ref", "");

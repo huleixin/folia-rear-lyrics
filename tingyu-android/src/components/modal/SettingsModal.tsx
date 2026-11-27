@@ -1467,10 +1467,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     return (
         <motion.div
             ref={nativeDocumentRef}
-            initial={NATIVE_FIRST?false:{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={shellTransition}
+            {...(NATIVE_FIRST ? {} : {
+                initial: { opacity: 0 },
+                animate: { opacity: 1 },
+                exit: { opacity: 0 },
+                transition: shellTransition,
+            })}
             data-folia-keyboard-window="true"
             data-folia-settings-overlay="true"
             data-mobile-settings={isMobileSettings || undefined}
@@ -1936,7 +1938,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                             const shouldMountQuickAnchors = hasScoped && ['sleepTimerQuick', 'audioQualityQuick', 'audioEffectsQuick', 'lyricsGroupDisplay', 'lyricsGroupBasics', 'lyricsGroupStageMinimal', 'lyricsStageQuick', 'stageBehaviorQuick', 'stageKeepScreenOnQuick', 'stageImmersiveQuick', 'lyricsGroupSystem', 'minimalLyricsKeepOnQuick', 'rearLyricsQuick', 'externalLyricsQuick', 'themeEditorQuick', 'accountsQuick', 'localMusicQuick', 'discoveryQuick', 'searchQuick', 'announcementsQuick'].some(anchor => scopedSet.has(anchor));
                                             return (
                                                 <>
-                                                    {shouldMountSection('appearance', ['interfaceAppearance', 'androidImmersive', 'mobilePlayerDisplay', 'randomStyleRange', 'lyricsRenderer', 'themePresets', 'mobileAiProvider', 'videoLayerSettings', 'importExportTitle']) && (
+                                                    {shouldMountSection('appearance', ['interfaceAppearance', 'dockStyle', 'androidImmersive', 'mobilePlayerDisplay', 'randomStyleRange', 'lyricsRenderer', 'themePresets', 'mobileAiProvider', 'videoLayerSettings', 'importExportTitle']) && (
                                                         <AppearanceSettingsSubview
                                                             accentOutlineColor={accentOutlineColor}
                                                             bgMode={bgMode}

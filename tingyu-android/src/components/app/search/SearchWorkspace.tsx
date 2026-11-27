@@ -39,6 +39,12 @@ import { hasBlockingWindow } from '../../../utils/keyboardTargets';
 import { NATIVE_FIRST } from '../../../services/nativePages';
 import { useNativeSearchPage } from './useNativeSearchPage';
 import { canFavoriteSong, toggleFavoriteSong } from '../../../services/library/songActions';
+import {
+    resolveOptimisticFavorite,
+    useOptimisticFavoriteStore,
+} from '../../../services/library/optimisticFavorites';
+import { useLibraryStore } from '../../../stores/useLibraryStore';
+import { resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
 import { openAddToPlaylistForSong } from '../../../stores/useAddToPlaylistStore';
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
@@ -249,6 +255,23 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         submit,selectTab:setTab,switchSource,sourceLabel:getSourceLabel,loadMore:onLoadMore,loadExplore:kind=>{void useSearchExploreStore.getState().loadMore(kind,deps)},
         openHit,play:onPlayTrack,enqueue:onAddTrackToQueue,openArtist:onOpenArtist,openAlbum:onOpenAlbum,openMenu:setFloatingMenuSong});
 
+    const optimisticFavorites = useOptimisticFavoriteStore(state => state.overrides);
+    const starredNavidromeSongIds = useLibraryStore(state => state.starredNavidromeSongIds);
+
+    const resolveSearchSongLiked = useCallback((song: UnifiedSong): boolean => {
+        const source = getPlaybackSourceRef(song);
+        let baseLiked = false;
+        if (source.kind === 'local') {
+            baseLiked = localPlaylists.some(playlist => playlist.isFavorite && playlist.songIds.includes(String(source.mediaId)));
+        } else if (source.kind === 'navidrome') {
+            const songId = resolveNavidromePlaybackCarrier(song)?.navidromeData.id ?? String(source.mediaId);
+            baseLiked = starredNavidromeSongIds.has(songId);
+        } else {
+            baseLiked = omni.isSongLiked(song);
+        }
+        return resolveOptimisticFavorite(song, baseLiked, optimisticFavorites);
+    }, [localPlaylists, optimisticFavorites, starredNavidromeSongIds]);
+
     const searchMenuPanel = useMemo((): NativePanelModel | null => {
         if (!floatingMenuSong) return null;
         const song = floatingMenuSong;
@@ -260,10 +283,8 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         ];
         const source = getPlaybackSourceRef(song);
         if (canFavoriteSong(song)) {
-            const liked = source.kind === 'local'
-                ? localPlaylists.some(playlist => playlist.isFavorite && playlist.songIds.includes(String(source.mediaId)))
-                : omni.isSongLiked(song);
-            items.push({ id: 'favorite', label: t(liked ? 'player.unlike' : 'player.like'), icon: 'heart' });
+            const liked = resolveSearchSongLiked(song);
+            items.push({ id: 'favorite', label: t(liked ? 'player.unlike' : 'player.like'), icon: 'heart', selected: liked });
         }
         if (source.kind === 'local' || source.kind === 'navidrome' || source.kind === 'online' && omni.canAddSongToPlaylist(song)) {
             items.push({ id: 'playlist', label: t('localMusic.addToPlaylist'), icon: 'list-plus' });
@@ -280,7 +301,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
             kind: 'sheet',
             blocks: [{ kind: 'actions', id: 'search-track-actions', items }],
         };
-    }, [floatingMenuSong, t, menuAccount, localPlaylists]);
+    }, [floatingMenuSong, resolveSearchSongLiked, t, menuAccount]);
 
     const handleSearchMenuAction = useCallback((actionId: string) => {
         if (!floatingMenuSong) return;
@@ -294,9 +315,24 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         } else if (actionId === 'playlist') {
             openAddToPlaylistForSong(song);
         } else if (actionId === 'favorite') {
-            void toggleFavoriteSong(song).then(liked => {
-                setStatusMessage({ type: 'success', text: t(liked ? 'status.liked' : 'status.unliked') });
-            }).catch(() => setStatusMessage({ type: 'error', text: t('status.likeFailed') }));
+            const currentLiked = resolveSearchSongLiked(song);
+            const expectedNext = !currentLiked;
+            let task: Promise<boolean>;
+            try {
+                task = toggleFavoriteSong(song, { currentLiked });
+            } catch (error) {
+                const detail = error instanceof Error && error.message ? error.message : '';
+                setStatusMessage({ type: 'error', text: detail ? `${t('status.likeFailed')} (${detail})` : t('status.likeFailed') });
+                return;
+            }
+            setStatusMessage({ type: 'success', text: t(expectedNext ? 'status.liked' : 'status.unliked') });
+            void task.catch(error => {
+                const detail = error instanceof Error && error.message ? error.message : '';
+                setStatusMessage({
+                    type: 'error',
+                    text: detail ? `${t('status.likeFailed')} (${detail})` : t('status.likeFailed'),
+                });
+            });
         } else if (actionId.startsWith('artist:')) {
             const index = Number(actionId.slice(7));
             const validArtists = meta.artists.filter(a => song.isLocal ? a.entityId : song.isNavidrome ? song.navidromeData?.artistId : canResolveSongCatalogRef(song, 'artist', a));
@@ -306,7 +342,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
             const album = meta.album;
             if (album) onOpenAlbum(song, album.name, album.id, album.entityId);
         }
-    }, [floatingMenuSong, onPlayTrack, onAddTrackToQueue, onOpenArtist, onOpenAlbum, t]);
+    }, [floatingMenuSong, resolveSearchSongLiked, onPlayTrack, onAddTrackToQueue, onOpenArtist, onOpenAlbum, t]);
 
     return (
         <AnimatePresence>

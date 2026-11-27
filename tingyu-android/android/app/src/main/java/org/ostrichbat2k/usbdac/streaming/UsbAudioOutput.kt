@@ -32,8 +32,12 @@ import android.media.AudioDeviceInfo
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.audio.AudioOutput
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.withLock
 import org.ostrichbat2k.usbdac.diagnostics.UsbLog as L
 
@@ -86,6 +90,7 @@ class UsbAudioOutput(
     // The engine's native calls -- a seam so a test can run the real activation through phase 2
     // (#143) without touching UsbNative; see UsbNativeBridge's doc comment.
     nativeBridge: UsbNativeBridge = UsbNativeBridgeImpl,
+    private val fileDescriptorOverride: Int = -1,
 ) : AudioOutput {
 
     /** What [write]'s `buffer` holds, and therefore how it needs to be converted -- see [write]'s own doc comment. */
@@ -110,24 +115,21 @@ class UsbAudioOutput(
          * wasting ~33% of USB bandwidth on padding bytes that carry no real information (#67).
          */
         DROP_PADDING_BYTE,
+
+        /**
+         * `buffer` holds packed 24-bit 3-byte signed little-endian PCM (`C.ENCODING_PCM_24BIT`),
+         * while the target UAC2 alt-setting uses a 4-byte subslot (`bSubslotSize == 4`). Expands each
+         * sample losslessly `[b0, b1, b2] -> [0x00, b0, b1, b2]` instead of dropping down to 16-bit.
+         */
+        PACK_24_TO_32,
     }
 
     private val bytesPerFrame = channels * format.subslotSize
-    // Computed in Long first -- confirmed, reproduced: at 32-bit/2ch/96000Hz (the float-decode
-    // conversion target now reachable via UsbAudioOutputProvider.wideIntTargetFormat preferring
-    // 32-bit over 24-bit), bytesPerFrame(8) * sampleRateHz(96000) * UsbAudioTuning.RING_BUFFER_MS(5000) is
-    // 3.84 billion, which overflows Int (max ~2.147 billion) to a negative value before the
-    // /1000 ever runs, crashing PcmRingBuffer's ByteArray allocation with
-    // NegativeArraySizeException. Every format this device can actually declare still fits
-    // comfortably in an Int once divided down to UsbAudioTuning.RING_BUFFER_MS worth of bytes.
     private var ringBuffer =
         PcmRingBuffer((bytesPerFrame.toLong() * sampleRateHz * UsbAudioTuning.RING_BUFFER_MS / 1000).toInt())
     private var framesWritten = 0L
-    // Only used for the matching InputConversion mode -- reused across write() calls the same
-    // way UsbAudioOutput's own URB buffers are, to avoid allocating on every single call. Grown
-    // (never shrunk) to fit the largest buffer ExoPlayer has handed write() so far.
-    private var floatConversionBuffer = ByteArray(0)
-    private var paddingDropBuffer = ByteArray(0)
+    // Reused across write() conversions to avoid per-call allocations.
+    private var conversionBuffer = ByteArray(0)
 
     // Owns the native handle(s), the URB submit/reap loop(s), and frames-output position
     // accounting -- see UsbIsoStreamEngine's own class doc comment for why this is a separate
@@ -146,6 +148,7 @@ class UsbAudioOutput(
             urbQueue = usbSettings.urbQueueOverride?.coerced() ?: UrbQueueShape.DEFAULT,
             onFeedbackRateMismatch = usbAudioManager::reportFeedbackRateMismatch,
             nativeBridge = nativeBridge,
+            fileDescriptorOverride = fileDescriptorOverride,
         )
 
     // The isochronous schedule can't actually stop (the USB clock must keep ticking), so "pause"
@@ -198,6 +201,16 @@ class UsbAudioOutput(
     // sites does its own check-and-act (start-or-release-claim; stop-and-flip) entirely inside this
     // lock, so they can't interleave.
     private val activationLock = Any()
+
+    // Test-adjustable delay before idle pause tears down the streaming thread and releases the
+    // USB claim. Keeping the stream in silence mode across transient buffering prevents handle churn.
+    internal var idlePauseTeardownMs: Long = UsbAudioTuning.IDLE_PAUSE_TEARDOWN_MS
+    private var idleTeardownTask: ScheduledFuture<*>? = null
+    private var idleTeardownToken: Long = 0L
+    private val idleTeardownExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "UsbAudioOutput-IdleTeardown").apply { isDaemon = true }
+        }
 
     // Runs activateAndStream() off the thread that calls play() -- see play()'s own doc comment
     // for why. Single-threaded like UsbControlWriterImpl's volumeExecutor/
@@ -304,6 +317,12 @@ class UsbAudioOutput(
         val claim = usbAudioManager.requestClaim()
         if (claim == UsbAudioManager.ClaimOutcome.FAILED) {
             L.w("UsbAudioOutput: could not claim USB interface for streaming")
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                "usb_claim",
+                "WARN",
+                "UsbAudioOutput failed to claim USB interface",
+                mapOf("sampleRateHz" to sampleRateHz, "alt" to format.alternateSetting),
+            )
             return ActivationResult.FAILED
         }
 
@@ -316,6 +335,12 @@ class UsbAudioOutput(
         // [format]'s alt-setting before opening the iso stream below.
         if (!usbAudioManager.ensureFormatActive(format, sampleRateHz)) {
             L.w("UsbAudioOutput: failed to select alt-setting for ${format.bitResolution}-bit")
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                "usb_format",
+                "WARN",
+                "UsbAudioOutput failed to select alt-setting",
+                mapOf("sampleRateHz" to sampleRateHz, "bits" to format.bitResolution, "alt" to format.alternateSetting),
+            )
             return ActivationResult.FAILED
         }
 
@@ -634,26 +659,28 @@ class UsbAudioOutput(
      */
     override fun play() {
         L.i("UsbAudioOutput: play()")
-        paused = false
-        // Check-and-set under activationLock: two play() calls (or one racing the end-of-attempt
-        // re-check below) must never both start an attempt -- the second would start the stream
-        // a second time over the first and count it twice (#149).
         val startAttempt =
             synchronized(activationLock) {
-                (!activated && !activating).also { if (it) activating = true }
+                cancelIdleTeardownLocked()
+                paused = false
+                if (released) {
+                    false
+                } else if (activated && streamEngine.streaming) {
+                    L.i(
+                        "UsbAudioOutput: play() -- reusing live USB stream " +
+                            "(buffered=${ringBuffer.availableToRead()} framesWritten=$framesWritten " +
+                            "framesOutput=${streamEngine.framesOutput})")
+                    false
+                } else {
+                    (!activated && !activating).also { if (it) activating = true }
+                }
             }
         if (startAttempt) activationExecutor.execute { runActivationAttempt() }
     }
 
     /** One background activation attempt, started by [play] -- see its doc comment. */
     private fun runActivationAttempt() {
-        // Whether the hardware ended up ready -- the attempt itself didn't fail -- so that a
-        // play() it missed may simply try again (#149) without retrying a real failure forever.
         var hardwareReady = false
-        // Brackets the whole attempt, not just requestClaim() itself -- see
-        // UsbClaimController.beginClaimAttempt's own doc comment for why
-        // notifyStreamingStarted() alone (only called below once this succeeds) isn't
-        // early enough a guard against a concurrent releaseClaim() mid-relock.
         usbAudioManager.beginClaimAttempt()
         try {
             val result = activateAndStream()
@@ -661,21 +688,11 @@ class UsbAudioOutput(
             val needsSettle = result == ActivationResult.NEEDS_SETTLE
             val started =
                 onActivationAttemptFinished(result != ActivationResult.FAILED, holdSilence = needsSettle)
-            if (needsSettle) {
-                // Paused before the stream could start: the hardware is configured up to the
-                // clock change, and a later play() redoes the relock from the start anyway.
-                hardwareReady = !started
-            }
             if (needsSettle && started) {
                 val settled =
                     try {
                         settleWhileStreaming()
                     } catch (e: UsbVolumeSafetyException) {
-                        // See settleWhileStreaming()'s safety check -- surfaced to the
-                        // host app as a real, user-visible error (not just a log line)
-                        // rather than silently falling back to isStalled()'s generic
-                        // stuck-player detection, since this is specifically about not
-                        // streaming audio the user never had a chance to react to.
                         L.e("UsbAudioOutput: aborting activation -- ${e.message}")
                         usbAudioManager.reportVolumeSafetyViolation()
                         false
@@ -685,11 +702,6 @@ class UsbAudioOutput(
             }
         } finally {
             usbAudioManager.endClaimAttempt()
-            // A play() landing after this attempt decided "not wanted" (paused) but before
-            // activating was cleared saw activating == true and did nothing, leaving nothing
-            // streaming until isStalled() forced a full stall recovery (#149). Re-checked under
-            // the same lock play() now checks under, so exactly one of them starts the next
-            // attempt.
             val playArrivedLate =
                 synchronized(activationLock) {
                     activating = false
@@ -702,95 +714,188 @@ class UsbAudioOutput(
         }
     }
 
-    /**
-     * Decides what to do once a background [activateAndStream] attempt from [play] finishes --
-     * pulled out of [play] itself purely so a test can drive this one decision directly, the same
-     * seam pattern [restoreVolumeAfterRelock] already uses to stay reachable without ever
-     * touching [UsbNative] (the `succeeded = true, still playing` branch below still does, via
-     * [startStreamingThread], so a test exercises the other branches instead).
-     *
-     * internal, not private: see [restoreVolumeAfterRelock]'s own doc comment for why.
-     */
     internal fun onActivationAttemptFinished(succeeded: Boolean, holdSilence: Boolean = false): Boolean {
         if (!succeeded) {
             L.w("UsbAudioOutput: failed to resume streaming -- isStalled() will reflect this")
             return false
         }
         return synchronized(activationLock) {
-            val stillWanted = !paused && !released
+            // Even when a transient buffering pause landed mid-relock, keep holdSilence settle going so
+            // clock polling, volume restore, and unmuting onto digital silence finish instead of
+            // discarding the relock and repeating 600ms settle on the next play().
+            val stillWanted = !released && (!paused || holdSilence)
+            var streamStarted = false
             when {
-                stillWanted -> startStreamLocked(holdSilence)
-                // Same release release() itself would have made, had a stream been running.
-                released -> usbAudioManager.releaseClaim(delayMs = 0)
-                // Same as pause(): in manual mode (#31) the claim stays with us.
+                stillWanted -> streamStarted = startStreamLocked(holdSilence)
+                released -> L.i("UsbAudioOutput: activation finished after release -- retaining claim for provider hand-back")
                 !usbSettings.manualReleaseControl -> usbAudioManager.releaseClaim()
             }
-            // Either release runs inside this attempt's own beginClaimAttempt bracket, so the
-            // claim controller holds it until the attempt ends and replays it then (#141).
-            stillWanted
+            stillWanted && streamStarted
         }
     }
 
-    /**
-     * Ends phase 2 (#127). Settled and still streaming: lets real audio in. Settled, but a
-     * [pause] stopped the pre-roll stream and a [play] has since asked for it again (that [play]
-     * found [activating] set and left it to this task): starts the stream, with no pre-roll,
-     * since the hardware is ready. Not settled: stops the pre-roll stream, leaving [isStalled]
-     * to report it, as a failed [activateAndStream] always has.
-     *
-     * internal, not private: see [restoreVolumeAfterRelock]'s own doc comment for why.
-     */
     internal fun onSettleFinished(settled: Boolean) {
         synchronized(activationLock) {
             when {
-                settled && activated -> streamEngine.openSilenceGate()
+                settled && activated -> {
+                    streamEngine.openSilenceGate()
+                    if (paused && !released) {
+                        val delay =
+                            if (usbAudioManager.isTransientBufferingPause()) {
+                                UsbAudioTuning.TRANSIENT_BUFFERING_TEARDOWN_MS
+                            } else {
+                                idlePauseTeardownMs
+                            }
+                        scheduleIdleTeardownLocked(delay)
+                    }
+                }
                 settled && !paused && !released -> startStreamLocked(holdSilence = false)
                 !settled && activated -> {
                     L.w("UsbAudioOutput: settling after the clock change failed -- stopping the pre-roll stream")
-                    stopStreamingThread()
-                    activated = false
-                    usbAudioManager.notifyStreamingStopped()
-                    usbAudioManager.setDirectPlaybackActive(false)
+                    teardownStreamLocked(releaseClaim = false, reason = "settle_failed")
                 }
             }
         }
     }
 
     /** Starts the stream and marks this instance active. Caller holds [activationLock]. */
-    private fun startStreamLocked(holdSilence: Boolean) {
-        startStreamingThread(holdSilence)
+    private fun startStreamLocked(holdSilence: Boolean): Boolean {
+        if (!startStreamingThread(holdSilence)) {
+            L.w("UsbAudioOutput: startStreamingThread failed (holdSilence=$holdSilence)")
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                "usb_output",
+                "ERROR",
+                "UsbAudioOutput failed to open native stream",
+                mapOf("sampleRateHz" to sampleRateHz, "holdSilence" to holdSilence),
+            )
+            activated = false
+            return false
+        }
         activated = true
-        // Tells UsbAudioManager's Settings-screen mutators (setMuted/setVolume/
-        // setMixerGain) not to release the claim out from under this still-running
-        // stream just because their own one-off control write finished -- see
-        // notifyStreamingStarted's doc comment.
         usbAudioManager.notifyStreamingStarted()
         usbAudioManager.setDirectPlaybackActive(true)
+        return true
     }
 
+    private fun cancelIdleTeardownLocked() {
+        idleTeardownToken++
+        idleTeardownTask?.cancel(false)
+        idleTeardownTask = null
+    }
+
+    private fun scheduleIdleTeardownLocked(delayMs: Long) {
+        cancelIdleTeardownLocked()
+        if (delayMs <= 0L) {
+            performIdlePauseTeardown(idleTeardownToken)
+            return
+        }
+        val token = idleTeardownToken
+        if (idleTeardownExecutor.isShutdown) return
+        idleTeardownTask =
+            idleTeardownExecutor.schedule(
+                { performIdlePauseTeardown(token) },
+                delayMs,
+                TimeUnit.MILLISECONDS,
+            )
+    }
+
+    private fun teardownStreamLocked(releaseClaim: Boolean, reason: String) {
+        cancelIdleTeardownLocked()
+        stopStreamingThread()
+        if (activated) {
+            activated = false
+            usbAudioManager.notifyStreamingStopped()
+            usbAudioManager.setDirectPlaybackActive(false)
+            if (releaseClaim && !usbSettings.manualReleaseControl) {
+                usbAudioManager.releaseClaim()
+            }
+            L.i("UsbAudioOutput: stream torn down ($reason, releaseClaim=$releaseClaim)")
+        }
+    }
+
+    private fun performIdlePauseTeardown(token: Long) {
+        synchronized(activationLock) {
+            if (token != idleTeardownToken || !paused || released || !activated) return
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                category = "usb_pause",
+                level = "INFO",
+                message = "UsbAudioOutput idle pause timeout -> releasing warm stream",
+                fields = mapOf(
+                    "callerSource" to usbAudioManager.currentPauseCallerSource(),
+                    "transientBuffering" to usbAudioManager.isTransientBufferingPause(),
+                    "bufferedBytes" to ringBuffer.availableToRead(),
+                    "framesWritten" to framesWritten,
+                    "framesOutput" to streamEngine.framesOutput,
+                    "urbsSubmitted" to streamEngine.currentUrbsSubmitted,
+                    "urbsReaped" to streamEngine.urbsReaped,
+                    "underrunCount" to streamEngine.currentUnderrunCount,
+                ),
+            )
+            teardownStreamLocked(releaseClaim = true, reason = "idle_pause_timeout")
+        }
+    }
+
+    internal fun hasPendingIdleTeardownForTest(): Boolean =
+        synchronized(activationLock) { idleTeardownTask != null }
+
+    internal fun triggerIdleTeardownForTest() {
+        val token = synchronized(activationLock) { idleTeardownToken }
+        performIdlePauseTeardown(token)
+    }
+
+    internal fun diagnosticCounters(): Map<String, Any?> = mapOf(
+        "activated" to activated,
+        "paused" to paused,
+        "streaming" to streamEngine.streaming,
+        "hasConfiguredHardware" to hasConfiguredHardware,
+        "bufferedBytes" to ringBuffer.availableToRead(),
+        "capacityBytes" to (ringBuffer.availableToRead() + ringBuffer.availableToWrite()),
+        "framesWritten" to framesWritten,
+        "framesOutput" to streamEngine.framesOutput,
+        "urbsSubmitted" to streamEngine.currentUrbsSubmitted,
+        "urbsReaped" to streamEngine.urbsReaped,
+        "underrunCount" to streamEngine.currentUnderrunCount,
+        "sampleRateHz" to sampleRateHz,
+        "alt" to format.alternateSetting,
+    )
+
     override fun pause() {
-        // See [paused]: substitutes silence immediately rather than draining real buffered
-        // audio out over up to UsbAudioTuning.RING_BUFFER_MS.
-        L.i("UsbAudioOutput: pause()")
+        val transientBuffering = usbAudioManager.isTransientBufferingPause()
+        val callerSource = usbAudioManager.currentPauseCallerSource()
+        L.i(
+            "UsbAudioOutput: pause() caller=$callerSource transientBuffering=$transientBuffering " +
+                "buffered=${ringBuffer.availableToRead()} framesWritten=$framesWritten " +
+                "framesOutput=${streamEngine.framesOutput}")
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            category = "usb_pause",
+            level = "INFO",
+            message = "UsbAudioOutput.pause() silence-hold (caller=$callerSource transient=$transientBuffering)",
+            fields = mapOf(
+                "callerSource" to callerSource,
+                "transientBuffering" to transientBuffering,
+                "activated" to activated,
+                "streaming" to streamEngine.streaming,
+                "hasConfiguredHardware" to hasConfiguredHardware,
+                "bufferedBytes" to ringBuffer.availableToRead(),
+                "framesWritten" to framesWritten,
+                "framesOutput" to streamEngine.framesOutput,
+                "urbsSubmitted" to streamEngine.currentUrbsSubmitted,
+                "urbsReaped" to streamEngine.urbsReaped,
+                "underrunCount" to streamEngine.currentUnderrunCount,
+                "sampleRateHz" to sampleRateHz,
+                "alt" to format.alternateSetting,
+            ),
+        )
         paused = true
         synchronized(activationLock) {
-            if (activated) {
-                stopStreamingThread()
-                activated = false
-                usbAudioManager.notifyStreamingStopped()
-                usbAudioManager.setDirectPlaybackActive(false)
-                // Manual mode (#31): the user has opted out of the courtesy release entirely --
-                // the interface stays claimed, hardware state untouched, so a later resume hits
-                // the fast ALREADY_CLAIMED && hasConfiguredHardware path above instantly, with no
-                // relock needed since nothing forced its state in the meantime. The user decides
-                // whether to hand it back via usbAudioManager.setManualClaim(false) instead.
-                if (!usbSettings.manualReleaseControl) {
-                    // Hand the interface back to Android after a short grace period (see
-                    // UsbAudioManager.releaseClaim's doc comment) rather than immediately -- a
-                    // quick pause/resume shouldn't pay the real hand-off cost, but genuinely
-                    // leaving playback paused should free the device for every other app.
-                    usbAudioManager.releaseClaim()
-                }
+            if (activated && !released) {
+                val teardownDelay =
+                    if (transientBuffering) {
+                        UsbAudioTuning.TRANSIENT_BUFFERING_TEARDOWN_MS
+                    } else {
+                        idlePauseTeardownMs
+                    }
+                scheduleIdleTeardownLocked(teardownDelay)
             }
         }
     }
@@ -835,99 +940,164 @@ class UsbAudioOutput(
      * on its next call, the same backpressure contract [write] already has for integer input.
      */
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+        val pos = buffer.position()
+        val limit = buffer.limit()
+        val rem = limit - pos
+        if (rem == 0) return true
         when (inputConversion) {
             InputConversion.NONE -> {
-                val written = ringBuffer.write(buffer)
+                if (rem < bytesPerFrame) {
+                    io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                        category = "pcm_buffer",
+                        level = "ERROR",
+                        message = "UsbAudioOutput rejected sub-frame NONE buffer ($rem < $bytesPerFrame)",
+                        fields = mapOf(
+                            "conversion" to inputConversion.name,
+                            "pos" to pos,
+                            "limit" to limit,
+                            "remaining" to rem,
+                            "bytesPerFrame" to bytesPerFrame,
+                            "channels" to channels,
+                            "sampleRateHz" to sampleRateHz,
+                        ),
+                    )
+                    throw AudioOutput.WriteException(android.media.AudioTrack.ERROR_BAD_VALUE, false)
+                }
+                val written = ringBuffer.write(buffer, bytesPerFrame)
                 framesWritten += written / bytesPerFrame
+                val remAfter = buffer.remaining()
+                if (remAfter in 1 until bytesPerFrame && (rem % bytesPerFrame != 0)) {
+                    io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                        category = "pcm_buffer",
+                        level = "ERROR",
+                        message = "UsbAudioOutput unaligned trailing NONE bytes ($remAfter / frameSize=$bytesPerFrame)",
+                        fields = mapOf(
+                            "conversion" to inputConversion.name,
+                            "posBefore" to pos,
+                            "remBefore" to rem,
+                            "remAfter" to remAfter,
+                            "bytesPerFrame" to bytesPerFrame,
+                            "channels" to channels,
+                            "sampleRateHz" to sampleRateHz,
+                        ),
+                    )
+                    throw AudioOutput.WriteException(android.media.AudioTrack.ERROR_BAD_VALUE, false)
+                }
                 return !buffer.hasRemaining()
             }
-            InputConversion.DROP_PADDING_BYTE -> return writeDroppingPaddingByte(buffer)
-            InputConversion.FLOAT_TO_INT -> {}
-        }
-
-        val subslot = format.subslotSize
-        val pos = buffer.position()
-        val limit = buffer.limit()
-        val availableFloats = (limit - pos) / 4
-        if (availableFloats == 0) return true
-
-        val neededBytes = availableFloats * subslot
-        if (floatConversionBuffer.size < neededBytes) {
-            floatConversionBuffer = ByteArray(neededBytes)
-        }
-
-        // ByteBuffer.getFloat(index) already reads in whatever order() the buffer is actually
-        // in -- there's no need to (and, critically, no correct way to) force a specific order
-        // first. An earlier version of this forced LITTLE_ENDIAN before reading when the buffer's
-        // real order was BIG_ENDIAN, which doesn't convert anything: it just re-reads the same
-        // big-endian bytes as if they were little-endian, byte-swapping every sample into
-        // garbage. Reading directly in the buffer's own order is both simpler and correct for
-        // either order.
-        val maxValue = (1L shl (subslot * 8 - 1)) - 1
-        val minValue = -(1L shl (subslot * 8 - 1))
-        var outIdx = 0
-        for (i in 0 until availableFloats) {
-            val floatPos = pos + i * 4
-            val raw = buffer.getFloat(floatPos)
-            val sample = (raw * (maxValue + 1)).toLong().coerceIn(minValue, maxValue)
-            for (b in 0 until subslot) {
-                floatConversionBuffer[outIdx + b] = ((sample shr (8 * b)) and 0xFF).toByte()
+            InputConversion.FLOAT_TO_INT -> {
+                val subslot = format.subslotSize
+                val maxValue = (1L shl (subslot * 8 - 1)) - 1
+                val minValue = -(1L shl (subslot * 8 - 1))
+                return writeConvertedSamples(buffer, inputSampleBytes = 4, outSubslot = subslot) { srcOff, outOff ->
+                    val raw = buffer.getFloat(srcOff)
+                    val sample = (raw * (maxValue + 1)).toLong().coerceIn(minValue, maxValue)
+                    for (b in 0 until subslot) {
+                        conversionBuffer[outOff + b] = ((sample shr (8 * b)) and 0xFF).toByte()
+                    }
+                }
             }
-            outIdx += subslot
+            InputConversion.DROP_PADDING_BYTE -> {
+                val subslot = format.subslotSize
+                val padding = 4 - subslot
+                return writeConvertedSamples(buffer, inputSampleBytes = 4, outSubslot = subslot) { srcOff, outOff ->
+                    for (b in 0 until subslot) {
+                        conversionBuffer[outOff + b] = buffer.get(srcOff + padding + b)
+                    }
+                }
+            }
+            InputConversion.PACK_24_TO_32 -> {
+                val subslot = format.subslotSize // 4
+                return writeConvertedSamples(buffer, inputSampleBytes = 3, outSubslot = subslot) { srcOff, outOff ->
+                    conversionBuffer[outOff] = 0
+                    conversionBuffer[outOff + 1] = buffer.get(srcOff)
+                    conversionBuffer[outOff + 2] = buffer.get(srcOff + 1)
+                    conversionBuffer[outOff + 3] = buffer.get(srcOff + 2)
+                }
+            }
         }
-
-        val writtenBytes = ringBuffer.write(ByteBuffer.wrap(floatConversionBuffer, 0, neededBytes))
-        // Maps bytes actually accepted by ringBuffer back to how many whole input floats that
-        // corresponds to (1 float in -> subslot bytes out, exactly), so only the floats that
-        // genuinely made it into the ring buffer are marked consumed -- the rest stay in
-        // [buffer] (position left where they start) for a retry on the next write() call,
-        // mirroring the plain integer path's existing backpressure contract above.
-        val consumedFloats = writtenBytes / subslot
-        buffer.position(pos + consumedFloats * 4)
-        framesWritten += consumedFloats / channels
-        return consumedFloats == availableFloats
     }
 
-    /**
-     * [buffer] holds [format]'s real content padded into a 4-byte-per-sample container, real
-     * bits at the top, zero-padding at the bottom (little-endian byte 0) -- see
-     * [InputConversion.DROP_PADDING_BYTE]'s doc comment. Dropping the bottom
-     * `4 - format.subslotSize` bytes of each 4-byte sample recovers the real value exactly: no
-     * scaling, rounding, or clamping needed, unlike [write]'s float path.
-     */
-    private fun writeDroppingPaddingByte(buffer: ByteBuffer): Boolean {
-        val subslot = format.subslotSize
-        val padding = 4 - subslot
+    private inline fun writeConvertedSamples(
+        buffer: ByteBuffer,
+        inputSampleBytes: Int,
+        outSubslot: Int,
+        writeSample: (srcOffset: Int, outOffset: Int) -> Unit,
+    ): Boolean {
         val pos = buffer.position()
         val limit = buffer.limit()
-        val availableSamples = (limit - pos) / 4
-        if (availableSamples == 0) return true
+        val rem = limit - pos
+        val inputFrameBytes = inputSampleBytes * channels
+        if (rem < inputFrameBytes) {
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                category = "pcm_buffer",
+                level = "ERROR",
+                message = "UsbAudioOutput rejected sub-frame ${inputConversion.name} buffer ($rem < $inputFrameBytes)",
+                fields = mapOf(
+                    "conversion" to inputConversion.name,
+                    "pos" to pos,
+                    "limit" to limit,
+                    "remaining" to rem,
+                    "inputFrameBytes" to inputFrameBytes,
+                    "channels" to channels,
+                    "sampleRateHz" to sampleRateHz,
+                ),
+            )
+            throw AudioOutput.WriteException(android.media.AudioTrack.ERROR_BAD_VALUE, false)
+        }
+        val availableFrames = rem / inputFrameBytes
+        val availableSamples = availableFrames * channels
+        if (availableFrames == 0) return true
 
-        val neededBytes = availableSamples * subslot
-        if (paddingDropBuffer.size < neededBytes) {
-            paddingDropBuffer = ByteArray(neededBytes)
+        val neededBytes = availableSamples * outSubslot
+        if (conversionBuffer.size < neededBytes) {
+            conversionBuffer = ByteArray(neededBytes)
         }
 
         var outIdx = 0
         for (i in 0 until availableSamples) {
-            val inOffset = pos + i * 4 + padding
-            for (b in 0 until subslot) {
-                paddingDropBuffer[outIdx + b] = buffer.get(inOffset + b)
-            }
-            outIdx += subslot
+            writeSample(pos + i * inputSampleBytes, outIdx)
+            outIdx += outSubslot
         }
 
-        val writtenBytes = ringBuffer.write(ByteBuffer.wrap(paddingDropBuffer, 0, neededBytes))
-        // Same backpressure contract as the plain and float paths above -- only samples that
-        // genuinely made it into ringBuffer are marked consumed.
-        val consumedSamples = writtenBytes / subslot
-        buffer.position(pos + consumedSamples * 4)
-        framesWritten += consumedSamples / channels
-        return consumedSamples == availableSamples
+        val writtenBytes = ringBuffer.write(ByteBuffer.wrap(conversionBuffer, 0, neededBytes), bytesPerFrame)
+        val consumedFrames = writtenBytes / bytesPerFrame
+        buffer.position(pos + consumedFrames * inputFrameBytes)
+        framesWritten += consumedFrames
+        if (consumedFrames == availableFrames && (rem % inputFrameBytes != 0)) {
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                category = "pcm_buffer",
+                level = "ERROR",
+                message = "UsbAudioOutput unaligned trailing ${inputConversion.name} bytes (${buffer.remaining()})",
+                fields = mapOf(
+                    "conversion" to inputConversion.name,
+                    "posBefore" to pos,
+                    "remBefore" to rem,
+                    "remAfter" to buffer.remaining(),
+                    "inputFrameBytes" to inputFrameBytes,
+                    "channels" to channels,
+                    "sampleRateHz" to sampleRateHz,
+                ),
+            )
+            throw AudioOutput.WriteException(android.media.AudioTrack.ERROR_BAD_VALUE, false)
+        }
+        return consumedFrames == availableFrames
     }
 
     override fun flush() {
         L.i("UsbAudioOutput: flush()")
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            category = "usb_flush",
+            level = "INFO",
+            message = "UsbAudioOutput.flush()",
+            fields = mapOf(
+                "bufferedBefore" to ringBuffer.availableToRead(),
+                "framesWrittenBefore" to framesWritten,
+                "framesOutputBefore" to streamEngine.framesOutput,
+                "sampleRateHz" to sampleRateHz,
+                "alt" to format.alternateSetting,
+            ),
+        )
         ringBuffer.clear()
         framesWritten = 0L
         streamEngine.resetPosition()
@@ -938,27 +1108,12 @@ class UsbAudioOutput(
     }
 
     override fun release() {
-        // See play()'s doc comment: lets a background activation still in flight for this
-        // instance (a track skip landing mid-relock) hand back its claim instead of starting a
-        // stream nothing will ever read from.
         released = true
         synchronized(activationLock) {
-            stopStreamingThread()
-            if (activated) {
-                activated = false
-                usbAudioManager.notifyStreamingStopped()
-                usbAudioManager.setDirectPlaybackActive(false)
-                // The player is genuinely done with this instance -- release immediately rather
-                // than waiting out the usual grace period, which exists only to absorb a quick
-                // pause/resume that this is specifically not.
-                usbAudioManager.releaseClaim(delayMs = 0)
-            }
+            teardownStreamLocked(releaseClaim = false, reason = "release")
+            L.i("UsbAudioOutput: release() -- retaining USB claim for the next track")
         }
-        // Not shutdownNow(): a task already running (an activation this release() landed in the
-        // middle of) still needs to finish and see [released] itself -- see play()'s doc comment.
-        // shutdown() just stops the (daemon, so harmless either way) thread from idling forever
-        // once it does, since one instance is constructed per sample rate and a long session can
-        // accumulate many.
+        idleTeardownExecutor.shutdown()
         activationExecutor.shutdown()
     }
 
@@ -977,6 +1132,22 @@ class UsbAudioOutput(
     override fun isOffloadedPlayback(): Boolean = false
 
     override fun getAudioSessionId(): Int = C.AUDIO_SESSION_ID_UNSET
+
+    /**
+     * A USB output is defined by the device-side negotiated format, not by upstream Media3
+     * metadata. Two consecutive tracks can carry different `Format` instances (different codec
+     * private data/timestamps) while resolving to exactly the same alt-setting, PCM encoding,
+     * sample rate and channel layout. Rebuilding in that case would needlessly surrender the
+     * interface and relock the DAC, so compare the real UAC-visible fields only.
+     */
+    override fun canReuseAudioOutput(
+        currentOutputConfig: AudioOutputProvider.OutputConfig,
+        newFormatConfig: AudioOutputProvider.FormatConfig,
+        newOutputConfig: AudioOutputProvider.OutputConfig,
+    ): Boolean =
+        currentOutputConfig.encoding == newOutputConfig.encoding &&
+            currentOutputConfig.sampleRate == newOutputConfig.sampleRate &&
+            currentOutputConfig.channelMask == newOutputConfig.channelMask
 
     override fun getSampleRate(): Int = sampleRateHz
 
@@ -1012,6 +1183,7 @@ class UsbAudioOutput(
      * back short of the user manually skipping the track.
      */
     override fun isStalled(): Boolean {
+        if (released) return true
         // play() just handed activateAndStream() off to activationExecutor and hasn't heard back
         // yet -- this is no longer the instantaneous window it used to be when play() ran that
         // dance inline (a genuine relock takes 1.6-2.9s on real hardware), so it has to be
@@ -1019,10 +1191,9 @@ class UsbAudioOutput(
         // see it. If activation goes on to fail, activating clears with activated still false,
         // and the check below catches it on the very next call -- same as before.
         if (activating) return false
-        // Not paused, but activateAndStream() never got the claim/clock lock back after the last
-        // pause() released it -- nothing will ever make lastUrbSubmittedAtMs move on its own in
-        // this state (streaming itself is false), so the check below alone would never catch it.
-        if (!paused && !activated) return true
+        // Not paused, but activateAndStream() never got the claim/clock lock back (or native
+        // stream thread stopped/never opened) -- nothing will ever drain ringBuffer in this state.
+        if (!paused && (!activated || !streamEngine.streaming)) return true
         return streamEngine.streaming &&
             (System.currentTimeMillis() - streamEngine.lastUrbSubmittedAtMs) > UsbAudioTuning.STALL_THRESHOLD_MS
     }
@@ -1070,13 +1241,9 @@ class UsbAudioOutput(
     private fun tearDownAfterFatalError() {
         synchronized(activationLock) {
             released = true
-            stopStreamingThread()
-            if (activated) {
-                activated = false
-                usbAudioManager.notifyStreamingStopped()
-                usbAudioManager.setDirectPlaybackActive(false)
-            }
+            teardownStreamLocked(releaseClaim = false, reason = "fatal_error")
         }
+        idleTeardownExecutor.shutdown()
         usbAudioManager.notifyStreamFatalError()
     }
 

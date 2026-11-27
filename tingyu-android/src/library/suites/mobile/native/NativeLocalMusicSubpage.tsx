@@ -37,6 +37,7 @@ import { hydrateNativeSongs } from '../../../../services/nativeLocalMetadata';
 import OperationPanel from '../../../../components/shared/OperationPanel';
 import type { NativePanelActionRow } from '../../../../types/nativePanels';
 import LocalSongActionSheet, { type LocalSongMenu } from './LocalSongActionSheet';
+import LocalLibraryManagementPanel from './LocalLibraryManagementPanel';
 import { NATIVE_TRACK_WINDOW, useNativeTrackLocator } from './useNativeTrackLocator';
 
 // src/library/suites/mobile/native/NativeLocalMusicSubpage.tsx
@@ -102,6 +103,7 @@ export default function NativeLocalMusicSubpage({
     const [path, setPath] = useState('');
     const [query, setQuery] = useState('');
     const [manageOpen, setManageOpen] = useState(false);
+    const [libraryManagement, setLibraryManagement] = useState<{ mode: 'songs' | 'removedSongs' | 'folders'; folderPath?: string } | null>(null);
     const [menu, setMenu] = useState<LocalSongMenu | null>(null);
     const [menuLiked, setMenuLiked] = useState<boolean | null>(null);
     const [favoriteCount, setFavoriteCount] = useState(0);
@@ -296,6 +298,7 @@ export default function NativeLocalMusicSubpage({
 
         childFolders.forEach(child => {
             actions[`open-folder:${child.path}`] = () => setPath(child.path);
+            actions['remove-folder:' + child.path] = () => setLibraryManagement({ mode: 'folders', folderPath: child.path });
         });
 
         const countLabel = isSongsTab
@@ -333,6 +336,8 @@ export default function NativeLocalMusicSubpage({
                     subtitle: `${child.count} 首歌曲 · ${child.path}`,
                     image: 'glyph:folder-open',
                     action: `open-folder:${child.path}`,
+                    secondary: 'remove-folder:' + child.path,
+                    secondaryLabel: '移除文件夹',
                 })),
             });
         }
@@ -472,7 +477,7 @@ export default function NativeLocalMusicSubpage({
 
     useNativePage(anchorRef, 'collection', interactive, model, boundActions);
 
-    if (!open && !manageOpen && !menu) return null;
+    if (!open && !manageOpen && !menu && !libraryManagement) return null;
 
     return (
         <>
@@ -493,6 +498,8 @@ export default function NativeLocalMusicSubpage({
                     ? (t('localMusicScanSettings.scopeFoldersSummary', { count: scanSettings.includeFolders.length }) || `指定 ${scanSettings.includeFolders.length} 个目录`)
                     : (t('localMusicScanSettings.scopeAll') || '全部可访问音频');
                 const items: NativePanelActionRow[] = [
+                    { id: 'batchRemove', label: '批量移除歌曲 / 文件夹', icon: 'list-checks' },
+                    { id: 'removedItems', label: '已移除歌曲及文件夹', hint: '恢复记录或重新导入', icon: 'archive-restore' },
                     isNativeScanning
                         ? {
                               id: 'cancelScan',
@@ -551,7 +558,11 @@ export default function NativeLocalMusicSubpage({
                         onClose={() => setManageOpen(false)}
                         onAction={(actionId) => {
                             setManageOpen(false);
-                            if (actionId === 'cancelScan') {
+                            if (actionId === 'batchRemove') {
+                                setLibraryManagement({ mode: 'songs' });
+                            } else if (actionId === 'removedItems') {
+                                setLibraryManagement({ mode: 'removedSongs' });
+                            } else if (actionId === 'cancelScan') {
                                 void cancelAndroidLocalAudioScan();
                             } else if (actionId === 'scanDevice') {
                                 if (isAndroidNativeRuntime()) {
@@ -577,7 +588,7 @@ export default function NativeLocalMusicSubpage({
                                         console.warn('[NativeLocalMusicSubpage] Manual file import failed:', error);
                                         setStatusMessage({
                                             type: 'error',
-                                            text: t('localMusic.importNotSupported'),
+                                            text: error instanceof Error ? error.message : t('localMusic.importNotSupported'),
                                         });
                                     }
                                 })();
@@ -590,6 +601,13 @@ export default function NativeLocalMusicSubpage({
                     />
                 );
             })()}
+
+            {libraryManagement && <LocalLibraryManagementPanel songs={props.localSongs} initialMode={libraryManagement.mode} folderPath={libraryManagement.folderPath}
+                onClose={() => setLibraryManagement(null)} onRescan={async () => {
+                    if (isAndroidNativeRuntime()) await homeActions.scanDeviceMusic();
+                    else await homeActions.refreshFolders();
+                    await props.onRefreshLocalSongs();
+                }} />}
 
             <input
                 ref={playlistInputRef}

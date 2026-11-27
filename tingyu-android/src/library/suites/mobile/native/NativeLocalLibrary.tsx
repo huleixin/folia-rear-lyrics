@@ -24,6 +24,7 @@ import { getFavoriteLocalPlaylist, setLocalSongIdFavorite } from '../../../../se
 import { openAddToPlaylistForSong } from '../../../../stores/useAddToPlaylistStore';
 import { LOCAL_MUSIC_UPDATED_EVENT } from '../../../../services/localMusicService';
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
+import LocalLibraryManagementPanel from './LocalLibraryManagementPanel';
 import LocalSongActionSheet, { type LocalSongMenu } from './LocalSongActionSheet';
 import { useLibraryInsights } from './useLibraryInsights';
 import { NATIVE_TRACK_WINDOW, useNativeTrackLocator } from './useNativeTrackLocator';
@@ -44,6 +45,7 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
     const insights=useLibraryInsights(props,'local','local');
     const local=useLibraryHomeLocal({localSongs:props.localSongs,localPlaylists:props.localPlaylists,catalog:props.localLibraryCatalog,activeRow:props.localMusicState.activeRow});
     const [tools,setTools]=useState(false),[path,setPath]=useState('');
+    const [management,setManagement]=useState<{folderPath?:string}|null>(null);
     const tree=useMemo(()=>buildMusicFolders(props.localSongs),[props.localSongs]);
     const folder=useMemo(()=>folderAt(tree,path),[tree,path]);
     const [query,setQuery]=useState('');
@@ -73,9 +75,9 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
         };
         window.addEventListener('keydown',back,true);return()=>window.removeEventListener('keydown',back,true);
     },[folder.path,local.activeSection.key,props.isInteractive]);
-    const actions:PageActions={tools:()=>setTools(true)};
+    const actions:PageActions={tools:()=>setTools(true),manage:()=>setManagement({})};
     const tailSections:PageSection[]=[];
-    const sections:PageSection[]=[{id:'local-sections',layout:'chips',items:local.sections.map(section=>{
+    const sections:PageSection[]=[{id:'management',layout:'chips',items:[{id:'manage',title:'本地资料库管理',action:'manage'}]},{id:'local-sections',layout:'chips',items:local.sections.map(section=>{
         actions[`local:${section.key}`]=()=>props.setLocalMusicState(previous=>({...previous,activeRow:section.row}));
         return{id:section.key,title:section.label,selected:section.key===local.activeSection.key,action:`local:${section.key}`};
     })}];
@@ -97,10 +99,12 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
         const children=Array.from(folder.children.values());
         cards=children.map(child=>({id:child.path,name:child.name,trackCount:child.count,description:child.path}));
         open=card=>setPath(String(card.id));
+        actions.removeFolder=()=>setManagement({folderPath:folder.path});
         actions.parent=()=>setPath(folder.path.split('/').slice(0,-1).join(''));
         actions.folderSongs=()=>props.homeResources.actions.openLocalGroup({id:`folder:${folder.path}`,name:folder.name||'全部本地音乐',type:'folder',songs:songsInFolder(folder)},props.onOpenGridView);
         actions.directSongs=()=>props.homeResources.actions.openLocalGroup({id:`folder-direct:${folder.path}`,name:folder.name||'未分类',type:'folder',songs:folder.songs},props.onOpenGridView);
         sections.push({id:'path',title:folder.path||'文件夹',layout:'chips',items:[
+            {id:'removeFolder',title:'移除文件夹',action:'removeFolder',disabled:!folder.path},
             {id:'parent',title:'上级文件夹',action:'parent',disabled:!folder.path},
             {id:'all',title:`查看全部 ${folder.count}`,action:'folderSongs',disabled:!folder.count},
             ...(folder.songs.length?[{id:'direct',title:`当前文件夹的歌曲 · ${folder.songs.length}`,action:'directSongs'}]:[]),
@@ -149,6 +153,7 @@ export default function NativeLocalLibrary(args:NativeHomeProps) {
             onOpen={open} sections={sections} tailSections={[...tailSections,...insights.sections]} filterQuery={query} onFilter={setQuery} extraActions={{...actions,...insights.actions}} emptyMessage={local.activeSection.emptyMessage}
             headingTrailing="tools" headingTrailingLabel={t('mobileLibrary.more')}/>
         {insights.panels}
+        {management&&<LocalLibraryManagementPanel songs={props.localSongs} folderPath={management.folderPath} onClose={()=>setManagement(null)} onRescan={async()=>{await props.homeResources.actions.scanDeviceMusic();}}/>}
         <AnimatePresence>{tools&&<MobileSheet title={t('mobileLibrary.importMusic')} onClose={()=>setTools(false)}><MobileLocalTools homeResources={props.homeResources}/></MobileSheet>}</AnimatePresence>
         {menu&&<LocalSongActionSheet menu={menu} liked={menuLiked}
             onClose={()=>setMenu(null)}

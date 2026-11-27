@@ -10,7 +10,22 @@
         android:smallScreens="true"
         android:xlargeScreens="true" />
 
-    <queries><package android:name="com.xiaomi.subscreencenter" /></queries>
+    <queries>
+        <package android:name="com.xiaomi.subscreencenter" />
+        <package android:name="com.vivo.car.networking" />
+        <package android:name="com.vivo.musicwidgetmix" />
+        <package android:name="com.vivo.car.vs" />
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.tim" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mqqapi" />
+        </intent>
+    </queries>
     <application
         android:name=".TingyuApplication"
         android:allowBackup="true"
@@ -102,6 +117,7 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     <receiver android:name=".playback.SleepTimerReceiver" android:exported="false" />
+    <receiver android:name="org.ostrichbat2k.usbdac.discovery.UsbPermissionReceiver" android:exported="false" />
     </application>
 
     <!-- Permissions -->

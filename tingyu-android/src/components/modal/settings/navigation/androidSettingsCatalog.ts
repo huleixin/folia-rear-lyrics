@@ -172,6 +172,7 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
         primarySubview: 'appearance',
         inlineScopes: [
             'interfaceAppearance',
+            'dockStyle',
             'playbackEntryView',
             'graphicsPerformance',
             'graphicsMotion',
@@ -182,6 +183,7 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
         ],
         entries: [
             entry('interface-theme', ['主题与外观', 'Interface theme'], section('appearance', 'interfaceAppearance'), '冰川 经典 浅色 深色 跟随系统 明暗模式 glacier theme'),
+            entry('dock-style', ['导航与播放器样式', 'Navigation & player style'], section('appearance', 'dockStyle'), '浮岛 归屿 导航与播放器样式 底栏样式 一体式 悬浮 迷你播放器 侧边导航 导航栏 dock style bottom bar island guiyu'),
             entry('interface-layout', ['界面布局', 'Interface layout'], section('general', 'playbackEntryView'), '播放后去哪 点击歌曲 播放器显示 留在列表 进入播放页 layout'),
             entry('motion', ['动画与性能', 'Motion & performance'], section('graphics', 'graphicsPerformance', 'graphicsMotion'), '帧率 FPS 静态模式 减少动态效果 渲染画质 分辨率 抗锯齿 原生模糊 性能', {
                 controls: [

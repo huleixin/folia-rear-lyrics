@@ -4,10 +4,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -28,7 +31,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -54,7 +57,10 @@ import kotlin.math.abs
     onExpandDragStart: (() -> Unit)? = null,
     onExpandDrag: (Float) -> Unit = {},
     onExpandDragEnd: (Float, Boolean) -> Unit = { _, _ -> },
-    onCoverBounds: (Rect)->Unit = {}, action: (String,Double)->Unit) {
+    onCoverBounds: (androidx.compose.ui.geometry.Rect)->Unit = {},
+    dockStyle: String = ChromeDockStyle.ISLAND,
+    embedded: Boolean = false,
+    action: (String,Double)->Unit) {
     val latestExpandStart by rememberUpdatedState(onExpandDragStart)
     val latestExpandDrag by rememberUpdatedState(onExpandDrag)
     val latestExpandEnd by rememberUpdatedState(onExpandDragEnd)
@@ -80,13 +86,34 @@ import kotlin.math.abs
     val playing=currentPlayback?.playing?:s.playing
     val ink=chromeColor(s.ink);val accent=chromeColor(s.accent)
     val cover=pageImage(s.cover)
-    // 与底栏同一份材质规范（vibrancy → blur → lens + 光学高光/内阴影），只在表面不透明度上
-    // 按内容密度加厚一档（MiniFill）：歌名/歌手/播放键要压住模糊背景，但折射与高光逻辑一致。
-    BoxWithConstraints(modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),ChromeGlassPresets.MiniFill)) {
+    val palette=LocalInterfacePalette.current
+    // 手机播放器行复用共享归屿底栏的磨砂面，平板播放器有独立面板。
+    val guiyuPadShape=RoundedCornerShape(18.dp)
+    val surfaceTouchBlocker=remember{MutableInteractionSource()}
+    val rootModifier=if(embedded){
+        modifier.testTag("guiyu-mini").clipToBounds()
+    }else if(dockStyle==ChromeDockStyle.GUIYU){
+        modifier.testTag("pad-guiyu-mini")
+    }else modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),ChromeGlassPresets.MiniFill)
+    BoxWithConstraints(rootModifier) {
+    if(!embedded&&dockStyle==ChromeDockStyle.GUIYU){
+        Box(
+            Modifier.fillMaxSize()
+                .guiyuFrosted(backdrop,s.light,guiyuPadShape)
+                .clickable(interactionSource=surfaceTouchBlocker,indication=null){}
+        )
+    }
     val spacing=miniPlayerSpacing(maxWidth.value)
-    val pad=LocalPadWindow.current.expanded
+    val pad=if(embedded)false else LocalPadWindow.current.expanded
     val padSeekWidth=(maxWidth*.34f).coerceIn(200.dp,420.dp)
-    Row(Modifier.fillMaxSize().padding(horizontal=6.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxSize().padding(
+            start=if(embedded)2.dp else 6.dp,
+            end=if(embedded)2.dp else 6.dp,
+            bottom=if(embedded)0.dp else 3.dp
+        ),
+        verticalAlignment=Alignment.CenterVertically
+    ) {
         val scope=rememberCoroutineScope();val offset=remember{Animatable(0f)}
         var dx by remember{mutableFloatStateOf(0f)};var width by remember{mutableFloatStateOf(1f)}
         val latestAction by rememberUpdatedState(action)
@@ -114,29 +141,34 @@ import kotlin.math.abs
                 // 左上角正好落进圆角被裁掉 —— 看起来就是「封面偏左、缺一角」。
                 // 只给封面本体让出 10.dp，不动整条的高度/宽度、玻璃效果、按钮与圆角；
                 // padding 放在 size 之前，34.dp 的封面尺寸与 10.dp 圆角保持不变。
-                Box(Modifier.padding(start=10.dp).size(if(pad)48.dp else 34.dp).onGloballyPositioned { onCoverBounds(it.boundsInRoot()) }.clip(RoundedCornerShape(MiniPlayerCoverRadiusDp.dp)).background(accent.copy(alpha=.2f)),contentAlignment=Alignment.Center) {
+                Box(Modifier.padding(start=if(embedded)2.dp else 10.dp).size(if(embedded)42.dp else if(pad)48.dp else 34.dp).onGloballyPositioned { onCoverBounds(it.boundsInRoot()) }.clip(RoundedCornerShape(if(embedded)12.dp else MiniPlayerCoverRadiusDp.dp)).background(accent.copy(alpha=.2f)),contentAlignment=Alignment.Center) {
                     ChromeGlyph("music",if(s.light)ink else ink.copy(alpha=.7f))
                     if(s.cover.isNotBlank())AsyncImage(model=cover,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                 }
-                Spacer(Modifier.width(spacing.gap.dp))
+                Spacer(Modifier.width(if(embedded)10.dp else spacing.gap.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(s.title,color=ink,fontSize=13.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(s.title,color=ink,fontSize=if(embedded)14.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                     MiniPlayerSubtitle(
                         s = s,
                         timeline = timeline,
                         minimal = minimal,
                         color = if(s.light)LocalInterfacePalette.current.muted else ink.copy(alpha=.65f),
+                        fontSize = if(embedded)11 else 10,
                     )
                 }
             }
         }
         if(pad)ChromeButton("喜欢 / 取消喜欢",enabled=!s.disabled,size=46.dp,onClick={action("padLike",0.0)}){PageIcon("heart",ink,Modifier.size(23.dp))}
         if(pad)ChromeButton("上一首",enabled=!s.disabled&&s.canPrevious,size=46.dp,onClick={action("previous",0.0)}){ChromeGlyph("previous",ink,Modifier.size(23.dp))}
-        ChromeButton(s.label(if(playing)"pause" else "play",if(playing)"暂停" else "播放"),enabled=!s.disabled,size=42.dp,reduced=s.reducedMotion,onClick={action("toggle",0.0)}) {
-            ChromeProgressRing(transportTimeline,Modifier.size(34.dp),ink);ChromeGlyph(if(playing)"pause" else "play",ink,Modifier.size(19.dp))
+        ChromeButton(s.label(if(playing)"pause" else "play",if(playing)"暂停" else "播放"),enabled=!s.disabled,size=if(embedded)40.dp else 42.dp,reduced=s.reducedMotion,onClick={action("toggle",0.0)}) {
+            if(embedded){
+                ChromeGlyph(if(playing)"pause" else "play",ink,Modifier.size(20.dp))
+            }else{
+                ChromeProgressRing(transportTimeline,Modifier.size(34.dp),ink);ChromeGlyph(if(playing)"pause" else "play",ink,Modifier.size(19.dp))
+            }
         }
         if(pad)ChromeButton("下一首",enabled=!s.disabled&&s.canNext,size=46.dp,onClick={action("next",0.0)}){ChromeGlyph("next",ink,Modifier.size(23.dp))}
-        ChromeButton(s.label("queue","播放队列"),size=spacing.queue.dp,reduced=s.reducedMotion,onClick={action("queue",0.0)}) {ChromeGlyph("queue",ink,Modifier.size(24.dp))}
+        ChromeButton(s.label("queue","播放队列"),size=if(embedded)40.dp else spacing.queue.dp,reduced=s.reducedMotion,onClick={action("queue",0.0)}) {ChromeGlyph("queue",ink,Modifier.size(if(embedded)20.dp else 24.dp))}
         if(pad)Box(Modifier.width(padSeekWidth).padding(horizontal=18.dp)){ChromeSeek(s,transportTimeline,accent,ink,action)}
     }
     }
@@ -178,9 +210,10 @@ private fun MiniPlayerSubtitle(
     timeline: ChromeTimeline?,
     minimal: MinimalPlayerRuntime?,
     color: Color,
+    fontSize: Int,
 ) {
     if (minimal == null) {
-        Text(s.artist, color = color, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.artist, color = color, fontSize = fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
     val projectionFlow = remember(minimal) { minimal.state.miniLyricProjections() }
@@ -296,7 +329,7 @@ private fun MiniPlayerSubtitle(
             Text(
                 text = displayText,
                 color = color,
-                fontSize = 10.sp,
+                fontSize = fontSize.sp,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -320,7 +353,7 @@ private fun MiniPlayerSubtitle(
             Text(
                 text = displayText,
                 color = color,
-                fontSize = 10.sp,
+                fontSize = fontSize.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier

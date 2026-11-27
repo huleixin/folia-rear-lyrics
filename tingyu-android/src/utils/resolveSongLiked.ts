@@ -1,4 +1,5 @@
 import { omni } from '../services/onlineMusic/omni';
+import { resolveOptimisticFavorite } from '../services/library/optimisticFavorites';
 import type { SongResult } from '../types';
 import { isLocalPlaybackSong, isNavidromePlaybackSong, resolveNavidromePlaybackCarrier } from './appPlaybackGuards';
 
@@ -23,12 +24,14 @@ export const resolveSongLiked = (
     if (!song) {
         return false;
     }
+    let baseLiked = false;
     if (isLocalPlaybackSong(song)) {
-        return isLocalSongLiked(song);
-    }
-    if (isNavidromePlaybackSong(song)) {
+        baseLiked = isLocalSongLiked(song);
+    } else if (isNavidromePlaybackSong(song)) {
         const navidromeSong = resolveNavidromePlaybackCarrier(song);
-        return navidromeSong ? starredNavidromeSongIds.has(navidromeSong.navidromeData.id) : false;
+        baseLiked = navidromeSong ? starredNavidromeSongIds.has(navidromeSong.navidromeData.id) : false;
+    } else {
+        baseLiked = omni.isSongLiked(song, likedSongIds);
     }
-    return omni.isSongLiked(song, likedSongIds);
+    return resolveOptimisticFavorite(song, baseLiked);
 };

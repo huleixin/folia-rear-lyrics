@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,14 +42,19 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,6 +89,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private val brandLaunch = (web.context as? io.github.huleixin.tingyu.MainActivity)?.brandLaunch ?: BrandLaunchState()
     private var appearanceStyle by mutableStateOf(InterfaceAppearance.style(web.context))
     private var appearanceMode by mutableStateOf(InterfaceAppearance.mode(web.context))
+    private var dockStyle by mutableStateOf(ChromeDockStyle.style(web.context))
+    fun updateDockStyle(style: String) {
+        ChromeDockStyle.save(web.context, style)
+        dockStyle = ChromeDockStyle.style(web.context)
+    }
+    fun dockStyleId(): String = dockStyle
     // 极简播放页第一阶段：数据全部来自既有播放器与统一歌词交付点，命令走同一条动作总线。
     private val minimal = io.github.huleixin.tingyu.minimal.MinimalPlayerRuntime.get(web.context)
     private val minimalCommands = io.github.huleixin.tingyu.minimal.BridgeMinimalCommands(
@@ -203,15 +215,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     }
     private var nativeSettings by mutableStateOf<NativeSettingsDestination?>(null)
     private var nativeSettingsLayerHeld by mutableStateOf(false)
-    private val releaseNativeSettingsLayer=Runnable{nativeSettingsLayerHeld=false}
     private fun showNativeSettings(value:NativeSettingsDestination){
-        web.removeCallbacks(releaseNativeSettingsLayer);nativeSettingsLayerHeld=true;nativeSettings=value
+        nativeSettingsLayerHeld=true;nativeSettings=value
     }
     private fun closeNativeSettings(){
         if(nativeSettings==null)return
         nativeSettings=null
-        web.removeCallbacks(releaseNativeSettingsLayer)
-        web.postDelayed(releaseNativeSettingsLayer,if(reducedMotion)0L else TingYuMotion.PushMs.toLong())
     }
     fun openLyricsSettings(mode:String):Boolean {
         if(!active||!focused||host?.isAttachedToWindow!=true||pendingStageEntry||stageExit.active)return false
@@ -355,6 +364,19 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         stageExit.begin(retained.lastBrowsing(),nativeMinimal,reply)
     }
     private var playerCollapseSettled = false
+    private var nativeStatusToast by mutableStateOf<NativeStatusToastState?>(null)
+    private var statusToastSeq = 0L
+    fun showStatusToast(type: String, text: String, persistent: Boolean) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            clearStatusToast()
+            return
+        }
+        nativeStatusToast = NativeStatusToastState(type = type, text = trimmed, token = ++statusToastSeq, persistent = persistent)
+    }
+    fun clearStatusToast() {
+        nativeStatusToast = null
+    }
     private var presented by mutableStateOf<NativePage?>(null)
     private var pageTarget=""
     private var entryKey=""
@@ -385,12 +407,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         val found=retained.find(destination,selectedTab,entryKey.ifEmpty{pageTarget})
         if(found!=null){recordMotion(found.key);presented=found;return}
-        // 兜底（2026-11-05 68567）：retained.find 是按 key 前缀/选中 tab 的启发式查找，
-        // 与本次会话刚受理的包不一致时会返回 null —— presented 一旦留下空值，屏幕就只剩
-        // WebView 副本，用户看到的就是「原生页没上屏、整页还是 WebView」。pages[destination]
-        // 是当前路由刚被受理的权威包，直接用它，绝不让当前路由的页面缺席。
+        // A cached adapter may still carry an earlier settings child or collection.
+        // Only a packet from this navigation can fill a retained lookup miss.
         val live=pages[destination]
-        if(live!=null&&live.enabled){recordMotion(live.key);presented=live}
+        if(live!=null&&nativePageReady(live)&&pageBelongsToRoute(
+                live,destination,selectedTab,pageTarget,pageNavigations[destination].orEmpty(),navigation
+            )){
+            recordMotion(live.key);presented=live
+        }
         // A first visit keeps its outgoing native composition until the incoming
         // model arrives; never replay a boot/index screen during ordinary navigation.
     }
@@ -564,7 +588,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         if(routeChanged && panelHost.panel != null) panelHost.dismissFromHost()
         if(routeChanged){
             if(nativeSettings?.kind == "announcements") io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).closeCenter(false)
-            nativeSettings=null;nativeSettingsLayerHeld=false;web.removeCallbacks(releaseNativeSettingsLayer)
+            nativeSettings=null;nativeSettingsLayerHeld=false
         }
         syncWebBackground()
         pageTarget=value.optString("pageTarget");entryKey=value.optString("entryKey");reducedMotion=value.optBoolean("reducedMotion")
@@ -815,7 +839,16 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         var playerPanelOrigin by remember(configuration.screenWidthDp, configuration.screenHeightDp) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var playerOrigin by remember(configuration.screenWidthDp, configuration.screenHeightDp){mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)}
-        LaunchedEffect(destination, pendingStageEntry) { if(destination!="stage"&&!pendingStageEntry) { playerOrigin=null;playerPanelOrigin=null } }
+        var guiyuStageAnchor by remember(configuration.screenWidthDp, configuration.screenHeightDp) {
+            mutableStateOf<Float?>(null)
+        }
+        LaunchedEffect(destination, pendingStageEntry, stageExit.active) {
+            if(destination!="stage"&&!pendingStageEntry&&!stageExit.active) {
+                playerOrigin=null
+                playerPanelOrigin=null
+                guiyuStageAnchor=null
+            }
+        }
         LaunchedEffect(destination, returningFromSettings) {
             if(destination=="stage"&&returningFromSettings) {
                 delay(TingYuMotion.PushMs.toLong())
@@ -832,8 +865,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         val playerPanelScope = rememberCoroutineScope()
         val playerPanel = remember { io.github.huleixin.tingyu.minimal.PlayerPanelState(playerPanelScope) }
         SideEffect { playerPanel.useClassicMotion(!immersiveStyle) }
-        LaunchedEffect(destination, pendingStageEntry) {
-            if (destination != "stage" && !pendingStageEntry) {
+        LaunchedEffect(destination, pendingStageEntry, stageExit.active) {
+            if (destination != "stage" && !pendingStageEntry && !stageExit.active) {
                 playerPanel.reset(); playerCollapseSettled = false
             }
         }
@@ -1103,13 +1136,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             // Arm the handoff only when the exit clock has actually landed. Arming it at the
             // start would make the bar jump to full presence on the first exit frame.
             var navStageHandoff by remember { mutableStateOf(false) }
-            LaunchedEffect(stageExit.lastFinished, destination, navTarget) {
-                if (stageExit.lastFinished) navStageHandoff = navTarget
-                else if (destination == "stage") navStageHandoff = false
+            LaunchedEffect(stageExit.lastFinished, stageExit.active) {
+                navStageHandoff = stageExit.lastFinished && !stageExit.active && navTarget
             }
             val navPhase = rememberFooterPresencePhase(navPresence)
-            LaunchedEffect(navStageHandoff, navPhase.value, stageExit.active) {
-                if (navStageHandoff && !stageExit.active && navPhase.value == FooterPresencePhase.SETTLED) navStageHandoff = false
+            LaunchedEffect(navStageHandoff, navPhase.value, stageExit.active, navTarget) {
+                if (navStageHandoff && !stageExit.active && (!navTarget || navPhase.value == FooterPresencePhase.SETTLED)) navStageHandoff = false
             }
             val miniPresence = animateFloatAsState(
                 targetValue = if (miniTarget || playerPanel.dragging) 1f else 0f,
@@ -1137,14 +1169,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             // from the footer's own zero-to-one entry tween after the route commits, or the
             // bar vanishes and slides in again (the visible "pop" at the end of the exit).
             var miniStageHandoff by remember { mutableStateOf(false) }
-            LaunchedEffect(stageExit.lastFinished, destination, miniTarget) {
-                if (stageExit.lastFinished) miniStageHandoff = miniTarget
-                else if (destination == "stage") miniStageHandoff = false
+            LaunchedEffect(stageExit.lastFinished, stageExit.active) {
+                miniStageHandoff = stageExit.lastFinished && !stageExit.active && miniTarget
             }
             // Release the handoff only after the footer's own presence has caught up, so
             // the next ordinary footer transition keeps its original slide.
-            LaunchedEffect(miniStageHandoff, miniPhase.value, playerPanel.initialized, stageExit.active) {
-                if (miniStageHandoff && !stageExit.active && !playerPanel.initialized && miniPhase.value == FooterPresencePhase.SETTLED) miniStageHandoff = false
+            LaunchedEffect(miniStageHandoff, miniPhase.value, playerPanel.initialized, stageExit.active, miniTarget) {
+                if (miniStageHandoff && !stageExit.active && !playerPanel.initialized &&
+                    (!miniTarget || miniPhase.value == FooterPresencePhase.SETTLED)) miniStageHandoff = false
             }
             fun miniVisualPresence() = when {
                 minimalBase -> minimalMorph?.miniAlpha() ?: immersiveMorph.miniAlpha()
@@ -1156,18 +1188,63 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val miniVisibleDuringWebExit by remember(exitProgress) { derivedStateOf(structuralEqualityPolicy()) {
                 stageExit.active && !stageExit.minimal && miniExitPresence() > 0.001f
             } }
-            val pageFooterTops=if(footerHiddenForIme)emptyList()else listOf("nav","mini").mapNotNull{id->
+            val guiyuDock = dockStyle == ChromeDockStyle.GUIYU && !webOverlay && width < 840f
+            val guiyuStageFreeze = guiyuDock && guiyuStageAnchor != null &&
+                (stageRoute || stageExit.active || playerPanel.dragging || navStageHandoff)
+            fun guiyuNavProgress() = when {
+                stageExit.active && !navTarget -> 0f
+                navStageHandoff && !minimalBase && navTarget -> 1f
+                else -> navVisualPresence()
+            }
+            fun guiyuPlayerProgress() = if (guiyuStageFreeze) 1f else miniVisualPresence()
+            fun guiyuPanelRect(nav: Float = if (guiyuStageFreeze) guiyuStageAnchor ?: 0f else guiyuNavProgress()) =
+                GuiyuDockLayout.panelRect(width, height, safeBottom, guiyuPlayerProgress(), nav)
+            val miniStageOpacity = remember(immersiveStyle,immersiveMorph,minimalMorph,playerReveal) { derivedStateOf {
+                if(destination=="stage") { if(immersiveStyle)immersiveMorph.miniAlpha() else if(minimalMorph!=null)minimalMorph.miniAlpha() else (1f-playerReveal.value*4f).coerceIn(0f,1f) } else 1f
+            } }
+            fun guiyuMiniOpacity() = NativeFooterLayout.miniPresenceAlpha(destination,miniVisualPresence(),settingsFromStage) *
+                (if(minimalBase || stageExit.active)1f else miniStageOpacity.value)
+            fun guiyuPanelOpacity() = maxOf(guiyuNavProgress(), guiyuMiniOpacity())
+            val panelOpacity by rememberUpdatedState { guiyuPanelOpacity() }
+            val guiyuPanelVisible by remember { derivedStateOf { panelOpacity() > .001f } }
+            fun guiyuPageFooterTop(shown: NativePage): List<Float> {
+                if (footerHiddenForIme) return emptyList()
+                val artist = shown.key.startsWith("collection:artist:")
+                val settingsIndex = shown.key == "settings:index"
+                fun hasSurface(id: String) =
+                    NativeFooterLayout.visible(id, shown.id, shown.id == "collection", width, artist, settingsIndex) &&
+                        (retainedFooter[id] != null || displayedSurfaces.any { it.id == id && it.enabled } ||
+                            ChromeBootSeed.shouldSeed(id, shown.id, firstHomeFrame, webOverlay, liveChrome))
+                val nav = hasSurface("nav")
+                val player = hasSurface("mini")
+                if (!nav && !player) return emptyList()
+                val panel = GuiyuDockLayout.panelRect(width, height, safeBottom, if (player) 1f else 0f, if (nav) 1f else 0f)
+                return listOf(panel.top * density.density)
+            }
+            val pageFooterTops=if(guiyuDock||footerHiddenForIme)emptyList()else listOf("nav","mini").mapNotNull{id->
                 if(!NativeFooterLayout.bottomBar(id,width))return@mapNotNull null
                 val footerRoute = if (stageRoute) browsingRoute else destination
                 val hasSurface = visible.any { it.id == id } ||
                     (stageRoute && retainedFooter[id] != null) ||
                     ChromeBootSeed.shouldSeed(id, footerRoute, firstHomeFrame, webOverlay, liveChrome)
-                if(hasSurface && NativeFooterLayout.visible(id,footerRoute,footerDetail,width,artist=isArtistRoute,settingsRoot=settingsRoot))
-                    chromeFooterRect(id,width,height,safeTop,safeBottom,density.density,keyboardPx,footerDetail).top*density.density
-                else null
+                if(!hasSurface || !NativeFooterLayout.visible(id,footerRoute,footerDetail,width,artist=isArtistRoute,settingsRoot=settingsRoot))return@mapNotNull null
+                val topDp = chromeFooterRect(id,width,height,safeTop,safeBottom,density.density,keyboardPx,footerDetail).top
+                topDp*density.density
             }
             val bootId=if(destination=="home"&&selectedTab==1)"library"else if(destination in setOf("home","collection","search","settings"))destination else "home"
             val bootPage=remember(bootId,width,height,safeTop,safeBottom){cache.page(bootId,width,height,safeTop).copy(safeBottom=safeBottom)}
+            val routePage = nativeSettings?.page(page ?: bootPage, width, height) ?: underlayPage
+            val nativePageBrush = Brush.verticalGradient((routePage ?: bootPage).surfaceColors())
+            val routeTransition = updateTransition(routePage, label = "native-route")
+            val settingsInTransition = routeTransition.currentState?.id == "settings" || routePage?.id == "settings"
+            val settingsMoving = settingsInTransition &&
+                (routeTransition.isRunning || routeTransition.currentState?.key != routePage?.key)
+            LaunchedEffect(routeTransition.isRunning, routeTransition.currentState?.key, nativeSettings) {
+                if (nativeSettings == null && !routeTransition.isRunning &&
+                    NativeSettingsDestination.fromKey(routeTransition.currentState?.key.orEmpty()) == null) {
+                    nativeSettingsLayerHeld = false
+                }
+            }
             if (brandLaunch.active && !startupWarmupDone) {
                 StartupSurfaceWarmup(
                     cache = cache,
@@ -1201,6 +1278,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     ((destination == "stage" && !composeOwnsMinimalEntry) || (stageExit.active && !nativeMinimalCollapse))
                 val webStagePixelsVisible = webOwnsRoutePixels(destination, webOverlay, stageExit.active) && !nativeMinimalCollapse &&
                     (!composeOwnsMinimalEntry || !minimalBound)
+                if (settingsInTransition) {
+                    Box(Modifier.fillMaxSize().zIndex(-2f).background(Brush.verticalGradient(palette.settingsBackgrounds)))
+                }
                 Box(Modifier.fillMaxSize().zIndex(if(brandLaunch.active)100f else if((destination=="stage"&&!composeOwnsMinimalEntry)||webOverlay||stageExit.active&&!nativeMinimalCollapse){if(stageDirectMorph)2.2f else if(destination=="stage"&&!stageAboveMinimal).5f else 1.25f}else -1f)
                     .graphicsLayer { alpha = if(brandLaunch.active)brandAlpha.value else 1f }
                     .then(if(brandLaunch.active)Modifier.background(palette.launch)else Modifier)
@@ -1233,7 +1313,16 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 androidx.compose.animation.SharedTransitionLayout {
                 val sharedScope=this
                 val splitSettingsKey = PadWindow(width, height).settingsDualPane
-                AnimatedContent(nativeSettings?.page(page?:bootPage,width,height)?:underlayPage,modifier=Modifier.fillMaxSize().zIndex(1f),
+                routeTransition.AnimatedContent(modifier=Modifier.fillMaxSize().zIndex(1f)
+                    .then(if (settingsInTransition) Modifier.clipToBounds() else Modifier)
+                    .then(if (guiyuDock && !stageRoute && !stageExit.active && !footerHiddenForIme &&
+                        destination in setOf("home", "collection", "search")) Modifier.drawWithContent {
+                        if (guiyuPanelOpacity() > .001f) {
+                            val edge = guiyuPanelRect().top.dp.toPx().coerceIn(0f, size.height)
+                            clipRect(top = edge) { drawRect(nativePageBrush) }
+                            clipRect(bottom = edge) { this@drawWithContent.drawContent() }
+                        } else drawContent()
+                    } else Modifier),
                     contentKey={candidate->
                         when {
                             candidate==null -> "stage"
@@ -1253,25 +1342,39 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         val position=tween<IntOffset>(TingYuMotion.PushMs,easing=ease)
                         val opaqueSettingsEntry=from=="stage"&&to.startsWith("settings:")&&(stageVisible||settingsDrawHandoff!=null)
                         val minimalSettingsReturn=returningFromSettings&&playerPresentation=="minimal"&&!stageVisible
-                        (when(NativeMotionPolicy.kind(from,to,NativeSettingsDestination.returning(from,to,backwards),motionReduced||(returningFromSettings&&!minimalSettingsReturn)||opaqueSettingsEntry||stageExit.suppressReturnMotion&&from=="stage")){
-                            NativeMotionKind.NONE->EnterTransition.None togetherWith ExitTransition.None
-                            NativeMotionKind.STAGE->when {
-                                from=="stage"&&to.startsWith("settings:")&&!opaqueSettingsEntry ->
-                                    (slideInHorizontally(position){travel}+fadeIn(tween(TingYuMotion.PushMs,easing=ease))) togetherWith ExitTransition.None
-                                from.startsWith("settings:")&&to=="stage"&&minimalSettingsReturn ->
-                                    (EnterTransition.None togetherWith (slideOutHorizontally(tween(220,easing=ease)){travel}+fadeOut(tween(200,easing=ease)))).apply{targetContentZIndex=-1f}
-                                else ->
-                                    fadeIn(tween(140,easing=ease)) togetherWith fadeOut(tween(if(to=="stage")1 else 100,delayMillis=if(to=="stage")520 else 0,easing=ease))
+                        val back = NativeSettingsDestination.returning(from,to,backwards)
+                        val kind = NativeMotionPolicy.kind(from,to,back,motionReduced||(returningFromSettings&&!minimalSettingsReturn)||opaqueSettingsEntry||stageExit.suppressReturnMotion&&from=="stage")
+                        val settings = initialState?.id == "settings" || targetState?.id == "settings"
+                        (if (settings && kind != NativeMotionKind.NONE) {
+                            // Keep one opaque page over the other. The page at the front owns the
+                            // horizontal movement for the entire push or pop.
+                            if (kind == NativeMotionKind.POP || to == "stage") {
+                                (EnterTransition.None togetherWith slideOutHorizontally(tween(220,easing=ease)){travel})
+                                    .apply { targetContentZIndex = -1f }
+                            } else {
+                                val entering = if (kind == NativeMotionKind.TAB) {
+                                    slideInHorizontally(tween(TingYuMotion.TabInMs,easing=ease)){tabTravel}
+                                } else slideInHorizontally(position){travel}
+                                entering togetherWith ExitTransition.KeepUntilTransitionsFinished
                             }
+                        } else when(kind){
+                            NativeMotionKind.NONE->EnterTransition.None togetherWith ExitTransition.None
+                            NativeMotionKind.STAGE->fadeIn(tween(140,easing=ease)) togetherWith fadeOut(tween(if(to=="stage")1 else 100,delayMillis=if(to=="stage")520 else 0,easing=ease))
                             NativeMotionKind.TAB->(slideInHorizontally(tween(TingYuMotion.TabInMs,easing=ease)){tabTravel}+fadeIn(tween(TingYuMotion.TabInMs,easing=ease))) togetherWith (slideOutHorizontally(tween(TingYuMotion.TabOutMs,easing=ease)){-tabTravel}+fadeOut(tween(TingYuMotion.TabOutMs,easing=ease)))
                             NativeMotionKind.PUSH->(slideInHorizontally(position){travel}+fadeIn(tween(TingYuMotion.PushMs,easing=ease))) togetherWith (slideOutHorizontally(position){-travel/3}+fadeOut(tween(200,easing=ease)))
                             NativeMotionKind.POP->((slideInHorizontally(tween(220,easing=ease)){-travel/3}+fadeIn(tween(220,easing=ease))) togetherWith (slideOutHorizontally(tween(220,easing=ease)){travel}+fadeOut(tween(200,easing=ease)))).apply{targetContentZIndex=-1f}
                         }).using(null)
-                    },label="native-route") { shown ->
+                    }) routeContent@ { shown ->
                 // 空态也占满整屏（透明）：two states same size —— AnimatedContent 的
                 // SizeTransform 没有尺寸差可动画，首页退场就不会被缩成小卡片（拖影）。
                 if(shown==null){Box(Modifier.fillMaxSize())}
                 if(shown!=null) {
+                    val isCurrent = shown.key == routePage?.key
+                    val needsSettingsBacking = shown.id == "settings" && settingsMoving
+                    Box(Modifier.fillMaxSize().then(
+                        if (needsSettingsBacking) Modifier.background(Brush.verticalGradient(palette.settingsBackgrounds)) else Modifier
+                    )) {
+                    CompositionLocalProvider(LocalWebOverlayActive provides (webOverlay || !isCurrent)) {
                     val nativeKind=NativeSettingsDestination.fromKey(shown.key)
                     if(nativeKind!=null){
                         CompositionLocalProvider(LocalSettingsSafeInsets provides SettingsSafeInsets(safeTop,safeBottom)){
@@ -1285,9 +1388,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     val coverRoute=NativeMotionPolicy.pageRouteKey(shown.key)
                     val coverDestination=remember(coverRoute){coverSelection.enter(coverRoute,backwards)}
                     CompositionLocalProvider(
-                        LocalWebOverlayActive provides webOverlay,
-                        LocalCoverScope provides CoverScope(sharedScope,this,coverRoute,coverSelection,coverDestination),
-                        LocalDetailReveal provides rememberDetailReveal(this)
+                        LocalCoverScope provides CoverScope(sharedScope,this@routeContent,coverRoute,coverSelection,coverDestination),
+                        LocalDetailReveal provides rememberDetailReveal(this@routeContent)
                     ) {
                     // 页面实例与保存态都按**路由**归并：同一路由的模型更新只重组，不换实例、
                     // 不丢滚动位置；LRU 记账也按路由，避免模型 key 每次变化都把状态挤出去。
@@ -1302,7 +1404,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     if(scale.isFinite()&&scale>0) savedPages.SaveableStateProvider(shownRoute) {
                         val pageTopPx=shown.rect.top*scale
                         val pageHeightPx=nativePageHeightPx(shown.id,shown.document!=null,shown.rect.height*scale,pageTopPx,rootPx)
-                        val pageBottomPx=nativePageBottomClearance(pageTopPx,pageHeightPx,pageFooterTops,12f*density.density)
+                        val footerTops = if (guiyuDock) guiyuPageFooterTop(shown) else pageFooterTops
+                        val pageBottomPx=nativePageBottomClearance(pageTopPx,pageHeightPx,footerTops,12f*density.density)
                         val placement=Modifier.offset{IntOffset((shown.rect.left*scale).roundToInt(),pageTopPx.roundToInt())}
                             .size(with(density){(shown.rect.width*scale).toDp()},with(density){pageHeightPx.toDp()})
                             .drawWithContent {
@@ -1316,7 +1419,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             }
                         CompositionLocalProvider(LocalNativePageBottomPx provides pageBottomPx,
                             LocalGlobalSettingsModalHostActive provides true,
-                            LocalSettingsTraceIdentity provides SettingsTraceIdentity(destination,shown.session,shown.key,navigation,!pendingStageEntry&&destination=="settings")) {
+                            LocalSettingsTraceIdentity provides SettingsTraceIdentity(destination,shown.session,shown.key,navigation,isCurrent&&!settingsMoving&&!pendingStageEntry&&destination=="settings")) {
                         val shownLibrary=if(selectedTab==1)pages["home"]?.takeIf{it.enabled&&it.key.startsWith("library:")&&pageNavigations["home"]==navigation}
                             ?:retained.find("home",1,"") else null
                         if (shown.id == "settings" && shown.enabled && shown.key == "settings:index") {
@@ -1437,7 +1540,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 }
                             },
                         ){action,text,value->
-                            if(nativeSettingsLayerHeld)return@NativePageView
+                            if(nativeSettings!=null)return@NativePageView
                             val current=pages[shown.id]
                             val reason=when {
                                 !active->"host-inactive"
@@ -1476,7 +1579,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 }
             }
-            } } } // Shared route scope and per-route cover identity.
+            } } } } } // Shared route scope and per-route cover identity.
             if(firstHomeFrame&&destination=="home"&&!webOverlay) {
                 LaunchedEffect(Unit){withFrameNanos{NavigationTiming.mark("cached-shell-frame-boundary")}}
             }
@@ -1508,6 +1611,19 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 selectedTab = selectedTab,
                 startupSelected = startupSelected,
             )
+            if (guiyuDock && guiyuPanelVisible && !footerHiddenForIme) {
+                GuiyuDockSurface(backdrop, Modifier.zIndex(2f)
+                    .offset { IntOffset(0, guiyuPanelRect().top.dp.roundToPx()) }
+                    .layout { measurable, constraints ->
+                        val panel = guiyuPanelRect()
+                        val panelHeight = panel.height.dp.roundToPx().coerceIn(0, constraints.maxHeight)
+                        val child = measurable.measure(Constraints.fixed(constraints.maxWidth, panelHeight))
+                        layout(child.width, child.height) { child.place(0, 0) }
+                    }
+                    .graphicsLayer { alpha = guiyuPanelOpacity() },
+                    clocks["mini"], miniTarget || miniPhase.value != FooterPresencePhase.HIDDEN,
+                    { guiyuPlayerProgress() }, { guiyuMiniOpacity() })
+            }
             val liveById = visible.associateBy { it.id }.toMutableMap()
             for(id in listOf("nav","mini","stage")) key(id) {
                 val live = liveById[id]
@@ -1518,9 +1634,6 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         cache.chrome(id,width,height,safeBottom,safeTop).let{if(id=="nav")it.copy(selected=resolvedNavSelection)else it}
                     else null
                 }
-                val miniStageOpacity = remember(immersiveStyle,immersiveMorph,minimalMorph,playerReveal) { derivedStateOf {
-                    if(destination=="stage") { if(immersiveStyle)immersiveMorph.miniAlpha() else if(minimalMorph!=null)minimalMorph.miniAlpha() else (1f-playerReveal.value*4f).coerceIn(0f,1f) } else 1f
-                } }
                 val miniStageVisible by remember(miniStageOpacity) { derivedStateOf { miniStageOpacity.value > .001f } }
                 val retainFooter = when(id) {
                     "nav" -> navTarget || navPhase.value != FooterPresencePhase.HIDDEN
@@ -1540,7 +1653,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 // seed 与 live 共用同一个定位入口，而且**只在 dp 空间里算一次**：JS 的 innerWidth
                 // 是整数（375），真实 dp 宽是 375.38，走 CSS px × scale 会让交接时整条底栏
                 // 上台 0.8dp（23:02 报告实测）。现在两路只有 density 一个比例，矩形逐位相同。
-                val rect=chromeFooterRect(id,width,height,safeTop,safeBottom,density.density,keyboardPx,footerDetail)
+                val rect=when {
+                    guiyuDock && id=="nav" -> GuiyuDockLayout.navigationRect(width, height, safeBottom, 1f)
+                    guiyuDock && id=="mini" -> GuiyuDockLayout.movingPlayerRect(guiyuPanelRect(nav = 0f), guiyuPlayerProgress())
+                    else -> chromeFooterRect(id,width,height,safeTop,safeBottom,density.density,keyboardPx,footerDetail)
+                }
                 // 首帧诊断：底栏第一次以 seed / live 身份落地时的几何与可见性。
                 LaunchedEffect(id,live==null,surface.session){StartupTrace.detail(if(live==null)"footer-seed-frame" else "footer-live-frame"){
                     put("id",id);put("session",surface.session);put("top",rect.top);put("height",rect.height)
@@ -1554,25 +1671,31 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 LaunchedEffect(id){withFrameNanos{};settled=true}
                 // 键盘升起/收起时直接吸附：底栏是按「虚拟整屏」定位的，走 spring 会看到
                 // 一条从原位滑到键盘下面（或滑回来）的补间，而需求要的是"原位不动、被键盘盖住"。
-                val animatedY by animateFloatAsState(y,if(id=="stage"||keyboardPx>0f||!focused||!active||surface.reducedMotion||reducedMotion||!settled)snap()else spring(dampingRatio=NativeMotionPolicy.Damping,stiffness=NativeMotionPolicy.Stiffness),label="native-chrome-y")
+                val animatedY = if (guiyuDock && id != "stage") null else
+                    animateFloatAsState(y,if(id=="stage"||keyboardPx>0f||!focused||!active||surface.reducedMotion||reducedMotion||!settled)snap()else spring(dampingRatio=NativeMotionPolicy.Damping,stiffness=NativeMotionPolicy.Stiffness),label="native-chrome-y")
+                fun placedY() = when {
+                    guiyuDock && id == "nav" -> GuiyuDockLayout.navigationRect(width, height, safeBottom, guiyuNavProgress()).top
+                    guiyuDock && id == "mini" -> guiyuPanelRect().top + GuiyuDockLayout.PlayerTopPaddingDp
+                    else -> animatedY?.value ?: y
+                }
                 val placement = Modifier.zIndex(2f)
-                    .offset { IntOffset(with(density){rect.left.dp.roundToPx()},with(density){animatedY.dp.roundToPx()}) }
+                    .offset { IntOffset(rect.left.dp.roundToPx(), placedY().dp.roundToPx()) }
                     .size(rect.width.dp,rect.height.dp)
                     .graphicsLayer {
                         if(id=="stage")translationY=8f*density.density*(1f-stagePresence)
                         alpha = when {
                             NativeFooterLayout.imeHides(id,width,footerHiddenForIme) -> 0f
                             id=="mini" -> rect.alpha * NativeFooterLayout.miniPresenceAlpha(destination,miniVisualPresence(),settingsFromStage) * (if(minimalBase || stageExit.active)1f else miniStageOpacity.value)
-                            id=="nav" -> rect.alpha * if (navStageHandoff && !minimalBase) 1f else navVisualPresence()
+                            id=="nav" -> rect.alpha * if (guiyuDock) guiyuNavProgress() else if (navStageHandoff && !minimalBase) 1f else navVisualPresence()
                             id=="stage" -> rect.alpha * stagePresence
                             else -> rect.alpha
                         }
-                        if(id=="nav") {
+                        if(id=="nav" && !guiyuDock) {
                             val presence = if (navStageHandoff && !minimalBase) 1f else navVisualPresence()
                             translationY = with(density) { (NativeFooterLayout.NavSlideOffsetDp * (1f - presence)).dp.toPx() }
                             val navScale = 0.96f + 0.04f * presence
                             scaleX = navScale; scaleY = navScale
-                        } else if(id=="mini" && destination != "stage" && !pendingStageEntry && !stageExit.active && !miniStageHandoff) {
+                        } else if(id=="mini" && !guiyuDock && destination != "stage" && !pendingStageEntry && !stageExit.active && !miniStageHandoff) {
                             translationY = with(density) { (NativeFooterLayout.MiniSlideOffsetDp * (1f - pullMiniPresence())).dp.toPx() }
                         }
                     }
@@ -1603,8 +1726,15 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             }
                             // Dismiss home chrome on the UI thread before the JS route transition starts.
                             if (surface.id=="mini" && action=="openStage") {
-                                playerPanelOrigin=androidx.compose.ui.geometry.Rect(rect.left*density.density,animatedY*density.density,(rect.left+rect.width)*density.density,(animatedY+rect.height)*density.density)
-                                playerOrigin=miniCoverBounds ?: androidx.compose.ui.geometry.Rect((rect.left+16f)*density.density,(animatedY+9f)*density.density,(rect.left+50f)*density.density,(animatedY+43f)*density.density)
+                                guiyuStageAnchor = if (guiyuDock) guiyuNavProgress() else null
+                                // Prefer the last real on-screen pose over a re-derived rect:
+                                // this is the coordinate the cover and shell must leave from.
+                                playerPanelOrigin = lastMiniPanelBounds ?: androidx.compose.ui.geometry.Rect(
+                                     rect.left * density.density, placedY() * density.density,
+                                    (rect.left + rect.width) * density.density,
+                                     (placedY() + rect.height) * density.density,
+                                )
+                                playerOrigin=miniCoverBounds ?: androidx.compose.ui.geometry.Rect((rect.left+16f)*density.density,(placedY()+9f)*density.density,(rect.left+50f)*density.density,(placedY()+43f)*density.density)
                                 pendingStageEntry=true
                                 playerCollapseSettled = false
                                 playerArtwork.clear()
@@ -1637,8 +1767,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     } else placement
                     val interactivePlacement = measuredPlacement.chromeInteraction(actions)
                     when(id) {
-                        "nav" -> ChromeNavigation(surface,backdrop,interactivePlacement,actions)
-                        "mini" -> ChromeMiniPlayer(surface,if(live==null)null else clocks[id],backdrop,interactivePlacement,minimal=minimal,
+                        "nav" -> ChromeNavigation(surface,backdrop,interactivePlacement,
+                            dockStyle=if(webOverlay)ChromeDockStyle.ISLAND else dockStyle,
+                            navigationEnabled=navTarget,
+                            safeBottom=safeBottom.dp,
+                            action=actions)
+                        "mini" -> ChromeMiniPlayer(surface,if(live==null)null else clocks[id],backdrop,interactivePlacement,
+                            minimal=minimal,
                             onExpandDragStart={
                                 val fromMini=destination!="stage"&&!pendingStageEntry
                                 if(fromMini)actions("openStage",0.0)
@@ -1651,8 +1786,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 }
                             },
                             onExpandDragEnd={velocity,canceled->if(playerPanel.dragging)playerPanel.release(velocity,canceled,motionReduced)},
-                            onCoverBounds={ if (!stageRoute && it.width > 0f) miniCoverBounds = it },action=actions)
-                        "stage" -> if(stagePresence>0.001f) Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress)).graphicsLayer { translationY=if(nativeDetour)height*density.density*detourOffset.value else 0f }){ChromeStagePlayer(surface,clocks[id],if(legacySampling)backdrop else stageBackdrop,interactivePlacement,actions)}
+                            onCoverBounds={ if (!stageRoute && it.width > 0f) miniCoverBounds = it },
+                            dockStyle=if(webOverlay)ChromeDockStyle.ISLAND else dockStyle,
+                            embedded=guiyuDock,
+                            action=actions)
+                        "stage" -> if(stagePresence>0.001f) Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress,handoffAlpha=guiyuDock)).graphicsLayer { translationY=if(nativeDetour)height*density.density*detourOffset.value else 0f }){ChromeStagePlayer(surface,clocks[id],if(legacySampling)backdrop else stageBackdrop,interactivePlacement,actions)}
                     }
                 }
             }
@@ -1941,6 +2079,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 onActionRoute = onAnnouncementRoute,
                 modifier = Modifier.fillMaxSize().zIndex(49f),
             )
+            NativeStatusToastHost(
+                state = nativeStatusToast,
+                light = if (destination == "stage") (surfaces["stage"]?.light ?: interfaceLight) else interfaceLight,
+                safeTopDp = safeTop,
+                onDismiss = { token -> if (nativeStatusToast?.token == token) nativeStatusToast = null },
+                modifier = Modifier.fillMaxSize().zIndex(48f),
+            )
             }
         }
     }
@@ -1948,7 +2093,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         settingsHandoff?.complete();settingsHandoff=null;handoffFooter=null
         settingsDrawHandoff?.complete();settingsDrawHandoff=null
         if(nativeSettings?.kind == "announcements") io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).closeCenter(false)
-        nativeSettings=null;nativeSettingsLayerHeld=false;web.removeCallbacks(releaseNativeSettingsLayer)
+        nativeSettings=null;nativeSettingsLayerHeld=false
         sleepMenuOpen=false;sleepMenuAnchor=null;minimalSleepAnchor=androidx.compose.ui.geometry.Rect.Zero
         routeFence.close()
         webSamplingLayer.close()

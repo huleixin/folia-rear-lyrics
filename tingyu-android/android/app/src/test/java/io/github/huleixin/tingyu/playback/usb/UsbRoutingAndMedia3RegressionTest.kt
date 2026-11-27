@@ -201,6 +201,142 @@ class UsbRoutingAndMedia3RegressionTest {
         assertEquals(0, staleConfigures); assertEquals(1, systemWrites)
     }
 
+    /**
+     * The exact regression behind TY-4e5b78d1: a long queue with mixed rates used to release the
+     * USB AudioOutput (and therefore the raw interface claim) on every format change, then race
+     * Android's USB-audio HAL to reclaim it for the next track. That produced real dropouts/full
+     * relocks and made the route/claim state visibly flap. This drives the real Media3 sink through
+     * 20 consecutive configure/flush/write cycles using a simulated USB endpoint.
+     */
+    @Test fun twentyTrackMixedRateRunKeepsClaimAndNeverWritesFallback() {
+        var claimReleases = 0
+        var claimHeld = true
+        var providerReleases = 0
+        var outputBuilds = 0
+        var outputFlushes = 0
+        var outputReleases = 0
+        var currentRate = 96000
+        lateinit var manager: UsbAudioManager
+        lateinit var usbSink: AudioSink
+
+        val output = proxy<AudioOutput> { name, args -> when (name) {
+            "write" -> { val b = args!![0] as ByteBuffer; b.position(b.limit()); true }
+            "canReuseAudioOutput" -> {
+                val current = args!![0] as AudioOutputProvider.OutputConfig
+                val next = args[2] as AudioOutputProvider.OutputConfig
+                current.encoding == next.encoding && current.sampleRate == next.sampleRate &&
+                    current.channelMask == next.channelMask
+            }
+            "flush" -> { outputFlushes++; null }
+            "release" -> { outputReleases++; null }
+            "getAudioSessionId" -> 1
+            "getSampleRate" -> currentRate
+            "getBufferSizeInFrames" -> 4096L
+            "getPlaybackParameters" -> PlaybackParameters.DEFAULT
+            "isOffloadedPlayback" -> false
+            "isStalled" -> false
+            else -> null
+        } }
+        val provider = proxy<AudioOutputProvider> { name, args -> when (name) {
+            "getFormatSupport" ->
+                AudioOutputProvider.FormatSupport.Builder()
+                    .setFormatSupportLevel(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY).build()
+            "getOutputConfig" -> {
+                val f = (args!![0] as AudioOutputProvider.FormatConfig).format
+                AudioOutputProvider.OutputConfig.Builder()
+                    .setEncoding(f.pcmEncoding).setSampleRate(f.sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setAudioSessionId(1).build()
+            }
+            "getAudioOutput" -> {
+                currentRate = (args!![0] as AudioOutputProvider.OutputConfig).sampleRate
+                outputBuilds++
+                output
+            }
+            "release" -> {
+                providerReleases++
+                if (claimHeld) { claimReleases++; claimHeld = false }
+                null
+            }
+            else -> null
+        } }
+        val fallback = proxy<AudioSink> { name, _ -> when (name) {
+            "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "handleBuffer" -> fail("Fallback must never receive PCM during a healthy USB run")
+            else -> null
+        } }
+        manager = proxy { name, _ -> when (name) {
+            "resolveActiveSink" -> usbSink
+            "getControlState" -> MutableStateFlow<org.ostrichbat2k.usbdac.control.UsbControlState?>(null)
+            "releaseClaim" -> {
+                if (claimHeld) { claimReleases++; claimHeld = false }
+                null
+            }
+            else -> null
+        } }
+        usbSink = UsbPcmAudioSink.Builder(context).setEnableFloatOutput(true)
+            .setAudioOutputProvider(provider).build()
+        val routing = RoutingAudioSink(manager, fallback, canUseUsb = { true }, allowFallback = { true })
+
+        val rates = listOf(44100, 48000, 96000, 192000)
+        routing.configure(format(C.ENCODING_PCM_16BIT, 96000), 0, null)
+        routing.play()
+        // Tracks 1-10: identical 16-bit/96 kHz queue -> the output must be flushed and reused.
+        for (index in 0 until 10) {
+            routing.configure(format(C.ENCODING_PCM_16BIT, 96000), 0, null)
+            routing.flush()
+            val buffer = ByteBuffer.allocateDirect(1024).order(ByteOrder.LITTLE_ENDIAN)
+            assertTrue(routing.handleBuffer(buffer, index * 1_000_000L, 1))
+            assertEquals("PCM must be fully consumed by the real sink", 0, buffer.remaining())
+        }
+        // Tracks 11-20: mix encoding and rates -> the output must be rebuilt, but the claim kept.
+        for (index in 10 until 20) {
+            val encoding = if (index % 3 == 0) C.ENCODING_PCM_16BIT else C.ENCODING_PCM_24BIT
+            val rate = rates[index % rates.size]
+            routing.configure(format(encoding, rate), 0, null)
+            routing.flush()
+            val buffer = ByteBuffer.allocateDirect(1024).order(ByteOrder.LITTLE_ENDIAN)
+            assertTrue(routing.handleBuffer(buffer, index * 1_000_000L, 1))
+            assertEquals("PCM must be fully consumed by the real sink", 0, buffer.remaining())
+        }
+        assertEquals("Cross-track flush must never hand the interface back", 0, claimReleases)
+        assertTrue("Mixed rates must rebuild the USB output at least once", outputBuilds > 1)
+        assertTrue("Same-rate tracks must reuse, not rebuild, the USB output", outputFlushes > 0)
+        assertEquals("Only format changes may dispose the old output", outputBuilds - 1, outputReleases)
+
+        routing.release()
+        assertEquals(1, providerReleases)
+        assertEquals("Only a real sink release may hand the claim back", 1, claimReleases)
+    }
+
+    /**
+     * Route truth must come from RoutingAudioSink, not from the momentary claim/URB counters.
+     * While a direct USB route is configured but the first URB has not been observed yet, the
+     * screen is allowed to say "transport confirming", but must not claim Android system mixing.
+     */
+    @Test fun directRouteWithoutLiveStatsIsNotReportedAsSystemMixer() = withHost { host, _ ->
+        host.setAttachPolicy(AudioOutputManager.PlugAttachPolicy.MANUAL)
+        host.setOutputMode(AudioOutputManager.OutputMode.USB_EXCLUSIVE)
+        val attached = device("/usb/route", true)
+        // The real manager's device list is still the OS-backed empty flow under Robolectric;
+        // install the simulated attachment so connected/hasPermission reflect a real DAC.
+        ReflectionHelpers.setField(host.usbAudioManager, "devices", MutableStateFlow(listOf(attached)))
+        transition(host, listOf(attached))
+        host.usbAudioManager.reportPlaybackRoute(
+            UsbAudioManager.PlaybackRoute.Direct(bitDepth = 24, sampleRateHz = 96000, channels = 2))
+        host.refreshSnapshot()
+        val snapshot = host.snapshot.value
+        assertEquals("usb_exclusive_dac", snapshot.effectiveRouteId)
+        assertFalse("Direct USB route must not be labelled as system mixer", snapshot.systemMixerActive)
+        assertFalse("Bit-Perfect still needs a live URB to be proven", snapshot.bitPerfectActive)
+        assertTrue(snapshot.bitPerfectReason.contains("等待首帧 PCM"))
+
+        host.usbAudioManager.reportPlaybackRoute(
+            UsbAudioManager.PlaybackRoute.Fallback(bitDepth = 16, sampleRateHz = 48000, channels = 2))
+        host.refreshSnapshot()
+        assertTrue("An actual fallback route must still be shown as system mixer", host.snapshot.value.systemMixerActive)
+        assertEquals("system_mixer", host.snapshot.value.effectiveRouteId)
+    }
+
     private fun withHost(block: (AudioOutputManager, ProAuthStore) -> Unit) {
         context.getSharedPreferences("tingyu_usb_audio_output_prefs_v1", Context.MODE_PRIVATE).edit().clear().commit()
         val store = ProAuthStore(context)
@@ -357,5 +493,195 @@ class UsbRoutingAndMedia3RegressionTest {
         prefs.volumeDb = -9000
         host.usbAudioManager.setVolume(-1000)
         assertEquals(-9000, prefs.volumeDb)
+    }
+
+    @Test fun stalledAudioOutputIsReleasedInsteadOfReusedAndBoundedBeforeWriteException() {
+        var releases = 0
+        var builtOutputs = 0
+        var stalled = true
+        val provider = proxy<AudioOutputProvider> { name, args ->
+            when (name) {
+                "getFormatSupport" -> AudioOutputProvider.FormatSupport.Builder()
+                    .setFormatSupportLevel(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY).build()
+                "getOutputConfig" -> {
+                    val f = (args!![0] as AudioOutputProvider.FormatConfig).format
+                    AudioOutputProvider.OutputConfig.Builder()
+                        .setEncoding(f.pcmEncoding).setSampleRate(f.sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setAudioSessionId(1).build()
+                }
+                "getAudioOutput" -> {
+                    builtOutputs++
+                    proxy<AudioOutput> { fn, _ ->
+                        when (fn) {
+                            "write" -> false
+                            "isStalled" -> stalled
+                            "release" -> { releases++; null }
+                            "getAudioSessionId" -> 1
+                            "getSampleRate" -> 48000
+                            "getBufferSizeInFrames" -> 4096L
+                            "getPlaybackParameters" -> PlaybackParameters.DEFAULT
+                            else -> null
+                        }
+                    }
+                }
+                else -> null
+            }
+        }
+        val sink = UsbPcmAudioSink.Builder(context).setEnableFloatOutput(false).setAudioOutputProvider(provider).build()
+        try {
+            sink.configure(format(C.ENCODING_PCM_16BIT, 48000), 0, null)
+            sink.play()
+            val frameBytes = 128 * 4
+            // Attempt 1 & 2: stall must release (not reuse) the stalled AudioOutput and return false cleanly.
+            for (attempt in 1..2) {
+                val buf = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.LITTLE_ENDIAN)
+                assertFalse(sink.handleBuffer(buf, attempt * 10_000L, 1))
+                assertEquals(attempt, releases)
+                assertEquals(attempt, builtOutputs)
+            }
+            // Attempt 3: bounded stall cap throws WriteException instead of spinning/dropping buffers forever.
+            val buf3 = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.LITTLE_ENDIAN)
+            try {
+                sink.handleBuffer(buf3, 30_000L, 1)
+                fail("Expected AudioSink.WriteException after repeated stalls")
+            } catch (expected: AudioSink.WriteException) {
+                assertFalse(expected.isRecoverable)
+                assertEquals(3, releases)
+            }
+            stalled = false
+        } finally {
+            sink.release()
+        }
+    }
+
+    @Test fun routingSinkDoesNotLeakCheckedConfigurationExceptionAs1004DuringHandleBuffer() {
+        var usbActive = true
+        var fatalCount = 0
+        val usb = proxy<AudioSink> { name, _ ->
+            when (name) {
+                "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+                "handleBuffer" -> throw AudioSink.WriteException(-1, format(C.ENCODING_PCM_16BIT), false)
+                else -> null
+            }
+        }
+        val fallback = proxy<AudioSink> { name, _ ->
+            when (name) {
+                "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+                "configure" -> throw AudioSink.ConfigurationException("simulated fallback mismatch", format(C.ENCODING_PCM_16BIT))
+                else -> null
+            }
+        }
+        val manager = proxy<UsbAudioManager> { name, _ ->
+            when (name) {
+                "resolveActiveSink" -> if (usbActive) usb else null
+                "notifyStreamFatalError" -> { usbActive = false; fatalCount++; null }
+                else -> null
+            }
+        }
+        UsbDiagnosticsLedger.clear()
+        val routing = RoutingAudioSink(manager, fallback, allowFallback = { false })
+        routing.configure(format(C.ENCODING_PCM_16BIT), 0, null)
+        routing.play()
+        val input = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN)
+        assertFalse(routing.handleBuffer(input, 0, 1))
+        assertEquals(1, fatalCount)
+        assertTrue(UsbDiagnosticsLedger.snapshotEntries().any { it.category == "routing_error" })
+    }
+
+    @Test fun routingSinkMultiTrackTransitionsCoverRateBitDepthSeekPauseResumeAndHotplug() {
+        var usbAvailable = true
+        val usbRates = setOf(44100, 48000, 96000)
+        var fallbackWrites = 0
+        var usbWrites = 0
+        var usbFlushes = 0
+        var usbResets = 0
+        var fallbackPaused = false
+
+        val usbSink = proxy<AudioSink> { name, args ->
+            when (name) {
+                "getFormatSupport" -> {
+                    val f = args!![0] as Format
+                    if (usbAvailable && f.sampleRate in usbRates) AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+                    else AudioSink.SINK_FORMAT_UNSUPPORTED
+                }
+                "supportsFormat" -> {
+                    val f = args!![0] as Format
+                    usbAvailable && f.sampleRate in usbRates
+                }
+                "handleBuffer" -> {
+                    val b = args!![0] as ByteBuffer
+                    b.position(b.limit())
+                    usbWrites++
+                    true
+                }
+                "flush" -> { usbFlushes++; null }
+                "reset" -> { usbResets++; null }
+                "hasPendingData" -> false
+                else -> null
+            }
+        }
+        val fallbackSink = proxy<AudioSink> { name, args ->
+            when (name) {
+                "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+                "supportsFormat" -> true
+                "handleBuffer" -> {
+                    val b = args!![0] as ByteBuffer
+                    b.position(b.limit())
+                    fallbackWrites++
+                    true
+                }
+                "pause" -> { fallbackPaused = true; null }
+                "play" -> { fallbackPaused = false; null }
+                "hasPendingData" -> false
+                else -> null
+            }
+        }
+        val manager = proxy<UsbAudioManager> { name, _ ->
+            when (name) {
+                "resolveActiveSink" -> if (usbAvailable) usbSink else null
+                "getControlState" -> MutableStateFlow(null)
+                "notifyStreamFatalError" -> { usbAvailable = false; null }
+                else -> null
+            }
+        }
+        val routing = RoutingAudioSink(manager, fallbackSink, allowFallback = { true })
+        val schedule = listOf(
+            C.ENCODING_PCM_16BIT to 44100,
+            C.ENCODING_PCM_16BIT to 44100,
+            C.ENCODING_PCM_24BIT to 48000,
+            C.ENCODING_PCM_24BIT to 96000,
+            C.ENCODING_PCM_32BIT to 192000, // unsupported on DAC -> fallback
+            C.ENCODING_PCM_16BIT to 44100,
+            C.ENCODING_PCM_24BIT to 48000,
+            C.ENCODING_PCM_16BIT to 48000,
+            C.ENCODING_PCM_24BIT to 96000,
+            C.ENCODING_PCM_16BIT to 44100,
+        )
+        routing.play()
+        // 20 tracks: run schedule twice, including seek(flush), pause/resume, and DAC unplug/replug.
+        for (round in 0 until 2) {
+            for ((idx, spec) in schedule.withIndex()) {
+                val (enc, rate) = spec
+                val fmt = format(enc, rate)
+                if (round == 1 && idx == 3) {
+                    usbAvailable = false // hot-unplug mid-session
+                } else if (round == 1 && idx == 6) {
+                    usbAvailable = true // hot-replug
+                }
+                routing.configure(fmt, 0, null)
+                val buf = ByteBuffer.allocateDirect(256).order(ByteOrder.LITTLE_ENDIAN)
+                assertTrue(routing.handleBuffer(buf, (idx + 1) * 20_000L, 1))
+                if (idx % 4 == 0) {
+                    routing.pause()
+                    routing.flush()
+                    routing.play()
+                }
+            }
+        }
+        assertTrue(usbWrites >= 10)
+        assertTrue(fallbackWrites >= 2)
+        assertTrue(usbFlushes >= 2)
+        assertFalse(fallbackPaused)
+        routing.release()
     }
 }

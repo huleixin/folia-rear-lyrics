@@ -418,6 +418,7 @@ fun MeloXIOSLyricsPanel(
     // ★ 横屏专用字号系数（默认 1f = 不动）。横屏可视高度只有竖屏的一半，同一字号显得过大
     //   ⇒ 横屏传 <1 缩小。**只乘在读取 `lyricFontScale` 处**，不改用户设置里的全局字号。
     fontScaleMultiplier: Float = 1f,
+    spacingScaleMultiplier: Float = 1f,
     // ★ 横屏专用「上下边缘渐隐」高度（默认 0dp = 关闭 ⇒ 竖屏行为完全不变）。
     //   见 `MeloXLandscapeLyricsFadeTop` 的注释：取代「给浮层加底板 / 给歌词留空让位」。
     edgeFadeTop: Dp = 0.dp,
@@ -479,8 +480,9 @@ fun MeloXIOSLyricsPanel(
         }
     }
     MeloXAppleMusicLyricsPanel(state, lyricsModifier, isInterfaceHidden, onInterfaceInteraction,
-        onInterfaceVisibilityChange, active, fontScaleMultiplier, edgeFadeTop, edgeFadeBottom,
-        focusPositionOverride, edgeFadeBottomTerminal, edgeBlurMax, scrubPositionMs, shellTransitioning)
+        onInterfaceVisibilityChange, active, fontScaleMultiplier, spacingScaleMultiplier,
+        edgeFadeTop, edgeFadeBottom, focusPositionOverride, edgeFadeBottomTerminal,
+        edgeBlurMax, scrubPositionMs, shellTransitioning)
 }
 
 internal suspend fun PointerInputScope.detectPassThroughTap(onTap: () -> Unit) {
@@ -523,6 +525,7 @@ private fun MeloXAppleMusicLyricsPanel(
     onInterfaceVisibilityChange: (Boolean) -> Unit = {},
     active: Boolean = true,
     fontScaleMultiplier: Float = 1f,
+    spacingScaleMultiplier: Float = 1f,
     edgeFadeTop: Dp = 0.dp,
     edgeFadeBottom: Dp = 0.dp,
     focusPositionOverride: Float? = null,
@@ -864,7 +867,7 @@ private fun MeloXAppleMusicLyricsPanel(
     // ★ 横屏系数只乘在这一处：下面所有字号 / 行高 / 注释尺寸都以这个局部变量为基准，
     //   所以一处即可整体等比缩小（竖屏 multiplier = 1f ⇒ 行为完全不变）。
     val lyricFontScale = MeloXSettingsRuntime.lyricFontScale * fontScaleMultiplier
-    val lyricSpacingScale = MeloXSettingsRuntime.lyricSpacingScale
+    val lyricSpacingScale = MeloXSettingsRuntime.lyricSpacingScale * spacingScaleMultiplier
     val lineSpacingPx = with(density) { (UpstreamLyrics.LINE_SPACING_DP * lyricSpacingScale).dp.toPx() }
     val primaryHeightPx = with(density) { (UpstreamLyrics.LINE_HEIGHT_SP * lyricFontScale).sp.toPx() }
     val annotationFontPx = with(density) {

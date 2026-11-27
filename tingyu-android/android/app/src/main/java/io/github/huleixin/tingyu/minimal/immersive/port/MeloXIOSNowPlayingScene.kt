@@ -1111,6 +1111,156 @@ private const val MeloXUltrawideArtworkMaxWidthBonusFrac = 0.12f
 /** 富余宽度从 0 涨到该值时加成涨满；配合 easeOut 实现「一点一点变大」并收敛。 */
 private val MeloXUltrawideArtworkWidthBonusSpan = 480.dp
 
+private fun tabletLerpDp(start: Dp, end: Dp, t: Float): Dp = start + (end - start) * t
+
+private fun tabletLerpFloat(start: Float, end: Float, t: Float): Float = start + (end - start) * t
+
+internal data class TabletLandscapeLayoutMetrics(
+    val leftColumnWidth: Dp,
+    val controlsWidth: Dp,
+    val artworkSize: Dp,
+    val gap: Dp,
+    val metaHeight: Dp,
+    val metaGap: Dp,
+    val metaItemSpacing: Dp,
+    val titleFontSp: Float,
+    val artistFontSp: Float,
+    val verticalMargin: Dp,
+    val progressHeight: Dp,
+    val transportGap: Dp,
+    val transportRowHeight: Dp,
+    val transportButtonSize: Dp,
+    val transportSideGlyph: Dp,
+    val transportSideTextSp: Float,
+    val playPauseGlyphSize: Dp,
+    val volumeGap: Dp,
+    val volumeHeight: Dp,
+    val selectorGap: Dp,
+    val selectorHeight: Dp,
+    val selectorHorizontalPadding: Dp,
+    val selectorCompact: Boolean,
+    val controlsHeight: Dp,
+    val controlsBlockHeight: Dp,
+    val lyricFontMultiplier: Float,
+    val lyricSpacingScaleMultiplier: Float,
+    val lyricEdgeFadeTop: Dp,
+    val lyricEdgeFadeBottom: Dp,
+) {
+    fun toCoreControlsMetrics(): MeloXNowPlayingControlsMetrics = MeloXNowPlayingControlsMetrics(
+        controlsHeight = controlsHeight,
+        progressHeight = progressHeight,
+        transportGap = transportGap,
+        transportRowHeight = transportRowHeight,
+        transportButtonSize = transportButtonSize,
+        transportSideGlyph = transportSideGlyph,
+        transportSideTextSp = transportSideTextSp,
+        playPauseGlyphSize = playPauseGlyphSize,
+        volumeGap = volumeGap,
+        volumeHeight = volumeHeight,
+        selectorGap = selectorGap,
+        selectorHeight = selectorHeight,
+        selectorHorizontalPadding = selectorHorizontalPadding,
+        selectorCompact = selectorCompact,
+    )
+}
+
+/**
+ * Computes responsive tablet landscape two-pane layout metrics from actual viewport bounds.
+ * Large tablets (>= 640dp content height) retain exact default proportions; compact-height or
+ * narrow two-pane tablets scale gaps, control block height, cover size, control width, and
+ * right-pane lyric sizing dynamically without clipping or wasting horizontal space.
+ */
+internal fun meloXTabletLandscapeMetrics(maxWidth: Dp, maxHeight: Dp): TabletLandscapeLayoutMetrics {
+    val safeW = maxWidth.coerceAtLeast(1.dp)
+    val safeH = maxHeight.coerceAtLeast(1.dp)
+    val leftColumnWidth = ((safeW - MeloXTabletLandscapeColumnGap) * .42f).coerceAtLeast(1.dp)
+    val rightColumnWidth = ((safeW - MeloXTabletLandscapeColumnGap) * .58f).coerceAtLeast(1.dp)
+    val heightT = ((640f - safeH.value) / (640f - 440f)).coerceIn(0f, 1f)
+
+    val verticalMargin = tabletLerpDp(MeloXTabletLandscapeMargin, 8.dp, heightT)
+    val gap = tabletLerpDp(MeloXTabletLandscapeGap, 8.dp, heightT)
+    val metaHeight = tabletLerpDp(MeloXTabletLandscapeMetaHeight, 44.dp, heightT)
+    val metaGap = tabletLerpDp(MeloXTabletLandscapeMetaGap, 8.dp, heightT)
+    val titleFontSp = tabletLerpFloat(20f, 18f, heightT)
+    val artistFontSp = tabletLerpFloat(20f, 16f, heightT)
+
+    val progressHeight = tabletLerpDp(52.dp, 46.dp, heightT)
+    val transportGap = tabletLerpDp(19.dp, 8.dp, heightT)
+    val transportRowHeight = tabletLerpDp(82.dp, 56.dp, heightT)
+    val transportButtonSize = tabletLerpDp(64.dp, 48.dp, heightT)
+    val transportSideGlyph = tabletLerpDp(34.dp, 26.dp, heightT)
+    val transportSideTextSp = tabletLerpFloat(34f, 27f, heightT)
+    val playPauseGlyphSize = tabletLerpDp(48.dp, 38.dp, heightT)
+    val volumeGap = tabletLerpDp(31.dp, 10.dp, heightT)
+    val volumeHeight = tabletLerpDp(42.dp, 36.dp, heightT)
+    val selectorGap = tabletLerpDp(3.dp, 2.dp, heightT)
+    val selectorHeight = tabletLerpDp(50.dp, 42.dp, heightT)
+    val controlsHeight = progressHeight + transportGap + transportRowHeight +
+        volumeGap + volumeHeight + selectorGap + selectorHeight
+    val controlsBlockHeight = metaHeight + metaGap + controlsHeight
+
+    val cap = minOf(420.dp, safeH * .85f, safeW * .42f)
+    val budget = (safeH - gap - controlsBlockHeight - verticalMargin * 2f).coerceAtLeast(0.dp)
+    val artworkSize = minOf(cap, budget).coerceAtLeast(minOf(136.dp, cap)).coerceAtLeast(1.dp)
+
+    val horizontalPad = tabletLerpDp(12.dp, 20.dp, ((leftColumnWidth.value - 260f) / (440f - 260f)).coerceIn(0f, 1f))
+    val maxControlsWidth = (leftColumnWidth - horizontalPad * 2f).coerceIn(1.dp, 420.dp)
+    val minControlsTarget = minOf(maxControlsWidth, 300.dp)
+    val controlsWidth = maxOf(artworkSize, minControlsTarget).coerceAtMost(maxControlsWidth)
+
+    val widthCompactT = ((320f - controlsWidth.value) / (320f - 220f)).coerceIn(0f, 1f)
+    val metaItemSpacing = tabletLerpDp(14.dp, 8.dp, widthCompactT)
+    val selectorCompact = controlsWidth < 310.dp || heightT > 0.35f
+    val selectorHorizontalPadding = if (selectorCompact) {
+        tabletLerpDp(MeloXCompactPageSelectorHPadding, 8.dp, maxOf(heightT, widthCompactT))
+            .coerceAtMost(((controlsWidth - 192.dp) / 2f).coerceAtLeast(4.dp))
+    } else {
+        32.dp
+    }
+
+    val rightWidthT = ((640f - rightColumnWidth.value) / (640f - 360f)).coerceIn(0f, 1f)
+    val lyricShrinkT = maxOf(
+        heightT * 0.75f + rightWidthT * 0.25f,
+        rightWidthT * 0.75f + heightT * 0.25f,
+    ).coerceIn(0f, 1f)
+    val lyricFontMultiplier = tabletLerpFloat(MeloXTabletLandscapeLyricFontMultiplier, 0.78f, lyricShrinkT)
+    val lyricSpacingScaleMultiplier = tabletLerpFloat(1f, 0.80f, lyricShrinkT)
+    val lyricEdgeFadeTop = tabletLerpDp(MeloXLandscapeLyricsFadeTop, 42.dp, heightT)
+    val lyricEdgeFadeBottom = tabletLerpDp(MeloXTabletLandscapeLyricsFadeBottom, 42.dp, heightT)
+
+    return TabletLandscapeLayoutMetrics(
+        leftColumnWidth = leftColumnWidth,
+        controlsWidth = controlsWidth,
+        artworkSize = artworkSize,
+        gap = gap,
+        metaHeight = metaHeight,
+        metaGap = metaGap,
+        metaItemSpacing = metaItemSpacing,
+        titleFontSp = titleFontSp,
+        artistFontSp = artistFontSp,
+        verticalMargin = verticalMargin,
+        progressHeight = progressHeight,
+        transportGap = transportGap,
+        transportRowHeight = transportRowHeight,
+        transportButtonSize = transportButtonSize,
+        transportSideGlyph = transportSideGlyph,
+        transportSideTextSp = transportSideTextSp,
+        playPauseGlyphSize = playPauseGlyphSize,
+        volumeGap = volumeGap,
+        volumeHeight = volumeHeight,
+        selectorGap = selectorGap,
+        selectorHeight = selectorHeight,
+        selectorHorizontalPadding = selectorHorizontalPadding,
+        selectorCompact = selectorCompact,
+        controlsHeight = controlsHeight,
+        controlsBlockHeight = controlsBlockHeight,
+        lyricFontMultiplier = lyricFontMultiplier,
+        lyricSpacingScaleMultiplier = lyricSpacingScaleMultiplier,
+        lyricEdgeFadeTop = lyricEdgeFadeTop,
+        lyricEdgeFadeBottom = lyricEdgeFadeBottom,
+    )
+}
+
 internal fun meloXLandscapeArtworkSize(
     maxWidth: Dp,
     maxHeight: Dp,
@@ -1119,28 +1269,14 @@ internal fun meloXLandscapeArtworkSize(
     artworkProgress: Float = 0f,
 ): Dp {
     val cap = minOf(420.dp, maxHeight * .85f, maxWidth * .42f)
-    // ★★ 超宽车机（2.2:1+）H 轮（2026-11-07，按用户参考图重做）：
-    //   左列 = 封面 + 曲名行 + 进度/走带/三键**竖向堆叠成一整块**，右列大字歌词常驻。
-    //   ⇒ 车机的瓶颈是**纵向**：必须先给封面下方 [MeloXUltrawideControlsBlock] 留够，
-    //     剩下的高度才是封面，再按播放放大峰值归一（缩放全在 graphicsLayer、不进测量）。
-    //     基线取「可用高的一半」（参考图封面约占半屏高），横向富余时 easeOut 渐进
-    //     最多 +12% ⇒ 有多的空间封面就大一点，但不会回到 E 轮「顶满屏高」的丑态。
-    //   ⚠ 单点真源：Scene 左列占位 / SharedHost 持久封面 X、Y 落点 / 天际 clip 的
-    //     `sourceSize` 全都只调这一份公式 + [meloXUltrawideArtworkCenterYFrac]，
-    //     改这里四处自动同步，不会出现「封面大了、占位没跟上」的错拍。
     if (ultrawide && twoPane) {
-        // ① 纵向预算：上下留白 + 封面下方整块控件 ⇒ 封面可用高；再除播放放大峰值。
         val heightRoom = (
             maxHeight - MeloXUltrawideControlsBlock - MeloXUltrawideColumnMargin * 2f
             ).coerceAtLeast(0.dp)
         val peakSafeHeight = heightRoom / MeloXUltrawideArtworkVisualPeakScale
-        // ② 横向护栏：左列左右留白 + 列间距 + 右列歌词/队列最小宽度。
-        //   ⚠ 不为放大帧额外扣宽度：峰值外扩每边仅 `(1.04−1)/2 × 边长` ≈ 6dp，
-        //     左 [MeloXUltrawideColumnPadding]=16dp 本就吃得下；多扣会让窄车机反而更小。
         val reserved = MeloXUltrawideColumnPadding * 2f + MeloXUltrawidePaneGap +
             MeloXUltrawideMinPaneWidth
         val widthRoom = (maxWidth - reserved).coerceAtLeast(0.dp)
-        // ③ 基线 → 宽度富余 → easeOut 收敛加成（最多 +12%）。
         val base = minOf(
             peakSafeHeight,
             maxHeight * 0.50f,
@@ -1154,13 +1290,11 @@ internal fun meloXLandscapeArtworkSize(
         val t = (spare / MeloXUltrawideArtworkWidthBonusSpan).coerceIn(0f, 1f)
         val growth = t * (2f - t)
         val grown = base + (ceiling - base) * growth
-        // ④ 硬护栏：峰值帧不越界、右列歌词不被挤没、可见下限。
         return minOf(grown, peakSafeHeight, widthRoom).coerceAtLeast(120.dp)
     }
     if (!twoPane) return cap.coerceAtLeast(1.dp)
-    val budget = maxHeight - MeloXTabletLandscapeGap - MeloXTabletLandscapeControlsBlock -
-        MeloXTabletLandscapeMargin * 2f
-    val lyricSize = minOf(cap, budget).coerceAtLeast(120.dp)
+    val metrics = meloXTabletLandscapeMetrics(maxWidth, maxHeight)
+    val lyricSize = metrics.artworkSize
     val coverSize = minOf(560.dp, maxHeight * .82f, (maxWidth - MeloXTabletLandscapeColumnGap) * .42f - 24.dp).coerceAtLeast(120.dp)
     return lyricSize + (coverSize - lyricSize) * artworkProgress.coerceIn(0f, 1f)
 }
@@ -1214,8 +1348,8 @@ internal fun meloXUltrawideArtworkCenterYFrac(maxWidth: Dp, maxHeight: Dp): Floa
  * [MeloXTabletLandscapeControlsBlock]，在列内居中 ⇒ 封面中心 = 下边距 + 封面高 / 2。
  */
 internal fun meloXTabletLandscapeArtworkCenterYFrac(maxWidth: Dp, maxHeight: Dp, artworkProgress: Float = 0f): Float {
-    // 分母兜 1dp，理由同 [meloXUltrawideArtworkCenterXFrac]。
-    return (.5f - ((MeloXTabletLandscapeGap + MeloXTabletLandscapeControlsBlock) * (1f - artworkProgress.coerceIn(0f, 1f)) / 2f).value / maxHeight.value.coerceAtLeast(1f))
+    val metrics = meloXTabletLandscapeMetrics(maxWidth, maxHeight)
+    return (.5f - ((metrics.gap + metrics.controlsBlockHeight) * (1f - artworkProgress.coerceIn(0f, 1f)) / 2f).value / maxHeight.value.coerceAtLeast(1f))
         .coerceIn(0f, 1f)
 }
 
@@ -1425,9 +1559,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
         // 中间「封面 + 右列」整块与 SharedHost 封面层的 BoxWithConstraints 边界完全一致
         // （同样的 statusBars + cutout + horizontal 20）⇒ 同一份 maxWidth / maxHeight。
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(top = ImmersiveTopBarHeight)) {
-            // ⚠ 与 SharedHost 持久封面**同一份**尺寸计算（单点在 `meloXLandscapeArtworkSize`），
-            //   既给手机横屏的整块限高、也给天际共享元素源封面定尺寸（源 ⇄ 目标 132dp 形变）：
-            //   手机横屏 = min(420dp, 85% 高, 42% 宽)；平板双栏还要扣掉左列封面下方整块。
+            val tabletMetrics = if (twoPane && !ultrawidePlayer) meloXTabletLandscapeMetrics(maxWidth, maxHeight) else null
             val landscapeSize = meloXLandscapeArtworkSize(maxWidth, maxHeight, twoPane, ultrawidePlayer, if (twoPane && !ultrawidePlayer) columnCenterProgress() else 0f)
             // 沿用原有展开/收起进度，改变封面尺寸和左右控件呈现；双栏整体保持居中。
             val artworkProgress = if (twoPane && !ultrawidePlayer) columnCenterProgress() else 0f
@@ -1525,10 +1657,11 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                 )
                             }
                         } else {
-                            Box(Modifier.height((MeloXTabletLandscapeGap + MeloXTabletLandscapeControlsBlock) * (1f - artworkProgress))
+                            val metrics = tabletMetrics!!
+                            Box(Modifier.height((metrics.gap + metrics.controlsBlockHeight) * (1f - artworkProgress))
                                 .clipToBounds().graphicsLayer { alpha = 1f - artworkProgress }) {
                             Column {
-                            Spacer(Modifier.height(MeloXTabletLandscapeGap))
+                            Spacer(Modifier.height(metrics.gap))
                             TabletLandscapePlayerColumn(
                                 state = state,
                                 page = page,
@@ -1536,9 +1669,10 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                 onShowActions = onShowActions,
                                 onShowQuality = onShowQuality,
                                 onPageSelected = ::select,
+                                metrics = metrics,
                                 modifier = Modifier
-                                    .width(landscapeSize)
-                                    .height(MeloXTabletLandscapeControlsBlock),
+                                    .width(metrics.controlsWidth)
+                                    .height(metrics.controlsBlockHeight),
                                 selectorModifier = if (page == MeloXNowPlayingPage.Artwork) Modifier else sharedTransitionScope.npMorphElement(
                                     "np-selector",
                                     animatedVisibilityScope,
@@ -1600,8 +1734,10 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                 MeloXNowPlayingPage.Artwork -> if (twoPane) Box(
                                     Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center,
                                 ) {
+                                    val metrics = tabletMetrics
                                     TabletLandscapePlayerColumn(state, page, favorite, onShowActions, onShowQuality, ::select,
-                                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().height(MeloXTabletLandscapeControlsBlock),
+                                        metrics = metrics,
+                                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().height(metrics?.controlsBlockHeight ?: MeloXTabletLandscapeControlsBlock),
                                         selectorModifier = sharedTransitionScope.npMorphElement("np-selector", animatedVisibilityScope))
                                 } else Box(
                                     modifier = Modifier
@@ -1669,25 +1805,22 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                         // exposes the affordance but must not override the lyric style.
                                         allowAutomaticSkyline = false,
                                         active = lyricsActive,
-                                        // ★ 字号：手机横屏整体缩小（见常量注释）；平板双栏右列是
-                                        //   整屏高，回到面板默认倍率，不再收缩。
                                         fontScaleMultiplier = when {
-                                            // H 轮：车机右列是参考图那种大字歌词，比平板档放大一档；
-                                            //   右列 900dp+ 宽，放大后长行仍不折行（真机已核）。
                                             ultrawidePlayer -> MeloXUltrawideLyricFontMultiplier
-                                            twoPane -> MeloXTabletLandscapeLyricFontMultiplier
+                                            twoPane -> tabletMetrics?.lyricFontMultiplier ?: MeloXTabletLandscapeLyricFontMultiplier
                                             else -> MeloXLandscapeLyricFontMultiplier
                                         },
-                                        // ★ 上下边缘渐隐 + 焦点行锚点（均只影响横屏；竖屏走默认值）。
-                                        //   ⚠ 底部渐隐带**跟随三键显隐**（显示 56dp / 隐藏 24dp，
-                                        //   见本文件顶部 `landscapeLyricsFadeBottom` 的注释），否则
-                                        //   三键隐藏后底端仍会渐隐 ⇒ 用户报的「隐藏了但显示区没扩」。
-                                        //   平板双栏右列没有任何浮层 ⇒ 上下对称的定值渐隐。
-                                        edgeFadeTop = MeloXLandscapeLyricsFadeTop,
-                                        edgeFadeBottom = if (twoPane) {
-                                            MeloXTabletLandscapeLyricsFadeBottom
-                                        } else {
-                                            landscapeLyricsFadeBottom
+                                        spacingScaleMultiplier = if (twoPane && !ultrawidePlayer) {
+                                            tabletMetrics?.lyricSpacingScaleMultiplier ?: 1f
+                                        } else 1f,
+                                        edgeFadeTop = if (twoPane && !ultrawidePlayer) {
+                                            tabletMetrics?.lyricEdgeFadeTop ?: MeloXLandscapeLyricsFadeTop
+                                        } else MeloXLandscapeLyricsFadeTop,
+                                        edgeFadeBottom = when {
+                                            twoPane && !ultrawidePlayer ->
+                                                tabletMetrics?.lyricEdgeFadeBottom ?: MeloXTabletLandscapeLyricsFadeBottom
+                                            twoPane -> MeloXTabletLandscapeLyricsFadeBottom
+                                            else -> landscapeLyricsFadeBottom
                                         },
                                         // ★ 高亮行锚点抬到 0.47f（面板默认 0.30f 让当前行贴曲名栏
                                         //   下方 ~11dp ⇒ 视觉明显偏上）。见本文件顶部
@@ -1859,28 +1992,30 @@ private fun TabletLandscapePlayerColumn(
     onPageSelected: (MeloXNowPlayingPage) -> Unit,
     modifier: Modifier = Modifier,
     selectorModifier: Modifier = Modifier,
-    // H 轮：车机已不再复用本卡片（改用 [MeloXNowPlayingCoreControls] 的紧凑档），
-    //   保留参数供平板 / 手机横屏按页面关闭三键；`np-selector` 全树仍必须唯一。
     showPageSelector: Boolean = true,
+    metrics: TabletLandscapeLayoutMetrics? = null,
 ) {
+    val metaHeight = metrics?.metaHeight ?: MeloXTabletLandscapeMetaHeight
+    val metaGap = metrics?.metaGap ?: MeloXTabletLandscapeMetaGap
+    val metaSpacing = metrics?.metaItemSpacing ?: 14.dp
+    val titleSp = metrics?.titleFontSp ?: 20f
+    val artistSp = metrics?.artistFontSp ?: 20f
     Column(modifier = modifier) {
-        // 与竖屏封面页的曲名行同参（20sp / 20sp、艺人 alpha .64、收藏 18dp、更多 16sp），
-        // 保证同一条信息在竖屏与平板横屏下读起来是同一个东西。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(MeloXTabletLandscapeMetaHeight),
+                .height(metaHeight),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(metaSpacing),
         ) {
             MeloXPlaybackTitleMenu(
                 state = state,
                 onOpenQueue = { onPageSelected(MeloXNowPlayingPage.Queue) },
                 modifier = Modifier.weight(1f),
-                titleSize = 20.sp,
-                titleLineHeight = 24.sp,
-                artistSize = 20.sp,
-                artistLineHeight = 24.sp,
+                titleSize = titleSp.sp,
+                titleLineHeight = (titleSp + 4f).sp,
+                artistSize = artistSp.sp,
+                artistLineHeight = (artistSp + 4f).sp,
             )
 
             MeloXCircleIconButton(onClick = favorite.toggle, modifier = Modifier.semantics { contentDescription = if (favorite.liked == true) "取消收藏" else "收藏" }) {
@@ -1892,23 +2027,8 @@ private fun TabletLandscapePlayerColumn(
             }
         }
 
-        Spacer(Modifier.height(MeloXTabletLandscapeMetaGap))
+        Spacer(Modifier.height(metaGap))
 
-        // 进度 / 走带 / 音量 / 三键。左列内容宽 = 封面边长 ⇒ 两条 bar 天然与封面左右齐平
-        // （不需要横屏封面页那套 `barsInset` 对称内缩）。
-        //
-        // ⚠⚠⚠ `compact` **必须 false**（2026-10-07 用户报障「平板横屏音量按钮一层扩大」根因）：
-        //   `MeloXNowPlayingControlsHeight = 279` 这个定值**是按竖屏档堆出来的**
-        //   —— 进度 52 + 19 + 走带 82 + 31 + 音量 42 + 3 + 三键 50 = 279。
-        //   本列是"手机竖屏样式的竖向卡片"（用户对双栏的原始定义），所以它必须吃**竖屏档**。
-        //   一旦传 `compact = true`：
-        //     ① 孩子高度变成 52 + 14 + 70 + 22 + 42 + 3 + 42 = **245dp**，
-        //        比定值 279dp 少 34dp ⇒ 列内底部凭空多出 34dp 死区，
-        //        整块看着**偏心**（真机实测：上留白 30dp / 下留白 85dp，差值 34.5dp 对得上）；
-        //     ② [SceneVolumeControl] 的喇叭图标会切到**横屏放大档**：盒 18×24 / 36×24dp
-        //        （墨迹高 24dp），而竖屏档是 12dp / 15dp ⇒ 喇叭比同列其它字形（三键 22dp 档、
-        //        这里本该 12dp）大出一倍，观感就是"音量按钮多出一层/被放大"。
-        //   ⇒ 这一处同时决定了**列高是否贴合 279dp** 与**音量喇叭的尺寸档**，不能跟着横屏走。
         MeloXNowPlayingCoreControls(
             state = state,
             page = page,
@@ -1918,6 +2038,7 @@ private fun TabletLandscapePlayerColumn(
             compact = false,
             useVectorGlyphs = true,
             selectorModifier = selectorModifier,
+            controlMetrics = metrics?.toCoreControlsMetrics(),
         )
     }
 }

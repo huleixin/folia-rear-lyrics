@@ -499,13 +499,13 @@ final class LocalScanFilterEngine {
     /** 构造同一文件去重键（同一存储卷 + 规范目录 + 文件名），防止多入口重复导入同一音频。 */
     static String canonicalFileDedupeKey(String volumeKey, List<String> dirSegments, String fileName) {
         String vol = normalizeVolumeKey(volumeKey);
-        String name = fileName == null ? "" : fileName.trim().toLowerCase(Locale.ROOT);
+        String name = fileName == null ? "" : fileName;
         if (vol.isEmpty() || name.isEmpty()) return "";
         StringBuilder sb = new StringBuilder(vol).append(':');
         if (dirSegments != null) {
             for (String seg : dirSegments) {
                 if (seg != null && !seg.isEmpty()) {
-                    sb.append(seg.toLowerCase(Locale.ROOT)).append('/');
+                    sb.append(seg).append('/');
                 }
             }
         }

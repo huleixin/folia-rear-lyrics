@@ -399,12 +399,13 @@ export function isManualLocalSong(song: Pick<LocalSong, 'id' | 'importOrigin'>):
   return song.id.startsWith('android-imported-') || song.id.startsWith('manual-');
 }
 
-export function isLocalSongVisibleInLibrary(song: Pick<LocalSong, 'id' | 'importOrigin' | 'scanHidden'>): boolean {
+export function isLocalSongVisibleInLibrary(song: Pick<LocalSong, 'id' | 'importOrigin' | 'scanHidden' | 'removedAt' | 'excludedFolderPaths'>): boolean {
+  if (song.removedAt || song.excludedFolderPaths?.length) return false;
   if (isManualLocalSong(song)) return true;
   return song.scanHidden !== true;
 }
 
-export function filterVisibleLocalSongs<T extends Pick<LocalSong, 'id' | 'importOrigin' | 'scanHidden'>>(songs: T[]): T[] {
+export function filterVisibleLocalSongs<T extends Pick<LocalSong, 'id' | 'importOrigin' | 'scanHidden' | 'removedAt' | 'excludedFolderPaths'>>(songs: T[]): T[] {
   return songs.filter(isLocalSongVisibleInLibrary);
 }
 

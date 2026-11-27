@@ -139,6 +139,9 @@ describe('Android settings catalogue', () => {
         expect(find('Bit-Perfect')).toEqual(['usb-audio']);
         expect(find('歌词偏移')).toContain('lyric-offset');
         expect(find('冰川')).toContain('interface-theme');
+        expect(find('归屿')).toContain('dock-style');
+        expect(find('导航与播放器样式')).toContain('dock-style');
+        expect(find('底栏样式')).toContain('dock-style');
         expect(find('极简歌词常亮')).toContain('minimal-lyrics-keep-on');
         expect(find('nothing-matches-123')).toEqual([]);
     });

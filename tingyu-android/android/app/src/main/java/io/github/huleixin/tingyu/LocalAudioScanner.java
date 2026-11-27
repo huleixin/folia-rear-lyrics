@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // android/app/src/main/java/io/github/huleixin/tingyu/LocalAudioScanner.java
 // Executes MediaStore and SAF directory audio scans under LocalScanFilterEngine rules.
 final class LocalAudioScanner {
+    private static final String EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents";
     private static final int SAF_MAX_DEPTH = 16;
     private static final int FALLBACK_SCAN_MAX_DEPTH = 8;
     private static final int FALLBACK_SCAN_MAX_FILES = 20_000;
@@ -562,6 +563,11 @@ final class LocalAudioScanner {
 
                 JSObject track = new JSObject();
                 track.put("id", trackId);
+                track.put("sourceUri", docUri.toString());
+                String exactSourcePath = EXTERNAL_STORAGE_AUTHORITY.equals(authority) && childDocId != null && childDocId.contains(":")
+                    ? childDocId
+                    : volumeKey + ":" + (dirSegments.isEmpty() ? "" : String.join("/", dirSegments) + "/") + name;
+                track.put("sourcePath", exactSourcePath);
                 track.put("source", meta != null ? "media" : "saf");
                 track.put("folderPath", displayFolderPath);
                 track.put("location", String.join("/", dirSegments));
@@ -713,6 +719,15 @@ final class LocalAudioScanner {
 
                     JSObject track = new JSObject();
                     track.put("id", idStr);
+                    track.put("sourceUri", Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, idStr).toString());
+                    String exactLocation = location == null ? "" : location.replace('\\', '/');
+                    while (exactLocation.endsWith("/")) exactLocation = exactLocation.substring(0, exactLocation.length() - 1);
+                    String exactSourcePath = exactLocation.isEmpty()
+                        ? vp.volumeKey + ":" + fileName
+                        : (Build.VERSION.SDK_INT >= 29
+                            ? vp.volumeKey + ":" + exactLocation + "/" + fileName
+                            : exactLocation + "/" + fileName);
+                    track.put("sourcePath", exactSourcePath);
                     track.put("source", "media");
                     track.put("folderPath", NativeAudioFolders.mediaFolder(location, volume, Build.VERSION.SDK_INT >= 29));
                     track.put("location", location);
@@ -870,6 +885,8 @@ final class LocalAudioScanner {
                 JSObject track = new JSObject();
                 track.put("id", trackId);
                 track.put("source", "file");
+                track.put("sourceUri", Uri.fromFile(child).toString());
+                track.put("sourcePath", child.getAbsolutePath());
                 track.put("fileName", name);
                 track.put("folderPath", dir.getAbsolutePath());
                 track.put("location", String.join("/", dirSegments));

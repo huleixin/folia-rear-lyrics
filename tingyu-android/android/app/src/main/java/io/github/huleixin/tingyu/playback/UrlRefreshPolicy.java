@@ -21,6 +21,21 @@ public final class UrlRefreshPolicy {
 
     private UrlRefreshPolicy() { }
 
+    /**
+     * 只有在线曲目的网络/HTTP 类失败才允许在重试前重取地址；本地曲目、Media3 1004 运行时检查失败、
+     * 5001/5002 AudioSink 故障与解码失败一律不得走地址刷新（更不许借此清零重试计数）。
+     */
+    public static boolean canRefreshOnRetry(int errorCode, String songKey) {
+        if (songKey == null || !songKey.startsWith("online:")) {
+            return false;
+        }
+        return errorCode == PlaybackSkipPolicy.CODE_IO_BAD_HTTP_STATUS
+            || errorCode == PlaybackSkipPolicy.CODE_IO_INVALID_HTTP_CONTENT_TYPE
+            || errorCode == PlaybackSkipPolicy.CODE_IO_UNSPECIFIED
+            || errorCode == PlaybackSkipPolicy.CODE_IO_NETWORK_CONNECTION_FAILED
+            || errorCode == PlaybackSkipPolicy.CODE_IO_NETWORK_CONNECTION_TIMEOUT;
+    }
+
     public static boolean shouldRefreshUrl(
         int errorCode,
         int httpStatus,

@@ -24,9 +24,12 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Picks between a USB-direct sink (via [usbAudioManager]) and [fallback] the first time
@@ -115,6 +118,9 @@ class RoutingAudioSink(
     private var lastConfiguredFormat: Format? = null
     private var lastConfiguredBufferSize: Int = 0
     private var lastConfiguredOutputChannels: IntArray? = null
+    private var configureGeneration: Long = 0L
+    private var pendingRetryDelegate: AudioSink? = null
+    private var fallbackConfiguredSinceReset = false
     // A real delegate switch whose old delegate still has genuinely unplayed, already-buffered
     // audio (e.g. abandoning a live USB session for a track it can't take at all, like a 96kHz
     // file against a 44.1/48kHz-only device) -- confirmed, reproduced: committing to a new
@@ -176,14 +182,41 @@ class RoutingAudioSink(
         val existing = delegate
         if (existing != null && existing !== fallback && (!canUseUsb() || existing !== usbAudioManager.resolveActiveSink(trigger = isPlaying))) {
             delegate = null
+            pendingRetryDelegate = null
             // #51: same reasoning as commitDelegateSwitch's own abandon-case -- without this,
             // the abandoned existing's native thread/USB claim is leaked, since nothing else
             // here ever calls pause()/release()/flush() on a delegate this class has simply
             // stopped forwarding calls to.
-            existing.flush()
+            //
+            // reset(), not flush(): after the cross-track claim-retention fix, a plain flush()
+            // deliberately keeps the UsbAudioOutput alive. This path is a real abandonment (dead
+            // session / revoked entitlement), so the native stream must actually stop here.
+            existing.reset()
+            // reset() stops the stream but deliberately does not hand the raw interface back;
+            // this path is about to open an AudioTrack on fallback, and AudioPolicyManager will
+            // never pick the DAC if the app still claims it. Force the real hand-off before
+            // fallback.configure() below.
+            usbAudioManager.releaseClaim(delayMs = 0, awaitAndroidTakeover = true, deactivateOnTimeout = true)
+            if (!allowFallback()) {
+                lastConfiguredFormat?.let { usbAudioManager.reportPlaybackRoute(fallbackRoute(it)) }
+                return fallback
+            }
             pendingListener?.let(fallback::setListener)
             lastConfiguredFormat?.let {
-                fallback.configure(it, lastConfiguredBufferSize, lastConfiguredOutputChannels)
+                try {
+                    fallback.configure(it, lastConfiguredBufferSize, lastConfiguredOutputChannels)
+                    fallbackConfiguredSinceReset = true
+                    delegate = fallback
+                } catch (e: AudioSink.ConfigurationException) {
+                    val details = io.github.huleixin.tingyu.playback.PlaybackExceptionDetails.describe(e)
+                    io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                        "routing_error",
+                        "ERROR",
+                        "Fallback configure failed in current(): ${details.failingCheck}",
+                        mapOf("causes" to details.causeChain, "stackTop" to details.stackTop),
+                    )
+                    return fallback
+                }
                 usbAudioManager.reportPlaybackRoute(fallbackRoute(it))
                 // #51: same isPlaying nudge commitDelegateSwitch already gives a newly-adopted
                 // delegate -- without it, fallback sits in its own default-paused state forever,
@@ -194,14 +227,81 @@ class RoutingAudioSink(
             return fallback
         }
         if ((existing == null || existing === fallback) && !usbFaulted && canUseUsb() && isPlaying) {
+            val canUpgradeNow = (existing == null || (!fallback.hasPendingData() && pendingRetryDelegate !== fallback))
             val format = lastConfiguredFormat
             val usb = usbAudioManager.resolveActiveSink(trigger = false)
-            if (format != null && usb != null && usb.reallySupports(format)) {
-                commitDelegateSwitch(usb, format, lastConfiguredBufferSize, lastConfiguredOutputChannels, null)
-                return usb
+            if (canUpgradeNow && format != null && usb != null && usb.reallySupports(format)) {
+                try {
+                    commitDelegateSwitch(usb, format, lastConfiguredBufferSize, lastConfiguredOutputChannels, null, reason = "mid_stream_upgrade")
+                    return usb
+                } catch (e: AudioSink.ConfigurationException) {
+                    handleUsbDelegateFailure("current_upgrade_configure", usb, e, throwOnUnrecoverable = false)
+                    return fallback
+                }
             }
         }
         return existing ?: fallback
+    }
+
+    private fun handleUsbDelegateFailure(
+        stage: String,
+        failedSink: AudioSink?,
+        error: Throwable,
+        throwOnUnrecoverable: Boolean,
+    ) {
+        val details = io.github.huleixin.tingyu.playback.PlaybackExceptionDetails.describe(error)
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            category = "routing_error",
+            level = "ERROR",
+            message = "USB sink failure at $stage: ${details.failingCheck}",
+            fields = mapOf(
+                "stage" to stage,
+                "exClass" to details.exceptionClass,
+                "causes" to details.causeChain,
+                "stackTop" to details.stackTop,
+            ),
+        )
+        if (failedSink != null && failedSink !== fallback) {
+            try { failedSink.reset() } catch (_: Throwable) {}
+        }
+        usbFaulted = true
+        pendingRetryDelegate = null
+        delegate = null
+        usbAudioManager.notifyStreamFatalError()
+        val format = lastConfiguredFormat
+        if (format != null && allowFallback()) {
+            try {
+                commitDelegateSwitch(fallback, format, lastConfiguredBufferSize, lastConfiguredOutputChannels, null, reason = "usb_failure_fallback:$stage")
+                return
+            } catch (fallbackErr: AudioSink.ConfigurationException) {
+                if (throwOnUnrecoverable) {
+                    throw asInitException(format, lastConfiguredBufferSize, fallbackErr)
+                }
+                return
+            }
+        }
+        if (throwOnUnrecoverable) {
+            throw asInitException(format, lastConfiguredBufferSize, error)
+        }
+    }
+
+    private fun asInitException(
+        format: Format?,
+        bufferSize: Int,
+        cause: Throwable,
+    ): AudioSink.InitializationException {
+        if (cause is AudioSink.InitializationException) return cause
+        val safeFormat = format ?: Format.Builder().setSampleRate(48000).setChannelCount(2).build()
+        return AudioSink.InitializationException(
+            android.media.AudioTrack.STATE_UNINITIALIZED,
+            safeFormat.sampleRate,
+            safeFormat.channelCount,
+            safeFormat.pcmEncoding,
+            bufferSize.coerceAtLeast(0),
+            safeFormat,
+            /* isRecoverable= */ false,
+            cause as? Exception ?: RuntimeException(cause),
+        )
     }
 
     // A live USB session doesn't mean this *specific* format can actually go out over it -- e.g.
@@ -252,25 +352,39 @@ class RoutingAudioSink(
         specifiedBufferSize: Int,
         outputChannels: IntArray?,
         previousFormat: Format?,
+        reason: String = "configure",
     ) {
         val existing = delegate
         if (chosen !== existing) {
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                category = "route_switch",
+                level = if (chosen === fallback) "WARN" else "INFO",
+                message = "Delegate switch (${if (existing === fallback) "fallback" else if (existing == null) "none" else "usb"} -> ${if (chosen === fallback) "fallback" else "usb"}): $reason",
+                fields = mapOf(
+                    "reason" to reason,
+                    "sampleRateHz" to inputFormat.sampleRate,
+                    "pcmEncoding" to inputFormat.pcmEncoding,
+                    "channels" to inputFormat.channelCount,
+                ),
+            )
             if (existing != null) {
                 // Abandoning a live USB delegate -- without this, its UsbAudioOutput keeps its
                 // native thread running and the USB interface claimed forever, since nothing
                 // else here ever calls pause()/release() on a delegate this class has simply
                 // stopped forwarding calls to.
                 //
-                // flush(), not pause() -- confirmed, reproduced, a real bug: this abandonment
+                // reset(), not flush() -- confirmed, reproduced, a real bug: this abandonment
                 // happens whenever the *next* track's format can't go out over USB at all (e.g.
                 // a 96kHz file against a 44.1/48kHz-only device), not just a same-track pause.
                 // pause() deliberately leaves UsbAudioOutput's ring buffer untouched (so a real
-                // user pause/resume continues exactly where it left off) -- but by the time this
+                // user pause/resume continues exactly where it left off), but by the time this
                 // runs, [handleBuffer]'s own deferral (see [pendingSwitch]'s doc comment) has
                 // already confirmed [existing] has no real pending data left, so there's nothing
-                // left to protect: flush() tears down the native thread/claim instead of leaving
-                // a now-empty, abandoned session paused forever.
-                existing.flush()
+                // left to protect: reset() tears down the native stream instead of leaving a
+                // now-empty, abandoned session paused forever. The USB interface claim itself is
+                // retained by UsbAudioOutput for the next track; only a genuine fallback below
+                // hands it back to the kernel.
+                existing.reset()
             }
             pendingListener?.let(chosen::setListener)
             // A real hand-off is happening (not just re-confirming the same delegate) -- let the
@@ -296,10 +410,12 @@ class RoutingAudioSink(
             usbAudioManager.releaseClaim(delayMs = 0, awaitAndroidTakeover = true, deactivateOnTimeout = true)
         }
         val previousDelegate = delegate
+        pendingRetryDelegate = null
         if (chosen !== fallback) onUsbSelected()
         delegate = chosen
         try {
             chosen.configure(inputFormat, specifiedBufferSize, outputChannels)
+            if (chosen === fallback) fallbackConfiguredSinceReset = true
         } catch (e: Exception) {
             // Whatever configure() was trying to do (claim the interface, lock the clock) didn't
             // pan out -- don't leave the Now Playing screen stuck on "Switching" forever.
@@ -409,9 +525,17 @@ class RoutingAudioSink(
     @Deprecated("Deprecated in AudioSink interface itself; this is still the signature callers use.")
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         val previousFormat = lastConfiguredFormat
+        configureGeneration++
+        pendingRetryDelegate = null
         lastConfiguredFormat = inputFormat
         lastConfiguredBufferSize = specifiedBufferSize
         lastConfiguredOutputChannels = outputChannels
+        usbAudioManager.reportSinkInputFormat(
+            sampleRateHz = inputFormat.sampleRate,
+            bitDepth = bitDepthFor(inputFormat.pcmEncoding) ?: 0,
+            channels = inputFormat.channelCount,
+            pcmEncoding = inputFormat.pcmEncoding,
+        )
         // Must run before resolveForConfigure() -- it decides (or clears) this track's hidden
         // ABX assignment, which resolveActiveSink() (called from resolveForConfigure() below)
         // consults in place of the user's own bitPerfectMode toggle while a test is active.
@@ -472,29 +596,206 @@ class RoutingAudioSink(
             pendingSwitch = null
             // The DAC or entitlement may have changed while the old track drained.
             val liveChosen = resolveForConfigure(pending.format)
-            commitDelegateSwitch(
-                liveChosen, pending.format, pending.bufferSize, pending.outputChannels, pending.previousFormat)
+            try {
+                commitDelegateSwitch(
+                    liveChosen,
+                    pending.format,
+                    pending.bufferSize,
+                    pending.outputChannels,
+                    pending.previousFormat,
+                    reason = "deferred_switch",
+                )
+            } catch (e: AudioSink.ConfigurationException) {
+                handleUsbDelegateFailure("pending_switch_configure", liveChosen, e, throwOnUnrecoverable = true)
+                return false
+            }
         }
         val sink = current()
         if (sink === fallback && !allowFallback()) {
             sink.pause()
             return false
         }
-        return try {
-            sink.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-        } catch (error: Exception) {
-            if (sink === fallback || (error !is AudioSink.InitializationException && error !is AudioSink.WriteException)) throw error
-            sink.flush()
-            usbFaulted = true
-            delegate = null
-            usbAudioManager.notifyStreamFatalError()
-            lastConfiguredFormat?.let {
-                commitDelegateSwitch(fallback, it, lastConfiguredBufferSize, lastConfiguredOutputChannels, null)
+        if (sink === fallback && delegate !== fallback) {
+            val fmt = lastConfiguredFormat
+            if (fmt != null) {
+                try {
+                    commitDelegateSwitch(fallback, fmt, lastConfiguredBufferSize, lastConfiguredOutputChannels, null, reason = "fallback_after_pause")
+                } catch (e: AudioSink.ConfigurationException) {
+                    throw asInitException(fmt, lastConfiguredBufferSize, e)
+                }
             }
-            // Retry the same buffer through the selected policy; do not consume it on a failed write.
-            false
         }
+        val fmt = lastConfiguredFormat
+        val (sampleBytes, frameSize) = pcmAlignmentOf(fmt)
+        val posBefore = buffer.position()
+        val limitBefore = buffer.limit()
+        val remBefore = buffer.remaining()
+        val orderBefore = buffer.order()
+        if (sink === fallback && remBefore > 0 && sampleBytes > 0 && (remBefore % sampleBytes != 0)) {
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                category = "pcm_buffer",
+                level = "ERROR",
+                message = "Fallback received sub-sample unaligned PCM buffer (remaining=$remBefore sampleBytes=$sampleBytes frameSize=$frameSize)",
+                fields = pcmBufferFields(
+                    fmt = fmt,
+                    sampleBytes = sampleBytes,
+                    frameSize = frameSize,
+                    posBefore = posBefore,
+                    limitBefore = limitBefore,
+                    remBefore = remBefore,
+                    posAfter = buffer.position(),
+                    remAfter = buffer.remaining(),
+                    order = orderBefore,
+                    delegateLabel = "fallback",
+                ),
+            )
+        }
+        val handled = try {
+            sink.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        } catch (error: Throwable) {
+            val posAfter = buffer.position()
+            val remAfter = buffer.remaining()
+            val details = io.github.huleixin.tingyu.playback.PlaybackExceptionDetails.describe(error)
+            val consumedDelta = posAfter - posBefore
+            val unalignedAfter = sampleBytes > 0 && ((consumedDelta % sampleBytes != 0) || (frameSize > 0 && consumedDelta % frameSize != 0))
+            if (sink === fallback) {
+                io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                    category = "pcm_buffer",
+                    level = "ERROR",
+                    message = "Fallback handleBuffer threw ${details.exceptionClass}: ${details.failingCheck}",
+                    fields = pcmBufferFields(
+                        fmt = fmt,
+                        sampleBytes = sampleBytes,
+                        frameSize = frameSize,
+                        posBefore = posBefore,
+                        limitBefore = limitBefore,
+                        remBefore = remBefore,
+                        posAfter = posAfter,
+                        remAfter = remAfter,
+                        order = orderBefore,
+                        delegateLabel = "fallback",
+                    ) + mapOf(
+                        "exClass" to details.exceptionClass,
+                        "causes" to details.causeChain,
+                        "stackTop" to details.stackTop,
+                    ),
+                )
+                if (error is AudioSink.ConfigurationException) {
+                    throw asInitException(lastConfiguredFormat, lastConfiguredBufferSize, error)
+                }
+                throw error
+            }
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                category = "pcm_buffer",
+                level = "ERROR",
+                message = "USB handleBuffer threw ${details.exceptionClass} (unalignedAfter=$unalignedAfter)",
+                fields = pcmBufferFields(
+                    fmt = fmt,
+                    sampleBytes = sampleBytes,
+                    frameSize = frameSize,
+                    posBefore = posBefore,
+                    limitBefore = limitBefore,
+                    remBefore = remBefore,
+                    posAfter = posAfter,
+                    remAfter = remAfter,
+                    order = orderBefore,
+                    delegateLabel = "usb",
+                ) + mapOf(
+                    "unalignedAfter" to unalignedAfter,
+                    "exClass" to details.exceptionClass,
+                    "causes" to details.causeChain,
+                    "stackTop" to details.stackTop,
+                ),
+            )
+            if (error !is AudioSink.InitializationException &&
+                error !is AudioSink.WriteException &&
+                error !is AudioSink.ConfigurationException &&
+                error !is IllegalStateException &&
+                error !is IllegalArgumentException) {
+                throw error
+            }
+            if (unalignedAfter) {
+                // Never feed a mid-frame mutated ByteBuffer into fallback after USB failure.
+                handleUsbDelegateFailure("handle_buffer_unaligned", sink, error, throwOnUnrecoverable = true)
+                throw AudioSink.WriteException(-1, fmt ?: Format.Builder().setSampleRate(48000).setChannelCount(2).build(), false)
+            }
+            // Capture full cause chain & stack trace and fall back/pause cleanly instead of leaving
+            // a broken USB session active or escalating an opaque Media3 1004 across tracks.
+            handleUsbDelegateFailure("handle_buffer", sink, error, throwOnUnrecoverable = false)
+            // Retry the same buffer through the selected policy; do not consume it on a failed write.
+            return false
+        }
+        val posAfter = buffer.position()
+        val consumedDelta = posAfter - posBefore
+        if (handled) {
+            pendingRetryDelegate = null
+        } else {
+            pendingRetryDelegate = sink
+            if (sampleBytes > 0 && frameSize > 0 && (consumedDelta % frameSize != 0)) {
+                io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                    category = "pcm_buffer",
+                    level = "WARN",
+                    message = "Delegate partially consumed non-integral frame bytes ($consumedDelta / frameSize=$frameSize)",
+                    fields = pcmBufferFields(
+                        fmt = fmt,
+                        sampleBytes = sampleBytes,
+                        frameSize = frameSize,
+                        posBefore = posBefore,
+                        limitBefore = limitBefore,
+                        remBefore = remBefore,
+                        posAfter = posAfter,
+                        remAfter = buffer.remaining(),
+                        order = orderBefore,
+                        delegateLabel = if (sink === fallback) "fallback" else "usb",
+                    ),
+                )
+            }
+        }
+        return handled
     }
+
+    private fun pcmAlignmentOf(format: Format?): Pair<Int, Int> {
+        if (format == null || MimeTypes.AUDIO_RAW != format.sampleMimeType) return 0 to 0
+        if (!Util.isEncodingLinearPcm(format.pcmEncoding) || format.channelCount <= 0) return 0 to 0
+        val sampleBytes = when (format.pcmEncoding) {
+            C.ENCODING_PCM_8BIT -> 1
+            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> 2
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 3
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 4
+            C.ENCODING_PCM_DOUBLE -> 8
+            else -> 0
+        }
+        if (sampleBytes <= 0) return 0 to 0
+        val frameSize = Util.getPcmFrameSize(format.pcmEncoding, format.channelCount)
+        return sampleBytes to (if (frameSize > 0) frameSize else sampleBytes * format.channelCount)
+    }
+
+    private fun pcmBufferFields(
+        fmt: Format?,
+        sampleBytes: Int,
+        frameSize: Int,
+        posBefore: Int,
+        limitBefore: Int,
+        remBefore: Int,
+        posAfter: Int,
+        remAfter: Int,
+        order: ByteOrder,
+        delegateLabel: String,
+    ): Map<String, Any?> = mapOf(
+        "delegate" to delegateLabel,
+        "cfgGen" to configureGeneration,
+        "sampleRateHz" to (fmt?.sampleRate ?: 0),
+        "channels" to (fmt?.channelCount ?: 0),
+        "pcmEncoding" to (fmt?.pcmEncoding ?: Format.NO_VALUE),
+        "sampleBytes" to sampleBytes,
+        "frameSize" to frameSize,
+        "posBefore" to posBefore,
+        "limitBefore" to limitBefore,
+        "remBefore" to remBefore,
+        "posAfter" to posAfter,
+        "remAfter" to remAfter,
+        "order" to order.toString(),
+    )
 
     override fun playToEndOfStream() = current().playToEndOfStream()
 
@@ -529,33 +830,90 @@ class RoutingAudioSink(
     override fun setVolume(volume: Float) = current().setVolume(volume)
 
     override fun pause() {
+        val wasPlaying = isPlaying
         isPlaying = false
-        current().pause()
+        val sink = current()
+        val fmt = lastConfiguredFormat
+        usbAudioManager.recordPauseCallerContext(
+            source = usbAudioManager.currentPauseCallerSource(),
+            details = mapOf(
+                "delegate" to if (sink === fallback) "fallback" else "usb",
+                "wasPlaying" to wasPlaying,
+                "cfgGen" to configureGeneration,
+                "sampleRateHz" to (fmt?.sampleRate ?: 0),
+                "pcmEncoding" to (fmt?.pcmEncoding ?: Format.NO_VALUE),
+            ),
+        )
+        sink.pause()
     }
 
     override fun flush() {
+        val pending = pendingSwitch
         pendingSwitch = null
+        pendingRetryDelegate = null
         current().flush()
+        if (pending != null) {
+            val liveChosen = resolveForConfigure(pending.format)
+            try {
+                commitDelegateSwitch(
+                    liveChosen,
+                    pending.format,
+                    pending.bufferSize,
+                    pending.outputChannels,
+                    pending.previousFormat,
+                    reason = "flush_commit_pending",
+                )
+            } catch (e: AudioSink.ConfigurationException) {
+                handleUsbDelegateFailure("flush_pending_switch", liveChosen, e, throwOnUnrecoverable = true)
+            }
+        }
     }
 
     override fun reset() {
+        val wasPlaying = isPlaying
         isPlaying = false
         // A deferred switch's old delegate is about to be reset/discarded outright below -- its
         // pending data no longer matters, and committing it later against whatever delegate ends
         // up configured next would be stale.
         pendingSwitch = null
+        pendingRetryDelegate = null
         usbFaulted = false
         // Let the next configure() re-evaluate USB availability (e.g. a DAC plugged in or
         // unplugged since the last track) rather than sticking with whatever was chosen before.
-        delegate?.reset()
+        val previous = delegate
+        previous?.reset()
+        if (previous !== fallback && fallbackConfiguredSinceReset) {
+            fallback.reset()
+        }
+        fallbackConfiguredSinceReset = false
+        lastConfiguredFormat = null
+        lastConfiguredBufferSize = 0
+        lastConfiguredOutputChannels = null
         delegate = null
+        // Media3 calls reset() on a genuine stop/seek/release, not on a continuous cross-track
+        // flush. UsbAudioOutput deliberately retains its claim across track changes, so hand it
+        // back here only when playback is actually no longer running -- otherwise a paused/stopped
+        // player would keep the DAC claimed forever. While still playing, the next prepare/track
+        // reuses the claim and avoids the kernel/HAL hand-off that caused the route to flap.
+        if (!wasPlaying && previous != null && previous !== fallback) {
+            usbAudioManager.releaseClaim(delayMs = 0)
+        }
     }
 
     override fun release() {
         isPlaying = false
         pendingSwitch = null
+        pendingRetryDelegate = null
+        fallbackConfiguredSinceReset = false
+        lastConfiguredFormat = null
         delegate?.takeIf { it !== fallback }?.release()
         fallback.release()
         delegate = null
+        // A prior reset() can have already cleared delegate while deliberately retaining the claim
+        // (it cannot know whether a replacement player is about to reuse it). Once the whole outer
+        // sink is released, nothing can: make the hand-back unconditional. UsbClaimController
+        // already refuses to yank the interface while another UsbAudioOutput is actively streaming,
+        // so a co-existing deck is safe.
+        usbAudioManager.releaseClaim(delayMs = 0)
     }
 }

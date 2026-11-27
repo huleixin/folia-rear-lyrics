@@ -54,10 +54,12 @@ import { useTranslation } from 'react-i18next';
 import { currentTime } from '../stores/motionSignals';
 import { setIsPanelOpen, setPanelTab } from '../stores/useAppViewStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { showLatticeFmNotice, usePlaybackEntryViewStore } from '../stores/usePlaybackEntryViewStore';
 import { useStableActionSurface } from './useStableCallbacks';
 import { logSkipTx } from '../services/skipTxLog';
+import { diagnosticEvent } from '../services/diagnostics/diagnosticLog';
 import { hasBeforePlayHook, notifyPlaybackFailed, runBeforePlayHook } from '../services/hostExtensionHooks';
 import { classifyPlaybackError, isTransientPlaybackFailure } from '../services/playbackRecovery/onlinePlaybackFailure';
 import { PLAYBACK_RETRYING_MESSAGE_KEY, isAutoSkipFailure } from '../services/playbackRecovery/playbackFailurePolicy';
@@ -153,8 +155,19 @@ type UsePlaybackQueueControllerParams = {
 };
 
 const MAX_UNAVAILABLE_AUTO_SKIP_COUNT = 2;
+const MAX_CONTINUATION_AUTO_SKIP_COUNT = 3;
 const UNAVAILABLE_SKIP_CONFIRM_TIMEOUT_MS = 5000;
 const UNAVAILABLE_SKIP_CONFIRM_INTERVAL_MS = 1000;
+
+const formatContinuationSkipDiagnosticReason = (failure: PlaybackFailure): string => {
+    const parts = [
+        failure.providerId ?? '',
+        failure.reason,
+        failure.upstreamCode !== undefined ? String(failure.upstreamCode) : '',
+        failure.reason === 'network' && failure.message ? failure.message : '',
+    ].filter(Boolean);
+    return parts.join(' ').slice(0, 120);
+};
 
 // 「无法播放时自动跳过」在失败发生那一刻读取，不订阅：presenter 与连跳计数用的是同一刻的值。
 const readAutoSkipUnplayable = () => useAudioSettingsStore.getState().autoSkipUnplayable;
@@ -377,10 +390,20 @@ export function usePlaybackQueueController({
         return [...queue];
     }, []);
 
-    const getNextPlayableQueueSong = useCallback((queue: SongResult[], song: SongResult) => {
+    const getNextPlayableQueueSong = useCallback((
+        queue: SongResult[],
+        song: SongResult,
+        excludedKeys?: ReadonlySet<string>,
+    ) => {
+        const isEligible = (candidate: SongResult) => (
+            isQueueSongPlayable(candidate) && !excludedKeys?.has(getPlaybackSongKey(candidate))
+        );
         if (shufflePlayback.active()) {
             const candidate = shufflePlayback.next(queue, song);
-            return candidate && isQueueSongPlayable(candidate) ? candidate : null;
+            if (candidate && isEligible(candidate)) return candidate;
+            if (!excludedKeys?.size) return null;
+            const currentKey = getPlaybackSongKey(song);
+            return queue.find(item => getPlaybackSongKey(item) !== currentKey && isEligible(item)) ?? null;
         }
         const currentSongKey = getPlaybackSongKey(song);
         const currentIndex = queue.findIndex(queuedSong => getPlaybackSongKey(queuedSong) === currentSongKey);
@@ -390,7 +413,7 @@ export function usePlaybackQueueController({
 
         for (let index = currentIndex + 1; index < queue.length; index += 1) {
             const candidate = queue[index];
-            if (isQueueSongPlayable(candidate)) {
+            if (isEligible(candidate)) {
                 return candidate;
             }
         }
@@ -398,7 +421,7 @@ export function usePlaybackQueueController({
         if (loopMode === 'all' && queue.length > 1) {
             for (let index = 0; index < currentIndex; index += 1) {
                 const candidate = queue[index];
-                if (isQueueSongPlayable(candidate)) {
+                if (isEligible(candidate)) {
                     return candidate;
                 }
             }
@@ -495,11 +518,18 @@ export function usePlaybackQueueController({
         }, UNAVAILABLE_SKIP_CONFIRM_INTERVAL_MS);
     }, [clearPendingUnavailableSkip, pendingUnavailableSkipIntervalRef, pendingUnavailableSkipTimerRef, setStatusMsg, t]);
 
+    const continuationAbortRevisionRef = useRef(0);
+    const cancelAutomaticContinuation = useCallback(() => {
+        continuationAbortRevisionRef.current += 1;
+    }, []);
+
     const presenterDeps = useMemo<PlaybackFailurePresenterDeps>(() => ({
         t, setStatusMsg, setPlayerState, audioRef, shouldAutoPlayRef, setIsLyricsLoading, showTimedSkipPrompt,
         maxAutoSkipCount: MAX_UNAVAILABLE_AUTO_SKIP_COUNT,
         getAutoSkipUnplayable: readAutoSkipUnplayable,
         notifyFailure: notifyPlaybackFailed,
+        openLogin: () => { useSettingsModalStore.getState().openSettings('options', 'accounts'); },
+        getProviderLabel: providerId => omni.getProviderLabel?.(providerId) ?? providerId,
     }), [audioRef, setIsLyricsLoading, shouldAutoPlayRef, showTimedSkipPrompt, t]);
 
     // Loads one requested song and normalizes queue behavior across sources.
@@ -519,9 +549,13 @@ export function usePlaybackQueueController({
         try {
         // Invalidate older URL/file/hook work before the first await, even if this hook is slow.
         const playbackRequestId = ++playbackRequestIdRef.current;
+        const startAbortRevision = continuationAbortRevisionRef.current;
         const isLatestPlaybackRequest = () => playbackRequestIdRef.current === playbackRequestId
             && playSongCallIdRef.current === playSongCallId;
-        const manual = options.transition !== 'automatic' && !options.isAutomixAdvance && !options.nativeHandoff;
+        const isAutomaticContinuation = options.transition === 'automatic' || Boolean(options.isAutomixAdvance);
+        const isAutomaticContinuationCurrent = () => isLatestPlaybackRequest()
+            && continuationAbortRevisionRef.current === startAbortRevision;
+        const manual = !isAutomaticContinuation && !options.nativeHandoff;
         if (manual) {
             endHeldTransition?.();
             playbackFade.flush();
@@ -626,9 +660,60 @@ export function usePlaybackQueueController({
         const providerId = getOnlineProviderIdForSong(song) ?? undefined;
 
         // 按策略表展示这次点歌的失败；“跳过”只在有下一首可播歌曲时提供，只有 taken-down 才累计连跳次数。
-        // 「无法播放时自动跳过」打开后受限类与原因不明也倒计时，同样要累计，否则会无限连跳：是否累计改由 isAutoSkipFailure
-        // 判断，与 presenter 用同一个策略、同一刻的设置。
+        // 自动接续（上一首自然播完自动推进）失败时，在已有重试耗尽后自动跳到队列里再下一首（本轮不重试已跳过项），
+        // 直到播出下一首或达到连续跳过上限 / 队列耗尽后单次停播提示。
+        const handleAutomaticContinuationFailure = (failure: PlaybackFailure) => {
+            if (!isAutomaticContinuationCurrent()) return;
+            restoreFmModeIfNotLanded();
+            const failedKey = getPlaybackSongKey(song);
+            const nextSkipped = new Set<string>(options.skippedContinuationKeys ?? []);
+            nextSkipped.add(failedKey);
+            const nextSkipCount = skipCount + 1;
+            const resolvedProvider = failure.providerId ?? providerId ?? 'unknown';
+            diagnosticEvent('playback', 'warn', 'continuation-auto-skip', {
+                provider: resolvedProvider,
+                reason: formatContinuationSkipDiagnosticReason(failure),
+                skippedCount: nextSkipCount,
+            });
+
+            const live = usePlaybackStore.getState();
+            const liveQueue = queueFollowsStore
+                ? (live.activePlaybackContext === 'stage' ? mainPlaybackSnapshotRef.current?.playQueue ?? [] : live.playQueue)
+                : [];
+            const targetQueue = liveQueue.length > 0 ? liveQueue : queueContext;
+            const nextCandidate = getNextPlayableQueueSong(targetQueue, song, nextSkipped);
+
+            if (nextCandidate && nextSkipCount <= MAX_CONTINUATION_AUTO_SKIP_COUNT) {
+                void latestQueueActionsRef.current.playSong(nextCandidate, targetQueue, isFmCall, {
+                    ...deferredPlayOptions,
+                    transition: 'automatic',
+                    unavailableSkipCount: nextSkipCount,
+                    skippedContinuationKeys: Array.from(nextSkipped),
+                });
+                return;
+            }
+
+            const reportedSkippedCount = nextSkipCount > MAX_CONTINUATION_AUTO_SKIP_COUNT
+                ? MAX_CONTINUATION_AUTO_SKIP_COUNT
+                : nextSkipCount;
+            shouldAutoPlayRef.current = false;
+            audioRef.current?.pause();
+            setPlayerState(PlayerState.IDLE);
+            setIsLyricsLoading(false);
+            setStatusMsg({
+                type: 'error',
+                text: reportedSkippedCount > 0
+                    ? t('status.continuationExhaustedSkipped', { count: reportedSkippedCount })
+                    : t('status.continuationExhaustedNone'),
+            });
+            notifyPlaybackFailed({ song, reason: failure.reason, phase: 'play', willAutoSkip: false });
+        };
+
         const presentOnlineFailure = (failure: PlaybackFailure) => {
+            if (isAutomaticContinuation) {
+                handleAutomaticContinuationFailure(failure);
+                return;
+            }
             restoreFmModeIfNotLanded();
             const nextSong = getNextPlayableQueueSong(queueContext, song);
             const skipCountAfterSkip = isAutoSkipFailure(failure, 'play', { autoSkipUnplayable: readAutoSkipUnplayable() }) ? skipCount + 1 : 0;
@@ -694,6 +779,10 @@ export function usePlaybackQueueController({
         };
 
         if (!isLocal && !isNavidrome && isSongUnavailable(song)) {
+            if (isAutomaticContinuation) {
+                handleAutomaticContinuationFailure({ reason: 'taken-down', stage: 'static', providerId });
+                return;
+            }
             await presentTakenDown({ reason: 'taken-down', stage: 'static', providerId });
             return;
         }
@@ -711,6 +800,10 @@ export function usePlaybackQueueController({
             if (!isLatestPlaybackRequest()) return;
 
             if (!localData) {
+                if (isAutomaticContinuation) {
+                    handleAutomaticContinuationFailure({ reason: 'unknown', stage: 'resolve-url' });
+                    return;
+                }
                 restoreFmModeIfNotLanded();
                 setStatusMsg({ type: 'error', text: t('status.localFilePlaybackError') });
                 notifyPlaybackFailed({ song, reason: null, phase: 'play', willAutoSkip: false });
@@ -741,6 +834,10 @@ export function usePlaybackQueueController({
             }
             const navidromeSong = resolveNavidromePlaybackCarrier(song);
             if (!navidromeSong) {
+                if (isAutomaticContinuation) {
+                    handleAutomaticContinuationFailure({ reason: 'unknown', stage: 'resolve-url' });
+                    return;
+                }
                 restoreFmModeIfNotLanded();
                 setStatusMsg({ type: 'error', text: t('status.playbackError') });
                 notifyPlaybackFailed({ song, reason: null, phase: 'play', willAutoSkip: false });
@@ -880,15 +977,16 @@ export function usePlaybackQueueController({
 
         try {
             logSkipTx('AUDIO_RESOLVE_START', getPlaybackSongKey(song), { channel: 'online' });
+            const resolveActive = isAutomaticContinuation ? isAutomaticContinuationCurrent : isLatestPlaybackRequest;
             preloadedOnlineAudioResult = await loadOnlineSongAudioSource(song, audioQuality, prefetched, {
                 retry: {
-                    isCurrent: isLatestPlaybackRequest,
+                    isCurrent: resolveActive,
                     onRetrying: () => {
-                        if (isLatestPlaybackRequest()) setStatusMsg({ type: 'info', text: t(PLAYBACK_RETRYING_MESSAGE_KEY) });
+                        if (resolveActive()) setStatusMsg({ type: 'info', text: t(PLAYBACK_RETRYING_MESSAGE_KEY) });
                     },
                 },
             });
-            if (!isLatestPlaybackRequest()) {
+            if (!resolveActive()) {
                 if (preloadedOnlineAudioResult.kind === 'ok' && preloadedOnlineAudioResult.blobUrl) {
                     URL.revokeObjectURL(preloadedOnlineAudioResult.blobUrl);
                 }
@@ -901,6 +999,10 @@ export function usePlaybackQueueController({
                 logSkipTx('SKIP_FAILED', getPlaybackSongKey(song), {
                     reason: preloadedOnlineAudioResult.failure.reason ?? 'unknown',
                 });
+                if (isAutomaticContinuation) {
+                    handleAutomaticContinuationFailure(preloadedOnlineAudioResult.failure);
+                    return;
+                }
                 if (preloadedOnlineAudioResult.failure.reason === 'taken-down') await presentTakenDown(preloadedOnlineAudioResult.failure);
                 else presentOnlineFailure(preloadedOnlineAudioResult.failure);
                 return;
@@ -910,7 +1012,8 @@ export function usePlaybackQueueController({
                 kind: preloadedOnlineAudioResult.blobUrl ? 'blob' : 'url',
             });
         } catch (error) {
-            if (!isLatestPlaybackRequest()) return;
+            const resolveActive = isAutomaticContinuation ? isAutomaticContinuationCurrent : isLatestPlaybackRequest;
+            if (!resolveActive()) return;
             console.error('[App] Failed to fetch song URL:', error);
             presentOnlineFailure(classifyPlaybackError(error, { stage: 'resolve-url', providerId }));
             return;
@@ -1825,6 +1928,7 @@ export function usePlaybackQueueController({
         handleNextTrack,
         handlePrevTrack,
         skipAfterPlaybackFailure,
+        cancelAutomaticContinuation,
         handleStageExternalPlayRequest,
         shuffleQueue,
         clearQueue,

@@ -3,16 +3,18 @@ package io.github.huleixin.tingyu;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.Uri;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.ViewGroup;
-import android.widget.TextView;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -46,14 +48,14 @@ public class FoliaAppleMusicPlugin extends Plugin {
     private static final String HOME = "https://music.apple.com/";
     private static final String TAG = "FoliaAppleMusic";
     private static final int CONSOLE_LIMIT = 160;
-    private FrameLayout container;
+    private static volatile FoliaAppleMusicPlugin activeInstance;
+    private AuthWebViewContainer container;
     private WebView webView;
-    /** Shown over a page the listener opened by hand: the only way back without leaving the app. */
-    private TextView closeButton;
     /** The last URL the page settled on, with the query and any deeper path dropped. UI thread only. */
     private volatile String lastPageUrl;
     private volatile boolean bridgeInjected;
     private volatile boolean loading;
+    private volatile boolean lastLoadFailed;
     /** The storefront Apple reports for the signed-in account; the page has to play in this one. */
     private volatile String accountStorefront;
     /** Set while the page still has to move to that storefront but a request was in flight. */
@@ -101,6 +103,55 @@ public class FoliaAppleMusicPlugin extends Plugin {
     /** Once per process: lets this companion page be inspected over adb while a start is failing. */
     private static boolean debuggingEnabled;
 
+    @Override
+    public void load() {
+        super.load();
+        activeInstance = this;
+    }
+
+    public static boolean handleActiveBackPress(Activity activity) {
+        FoliaAppleMusicPlugin plugin = activeInstance;
+        if (plugin == null || activity == null) return false;
+        AuthWebViewContainer overlay = plugin.container;
+        if (overlay == null || !overlay.isOverlayVisible()) return false;
+        activity.runOnUiThread(plugin::handleOverlayBack);
+        return true;
+    }
+
+    public static void refreshActiveInsets() {
+        FoliaAppleMusicPlugin plugin = activeInstance;
+        if (plugin == null || plugin.container == null || !plugin.container.isOverlayVisible()) return;
+        Activity activity = plugin.activity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                if (plugin.container != null && plugin.container.isOverlayVisible()) {
+                    plugin.container.setVisibleMode(true);
+                }
+            });
+        }
+    }
+
+    private void handleOverlayBack() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            hideWindowNow();
+        }
+    }
+
+    private void reloadPage() {
+        if (webView == null) return;
+        loading = true;
+        bridgeInjected = false;
+        lastLoadFailed = false;
+        if (webView.getUrl() != null && !webView.getUrl().isEmpty() && !"about:blank".equals(webView.getUrl())) {
+            webView.reload();
+        } else {
+            loading = false;
+            loadHome();
+        }
+    }
+
     private void ensureWebView() {
         if (!debuggingEnabled) {
             debuggingEnabled = true;
@@ -109,11 +160,17 @@ public class FoliaAppleMusicPlugin extends Plugin {
         if (webView != null) return;
         Activity activity = activity();
         if (activity == null) return;
-        container = new FrameLayout(activity);
-        container.setBackgroundColor(Color.BLACK);
-        container.setAlpha(0.01f);
-        container.setVisibility(ViewGroup.VISIBLE);
+        container = new AuthWebViewContainer(
+                activity,
+                "Apple Music",
+                "music.apple.com",
+                this::handleOverlayBack,
+                this::reloadPage,
+                this::hideWindowNow
+        );
         webView = new WebView(activity);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -163,6 +220,26 @@ public class FoliaAppleMusicPlugin extends Plugin {
             }
         });
         webView.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                loading = true;
+                lastLoadFailed = false;
+                if (container != null && url != null) {
+                    try {
+                        String host = Uri.parse(url).getHost();
+                        if (host != null && !host.isEmpty()) container.setHeaderSubtitle(host);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    loading = false;
+                    lastLoadFailed = true;
+                    note("main frame error " + (error != null ? error.getErrorCode() : -1));
+                }
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
                 loading = false;
                 playbackStarted = false;
@@ -175,8 +252,7 @@ public class FoliaAppleMusicPlugin extends Plugin {
                 tryMoveToStorefront();
             }
         });
-        container.addView(webView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.attachWebView(webView);
         ViewGroup root = activity.findViewById(android.R.id.content);
         if (root != null) root.addView(container, new FrameLayout.LayoutParams(1, 1));
         loadHome();
@@ -451,37 +527,13 @@ public class FoliaAppleMusicPlugin extends Plugin {
         return out;
     }
 
-    private int dp(int value) {
-        Activity activity = activity();
-        float density = activity == null ? 1f : activity.getResources().getDisplayMetrics().density;
-        return Math.round(value * density);
-    }
-
-    /** A page opened by hand is the listener's to leave: one tap goes back to the app. */
-    private void showCloseButton(Activity activity) {
-        if (container == null || closeButton != null) return;
-        TextView button = new TextView(activity);
-        button.setText("×");
-        button.setTextSize(22f);
-        button.setTextColor(Color.WHITE);
-        button.setGravity(Gravity.CENTER);
-        button.setBackgroundColor(0x99000000);
-        button.setContentDescription("close");
-        button.setOnClickListener(view -> hideWindowNow());
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
-        params.topMargin = dp(28);
-        params.rightMargin = dp(16);
-        container.addView(button, params);
-        closeButton = button;
-    }
-
     private void hideWindowNow() {
         if (container == null) return;
-        container.setAlpha(0.01f);
-        container.setLayoutParams(new FrameLayout.LayoutParams(1, 1));
-        if (closeButton != null) {
-            container.removeView(closeButton);
-            closeButton = null;
+        boolean wasVisible = container.isOverlayVisible();
+        container.setVisibleMode(false);
+        if (wasVisible && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new Event('tingyu-apple-music-window-closed'));", null);
         }
     }
 
@@ -489,18 +541,12 @@ public class FoliaAppleMusicPlugin extends Plugin {
     public void showWindow(PluginCall call) {
         Activity activity = activity();
         if (activity == null) { call.reject("no activity"); return; }
-        boolean manual = Boolean.TRUE.equals(call.getBoolean("manual", false));
         activity.runOnUiThread(() -> {
             ensureWebView();
             if (container != null) {
-                container.setAlpha(1f);
-                container.setLayoutParams(new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                container.setVisibility(ViewGroup.VISIBLE);
-                container.bringToFront();
-                if (manual) showCloseButton(activity);
+                container.setVisibleMode(true);
             }
-            if (webView != null && !bridgeInjected) loadHome();
+            if (webView != null && (lastLoadFailed || !bridgeInjected) && !loading) loadHome();
             call.resolve();
         });
     }
@@ -537,6 +583,7 @@ public class FoliaAppleMusicPlugin extends Plugin {
                 result.put("error", "invalid-response");
             }
             if ("diagnostics".equals(operation)) result.put("companion", companionSnapshot());
+            if ("logout".equals(operation)) handler.post(FoliaAppleMusicPlugin.this::clearAppleSessionOnLogout);
             if (object != null) notePlaybackFacts(operation, object);
             Activity activity = activity();
             if (activity == null) {
@@ -576,8 +623,20 @@ public class FoliaAppleMusicPlugin extends Plugin {
         }
     }
 
+    /** Explicit logout clears persisted session cookies cleanly without affecting other platforms. */
+    private void clearAppleSessionOnLogout() {
+        try {
+            accountStorefront = null;
+            storefrontMoveDue = false;
+            CookieManager cm = CookieManager.getInstance();
+            cm.flush();
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void handleOnDestroy() {
+        if (activeInstance == this) activeInstance = null;
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();

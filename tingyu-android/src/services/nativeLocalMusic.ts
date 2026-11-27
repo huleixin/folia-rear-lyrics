@@ -1,3 +1,5 @@
+import { prepareLocalImportIdentityEvidence, localSourceRevisionChanged } from './localLibraryIdentityRepository';
+import { getLocalSongIdentityAliases } from '../utils/localSongIdentity';
 import type { LocalSong } from '../types';
 import { saveLocalSongs, getLocalSongs } from './db';
 import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
@@ -35,6 +37,9 @@ type NativeAudioTrack = {
     id: string;
     fileName: string;
     folderPath?: string;
+    sourceUri?: string;
+    sourcePath?: string;
+    contentHash?: string;
     /** `media` = 系统媒体库，`file` = 文件系统兜底扫描出来的用户原文件。 */
     source?: 'media' | 'file';
     /** 目录（低版本是完整路径，29+ 是相对路径），只用于分组展示。 */
@@ -561,6 +566,7 @@ export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExec
             const now = Date.now();
             const existingList = await getLocalSongs();
             const existingById = new Map(existingList.map(song => [song.id, song]));
+            const existingByAlias = new Map(existingList.flatMap(song => getLocalSongIdentityAliases(song).map(alias => [alias, song] as const)));
             const matchedExistingIds = new Set<string>();
             const toSave: LocalSong[] = [];
             let addedCount = 0;
@@ -571,9 +577,10 @@ export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExec
                 const songId = `android-media-${track.id}`;
                 const fileName = track.fileName || `track-${track.id}`;
                 const title = track.title || titleFromFileName(fileName);
-                const previous = existingById.get(songId);
+                const evidence = { nativeAudioRef: track.id, sourceUri: track.sourceUri, sourcePath: track.sourcePath } as LocalSong;
+                const previous = existingById.get(songId) || getLocalSongIdentityAliases(evidence).map(alias => existingByAlias.get(alias)).find(Boolean);
                 if (previous) {
-                    matchedExistingIds.add(songId);
+                    matchedExistingIds.add(previous.id);
                     existingCount += 1;
                     if (previous.scanHidden === true) {
                         restoredCount += 1;
@@ -582,7 +589,14 @@ export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExec
                         ...previous,
                         fileName,
                         folderName: track.folderPath || previous.folderName || ANDROID_MEDIA_FOLDER_NAME,
-                        nativeAudioRef: track.id,
+                        nativeAudioRef: previous.nativeAudioRef?.startsWith('imported-') && !localSourceRevisionChanged(previous, {
+                            fileSize: Number(track.fileSize) || previous.fileSize, fileLastModified: track.dateModified || previous.fileLastModified,
+                        } as LocalSong) ? previous.nativeAudioRef : track.id,
+                        identityAliases: getLocalSongIdentityAliases(previous).filter(alias => !alias.startsWith('sha256:') || !localSourceRevisionChanged(previous, {
+                            fileSize: Number(track.fileSize) || previous.fileSize, fileLastModified: track.dateModified || previous.fileLastModified,
+                        } as LocalSong)),
+                        sourceUri: track.sourceUri,
+                        sourcePath: track.sourcePath,
                         duration: Number(track.duration) || previous.duration,
                         fileSize: Number(track.fileSize) > 0 ? Number(track.fileSize) : previous.fileSize,
                         ...(track.dateModified ? { fileLastModified: track.dateModified } : {}),
@@ -597,6 +611,8 @@ export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExec
                         fileName,
                         filePath: `Android/MediaStore/${track.id}`,
                         nativeAudioRef: track.id,
+                        sourceUri: track.sourceUri,
+                        sourcePath: track.sourcePath,
                         duration: Number(track.duration) || 0,
                         fileSize: Number(track.fileSize) || 0,
                         fileLastModified: track.dateModified || now,
@@ -638,9 +654,11 @@ export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExec
                 }
             }
 
-            if (toSave.length > 0) {
-                await saveLocalSongs(toSave);
-            }
+            const committed = toSave.length > 0
+                ? await saveLocalSongs(await prepareLocalImportIdentityEvidence(toSave)) : [];
+            const initialIds = new Set(existingList.map(song => song.id));
+            addedCount = committed.filter(song => !initialIds.has(song.id)).length;
+            existingCount = committed.filter(song => !song.scanHidden && initialIds.has(song.id)).length;
 
             const finalAllSongs = await getLocalSongs();
             const visibleSongs = filterVisibleLocalSongs(finalAllSongs);
@@ -672,7 +690,7 @@ export const scanAndroidDeviceMusicWithStats = async (): Promise<AndroidScanExec
                 visibleLibrary: visibleSongs.length,
             });
             return {
-                songs: toSave.filter(song => song.scanHidden !== true),
+                songs: filterVisibleLocalSongs(committed),
                 visibleSongs,
                 cancelled: false,
                 emptyIncludeFolders: false,
@@ -735,9 +753,12 @@ async function commitPickedAudioTracksResponse(response: NativePickResponse): Pr
             fileName,
             filePath: `Android/Imported/${track.id}`,
             nativeAudioRef: track.id,
+            sourceUri: track.sourceUri,
+            sourcePath: track.sourcePath,
+            identityAliases: track.contentHash ? ['sha256:' + track.contentHash] : undefined,
             duration: Number(track.duration) || 0,
             fileSize: Number(track.fileSize) || 0,
-            fileLastModified: now,
+            ...(track.dateModified ? { fileLastModified: track.dateModified } : {}),
             mimeType: track.mimeType || 'audio/*',
             addedAt: now,
             title: fallbackTitle,
@@ -748,7 +769,10 @@ async function commitPickedAudioTracksResponse(response: NativePickResponse): Pr
                 fallbackArtist: track.artist || '',
                 fallbackAlbum: track.album || '',
             }),
-            folderName: track.folderPath || ANDROID_IMPORTED_FOLDER_NAME,
+            folderName: track.sourcePath
+                ? (track.sourcePath.includes('/') ? track.sourcePath.slice(0, track.sourcePath.lastIndexOf('/'))
+                    : track.sourcePath.includes(':') ? track.sourcePath.split(':')[0] : track.folderPath || ANDROID_IMPORTED_FOLDER_NAME).replace(':', '/').replace(/^\/+|\/+$/g, '')
+                : track.folderPath || ANDROID_IMPORTED_FOLDER_NAME,
             hasManualLyricSelection: false,
             noAutoMatch: false,
             importOrigin: 'manual',
@@ -757,8 +781,11 @@ async function commitPickedAudioTracksResponse(response: NativePickResponse): Pr
     }
 
     if (songs.length > 0) {
-        await saveLocalSongs(songs);
-        noteLibraryStep('local', 'pick:saved', { songs: songs.length });
+        const canonical = await saveLocalSongs(await prepareLocalImportIdentityEvidence(songs));
+        emitLocalMusicUpdatedEvent();
+        if (canonical.length === 0) throw new Error('已移除的歌曲或文件夹不会重复导入，请先在「已移除项目」中恢复。');
+        noteLibraryStep('local', 'pick:saved', { songs: canonical.length });
+        return canonical;
     } else if (failures.length > 0) {
         throw new Error(`Imported 0 of ${failures.length} picked file(s): ${failures[0]?.message || 'unknown error'}`);
     } else if (response.error) {

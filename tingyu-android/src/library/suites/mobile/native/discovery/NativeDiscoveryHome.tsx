@@ -18,7 +18,12 @@ import {
 } from '../../../../../services/discovery/ranking';
 import { useLibraryInsightsData } from '../../../../core/bindings/useLibraryInsightsData';
 import { getNativeIdentityFailCount } from '../../../../../hooks/useDiscoveryListening';
-import { discoveryDay, discoverySources, readDiscovery, readLivePersonalFm } from '../../../../../services/discovery/service';
+import { discoveryDay, discoverySources, isDiscoveryProviderExcluded, readDiscovery, readLivePersonalFm } from '../../../../../services/discovery/service';
+import {
+    ensurePlayableDiscoveryLead,
+    isSongFromKnownUnauthenticatedProvider,
+    isSongKnownStaticallyUnplayable,
+} from '../../../../../services/discovery/accountFilter';
 import { useDiscoveryRoaming, switchRoamingMode, endDiscoveryRoaming, type RoamingFetchMore } from '../../../../../services/discovery/roaming';
 import { useMobileLibraryStore } from '../../../../../stores/useMobileLibraryStore';
 import { buildLocalQueue, LIST_ROW_COVER_SIZE } from '../../../../../services/playbackAdapters';
@@ -155,28 +160,59 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             : (settings.includeLocal && effectiveSource === 'all' && settings.enabled.local !== false ? localAllTracks : []),
         [isLocalSource, localAllTracks, settings.includeLocal, effectiveSource, settings.enabled.local],
     );
-    const scopedResults = useMemo(
-        () => isLocalSource ? [] : feed.results.filter(result => effectiveSource === 'all' ? settings.enabled[result.providerId] !== false : result.providerId === effectiveSource),
-        [isLocalSource, feed.results, effectiveSource, settings.enabled],
-    );
+    const requiresAccountOf = (providerId: string) => {
+        try {
+            return Boolean(omni.getProviderCapabilities(providerId).auth);
+        } catch {
+            return true;
+        }
+    };
+    const isMixedMode = effectiveSource === 'all';
+    const scopedResults = useMemo(() => feed.results.filter(result => {
+        if (isLocalSource) return false;
+        if (effectiveSource !== 'all') return result.providerId === effectiveSource;
+        return settings.enabled[result.providerId] !== false && !isDiscoveryProviderExcluded(result.providerId, onlineAccounts);
+    }), [isLocalSource, feed.results, effectiveSource, settings.enabled, onlineAccounts]);
+    const filteredRecent = useMemo(() => recent.filter(song => {
+        const source = getPlaybackSourceRef(song);
+        if (source.kind !== 'online') return false;
+        if (effectiveSource !== 'all') return source.providerId === effectiveSource;
+        if (settings.enabled[source.providerId] === false) return false;
+        return !isSongFromKnownUnauthenticatedProvider(song, onlineAccounts, requiresAccountOf);
+    }), [recent, effectiveSource, settings.enabled, onlineAccounts]);
+    const authenticatedBackfillCandidates = useMemo(() => {
+        if (!isMixedMode) return [];
+        const includeLocal = settings.includeLocal && settings.enabled.local !== false;
+        return insightsData.candidates
+            .map(item => item.song)
+            .filter(song => {
+                if (isSongKnownStaticallyUnplayable(song)) return false;
+                const source = getPlaybackSourceRef(song);
+                if (source.kind === 'local') return includeLocal;
+                if (source.kind !== 'online') return false;
+                if (settings.enabled[source.providerId] === false) return false;
+                return onlineAccounts[source.providerId]?.status === 'authenticated';
+            });
+    }, [isMixedMode, insightsData.candidates, settings.includeLocal, settings.enabled, onlineAccounts]);
     const candidates = useMemo(() => {
         if (isLocalSource) {
             return [...localMostPlayedTracks, ...localDailyTracks, ...localAllTracks];
         }
-        return [
+        const primary = [
             ...scopedResults.flatMap(result => result.songs),
-            ...recent.filter(song => {
-                const source = getPlaybackSourceRef(song);
-                return source.kind === 'online' && (effectiveSource === 'all' ? settings.enabled[source.providerId] !== false : source.providerId === effectiveSource);
-            }),
+            ...filteredRecent,
             ...local,
         ];
-    }, [isLocalSource, localMostPlayedTracks, localDailyTracks, localAllTracks, scopedResults, recent, local, effectiveSource, settings.enabled]);
+        if (isMixedMode && primary.length < 12 && authenticatedBackfillCandidates.length > 0) {
+            return [...primary, ...authenticatedBackfillCandidates];
+        }
+        return primary;
+    }, [isLocalSource, isMixedMode, localMostPlayedTracks, localDailyTracks, localAllTracks, scopedResults, filteredRecent, local, authenticatedBackfillCandidates]);
     // Day and batch keep the snapshot stable; preference revision only re-ranks after a real
     // feedback event, so ordinary playback progress does not reshuffle the page.
     const seed = discoveryDay() + ':' + batch;
     const ranked = useMemo(() => rankDiscovery(candidates, preferences.values, effectiveSettings, 'heart', seed, Date.now(), 100), [candidates, preferences.values, effectiveSettings, seed]);
-    const songs = controls.withoutHidden(ranked.map(item => item.song));
+    const songs = ensurePlayableDiscoveryLead(controls.withoutHidden(ranked.map(item => item.song)));
     const timeRadarContext = useMemo<TimeRadarContext>(() => {
         const likedKeys = new Set<string>();
         const platformLikedCounts: Record<string, number> = {};
@@ -215,8 +251,12 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     }, [insightsData.candidates, insightsData.sessions, preferences.ready]);
 
     const timeRadarPool = useMemo(
-        () => [...insightsData.candidates.map(item => item.song), ...candidates, ...recent],
-        [insightsData.candidates, candidates, recent],
+        () => [
+            ...insightsData.candidates.map(item => item.song),
+            ...candidates,
+            ...filteredRecent,
+        ].filter(song => !isMixedMode || !isSongFromKnownUnauthenticatedProvider(song, onlineAccounts, requiresAccountOf)),
+        [insightsData.candidates, candidates, filteredRecent, isMixedMode, onlineAccounts],
     );
 
     useEffect(() => {
@@ -256,18 +296,23 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             return buildLocalQueue(props.localSongs.slice(0, 600), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE);
         }
         const enabledProviders = discoverySources()
-            .filter(source => effectiveSource === 'all' ? settings.enabled[source.providerId] !== false : source.providerId === effectiveSource)
+            .filter(source => effectiveSource === 'all'
+                ? settings.enabled[source.providerId] !== false && !isDiscoveryProviderExcluded(source.providerId, onlineAccounts)
+                : source.providerId === effectiveSource)
             .map(source => source.providerId);
         if (!enabledProviders.length) return [];
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
+        const readOptions = effectiveSource === 'all' ? { requireAuthenticated: true } : undefined;
         try {
             const tasks = enabledProviders.flatMap(providerId => [
-                readLivePersonalFm(providerId, controller.signal).catch(() => null),
-                readDiscovery(providerId, 'daily', controller.signal).catch(() => null),
+                readLivePersonalFm(providerId, controller.signal, readOptions).catch(() => null),
+                readDiscovery(providerId, 'daily', controller.signal, false, readOptions).catch(() => null),
             ]);
             const results = await Promise.all(tasks);
-            return results.flatMap(result => (result?.status === 'ready' ? result.songs : []));
+            return results
+                .flatMap(result => (result?.status === 'ready' ? result.songs : []))
+                .filter(song => effectiveSource !== 'all' || !isSongFromKnownUnauthenticatedProvider(song, onlineAccounts, requiresAccountOf));
         } finally {
             clearTimeout(timer);
         }
@@ -517,16 +562,25 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     })];
     if (feed.busy && !isLocalSource && !songs.length) visible.push({ id: 'discovery-loading', layout: 'message', text: '正在读取推荐，已有内容可继续使用…' });
     if (!feed.busy && !songs.length) {
+        const hasExcludedUnauthenticated = isMixedMode && feed.visibleSources.some(source => isDiscoveryProviderExcluded(source.providerId, onlineAccounts));
         const emptyText = isLocalSource
             ? '暂无本地音乐，可进入「本地音乐」扫描或导入手机音频目录。'
             : feed.visibleSources.length === 0
                 ? '已关闭所有在线推荐来源。可在推荐设置中开启平台来源，或导入本地音乐。'
-                : '暂时没有可用推荐。可登录音乐平台或将本地音乐纳入综合推荐。';
+                : hasExcludedUnauthenticated
+                    ? '未登录的音源已从综合推荐中过滤，当前暂无可播推荐曲目。请先登录音乐平台账号，或将本地音乐纳入综合推荐。'
+                    : '暂时没有可用推荐。可登录音乐平台账号，或将本地音乐纳入综合推荐。';
+        const openAccounts = () => { useSettingsModalStore.getState().openSettings('options', 'accounts'); };
+        actions.openAccounts = openAccounts;
         visible.push({
             id: 'discovery-empty',
             layout: 'message',
             text: emptyText,
-            ...(isLocalSource ? { more: 'openLocalSubpage', moreLabel: '进入本地音乐' } : {}),
+            ...(isLocalSource
+                ? { more: 'openLocalSubpage', moreLabel: '进入本地音乐' }
+                : feed.visibleSources.length === 0
+                    ? { more: 'settings', moreLabel: '推荐设置' }
+                    : { more: 'openAccounts', moreLabel: '去登录' }),
         });
     }
     const hideUnloggedIn = settings.hideUnloggedInPrompts !== false && effectiveSource === 'all';

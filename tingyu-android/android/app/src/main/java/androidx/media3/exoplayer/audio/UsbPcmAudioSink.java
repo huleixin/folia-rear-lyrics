@@ -557,6 +557,10 @@ public final class UsbPcmAudioSink implements AudioSink {
   private long lastFeedElapsedRealtimeMs;
   private boolean offloadDisabledUntilNextConfiguration;
   private boolean isWaitingForOffloadEndOfStreamHandled;
+  // Set by reconfigureAndFlush(), which changes the output configuration in place (audio session,
+  // preferred device, tunneling, provider). Unlike a track/format transition, that must never
+  // reuse the old AudioOutput even when the visible PCM format happens to be identical.
+  private boolean forceReleaseAudioOutputOnNextFlush;
   private long skippedOutputFrameCountAtLastPosition;
   private long accumulatedSkippedSilenceDurationUs;
   private @MonotonicNonNull Handler reportSkippedSilenceHandler;
@@ -1001,13 +1005,32 @@ public final class UsbPcmAudioSink implements AudioSink {
     }
 
     if (audioOutput.isStalled()) {
-      Log.w(TAG, "Resetting stalled audio output");
+      int attempt = consecutiveStallResets + 1;
+      Log.w(TAG, "Resetting stalled audio output (attempt=" + attempt + ")");
+      io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+          "sink_stall",
+          "WARN",
+          "Resetting stalled UsbAudioOutput (attempt=" + attempt + ")",
+          java.util.Collections.singletonMap("attempt", attempt));
+      consecutiveStallResets = attempt;
+      // Always release a stalled AudioOutput instead of reusing a broken/unactivated stream.
+      forceReleaseAudioOutputOnNextFlush = true;
       flush();
-      return true;
+      if (consecutiveStallResets >= MAX_CONSECUTIVE_STALL_RESETS) {
+        consecutiveStallResets = 0;
+        throw new WriteException(
+            /* errorCode= */ -1,
+            configuration.inputFormat,
+            /* isRecoverable= */ false);
+      }
+      return false;
     }
 
     return false;
   }
+
+  private static final int MAX_CONSECUTIVE_STALL_RESETS = 3;
+  private int consecutiveStallResets;
 
   private AudioOutput buildAudioOutputWithRetry() throws InitializationException {
     try {
@@ -1236,6 +1259,9 @@ public final class UsbPcmAudioSink implements AudioSink {
     }
 
     int bytesWritten = bytesRemaining - outputBuffer.remaining();
+    if (bytesWritten > 0 || fullyHandled) {
+      consecutiveStallResets = 0;
+    }
     if (configuration.isPcm()) {
       writtenPcmBytes += bytesWritten;
     }
@@ -1499,8 +1525,25 @@ public final class UsbPcmAudioSink implements AudioSink {
 
   @Override
   public void pause() {
+    boolean wasPlaying = playing;
     playing = false;
     if (isAudioOutputInitialized()) {
+      long writtenFrames = getWrittenFrames();
+      long posUs = audioOutput.getPositionUs();
+      boolean pending = hasPendingData();
+      io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+          "sink_pause",
+          "INFO",
+          "UsbPcmAudioSink.pause()",
+          new java.util.HashMap<String, Object>() {
+            {
+              put("wasPlaying", wasPlaying);
+              put("writtenFrames", writtenFrames);
+              put("positionUs", posUs);
+              put("hasPendingData", pending);
+              put("sampleRateHz", audioOutput.getSampleRate());
+            }
+          });
       audioOutput.pause();
     }
   }
@@ -1509,17 +1552,37 @@ public final class UsbPcmAudioSink implements AudioSink {
   public void flush() {
     if (isAudioOutputInitialized()) {
       resetSinkStateForFlush();
-      audioOutputListener = null;
-      if (pendingConfiguration != null) {
-        configuration = pendingConfiguration;
-        pendingConfiguration = null;
+      boolean reuseAudioOutput =
+          audioOutput != null
+              && !forceReleaseAudioOutputOnNextFlush
+              && !audioOutput.isStalled()
+              && (pendingConfiguration == null
+                  || canReuseAudioOutputForPendingConfiguration());
+      if (reuseAudioOutput) {
+        // USB is not an AudioTrack: releasing the AudioOutput here tears down UsbAudioOutput's
+        // native stream *and* hands the raw USB interface back to the kernel. On a track change
+        // that (a) lets Android's USB-audio HAL grab the device between tracks and (b) forces a
+        // full re-claim/clock-relock before the next sample can play, which is audible and makes
+        // the route/claim state flap. Flushing the existing output discards the old track's
+        // buffered PCM without giving up the claim or the negotiated alt-setting.
+        audioOutput.flush();
+        // Keep pendingConfiguration for handleBuffer(): it applies the new format/pipeline and
+        // re-applies playback parameters at the exact point Media3 normally would.
+        // The old track's playback position is no longer valid. Re-anchor on the first buffer of
+        // the new track, matching initializeAudioOutput() without forcing redundant EOS drain.
+        startMediaTimeUsNeedsInit = true;
+        startMediaTimeUsNeedsSync = false;
+      } else {
+        if (pendingConfiguration != null) {
+          configuration = pendingConfiguration;
+          pendingConfiguration = null;
+        }
+        audioOutputListener = null;
+        audioOutput.release();
+        audioOutput = null;
       }
-      // We need to release the audio output on every flush because of known AudioTrack flush issues
-      // on some devices. See b/7941810 or b/19193985.
-      // TODO: b/143500232 - Experiment with not releasing AudioOutput on flush.
-      audioOutput.release();
-      audioOutput = null;
     }
+    forceReleaseAudioOutputOnNextFlush = false;
     writeExceptionPendingExceptionHolder.clear();
     initializationExceptionPendingExceptionHolder.clear();
     skippedOutputFrameCountAtLastPosition = 0;
@@ -1529,8 +1592,31 @@ public final class UsbPcmAudioSink implements AudioSink {
     }
   }
 
+  /**
+   * Whether the currently open [AudioOutput] can carry the pending configuration. Deliberately
+   * narrower than [AudioOutput#canReuseAudioOutput]: that contract also looks at the upstream
+   * [androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig], whose extra metadata can
+   * differ between two tracks that still resolve to the exact same USB alt-setting, sample rate,
+   * channel layout and PCM encoding. Rebuilding the output for those would drop the claim and
+   * relock the DAC even though nothing about the actual USB stream changed.
+   */
+  private boolean canReuseAudioOutputForPendingConfiguration() {
+    if (audioOutput == null || pendingConfiguration == null) {
+      return false;
+    }
+    OutputConfig current = configuration.outputConfig;
+    OutputConfig next = pendingConfiguration.outputConfig;
+    return current.encoding == next.encoding
+        && current.sampleRate == next.sampleRate
+        && current.channelMask == next.channelMask;
+  }
+
   @Override
   public void reset() {
+    // reset() is a real sink reset (seek/stop/release), not the cross-track flush path that may
+    // reuse the current UsbAudioOutput. Force the output to be disposed here; the USB session
+    // claim itself is retained by UsbAudioOutput and released by the provider/routing layer.
+    forceReleaseAudioOutputOnNextFlush = true;
     flush();
     for (AudioProcessor audioProcessor : availableAudioProcessors) {
       audioProcessor.reset();
@@ -1542,11 +1628,22 @@ public final class UsbPcmAudioSink implements AudioSink {
       audioProcessingPipeline.reset();
     }
     playing = false;
+    consecutiveStallResets = 0;
     offloadDisabledUntilNextConfiguration = false;
   }
 
   @Override
   public void release() {
+    // reset() flushes (and may intentionally keep the output alive for a cross-track transition),
+    // so explicitly dispose it afterwards. The previous implementation only released the provider:
+    // the UsbAudioOutput's native stream and its USB interface claim stayed alive after the player
+    // itself was released, and a replacement player could then contend with that orphaned stream.
+    reset();
+    if (audioOutput != null) {
+      audioOutputListener = null;
+      audioOutput.release();
+      audioOutput = null;
+    }
     audioOutputProvider.release();
   }
 
@@ -1558,17 +1655,22 @@ public final class UsbPcmAudioSink implements AudioSink {
         configuration = pendingConfiguration;
         pendingConfiguration = null;
       }
-      OutputConfig outputConfig;
       try {
-        outputConfig =
+        OutputConfig outputConfig =
             audioOutputProvider.getOutputConfig(
                 getFormatConfig(configuration.afterProcessingInputFormat));
+        configuration = configuration.copyWithOutputConfig(outputConfig);
       } catch (AudioOutputProvider.ConfigurationException e) {
-        // Shouldn't usually happen if the configuration succeeded with same setup before.
-        throw new IllegalStateException(new ConfigurationException(e, configuration.inputFormat));
+        Log.w(TAG, "reconfigureAndFlush failed to query outputConfig; forcing output release", e);
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            "sink_reconfigure",
+            "WARN",
+            "reconfigureAndFlush failed: " + e.getMessage(),
+            java.util.Collections.singletonMap(
+                "sampleRateHz", configuration.afterProcessingInputFormat.sampleRate));
       }
-      configuration = configuration.copyWithOutputConfig(outputConfig);
     }
+    forceReleaseAudioOutputOnNextFlush = true;
     flush();
   }
 

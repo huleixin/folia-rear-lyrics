@@ -102,6 +102,9 @@ public final class BackgroundContinuation {
     private volatile int takeovers;
     private volatile int fallbacks;
     private volatile int failures;
+    private volatile int lastSkippedCount;
+    private volatile String lastSkipReason = "";
+    private final java.util.Set<String> loggedSkippedKeys = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     private BackgroundContinuation() { }
 
@@ -201,7 +204,77 @@ public final class BackgroundContinuation {
 
         NativePlaylist playlist = NativePlaylist.get();
         boolean canDecide = playlist.canDecide(current);
-        NativePlaylist.Step step = canDecide ? playlist.advance(current) : null;
+        NativePlaylist.Step step = null;
+        int skippedInWalk = 0;
+        String lastSkipProvider = "";
+        String lastSkipFailure = "";
+        if (canDecide && !host.desiredPaused()) {
+            String cursor = current;
+            java.util.HashSet<String> visited = new java.util.HashSet<>();
+            visited.add(current);
+            while (true) {
+                step = playlist.advance(cursor);
+                if (step == null || step.outcome != NativePlaylist.Outcome.ADVANCE || !step.hasTrack()) {
+                    if (skippedInWalk > 0) {
+                        lastOutcomeAt = now();
+                        lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
+                        lastSkippedCount = skippedInWalk;
+                        lastSkipReason = lastSkipFailure;
+                        PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
+                            .put("provider", safeField(lastSkipProvider))
+                            .put("reason", safeField(lastSkipFailure))
+                            .put("skippedCount", skippedInWalk)
+                            .put("reason0", "queue exhausted after skipping unplayable tracks"));
+                        return Decision.NATIVE_UNAVAILABLE;
+                    }
+                    break;
+                }
+                if (!visited.add(step.track.songKey)) {
+                    if (skippedInWalk > 0) {
+                        lastOutcomeAt = now();
+                        lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
+                        lastSkippedCount = skippedInWalk;
+                        lastSkipReason = lastSkipFailure;
+                        PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
+                            .put("provider", safeField(lastSkipProvider))
+                            .put("reason", safeField(lastSkipFailure))
+                            .put("skippedCount", skippedInWalk)
+                            .put("reason0", "all remaining tracks unplayable"));
+                        return Decision.NATIVE_UNAVAILABLE;
+                    }
+                    step = null;
+                    break;
+                }
+                if (ResolverRegistry.get().canResolveNatively(step.track)) {
+                    SourceResolver candidateResolver = ResolverRegistry.get().forTrack(step.track);
+                    String candidateResolverId = candidateResolver == null ? "none" : candidateResolver.id();
+                    String candidateQuality = QualityPreference.get();
+                    long candidateCredentials = credentialsFor(step.track);
+                    String candidateBudgetKey = budgetKey(step.track, candidateResolverId, candidateQuality, candidateCredentials);
+                    if (blocked(candidateBudgetKey)) {
+                        skippedInWalk++;
+                        lastSkipProvider = step.track.providerId;
+                        lastSkipFailure = blockReason(candidateBudgetKey);
+                        noteAutoSkipOnce(candidateBudgetKey, lastSkipProvider, lastSkipFailure, skippedInWalk);
+                        if (skippedInWalk >= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS) {
+                            lastOutcomeAt = now();
+                            lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
+                            lastSkippedCount = skippedInWalk;
+                            lastSkipReason = lastSkipFailure;
+                            PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
+                                .put("provider", safeField(lastSkipProvider))
+                                .put("reason", safeField(lastSkipFailure))
+                                .put("skippedCount", skippedInWalk)
+                                .put("reason0", "consecutive skip limit reached"));
+                            return Decision.NATIVE_UNAVAILABLE;
+                        }
+                        cursor = step.track.songKey;
+                        continue;
+                    }
+                }
+                break;
+            }
+        }
         boolean hasNext = step != null && step.outcome == NativePlaylist.Outcome.ADVANCE && step.hasTrack();
         boolean resolvable = hasNext && ResolverRegistry.get().canResolveNatively(step.track);
 
@@ -442,6 +515,8 @@ public final class BackgroundContinuation {
             try {
                 if (host.adopt(track, uri, requestId, generation)) {
                     clearBudget(budgetKey);
+                    lastSkippedCount = 0;
+                    lastSkipReason = "";
                     takeovers++;
                     return;
                 }
@@ -477,14 +552,87 @@ public final class BackgroundContinuation {
 
     /** Metadata-only generations preserve the lookup; order or source changes invalidate it. */
     static boolean isPlannedSuccessor(String anchor, NativePlaylist.Track resolved) {
-        NativePlaylist.Step next = NativePlaylist.get().advance(anchor);
-        return !NativePlaylist.get().needsBrowserBeforePlay()
-            && next.outcome == NativePlaylist.Outcome.ADVANCE && next.hasTrack()
-            && next.track.songKey.equals(resolved.songKey)
-            && next.track.sourceId.equals(resolved.sourceId)
-            && next.track.providerId.equals(resolved.providerId)
-            && next.track.mediaId.equals(resolved.mediaId)
-            && next.track.providerData.equals(resolved.providerData);
+        if (NativePlaylist.get().needsBrowserBeforePlay()) return false;
+        NativePlaylist.Track expected = get().nextNonBlockedTrack(anchor);
+        return expected != null
+            && expected.songKey.equals(resolved.songKey)
+            && expected.sourceId.equals(resolved.sourceId)
+            && expected.providerId.equals(resolved.providerId)
+            && expected.mediaId.equals(resolved.mediaId)
+            && expected.providerData.equals(resolved.providerData);
+    }
+
+    private NativePlaylist.Track nextNonBlockedTrack(String anchor) {
+        NativePlaylist playlist = NativePlaylist.get();
+        if (!playlist.canDecide(anchor)) return null;
+        String cursor = anchor;
+        java.util.HashSet<String> visited = new java.util.HashSet<>();
+        visited.add(anchor);
+        int skipped = 0;
+        while (true) {
+            NativePlaylist.Step step = playlist.advance(cursor);
+            if (step == null || step.outcome != NativePlaylist.Outcome.ADVANCE || !step.hasTrack()) return null;
+            if (!visited.add(step.track.songKey)) return null;
+            if (ResolverRegistry.get().canResolveNatively(step.track)) {
+                SourceResolver resolver = ResolverRegistry.get().forTrack(step.track);
+                String resolverId = resolver == null ? "none" : resolver.id();
+                String key = budgetKey(step.track, resolverId, QualityPreference.get(), credentialsFor(step.track));
+                if (blocked(key)) {
+                    if (++skipped >= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS) return null;
+                    cursor = step.track.songKey;
+                    continue;
+                }
+            }
+            return step.track;
+        }
+    }
+
+    boolean hasResolvableSuccessor(String anchor) {
+        NativePlaylist.Track next = nextNonBlockedTrack(anchor);
+        return next != null && ResolverRegistry.get().canResolveNatively(next);
+    }
+
+    public void notePlaybackStarted() {
+        lastSkippedCount = 0;
+        lastSkipReason = "";
+        loggedSkippedKeys.clear();
+    }
+
+    public int lastSkippedCount() { return lastSkippedCount; }
+    public String lastSkipReason() { return lastSkipReason; }
+
+    private void noteAutoSkipOnce(String budgetKey, String providerId, String reason, int skippedCount) {
+        if (!loggedSkippedKeys.add(budgetKey)) return;
+        PlaybackDiagnostics.note("continuation-auto-skip", new com.getcapacitor.JSObject()
+            .put("provider", safeField(providerId))
+            .put("reason", safeField(reason))
+            .put("skippedCount", skippedCount));
+    }
+
+    private static String safeField(String value) {
+        return value == null ? "" : value;
+    }
+
+    /** 仅试听、缺登录、地区/版权/下架等单曲硬性不可播原因不重复退避等待，直接进入跳过。 */
+    static boolean isImmediateUnplayableReason(SourceResolution.Status status, String reason) {
+        if (status == SourceResolution.Status.UNSUPPORTED) return true;
+        if (reason == null || reason.isEmpty()) return false;
+        String lower = reason.toLowerCase(java.util.Locale.US);
+        return lower.contains("preview-only")
+            || lower.contains("sign-in required")
+            || lower.contains("28001003")
+            || lower.contains("28001007")
+            || lower.contains("28001008")
+            || lower.contains("10007")
+            || lower.contains("auth-required")
+            || lower.contains("membership")
+            || lower.contains("purchase")
+            || lower.contains("entitlement")
+            || lower.contains("region")
+            || lower.contains("taken-down")
+            || lower.contains("protected")
+            || lower.contains("no song id")
+            || lower.contains("no valid media id");
     }
 
     // ------------------------------------------------------------------ budget internals
@@ -558,19 +706,23 @@ public final class BackgroundContinuation {
     /** 脚本换了、音源换了：之前的失败判定不再适用，全部作废。 */
     public void resetBudgets() {
         synchronized (budgets) { budgets.clear(); }
+        loggedSkippedKeys.clear();
+        lastSkippedCount = 0;
+        lastSkipReason = "";
     }
 
     /**
      * 记一次失败，返回下次重试前要等多久；返回 -1 表示**别再试了**（熔断）。
      *
-     * UNSUPPORTED 直接熔断：洛雪脚本没装、或脚本没声明这个平台，重试一万次也不会变。
+     * UNSUPPORTED 与单曲硬性不可播原因（仅试听/需登录/地区版权受限）直接熔断跳过，
+     * 网络/超时类瞬时故障保留有界退避重试，预算耗尽后再跳过。
      */
     private long noteFailure(String key, SourceResolution.Status status, String reason) {
         synchronized (budgets) {
             Budget value = budget(key);
             value.attempts++;
             value.reason = reason == null ? "" : reason;
-            if (status == SourceResolution.Status.UNSUPPORTED) {
+            if (isImmediateUnplayableReason(status, reason)) {
                 value.blocked = true;
                 return -1L;
             }
@@ -613,7 +765,9 @@ public final class BackgroundContinuation {
                 // 有界重试是否真的有界：熔断了几首、跟踪了几首。
                 .put("budgetBlocked", blockedCount)
                 .put("budgetTracked", budgets.size())
-                .put("budgetMax", MAX_ATTEMPTS);
+                .put("budgetMax", MAX_ATTEMPTS)
+                .put("skippedCount", lastSkippedCount)
+                .put("skipReason", lastSkipReason);
         } catch (Exception error) {
             return new org.json.JSONObject();
         }

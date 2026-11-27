@@ -5,6 +5,7 @@ import { createLocalLibraryEntityId } from './localLibraryCatalogInternals';
 import { prefetchImportAssignmentLookup } from './localLibraryImportLookup';
 import { sanitizeLocalSongForStorage } from './repositories/localSongRepository';
 import { isBlob } from '../utils/blobGuards';
+import { localIdentityTables, reconcileImportedSongIdentities, repairLocalSongIdentities } from './localLibraryIdentityRepository';
 import {
   deleteUnreferencedLocalCoverAssets,
   prepareLocalSongsCoverAssets,
@@ -53,19 +54,23 @@ const assignImportedSongsInTransaction = async (
 export const assignImportedSongs = async (
   songs: LocalSong[],
   options: { preserveNonImportAssignments?: boolean } = {},
-): Promise<void> => {
+): Promise<LocalSong[]> => {
   const songsWithValidatedCovers = await prepareLocalSongsCoverAssets(songs);
   let replacedCoverAssetIds: string[];
+  let canonical: LocalSong[] = [];
   try {
     replacedCoverAssetIds = await appDatabase.transaction(
       'rw',
       [
-        appDatabase.local_music,
-        appDatabase.local_library_entities,
-        appDatabase.local_library_assignments,
+        ...localIdentityTables(),
         appDatabase.local_cover_assets,
       ],
-      () => assignImportedSongsInTransaction(songsWithValidatedCovers, options.preserveNonImportAssignments ?? true),
+      async () => {
+        const previous = await appDatabase.local_music.bulkGet(songsWithValidatedCovers.map(song => song.id));
+        canonical = await reconcileImportedSongIdentities(songsWithValidatedCovers, false, true);
+        const replaced = previous.flatMap(song => song?.localCoverAssetId && canonical.some(next => next.id === song.id && next.localCoverAssetId !== song.localCoverAssetId) ? [song.localCoverAssetId] : []);
+        return [...replaced, ...await assignImportedSongsInTransaction(canonical, options.preserveNonImportAssignments ?? true)];
+      },
     );
   } catch (error) {
     await deleteUnreferencedLocalCoverAssets(songsWithValidatedCovers.flatMap(song => (
@@ -74,11 +79,13 @@ export const assignImportedSongs = async (
     throw error;
   }
   await deleteUnreferencedLocalCoverAssets(replacedCoverAssetIds);
+  return canonical.filter(song => !song.removedAt && !song.excludedFolderPaths?.length);
 };
 
 // Repairs only genuinely missing assignments; the v0.8 upgrade owns legacy conversion.
 // Compares primary keys only, so a library with every song assigned costs no record reads.
 export const ensureLocalLibraryInitialized = async (): Promise<void> => {
+  await repairLocalSongIdentities();
   const [songIds, assignedSongIds] = await Promise.all([
     appDatabase.local_music.toCollection().primaryKeys(),
     appDatabase.local_library_assignments.toCollection().primaryKeys(),

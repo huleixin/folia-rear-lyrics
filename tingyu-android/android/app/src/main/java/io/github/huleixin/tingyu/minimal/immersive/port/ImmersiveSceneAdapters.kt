@@ -91,28 +91,30 @@ internal fun ScenePageSelector(
     state: MeloXPlaybackUiState, page: MeloXNowPlayingPage,
     onPageSelected: (MeloXNowPlayingPage) -> Unit, compact: Boolean = false,
     useVectorGlyphs: Boolean = compact, modifier: Modifier = Modifier,
+    selectorHeight: Dp = 50.dp,
+    horizontalPadding: Dp = if (compact) MeloXCompactPageSelectorHPadding else 32.dp,
 ) {
-    Row(modifier.fillMaxWidth().height(50.dp)
-        .padding(horizontal = if (compact) MeloXCompactPageSelectorHPadding else 32.dp),
+    Row(modifier.fillMaxWidth().height(selectorHeight)
+        .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        ScenePageButton(SceneGlyphKind.Lyrics, page == MeloXNowPlayingPage.Lyrics, true, compact) { onPageSelected(MeloXNowPlayingPage.Lyrics) }
-        ScenePageButton(SceneGlyphKind.Stage, false, state.commands?.available == true, compact) { state.openStage() }
+        ScenePageButton(SceneGlyphKind.Lyrics, page == MeloXNowPlayingPage.Lyrics, true, compact, selectorHeight) { onPageSelected(MeloXNowPlayingPage.Lyrics) }
+        ScenePageButton(SceneGlyphKind.Stage, false, state.commands?.available == true, compact, selectorHeight) { state.openStage() }
         Box {
-            ScenePageButton(SceneGlyphKind.Queue, page == MeloXNowPlayingPage.Queue, true, compact) { onPageSelected(MeloXNowPlayingPage.Queue) }
+            ScenePageButton(SceneGlyphKind.Queue, page == MeloXNowPlayingPage.Queue, true, compact, selectorHeight) { onPageSelected(MeloXNowPlayingPage.Queue) }
 
         }
     }
 }
 
 @Composable
-private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Boolean, compact: Boolean, selectorHeight: Dp = 50.dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(if (pressed) .86f else 1f,
         spring(Spring.DampingRatioMediumBouncy, 650f), label = "scene-page-press")
     val haptic = meloXHaptic()
     if (kind == SceneGlyphKind.Stage) {
-        Row(Modifier.width(if (compact) 108.dp else 112.dp).height(50.dp)
+        Row(Modifier.width(if (compact) 108.dp else 112.dp).height(selectorHeight)
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .semantics { contentDescription = "歌词舞台" }
             .clickable(enabled = enabled && LocalMeloXPlayerControlsEnabled.current, indication = null,
@@ -127,7 +129,7 @@ private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Bo
     }
     val selectionScale by animateFloatAsState(if (selected) 1.04f else 1f,
         spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "scene-page-selected")
-    val buttonSize = if (compact) 40.dp else 48.dp
+    val buttonSize = minOf(if (compact) 40.dp else 48.dp, selectorHeight)
     val glyphSize = if (compact) 18.dp else 22.dp
     val discSize = buttonSize * .8f
     val context = LocalContext.current

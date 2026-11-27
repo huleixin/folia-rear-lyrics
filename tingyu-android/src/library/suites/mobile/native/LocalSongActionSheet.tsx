@@ -2,6 +2,9 @@ import { useTranslation } from 'react-i18next';
 import OperationPanel from '../../../../components/shared/OperationPanel';
 import type { NativePanelModel } from '../../../../types/nativePanels';
 import type { SongResult } from '../../../../types';
+import { isLocalPlaybackSong } from '../../../../utils/appPlaybackGuards';
+import { removeLibrarySongs } from '../../../../services/localLibraryRemovalService';
+import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 
 // src/library/suites/mobile/native/LocalSongActionSheet.tsx
 //
@@ -29,6 +32,12 @@ export default function LocalSongActionSheet({ menu, liked, onClose, onPlay, onA
         addToPlaylist: onAddToPlaylist,
         toggleLike: onToggleLike,
         viewAlbum: onViewAlbum,
+        remove: () => {
+            if (!isLocalPlaybackSong(menu.song)) return;
+            void removeLibrarySongs([menu.song.localRef.songId]).then(() => {
+                setStatusMessage({ type: 'success', text: '已移除歌曲，可在本地资料库管理中恢复，源文件保留' });
+            }).catch(error => setStatusMessage({ type: 'error', text: error instanceof Error ? error.message : String(error) }));
+        },
     };
     const items = [
         { id: 'play', label: t('mobileLibrary.play'), icon: 'play-circle' },
@@ -42,6 +51,7 @@ export default function LocalSongActionSheet({ menu, liked, onClose, onPlay, onA
             }]
             : []),
         { id: 'viewAlbum', label: t('localHome.viewAlbum'), icon: 'disc-2' },
+        { id: 'remove', label: '移除歌曲', icon: 'trash-2' },
     ];
     const panel: NativePanelModel = {
         title: menu.song.name,

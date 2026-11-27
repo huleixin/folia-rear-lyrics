@@ -181,4 +181,15 @@ object UpdateTrustAnchors {
             "https://tingyu-feedback-api.2473297053.workers.dev/api/public/announcements/metrics",
         )
     }
+
+    fun communityGroupUrls(): List<String> {
+        if (BuildConfig.DEBUG && BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.isNotBlank()) {
+            val base = BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.trimEnd('/')
+            return listOf("$base/api/public/community-groups")
+        }
+        return listOf(
+            "https://feedback.20262000.xyz/api/public/community-groups",
+            "https://tingyu-feedback-api.2473297053.workers.dev/api/public/community-groups",
+        )
+    }
 }

@@ -116,8 +116,13 @@ class UsbAudioOutputProvider(
     // instead: in practice at most a couple of tracks' configs are ever in flight at once (see
     // this comment's own "upcoming track can run ahead" note above), so this is generous headroom
     // not a real behavioral limit.
-    private val paddedConfigs = IdentityHashMap<AudioOutputProvider.OutputConfig, Boolean>()
-    private val paddedConfigsOrder = ArrayDeque<AudioOutputProvider.OutputConfig>()
+    private data class ResolvedTarget(
+        val format: UacStreamFormat,
+        val conversion: UsbAudioOutput.InputConversion,
+    )
+
+    private val resolvedTargets = IdentityHashMap<AudioOutputProvider.OutputConfig, ResolvedTarget>()
+    private val resolvedTargetsOrder = ArrayDeque<AudioOutputProvider.OutputConfig>()
 
     // Every format this device's streaming interface declares (one per alt-setting, typically one
     // per bit depth) -- matched against per-track, not narrowed down to a single one up front.
@@ -218,13 +223,63 @@ class UsbAudioOutputProvider(
      * hand us for this specific track -- its real decoded bit depth (via subslotSize), channel
      * count, and sample rate -- instead of requiring one bit depth fixed for the whole session.
      */
-    private fun matchingFormat(f: androidx.media3.common.Format): UacStreamFormat? =
-        allFormats.firstOrNull { candidate ->
-            encodingFor(candidate.subslotSize) == f.pcmEncoding &&
-                f.channelCount == channels &&
-                f.sampleRate in acceptedSampleRates(candidate) &&
-                fitsPacketBudget(candidate, f.sampleRate)
+    private fun resolveFormatAndConversion(
+        format: androidx.media3.common.Format,
+    ): ResolvedTarget? {
+        val sampleRate = format.sampleRate
+        if (format.channelCount != channels) return null
+        val candidates =
+            allFormats.filter { candidate ->
+                sampleRate in acceptedSampleRates(candidate) && fitsPacketBudget(candidate, sampleRate)
+            }
+        if (candidates.isEmpty()) return null
+        return when {
+            format.pcmEncoding == C.ENCODING_PCM_FLOAT -> {
+                candidates
+                    .filter { it.subslotSize >= 3 }
+                    .sortedWith(compareBy<UacStreamFormat> { it.subslotSize }.thenBy { kotlin.math.abs(it.bitResolution - 24) })
+                    .firstOrNull()
+                    ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.FLOAT_TO_INT) }
+            }
+            isPaddedTwentyFourBitContent(format) -> {
+                candidates
+                    .filter { it.subslotSize == 3 }
+                    .sortedWith(compareBy<UacStreamFormat> { kotlin.math.abs(it.bitResolution - 24) })
+                    .firstOrNull()
+                    ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.DROP_PADDING_BYTE) }
+                    ?: candidates
+                        .filter { it.subslotSize == 4 && it.bitResolution >= 24 }
+                        .sortedWith(compareBy<UacStreamFormat> { if (it.bitResolution == 24) 0 else 1 }.thenByDescending { it.bitResolution })
+                        .firstOrNull()
+                        ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.NONE) }
+            }
+            format.pcmEncoding == C.ENCODING_PCM_24BIT -> {
+                // Prefer true 24-bit packed subslot=3 first; when a UAC2 DAC only offers 24/32-bit
+                // in 4-byte subslots, pack 3-byte samples losslessly into 4-byte slots instead of
+                // rejecting 24-bit and falling back to 16-bit.
+                candidates
+                    .filter { it.subslotSize == 3 }
+                    .sortedWith(compareBy<UacStreamFormat> { kotlin.math.abs(it.bitResolution - 24) })
+                    .firstOrNull()
+                    ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.NONE) }
+                    ?: candidates
+                        .filter { it.subslotSize == 4 && it.bitResolution >= 24 }
+                        .sortedWith(compareBy<UacStreamFormat> { if (it.bitResolution == 24) 0 else 1 }.thenByDescending { it.bitResolution })
+                        .firstOrNull()
+                        ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.PACK_24_TO_32) }
+            }
+            else -> {
+                candidates
+                    .filter { encodingFor(it.subslotSize) == format.pcmEncoding }
+                    .sortedByDescending { it.bitResolution }
+                    .firstOrNull()
+                    ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.NONE) }
+            }
         }
+    }
+
+    private fun matchingFormat(f: androidx.media3.common.Format): UacStreamFormat? =
+        resolveFormatAndConversion(f)?.format
 
     /**
      * Whether [format]'s largest packet at [sampleRate] fits its endpoint's `wMaxPacketSize`
@@ -276,7 +331,8 @@ class UsbAudioOutputProvider(
                     sampleRate in acceptedSampleRates(it) &&
                     fitsPacketBudget(it, sampleRate)
             }
-            .minByOrNull { it.subslotSize }
+            .sortedWith(compareBy<UacStreamFormat> { it.subslotSize }.thenBy { kotlin.math.abs(it.bitResolution - 24) })
+            .firstOrNull()
 
     /**
      * Whether [format]'s literal (non-float) 32-bit-container encoding is actually real ≤24-bit
@@ -300,22 +356,13 @@ class UsbAudioOutputProvider(
             format.sampleRate != usbAudioManager.controlState.value?.sampleRateHz) {
             return AudioOutputProvider.FormatSupport.UNSUPPORTED
         }
-        val match =
-            if (format.pcmEncoding == C.ENCODING_PCM_FLOAT || isPaddedTwentyFourBitContent(format)) {
-                wideIntTargetFormat(format.channelCount, format.sampleRate)
-            } else {
-                matchingFormat(format)
-            }
-        // Logged on every track (not just failures) -- the file's actual decoded format, printed
-        // here, is what made the earlier 16-bit-vs-24-bit byte-alignment mismatch and the 96kHz
-        // rejection both obvious from a single logcat capture instead of having to cross-
-        // reference URB/clock logs against which track was actually playing.
+        val resolved = resolveFormatAndConversion(format)
         L.i(
             "UsbAudioOutputProvider: track format ${describeEncoding(format.pcmEncoding)}/" +
                 "${format.channelCount}ch/${format.sampleRate}Hz -> " +
-                (match?.let { "device format ${it.bitResolution}-bit/alt=${it.alternateSetting}" }
+                (resolved?.let { "device format ${it.format.bitResolution}-bit/subslot=${it.format.subslotSize}/alt=${it.format.alternateSetting} (${it.conversion})" }
                     ?: "NO MATCHING DEVICE FORMAT"))
-        if (match == null) {
+        if (resolved == null) {
             return AudioOutputProvider.FormatSupport.UNSUPPORTED
         }
         return AudioOutputProvider.FormatSupport.Builder()
@@ -325,20 +372,15 @@ class UsbAudioOutputProvider(
 
     override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig {
         val format = formatConfig.format
-        // getFormatSupport already gated on a match existing for this exact format/encoding --
-        // this just has to agree with it. Float input stays float all the way to UsbAudioOutput
-        // (which converts it to whatever wideIntTargetFormat picked); padded-24-in-32 content
-        // (#67) similarly stays reported as its own real, literal C.ENCODING_PCM_32BIT -- that's
-        // genuinely what DefaultAudioSink will hand write() (dropping the padding byte is
-        // UsbAudioOutput's job, once getAudioOutput below resolves the real narrower target, not
-        // something DefaultAudioSink's own pipeline does) -- everything else requests the
-        // matched device format's own real integer encoding.
+        val resolved = resolveFormatAndConversion(format)
         val isPadded = isPaddedTwentyFourBitContent(format)
         val encoding =
             when {
                 format.pcmEncoding == C.ENCODING_PCM_FLOAT -> C.ENCODING_PCM_FLOAT
                 isPadded -> format.pcmEncoding
-                else -> matchingFormat(format)?.let { encodingFor(it.subslotSize) } ?: C.ENCODING_PCM_16BIT
+                format.pcmEncoding == C.ENCODING_PCM_24BIT && resolved != null -> C.ENCODING_PCM_24BIT
+                resolved != null -> encodingFor(resolved.format.subslotSize)
+                else -> C.ENCODING_PCM_16BIT
             }
         val channelMask = channelMaskFor(channels)
         val config =
@@ -350,66 +392,43 @@ class UsbAudioOutputProvider(
                 .setAudioSessionId(formatConfig.audioSessionId)
                 .setVirtualDeviceId(formatConfig.virtualDeviceId)
                 .build()
-        if (isPadded) {
-            paddedConfigs[config] = true
-            paddedConfigsOrder.addLast(config)
-            if (paddedConfigsOrder.size > PADDED_CONFIGS_CAPACITY) {
-                paddedConfigs.remove(paddedConfigsOrder.removeFirst())
+        if (resolved != null) {
+            resolvedTargets[config] = resolved
+            resolvedTargetsOrder.addLast(config)
+            if (resolvedTargetsOrder.size > PADDED_CONFIGS_CAPACITY) {
+                resolvedTargets.remove(resolvedTargetsOrder.removeFirst())
             }
         }
         return config
     }
 
-    /**
-     * Resolves which device format and [UsbAudioOutput.InputConversion] [getAudioOutput] should
-     * use for [config] -- split out purely to keep that function's own cyclomatic complexity
-     * under threshold; every side effect (claiming, logging, reporting the route) stays there.
-     *
-     * [config.encoding][AudioOutputProvider.OutputConfig.encoding] `== C.ENCODING_PCM_32BIT` is
-     * ambiguous between "genuinely 32-bit" and "24-bit padded into a 32-bit container" (#67) --
-     * [paddedConfigs] (checked here, not consumed: see its own doc comment for why a seek's
-     * repeat [getAudioOutput] call for the very same [config] instance needs this flag to still
-     * be there) is what [getOutputConfig] left behind to disambiguate it. A padded [config] whose
-     * resolved target still comes back 4 bytes wide means [wideIntTargetFormat]'s own `>= 3`
-     * filter found no alt-setting narrower than the literal container already matches -- i.e. the
-     * device has no 24-bit alt-setting at all, so this is routed to the same 32-bit alt-setting a
-     * genuinely-32-bit track would use anyway (still exactly lossless, just not bandwidth-
-     * optimal), and [UsbAudioOutput] has nothing to drop: the real bytes it receives already
-     * exactly match that target's own 4-byte container.
-     */
     private fun resolveTarget(
         config: AudioOutputProvider.OutputConfig,
     ): Pair<UacStreamFormat, UsbAudioOutput.InputConversion> {
+        resolvedTargets[config]?.let { return it.format to it.conversion }
         val isFloatInput = config.encoding == C.ENCODING_PCM_FLOAT
-        val isPaddedInput = !isFloatInput && paddedConfigs.containsKey(config)
-        // Both branches below should be unreachable in practice: getFormatSupport() already
-        // gated on exactly this same match existing before DefaultAudioSink ever calls
-        // getAudioOutput() for this config. Failing loudly here instead of silently picking an
-        // arbitrary device format (bitResolution/subslotSize mismatched against what the caller
-        // actually needs) turns a future desync between getFormatSupport()/matchingFormat()/
-        // wideIntTargetFormat() into a visible, diagnosable error instead of distorted audio or
-        // invalid packet sizing with only a warning log to notice by.
-        val target =
-            if (isFloatInput || isPaddedInput) {
+        if (isFloatInput) {
+            val target =
                 wideIntTargetFormat(channels, config.sampleRate)
                     ?: error(
                         "UsbAudioOutputProvider: no narrow-int conversion target at " +
                             "${config.sampleRate}Hz -- getFormatSupport should have reported " +
                             "UNSUPPORTED for this config before getAudioOutput() was ever called")
-            } else {
-                allFormats.firstOrNull { encodingFor(it.subslotSize) == config.encoding }
-                    ?: error(
-                        "UsbAudioOutputProvider: no format matches encoding=${config.encoding} " +
-                            "-- getFormatSupport should have reported UNSUPPORTED for this " +
-                            "config before getAudioOutput() was ever called")
-            }
-        val conversion =
-            when {
-                isFloatInput -> UsbAudioOutput.InputConversion.FLOAT_TO_INT
-                isPaddedInput && target.subslotSize < 4 -> UsbAudioOutput.InputConversion.DROP_PADDING_BYTE
-                else -> UsbAudioOutput.InputConversion.NONE
-            }
-        return target to conversion
+            return target to UsbAudioOutput.InputConversion.FLOAT_TO_INT
+        }
+        val synthetic =
+            androidx.media3.common.Format.Builder()
+                .setSampleMimeType(androidx.media3.common.MimeTypes.AUDIO_RAW)
+                .setPcmEncoding(config.encoding)
+                .setSampleRate(config.sampleRate)
+                .setChannelCount(channels)
+                .build()
+        val fallbackResolved =
+            resolveFormatAndConversion(synthetic)
+                ?: error(
+                    "UsbAudioOutputProvider: no format matches encoding=${config.encoding} at ${config.sampleRate}Hz " +
+                        "-- getFormatSupport should have reported UNSUPPORTED for this config before getAudioOutput() was ever called")
+        return fallbackResolved.format to fallbackResolved.conversion
     }
 
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
@@ -423,6 +442,7 @@ class UsbAudioOutputProvider(
                 when (conversion) {
                     UsbAudioOutput.InputConversion.FLOAT_TO_INT -> " (converting from float)"
                     UsbAudioOutput.InputConversion.DROP_PADDING_BYTE -> " (dropping 32-bit container padding)"
+                    UsbAudioOutput.InputConversion.PACK_24_TO_32 -> " (packing 24-bit into 32-bit container)"
                     UsbAudioOutput.InputConversion.NONE -> ""
                 })
         // #51: ensureFormatActive() returning false means the session this provider was built
@@ -481,5 +501,11 @@ class UsbAudioOutputProvider(
 
     override fun removeListener(listener: AudioOutputProvider.Listener) {}
 
-    override fun release() {}
+    override fun release() {
+        // Called only when the whole AudioSink is released (not on every cross-track flush --
+        // UsbAudioOutput.release() deliberately keeps the claim alive for that case). This is the
+        // real end of a USB playback session, so hand the interface back immediately instead of
+        // leaving an orphaned claim behind for a replacement player to contend with.
+        usbAudioManager.releaseClaim(delayMs = 0)
+    }
 }

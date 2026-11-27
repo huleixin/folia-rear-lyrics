@@ -739,6 +739,15 @@ type NativeTrailEvent = {
 type NativeTrailBundle = {
     resourceCache?: Record<string, unknown>;
     engineState?: Record<string, unknown>;
+    usbAudio?: Record<string, unknown>;
+    usbEvents?: Array<{
+        atMs?: number;
+        category?: string;
+        level?: string;
+        message?: string;
+        fields?: Record<string, unknown>;
+        simulated?: boolean;
+    }>;
     systemStatus?: string;
     processStatus?: string;
     audioStatus?: string;
@@ -782,6 +791,8 @@ const readNativeTrailBundle = async (): Promise<NativeTrailBundle> => {
         return {
             resourceCache: result?.resourceCache && typeof result.resourceCache === 'object' ? result.resourceCache : undefined,
             engineState: result?.engineState && typeof result.engineState === 'object' ? result.engineState : undefined,
+            usbAudio: result?.usbAudio && typeof result.usbAudio === 'object' ? result.usbAudio : undefined,
+            usbEvents: Array.isArray(result?.usbEvents) ? result.usbEvents : undefined,
             systemStatus: typeof result?.systemStatus === 'string' ? result.systemStatus : undefined,
             processStatus: typeof result?.processStatus === 'string' ? result.processStatus : undefined,
             audioStatus: typeof result?.audioStatus === 'string' ? result.audioStatus : undefined,
@@ -829,6 +840,17 @@ const readNativePlaybackTrailLines = (bundle: NativeTrailBundle): string[] => {
     lines.push(`  critical (${bundle.critical.length}, last 60):`);
     if (bundle.critical.length === 0) lines.push('    (none)');
     else for (const event of bundle.critical.slice(-60)) lines.push(`  ${formatTrailEvent(event)}`);
+    const previewSkipEvents = bundle.critical.filter(event => {
+        if (event.type !== 'continuation-auto-skip' && event.type !== 'continuation-blocked') return false;
+        const reason = String(event.data?.reason ?? '');
+        return reason.includes('preview-only');
+    });
+    if (previewSkipEvents.length > 0) {
+        const lastPreview = previewSkipEvents[previewSkipEvents.length - 1]!;
+        lines.push(
+            `  upstream source notice (non-USB): count=${previewSkipEvents.length} last=${clock(lastPreview.at)} provider=${String(lastPreview.data?.provider ?? '-')} reason=${String(lastPreview.data?.reason ?? '-')}`,
+        );
+    }
     lines.push(`  routine (${bundle.routine.length}, last 12, coalesced):`);
     if (bundle.routine.length === 0) lines.push('    (none)');
     else for (const event of bundle.routine.slice(-12)) lines.push(`  ${formatTrailEvent(event)}`);
@@ -1156,19 +1178,80 @@ const readStartupFrameTraceLines = async (): Promise<string[]> => {
     }
 };
 
+const formatUsbLedgerEvent = (event: { atMs?: number; category?: string; level?: string; message?: string; fields?: Record<string, unknown> }): string => {
+    const ts = typeof event.atMs === 'number' && event.atMs > 0 ? clock(event.atMs) : '--:--:--';
+    const fields = event.fields && typeof event.fields === 'object'
+        ? Object.entries(event.fields).map(([k, v]) => `${k}=${String(v)}`).join(' ')
+        : '';
+    return `    ${ts} [${event.level ?? 'INFO'}/${event.category ?? 'usb'}] ${event.message ?? ''}${fields ? ` (${fields})` : ''}`;
+};
+
+const readUsbAudioLines = (bundle: NativeTrailBundle): string[] => {
+    const u = bundle.usbAudio;
+    const lines: string[] = [];
+    if (!u) {
+        lines.push('  snapshot: (unavailable)');
+    } else {
+        const dec = (u.decodedFormat && typeof u.decodedFormat === 'object' ? u.decodedFormat : {}) as Record<string, unknown>;
+        const sinkIn = (u.sinkInputFormat && typeof u.sinkInputFormat === 'object' ? u.sinkInputFormat : null) as Record<string, unknown> | null;
+        const stats = (u.pipelineStats && typeof u.pipelineStats === 'object' ? u.pipelineStats : null) as Record<string, unknown> | null;
+        const sinkPart = sinkIn && Number(sinkIn.sampleRateHz ?? 0) > 0
+            ? ` sinkIn=${String(sinkIn.sampleRateHz ?? 0)}Hz/${String(sinkIn.bitDepth ?? 0)}bit/${String(sinkIn.channels ?? 0)}ch/enc=${String(sinkIn.pcmEncoding ?? 0)}`
+            : '';
+        lines.push(
+            `  mode=${String(u.outputMode ?? '-')} processing=${String(u.processingMode ?? '-')} route=${String(u.effectiveRouteId ?? '-')} (${String(u.effectiveRouteLabel ?? '')})`,
+            `  exclusiveState=${String(u.exclusiveSessionState ?? '-')} configured=${String(Boolean(u.exclusiveConfigured))} requested=${String(Boolean(u.exclusiveSessionRequested))}`,
+            `  device=${String(u.deviceName ?? '-')} vidPid=${String(u.vidPidHex ?? '-')} uac=${String(u.uacVersionLabel ?? '-')} sync=${String(u.syncTypeLabel ?? '-')}`,
+            `  connected=${String(Boolean(u.deviceConnected))} systemUsb=${String(Boolean(u.systemUsbConnected))} perm=${String(Boolean(u.hasUsbPermission))} claimed=${String(Boolean(u.interfaceClaimed))} autoRate=${String(Boolean(u.autoMatchSampleRate))}`,
+            `  policies: attach=${String(u.attachPolicy ?? '-')} detach=${String(u.detachPolicy ?? '-')} fallback=${String(u.fallbackPolicy ?? '-')}`,
+            `  decoded=${String(dec.sampleRateHz ?? 0)}Hz/${String(dec.bitDepth ?? 0)}bit/${String(dec.channels ?? 0)}ch/enc=${String(dec.pcmEncoding ?? 0)}${sinkPart} -> output=${String(u.finalOutputSampleRateHz ?? 0)}Hz/${String(u.finalOutputBitDepth ?? 0)}bit/${String(u.finalOutputChannels ?? 0)}ch`,
+            `  gates: bitPerfect=${String(Boolean(u.bitPerfectActive))} systemMixer=${String(Boolean(u.systemMixerActive))} dsp=${String(Boolean(u.dspActive))} resampling=${String(Boolean(u.resamplingActive))} swGain=${String(Boolean(u.softwareGainActive))} automix=${String(Boolean(u.automixActive))} compat=${String(Boolean(u.compatibleChannelActive))}`,
+            `  verdict: ${String(u.bitPerfectReason ?? '-')}`,
+        );
+        if (u.lastUsbFailureCode) {
+            lines.push(`  lastUsbFailure: code=${String(u.lastUsbFailureCode)} detail=${String(u.lastUsbFailureDetail ?? '')}`);
+        }
+        if (u.fallbackReason) {
+            lines.push(`  fallbackReason: ${String(u.fallbackReason)}`);
+        }
+        if (stats) {
+            lines.push(
+                `  streamStats: urbsSubmitted=${String(stats.urbsSubmitted ?? 0)} reapErrors=${String(stats.reapErrors ?? 0)} underruns=${String(stats.underrunCount ?? 0)} bufferedBytes=${String(stats.bufferedBytes ?? 0)}/${String(stats.bufferCapacityBytes ?? 0)} queueRanDry=${String(stats.queueRanDryCount ?? 0)} badPackets=${String(stats.badPacketCount ?? 0)}`,
+            );
+        }
+    }
+    const events = bundle.usbEvents ?? [];
+    lines.push(`  usbEvents (${events.length}, last 40):`);
+    if (events.length === 0) {
+        lines.push('    (none)');
+    } else {
+        for (const ev of events.slice(-40)) {
+            lines.push(formatUsbLedgerEvent(ev));
+        }
+    }
+    return lines;
+};
+
 export const buildDiagnosticReport = async (): Promise<string> => {
     await sampleFrameTimingWindow();
     const appVersion = typeof __APP_VERSION__ === 'undefined' ? 'unknown' : __APP_VERSION__;
     const heartbeats = await readDiagnosticsHeartbeats();
     const nativeTrail = await readNativeTrailBundle();
-    const capacitor = (window as unknown as { Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean } }).Capacitor;
+    const capacitor = (window as unknown as { Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean; Plugins?: Record<string, any> } }).Capacitor;
+    const foliaNative = capacitor?.Plugins?.FoliaNative;
+    const nativeDiag = typeof foliaNative?.diagnosticSession === 'function'
+        ? await foliaNative.diagnosticSession().catch(() => null)
+        : null;
+    const nativeVersionNote = nativeDiag
+        ? ` (native=${String(nativeDiag.versionName ?? '?')} code=${String(nativeDiag.versionCode ?? '?')} buildId=${String(nativeDiag.buildId ?? '?')})`
+        : '';
     const lines: string[] = [
         '### Folia diagnostics',
         ...(await navigationDiagnosticLines()),
         '',
         '```text',
         `generated: ${new Date().toISOString()}`,
-        `app: ${appVersion}`,
+        `app: ${appVersion}${nativeVersionNote}`,
         `playback engine: selected=${usePlaybackEngineTestStore.getState().selected} actual=${usePlaybackEngineTestStore.getState().actual} strictMedia3=${usePlaybackEngineTestStore.getState().strictMedia3} reason=${usePlaybackEngineTestStore.getState().reason}`,
         `platform: ${capacitor?.getPlatform?.() ?? 'web'}${capacitor?.isNativePlatform?.() ? ' (native)' : ''}`,
         `user agent: ${typeof navigator === 'undefined' ? '' : navigator.userAgent}`,
@@ -1215,6 +1298,9 @@ export const buildDiagnosticReport = async (): Promise<string> => {
         // 进程被杀后仍然保留在 SharedPreferences 里，重开应用即可导出。
         'native playback trail (persisted across process death):',
         ...readNativePlaybackTrailLines(nativeTrail),
+        '',
+        'usb audio output & driver ledger:',
+        ...readUsbAudioLines(nativeTrail),
         '',
         // 后台 JS 是否仍在工作：四个互相独立的信号，并列不下结论。
         'js liveness (four independent signals, no verdict):',

@@ -36,7 +36,7 @@ export const chromeNative = registerPlugin<{
     addListener(name:'stageControlBlock',callback:(value:{blocked:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'stageLayout',callback:(value:NativeStageLayout)=>void):Promise<{remove:()=>Promise<void>}>;
     navigationDiagnostics(value:{enabled?:boolean}):Promise<{enabled:boolean;nativeNow:number;startedAt:number;frames?:Record<string,unknown>;frameWindowStartedAt?:number;frameSamplingActive?:boolean;samples:{phase:string;at:number;elapsedMs?:number;gestureId?:number;detail?:Record<string,unknown>}[]}>;
-    appearance(value:{mode?:string;style?:string}):Promise<{style:string;mode:'system'|'light'|'dark';systemLight:boolean;light:boolean}>;
+    appearance(value:{mode?:string;style?:string;dock?:import('./interfaceAppearance').DockStyle}):Promise<{style:string;mode:'system'|'light'|'dark';dock:import('./interfaceAppearance').DockStyle;systemLight:boolean;light:boolean}>;
     addListener(name:'appearanceChanged',callback:(value:{systemLight:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     motionPreference():Promise<{reducedMotion:boolean}>;
     addListener(name:'motionPreferenceChanged',callback:(value:{reducedMotion:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
@@ -92,6 +92,7 @@ export const chromeNative = registerPlugin<{
     panelUpdate(frame:import('../types/nativePanels').NativePanelFrame):Promise<{accepted:boolean;session:string}>;
     panelRemove(value:{id:string;session:string}):Promise<void>;
     shell(value:{generation:number;revision:number;route:string;webOverlay:boolean;selectedTab:number;pageTarget?:string;entryKey?:string;settingsRoot?:boolean;reducedMotion?:boolean;navigation?:string;collectionDetail?:boolean;playerPresentation?:'minimal'|'stage';stageVisible?:boolean;stageDisplayActive?:boolean;minimalPage?:'cover'|'lyrics';minimalLyricsKeepOn?:boolean}):Promise<void>;
+    statusMessage(value:{visible:boolean;type?:'success'|'error'|'info';text?:string;persistent?:boolean}):Promise<void>;
     collapseStage():Promise<{committed:boolean}>;
     addListener(name:'action',callback:(value:ChromeAction)=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'pageAction',callback:(value:NativePageEvent)=>void):Promise<{remove:()=>Promise<void>}>;

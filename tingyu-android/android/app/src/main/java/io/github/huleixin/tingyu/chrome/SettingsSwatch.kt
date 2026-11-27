@@ -14,6 +14,10 @@ internal fun Modifier.settingsSwatch(value: String, radius: Float): Modifier {
     if(value.isBlank())return this
     val shape=RoundedCornerShape(radius.dp)
     val colors=Regex("#[0-9a-fA-F]{3,8}\\b|rgba?\\([^)]*\\)").findAll(value).map { Color(settingColor(it.value)) }.toList()
-    return if(value.contains("gradient")&&colors.size>=2)clip(shape).background(Brush.linearGradient(colors))
-        else clip(shape).background(Color(settingColor(value)))
+    return if(value.contains("gradient")&&colors.size>=2) {
+        clip(shape).background(
+            if (value.contains("radial-gradient")) Brush.radialGradient(colors)
+            else Brush.linearGradient(colors),
+        )
+    } else clip(shape).background(Color(settingColor(value)))
 }

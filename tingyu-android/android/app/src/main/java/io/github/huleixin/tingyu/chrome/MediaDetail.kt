@@ -72,7 +72,8 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.m
                 onRefresh={action(page.refreshAction,"",0.0)},
                 modifier=Modifier.fillMaxSize(),
             ){pullOffsetPx->
-            LazyColumn(Modifier.fillMaxSize().graphicsLayer{translationY=pullOffsetPx},state=list,contentPadding=PaddingValues(top=glass.contentTop+listTop,bottom=(page.bottomClearance+page.safeBottom).dp)){
+            val hostBottom=with(LocalDensity.current){LocalNativePageBottomPx.current.toDp()}
+            LazyColumn(Modifier.fillMaxSize().graphicsLayer{translationY=pullOffsetPx},state=list,contentPadding=PaddingValues(top=glass.contentTop+listTop,bottom=maxOf((page.bottomClearance+page.safeBottom).dp,hostBottom))){
                 item("header"){
                     MediaDetailHeader(cover,page.title,intro,controls,
                         page.sections.firstOrNull{it.id=="songHeading"},short,width,action)

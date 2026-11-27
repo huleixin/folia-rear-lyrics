@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -25,10 +26,11 @@ import androidx.compose.ui.unit.sp
     onClose:()->Unit,
     splitPane:Boolean=false,
     showBack:Boolean=!splitPane,
+    scrollResetKey:Any?=null,
     actions:@Composable RowScope.()->Unit={},
     content:@Composable ColumnScope.()->Unit,
 ){
-    BackHandler(enabled = !splitPane){onClose()}
+    BackHandler(enabled = !splitPane && !LocalWebOverlayActive.current){onClose()}
     val colors=LocalInterfacePalette.current.settingsBackgrounds
     val density=LocalDensity.current
     val safe=LocalSettingsSafeInsets.current
@@ -38,9 +40,11 @@ import androidx.compose.ui.unit.sp
     val bottomClearance = if (splitPane) maxOf(hostBottom, (bottom + if (LocalPadWindow.current.expanded) 96f else 36f).dp) else (bottom + 24).dp
     val topBarPad = (top + if (splitPane && LocalPadWindow.current.shortWindow) 14 else 16).dp
     val glass = rememberTyTopGlassState(estimateHeaderBottomDp = topBarPad.value + 76f)
+    val scroll = rememberScrollState()
+    LaunchedEffect(scrollResetKey) { if (scrollResetKey != null) scroll.scrollTo(0) }
     Box(Modifier.fillMaxSize().testTag(if(splitPane)"native-settings-split-frame" else "native-settings-fullscreen").let{if(splitPane)it else it.pointerInput(Unit){detectTapGestures(onTap={})}}){
         TyTopGlassContentLayer(glass,colors,null,null,Modifier.fillMaxSize()){
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()){
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).imePadding()){
                 Spacer(Modifier.height(glass.contentTop))
                 val maxDetailWidth = if (splitPane) LocalPadWindow.current.settingsDetailMaxWidth.dp else 1040.dp
                 Box(Modifier.fillMaxWidth(),contentAlignment=if(splitPane)Alignment.TopStart else Alignment.TopCenter){

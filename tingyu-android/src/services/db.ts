@@ -3,6 +3,7 @@ import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import type { LocalLibrarySnapshot, LocalSong } from '../types';
 import type { MigrationResult } from '../utils/lyrics/renderHints';
 import { appDatabase } from './appDatabase';
+import { repairLocalSongIdentities } from './localLibraryIdentityRepository';
 import type { CacheData, SessionData } from './dbTypes';
 import {
   assignImportedSongs,
@@ -214,17 +215,20 @@ export const clearCacheByCategory = async (category: CacheCategory): Promise<voi
 };
 
 export const saveLocalSong = async (song: LocalSong): Promise<void> => {
+  await repairLocalSongIdentities();
   await ensureLocalLibraryInitialized();
   await assignImportedSongs([song]);
 };
 
-export const saveLocalSongs = async (songs: LocalSong[]): Promise<void> => {
+export const saveLocalSongs = async (songs: LocalSong[]): Promise<LocalSong[]> => {
+  await repairLocalSongIdentities();
   await ensureLocalLibraryInitialized();
-  await assignImportedSongs(songs);
+  return assignImportedSongs(songs);
 };
 
 export const getLocalSongs = async (): Promise<LocalSong[]> => {
   try {
+    await repairLocalSongIdentities();
     await ensureLocalLibraryInitialized();
     return await readLocalSongs();
   } catch (error) {
@@ -240,7 +244,8 @@ export const getLocalSongs = async (): Promise<LocalSong[]> => {
  */
 export const getLocalSong = async (id: string): Promise<LocalSong | undefined> => {
   try {
-    return await readLocalSong(id);
+    const redirect = await appDatabase.local_song_redirects.get(id);
+    return await readLocalSong(redirect?.songId || id);
   } catch (error) {
     console.error('Failed to get local song', error);
     return undefined;

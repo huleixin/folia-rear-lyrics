@@ -33,6 +33,10 @@ import {
     type MinimalPlayerFrame,
 } from '../services/nativeMinimalPlayer';
 import { logSkipTx, noteNativeRequestId } from '../services/skipTxLog';
+import {
+    resolveOptimisticFavorite,
+    useOptimisticFavoriteStore,
+} from '../services/library/optimisticFavorites';
 
 // src/hooks/useNativeMinimalPlayer.ts
 // Hands the minimal player surface to Compose, but only after native proves it can render it.
@@ -162,6 +166,11 @@ export function useNativeMinimalPlayer({
         if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition) publishRef.current();
     }), []);
 
+    // Push immediate frame to Compose minimal/lyrics view as soon as optimistic favorite flips (< 16ms).
+    useEffect(() => useOptimisticFavoriteStore.subscribe(() => {
+        publishRef.current();
+    }), []);
+
     // 本地封面是 WebView 专用地址：把它异步转成原生可读的 data:，解析完成后重推一帧，
     // 让 Compose 播放页不必等下一次定时 publish 才换掉默认音符占位图。
     const coverUrl = chrome?.song?.coverUrl ?? '';
@@ -218,7 +227,7 @@ export function useNativeMinimalPlayer({
             // 原生会拿「浅色配色 + 深色主题」去画，`softenAmbience` 的明度区间倒过来，
             // 组合阶段直接抛 IllegalArgumentException 把进程带走（1.3.182 启动闪退）。
             light: !!currentControls.isDaylight,
-            liked: !!likeContext?.isLiked,
+            liked: resolveOptimisticFavorite(song?.track, !!likeContext?.isLiked),
             likeDisabled: !likeContext || !!likeContext.likeDisabled,
             detour: usePlayerViewModeStore.getState().detour || webOverlayOpen(),
             stageMotionDetour: usePlayerViewModeStore.getState().detour,

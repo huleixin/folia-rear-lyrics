@@ -2,7 +2,7 @@ import {useEffect} from 'react';
 import {useThemeSettingsStore} from '../stores/useThemeSettingsStore';
 import {isAndroidNativeRuntime} from '../utils/platform';
 import {chromeNative} from '../services/nativeChrome';
-import {INTERFACE_APPEARANCE_EVENT,INTERFACE_APPEARANCE_KEY,INTERFACE_THEME_KEY,resolveInterfaceLight} from '../services/interfaceAppearance';
+import {INTERFACE_APPEARANCE_EVENT,INTERFACE_APPEARANCE_KEY,INTERFACE_DOCK_KEY,INTERFACE_THEME_KEY,resolveInterfaceLight} from '../services/interfaceAppearance';
 import {interfaceThemes,resolveInterfaceTheme} from '../theme/interfaceThemes.generated';
 import '../styles/interfaceAppearance.css';
 import '../styles/interfaceThemes.generated.css';
@@ -45,20 +45,21 @@ export function useInterfaceAppearanceSync() {
             paintPreference();
             const mode=useThemeSettingsStore.getState().interfaceAppearance;
             const style=useThemeSettingsStore.getState().interfaceTheme;
-            const current=()=>mode===useThemeSettingsStore.getState().interfaceAppearance && style===useThemeSettingsStore.getState().interfaceTheme;
+            const dock=useThemeSettingsStore.getState().dockStyle;
+            const current=()=>mode===useThemeSettingsStore.getState().interfaceAppearance && style===useThemeSettingsStore.getState().interfaceTheme && dock===useThemeSettingsStore.getState().dockStyle;
             // Serial writes prevent an earlier bridge request winning after a rapid toggle.
             writes=writes.then(async()=>{
                 if(disposed || !current())return;
                 try {
                     const started=systemRevision;
-                    const result=await chromeNative.appearance({mode,style});
+                    const result=await chromeNative.appearance({mode,style,dock});
                     if(!disposed && started===systemRevision && current())
                         useThemeSettingsStore.getState().setInterfaceSystemLight(result.systemLight);
                 } catch { /* Web fallback retains the same CSS preference; retry on resume. */ }
             });
         };
         const unsubscribe=useThemeSettingsStore.subscribe((state,previous)=>{
-            if(state.interfaceAppearance!==previous.interfaceAppearance || state.interfaceTheme!==previous.interfaceTheme)send();
+            if(state.interfaceAppearance!==previous.interfaceAppearance || state.interfaceTheme!==previous.interfaceTheme || state.dockStyle!==previous.dockStyle)send();
             else if(state.interfaceSystemLight!==previous.interfaceSystemLight)paintPreference();
         });
         const listener=chromeNative.addListener('appearanceChanged',value=>{
@@ -75,6 +76,7 @@ export function useInterfaceAppearanceSync() {
             if(disposed)return;
             if(!localStorage.getItem(INTERFACE_APPEARANCE_KEY))useThemeSettingsStore.getState().setInterfaceAppearance(result.mode);
             if(!localStorage.getItem(INTERFACE_THEME_KEY))useThemeSettingsStore.getState().setInterfaceTheme(resolveInterfaceTheme(result.style));
+            if(!localStorage.getItem(INTERFACE_DOCK_KEY))useThemeSettingsStore.getState().setDockStyle(result.dock);
             if(startupRevision===systemRevision)useThemeSettingsStore.getState().setInterfaceSystemLight(result.systemLight);
             send();
         }).catch(send);

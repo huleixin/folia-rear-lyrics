@@ -117,6 +117,14 @@ import {
   privateAnnouncementImage,
 } from './announcements.mjs';
 import { adminPage, adminScript, adminStyle } from './ui.mjs';
+import {
+  publicCommunityGroups,
+  listAdminCommunityGroups,
+  createAdminCommunityGroup,
+  updateAdminCommunityGroup,
+  reorderAdminCommunityGroups,
+  deleteAdminCommunityGroup,
+} from './communityGroups.mjs';
 import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
 import { tracedEnvironment } from './trace.mjs';
 
@@ -137,6 +145,7 @@ async function route(req, env, trace) {
   if (pubUpd && req.method === 'GET') return publicUpdatePolicy(req, env, pubUpd[1]);
   if (p === '/api/public/releases/history' && req.method === 'GET') return publicReleaseHistory(req, env, url);
   if (p === '/api/public/announcements' && req.method === 'GET') return publicAnnouncementsFeed(req, env);
+  if (p === '/api/public/community-groups' && req.method === 'GET') return publicCommunityGroups(req, env);
   const pubAnnImg = /^\/api\/public\/announcements\/images\/([a-zA-Z0-9._-]{4,80})$/.exec(p);
   if (pubAnnImg && req.method === 'GET') return publicAnnouncementImage(req, env, pubAnnImg[1]);
   if (p === '/api/public/announcements/metrics' && req.method === 'POST') return recordAnnouncementMetric(req, env);
@@ -340,6 +349,14 @@ async function route(req, env, trace) {
     const annItemMatch = /^\/api\/admin\/announcements\/([a-zA-Z0-9_-]{4,64})$/.exec(p);
     if (annItemMatch && req.method === 'PATCH') return updateAdminAnnouncement(req, env, annItemMatch[1], role);
     if (annItemMatch && req.method === 'DELETE') return deleteAdminAnnouncement(env, annItemMatch[1], role);
+
+    // Community QQ Groups management endpoints
+    if (p === '/api/admin/community-groups' && req.method === 'GET') return listAdminCommunityGroups(env);
+    if (p === '/api/admin/community-groups' && req.method === 'POST') return createAdminCommunityGroup(req, env, role);
+    if (p === '/api/admin/community-groups/reorder' && req.method === 'POST') return reorderAdminCommunityGroups(req, env, role);
+    const cgItemMatch = /^\/api\/admin\/community-groups\/([a-zA-Z0-9_-]{2,64})$/.exec(p);
+    if (cgItemMatch && req.method === 'PATCH') return updateAdminCommunityGroup(req, env, cgItemMatch[1], role);
+    if (cgItemMatch && req.method === 'DELETE') return deleteAdminCommunityGroup(env, cgItemMatch[1], role);
     const betaInviteCancel = /^\/api\/admin\/beta\/invites\/([a-zA-Z0-9_-]{1,64})\/cancel$/.exec(p);
     if (betaInviteCancel && req.method === 'POST') return cancelAdminBetaInvite(env, betaInviteCancel[1], role);
     if (p === '/api/admin/beta/devices/revoke-testers' && req.method === 'POST') return revokeAllTesters(req, env, role);

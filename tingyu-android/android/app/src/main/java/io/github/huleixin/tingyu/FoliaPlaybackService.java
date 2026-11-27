@@ -15,6 +15,7 @@ import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -342,16 +343,42 @@ public class FoliaPlaybackService extends Service {
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("service-create",
             new com.getcapacitor.JSObject().put("pid", android.os.Process.myPid()));
         activeService = this;
-        lyricsFeatures = new io.github.huleixin.tingyu.lyrics.LyricsFeatureHost(this, metadata -> {
-            if (mediaSession == null || !running) throw new IllegalStateException("Playback session unavailable");
-            mediaSession.setMetadata(metadata);
-            MediaMetadata observed = readSessionMetadata();
-            io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lyrics-metadata-session",
-                new com.getcapacitor.JSObject().put("readbackMatches", observed != null
-                    && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID), observed.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
-                    && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_TITLE), observed.getString(MediaMetadata.METADATA_KEY_TITLE)))
-                    .put("vehicleVerified", false));
-        });
+        lyricsFeatures = new io.github.huleixin.tingyu.lyrics.LyricsFeatureHost(this,
+            new io.github.huleixin.tingyu.lyrics.CarLyricsSessionSink() {
+                @Override
+                public void publishMetadata(MediaMetadata metadata, boolean syncQueue) {
+                    if (mediaSession == null || !running) throw new IllegalStateException("Playback session unavailable");
+                    // Queue must be written before metadata: AOSP Bluetooth MediaPlayerWrapper
+                    // compares the queue current item with the incoming metadata. If the queue
+                    // still carries the previous title, the update goes through the 2 s timeout
+                    // path and every lyric line in that window is dropped. NeriPlayer documents
+                    // the same ordering. A queue failure must not block metadata publication.
+                    if (syncQueue) {
+                        try {
+                            String mediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+                            String queueKey = mediaId == null || mediaId.isEmpty() ? cachedSongKey : mediaId;
+                            mediaSession.setQueue(Collections.singletonList(
+                                new MediaSession.QueueItem(metadata.getDescription(), queueId(queueKey))));
+                        } catch (Throwable queueError) {
+                            io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lyrics-queue-error",
+                                new com.getcapacitor.JSObject().put("error", queueError.getClass().getSimpleName()));
+                        }
+                    }
+                    mediaSession.setMetadata(metadata);
+                    MediaMetadata observed = readSessionMetadata();
+                    io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lyrics-metadata-session",
+                        new com.getcapacitor.JSObject().put("readbackMatches", observed != null
+                            && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID), observed.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+                            && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_TITLE), observed.getString(MediaMetadata.METADATA_KEY_TITLE)))
+                            .put("vehicleVerified", false));
+                }
+
+                @Override
+                public void publishSessionExtras(Bundle extras) {
+                    if (mediaSession == null || !running) throw new IllegalStateException("Playback session unavailable");
+                    mediaSession.setExtras(extras);
+                }
+            });
         mainHandler.post(serviceHeartbeatRunnable);
         mainHandler.post(sessionClockRunnable);
     }
@@ -997,8 +1024,14 @@ public class FoliaPlaybackService extends Service {
     private void publishMetadata(Bitmap artwork) {
         MediaMetadata metadata = buildMetadata(cachedTitle, cachedArtist, cachedAlbum, cachedDurationMs,
             artwork, cachedCoverUrl, cachedSongKey);
-        if (lyricsFeatures == null) mediaSession.setMetadata(metadata); else lyricsFeatures.canonical(metadata);
-        mediaSession.setQueue(Collections.singletonList(new MediaSession.QueueItem(metadata.getDescription(), queueId(cachedSongKey))));
+        if (lyricsFeatures == null) {
+            mediaSession.setMetadata(metadata);
+            mediaSession.setQueue(Collections.singletonList(new MediaSession.QueueItem(metadata.getDescription(), queueId(cachedSongKey))));
+        } else {
+            // The host owns metadata + queue publication: a projected lyric title and its queue
+            // current item must be written together, never as two independent calls.
+            lyricsFeatures.canonical(metadata);
+        }
         // 记账：会话里现在装的是哪个歌曲版本。applyNativeLyric / requestRefresh /
         // ensureLyricPublished 三条路径都经过这里，因此它们互相之间天然去重，
         // 不会各自再刷新一次（重复重建 metadata 会拖慢播放、闪烁卡片）。

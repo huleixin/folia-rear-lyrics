@@ -19,7 +19,7 @@ export const installAppleMusicAndroidBridge = (): void => {
     target.foliaAppleMusicRequest = async (operation: AppleMusicOperation, params: AppleMusicParams = {}): Promise<AppleMusicBridgeResult> => {
         try {
             if (operation === 'showWindow') {
-                await AppleMusic.showWindow();
+                await AppleMusic.showWindow({ manual: true });
                 return { ok: true, data: null };
             }
             if (operation === 'hideWindow') {

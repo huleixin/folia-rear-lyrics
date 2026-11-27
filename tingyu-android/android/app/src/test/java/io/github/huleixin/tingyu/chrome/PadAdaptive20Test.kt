@@ -999,7 +999,8 @@ class PadAdaptive20Test {
         // (3) 车载蓝牙歌词
         compose.onNodeWithText("车载蓝牙歌词").performClick()
         assertEquals("lyrics:bluetooth", activeAction)
-        compose.onAllNodesWithText("车载蓝牙歌词").assertCountEquals(2)
+        compose.onNodeWithText("车载蓝牙歌词").assertIsDisplayed()
+        compose.onNodeWithText("车载歌词").assertIsDisplayed()
 
         // (4) 推荐设置 (also verify single-column vertical stacking of its 2 groups!)
         compose.onNodeWithTag("pad-settings-directory").performScrollToNode(hasText("推荐设置"))

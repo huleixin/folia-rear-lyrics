@@ -35,8 +35,18 @@ import kotlin.math.abs
 // Adapted from LiquidBottomTabs/LiquidBottomTab, Kyant0/AndroidLiquidGlass, Apache-2.0.
 // Copyright (c) Kyant0. Tingyu adaptation keeps four original slots, all dimensions and
 // glass material parameters. Tab taps and drag commit once; external routes never emit taps.
-@Composable fun ChromeNavigation(s: ChromeSurface, backdrop: Backdrop, modifier: Modifier, action: (String, Double) -> Unit) {
-    if(LocalPadWindow.current.expanded){PadNavigation(s,backdrop,modifier,action);return}
+@Composable fun ChromeNavigation(
+    s: ChromeSurface,
+    backdrop: Backdrop,
+    modifier: Modifier,
+    dockStyle: String = ChromeDockStyle.ISLAND,
+    navigationEnabled: Boolean = true,
+    safeBottom: androidx.compose.ui.unit.Dp = 0.dp,
+    action: (String, Double) -> Unit,
+) {
+    if(LocalPadWindow.current.expanded){PadNavigation(s,backdrop,modifier,dockStyle=dockStyle,action=action);return}
+    // 平板继续使用现有 PadNavigation 左侧栏，只按 dockStyle 切换浮岛/归屿视觉样式；不把手机底栏布局硬套到平板。
+    if(dockStyle == ChromeDockStyle.GUIYU){GuiyuNavigation(s,modifier,navigationEnabled,safeBottom,action);return}
     val ink = chromeColor(s.ink); val accent = chromeColor(s.accent)
     val palette=LocalInterfacePalette.current
     val spec = ChromeGlassPresets.active()

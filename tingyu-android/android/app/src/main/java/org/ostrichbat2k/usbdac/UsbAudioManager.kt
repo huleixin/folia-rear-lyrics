@@ -353,4 +353,20 @@ interface UsbAudioManager : UsbDacPreferences.Listener {
      * the user wants to inspect without first pressing play).
      */
     fun retryActivation()
+
+    /**
+     * True when the host player is merely in transient buffering (`STATE_BUFFERING` with active
+     * play intent), so [UsbAudioOutput.pause] should keep the live stream warm in silence mode
+     * across buffering recovery instead of tearing down native handles immediately.
+     */
+    fun isTransientBufferingPause(): Boolean = false
+
+    /** Returns the most recent host pause caller classification for correlated USB diagnostics. */
+    fun currentPauseCallerSource(): String = "unknown"
+
+    /** Records an upstream pause caller transition in the correlated USB diagnostic context. */
+    fun recordPauseCallerContext(source: String, details: Map<String, Any?> = emptyMap()) {}
+
+    /** Records the literal PCM format handed to `RoutingAudioSink.configure`. */
+    fun reportSinkInputFormat(sampleRateHz: Int, bitDepth: Int, channels: Int, pcmEncoding: Int) {}
 }

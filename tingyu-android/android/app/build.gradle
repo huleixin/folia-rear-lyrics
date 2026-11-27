@@ -266,6 +266,8 @@ tasks.register('verifyWebAssetsFresh') {
         }
         def html = new File(webRoot, 'index.html')
         if (html.isFile() && (newest == null || html.lastModified() > newest.lastModified())) newest = html
+        def pkgJson = new File(webRoot, 'package.json')
+        if (pkgJson.isFile() && (newest == null || pkgJson.lastModified() > newest.lastModified())) newest = pkgJson
         if (newest != null && newest.lastModified() > index.lastModified()) {
             throw new GradleException(
                 "网页源比入包资源新，APK 会打出旧界面：\n" +

@@ -157,6 +157,15 @@ internal class UsbIsoStreamEngine(
     @Volatile var urbsReaped: Long = 0L
         private set
 
+    @Volatile var currentUrbsSubmitted: Long = 0L
+        private set
+
+    @Volatile var currentUnderrunCount: Int = 0
+        private set
+
+    @Volatile var currentReapErrors: Int = 0
+        private set
+
     /** Ends the pre-roll begun by `start(holdSilence = true)`: real audio follows, faded in (#127). */
     fun openSilenceGate() {
         if (!silenceGate) return
@@ -184,8 +193,8 @@ internal class UsbIsoStreamEngine(
      * rotation, and the main loop resubmitted slots still in flight (#139). So the one streaming
      * thread reaps everything and hands each completion to the stream that owns it.
      */
-    fun start(holdSilence: Boolean = false) {
-        if (streaming || !previousRunCleared()) return
+    fun start(holdSilence: Boolean = false): Boolean {
+        if (streaming || !previousRunCleared()) return false
         silenceGate = holdSilence
         fadeInPending = false
         urbsReaped = 0L
@@ -231,8 +240,34 @@ internal class UsbIsoStreamEngine(
                 fd, format.endpointAddress, format.maxPacketSize, packetsPerUrb, urbQueue.numUrbs)
         if (handle == 0L) {
             L.w("UsbIsoStreamEngine: failed to open iso stream")
-            return
+            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                "usb_stream",
+                "ERROR",
+                "Failed to open USB iso stream (fd=$fd, ep=${format.endpointAddress})",
+                mapOf(
+                    "fd" to fd,
+                    "endpoint" to format.endpointAddress,
+                    "maxPacketSize" to format.maxPacketSize,
+                    "usbSpeed" to speedName,
+                    "sampleRateHz" to sampleRateHz,
+                ),
+            )
+            return false
         }
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            "usb_stream",
+            "INFO",
+            "Opened USB iso stream ${sampleRateHz}Hz alt=${format.alternateSetting} ($speedName)",
+            mapOf(
+                "endpoint" to format.endpointAddress,
+                "maxPacketSize" to format.maxPacketSize,
+                "usbSpeed" to speedName,
+                "packetsPerSecond" to packetsPerSecond,
+                "packetsPerUrb" to packetsPerUrb,
+                "sampleRateHz" to sampleRateHz,
+                "alt" to format.alternateSetting,
+            ),
+        )
         L.i(
             "UsbIsoStreamEngine: opened iso stream fd=$fd endpoint=${format.endpointAddress} " +
                 "maxPacketSize=${format.maxPacketSize} handle=$handle usbSpeed=$speedName " +
@@ -339,8 +374,10 @@ internal class UsbIsoStreamEngine(
         fun fadeHeadFromSilence(buf: ByteArray, readBytes: Int) = rampFrames(buf, readBytes, fadingIn = true)
 
         // Whether the URB buildUrb() last built carried real track audio, rather than pause or
-        // pre-roll silence -- what decides whether its frames are credited to position.
+        // pre-roll silence -- what decides whether its frames are credited to position, and exact
+        // count of real PCM frames read from ringBuffer (never zero-padded underrun bytes).
         var lastUrbWasAudio = false
+        var lastUrbRealAudioFrames = 0
 
         /** Fills [urbBuffer]/[packetLengths] in place; returns how many bytes of [urbBuffer] are used. */
         fun buildUrb(): Int {
@@ -353,32 +390,39 @@ internal class UsbIsoStreamEngine(
             lastUrbWasAudio = !paused() && !silenceGate
             if (lastUrbWasAudio) {
                 val read = ringBuffer.readOrZeroPad(urbBuffer, total)
+                lastUrbRealAudioFrames = read / frameBytes
                 if (fadeInPending && read > 0) {
                     fadeInPending = false
                     fadeHeadFromSilence(urbBuffer, read)
                 }
                 // A genuine underrun (decoder/renderer thread couldn't keep up, ring buffer ran
-                // dry) rather than the deliberate pause-silence case above -- heard as a click/
-                // crackle, since real audio briefly drops to silence mid-stream. Rate-limited:
-                // this is checking a hunch that this is rate-dependent (more bytes/sec to decode
-                // in real time at 96kHz than 44.1/48kHz for the same ring buffer *time* depth), so
-                // what matters is whether it happens at all and roughly how often, not a line per
-                // occurrence.
+                // dry) rather than the deliberate pause-silence case above.
                 if (read < total) {
                     underrunCount++
                     if (underrunCount == 1 || underrunCount % 50 == 0) {
                         L.w(
                             "UsbIsoStreamEngine: ring buffer underrun #$underrunCount -- wanted $total " +
                                 "bytes, had $read (short by ${total - read})")
+                        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                            category = "usb_underrun",
+                            level = "WARN",
+                            message = "USB ring buffer underrun #$underrunCount ($read/$total bytes)",
+                            fields = mapOf(
+                                "underrunCount" to underrunCount,
+                                "readBytes" to read,
+                                "wantedBytes" to total,
+                                "creditedFrames" to creditedFrames,
+                                "sampleRateHz" to sampleRateHz,
+                            ),
+                        )
                     }
-                    // Only a partial read has a real edge to smooth -- a fully empty one is
-                    // already just silence, nothing to fade (see fadeTailToSilence's doc comment).
                     if (read > 0) fadeTailToSilence(urbBuffer, read)
                 }
             } else {
                 // Pause or pre-roll silence. Reused buffer may still hold real audio from a prior,
                 // unpaused call -- must explicitly silence it rather than relying on a fresh
                 // zero-filled array.
+                lastUrbRealAudioFrames = 0
                 urbBuffer.fill(0, 0, total)
             }
             return total
@@ -425,11 +469,10 @@ internal class UsbIsoStreamEngine(
                                 "UsbIsoStreamEngine: initial submitIso failed twice for slot $slot " +
                                     "-- this URB stays unsubmitted")
                         } else {
-                            // Credited once reapIsoAny() confirms this slot's URB actually
-                            // completed, in the steady-state loop below -- not now (#71). Real
-                            // audio unless this is pre-roll silence (#127).
-                            slotFrames[slot] = (total / frameBytes).toLong()
-                            slotCreditable[slot] = lastUrbWasAudio
+                            // Credit ONLY real audio frames read from ringBuffer once reapIsoAny()
+                            // confirms this slot completed; never credit zero-padded underrun bytes.
+                            slotFrames[slot] = lastUrbRealAudioFrames.toLong()
+                            slotCreditable[slot] = lastUrbWasAudio && lastUrbRealAudioFrames > 0
                             slotGeneration[slot] = generation
                         }
                     }
@@ -459,6 +502,7 @@ internal class UsbIsoStreamEngine(
                         if (!run.active) break
                         if (reaped < 0) {
                             reapErrors++
+                            currentReapErrors = reapErrors
                             if (reaped == UsbNativeBridge.REAP_ERROR_FATAL.toLong()) {
                                 // The stream cannot produce anything more (device gone, most
                                 // likely) -- see #60: looping back to reapIsoAny() here is exactly
@@ -472,6 +516,17 @@ internal class UsbIsoStreamEngine(
                                 L.e(
                                     "UsbIsoStreamEngine: reapIsoAny() reported a fatal error -- " +
                                         "stopping the streaming thread")
+                                io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                                    "usb_stream",
+                                    "ERROR",
+                                    "Fatal USB isochronous reap error",
+                                    mapOf(
+                                        "sampleRateHz" to sampleRateHz,
+                                        "submitted" to submitted,
+                                        "reapErrors" to reapErrors,
+                                        "underrunCount" to underrunCount,
+                                    ),
+                                )
                                 onFatalStreamError()
                                 break
                             }
@@ -531,21 +586,26 @@ internal class UsbIsoStreamEngine(
                             L.e(
                                 "UsbIsoStreamEngine: submitIso() failed twice in a row for slot " +
                                     "$slot -- stopping the streaming thread")
+                            io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                                "usb_stream",
+                                "ERROR",
+                                "USB submitIso failed twice on slot $slot",
+                                mapOf("slot" to slot, "submitted" to submitted, "sampleRateHz" to sampleRateHz),
+                            )
+                            onFatalStreamError()
                             break
                         }
                         submitted++
+                        currentUrbsSubmitted = submitted.toLong()
+                        currentUnderrunCount = underrunCount
                         margin.record(System.nanoTime() - reapedAtNs, waitNs.coerceAtLeast(0L))
                         lastUrbSubmittedAtMs = System.currentTimeMillis()
                         // Recorded now, credited above next time this slot comes back around
-                        // through reapIsoAny() confirming it completed. Not creditable while paused
-                        // or in pre-roll (#127):
-                        // this is synthetic silence standing in for the USB clock's unstoppable
-                        // schedule, not real consumed track audio -- see UsbAudioOutput.paused's
-                        // doc comment. Crediting it would let getPositionUs() catch up to
-                        // framesWritten mid-pause and re-trigger the exact premature-isEnded()
-                        // stall this counter exists to prevent.
-                        slotFrames[slot] = (total / frameBytes).toLong()
-                        slotCreditable[slot] = lastUrbWasAudio
+                        // through reapIsoAny() confirming it completed. Only real frames popped
+                        // from ringBuffer are creditable (never zero-padded silence on pause,
+                        // pre-roll, or underrun).
+                        slotFrames[slot] = lastUrbRealAudioFrames.toLong()
+                        slotCreditable[slot] = lastUrbWasAudio && lastUrbRealAudioFrames > 0
                         slotGeneration[slot] = generation
                         // ~20 URBs at this class's ~8ms-of-real-audio-per-URB pacing (see
                         // UsbAudioTuning.BASE_PACKETS_PER_URB) is roughly a 160ms cadence -- frequent enough
@@ -581,6 +641,7 @@ internal class UsbIsoStreamEngine(
                                     "max pacing wait ${margin.maxPacingWaitNs / NANOS_PER_MICRO}us")
                         }
                     }
+                    run.active = false
                     L.i("UsbIsoStreamEngine: streaming thread exiting ($submitted submitted, $reapErrors reap errors)")
                 }
                 .apply {
@@ -588,7 +649,7 @@ internal class UsbIsoStreamEngine(
                     name = "UsbAudioOutput-stream"
                     start()
                 }
-
+        return true
     }
 
     /**

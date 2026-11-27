@@ -99,9 +99,16 @@ internal class UsbDacActivatorImpl(
                 productId = device.productId,
                 topology = found,
                 interfaces = UsbAudioController.listInterfaces(device, found)))
+        val preferredBits = getPreferredBitResolution()
         val format =
-            found.formats.firstOrNull { it.bitResolution == getPreferredBitResolution() }
-                ?: found.formats.firstOrNull()
+            found.formats.firstOrNull { it.bitResolution == preferredBits }
+                ?: found.formats
+                    .sortedWith(
+                        compareByDescending<UacStreamFormat> { it.bitResolution >= 24 }
+                            .thenByDescending { it.bitResolution == 24 }
+                            .thenByDescending { it.bitResolution }
+                            .thenByDescending { it.subslotSize })
+                    .firstOrNull()
         if (format == null) {
             log("No usable format available for ${device.deviceName}")
             return null

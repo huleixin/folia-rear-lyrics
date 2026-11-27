@@ -43,6 +43,20 @@ internal object UsbAudioTuning {
     const val RELEASE_GRACE_MS = 3000L
 
     /**
+     * How long [UsbAudioOutput.pause] keeps the live [UsbIsoStreamEngine] running in silence-fill
+     * mode before tearing down the streaming thread and scheduling [releaseClaim] after a user/idle
+     * pause. Prevents short pause/resume toggles and transient [AudioSink.pause] calls from
+     * churning native isochronous handles and repeating DAC clock/settle locks.
+     */
+    const val IDLE_PAUSE_TEARDOWN_MS = 2500L
+
+    /**
+     * Extended silence-hold window when Media3 paused the sink due to transient `STATE_BUFFERING`
+     * with `playWhenReady == true`, so buffering stalls keep the USB claim and streaming handle warm.
+     */
+    const val TRANSIENT_BUFFERING_TEARDOWN_MS = 15000L
+
+    /**
      * How long [UsbClaimControllerImpl.awaitAndroidOutputTakeover] will wait before giving up --
      * confirmed via logcat that real recognition landed in ~100-300ms on the one device tested,
      * so this is a generous multiple of that, not a tight bound.
