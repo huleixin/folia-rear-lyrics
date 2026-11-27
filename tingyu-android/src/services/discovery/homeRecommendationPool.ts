@@ -1,30 +1,38 @@
 import type { SongResult } from '../../types';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
-import { groupMusicSources, normalizeMusicName, sourceSongMap } from '../musicIdentity';
+import { groupMusicSources } from '../musicIdentity';
 
-// Keep exposure independent of ranking changes and only retain a bounded amount of recent history.
-const BATCH_SIZE = 6;
-const POOL_SIZE = 30;
+// The published snapshot is the source for both the preview and the full playback queue.
+export const HOME_RECOMMENDATION_PREVIEW_SIZE = 6;
+const LIST_SIZE = 30;
 const MAX_EXPOSURES = 180;
 const EXPOSURE_TTL_MS = 72 * 60 * 60 * 1000;
 const REFILL_COOLDOWN_MS = 25_000;
 const REFILL_TIMEOUT_MS = 9_000;
-const EMPTY: SongResult[] = [];
+const TAP_COOLDOWN_MS = 350;
+let version = 0;
+
+export type HomeRecommendation = { version: number; songs: SongResult[] };
+export type SelectHomeRecommendations = (songs: SongResult[], limit: number, seed: string, repeats?: boolean) => SongResult[];
+type LoadCandidates = (round: number, signal: AbortSignal) => Promise<SongResult[]>;
 
 export class HomeRecommendationPool {
-    private shown: SongResult[] = EMPTY;
+    private current: HomeRecommendation = { version: 0, songs: [] };
     private exposures = new Map<string, { song: SongResult; until: number }>();
     private supply: SongResult[] = [];
-    private rank: (songs: SongResult[]) => SongResult[] = songs => songs;
+    private select: SelectHomeRecommendations = (songs, limit) => songs.slice(0, limit);
+    private eligible: (song: SongResult) => boolean = () => true;
     private extra = new Map<string, SongResult>();
-    private available: SongResult[] = [];
     private listeners = new Set<() => void>();
     private inFlight?: Promise<void>;
     private nextRequestAt = 0;
+    private nextTapAt = 0;
     private requestIndex = 0;
-    private wantsBatch = false;
+    private selectionIndex = 0;
+    private waiting = false;
     private controller?: AbortController;
     private scope = 0;
+    private initialized = false;
 
     constructor(private now: () => number = Date.now) {}
 
@@ -33,86 +41,84 @@ export class HomeRecommendationPool {
         return () => { this.listeners.delete(listener); };
     };
 
-    snapshot = () => this.shown;
+    snapshot = () => this.current;
 
-    update(supply: SongResult[], rank: (songs: SongResult[]) => SongResult[]) {
+    update(supply: SongResult[], select: SelectHomeRecommendations, eligible: (song: SongResult) => boolean, settled: boolean) {
         this.supply = supply;
-        this.rank = rank;
-        this.replan();
-        if (this.shown.length === 0) this.showBatch();
+        this.select = select;
+        this.eligible = eligible;
+        const retained = this.current.songs.filter(eligible);
+        if (retained.length !== this.current.songs.length) this.publish(retained);
+        if (this.initialized || (!settled && supply.length < HOME_RECOMMENDATION_PREVIEW_SIZE)) return;
+        const initial = this.generate(true);
+        if (initial.length && (settled || initial.length >= HOME_RECOMMENDATION_PREVIEW_SIZE)) this.publish(initial);
     }
 
-    private replan() {
+    private generate(initial = false) {
         const now = this.now();
         for (const [key, exposure] of this.exposures) {
             if (exposure.until <= now) this.exposures.delete(key);
         }
-        const exposed = new Set([...this.exposures.keys(), ...this.shown.map(getPlaybackSongKey)]);
-        const candidates = [...sourceSongMap([...this.supply, ...this.extra.values()]).values()];
-        const ranked = this.rank(candidates.filter(song => !exposed.has(getPlaybackSongKey(song))));
-        const groups = groupMusicSources([...ranked, ...Array.from(this.exposures.values(), entry => entry.song), ...this.shown]);
-        const blocked = new Set<string>();
-        for (const group of groups) {
-            if (group.sources.some(song => exposed.has(getPlaybackSongKey(song)))) {
-                group.sources.forEach(song => blocked.add(getPlaybackSongKey(song)));
-            } else {
-                group.sources.slice(1).forEach(song => blocked.add(getPlaybackSongKey(song)));
-            }
+        const current = new Set(this.current.songs.map(getPlaybackSongKey));
+        const preview = new Set(this.current.songs.slice(0, HOME_RECOMMENDATION_PREVIEW_SIZE).map(getPlaybackSongKey));
+        const exposureSongs = Array.from(this.exposures.values(), entry => entry.song);
+        const candidates = [...this.supply, ...this.extra.values()].filter(this.eligible);
+        const candidateKeys = new Set(candidates.map(getPlaybackSongKey));
+        const fresh: SongResult[] = [], repeated: SongResult[] = [];
+        const groups = groupMusicSources([...exposureSongs, ...this.current.songs, ...candidates]);
+        for (const { sources } of groups) {
+            const available = sources.find(song => candidateKeys.has(getPlaybackSongKey(song)));
+            if (!available) continue;
+            const keys = sources.map(getPlaybackSongKey);
+            if (keys.some(key => preview.has(key))) continue;
+            if (keys.some(key => current.has(key) || this.exposures.has(key))) repeated.push(available);
+            else fresh.push(available);
         }
-        this.available = ranked.filter(song => !blocked.has(getPlaybackSongKey(song))).slice(0, POOL_SIZE);
+        const minimum = HOME_RECOMMENDATION_PREVIEW_SIZE;
+        if (!initial && fresh.length < minimum) return [];
+        const seed = String(now) + ':' + ++this.selectionIndex;
+        const selected = this.select(fresh, LIST_SIZE, seed);
+        if (!initial && selected.length < minimum) return [];
+        const repeatLimit = Math.min(LIST_SIZE - selected.length, Math.floor(selected.length / 4));
+        return repeatLimit > 0 && !initial ? [...selected, ...this.select(repeated, repeatLimit, seed, true)] : selected;
     }
 
-    private showBatch() {
-        if (!this.available.length) return false;
-        const recentArtists = new Set(this.shown.map(artistKey).filter(Boolean));
-        const remaining = [...this.available];
-        const next: SongResult[] = [];
-        const usedArtists = new Set<string>();
-        while (remaining.length && next.length < BATCH_SIZE) {
-            // Only look a few positions ahead so diversity does not override relevance.
-            const diverse = remaining.slice(0, BATCH_SIZE).findIndex(song => {
-                const artist = artistKey(song);
-                return !artist || (!usedArtists.has(artist) && !recentArtists.has(artist));
-            });
-            const [song] = remaining.splice(diverse < 0 ? 0 : diverse, 1);
-            next.push(song);
-            usedArtists.add(artistKey(song));
-        }
-        this.available = remaining;
-        this.shown = next;
+    private publish(songs: SongResult[]) {
+        this.initialized = true;
         const until = this.now() + EXPOSURE_TTL_MS;
-        for (const song of next) {
+        for (const song of songs) {
             const key = getPlaybackSongKey(song);
             this.exposures.delete(key);
             this.exposures.set(key, { song, until });
         }
-        while (this.exposures.size > MAX_EXPOSURES) {
-            this.exposures.delete(this.exposures.keys().next().value!);
-        }
+        while (this.exposures.size > MAX_EXPOSURES) this.exposures.delete(this.exposures.keys().next().value!);
+        this.current = { version: ++version, songs };
         this.listeners.forEach(listener => listener());
-        return true;
     }
 
-    async next(load: (round: number, signal: AbortSignal) => Promise<SongResult[]>): Promise<boolean> {
-        if (this.available.length >= BATCH_SIZE) {
-            this.showBatch();
-            if (this.available.length <= BATCH_SIZE) void this.refill(load);
-            return true;
-        }
-        if (this.wantsBatch) return true;
-        this.wantsBatch = true;
+    async next(load: LoadCandidates): Promise<boolean | undefined> {
+        if (this.waiting || this.now() < this.nextTapAt) return;
+        this.waiting = true;
         const scope = this.scope;
         try {
-            await this.refill(load);
-            return this.scope === scope && this.showBatch();
+            let songs = this.generate();
+            if (!songs.length) {
+                await this.refill(load);
+                if (this.scope !== scope) return;
+                songs = this.generate();
+            }
+            if (!songs.length) return false;
+            this.nextTapAt = this.now() + TAP_COOLDOWN_MS;
+            this.publish(songs);
+            // A smaller result is usable immediately; replenish once in the background for the next tap.
+            if (songs.length < LIST_SIZE / 2) void this.refill(load);
+            return true;
         } finally {
-            this.wantsBatch = false;
+            this.waiting = false;
         }
     }
 
-    private refill(
-        load: (round: number, signal: AbortSignal) => Promise<SongResult[]>,
-    ): Promise<void> | undefined {
+    private refill(load: LoadCandidates): Promise<void> | undefined {
         if (this.inFlight) return this.inFlight;
         if (this.now() < this.nextRequestAt) return;
         this.nextRequestAt = this.now() + REFILL_COOLDOWN_MS;
@@ -131,8 +137,7 @@ export class HomeRecommendationPool {
                     this.extra.delete(key);
                     this.extra.set(key, song);
                 }
-                while (this.extra.size > POOL_SIZE * 3) this.extra.delete(this.extra.keys().next().value!);
-                this.replan();
+                while (this.extra.size > LIST_SIZE * 3) this.extra.delete(this.extra.keys().next().value!);
             })
             .catch(() => {})
             .finally(() => {
@@ -147,8 +152,4 @@ export class HomeRecommendationPool {
         this.scope += 1;
         this.controller?.abort();
     }
-}
-
-function artistKey(song: SongResult): string {
-    return normalizeMusicName(song.artists[0]?.name ?? '');
 }

@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { SongResult } from '../types';
-import { HomeRecommendationPool } from '../services/discovery/homeRecommendationPool';
+import { HomeRecommendationPool, type SelectHomeRecommendations } from '../services/discovery/homeRecommendationPool';
 
 // Native navigation can unmount this page. Keep a bounded cache scoped to its account and source.
 const pools = new Map<string, HomeRecommendationPool>();
@@ -21,12 +21,14 @@ export function useHomeRecommendationPool(
     owner: string,
     active: boolean,
     candidates: SongResult[],
-    rank: (songs: SongResult[]) => SongResult[],
+    select: SelectHomeRecommendations,
+    eligible: (song: SongResult) => boolean,
+    settled: boolean,
     load: (round: number, signal: AbortSignal) => Promise<SongResult[]>,
     notice: (message: string) => void,
 ) {
     const pool = useMemo(() => poolFor(owner), [owner]);
-    const shown = useSyncExternalStore(pool.subscribe, pool.snapshot);
+    const result = useSyncExternalStore(pool.subscribe, pool.snapshot);
     const current = useRef<HomeRecommendationPool | null>(null);
 
     useLayoutEffect(() => {
@@ -38,15 +40,16 @@ export function useHomeRecommendationPool(
     }, [pool, active]);
 
     useLayoutEffect(() => {
-        if (active) pool.update(candidates, rank);
-    }, [pool, active, candidates, rank]);
+        if (active) pool.update(candidates, select, eligible, settled);
+    }, [pool, active, candidates, select, eligible, settled]);
 
     return {
-        shown,
+        result,
+        cancel: () => pool.cancel(),
         async next() {
             if (current.current !== pool) return;
             const switched = await pool.next(load);
-            if (!switched && current.current === pool) notice('暂时没有更多推荐');
+            if (switched === false && current.current === pool) notice('暂时没有更多推荐');
         },
     };
 }

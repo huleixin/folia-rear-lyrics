@@ -21,10 +21,11 @@ export function useDiscoveryActions(props: NativeHomeProps['props']) {
     const pending = useRef(false);
     const [menu, setMenu] = useState<{ song: SongResult; queue: SongResult[]; reason?: string } | null>(null);
     const [hidden, setHidden] = useState<Set<string>>(() => new Set());
-    const openSongs = (title: string, songs: SongResult[], description = '', allowEmpty = false, fallbackCoverUrl?: string) => {
+    const openSongs = (title: string, songs: SongResult[], description = '', allowEmpty = false, fallbackCoverUrl?: string, snapshotVersion?: number) => {
         if (!songs.length && !allowEmpty) { setNotice('候选数据不足，请先播放或收藏一些歌曲，或启用其他推荐来源。'); return false; }
         props.onOpenGridView({ source: 'online', providerId: 'discovery', type: 'discovery',
-            id: title + ':' + Date.now(), name: title, description, trackCount: songs.length,
+            id: snapshotVersion === undefined ? title + ':' + Date.now() : 'home-recommendation:' + snapshotVersion,
+            name: title, description, trackCount: songs.length,
             coverUrl: songs[0] ? getSongCoverUrl(songs[0]) : fallbackCoverUrl, discoveryTracks: songs });
         return true;
     };
@@ -98,6 +99,6 @@ export function useDiscoveryActions(props: NativeHomeProps['props']) {
         } catch { setNotice('操作未完成，请检查账号和网络后重试。'); }
         finally { setMenu(null); }
     };
-    return { notice, setNotice, busy, menu, setMenu, openSongs, openCollection, load, roam, menuAction,
+    return { notice, setNotice, busy, menu, setMenu, openSongs, openCollection, load, roam, menuAction, hidden,
         withoutHidden: (songs: SongResult[]) => excludeSongs(songs, hidden) };
 }
