@@ -245,6 +245,7 @@ public class FoliaNativePlugin extends Plugin {
     private static final String SECURE_AUTH_PREFS = "tingyu_secure_auth_v1";
     private static final String SECURE_KEY_ALIAS = "tingyu_qishui_auth_v1";
     private static final int GCM_IV_BYTES = 12;
+    private static final Object SECURE_AUTH_LOCK = new Object();
     private static final int GCM_TAG_BITS = 128;
 
     private static boolean isAllowedSecureAuthKey(String key) {
@@ -319,26 +320,51 @@ public class FoliaNativePlugin extends Plugin {
             return;
         }
         try {
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateAuthSecretKey());
-            byte[] iv = cipher.getIV();
-            byte[] cipherText = cipher.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] payload = new byte[iv.length + cipherText.length];
-            System.arraycopy(iv, 0, payload, 0, iv.length);
-            System.arraycopy(cipherText, 0, payload, iv.length, cipherText.length);
-            String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
-            boolean ok = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(key, encoded)
-                .commit();
+            boolean ok;
+            synchronized (SECURE_AUTH_LOCK) {
+                ok = writeSecureAuthItem(context, key, value);
+                if (ok && "qishuiSessionV1".equals(key))
+                    io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+            }
             if (ok && "qishuiSessionV1".equals(key))
-                io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
-            JSObject result = new JSObject();
-            result.put("ok", ok);
-            call.resolve(result);
+                io.github.huleixin.tingyu.playback.NativeAudioEngine.recheckContinuationAfterLogin("qishui");
+            call.resolve(new JSObject().put("ok", ok));
         } catch (Exception error) {
             call.reject("Failed to persist secure item");
         }
+    }
+
+    private static boolean writeSecureAuthItem(Context context, String key, String value) throws Exception {
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateAuthSecretKey());
+        byte[] iv = cipher.getIV();
+        byte[] cipherText = cipher.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] payload = new byte[iv.length + cipherText.length];
+        System.arraycopy(iv, 0, payload, 0, iv.length);
+        System.arraycopy(cipherText, 0, payload, iv.length, cipherText.length);
+        String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
+        return context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE).edit().putString(key, encoded).commit();
+    }
+
+    /** A renewal may replace its own record only while the same login is still active. */
+    public static boolean replaceQishuiSession(Context context, String expected, String replacement) {
+        if (context == null || expected == null) return false;
+        synchronized (SECURE_AUTH_LOCK) {
+            if (!expected.equals(readSecureAuthItem(context, "qishuiSessionV1"))) return false;
+            try {
+                return writeSecureAuthItem(context, "qishuiSessionV1", replacement);
+            } catch (Exception unavailable) {
+                return false;
+            }
+        }
+    }
+
+    @PluginMethod
+    public void recoverQishuiPlaybackSession(PluginCall call) {
+        java.util.concurrent.CompletableFuture
+            .supplyAsync(() -> io.github.huleixin.tingyu.resolver.ResolverRegistry.get().recoverQishuiPlaybackSession())
+            .whenComplete((recovered, error) -> call.resolve(new JSObject()
+                .put("recovered", error == null && Boolean.TRUE.equals(recovered))));
     }
 
     @PluginMethod
@@ -353,13 +379,16 @@ public class FoliaNativePlugin extends Plugin {
             call.reject("Context unavailable");
             return;
         }
-        boolean ok = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .remove(key)
-            .commit();
-        if (ok && "qishuiSessionV1".equals(key)) {
-            io.github.huleixin.tingyu.resolver.ResolverCredentials.clear("qishui");
-            io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+        boolean ok;
+        synchronized (SECURE_AUTH_LOCK) {
+            if ("qishuiSessionV1".equals(key)) {
+                io.github.huleixin.tingyu.resolver.ResolverCredentials.clear("qishui");
+                io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+            }
+            ok = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE).edit().remove(key).commit();
+        }
+        if (ok && "qishuiSessionV1".equals(key) && Boolean.TRUE.equals(call.getBoolean("manualLogout", false))) {
+            io.github.huleixin.tingyu.playback.NativeAudioEngine.cancelContinuationAfterLogout("qishui");
         }
         JSObject result = new JSObject();
         result.put("ok", ok);

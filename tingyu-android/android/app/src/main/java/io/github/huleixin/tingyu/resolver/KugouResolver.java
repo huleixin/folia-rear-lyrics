@@ -276,6 +276,9 @@ public final class KugouResolver implements SourceResolver {
             if (loggedIn) {
                 Attempt v5 = viaGatewayV5(hash, albumId, albumAudioId, level);
                 if (v5.ok()) return SourceResolution.ok(v5.url(), level, System.currentTimeMillis());
+                if ("kugou v5 HTTP 401".equals(v5.error)) {
+                    return SourceResolution.authRequired("kugou sign-in required (HTTP 401)");
+                }
                 lastReason = v5.error;
             }
             // 2) playInfo（匿名，kugou.js:2664-2674）

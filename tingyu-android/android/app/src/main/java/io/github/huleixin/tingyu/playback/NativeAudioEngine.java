@@ -102,6 +102,40 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             if(!engine.desiredPaused()&&engine.remaining()==0)engine.superviseQueue("playlist-updated");
         });
     }
+    public static void recheckContinuationAfterLogin(String provider) {
+        NativeAudioEngine engine = instance;
+        if (engine == null) return;
+        engine.main.post(() -> {
+            if (engine.released || engine.desiredPaused() || engine.sourceId.isEmpty()
+                    || engine.cancelledRecoveryAnchor.equals(engine.songKey)) return;
+            if (engine.continuationExhausted && BackgroundContinuation.get().wasBlockedOnLogin(provider)) {
+                engine.continuationExhausted = false;
+                engine.superviseQueue("account-restored");
+            }
+        });
+    }
+
+    public static void cancelContinuationAfterLogout(String provider) {
+        NativeAudioEngine engine = instance;
+        if (engine == null) return;
+        engine.main.post(() -> {
+            if (engine.released || engine.sourceId.isEmpty()) return;
+            NativePlaylist playlist = NativePlaylist.get();
+            if (engine.continuationExhausted && BackgroundContinuation.get().wasBlockedOnLogin(provider)) {
+                engine.cancelledRecoveryAnchor = engine.songKey;
+                BackgroundContinuation.get().cancel();
+            }
+            for (int index = engine.player.getMediaItemCount() - 1;
+                    index > engine.player.getCurrentMediaItemIndex(); index--) {
+                NativePlaylist.Track queued = playlist.trackFor(engine.player.getMediaItemAt(index).mediaId);
+                if (queued != null && provider.equals(queued.providerId)
+                        && SourceRouting.kindOf(queued.sourceId) != SourceRouting.Kind.LX) {
+                    engine.player.removeMediaItem(index);
+                }
+            }
+        });
+    }
+
     private void discardObsoleteNativeSuccessor(){
         int nextIndex=player.getCurrentMediaItemIndex()+1;
         if(nextIndex>=player.getMediaItemCount())return;
@@ -236,6 +270,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private final PowerManager.WakeLock handoffWake;
     private boolean endedHandoff;
     private boolean continuationExhausted;
+    private String cancelledRecoveryAnchor = "";
     private String requestedNextFrom="";
     private long sequence,fadeGeneration,eventRevision;
     private final String engineSessionId=java.util.UUID.randomUUID().toString();
@@ -492,7 +527,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 if(sourceId.isEmpty()||item==null||item.localConfiguration==null||!(item.localConfiguration.tag instanceof JSObject))return;
                 JSObject queued=(JSObject)item.localConfiguration.tag;
                 if(!songKey.equals(item.mediaId))resetTrackRecovery();
-                songKey=item.mediaId;songUri=item.localConfiguration.uri.toString();endedHandoff=false;continuationExhausted=false;requestedNextFrom="";staleNudges=0;
+                songKey=item.mediaId;songUri=item.localConfiguration.uri.toString();endedHandoff=false;continuationExhausted=false;cancelledRecoveryAnchor="";requestedNextFrom="";staleNudges=0;
                 cancelBufferingWatchdog();lastOutputCheckKey="";
                 boolean forceNewSession = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                     || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO;
@@ -1853,7 +1888,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
      */
     private void superviseQueue(String reason){
         if(offeredDecoderFailure!=null&&decoderFallback.current(sourceId,songKey,decoderTicket,retryGeneration,desiredPaused))return;
-        if(sourceId.isEmpty())return;
+        if(sourceId.isEmpty() || songKey.equals(cancelledRecoveryAnchor))return;
         int remaining=Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1);
         boolean ended=player.getPlaybackState()==Player.STATE_ENDED;
         BackgroundContinuation.Decision decision=BackgroundContinuation.get().consider(this,reason);
@@ -2274,6 +2309,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         if(!action.equals("play")){mixer.cancel();pausedByCall=false;}cancelFade();
         boolean wasPaused=desiredPaused;
         desiredPaused=!action.equals("play");
+        if (!desiredPaused) cancelledRecoveryAnchor = "";
         resetNetworkWait();
         if(!desiredPaused){
             rateLimitRetried=false;
@@ -2360,7 +2396,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             value.put("awaitingNext",!continuationExhausted).put("continuationUnavailable",continuationExhausted);
             if(continuationExhausted){
                 value.put("continuationSkippedCount",BackgroundContinuation.get().lastSkippedCount())
-                    .put("continuationSkipReason",BackgroundContinuation.get().lastSkipReason());
+                    .put("continuationSkipReason",BackgroundContinuation.get().lastSkipReason())
+                    .put("continuationProvider",BackgroundContinuation.get().lastSkipProvider());
             }
         }
         if(failure!=null){value.put("errorCode",failure.errorCode);value.put("message",failure.getErrorCodeName());if(DecoderFallbackOffer.decoderError(failure.errorCode))value.put("compatibilityClaimed",decoderClaimed);}

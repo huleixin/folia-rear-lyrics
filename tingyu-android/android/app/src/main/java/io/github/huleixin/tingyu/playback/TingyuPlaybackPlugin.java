@@ -430,7 +430,14 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             io.github.huleixin.tingyu.resolver.ResolverCredentials.configure(providerId,map);
             if(before!=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision()){
                 io.github.huleixin.tingyu.resolver.ResolverRegistry.get().refresh();
-                NativeAudioEngine.logicalPlaylistChanged();
+                if (Boolean.TRUE.equals(call.getBoolean("accountChanged", false))) {
+                    NativeAudioEngine.cancelContinuationAfterLogout(providerId);
+                } else if (!map.isEmpty()) {
+                    NativeAudioEngine.recheckContinuationAfterLogin(providerId);
+                    NativeAudioEngine.logicalPlaylistChanged();
+                }
+            } else if (Boolean.TRUE.equals(call.getBoolean("accountChanged", false))) {
+                NativeAudioEngine.cancelContinuationAfterLogout(providerId);
             }
             // 诊断只记"配了哪些键"，绝不记值。
             PlaybackDiagnostics.note("resolver-credentials",new JSObject().put("provider",providerId)

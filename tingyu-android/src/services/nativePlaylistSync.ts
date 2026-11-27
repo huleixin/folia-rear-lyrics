@@ -15,6 +15,9 @@ import { nativeReplayGain } from './nativeAudioProcessing';
 import { primeNativeLyricsForSongs, LYRIC_PRIME_AHEAD } from './nativeLyricPriming';
 import { resolveNativePlayerArtwork, subscribeNativePlayerArtwork } from './nativeCoverThumbnail';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
+import { accountActionEpoch } from './onlineMusic/accountActionScope';
+import { isAndroidNativeRuntime } from '../utils/platform';
 import type { LocalSong, SongResult } from '../types';
 import type { AudioQualityPreference } from '../types/onlineMusic';
 
@@ -72,7 +75,7 @@ interface TingyuPlaybackNative {
         previous?: NativePlaylistTrackPayload;
     }): Promise<{ generation: number; size: number }>;
     setNativePlaylistMode(options: { mode: NativePlaylistMode; loopAll: boolean }): Promise<{ generation: number }>;
-    setResolverCredentials(options: { providerId: string; values: Record<string, string> }): Promise<{ configured: boolean }>;
+    setResolverCredentials(options: { providerId: string; values: Record<string, string>; accountChanged?: boolean }): Promise<{ configured: boolean }>;
 }
 
 const resolveMode = (loop: 'off' | 'all' | 'one', shuffle: boolean): NativePlaylistMode => {
@@ -331,7 +334,14 @@ export const syncNativePlaylistMode = async (loop: 'off' | 'all' | 'one', shuffl
  * 不落盘、不进日志；没有登录态时就不传，原生 `canAttempt` 会如实报"无法解析"，
  * 绝不退回已被证伪的匿名通道假装成功。
  */
+function canSynchronizePlaybackSession(providerId: string, epoch: number): boolean {
+    if (epoch !== accountActionEpoch(providerId)) return false;
+    const account = useOnlineProviderAccountStore.getState().accounts[providerId];
+    return account?.hydration !== 'ready' || account.status !== 'anonymous';
+}
+
 export const syncResolverCredentials = async (): Promise<void> => {
+    const epoch = accountActionEpoch('qq');
     const { base, cookie } = readQqNativeResolverConfig();
     let loginCookie = '';
     try {
@@ -342,6 +352,7 @@ export const syncResolverCredentials = async (): Promise<void> => {
     }
     try {
         const native = getTingyuPlayback<TingyuPlaybackNative>();
+        if (!canSynchronizePlaybackSession('qq', epoch)) return;
         await native.setResolverCredentials({
             providerId: 'qq',
             values: base || loginCookie ? { base, cookie, cookieAsHeader: 'false', loginCookie } : {},
@@ -357,10 +368,12 @@ export const syncResolverCredentials = async (): Promise<void> => {
  * 取地址，与前台 handleSongUrl 逐字段同构。Cookie 只进原生内存，不落盘、不进日志。
  */
 export const syncNeteaseResolverCredentials = async (): Promise<void> => {
+    const epoch = accountActionEpoch('netease');
     try {
         const { getNeteaseCookie } = await import('../nativeBridge/api/cookies.js');
         const cookie = await getNeteaseCookie();
         const native = getTingyuPlayback<TingyuPlaybackNative>();
+        if (!canSynchronizePlaybackSession('netease', epoch)) return;
         await native.setResolverCredentials({ providerId: 'netease', values: cookie ? { cookie } : {} });
     } catch {
         // 拿不到登录态/插件不在：原生会如实报告缺少凭据并回落 JS 通道。
@@ -373,11 +386,14 @@ export const syncNeteaseResolverCredentials = async (): Promise<void> => {
  * 与前台 handleKGSongUrl 的五条取链策略同构（原生移植了 v5/playInfo/getdata/tracker 四条）。
  * Cookie 只进原生内存，不落盘、不进日志。
  */
-export const syncKugouResolverCredentials = async (): Promise<void> => {
+export const syncKugouResolverCredentials = async (renew = false): Promise<void> => {
+    const epoch = accountActionEpoch('kugou');
     try {
-        const { getKGCookie } = await import('../nativeBridge/api/cookies.js');
-        const cookie = await getKGCookie();
+        const { getKGNativePlaybackCookie } = await import('../nativeBridge/api/kugou.js');
+        if (!canSynchronizePlaybackSession('kugou', epoch)) return;
+        const cookie = await getKGNativePlaybackCookie(renew);
         const native = getTingyuPlayback<TingyuPlaybackNative>();
+        if (!canSynchronizePlaybackSession('kugou', epoch)) return;
         await native.setResolverCredentials({ providerId: 'kugou', values: cookie ? { cookie } : {} });
     } catch {
         // 同上：增强，不是关键路径。
@@ -389,6 +405,7 @@ export const syncKugouResolverCredentials = async (): Promise<void> => {
  * 波点 API 不用 Cookie，凭据走这里下发；匿名（uid=-1）也能播免费曲目，因此没有会话就不传。
  */
 export const syncBodianResolverCredentials = async (): Promise<void> => {
+    if (!canSynchronizePlaybackSession('bodian', accountActionEpoch('bodian'))) return;
     try {
         const raw = localStorage.getItem('bodianSessionV1');
         if (!raw) return;
@@ -410,6 +427,7 @@ export const syncBodianResolverCredentials = async (): Promise<void> => {
  * 无会话时不传：原生走匿名 client-token 通道播免费曲目。凭据只进原生内存。
  */
 export const syncQishuiResolverCredentials = async (): Promise<void> => {
+    if (!canSynchronizePlaybackSession('qishui', accountActionEpoch('qishui'))) return;
     try {
         const raw = localStorage.getItem('qishuiSessionV1');
         if (!raw) return;
@@ -429,6 +447,42 @@ export const syncQishuiResolverCredentials = async (): Promise<void> => {
         // 同上。
     }
 };
+
+const playbackAccountSync: Record<string, () => Promise<void>> = {
+    qq: syncResolverCredentials,
+    netease: syncNeteaseResolverCredentials,
+    kugou: syncKugouResolverCredentials,
+    bodian: syncBodianResolverCredentials,
+    qishui: syncQishuiResolverCredentials,
+};
+
+export async function syncNativePlaybackAccount(providerId: string, renew = false): Promise<void> {
+    if (!isAndroidNativeRuntime()) return;
+    if (renew && providerId === 'kugou') return syncKugouResolverCredentials(true);
+    await playbackAccountSync[providerId]?.();
+}
+
+useOnlineProviderAccountStore.subscribe((state, previous) => {
+    if (!isAndroidNativeRuntime()) return;
+    for (const providerId of Object.keys(playbackAccountSync)) {
+        const before = previous.accounts[providerId], account = state.accounts[providerId];
+        if (account?.hydration !== 'ready' || (before?.status === account.status && before?.user?.id === account.user?.id)) continue;
+        const switched = !!before?.user && !!account.user && before.user.id !== account.user.id;
+        const signedOut = account.status === 'anonymous' && before?.status === 'authenticated';
+        const clear = switched || signedOut;
+        void (async () => {
+            if (clear) {
+                await getTingyuPlayback<TingyuPlaybackNative>().setResolverCredentials({
+                    providerId, values: {}, accountChanged: switched || account.error !== 'auth-required',
+                });
+            }
+            if (account.status === 'authenticated' && state.accounts[providerId]?.user?.id
+                    === useOnlineProviderAccountStore.getState().accounts[providerId]?.user?.id) {
+                await syncNativePlaybackAccount(providerId);
+            }
+        })().catch(() => {});
+    }
+});
 
 /** 测试用：忘掉上一次的签名，强制下一次同步真的下发。 */
 export const resetNativePlaylistSyncForTest = (): void => {

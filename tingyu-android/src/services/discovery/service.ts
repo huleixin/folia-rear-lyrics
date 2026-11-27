@@ -5,6 +5,7 @@ import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { useOnlineProviderAccountStore, type OnlineProviderAccountState } from '../../stores/useOnlineProviderAccountStore';
 import { isProviderAccountKnownUnauthenticated } from './accountFilter';
 import { DiscoveryRequestCache } from './requestCache';
+import { normalizeMusicName } from '../musicIdentity';
 
 export type DiscoveryKind = 'daily' | 'fm' | 'collections';
 export type DiscoveryResult = { providerId: string; kind: DiscoveryKind; songs: SongResult[];
@@ -124,4 +125,46 @@ export async function readLivePersonalFm(
         if ((error as Error)?.name === 'AbortError') throw error;
         return { ...base, status: 'error' };
     }
+}
+
+
+const homeRefills = new DiscoveryRequestCache(2, 24);
+
+/** Keep refills on the selected sources. FM supplies fresh recommendations and artist search expands listening affinities. */
+export async function loadHomeRecommendationCandidates(
+    providers: string[],
+    mixed: boolean,
+    round: number,
+    anchors: SongResult[],
+    signal: AbortSignal,
+): Promise<SongResult[]> {
+    if (!providers.length || signal.aborted) return [];
+    const providerId = providers[round % providers.length];
+    const cycle = Math.floor(round / providers.length);
+    const options = mixed ? { requireAuthenticated: true } : undefined;
+    const capabilities = omni.getRecommendationCapabilities(providerId);
+    const owner = discoveryOwner(providerId);
+    if (mixed && isDiscoveryProviderExcluded(providerId)) return [];
+    if (capabilities.fm && cycle % 3 === 0) {
+        return homeRefills.read(
+            JSON.stringify(['home-refill', owner, 'fm']), 20_000,
+            async () => (await readLivePersonalFm(providerId, undefined, options)).songs,
+            signal, true,
+        );
+    }
+    if (capabilities.daily && cycle % 3 !== 2) {
+        return (await readDiscovery(providerId, 'daily', signal, true, options)).songs;
+    }
+
+    const artists = [...new Set(anchors.slice(0, 24).flatMap(song => song.artists.slice(0, 1).map(artist => artist.name.trim())).filter(Boolean))];
+    if (!artists.length || !omni.getProviderCapabilities(providerId).search) return [];
+    const artist = artists[Math.floor(cycle / 3) % artists.length];
+    const artistKey = normalizeMusicName(artist);
+    const results = await homeRefills.read(
+        JSON.stringify(['home-refill', owner, artistKey]), 2 * 60_000,
+        () => omni.searchProviderSongs(providerId, artist, { limit: 24, offset: 0 }),
+        signal,
+    );
+    if (signal.aborted || discoveryOwner(providerId) !== owner) return [];
+    return results.items.filter(song => song.artists.some(item => normalizeMusicName(item.name) === artistKey));
 }

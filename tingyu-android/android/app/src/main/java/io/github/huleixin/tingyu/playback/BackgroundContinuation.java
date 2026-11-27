@@ -104,6 +104,7 @@ public final class BackgroundContinuation {
     private volatile int failures;
     private volatile int lastSkippedCount;
     private volatile String lastSkipReason = "";
+    private volatile String lastSkipProvider = "";
     private final java.util.Set<String> loggedSkippedKeys = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     private BackgroundContinuation() { }
@@ -220,6 +221,7 @@ public final class BackgroundContinuation {
                         lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
                         lastSkippedCount = skippedInWalk;
                         lastSkipReason = lastSkipFailure;
+                        this.lastSkipProvider = lastSkipProvider;
                         PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
                             .put("provider", safeField(lastSkipProvider))
                             .put("reason", safeField(lastSkipFailure))
@@ -235,6 +237,7 @@ public final class BackgroundContinuation {
                         lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
                         lastSkippedCount = skippedInWalk;
                         lastSkipReason = lastSkipFailure;
+                        this.lastSkipProvider = lastSkipProvider;
                         PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
                             .put("provider", safeField(lastSkipProvider))
                             .put("reason", safeField(lastSkipFailure))
@@ -261,6 +264,7 @@ public final class BackgroundContinuation {
                             lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
                             lastSkippedCount = skippedInWalk;
                             lastSkipReason = lastSkipFailure;
+                        this.lastSkipProvider = lastSkipProvider;
                             PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
                                 .put("provider", safeField(lastSkipProvider))
                                 .put("reason", safeField(lastSkipFailure))
@@ -335,6 +339,8 @@ public final class BackgroundContinuation {
         }
         // 有界重试：这首歌已经被熔断（明确不可恢复）就不再取地址，也不再排程。
         if (blocked(budgetKey)) {
+            lastSkipProvider = step.track.providerId;
+            lastSkipReason = blockReason(budgetKey);
             lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
             PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
                 .put("song", PlaybackDiagnostics.anonKey(step.track.songKey))
@@ -424,6 +430,14 @@ public final class BackgroundContinuation {
                 .put("generation", generation)
                 .put("generationNow", NativePlaylist.get().generation())
                 .put("inPlaylist", NativePlaylist.get().contains(track.songKey)));
+            return;
+        }
+        if (credentials != credentialsFor(track)) {
+            host.runOnMain(() -> {
+                if (!isCurrentRequest(requestId, track.songKey)) return;
+                resolving = false;
+                if (!host.desiredPaused() && anchor.equals(host.currentSongKey())) consider(host, "account-changed");
+            });
             return;
         }
         if (resolution == null || !resolution.ok()) {
@@ -600,6 +614,10 @@ public final class BackgroundContinuation {
 
     public int lastSkippedCount() { return lastSkippedCount; }
     public String lastSkipReason() { return lastSkipReason; }
+    public String lastSkipProvider() { return lastSkipReason.isEmpty() ? "" : lastSkipProvider; }
+    public boolean wasBlockedOnLogin(String provider) {
+        return provider != null && provider.equals(lastSkipProvider) && lastSkipReason.contains("sign-in required");
+    }
 
     private void noteAutoSkipOnce(String budgetKey, String providerId, String reason, int skippedCount) {
         if (!loggedSkippedKeys.add(budgetKey)) return;

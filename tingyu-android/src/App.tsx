@@ -1488,15 +1488,28 @@ export default function App() {
     });
     useEffect(() => {
         const onNativeContinuationExhausted = (event: Event) => {
-            const detail = (event as CustomEvent<{ skippedCount?: number; reason?: string }>).detail;
+            const detail = (event as CustomEvent<{ skippedCount?: number; reason?: string; providerId?: string }>).detail;
             const skippedCount = detail?.skippedCount ?? 0;
+            const provider = detail?.providerId;
+            const reason = detail?.reason ?? '';
+            const needsLogin = reason.includes('sign-in required');
+            const signedIn = provider && useOnlineProviderAccountStore.getState().accounts[provider]?.user;
+            const reasonKey = needsLogin ? (signedIn ? 'status.loginExpired' : 'status.songLoginRequired')
+                : /membership|vip.required/i.test(reason) ? 'status.songMembershipRequired'
+                : /region/i.test(reason) ? 'status.songRegionRestricted'
+                : /rights|copyright|forbidden/i.test(reason) ? 'status.songEntitlementRequired'
+                : /timeout|unreachable|network/i.test(reason) ? 'status.songNetworkFailed'
+                : /preview.only/i.test(reason) ? 'status.songPreviewOnly' : null;
             setPlayerState(PlayerState.IDLE);
             setStatusMsg({
                 type: 'error',
-                text: skippedCount > 0
-                    ? t('status.continuationExhaustedSkipped', { count: skippedCount })
-                    : t('status.continuationExhaustedNone'),
+                text: provider && reasonKey
+                    ? omni.getProviderLabel(provider) + ' · ' + t(reasonKey)
+                    : skippedCount > 0
+                        ? t('status.continuationExhaustedSkipped', { count: skippedCount })
+                        : t('status.continuationExhaustedNone'),
             });
+            if (provider && needsLogin) void omni.recoverPlaybackSession(provider);
         };
         window.addEventListener('tingyu-native-continuation-exhausted', onNativeContinuationExhausted);
         return () => window.removeEventListener('tingyu-native-continuation-exhausted', onNativeContinuationExhausted);

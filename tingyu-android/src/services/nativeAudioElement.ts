@@ -132,6 +132,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
                         window.dispatchEvent(new CustomEvent('tingyu-native-continuation-exhausted',{detail:{
                             skippedCount:value.continuationSkippedCount??0,
                             reason:value.continuationSkipReason??'',
+                            providerId:value.continuationProvider??'',
                         }}));
                     }
                 }

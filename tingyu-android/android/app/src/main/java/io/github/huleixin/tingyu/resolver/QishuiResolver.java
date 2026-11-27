@@ -431,7 +431,7 @@ public final class QishuiResolver implements SourceResolver {
             }
             return SourceResolution.ok(best.url, best.quality, System.currentTimeMillis());
         } catch (AuthRequired error) {
-            return SourceResolution.failure("qishui sign-in required (upstream " + error.upstream + ")");
+            return SourceResolution.authRequired("qishui sign-in required (upstream " + error.upstream + ")");
         } catch (IOException error) {
             return SourceResolution.failure("qishui unreachable: " + error.getClass().getSimpleName());
         } catch (Exception error) {

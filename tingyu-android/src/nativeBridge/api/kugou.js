@@ -738,6 +738,19 @@ async function ensureKGAndroidAuth(cookieHeader, opts) {
   };
 }
 
+/** Hand the existing Android authorization to the native resolver without duplicating the KuGou protocol. */
+export async function getKGNativePlaybackCookie(renew = false) {
+  const cookie = await getKGCookie();
+  if (!kgCookieUserId(cookie) || !kgCookieToken(cookie)) return cookie;
+  if (!renew) return enrichKGCookieHeader(cookie, { preferAppToken: true });
+  const refreshed = await ensureKGAndroidAuth(cookie, { requireAppToken: true, force: true });
+  const current = await getKGCookie();
+  if (kgCookieUserId(current) !== kgCookieUserId(cookie) || kgCookieWebToken(current) !== kgCookieWebToken(cookie)) {
+    return '';
+  }
+  return refreshed.cookieHeader || current;
+}
+
 function resolveKGEffectiveVipToken(cookieHeader, cached) {
   return kgCookieVipToken(cookieHeader) || (cached && cached.vipToken) || '';
 }

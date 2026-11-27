@@ -74,6 +74,49 @@ public final class ResolverCredentials {
         }
     }
 
+    /** Re-read a rotated first-party cookie only if it still identifies the current account. */
+    static boolean refreshMatchingPlatformCookie(String provider) {
+        final String key;
+        final String url;
+        switch (provider) {
+            case "qq": key = "loginCookie"; url = "https://y.qq.com/"; break;
+            case "netease": key = "cookie"; url = "https://music.163.com/"; break;
+            case "kugou": key = "cookie"; url = "https://www.kugou.com/"; break;
+            default: return false;
+        }
+        Map<String, String> before = BY_PROVIDER.get(provider);
+        if (before == null) return false;
+        String old = before.getOrDefault(key, "");
+        String identity = cookieIdentity(provider, old);
+        if (identity.isEmpty()) return false;
+        String fresh;
+        try {
+            fresh = android.webkit.CookieManager.getInstance().getCookie(url);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        if (fresh == null || old.equals(fresh) || !identity.equals(cookieIdentity(provider, fresh))) return false;
+        synchronized (ResolverCredentials.class) {
+            if (BY_PROVIDER.get(provider) != before) return false;
+            Map<String, String> updated = new HashMap<>(before);
+            updated.put(key, fresh);
+            // Same verified account, so this does not invalidate the pending song.
+            BY_PROVIDER.put(provider, Collections.unmodifiableMap(updated));
+            STAMPED_AT.put(provider, System.currentTimeMillis());
+            return true;
+        }
+    }
+
+    static String cookieIdentity(String provider, String cookie) {
+        if ("qq".equals(provider)) return QqResolver.uinFromCookie(cookie);
+        if ("netease".equals(provider)) return QqResolver.cookieValue(cookie, "__remember_me_user_id");
+        if ("kugou".equals(provider)) {
+            String id = QqResolver.cookieValue(cookie, "userid");
+            return id.isEmpty() ? QqResolver.cookieValue(cookie, "KugooID") : id;
+        }
+        return "";
+    }
+
     public static synchronized void configure(String providerId, Map<String, String> values) {
         if (providerId == null || providerId.isEmpty()) return;
         BRIDGE_HANDOFFS.add(providerId);

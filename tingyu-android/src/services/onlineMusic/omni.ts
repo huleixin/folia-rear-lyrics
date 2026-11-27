@@ -1,5 +1,5 @@
 import { providerLabel } from './providerLabel';
-import { captureAccountAction } from './accountActionScope';
+import { accountActionEpoch, captureAccountAction } from './accountActionScope';
 import { notifyCollectionChanged } from '../library/collectionChanges';
 import { removeFromCache } from '../db';
 import { getProviderCacheKey } from './providerStorage';
@@ -79,6 +79,9 @@ const activeProviderId = (): OmniProviderId => {
 };
 
 const activeProvider = () => requireOnlineMusicProvider(activeProviderId());
+
+const sessionRecovery = new Map<string, { epoch: number; started: number; pending?: Promise<boolean>; active?: boolean }>();
+const SESSION_RECOVERY_COOLDOWN_MS = 45_000;
 
 const providerForSong = (song: SongResult) => {
     const provider = getOnlineMusicProviderForSong(song);
@@ -363,6 +366,35 @@ export const omni = {
         const provider = requireOnlineMusicProvider(providerId);
         if (!provider.auth) return unsupported(providerId, 'auth');
         return provider.auth.getLoginStatus();
+    },
+
+    async recoverPlaybackSession(providerId: OmniProviderId): Promise<boolean> {
+        const provider = getOnlineMusicProvider(providerId);
+        const account = useOnlineProviderAccountStore.getState().accounts[providerId];
+        if (!provider?.auth || !account?.user || providerId.startsWith('lx-')) return false;
+        const epoch = accountActionEpoch(providerId);
+        const existing = sessionRecovery.get(providerId);
+        if (existing?.epoch === epoch) {
+            if (existing.pending) return existing.pending;
+            if (existing.active || Date.now() - existing.started < SESSION_RECOVERY_COOLDOWN_MS) return false;
+        }
+        const record: { epoch: number; started: number; pending?: Promise<boolean>; active?: boolean } = { epoch, started: Date.now(), active: true };
+        const verify = Promise.resolve().then(async () => {
+            const user = await provider.auth!.getLoginStatus();
+            if (accountActionEpoch(providerId) !== epoch || user?.id !== account.user?.id) return false;
+            const { syncNativePlaybackAccount } = await import('../nativePlaylistSync');
+            if (accountActionEpoch(providerId) !== epoch) return false;
+            await syncNativePlaybackAccount(providerId, true);
+            return accountActionEpoch(providerId) === epoch;
+        }).catch(() => false).finally(() => { record.active = false; });
+        let timeout: ReturnType<typeof setTimeout>;
+        const deadline = new Promise<boolean>(resolve => { timeout = setTimeout(() => resolve(false), 12_000); });
+        record.pending = Promise.race([verify, deadline]).finally(() => {
+            clearTimeout(timeout);
+            record.pending = undefined;
+        });
+        sessionRecovery.set(providerId, record);
+        return record.pending;
     },
 
     async logout(providerId: OmniProviderId): Promise<void> {
@@ -810,7 +842,7 @@ export const omni = {
         try {
             const source = options.skipPrimary && (!customSource || options.sameProvider) ? null
                 : options.sameProvider ? await this.getPrimaryAudioSource(song, quality, true)
-                    : await this.getPrimaryAudioSource(song, quality);
+                    : await this.getPrimaryAudioSource(song, quality, false, isCurrent);
             if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
             if (customSource || (toPlayableAudioUrl(source?.url) && !options.excludedUrls?.has(playbackUrlIdentity(source!.url)))) return source;
         } catch (error) {
@@ -838,7 +870,8 @@ export const omni = {
     },
 
     /** Resolve only the song's selected source. Cross-provider callers use this to avoid recursion. */
-    async getPrimaryAudioSource(song: SongResult, quality: AudioQualityPreference, sameProvider = false): Promise<OmniAudioSource | null> {
+    async getPrimaryAudioSource(song: SongResult, quality: AudioQualityPreference, sameProvider = false,
+        isCurrent = () => true): Promise<OmniAudioSource | null> {
         const bind = captureAudioSourceBinding(song, quality);
         const lxState = useLxSourceStore.getState();
         // 音质切换会传入 sameProvider=true；当自定义源处于主路由时，必须继续走 LX 重新按新档位取链
@@ -854,7 +887,15 @@ export const omni = {
         const mediaId = getPlaybackSourceRef(song)?.kind === 'online' ? getPlaybackSourceRef(song)?.mediaId : undefined;
         let source: OmniAudioSource | null;
         try {
-            source = await (provider.playback?.getAudioSource(song, quality) ?? null);
+            const read = () => provider.playback?.getAudioSource(song, quality) ?? null;
+            try {
+                source = await read();
+            } catch (error) {
+                if (!isCurrent() || !(error instanceof OnlineProviderError) || error.code !== 'auth-required'
+                    || !await this.recoverPlaybackSession(provider.id)) throw error;
+                if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
+                source = await read();
+            }
         } catch (error) {
             // The provider refused (network, auth, entitlement...). An installed audio hook may still
             // supply a URL; without one, or when it has none, rethrow the very same error instance so

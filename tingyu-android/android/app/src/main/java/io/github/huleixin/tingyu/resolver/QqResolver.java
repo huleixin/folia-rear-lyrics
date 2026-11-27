@@ -309,9 +309,8 @@ public final class QqResolver implements SourceResolver {
             .build();
         try (Response response = CLIENT.newCall(request).execute()) {
             int status = response.code();
-            if (status == 401 || status == 403) {
-                return SourceResolution.failure("authed musicu rejected the session (HTTP " + status + ")");
-            }
+            if (status == 401) return SourceResolution.authRequired("qq sign-in required (HTTP 401)");
+            if (status == 403) return SourceResolution.failure("qq musicu forbidden (HTTP 403)");
             if (status < 200 || status >= 300) return SourceResolution.failure("authed musicu HTTP " + status);
             String body = response.body() == null ? "" : response.body().string();
             String[] parsed = parseAuthedMusicu(body, authedFilenameCandidates(mediaMid, songmid, quality));

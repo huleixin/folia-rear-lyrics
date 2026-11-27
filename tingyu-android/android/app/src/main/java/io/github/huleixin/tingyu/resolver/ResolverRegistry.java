@@ -18,6 +18,7 @@ public final class ResolverRegistry {
     private static final ResolverRegistry INSTANCE = new ResolverRegistry();
 
     private final List<SourceResolver> resolvers = new ArrayList<>();
+    private final PlaybackSessionRecovery recovery = new PlaybackSessionRecovery();
     private volatile OriginalPlaybackFallback fallback = new OriginalPlaybackFallback(new BackupCatalog()::search);
 
     private ResolverRegistry() {
@@ -142,7 +143,14 @@ public final class ResolverRegistry {
     public SourceResolution resolve(NativePlaylist.Track track, String quality) {
         io.github.huleixin.tingyu.playback.AudioCacheStore cache=io.github.huleixin.tingyu.playback.AudioCacheStore.peek();
         if(cache!=null&&track!=null){java.io.File file=cache.lookup(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality));if(file!=null)return cachedResult(track,quality,android.net.Uri.fromFile(file).toString(),cache.info(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality)));}
+        long sessionRevision = ResolverCredentials.revision();
         SourceResolution primary = resolvePrimary(track, quality);
+        if (primary.authRequired && track != null && SourceRouting.kindOf(track.sourceId) != SourceRouting.Kind.LX
+                && recovery.recover(track.providerId, sessionRevision, () -> recoverSession(track.providerId))) {
+            if (sessionRevision != ResolverCredentials.revision()) return primary;
+            primary = resolvePrimary(track, quality);
+        }
+        if (primary.authRequired) return primary;
         if(primary.ok())bindCache(track,quality,primary);
         if(primary.ok())return primary;
         if(track!=null&&track.sourceId.endsWith("-original-lx-fallback")&&allowsFallback(primary.reason)) {
@@ -152,6 +160,17 @@ public final class ResolverRegistry {
         SourceResolution backup = resolveBackup(track, quality);
         if(backup.ok())bindCache(track,quality,backup);
         return backup.ok() ? backup : primary;
+    }
+
+    public boolean recoverQishuiPlaybackSession() {
+        return recovery.recover("qishui", ResolverCredentials.revision(), QishuiSessionRenewal::recover);
+    }
+
+    private boolean recoverSession(String provider) {
+        if ("qishui".equals(provider)) return QishuiSessionRenewal.recover();
+        if (!ResolverCredentials.refreshMatchingPlatformCookie(provider)) return false;
+        refresh();
+        return true;
     }
 
     /** Preserve the negotiated quality and backup identity when replaying private verified files. */

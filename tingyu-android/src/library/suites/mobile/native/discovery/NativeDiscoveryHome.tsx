@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NativeHomeProps } from '../NativeHomeOverview';
 import { useNativePage } from '../../../../../hooks/useNativePage';
 import { useDiscoveryFeed } from '../../../../../hooks/useDiscoveryFeed';
+import { useHomeRecommendationPool } from '../../../../../hooks/useHomeRecommendationPool';
 import {
     useDiscoverySettingsStore,
     useDiscoverySettingsHydrated,
@@ -18,7 +19,7 @@ import {
 } from '../../../../../services/discovery/ranking';
 import { useLibraryInsightsData } from '../../../../core/bindings/useLibraryInsightsData';
 import { getNativeIdentityFailCount } from '../../../../../hooks/useDiscoveryListening';
-import { discoveryDay, discoverySources, isDiscoveryProviderExcluded, readDiscovery, readLivePersonalFm } from '../../../../../services/discovery/service';
+import { discoveryDay, discoverySources, isDiscoveryProviderExcluded, readDiscovery, readLivePersonalFm, loadHomeRecommendationCandidates } from '../../../../../services/discovery/service';
 import {
     ensurePlayableDiscoveryLead,
     isSongFromKnownUnauthenticatedProvider,
@@ -59,6 +60,7 @@ import DiscoveryHistoryPanel from './DiscoveryHistoryPanel';
 import { useDiscoveryActions } from './useDiscoveryActions';
 import { useUnifiedLibrary } from '../../../../core/bindings/useUnifiedLibrary';
 import { useOnlineProviderAccountStore } from '../../../../../stores/useOnlineProviderAccountStore';
+import { accountActionEpoch } from '../../../../../services/onlineMusic/accountActionScope';
 import { providerSearchScopeKey } from '../../../../../services/onlineMusic/providerResourceScope';
 import { chromeNative } from '../../../../../services/nativeChrome';
 import { isAndroidNativeRuntime } from '../../../../../utils/platform';
@@ -213,6 +215,23 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     const seed = discoveryDay() + ':' + batch;
     const ranked = useMemo(() => rankDiscovery(candidates, preferences.values, effectiveSettings, 'heart', seed, Date.now(), 100), [candidates, preferences.values, effectiveSettings, seed]);
     const songs = ensurePlayableDiscoveryLead(controls.withoutHidden(ranked.map(item => item.song)));
+    const recommendationSources = feed.visibleSources.filter(source => !isLocalSource
+        && (isMixedMode ? !isDiscoveryProviderExcluded(source.providerId, onlineAccounts) : source.providerId === effectiveSource));
+    const recommendationOwner = JSON.stringify([
+        effectiveSource, feed.owner, recommendationSources.map(source => [source.providerId, accountActionEpoch(source.providerId)]).sort(),
+    ]);
+    const rankHomeRecommendations = useCallback((pool: SongResult[]) => {
+        const ranked = rankDiscovery(pool, preferences.values, effectiveSettings, 'heart', discoveryDay(), Date.now(), Math.min(100, pool.length));
+        return ensurePlayableDiscoveryLead(ranked.map(item => item.song).filter(song => !isSongKnownStaticallyUnplayable(song)));
+    }, [preferences.values, effectiveSettings]);
+    const recommendation = useHomeRecommendationPool(
+        recommendationOwner,
+        props.isInteractive && settingsHydrated && preferences.ready && sources.online.accountView !== 'resolving',
+        candidates, rankHomeRecommendations,
+        (round, signal) => loadHomeRecommendationCandidates(recommendationSources.map(source => source.providerId),
+            isMixedMode, round, songs, signal),
+        controls.setNotice,
+    );
     const timeRadarContext = useMemo<TimeRadarContext>(() => {
         const likedKeys = new Set<string>();
         const platformLikedCounts: Record<string, number> = {};
@@ -343,7 +362,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             pullRefreshActiveRef.current = true;
             feed.retry();
         },
-        next: () => setBatch(value => value + 1),
+        next: () => { controls.setNotice(''); void recommendation.next(); },
         roam: () => roaming.active ? endDiscoveryRoaming() : controls.roam(songs, 'balanced', fetchMoreRoamingCandidates),
         roamBalanced: () => roaming.active ? switchRoamingMode('balanced', songs) : controls.roam(songs, 'balanced', fetchMoreRoamingCandidates),
         roamFamiliar: () => roaming.active ? switchRoamingMode('familiar', songs) : controls.roam(songs, 'familiar', fetchMoreRoamingCandidates),
@@ -487,7 +506,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             actions[action+':play'] = () => { if(list.length)props.onPlaySong(list[0],list); };
             return { id: kind, title: radarNames[kind], subtitle: kind === 'local' ? '离线本机曲库' : kind === 'style' ? '歌手与音乐的关联' : kind === 'time' ? (insightsData.loading && !list.length ? '正在整理收听记忆…' : '重逢旧日旋律') : '发现未听过的音乐', action, secondary:list.length?action+':play':'' };
         }) },
-        songs: { id: 'discovery-songs', title: isLocalSource ? '常听精选' : '猜你想听', layout: 'rows', more: 'next', moreLabel: '换一批', footerAction: 'allSongs', footerLabel: '全部推荐歌曲', items: rows(songs.slice(0, 6), 'song:') },
+        songs: { id: 'discovery-songs', title: isLocalSource ? '常听精选' : '猜你想听', layout: 'rows', more: 'next', moreLabel: '换一批', footerAction: 'allSongs', footerLabel: '全部推荐歌曲', items: rows(recommendation.shown.filter(song => !preferences.values[getPlaybackSongKey(song)]?.blocked), 'song:') },
         collections: isLocalSource
             ? {
                 id: 'discovery-collections',
