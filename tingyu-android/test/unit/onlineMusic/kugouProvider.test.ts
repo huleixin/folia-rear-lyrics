@@ -133,8 +133,9 @@ describe('kugouProvider', () => {
                 albumId: 9,
             },
         });
-        expect(song.artists[0]).toMatchObject({ id: 'kugou-artist-0', name: '歌手' });
-        expect(song.artists[0].catalogRef).toBeUndefined();
+        expect(song.artists[0]).toMatchObject({
+            id: 7, name: '歌手', catalogRef: { providerId: 'kugou', kind: 'artist', id: 7 },
+        });
         expect(song.album.catalogRef).toEqual({ providerId: 'kugou', kind: 'album', id: 9 });
     });
 

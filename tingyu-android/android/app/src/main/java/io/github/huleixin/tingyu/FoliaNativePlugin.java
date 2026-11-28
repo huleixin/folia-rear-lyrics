@@ -117,6 +117,7 @@ public class FoliaNativePlugin extends Plugin {
         .build();
     private LocalAudioServer localAudioServer;
     private boolean isAudioPickerOpen = false;
+    private boolean isSaveDialogOpen = false;
     private boolean isSourcePickerOpen = false;
     private boolean isSettingsFilePickerOpen = false;
     private boolean isScanDirectoryPickerOpen = false;
@@ -1399,6 +1400,7 @@ public class FoliaNativePlugin extends Plugin {
         String rawName = call.getString("filename", "folia-diagnostics.txt");
         String content = call.getString("content", "");
         String title = call.getString("title", "听屿 diagnostics");
+        String mimeType = call.getString("mimeType", "text/plain");
         Activity activity = getActivity();
         if (activity == null) {
             call.reject("Activity is not available");
@@ -1410,7 +1412,8 @@ public class FoliaNativePlugin extends Plugin {
                 call.reject("Could not create diagnostics directory");
                 return;
             }
-            File target = new File(directory, sanitizeDiagnosticFileName(rawName));
+            String fileName = "text/plain".equals(mimeType) ? sanitizeDiagnosticFileName(rawName) : sanitizeExportFileName(rawName);
+            File target = new File(directory, fileName);
             try (FileOutputStream output = new FileOutputStream(target)) {
                 output.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
@@ -1420,7 +1423,7 @@ public class FoliaNativePlugin extends Plugin {
                 target
             );
             Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
+            send.setType(mimeType);
             send.putExtra(Intent.EXTRA_STREAM, uri);
             send.putExtra(Intent.EXTRA_SUBJECT, title);
             send.setClipData(ClipData.newUri(getContext().getContentResolver(), target.getName(), uri));
@@ -1432,6 +1435,68 @@ public class FoliaNativePlugin extends Plugin {
         } catch (Exception error) {
             call.reject("Could not share diagnostics: " + error.getMessage(), error);
         }
+    }
+
+    /** Save an exported playlist through Android's document provider. */
+    @PluginMethod
+    public void saveTextFile(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity is not available");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (isSaveDialogOpen) {
+                call.reject("Save dialog is already open");
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(call.getString("mimeType", "text/plain"));
+            intent.putExtra(Intent.EXTRA_TITLE, sanitizeExportFileName(call.getString("filename", "tingyu-export.txt")));
+            try {
+                isSaveDialogOpen = true;
+                startActivityForResult(call, intent, "handleSavedTextFile");
+            } catch (android.content.ActivityNotFoundException error) {
+                isSaveDialogOpen = false;
+                call.reject("System save dialog is unavailable", "UNIMPLEMENTED", error);
+            } catch (Exception error) {
+                isSaveDialogOpen = false;
+                call.reject("Could not open the save dialog", error);
+            }
+        });
+    }
+
+    @ActivityCallback
+    private void handleSavedTextFile(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            isSaveDialogOpen = false;
+            return;
+        }
+        Uri uri = result.getResultCode() == Activity.RESULT_OK && result.getData() != null
+            ? result.getData().getData() : null;
+        if (uri == null) {
+            isSaveDialogOpen = false;
+            call.resolve(new JSObject().put("saved", false));
+            return;
+        }
+        getBridge().execute(() -> {
+            try {
+                try (OutputStream output = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                    if (output == null) throw new java.io.IOException("File could not be opened");
+                    output.write(call.getString("content", "").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                getBridge().executeOnMainThread(() -> {
+                    isSaveDialogOpen = false;
+                    call.resolve(new JSObject().put("saved", true));
+                });
+            } catch (Exception error) {
+                getBridge().executeOnMainThread(() -> {
+                    isSaveDialogOpen = false;
+                    call.reject("Could not write the chosen file", error);
+                });
+            }
+        });
     }
 
     private static byte[] decodeBase64ImagePayload(String raw) {
@@ -1566,6 +1631,13 @@ public class FoliaNativePlugin extends Plugin {
         if (name.isEmpty() || name.contains("..")) name = "folia-diagnostics.txt";
         if (!name.toLowerCase(Locale.ROOT).endsWith(".txt")) name = name + ".txt";
         return name;
+    }
+
+    private static String sanitizeExportFileName(String rawName) {
+        String name = rawName == null ? "" : rawName.trim().replace('/', '_').replace('\\', '_');
+        if (name.isEmpty() || name.contains("..")) return "tingyu-export.txt";
+        int dot = name.lastIndexOf('.');
+        return dot > 0 && dot < name.length() - 1 && name.length() - dot <= 12 ? name : name + ".txt";
     }
 
     // ------------------------------------------------------------------ 统一诊断事件流

@@ -209,9 +209,7 @@ const kugouArtistNameOf = (entry: any): string => {
 /**
  * 歌手 id。
  *
- * `allowGenericId` 只对 `singerinfo` 为真：那一类的 `id` 就是作者 id；
- * 而 `Singers` 里的 `id` 语义不同，老实现刻意不用它，这里保持一致（否则会把歌手的
- * 内部序号当成作者 id，挂上一条指错的 catalogRef）。
+ * 搜索的 `Singers`、歌单的 `singerinfo` 及安卓桥的 `artists` 使用作者 ID。
  */
 const kugouArtistIdOf = (entry: any, allowGenericId: boolean): MediaId | undefined => {
     const base = kugouArtistBaseOf(entry);
@@ -243,7 +241,7 @@ const normalizeArtists = (raw: any) => {
         const value = raw?.[key];
         if (value === undefined || value === null) continue;
         const list = Array.isArray(value) ? value : [value];
-        const allowGenericId = key === 'singerinfo';
+        const allowGenericId = key === 'singerinfo' || key === 'Singers' || key === 'artists';
         const artists = list
             .map((entry, index) => {
                 const authorId = kugouArtistIdOf(entry, allowGenericId);
@@ -256,10 +254,20 @@ const normalizeArtists = (raw: any) => {
                 };
             })
             .filter(artist => artist.name);
+        if (artists.length === 1 && !artists[0].catalogRef) {
+            const id = valueOf(raw, 'singerId', 'singerid', 'SingerId', 'artistId');
+            const ref = catalogRef('artist', id);
+            if (ref) return [{ ...artists[0], id, catalogRef: ref }];
+        }
         if (artists.length > 0) return artists;
     }
     const names = kugouArtistStringOf(raw)
         .split(/[、,&/]/).map(name => name.trim()).filter(Boolean);
+    if (names.length === 1) {
+        const id = valueOf(raw, 'singerId', 'singerid', 'SingerId', 'artistId');
+        const ref = catalogRef('artist', id);
+        if (ref) return [{ id, name: names[0], catalogRef: ref }];
+    }
     return names.map((name, index) => ({ id: `kugou-artist-${index}-${name}`, name }));
 };
 
@@ -699,9 +707,10 @@ type KugouUserCollectionType = 'playlist' | 'album';
 // Distinguishes KuGou's mixed user-library response before normalizing collection ids.
 const getKugouUserCollectionType = (raw: any): KugouUserCollectionType => {
     const source = Number(valueOf(raw, 'source'));
-    return source === 2 || valueOf(raw, 'musiclib_id', 'musicLibId') !== undefined
-        ? 'album'
-        : 'playlist';
+    if (source === 2 || String(valueOf(raw, 'musiclib_id', 'musicLibId') ?? '').trim()) return 'album';
+    const albumId = valueOf(raw, 'album_id', 'albumid', 'albumId', 'AlbumID');
+    const playlistId = valueOf(raw, 'global_collection_id', 'globalCollectionId', 'gid', 'listid', 'list_id', 'specialid', 'special_id');
+    return String(albumId ?? '').trim() && !String(playlistId ?? '').trim() ? 'album' : 'playlist';
 };
 
 const isKugouOwnedPlaylist = (raw: any): boolean => {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalPlaylist, LocalSong } from '@/types';
 import { createLocalPlaylist } from '@/services/localPlaylistService';
 import {
+    downloadLocalPlaylistM3u8,
     importLocalPlaylistFile,
     matchM3uPathsToLocalSongs,
     normalizeM3uPath,
@@ -15,6 +16,10 @@ import {
 vi.mock('@/services/localPlaylistService', () => ({
     createLocalPlaylist: vi.fn(),
 }));
+
+const save = vi.hoisted(() => ({ android: false, document: vi.fn(), share: vi.fn() }));
+vi.mock('@/utils/platform', () => ({ isAndroidNativeRuntime: () => save.android }));
+vi.mock('@/platform/foliaNative', () => ({ getFoliaNative: () => ({ saveTextFile: save.document, shareTextFile: save.share }) }));
 
 const createSong = (id: string, filePath: string, patch: Partial<LocalSong> = {}): LocalSong => ({
     id,
@@ -38,6 +43,22 @@ const createSong = (id: string, filePath: string, patch: Partial<LocalSong> = {}
 describe('localPlaylistFileService', () => {
     beforeEach(() => {
         vi.mocked(createLocalPlaylist).mockReset();
+        save.android = false;
+        save.document.mockReset();
+        save.share.mockReset();
+    });
+
+    it('uses the Android save panel and preserves the cancelled result', async () => {
+        save.android = true;
+        save.document.mockResolvedValue({ saved: false });
+        const playlist = { id: 'fixture', name: '歌单', songIds: [] } as unknown as LocalPlaylist;
+        await expect(downloadLocalPlaylistM3u8(playlist, [])).resolves.toBe(false);
+        expect(save.document).toHaveBeenCalledWith({ filename: '歌单.m3u8', mimeType: 'application/vnd.apple.mpegurl',
+            content: '#EXTM3U\r\n#PLAYLIST:歌单\r\n' });
+        expect(save.share).not.toHaveBeenCalled();
+        save.document.mockRejectedValue({ code: 'UNIMPLEMENTED' });
+        await expect(downloadLocalPlaylistM3u8(playlist, [])).resolves.toBe(false);
+        expect(save.share).toHaveBeenCalledOnce();
     });
 
     it('parses playlist metadata while keeping only media paths', () => {

@@ -82,7 +82,7 @@ export const createLibraryMutationPort = ({
         exportPlaylist: async (playlistId) => {
             const playlist = surface.localPlaylists.find(item => item.id === playlistId);
             if (!playlist) return;
-            downloadLocalPlaylistM3u8(playlist, surface.localSongs);
+            if (!await downloadLocalPlaylistM3u8(playlist, surface.localSongs)) return;
             surface.onStatusMessage?.({
                 type: 'success',
                 text: t('localMusic.playlistExportSuccess', { name: playlist.name }),

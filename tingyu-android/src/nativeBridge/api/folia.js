@@ -29,7 +29,7 @@ import {
   handleQQLyric,
   handleQQUserPlaylists,
   handleQQPlaylistTracks,
-  qqSongDetail,
+  qqSongDetailTrack,
   qqMusicRequest,
   qqGetJSON,
   buildQQAuthComm,
@@ -71,6 +71,7 @@ import {
   handleKGUserPlaylists,
   searchKGLyricCandidates,
   downloadKGLyricByCandidate,
+  fetchKGKrmAudio,
   kgPostAndroidSigned,
   upgradeKGYouthDayVip,
   handleKGEverydayRecommend,
@@ -208,34 +209,77 @@ function qqPlaylistRow(item) {
   };
 }
 
-function kgCollectionRow(item) {
+/**
+ * 桥里的收藏行 → 音源看到的 KuGouMusicApi 行。
+ *
+ * 专辑行必须带 `album_id` / `musiclib_id` / `album_name`，并带 `source: 2`：
+ * 听屿 kugouProvider.ts 的 getKugouUserCollectionType 就是按这几个字段把收藏专辑
+ * 分到「专辑」而不是「歌单」的。以前这里只回歌单字段，专辑被当成歌单，书库「专辑」永远是空的。
+ */
+export function kgCollectionRow(item) {
   const data = item?.providerData || {};
-  return {
-    listid: data.listId || item?.id,
-    list_id: data.listId || item?.id,
-    global_collection_id: data.globalCollectionId || item?.id,
-    specialid: data.specialId,
+  const isAlbum = item?.type === 'album';
+  const cover = item?.coverUrl || item?.cover || '';
+  /** @type {Record<string, any>} */
+  const row = {
     name: item?.name || '',
     listname: item?.name || '',
     song_count: item?.trackCount,
     count: item?.trackCount,
-    img: item?.coverUrl || '',
-    cover: item?.coverUrl || '',
-    type: item?.type === 'album' ? 1 : 0,
-    source: item?.type === 'album' ? 2 : 1,
-    is_pri: item?.isOwned ? 0 : 1,
-    create_userid: data.creatorUserId,
-    list_create_userid: data.creatorUserId,
+    img: cover,
+    cover,
+    type: isAlbum || item?.subscribed ? 1 : 0,
+    source: isAlbum ? 2 : 1,
+    is_pri: (item?.isOwned ?? item?.ownedByMe) ? 0 : 1,
+    create_userid: data.creatorUserId || item?.ownerId,
+    list_create_userid: data.creatorUserId || item?.ownerId,
     list_create_listid: data.creatorListId,
     list_create_gid: data.creatorGid,
   };
+  if (isAlbum) {
+    const albumId = item?.albumId || item?.id;
+    row.album_id = albumId;
+    row.musiclib_id = albumId;
+    row.album_name = item?.name || '';
+    if (Array.isArray(item?.artists) && item.artists.length) row.artists = item.artists;
+    if (item?.creator) row.author_name = item.creator;
+  } else {
+    row.listid = data.listId || item?.listId || item?.id;
+    row.list_id = row.listid;
+    row.global_collection_id = data.globalCollectionId || item?.globalCollectionId || item?.id;
+    row.specialid = data.specialId || item?.specialId;
+    if (item?.isFavorite) row.is_favorite = 1;
+  }
+  return row;
 }
 
-function mergeOperationParams(input, url) {
+/**
+ * 一条桥请求的参数：query + `input.params` + POST 正文。
+ *
+ * androidBridgeFetch 把写入请求的正文 `JSON.stringify` 后放在 `input.body`（字符串），不是对象；
+ * 以前这里只认 `typeof body === 'object'`，QQ 的写入就全都拿到空参数 —— 红心（user_song_like）、
+ * 歌单增删（user_playlist_tracks）、歌单/专辑收藏（user_playlist_subscribe、user_album_subscribe）
+ * 一律回 `UNSUPPORTED`，界面提示「不支持对这首歌这样操作」。字符串正文要按 JSON 解开。
+ * 其他平台的写入把参数放在 query 或 `params` 里，不经过这一处。
+ */
+function operationBody(input) {
+  const body = input?.body;
+  if (typeof body === 'string') {
+    try {
+      const parsed = JSON.parse(body);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+}
+
+export function mergeOperationParams(input, url) {
   return {
     ...Object.fromEntries(url.searchParams.entries()),
     ...(input?.params || {}),
-    ...(input?.body && typeof input.body === 'object' ? input.body : {}),
+    ...operationBody(input),
   };
 }
 
@@ -592,8 +636,18 @@ async function handleSubscribe(url, body, cookie, path) {
   return await eapiJson(path, { id, t }, cookie);
 }
 
+const QQ_PATH_OPERATIONS = new Map([
+  ['getMusicPlay', 'music_play'],
+  ['getSongListDetail', 'song_list_detail'],
+  ['getSongInfo', 'song_info'],
+  ['getAlbumInfo', 'album_info'],
+  ['getSingerAlbum', 'artist_albums'],
+  ['getSingerHotsong', 'artist_songs'],
+]);
+
 async function handleFoliaQqRequest(input, url) {
-  const operation = String(input.operation || url.pathname);
+  const segments = pathSegments(url);
+  const operation = QQ_PATH_OPERATIONS.get(segments[0]) || String(input.operation || url.pathname).replace(/-/g, '_');
   const params = mergeOperationParams(input, url);
   if (operation === 'toplist_list' || operation === 'toplist_detail') {
     const detail = operation === 'toplist_detail';
@@ -609,7 +663,6 @@ async function handleFoliaQqRequest(input, url) {
     // Preserve both business status levels; HTTP success alone is not a valid chart.
     return { code: Number(json?.code) === 0 ? json?.req_0?.code : json?.code, data: json?.req_0?.data };
   }
-  const segments = pathSegments(url);
   const cookie = await getQQCookie();
   const cookieObject = parseCookieString(cookie || '');
   noteLibraryStep('qq', 'request', {
@@ -804,7 +857,7 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
   }
   if (operation === 'song_info') {
     const songmid = firstValue(params.songmid, segments[1], segments[0]);
-    const track = await qqSongDetail(songmid, params, cookie);
+    const track = await qqSongDetailTrack(songmid, cookie);
     return {
       code: 0,
       response: {
@@ -1161,7 +1214,11 @@ async function handleFoliaKugouRequest(input, url) {
     );
     return { status: 1, error_code: 0, data: { lists: songs, total: songs.length } };
   }
-  if (operation === 'audio' || operation === 'krm_audio') {
+  if (operation === 'krm_audio') {
+    const id = firstValue(params.album_audio_id, params.albumAudioId, params.mixsongid, params.MixSongID, params.mix_song_id, params.id);
+    return await fetchKGKrmAudio(cookie, id, params.fields) || { status: 1, error_code: 0, data: [] };
+  }
+  if (operation === 'audio') {
     const hash = String(firstValue(params.hash, params.id)).toLowerCase();
     const info = await handleKGSongUrl(hash, params.album_id, params.album_audio_id, 'standard', cookie, {});
     return {
