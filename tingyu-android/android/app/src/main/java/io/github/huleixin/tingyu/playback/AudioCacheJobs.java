@@ -86,7 +86,9 @@ public final class AudioCacheJobs {
                 SourceResolution source=ResolverRegistry.get().resolve(track,quality);if(!source.ok())throw new IllegalStateException("source unavailable");
                 if(cancelled.getAsBoolean()||!running(key)||!cache.routeMatches(track)||!networkAllowed())throw new InterruptedException();
                 cache.bind(source.url,key,source.backupProviderId.isEmpty()?track.providerId:source.backupProviderId,track.durationMs,source.quality,true);
-                String url=LocalAudioServer.shared(context).registerResolvedAudio(source.url,false,source.headers);
+                LocalAudioServer audioServer = LocalAudioServer.shared(context);
+                String url = source.isLxSource() ? audioServer.registerLxAudio(source.url)
+                    : audioServer.registerResolvedAudio(source.url,false,source.headers);
                 cache.alias(source.url,url);
                 call=new okhttp3.OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(10,TimeUnit.MINUTES).build().newCall(new okhttp3.Request.Builder().url(url).build());
                 activeCall=call;

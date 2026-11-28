@@ -174,7 +174,12 @@ public final class BackgroundContinuation {
      */
     public String registerForPlayback(SourceResolution resolution) throws Exception {
         if (resolution == null || !resolution.ok()) throw new IllegalArgumentException("resolution not ok");
-        String uri = resolution.proxy() ? registrar.register(resolution.url) : resolution.url;
+        String uri;
+        if (resolution.isLxSource() && registrar == DEFAULT) {
+            uri = io.github.huleixin.tingyu.LocalAudioServer.shared(PlaybackDiagnostics.contextOrNull()).registerLxAudio(resolution.url);
+        } else {
+            uri = resolution.proxy() ? registrar.register(resolution.url) : resolution.url;
+        }
         if (!PlaybackUriPolicy.supports(uri)) throw new IllegalArgumentException("Unsupported native audio URI");
         return uri;
     }

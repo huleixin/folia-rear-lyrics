@@ -6,7 +6,7 @@ import type { SongResult } from '@/types';
 
 // test/unit/services/lxPlaybackFallback.test.ts
 const mock=vi.hoisted(()=>({request:vi.fn(),match:vi.fn(),prepare:vi.fn(async(url:string)=>url),stop:vi.fn()}));
-vi.mock('@/services/lxSource/client',()=>({LxRuntime:class{ready=Promise.resolve({tx:{name:'QQ',qualitys:['128k']},kw:{name:'酷我',qualitys:['128k']}});request=mock.request;stop=mock.stop}}));
+vi.mock('@/services/lxSource/client',()=>({createLxPlaybackRuntime:()=>({isClosed:false,ready:Promise.resolve({tx:{name:'QQ',qualitys:['128k']},kw:{name:'酷我',qualitys:['128k']}}),request:mock.request,stop:mock.stop})}));
 vi.mock('@/services/lxSource/catalogMatch',()=>({matchLxCatalogSong:mock.match}));
 vi.mock('@/services/lxSource/media',()=>({prepareLxAudio:mock.prepare}));
 const saved=useLxSourceStore.getState();

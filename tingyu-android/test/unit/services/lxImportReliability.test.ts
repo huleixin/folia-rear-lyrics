@@ -8,8 +8,7 @@ const mocks = vi.hoisted(() => ({
     cancelLxValidation: vi.fn(async () => {}),
     pickLxSourceFile: vi.fn(),
     activateLxSource: vi.fn(),
-    workerShouldFail: false,
-    workerDelayMs: 0,
+    createWorker: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -32,21 +31,12 @@ vi.mock('@/services/onlineMusic/omni', () => ({
 }));
 vi.mock('@/services/lxSource/client', () => ({
     LxRuntime: class MockLxRuntime {
-        readonly ready: Promise<Record<string, { name: string; qualitys: string[]; actions: string[] }>>;
+        readonly ready = Promise.resolve({ tx: { name: 'QQ音乐', qualitys: ['128k'], actions: ['musicUrl'] } });
         updateAlert = null;
-        private rejectReady!: (error: Error) => void;
         constructor() {
-            this.ready = new Promise((resolve, reject) => {
-                this.rejectReady = reject;
-                setTimeout(() => {
-                    if (mocks.workerShouldFail) reject(new Error('Worker init failed'));
-                    else resolve({ tx: { name: 'QQ音乐', qualitys: ['128k'], actions: ['musicUrl'] } });
-                }, mocks.workerDelayMs);
-            });
+            mocks.createWorker();
         }
-        stop(error = new Error('stopped')) {
-            this.rejectReady(error);
-        }
+        stop() {}
     },
 }));
 
@@ -67,9 +57,9 @@ describe('LxSource import reliability & progress stages', () => {
         localStorage.clear();
         vi.clearAllMocks();
         mocks.isNative = true;
-        mocks.workerShouldFail = false;
-        mocks.workerDelayMs = 0;
-        mocks.validateLxScript.mockResolvedValue({ valid: true, reason: '' });
+        mocks.validateLxScript.mockResolvedValue({ valid: true, capabilities: {
+            tx: { type: 'music', name: 'QQ音乐', qualitys: ['128k'], actions: ['musicUrl'] },
+        } });
         useLxSourceStore.getState().close();
         useLxSourceStore.setState({
             extensionEnabled: true,
@@ -142,7 +132,7 @@ describe('LxSource import reliability & progress stages', () => {
         await expect(loadLxScriptUrl('https://example.com/page.html')).rejects.toThrow('网页内容');
     });
 
-    it('runs worker and native validation in parallel and rejects when native QuickJS fails', async () => {
+    it('validates in the Android sandbox and leaves the script library untouched on failure', async () => {
         mocks.validateLxScript.mockResolvedValueOnce({ valid: false, reason: 'SyntaxError: unexpected token' });
         const permitTask = useLxSourceStore.getState().requestImport();
         confirmRisk();
@@ -155,6 +145,7 @@ describe('LxSource import reliability & progress stages', () => {
                 permit!,
             ),
         ).rejects.toThrow('原生 JS 初始化失败');
+        expect(mocks.createWorker).not.toHaveBeenCalled();
         expect(useLxSourceStore.getState().scripts).toHaveLength(0);
     });
 

@@ -1,6 +1,6 @@
-import { Capacitor } from '@capacitor/core';
 import { getTingyuPlayback } from '../../platform/tingyuPlayback';
-import { parseLxScript, validateRemoteUrl, type LxScript } from './contract';
+import { isAndroidNativeRuntime } from '../../utils/platform';
+import { parseLxScript, validateCapabilities, validateRemoteUrl, type LxScript } from './contract';
 import { lxHttp } from './http';
 import { LxRuntime } from './client';
 import { classifyLx, noteLx } from './diagnostics';
@@ -17,9 +17,9 @@ export async function loadLxScriptUrl(input:string,signal?:AbortSignal) {
 }
 function raceAbort<T>(work:Promise<T>,signal?:AbortSignal):Promise<T> {
     if(!signal)return work;
-    if(signal.aborted)return Promise.reject(new DOMException('已取消导入','AbortError'));
+    if(signal.aborted)return Promise.reject(signal.reason);
     return new Promise<T>((resolve,reject)=>{
-        const onAbort=()=>reject(new DOMException('已取消导入','AbortError'));
+        const onAbort=()=>reject(signal.reason);
         signal.addEventListener('abort',onAbort,{once:true});
         work.then(
             value=>{signal.removeEventListener('abort',onAbort);resolve(value);},
@@ -27,7 +27,7 @@ function raceAbort<T>(work:Promise<T>,signal?:AbortSignal):Promise<T> {
         );
     });
 }
-/** Import must validate both playback runtimes before replacing the installed version. */
+/** Validate the candidate in the runtime used for playback before saving it. */
 export async function checkLxScript(script:Omit<LxScript,'capabilities'>,permit?:LxImportPermit,options?:{signal?:AbortSignal;timeoutMs?:number}) {
     const state=useLxSourceStore.getState();
     if(!state.extensionEnabled)throw Error('第三方音源扩展已关闭');
@@ -35,29 +35,36 @@ export async function checkLxScript(script:Omit<LxScript,'capabilities'>,permit?
     const installed=state.scripts.some(s=>s.id===script.id&&s.code===script.code);
     if(!installed){if(!permit)throw Error('请先确认实验性功能风险');assertLxImportPermit(permit);}
     const timeoutMs=Math.max(1000,Math.min(60000,options?.timeoutMs??60000));
-    const runtime=new LxRuntime(script,timeoutMs);
     const requestId=crypto.randomUUID();
-    const native=Capacitor.isNativePlatform()?getTingyuPlayback<{
-        validateLxScript(value:typeof script & {requestId:string;timeoutMs:number}):Promise<{valid:boolean;reason?:string}>;
-        cancelLxValidation?(value:{requestId:string}):Promise<void>;
+    const native=isAndroidNativeRuntime()?getTingyuPlayback<{
+        validateLxScript(value:typeof script & {requestId:string;timeoutMs:number}):Promise<{
+            valid:boolean;reason?:string;capabilities?:unknown;updateAlert?:{log:string;updateUrl?:string};
+        }>;
+        cancelLxValidation(value:{requestId:string}):Promise<void>;
     }>():null;
-    const cancelNative=()=>{void native?.cancelLxValidation?.({requestId}).catch(()=>{});};
-    const onAbort=()=>{cancelNative();runtime.stop(new DOMException('已取消导入','AbortError'));};
+    const runtime=native?null:new LxRuntime(script,timeoutMs);
+    const controller=new AbortController();
+    const stop=(reason:Error)=>{
+        controller.abort(reason);
+        void native?.cancelLxValidation({requestId}).catch(()=>{});
+        runtime?.stop(reason);
+    };
+    const onAbort=()=>stop(new DOMException('已取消导入','AbortError'));
     options?.signal?.addEventListener('abort',onAbort,{once:true});
     const unsubscribe=useLxSourceStore.subscribe(next=>{
-        if(!next.extensionEnabled){runtime.stop();return;}
-        if(permit)try{assertLxImportPermit(permit);}catch{runtime.stop();}
+        if(!next.extensionEnabled){stop(new Error('第三方音源扩展已关闭'));return;}
+        if(permit)try{assertLxImportPermit(permit);}catch(error){stop(error as Error);}
     });
     try{
-        const workerCheck=runtime.ready;
-        const nativeCheck=Capacitor.isNativePlatform()
-            ?raceAbort(native!.validateLxScript({...script,requestId,timeoutMs}),options?.signal)
-                .then(result=>{if(!result.valid)throw Error(`原生 JS 初始化失败：${result.reason||'未知错误'}`);})
-            :Promise.resolve();
-        const [capabilities]=await Promise.all([workerCheck,nativeCheck]);
+        const result=native
+            ?await raceAbort(native.validateLxScript({...script,requestId,timeoutMs}),controller.signal).then(answer=>{
+                if(!answer.valid)throw Error(`原生 JS 初始化失败：${answer.reason||'未知错误'}`);
+                return {capabilities:validateCapabilities(answer.capabilities),updateAlert:answer.updateAlert??null};
+            })
+            :{capabilities:await runtime!.ready,updateAlert:runtime!.updateAlert};
         if(!useLxSourceStore.getState().extensionEnabled)throw Error('第三方音源扩展已关闭');
         if(options?.signal?.aborted)throw new DOMException('已取消导入','AbortError');
         if(permit)assertLxImportPermit(permit);
-        return {capabilities,updateAlert:runtime.updateAlert};
-    }catch(error){noteLx('import',classifyLx(error),error);throw error;}finally{cancelNative();options?.signal?.removeEventListener('abort',onAbort);unsubscribe();runtime.stop();}
+        return result;
+    }catch(error){noteLx('import',classifyLx(error),error);throw error;}finally{options?.signal?.removeEventListener('abort',onAbort);unsubscribe();runtime?.stop();}
 }

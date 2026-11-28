@@ -18,8 +18,10 @@ object LxScriptChain {
     @Volatile private var scripts: List<JSONObject> = emptyList()
     @Volatile private var revision = 0L
     private var file: File? = null
+    private var appContext: Context? = null
     fun attach(context: Context) { synchronized(this) {
         if(file!=null)return
+        appContext = context.applicationContext
         file=File(context.filesDir,"lx-source/fallbacks.json")
         try { install(JSONArray(file!!.readText()), false) } catch (_: Exception) { }
     } }
@@ -50,7 +52,8 @@ object LxScriptChain {
             return if(own==revision&&System.nanoTime()<deadlineNs)result else SourceResolution.failure("script changed or source deadline reached")
         }
         val script=scripts.find {it.optString("id")==id}?:return SourceResolution.failure("script changed")
-        val engine=LxScriptEngine(object:LxHooks {
+        val context = appContext ?: return SourceResolution.failure("音源沙箱无法启动")
+        val engine=LxSandboxClient(context, object:LxHooks {
             override fun note(event: String,fields: JSONObject){PlaybackDiagnostics.note(event,fields)}
             override fun http(host: String,status: Int,bytes: Int){}
             override fun request(url: String,options: JSONObject){}
@@ -67,6 +70,6 @@ object LxScriptChain {
             })
             if(own==revision&&System.nanoTime()<deadlineNs)result else SourceResolution.failure("script changed or source deadline reached")
         } catch (_: Exception) {SourceResolution.failure("backup script failed")}
-        finally {runBlocking {engine.shutdown()}}
+        finally {engine.shutdown()}
     }
 }

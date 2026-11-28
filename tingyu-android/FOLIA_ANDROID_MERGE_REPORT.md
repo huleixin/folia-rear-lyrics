@@ -285,3 +285,32 @@ pm run typecheck 全面通过。
 - 不引入 Folia Desktop / Electron / mpv `hifi` IPC 或实验性 Vulkan 渲染器。
 - 未改动 1.5.152 DSP 增益链及 1.5.153 播放引擎正常通道逻辑。
 - 未连接到真机环境：Apple Music Widevine EME 真机播放、飞牛内网/FN Connect 实机拉流及背屏实机观感与功耗需在真机内测验收。
+
+## Folia Android `.492` 至 `.517` 增量审计
+
+2026-11-28 核对 `whycfawa/folia-android` 的默认分支 `android-0.7.22` 和 Android 标签。最新为 `v0.8.2-android.517`，两者均指向 `43c8e96c1d7a2f4415d8a9bb31b4df4e95420179`。从 `.492` 的 `5fbeacdf` 起有 19 条第一父链记录，含合并进来的桌面和模组历史共 536 个可达提交。听屿通过上节记录的五个本地提交 `2a6fdc17`、`0549a2ac`、`97a475f5`、`6cd14d97`、`7f632a4e` 取得 `.492` 阶段的功能，构建元数据提交为 `7e648741`。上游标签在听屿分支中没有 Git 祖先关系。
+
+| 上游提交 | 听屿处理 |
+| --- | --- |
+| `97d7f268`、`2b071096` | 当前源码已有 Apple Music `unplayable`、`stalled`、`movedOn`、提前换曲与正常交接判定，也有 QQ 昵称和头像缓存。保留当前实现并跑回归。 |
+| `3a8a7242` | 适配洛雪原生出口、每跳校验、限流、隔离执行及 Range 转发。保留移动版协议和原生后台续播。 |
+| `382f4c55` | 酷狗空数组与多种歌手字段的归一化已存在。分轨调音依赖上游的 Web Audio 路由，模组市场依赖 Folium 2.0，均暂缓。 |
+| `4bb0d5b5` | 适配 QQ 曲库路径、原始单曲详情与收藏 JSON 正文，以及酷狗 KRM 目录信息、歌手 ID。 |
+| `f8358d90`、`9bb8a22a`、`697cb9a8` | 听屿本地 M3U8 导出使用 Android 文档保存。系统面板退出会复位导出状态，系统缺少文档保存程序时使用分享面板。 |
+| `beaa765a`、`e2e63049` | 保留酷狗收藏专辑、歌单及其身份字段，兼容不同接口的曲目专辑名。 |
+| `f785b229` | 上游是自定义 AI 服务模型列表，听屿的 AI 调音师和灵感配色使用独立的权益及服务端链路。暂缓该设置项。 |
+| `43c8e96c` | AMLL 在线搜索和歌词正文在 Android 经 Capacitor 原生 HTTP 获取。 |
+
+`.493`、`.506`、`.510` 的 Folium 2.0 批量迁移、桌面伴侣及 Electron IPC 保持上游原状。Android 适配维持当前 Omni 和 Compose 路由。
+
+### 洛雪底层对照
+
+| 模块 | 上游 `.517` | 听屿本轮 |
+| --- | --- | --- |
+| 脚本与曲库 | `sources/lxmusic` 使用桌面版协议和独立音源模组，`androidLx` 实现 Android RPC、临时播放地址注册和 `folia:lxmusic:` 存储 | 使用已有移动版 `lx.env=mobile`、脚本选择及现有曲库映射。Android 的前台解析、导入校验、备用脚本和后台续播使用同一个隔离 QuickJS 实现，网页使用原 Worker。 |
+| 执行边界 | Activity 隐藏 WebView、CSP、导航拦截、回环 socket 受控出口 | `LxSandboxService` 为非导出的 Android 隔离进程。应用通过 Binder 和限长管道发送脚本与请求，子进程通过 Binder 请求宿主联网。超时、挂死或进程退出会结束本次会话。Android 10 起为每个会话绑定独立进程，旧 Android 版本共享隔离服务进程。 |
+| 验证与存储 | 系统选文件，初始化后根据能力表保存，`androidLx` 无直接 URL 导入入口 | 继续支持听屿现有 `.js` 文件与 HTTP(S) URL 导入。原样读取 `tingyu_lx_sources_v1` 和 `lx-source/active.json` / `fallbacks.json`，沿用风险同意、停用、启用顺序及脚本 ID。新导入由实际播放沙箱验证，单脚本保留 1 MiB 限额。 |
+| 网络 | `LxSandboxServer` + `LxEgress` / `LxLimits`，按主机及全局限速并控制并发 | `LxHttp` 与 `LxAudioProxy` 共用受控 DNS 和目标策略，拦私网、保留段、危险端口及凭据 URL，逐跳判定。脚本请求和音频使用独立限额。受控出口直连公网，依赖系统 HTTP 代理或 fake-IP 地址的脚本可能失败。 |
+| 转发与构建 | `LocalAudioServer` 代理，`lxSandboxAsset.mjs` 把 JS 打进 APK | 复用听屿的本地 Range 代理、Media3、音频缓存和 USB 输出。前后台及缓存任务统一登记洛雪地址，限定响应类型、同时流数及单流大小。APK 通过 Gradle 打包已有 QuickJS 原生库和隔离服务，不需要 Folium 模组 JS 资产。 |
+
+上游 `test/unit/lxmusic` 的桌面沙箱和 RPC 测试以 Folium 与 Electron 为前提，本轮按听屿入口使用现有 JVM、Vitest 与 Android 设备用例。脚本目录接口与平台会员权限仍由原平台负责。

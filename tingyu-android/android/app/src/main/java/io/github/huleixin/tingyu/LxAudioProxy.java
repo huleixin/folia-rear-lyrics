@@ -3,24 +3,20 @@ package io.github.huleixin.tingyu;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
-import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import io.github.huleixin.tingyu.lx.LxEgress;
+import io.github.huleixin.tingyu.lx.LxLimits;
 
 // android/app/src/main/java/io/github/huleixin/tingyu/LxAudioProxy.java
 /** User scripts issue public audio URLs outside the built-in platform host list. */
 final class LxAudioProxy {
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-        .dns(host -> {
-            List<InetAddress> addresses = Dns.SYSTEM.lookup(host);
-            for (InetAddress address : addresses) if (!isPublicAddress(address))
-                throw new UnknownHostException("Custom audio must resolve to a public address");
-            return addresses;
-        })
+        .dns(LxEgress.dns)
+        .proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build();
 
@@ -51,8 +47,9 @@ final class LxAudioProxy {
     }
 
     static Response execute(Request initial) throws IOException {
-        Request request = initial.newBuilder().url(validate(initial.url().toString())).build();
+        Request request = initial.newBuilder().url(validateLx(initial.url().toString())).build();
         for (int redirects = 0; redirects <= 5; redirects++) {
+            LxLimits.takeAudioRate(request.url().host());
             Response response = CLIENT.newCall(request).execute();
             int status = response.code();
             String location = response.header("Location");
@@ -60,9 +57,16 @@ final class LxAudioProxy {
             HttpUrl next = response.request().url().resolve(location);
             response.close();
             if (next == null) throw new IOException("Invalid custom audio redirect");
-            request = request.newBuilder().url(validate(next.toString())).removeHeader("Authorization").removeHeader("Cookie").build();
+            request = request.newBuilder().url(validateLx(next.toString())).removeHeader("Authorization").removeHeader("Cookie").build();
         }
         throw new IOException("Too many custom audio redirects");
+    }
+    static HttpUrl validateLx(String value) throws IOException {
+        try {
+            return LxEgress.validate(validate(value));
+        } catch (IllegalArgumentException error) {
+            throw new IOException(error.getMessage(), error);
+        }
     }
     private LxAudioProxy() {}
 }

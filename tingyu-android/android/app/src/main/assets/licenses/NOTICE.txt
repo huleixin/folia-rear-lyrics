@@ -2,6 +2,8 @@
 
 听屿 / Folia：AGPL-3.0。原始版权归各贡献者所有。
 上游：https://github.com/chthollyphile/folia-major
+Android 增量来源：whycfawa/folia-android v0.8.2-android.517（43c8e96c），版权归其原作者与贡献者。
+https://github.com/whycfawa/folia-android/tree/v0.8.2-android.517
 对应源码与构建步骤：https://github.com/huleixin/folia-rear-lyrics
 本次修改：新增沉浸极简视觉层、统一风格状态与自愿体验流程；播放服务仍由听屿提供。
 

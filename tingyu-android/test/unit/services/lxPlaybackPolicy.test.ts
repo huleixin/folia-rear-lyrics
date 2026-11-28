@@ -6,7 +6,7 @@ import type {SongResult} from '@/types';
 
 // test/unit/services/lxPlaybackPolicy.test.ts
 const fixture=vi.hoisted(()=>({request:vi.fn(),match:vi.fn(),stop:vi.fn(),ready:vi.fn()}));
-vi.mock('@/services/lxSource/client',()=>({LxRuntime:class{isClosed=false;ready=fixture.ready();request=fixture.request;stop=fixture.stop;}}));
+vi.mock('@/services/lxSource/client',()=>({createLxPlaybackRuntime:()=>({isClosed:false,ready:fixture.ready(),request:fixture.request,stop:fixture.stop})}));
 vi.mock('@/services/lxSource/catalogMatch',()=>({matchLxCatalogSong:fixture.match}));
 vi.mock('@/services/lxSource/media',()=>({prepareLxAudio:async(url:string)=>url}));
 const old=useLxSourceStore.getState();

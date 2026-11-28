@@ -97,6 +97,10 @@ public final class SourceResolution {
         return proxied;
     }
 
+    public boolean isLxSource() {
+        return backupProviderId.startsWith("lx:");
+    }
+
     @Override
     public String toString() {
         return "SourceResolution{" + status + (url.isEmpty() ? "" : " url=" + url.length() + "B")

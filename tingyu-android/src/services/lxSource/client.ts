@@ -2,9 +2,58 @@ import LxWorker from './runtime.worker?worker';
 import { lxHttp } from './http';
 import { validateCapabilities, type LxScript, type LxCapabilities } from './contract';
 import { noteLx, classifyLx } from './diagnostics';
+import { getTingyuPlayback } from '../../platform/tingyuPlayback';
+import { isAndroidNativeRuntime } from '../../utils/platform';
 
 // src/services/lxSource/client.ts
-export class LxRuntime {
+export interface LxPlaybackRuntime {
+    readonly isClosed: boolean;
+    readonly ready: Promise<LxCapabilities>;
+    request(payload: unknown, timeoutMs?: number): Promise<unknown>;
+    stop(error?: Error): void;
+}
+
+type NativeAnswer = { capabilities?: unknown; value?: unknown };
+
+class AndroidLxRuntime implements LxPlaybackRuntime {
+    private readonly sessionId = crypto.randomUUID();
+    private readonly plugin = getTingyuPlayback<{
+        lxSession(options: Record<string, unknown>): Promise<NativeAnswer>;
+    }>();
+    private closed = false;
+    get isClosed() { return this.closed; }
+    readonly ready: Promise<LxCapabilities>;
+
+    constructor({ id, code, name, version, description, author, homepage }: LxScript) {
+        this.ready = this.plugin.lxSession({ action: 'open', sessionId: this.sessionId,
+            scriptId: id, code, name, version, description, author, homepage, timeoutMs: 65_000 })
+            .then(result => validateCapabilities(result.capabilities))
+            .catch(error => { this.stop(); throw error; });
+    }
+
+    async request(payload: unknown, timeoutMs = 65_000): Promise<unknown> {
+        await this.ready;
+        if (this.closed) throw new Error('音源已停止');
+        const answer = await this.plugin.lxSession({ action: 'run', sessionId: this.sessionId, payload, timeoutMs }).catch(error => {
+            if (error?.code === 'LX_SESSION_CLOSED') this.stop();
+            throw error;
+        });
+        if (this.closed) throw new Error('音源已停止');
+        return answer.value;
+    }
+
+    stop() {
+        if (this.closed) return;
+        this.closed = true;
+        void this.plugin.lxSession({ action: 'close', sessionId: this.sessionId }).catch(() => {});
+    }
+}
+
+export const createLxPlaybackRuntime = (script: LxScript): LxPlaybackRuntime => (
+    isAndroidNativeRuntime() ? new AndroidLxRuntime(script) : new LxRuntime(script)
+);
+
+export class LxRuntime implements LxPlaybackRuntime {
     private worker = new LxWorker();
     private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
     private network = new Map<number, AbortController>();

@@ -19,6 +19,12 @@ sourceSets {
             srcDirs = ['src/main/kotlin', '../../android/app/src/main/java/io/github/huleixin/tingyu/lx']
             exclude 'LxRuntimeHost.kt'
             exclude 'LxScriptChain.kt'
+            exclude 'LxSandboxClient.kt', 'LxSandboxService.kt', 'LxSandboxWire.kt'
+            exclude 'LxForegroundSessions.kt'
+        }
+        java {
+            srcDir '../../android/app/src/main/java'
+            include 'io/github/huleixin/tingyu/lx/LxLimits.java'
         }
     }
 }

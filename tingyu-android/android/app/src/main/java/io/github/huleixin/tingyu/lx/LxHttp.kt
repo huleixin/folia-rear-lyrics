@@ -4,9 +4,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.net.IDN
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -24,7 +24,8 @@ object LxHttp {
     private const val MAX_RESPONSE = 2_097_152
     private const val MAX_REDIRECTS = 5
     private val METHODS = setOf("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD")
-    private val BLOCKED_HEADERS = setOf("host")
+    private val BLOCKED_HEADERS = setOf("host", "content-length", "connection", "transfer-encoding", "upgrade",
+        "keep-alive", "te", "trailer", "expect", "proxy-authorization", "proxy-connection", "content-encoding", "accept-encoding")
     private val SENSITIVE_HEADERS = setOf("authorization", "proxy-authorization", "cookie", "x-token", "x-api-key", "x-auth-token", "x-access-token")
 
     // 真机 1.3.50 的第二次停播里，后台解析连续三次 `connection closed`（status=-1）。
@@ -37,15 +38,8 @@ object LxHttp {
     private val DISPATCHER = okhttp3.Dispatcher()
 
     private val CLIENT = OkHttpClient.Builder()
-        .dns(object : okhttp3.Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> = okhttp3.Dns.SYSTEM.lookup(hostname).also { addresses ->
-                if (addresses.any { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
-                    (it.address.size == 16 && (it.address[0].toInt() and 0xfe) == 0xfc) ||
-                    (it.address.size == 4 && ((it.address[0].toInt() and 255) == 0 || (it.address[0].toInt() and 255) >= 224 ||
-                        ((it.address[0].toInt() and 255) == 100 && (it.address[1].toInt() and 255) in 64..127))) })
-                    throw java.net.UnknownHostException("LX destination is not public")
-            }
-        })
+        .dns(LxEgress.dns)
+        .proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(false)
@@ -136,11 +130,15 @@ object LxHttp {
         var activeHeaders = first.headers
         val timeout = first.timeoutMs
         var redirect = 0
-        val startedAt=System.nanoTime()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout)
         while (true) {
-            val remaining=timeout-(System.nanoTime()-startedAt)/1_000_000L
-            if(remaining<=0)throw java.net.SocketTimeoutException("LX HTTP timeout")
-            val response = execute(target, activeMethod, activeHeaders, activeBody, remaining, options.optBoolean("binary"), onCall, client)
+            val host = hostOf(target)
+            val response = LxLimits.scriptConcurrency().run(host, deadline) {
+                LxLimits.scriptRate().take(host, deadline)
+                val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                if (remaining <= 0) throw java.net.SocketTimeoutException("LX HTTP timeout")
+                execute(target, activeMethod, activeHeaders, activeBody, remaining, options.optBoolean("binary"), onCall, client)
+            }
             val location = response.optString("location", "").takeIf { it.isNotEmpty() }
             val status = response.optInt("statusCode", 0)
             if (status in 301..308 && location != null) {
@@ -150,11 +148,12 @@ object LxHttp {
                 val oldOrigin = originOf(target)
                 val newOrigin = originOf(next)
                 if (oldOrigin != newOrigin) nextHeaders.keys.removeAll { SENSITIVE_HEADERS.contains(it.lowercase(Locale.US)) }
-                val downgrade = status == 303 || ((status == 301 || status == 302) && activeMethod == "POST")
+                val downgrade = activeMethod != "GET" && activeMethod != "HEAD" && (status == 303 || status == 301 || status == 302)
                 target = next
                 if (downgrade) {
                     activeMethod = "GET"
                     activeBody = null
+                    nextHeaders.keys.removeAll { it.startsWith("content-", ignoreCase = true) }
                 }
                 activeHeaders = nextHeaders
                 continue
@@ -228,25 +227,12 @@ object LxHttp {
     /** 公网 HTTP(S) 白名单校验，与 JS 侧 validateRemoteUrl 同规则。 */
     @JvmOverloads
     fun validateUrl(input: String, allowRedirectTarget: Boolean = false): String {
-        val uri = URI(input.trim())
-        val scheme = uri.scheme?.lowercase(Locale.US)
-        if (scheme != "http" && scheme != "https") throw IllegalArgumentException("only http(s) is allowed")
-        if (!uri.userInfo.isNullOrEmpty()) throw IllegalArgumentException("credentials in URL are not allowed")
-        val host = (uri.host ?: throw IllegalArgumentException("missing host")).lowercase(Locale.US)
-            .trim('[', ']').let { if (it.startsWith("xn--")) IDN.toUnicode(it) else it }
-        if (!host.contains('.')) throw IllegalArgumentException("host must be public")
-        if (host == "localhost" || host.endsWith(".local")) throw IllegalArgumentException("local host is not allowed")
-        if (host == "127.0.0.1" || host == "0.0.0.0" || host == "::1") throw IllegalArgumentException("loopback is not allowed")
-        val literal = host.matches(Regex("^\\d+(\\.\\d+){3}\$"))
-        if (literal) {
-            val parts = host.split('.').map { it.toInt() }
-            val blocked = parts[0] == 10 || parts[0] == 127 || parts[0] == 0 ||
-                (parts[0] == 192 && parts[1] == 168) ||
-                (parts[0] == 169 && parts[1] == 254) ||
-                (parts[0] == 172 && parts[1] in 16..31)
-            if (blocked) throw IllegalArgumentException("private address is not allowed")
-        }
-        return uri.toString()
+        val raw = input.trim()
+        val uri = URI(raw)
+        require(uri.rawUserInfo == null && !uri.host.isNullOrBlank()) { "Invalid LX HTTP URL" }
+        require(!uri.host.contains(':')) { "LX egress blocked (IPv6 literal)" }
+        LxEgress.validate(raw.toHttpUrl())
+        return raw
     }
 
     fun hostOf(url: String): String = try {

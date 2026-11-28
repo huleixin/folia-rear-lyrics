@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /** 一次解析的结果。成功时 value 是脚本返回的字符串（播放地址）。 */
-data class LxOutcome(val ok: Boolean, val value: String?, val reason: String)
+data class LxOutcome @JvmOverloads constructor(val ok: Boolean, val value: String?, val reason: String, val json: Boolean = false)
 
 /**
  * 洛雪音源脚本的原生执行器 —— 后台链路里"谁来跑用户导入的 JS"这个问题的答案。
@@ -40,7 +40,10 @@ data class LxOutcome(val ok: Boolean, val value: String?, val reason: String)
  * 引擎固定跑在一个守护线程上，不持有任何 Android 组件引用。
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
+class LxScriptEngine @JvmOverloads constructor(
+    private val hooks: LxHooks = LxHooks.NONE,
+    private val network: (suspend (String, JSONObject, Long) -> String)? = null,
+) {
 
     // QuickJS 的句柄必须固定在同一个线程上用：单线程上下文 + 守护线程。
     @OptIn(ObsoleteCoroutinesApi::class, ExperimentalCoroutinesApi::class)
@@ -51,11 +54,16 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<LxOutcome>>()
     private val serial = AtomicLong(0)
     private val calls = ConcurrentHashMap<Long, okhttp3.Call>()
+    private val httpJobs = ConcurrentHashMap<Long, Job>()
     private val cancelled = ConcurrentHashMap.newKeySet<Long>()
     private val timerJobs = ConcurrentHashMap<Long, Job>()
     private val cancelledTimers = ConcurrentHashMap.newKeySet<Long>()
     private var initResult: CompletableDeferred<Unit>? = null
     private var declaredActions: JSONObject = JSONObject()
+    var capabilityDetails = JSONObject()
+        private set
+    var updateAlert: JSONObject? = null
+        private set
 
     @Volatile
     var capabilities: Map<String, List<String>> = emptyMap()
@@ -77,10 +85,26 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
             engine.maxStackSize = 256L * 1024
             engine.function("__emit") { args -> emit(args.firstOrNull()?.toString().orEmpty()); "" }
             engine.function("__utility") { args -> LxUtility.handle(args.firstOrNull()?.toString().orEmpty()) }
-            engine.asyncFunction("__http") { args -> http(args) }
+            engine.asyncFunction("__http") { args ->
+                try {
+                    http(args)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // QuickJS's native exception adapter mutates Error.message. The shim protects
+                    // Error.prototype, so let JavaScript construct the error from a data response.
+                    JSONObject().put("hostError", LxRedaction.clean(error.message).take(160)
+                        .ifBlank { "LX HTTP request failed" }).toString()
+                }
+            }
             engine.function("__cancelHttp") { args ->
                 val id = (args.firstOrNull() as? Number)?.toLong() ?: -1L
-                cancelled.add(id); calls.remove(id)?.cancel(); ""
+                if (httpJobs.containsKey(id)) {
+                    cancelled.add(id)
+                    calls.remove(id)?.cancel()
+                    httpJobs[id]?.cancel()
+                }
+                ""
             }
             engine.asyncFunction("__sleep") { args -> sleep(args) }
             engine.function("__cancelTimer") { args ->
@@ -121,6 +145,10 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
             calls.values.forEach { it.cancel() }
             pending.remove(id)
             return@withContext LxOutcome(false, null, "音源取流超时")
+        } catch (cancelled: CancellationException) {
+            pending.remove(id)
+            deferred.cancel()
+            throw cancelled
         } catch (failure: Throwable) {
             pending.remove(id)
             deferred.cancel()
@@ -154,6 +182,7 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
 
     private fun closeLocked() {
         calls.values.forEach { it.cancel() }; calls.clear(); cancelled.clear()
+        httpJobs.values.forEach { it.cancel() }; httpJobs.clear()
         timerJobs.values.forEach { it.cancel() }; timerJobs.clear(); cancelledTimers.clear()
         try {
             quickJs?.close()
@@ -164,6 +193,8 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
         started = false
         capabilities = emptyMap()
         declaredActions = JSONObject()
+        capabilityDetails = JSONObject()
+        updateAlert = null
         initResult?.cancel(); initResult = null
         pending.values.forEach { if (!it.isCompleted) it.cancel() }
         pending.clear()
@@ -187,16 +218,32 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
         }
         when (message.optString("kind")) {
             "inited" -> {
+                if (initResult?.isCompleted != false) return
                 val sources = message.optJSONObject("data")?.optJSONObject("sources") ?: JSONObject()
-                declaredActions = sources
-                capabilities = LxPlatform.validateCapabilities(message.opt("data")?.let {
-                    (it as? JSONObject)?.opt("sources") ?: JSONObject.NULL
-                })
+                capabilities = LxPlatform.validateCapabilities(sources)
+                capabilityDetails = JSONObject().apply {
+                    capabilities.forEach { (key, qualities) ->
+                        val item = sources.getJSONObject(key)
+                        val declared = item.getJSONArray("actions")
+                        val allowed = if (key == "local") listOf("musicUrl", "lyric", "pic") else listOf("musicUrl")
+                        val actions = allowed.filter { action -> (0 until declared.length()).any { declared.optString(it) == action } }
+                        put(key, JSONObject().put("type", "music").put("name", item.optString("name", key).take(60))
+                            .put("actions", org.json.JSONArray(actions)).put("qualitys", org.json.JSONArray(qualities)))
+                    }
+                }
+                declaredActions = capabilityDetails
                 if (capabilities.isEmpty()) initResult?.completeExceptionally(IllegalArgumentException("音源未声明可用来源"))
                 else initResult?.complete(Unit)
                 hooks.note("lx-inited", JSONObject().put("sources", capabilities.keys.joinToString(",")))
             }
-            "updateAlert" -> hooks.note("lx-update-alert", JSONObject())
+            "updateAlert" -> {
+                val alert = message.optJSONObject("data")
+                if (updateAlert == null && alert?.opt("log") is String) {
+                    updateAlert = JSONObject().put("log", alert.optString("log").take(1024))
+                        .put("updateUrl", alert.optString("updateUrl").take(2048))
+                }
+                hooks.note("lx-update-alert", JSONObject())
+            }
             "result" -> {
                 val id = message.optLong("id", -1L)
                 val deferred = pending[id] ?: return
@@ -204,7 +251,7 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
                     LxOutcome(false, null, message.optString("error", "音源返回错误").take(160))
                 } else {
                     val value = message.opt("value")
-                    if (value is JSONObject) LxOutcome(true, value.toString(), "")
+                    if (value is JSONObject) LxOutcome(true, value.toString(), "", json = true)
                     else if (value is String && value.isNotBlank()) LxOutcome(true, value.trim(), "")
                     else LxOutcome(false, null, "音源未返回播放地址")
                 }
@@ -219,13 +266,23 @@ class LxScriptEngine(private val hooks: LxHooks = LxHooks.NONE) {
         // 以前只认 JSONObject，其余静默变成空 options —— 那正是 POST 被发成 GET 的原因。
         val options = LxJson.toJsonObject(args.getOrNull(1))
         val id = (args.getOrNull(2) as? Number)?.toLong() ?: -1L
+        val job = currentCoroutineContext()[Job] ?: throw IllegalStateException("LX request has no owner")
+        if (httpJobs.size >= 12 || httpJobs.putIfAbsent(id, job) != null) throw IllegalStateException("音源同时请求过多")
+        try {
+            return network?.invoke(url, options, id) ?: requestDirect(url, options, id)
+        } finally {
+            httpJobs.remove(id, job)
+            cancelled.remove(id)
+        }
+    }
+
+    private suspend fun requestDirect(url: String, options: JSONObject, id: Long): String {
         return withContext(Dispatchers.IO) {
             val host = LxHttp.hostOf(url)
             val method = options.optString("method", "GET").uppercase()
             hooks.request(url, options)
             val startedAt = System.nanoTime()
             try {
-                if (calls.size >= 12) throw IllegalStateException("音源同时请求过多")
                 val text = LxHttp.request(url, options) { call ->
                     calls[id] = call
                     if (cancelled.contains(id)) call.cancel()

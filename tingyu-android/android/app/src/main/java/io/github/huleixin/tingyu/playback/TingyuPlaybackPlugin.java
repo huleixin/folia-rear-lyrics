@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 // android/app/src/main/java/io/github/huleixin/tingyu/playback/TingyuPlaybackPlugin.java
 @CapacitorPlugin(name="TingyuPlayback")
 public final class TingyuPlaybackPlugin extends Plugin {
+    private io.github.huleixin.tingyu.lx.LxForegroundSessions lxSessions;
     private static final java.util.concurrent.ExecutorService LX_HTTP_IO=java.util.concurrent.Executors.newFixedThreadPool(4);
     private static final java.util.concurrent.ExecutorService LX_VALIDATION_IO=java.util.concurrent.Executors.newFixedThreadPool(2);
     private static final java.util.concurrent.ConcurrentHashMap<String,okhttp3.Call> LX_HTTP_CALLS=new java.util.concurrent.ConcurrentHashMap<>();
@@ -71,7 +72,7 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
     private NativeAudioEngine engine;
     private JSObject prepared,lastState;
     private final Consumer<JSObject> events=value->{if(!"spectrum".equals(value.optString("type")))lastState=value;notifyListeners("state",value,value.optInt("status")==4&&!"spectrum".equals(value.optString("type")));};
-    @Override public void load(){if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());cache.io.execute(cache::scheduleNext);AudioCacheJobs.dispatch(getContext(),AudioCacheJobs::schedule);}
+    @Override public void load(){if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());lxSessions=new io.github.huleixin.tingyu.lx.LxForegroundSessions(getContext().getApplicationContext());PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());cache.io.execute(cache::scheduleNext);AudioCacheJobs.dispatch(getContext(),AudioCacheJobs::schedule);}
     private final Consumer<JSObject> sleepEvents=value->notifyListeners("sleepTimerStateChanged",value);
     @PluginMethod public void compatiblePlayback(PluginCall call){getActivity().runOnUiThread(()->{try{
         SleepTimerController timer=SleepTimerController.get(getContext());timer.observe(sleepEvents);
@@ -513,8 +514,8 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         final java.util.concurrent.atomic.AtomicBoolean replied=new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.FutureTask<Void> task=new java.util.concurrent.FutureTask<>(()->{
             try {
-                String reason=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.validate(code,metadata,timeoutMs);
-                if(replied.compareAndSet(false,true))call.resolve(new JSObject().put("valid",reason.isEmpty()).put("reason",reason));
+                org.json.JSONObject result=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.validate(getContext(),code,metadata,timeoutMs);
+                if(replied.compareAndSet(false,true))call.resolve(JSObject.fromJSONObject(result));
             } catch(Throwable error) {if(replied.compareAndSet(false,true))call.reject("LX validation failed: "+error.getClass().getSimpleName());}
             return null;
         }) {
@@ -532,6 +533,10 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         java.util.concurrent.FutureTask<Void> task=LX_VALIDATIONS.remove(call.getString("requestId",""));
         if(task!=null)task.cancel(true);
         call.resolve();
+    }
+
+    @PluginMethod public void lxSession(PluginCall call) {
+        lxSessions.command(call);
     }
 
     /** 洛雪原生引擎的运行状态，进诊断报告。 */
@@ -700,5 +705,5 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             call.reject("USB 音频设置更新失败："+error.getClass().getSimpleName());
         }
     }
-    @Override protected void handleOnDestroy(){SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
+    @Override protected void handleOnDestroy(){if(lxSessions!=null)lxSessions.destroy();SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
 }
