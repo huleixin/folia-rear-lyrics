@@ -2,22 +2,216 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 13,
+  "policyRevision": 16,
   "policyAction": "normal",
   "updateEnabled": true,
-  "latestVersionName": "1.5.151",
-  "latestVersionCode": 367,
-  "minSupportedVersionCode": 367,
-  "releaseId": "rel-stable-1.5.151-367",
-  "gitCommit": "12b1ae41",
-  "releaseNotes": "听屿 1.5.151 正式版更新\n\n为喜欢的音乐找到合适的声音，享受更顺手的播放与平板体验。\n\n听屿音效 Pro\n\n新增官方声境，提供自然与鲜明两种风格，并支持强度调整与效果对比。打开播放页的音效入口，选择喜欢的声境，即可调整聆听感受。\n\nAI 智能调音\n\n根据音乐和聆听偏好生成个人音效方案，支持继续描述想要的声音并细调。满意的配方可以保存，方便随时使用。AI 调音需有效权益和可用次数。\n\n外接音频设备设置\n\n新增 USB 音频设备设置页，可查看连接状态，选择独占输出与原样输出等选项。使用兼容设备并取得 Hi-Fi Pro 权益后，可在音质设置中配置；实际支持情况以设备为准。\n\n平板与播放体验\n\n优化不同屏幕尺寸及横竖屏下的播放页、歌词、队列和设置布局。歌词舞台的控制入口与显示方式更清晰，查看歌词与切换歌曲更方便。",
-  "publishedAt": "2026-11-24T17:18:34.073Z",
-  "publishedAtEpochMs": 1795540714073,
-  "policyExpiresAt": "2026-12-24T17:18:34.073Z",
-  "policyExpiresAtEpochMs": 1798132714073,
+  "latestVersionName": "1.5.206",
+  "latestVersionCode": 422,
+  "minSupportedVersionCode": 1,
+  "releaseId": "rel-stable-1.5.206-422",
+  "gitCommit": "8742a013",
+  "releaseNotes": "听屿 1.5.206 更新日志\n\n新增功能\n\n• 我的歌单：可新建歌单、从其他音乐平台或现有曲库导入，并编辑名称、简介和封面。支持将智能歌单保存为自建歌单，也可将本地歌单导出为通用播放列表文件。\n\n• 歌单批量管理与智能去重：支持在歌单内搜索后批量选曲、添加到其他歌单、加入播放队列或移除。合并前可以对照不同来源和版本，避免把现场版、翻唱和混音误当成重复歌曲。\n\n界面优化\n\n• 冰川主题：重新调校浅色底色与文字对比，统一推荐、资料库、搜索、设置及常用弹层的视觉层次。深色和自定义主题也使用一致的控件样式。\n\n• 歌词舞台：恢复底部播放条的通透玻璃质感，减轻发白和描边，协调播放按钮与进度条的配色。\n\n交互体验\n\n• 播放器与返回手势：调整展开、收起，以及普通播放器、沉浸歌词和歌词舞台之间的进退场衔接。改善连续操作时的返回体验。\n\n• 音乐来源与歌词设置：整理音乐平台账号、音乐来源排序和第三方音源管理入口。歌词优先级、本地歌词格式和随机舞台样式更易查看与调整。\n\n• 睡眠定时：设置首页可直接看到剩余时间或「本曲结束后关闭」，打开定时面板即可查看和调整当前选项。\n\n性能优化\n\n• 设备性能检测：改善检测过程的响应，支持取消，结束后及时释放舞台资源。查看报告时不会自动改动当前配置。\n\n问题修复\n\n• 歌词舞台与音乐平台账号：修复进入歌词舞台后只有底栏、主体仍被播放器遮住，以及从设置或设置搜索打开音乐平台账号页时内容不显示的问题。\n\n• 歌单与账号状态：修复长歌单展开或收起播放器后跳回顶部，以及退出 QQ 音乐后旧登录状态可能恢复的问题。\n\n• 播放与歌词：改善快速切换队列时的稳定性，修复部分在线歌词匹配、QQ 音乐歌手页与收藏，以及酷狗音乐专辑信息和收藏分类问题。",
+  "richNotes": {
+    "schemaVersion": 1,
+    "blocks": [
+      {
+        "type": "heading",
+        "level": 1,
+        "runs": [
+          {
+            "text": "听屿 1.5.206 更新日志",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "新增功能",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "我的歌单：",
+              "bold": true
+            },
+            {
+              "text": "可新建歌单、从其他音乐平台或现有曲库导入，并编辑名称、简介和封面。支持将智能歌单保存为自建歌单，也可将本地歌单导出为通用播放列表文件。"
+            }
+          ],
+          [
+            {
+              "text": "歌单批量管理与智能去重：",
+              "bold": true
+            },
+            {
+              "text": "支持在歌单内搜索后批量选曲、添加到其他歌单、加入播放队列或移除。合并前可以对照不同来源和版本，避免把现场版、翻唱和混音误当成重复歌曲。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "界面优化",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "冰川主题：",
+              "bold": true
+            },
+            {
+              "text": "重新调校浅色底色与文字对比，统一推荐、资料库、搜索、设置及常用弹层的视觉层次。深色和自定义主题也使用一致的控件样式。"
+            }
+          ],
+          [
+            {
+              "text": "歌词舞台：",
+              "bold": true
+            },
+            {
+              "text": "恢复底部播放条的通透玻璃质感，减轻发白和描边，协调播放按钮与进度条的配色。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "交互体验",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "播放器与返回手势：",
+              "bold": true
+            },
+            {
+              "text": "调整展开、收起，以及普通播放器、沉浸歌词和歌词舞台之间的进退场衔接。改善连续操作时的返回体验。"
+            }
+          ],
+          [
+            {
+              "text": "音乐来源与歌词设置：",
+              "bold": true
+            },
+            {
+              "text": "整理音乐平台账号、音乐来源排序和第三方音源管理入口。歌词优先级、本地歌词格式和随机舞台样式更易查看与调整。"
+            }
+          ],
+          [
+            {
+              "text": "睡眠定时：",
+              "bold": true
+            },
+            {
+              "text": "设置首页可直接看到剩余时间或「本曲结束后关闭」，打开定时面板即可查看和调整当前选项。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "性能优化",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "设备性能检测：",
+              "bold": true
+            },
+            {
+              "text": "改善检测过程的响应，支持取消，结束后及时释放舞台资源。查看报告时不会自动改动当前配置。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "问题修复",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "歌词舞台与音乐平台账号：",
+              "bold": true
+            },
+            {
+              "text": "修复进入歌词舞台后只有底栏、主体仍被播放器遮住，以及从设置或设置搜索打开音乐平台账号页时内容不显示的问题。"
+            }
+          ],
+          [
+            {
+              "text": "歌单与账号状态：",
+              "bold": true
+            },
+            {
+              "text": "修复长歌单展开或收起播放器后跳回顶部，以及退出 QQ 音乐后旧登录状态可能恢复的问题。"
+            }
+          ],
+          [
+            {
+              "text": "播放与歌词：",
+              "bold": true
+            },
+            {
+              "text": "改善快速切换队列时的稳定性，修复部分在线歌词匹配、QQ 音乐歌手页与收藏，以及酷狗音乐专辑信息和收藏分类问题。"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "publishedAt": "2026-11-30T10:54:32.743Z",
+  "publishedAtEpochMs": 1796036072743,
+  "policyExpiresAt": "2026-12-30T10:54:32.743Z",
+  "policyExpiresAtEpochMs": 1798628072743,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 60889933,
-  "sha256": "a30cc23fc1dfb9c2a05a27272a0922d4bedde1d422c1153db6787228f2819571",
+  "apkSizeBytes": 61970868,
+  "sha256": "ebb9fe16c5f0223488ff3edf1171a67325839116ef40f2d45dd24056ca2c13c6",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -30,17 +224,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.151/tingyu-1.5.151-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.206/tingyu-1.5.206-release.apk",
       "priority": 1
     },
     {
       "id": "github-backup",
       "label": "GitHub 备用节点",
-      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.151/tingyu-1.5.151-release.apk",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.206/tingyu-1.5.206-release.apk",
       "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEYCIQDiP8hUyF+yfBujci1dtoux86NklpV/i6U/NC9eW3kq0QIhAK8Pnzldk00j9wy8vXqV/PdBD1yfP7aEwTDN0I8ALLE5"
+  "signature": "MEUCIQD5iC6zUBMFYCwVnSXILsCcGs3t8nFbPJ8jC76m96qYagIgSbj9EKNhMUkCFzV8d4PCkCXNsT5Jdz4G9a9ZRnfQwhE="
 }
