@@ -1,21 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, MoreVertical, Play, Heart, Search, X } from 'lucide-react';
+import { ArrowLeft, MoreVertical, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LibraryCollectionSurfaceProps } from '../../core/contracts/suite';
 import type { SongResult } from '../../../types';
 import { registerModalBack } from '../../../services/modalBackStack';
 import { useMobileCollection } from './useMobileCollection';
 import { useMobileCollectionAutoplay } from './useMobileCollectionAutoplay';
-import MobileArtwork from './MobileArtwork';
 import MobileTrackList from './MobileTrackList';
 import MobileCollectionMenu, { type MobileMenuTarget } from './MobileCollectionMenu';
 import MobileSheet from '../../../components/shared/MobileSheet';
 import LocalPlaylistManageSheet from './LocalPlaylistManageSheet';
 import MobilePlaylistHeader from './MobilePlaylistHeader';
 import MobilePlaylistBackdrop from './MobilePlaylistBackdrop';
+import { buildLocalPlaylistImportSources, type PlaylistImportSource } from '../../../services/ownedPlaylistImport';
+import type { OwnedPlaybackSong } from '../../../services/ownedPlaylistService';
+import OwnedPlaylistManagePanel from './native/OwnedPlaylistManagePanel';
+import OwnedPlaylistImportPanel from './native/OwnedPlaylistImportPanel';
 import { useNativeCollectionPage } from './native/useNativeCollectionPage';
 import { NATIVE_FIRST } from '../../../services/nativePages';
+import { detailNotice } from './detailNotice';
+import MobileDetailNotice from './MobileDetailNotice';
 import './mobileLibrary.css';
 import './mobilePlaylistDetail.css';
 
@@ -31,6 +36,14 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
     );
     const [target, setTarget] = useState<MobileMenuTarget | null>(null);
     const [manageOpen, setManageOpen] = useState(false);
+    const [ownedPanel, setOwnedPanel] = useState<{ entryId?: string } | null>(null);
+    const [importOpen, setImportOpen] = useState(false);
+    const ownedId = props.collection.source === 'online' ? props.collection.ownedPlaylistId : undefined;
+    const collection = props.collection;
+    const copySeeds = React.useMemo<PlaylistImportSource[] | undefined>(() =>
+        collection.source === 'online' && collection.type === 'playlist'
+            ? [{ key: collection.providerId + ':' + collection.id, collection: { ...collection, ...(collection.raw ?? {}), type: 'playlist' } }]
+            : undefined, [collection]);
     const [filterOpen, setFilterOpen] = useState(!!model.query);
     const [notice, setNotice] = useState('');
     const closeMenu = useCallback(() => setTarget(null), []);
@@ -43,11 +56,16 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
     );
     const reducedMotion = useReducedMotion();
     const detail = model.snapshot?.detail;
-    const isPlaylist = props.collection.type === 'playlist';
     const name = model.mutations.renamedTo ?? detail?.name ?? props.collection.name;
-    const count = isPlaylist
-        ? detail?.trackCount ?? props.collection.trackCount ?? model.snapshot?.tracks.length ?? 0
-        : model.snapshot?.tracks.length || props.collection.trackCount || 0;
+    const count = detail?.trackCount ?? props.collection.trackCount
+        ?? (model.snapshot?.status === 'ready' ? model.snapshot.tracks.length : undefined);
+    const shownNotice = !NATIVE_FIRST ? detailNotice(t, {
+        status: model.snapshot?.status, loaded: model.view.displayTracks.length,
+        visible: model.view.matchIndexes?.length ?? model.view.displayTracks.length,
+        refreshFailed: model.snapshot?.status === 'ready' && !!model.snapshot.error,
+        errorText: model.snapshot?.error?.kind === 'not-public' ? t('mobileLibrary.loadNotPublic') : undefined,
+        retry: model.actions.capabilities.reload.supported ? 'reload' : undefined,
+    }) : undefined;
     const toggleSubscribe = async () => {
         setNotice('');
         try {
@@ -64,7 +82,7 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
     // 实际接管页面时注册，避免与原生 BackHandler 抢同一次返回。
     const closeFilter = useCallback(() => { model.setQuery(''); setFilterOpen(false); }, [model.setQuery]);
     useEffect(() => {
-        if (native || !filterOpen) return;
+        if (NATIVE_FIRST || native || !filterOpen) return;
         return registerModalBack(closeFilter);
     }, [native, filterOpen, closeFilter]);
     return (
@@ -74,12 +92,12 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: reducedMotion ? 0 : 24, pointerEvents: 'none' }}
             transition={{ duration: reducedMotion||NATIVE_FIRST ? 0 : 0.24, ease: [0.2, 0.8, 0.2, 1] }}
-            className={`mobile-library ml-page ml-collection${isPlaylist ? ' ml-playlist-detail' : ''}`}
+            className="mobile-library ml-page ml-collection ml-playlist-detail"
             inert={!props.isInteractive}
             data-testid="mobile-collection"
         >
-            {!native&&<>
-            {isPlaylist && <MobilePlaylistBackdrop cover={detail?.coverUrl || props.collection.coverUrl} />}
+            {!NATIVE_FIRST && !native && <>
+            <MobilePlaylistBackdrop cover={detail?.coverUrl || props.collection.coverUrl} />
             <div className="ml-collection-top">
                 <button className="ml-icon" aria-label={t('mobileLibrary.back')} onClick={props.onBack}>
                     <ArrowLeft size={23} />
@@ -109,47 +127,20 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
                 onMenu={openSongMenu}
                 revealHeader={filterOpen}
                 onClearQuery={() => { model.setQuery(''); setFilterOpen(false); }}
-                showArtwork={isPlaylist}
-                footer={isPlaylist ? <div className="ml-playlist-tail" /> : undefined}
+                showArtwork
+                showSources={props.collection.type === 'discovery' || (props.collection.source === 'online' && props.collection.providerId === 'discovery')}
+                footer={<div className="ml-playlist-tail" />}
                 header={
                     <>
-                        {isPlaylist ? <MobilePlaylistHeader
-                            collection={props.collection} detail={detail} name={name} count={count} actions={model.actions}
-                            canSubscribe={model.mutations.capabilities.subscribe.supported}
-                            subscribeEnabled={model.mutations.capabilities.subscribe.enabled}
-                            subscribed={!!model.mutations.subscribed} onSubscribe={() => void toggleSubscribe()}
-                        /> : <header className="ml-collection-header">
-                            <h1>{name}</h1>
-                            <p className="ml-subtitle">{t('mobileLibrary.trackCount', { count })}</p>
-                            <div className="ml-collection-intro">
-                                <MobileArtwork src={detail?.coverUrl || props.collection.coverUrl} priority />
-                                <p>{detail?.description || props.collection.description || name}</p>
-                            </div>
-                            <div className="ml-collection-actions">
-                                <button
-                                    className="ml-play-all"
-                                    disabled={!model.actions.capabilities.scope.enabled}
-                                    onClick={model.actions.playScope}
-                                >
-                                    <span className="ml-play">
-                                        <Play size={18} fill="currentColor" />
-                                    </span>
-                                    {t('mobileLibrary.playAll')}
-                                </button>
-                                <span className="ml-spacer" />
-                                {model.mutations.capabilities.subscribe.supported && (
-                                    <button
-                                        className="ml-save"
-                                        disabled={!model.mutations.capabilities.subscribe.enabled}
-                                        aria-pressed={!!model.mutations.subscribed}
-                                        onClick={() => void toggleSubscribe()}
-                                    >
-                                        <Heart size={23} fill={model.mutations.subscribed ? 'currentColor' : 'none'} />
-                                        {t(model.mutations.subscribed ? 'mobileLibrary.saved' : 'mobileLibrary.save')}
-                                    </button>
-                                )}
-                            </div>
-                        </header>}
+                        <MobilePlaylistHeader
+                            collection={props.collection} detail={detail} name={name} count={count}
+                            actions={model.actions} scope={model.actions.capabilities.scope}
+                            subscription={model.mutations.capabilities.subscribe.supported ? {
+                                enabled: model.mutations.capabilities.subscribe.enabled,
+                                selected: !!model.mutations.subscribed,
+                                toggle: () => void toggleSubscribe(),
+                            } : undefined}
+                        />
                         {filterOpen && (
                             <div className="ml-filter">
                                 <Search size={17} />
@@ -169,39 +160,29 @@ function MobileCollection(props: LibraryCollectionSurfaceProps) {
                 </button>
                             </div>
                         )}
-                        {(model.snapshot?.error || notice) && (
-                            <div className="ml-error" role="alert">
-                                {notice ||
-                                    (model.snapshot?.error?.kind === 'generic'
-                                        ? model.snapshot.error.message
-                                        : t('mobileLibrary.loadFailed'))}
-                                <button onClick={model.actions.reload}>{t('mobileLibrary.retry')}</button>
-                            </div>
-                        )}
+                        {notice && <div className="ml-error" role="alert">{notice}</div>}
+                        <MobileDetailNotice notice={shownNotice} onRetry={model.actions.reload} />
                         {model.snapshot?.sync.status === 'interrupted' && (
                             <button className="ml-text-button" onClick={model.actions.resumeSync}>
                                 {t('mobileLibrary.resumeSync')}
                             </button>
                         )}
-                        {!model.view.displayTracks.length && (
-                            <p className="ml-empty" role="status">
-                                {t(
-                                    !model.snapshot ||
-                                        model.snapshot.status === 'idle' ||
-                                        model.snapshot.status === 'loading'
-                                        ? 'mobileLibrary.loading'
-                                        : 'mobileLibrary.emptyCollection'
-                                )}
-                            </p>
-                        )}
-                        {model.view.matchIndexes?.length === 0 && (
-                            <p className="ml-empty">{t('mobileLibrary.noResults')}</p>
-                        )}
                     </>
                 }
             />
             </>}
-            {target && <MobileCollectionMenu props={props} model={model} target={target} onClose={closeMenu} onOpenManage={() => { closeMenu(); setManageOpen(true); }} />}
+            {target && <MobileCollectionMenu props={props} model={model} target={target} onClose={closeMenu}
+                onOpenManage={() => { closeMenu(); setManageOpen(true); }}
+                onOwnedAction={action => {
+                    closeMenu();
+                    if (action === 'copy') setImportOpen(true);
+                    else setOwnedPanel({ entryId: action === 'track' && target !== 'collection' ? (target.song as OwnedPlaybackSong).ownedEntryId : undefined });
+                }} />}
+            {ownedPanel && ownedId && <OwnedPlaylistManagePanel id={ownedId} entryId={ownedPanel.entryId} onEnqueue={props.playback.enqueueAll}
+                onClose={() => setOwnedPanel(null)} onDeleted={() => { setOwnedPanel(null); props.onBack(); }}
+                onImport={() => { setOwnedPanel(null); setImportOpen(true); }} />}
+            {importOpen && <OwnedPlaylistImportPanel target={ownedId ? { name, id: ownedId } : { name }} seeds={ownedId ? undefined : copySeeds}
+                extra={ownedId ? buildLocalPlaylistImportSources([], props.localSongs) : []} onClose={() => setImportOpen(false)} />}
             <AnimatePresence>{manageOpen && (props.collection as { playlistId?: string }).playlistId && (
                 <MobileSheet
                     title={model.mutations.renamedTo ?? props.collection.name}

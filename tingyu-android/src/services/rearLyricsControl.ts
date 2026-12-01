@@ -14,30 +14,69 @@ export type RearControlEngine = 'plan-a' | 'legacy';
  */
 export type RearLockedRoute = 'auto' | 'reuse' | 'migrate';
 export type RearLyricsStatus = {
+    shizukuBrightness?:number; shizukuIdleSeconds?:number; shizukuDimBrightness?:number; shizukuBrightnessDetail?:string;
     nativeCardKeepAwake?:boolean; nativeCardKeepAwakeAvailable?:boolean; nativeCardKeepAwakeActive?:boolean; nativeCardKeepAwakeDetail?:string;
     nativeCardAod?:boolean; displayImplementation?:string; backendMode?: 'shizuku' | 'lsp'; lspConnected?: boolean; lspDetail?: string;
     controlEngine?: RearControlEngine; lockedRoute?: RearLockedRoute; lastLaunchRoute?: string;
     userDismissed?:boolean;rendererFailed?:boolean;hostConnected?:boolean;hostActive?:boolean;hostDetail?:string;displayMode?:'system-card'|'independent';
     returnedToSystem?: boolean; pauseReturnSeconds?: number;
-    shizukuAvailable?: boolean; authorized?: boolean; rearDisplayId?: number; active?: boolean;
+    shizukuAvailable?: boolean; authorized?: boolean; rearDisplayId?: number; rearHardwareSupported?: boolean; active?: boolean;
     enabled?: boolean; starting?: boolean; message?: string; diagnostics?: string; build?: number;
     coverSleepEnabled?: boolean; sleeping?: boolean; sleepUnsupported?: boolean; sensorAvailable?: boolean; sleepDiagnostics?: string;
     cameraSuspended?:boolean;yieldingToCamera?:boolean;
 };
+export type SettingsDeviceCapabilities = { rearHardwareSupported?: boolean; model?: string; hardware?: string; mediaPerformanceClass?: number };
 export type RearLyricsPlugin = {
+    setShizukuRearDisplay:(options:{key:'brightness'|'idleSeconds'|'dimBrightness';value:number})=>Promise<void>;
     setRearCardKeepAwake: (options:{enabled:boolean})=>Promise<void>;
     setRearCardAod: (options:{enabled:boolean})=>Promise<void>;
     setRearLyricsBackend: (options: { mode: 'shizuku' | 'lsp' }) => Promise<void>;
     setRearControlEngine: (options: { engine: RearControlEngine }) => Promise<{ engine?: RearControlEngine }>;
     setRearLockedRoute: (options: { mode: RearLockedRoute }) => Promise<{ lockedRoute?: RearLockedRoute }>;
-    getRearLyricsStatus: () => Promise<RearLyricsStatus>;
+    getRearLyricsStatus: (options?: { includeDiagnostics?: boolean }) => Promise<RearLyricsStatus>;
+    getSettingsDeviceCapabilities: () => Promise<SettingsDeviceCapabilities>;
     startRearLyrics: () => Promise<{ verified?: boolean }>;
     returnFromRearLyrics: () => Promise<void>;
     setRearCoverSleep: (options: { enabled: boolean }) => Promise<void>;
 };
 const registered = getFoliaNative<RearLyricsPlugin>();
+const capabilityCacheKey = 'tingyu.settings.device-capabilities.v2';
+function readDeviceFacts(value: unknown): SettingsDeviceCapabilities | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const { rearHardwareSupported, model, hardware, mediaPerformanceClass } = value as SettingsDeviceCapabilities;
+    const facts: SettingsDeviceCapabilities = {};
+    if (typeof rearHardwareSupported === 'boolean') facts.rearHardwareSupported = rearHardwareSupported;
+    if (typeof model === 'string') facts.model = model;
+    if (typeof hardware === 'string') facts.hardware = hardware;
+    if (typeof mediaPerformanceClass === 'number' && Number.isInteger(mediaPerformanceClass) && mediaPerformanceClass > 0) facts.mediaPerformanceClass = mediaPerformanceClass;
+    return Object.keys(facts).length ? facts : null;
+}
+function saveSettingsDeviceCapabilities(value: SettingsDeviceCapabilities) {
+    try {
+        const serialized = JSON.stringify(value);
+        if (localStorage.getItem(capabilityCacheKey) !== serialized) localStorage.setItem(capabilityCacheKey, serialized);
+    } catch { /* Native cache remains authoritative. */ }
+}
+export function cachedSettingsDeviceCapabilities(): SettingsDeviceCapabilities | null {
+    try {
+        return readDeviceFacts(JSON.parse(localStorage.getItem(capabilityCacheKey) ?? 'null'));
+    } catch { return null; }
+}
+let capabilityCheck: Promise<SettingsDeviceCapabilities | null> | undefined;
+export function refreshSettingsDeviceCapabilities(): Promise<SettingsDeviceCapabilities | null> {
+    const plugin = rearLyricsPlugin();
+    if (!plugin?.getSettingsDeviceCapabilities) return Promise.resolve(cachedSettingsDeviceCapabilities());
+    return capabilityCheck ??= plugin.getSettingsDeviceCapabilities().then(result => {
+        const facts = readDeviceFacts(result);
+        if (!facts) return cachedSettingsDeviceCapabilities();
+        const next = { ...cachedSettingsDeviceCapabilities(), ...facts };
+        saveSettingsDeviceCapabilities(next);
+        return next;
+    }, () => cachedSettingsDeviceCapabilities()).finally(() => { capabilityCheck = undefined; });
+}
 export const rearLyricsPlugin = (): RearLyricsPlugin | null => isAndroidNativeRuntime()
     ? (window as any).Capacitor?.Plugins?.FoliaNative ?? registered : null;
+export async function setShizukuRearDisplay(key:'brightness'|'idleSeconds'|'dimBrightness',value:number){const plugin=rearLyricsPlugin();if(!plugin)return false;const state=await plugin.getRearLyricsStatus();if(state.backendMode!=='shizuku')return false;await plugin.setShizukuRearDisplay({key,value});return true;}
 export const canUseRearLyrics = () => rearLyricsPlugin() !== null;
 export async function setRearLyricsBackend(mode: 'shizuku' | 'lsp') {
     const plugin = rearLyricsPlugin();
@@ -80,7 +119,15 @@ export async function toggleRearLyrics() {
 export async function toggleRearCardAod(){const p=rearLyricsPlugin();if(!p)return false;const s=await p.getRearLyricsStatus();await p.setRearCardAod({enabled:s.nativeCardAod===false});return true;}
 
 let lastRearStatus: RearLyricsStatus | null = null;
-export function rememberRearControlStatus(status: RearLyricsStatus) { lastRearStatus = status; }
+export function rememberRearControlStatus(status: RearLyricsStatus) {
+    if (typeof status.rearHardwareSupported === 'boolean') {
+        const cached = cachedSettingsDeviceCapabilities();
+        if (cached?.rearHardwareSupported !== status.rearHardwareSupported) {
+            saveSettingsDeviceCapabilities({ ...cached, rearHardwareSupported: status.rearHardwareSupported });
+        }
+    }
+    lastRearStatus = status;
+}
 export const rearCardKeepAwakeCanToggle = (status: RearLyricsStatus | null) => status?.backendMode === 'lsp'
     && (status.nativeCardKeepAwake === true || status.nativeCardKeepAwakeAvailable === true);
 export const canUseRearCardKeepAwake = () => canUseRearLyrics() && rearCardKeepAwakeCanToggle(lastRearStatus);

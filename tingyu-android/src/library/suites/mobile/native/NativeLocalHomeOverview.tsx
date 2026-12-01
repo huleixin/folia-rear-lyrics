@@ -97,7 +97,7 @@ export default function NativeLocalHomeOverview({root,props,sources,onReady,onSo
     const recentAddedSongs=useMemo(()=>(
         [...props.localSongs].sort((a,b)=>(b.addedAt||0)-(a.addedAt||0)).slice(0,30)
     ),[props.localSongs]);
-    const recentSongs=useMemo(()=>history.slice(0,12).map(entry=>entry.song),[history]);
+    const recentSongs=useMemo(()=>history.filter(entry=>!entry.hiddenFromRecent).slice(0,12).map(entry=>entry.song),[history]);
     // 「换一批」同时转动两张发现卡：随机卡重抽，久未播放卡按圈数轮转。
     const againSongs=useMemo(()=>{
         const base=pickLeastRecentlyPlayed(history,24).map(entry=>entry.song);
@@ -296,7 +296,7 @@ export default function NativeLocalHomeOverview({root,props,sources,onReady,onSo
         subtitle:t('mobileLibrary.localDiscoverSubtitle'),trailing:'sources',trailingLabel:t('mobileLibrary.localMusicSource'),
         trailingIcon:'smartphone',background:'home' as const,bottomClearance:152,topPadding:32,sections};
     useNativePage(root,'home',props.isInteractive,libraryHydrated||props.localSongs.length>0?model:null,actions,onReady);
-    return menu?<LocalSongActionSheet menu={menu} liked={menuLiked}
+    return menu?<LocalSongActionSheet menu={menu} liked={menuLiked} removal="recent"
         onClose={()=>setMenu(null)}
         onPlay={()=>{if(!menu)return;play(menu.song,menu.queue);setMenu(null)}}
         onAddToPlaylist={()=>{if(!menu)return;setMenu(null);openAddToPlaylistForSong(menu.song)}}

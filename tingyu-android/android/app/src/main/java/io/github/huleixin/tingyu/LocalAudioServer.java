@@ -129,6 +129,15 @@ public final class LocalAudioServer {
 
     public int ensureStarted()throws IOException{return start();}
 
+    /** Rebuild the same loopback URL used by foreground local playback from an Android handle. */
+    public String resolveLocalAudio(String ref) throws IOException {
+        // Validate the existing MediaStore, imported-file or SAF grant before giving Media3 a URL.
+        try (InputStream stream = LocalAudioAccess.open(context, ref)) {
+            return "http://127.0.0.1:" + start() + AUDIO_PATH_PREFIX
+                + java.net.URLEncoder.encode(ref, "UTF-8");
+        }
+    }
+
     int getPort() {
         return port;
     }
@@ -145,9 +154,11 @@ public final class LocalAudioServer {
         return registerRemoteAudio(value, null, false);
     }
 
-    synchronized String registerLxAudio(String value) throws IOException {
-        LxAudioProxy.validate(value);
-        return registerRemoteAudio(value, null, true, true);
+    public synchronized String registerLxAudio(String value) throws IOException {
+        LxAudioProxy.validateLx(value);
+        String proxy = registerRemoteAudio(value, null, true, true);
+        io.github.huleixin.tingyu.playback.AudioCacheStore.get(context).alias(value, proxy);
+        return proxy;
     }
 
     /**
@@ -355,6 +366,10 @@ public final class LocalAudioServer {
                 streamExternalFile(output, requestParts, headers, token.substring(FILE_PREFIX.length()));
                 return;
             }
+            if (LocalAudioAccess.isSafRef(token)) {
+                streamSafFile(output, requestParts, headers, token);
+                return;
+            }
             streamMediaStoreFile(output, requestParts, headers, token);
         } catch (Exception error) {
             if (isClientDisconnect(error)) {
@@ -447,6 +462,25 @@ public final class LocalAudioServer {
         return false;
     }
 
+    private void streamSafFile(
+        BufferedOutputStream output,
+        String[] requestParts,
+        Map<String, String> headers,
+        String ref
+    ) throws IOException {
+        Uri docUri = LocalAudioAccess.safUri(context, ref);
+        if (docUri == null) {
+            Log.w(TAG, "saf audio refused or unauthorized: " + ref);
+            writeStatus(output, 404, "Not Found");
+            return;
+        }
+        ContentResolver resolver = context.getContentResolver();
+        long size = LocalAudioAccess.length(context, ref);
+        String mime = resolver.getType(docUri);
+        if (mime == null || mime.isEmpty()) mime = "audio/*";
+        writeResponse(output, requestParts, headers, size, mime, () -> resolver.openInputStream(docUri));
+    }
+
     private void streamExternalFile(
         BufferedOutputStream output,
         String[] requestParts,
@@ -517,8 +551,11 @@ public final class LocalAudioServer {
         String range = headers.get("range");
         if (range != null && range.startsWith("bytes=")) request.header("Range", range);
 
-        Response upstream = lxSource ? LxAudioProxy.execute(request.build()) : remoteAudioClient.newCall(request.build()).execute();
-        try {
+        if (lxSource && !io.github.huleixin.tingyu.lx.LxLimits.beginStream()) {
+            writeStatus(output, 503, "Too Many Audio Streams");
+            return;
+        }
+        try (Response upstream = lxSource ? LxAudioProxy.execute(request.build()) : remoteAudioClient.newCall(request.build()).execute()) {
             ResponseBody body = upstream.body();
             if (!upstream.isSuccessful() || body == null) {
                 String upstreamHost;
@@ -540,6 +577,11 @@ public final class LocalAudioServer {
             String contentRange = upstream.header("Content-Range");
             long size = body.contentLength();
             if(size<0)size=RemoteAudioRange.bodyLength(contentRange);
+            if (lxSource && (!isLxAudioResponse(upstream.code(), contentType)
+                || size > io.github.huleixin.tingyu.lx.LxLimits.maxStreamBytes())) {
+                writeLxError(output, 502);
+                return;
+            }
             boolean partial = upstream.code() == 206 || contentRange != null;
 
             Log.i(TAG, "remote " + (lxSource ? new URL(target).getHost() : target) + " -> " + upstream.code()
@@ -573,14 +615,27 @@ public final class LocalAudioServer {
                         if(contentRange!=null){java.util.regex.Matcher m=java.util.regex.Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matcher(contentRange);if(m.matches()){start=Long.parseLong(m.group(1));total=Long.parseLong(m.group(3));}else total=-1;}
                         if(upstream.header("Content-Encoding", "identity").equals("identity"))cacheSink=io.github.huleixin.tingyu.playback.AudioCacheStore.get(context).open(target,start,total,contentType,upstream.header("ETag","")+upstream.header("Last-Modified",""));
                         byte[] buffer = new byte[64 * 1024];int read;
-                        while ((read = audio.read(buffer)) != -1) {if(cacheSink!=null)cacheSink.write(buffer,0,read);output.write(buffer,0,read);}
+                        long remaining = lxSource ? io.github.huleixin.tingyu.lx.LxLimits.maxStreamBytes() : Long.MAX_VALUE;
+                        while ((read = audio.read(buffer)) != -1) {
+                            if (read > remaining) throw new IOException("Custom audio exceeds stream size limit");
+                            remaining -= read;
+                            if (cacheSink != null) cacheSink.write(buffer, 0, read);
+                            output.write(buffer, 0, read);
+                        }
                     }finally{if(cacheSink!=null)cacheSink.close();}
                 }
             }
             output.flush();
         } finally {
-            upstream.close();
+            if (lxSource) io.github.huleixin.tingyu.lx.LxLimits.endStream();
         }
+    }
+
+    private static boolean isLxAudioResponse(int code, String contentType) {
+        if (code != 200 && code != 206) return false;
+        String mime = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return mime.startsWith("audio/") || mime.startsWith("video/")
+            || mime.equals("application/ogg") || mime.equals("application/octet-stream");
     }
 
     private interface StreamSupplier {

@@ -5,7 +5,8 @@ import org.json.JSONObject;
 // android/app/src/main/java/io/github/huleixin/tingyu/playback/PcmEffects.java
 /** Native counterparts of the existing post-EQ controls. Buffers belong to one decoder only. */
 final class PcmEffects {
-    private double high=20,low=20000,drive,crush,wow,noise,width=1,space,punch,driveScale=1,envelope;
+    private static final double PUNCH_INIT_ENVELOPE=Math.pow(10,-14.0/20.0);
+    private double high=20,low=20000,drive,crush,wow,noise,width=1,space,punch,driveScale=1,envelope=PUNCH_INIT_ENVELOPE;
     private double[][] hp,lp,delay;
     private final double[] hpc=new double[5],lpc=new double[5];
     private int rate,channels,cursor;private long frame;
@@ -29,7 +30,7 @@ final class PcmEffects {
         if(space==0&&wow==0)delay=null;
         if(drive>0){double shape=1+drive*4,scale=Math.tanh(shape),energy=0;for(int i=0;i<1024;i++){double x=Math.tanh(shape*.5*Math.sin(2*Math.PI*i/1024))/scale;energy+=x*x;}driveScale=(.5/Math.sqrt(2))/Math.sqrt(energy/1024)/scale;}
     }
-    void reset(){hp=lp=null;delay=null;channels=0;frame=0;cursor=0;envelope=0;}
+    void reset(){hp=lp=null;delay=null;channels=0;frame=0;cursor=0;envelope=PUNCH_INIT_ENVELOPE;}
     private void coefficients(double[] out,double hz,boolean highpass){
         double w=2*Math.PI*Math.min(hz,rate*.475)/rate,c=Math.cos(w),a=Math.sin(w)/1.4,den=1+a;
         out[0]=(1+(highpass?c:-c))/2/den;out[1]=(highpass?-(1+c):1-c)/den;out[2]=out[0];out[3]=-2*c/den;out[4]=(1-a)/den;
@@ -59,8 +60,11 @@ final class PcmEffects {
         if(channels==2&&width!=1){double mid=(samples[0]+samples[1])*.5,side=(samples[0]-samples[1])*.5*width;samples[0]=mid+side;samples[1]=mid-side;}
         if(punch>0){
             double coefficient=Math.exp(-1.0/(rate*(peak>envelope?.008:.18)));envelope=coefficient*envelope+(1-coefficient)*peak;
-            double db=20*Math.log10(Math.max(1e-9,envelope)),threshold=-6-punch*26,ratio=1+punch*7;
-            double attenuation=db>threshold?threshold+(db-threshold)/ratio-db:0,makeup=Math.pow(10,(attenuation+punch*3)/20);
+            double db=20*Math.log10(Math.max(1e-9,envelope)),threshold=-14-punch*10,ratio=1+punch*2.5;
+            double attenuation=db>threshold?threshold+(db-threshold)/ratio-db:0;
+            double refDb=-14.0;
+            double refAttn=refDb>threshold?threshold+(refDb-threshold)/ratio-refDb:0;
+            double makeup=Math.pow(10,(attenuation-refAttn+punch*1.2)/20);
             for(int c=0;c<channels;c++)samples[c]*=makeup;
         }
         if(delay!=null)cursor=(cursor+1)%delay[0].length;frame++;

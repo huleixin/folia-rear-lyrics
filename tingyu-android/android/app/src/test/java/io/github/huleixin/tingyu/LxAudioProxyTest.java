@@ -19,4 +19,11 @@ public class LxAudioProxyTest {
         assertTrue(LxAudioProxy.isPublicAddress(InetAddress.getByName("8.8.8.8")));
         assertTrue(LxAudioProxy.isPublicAddress(InetAddress.getByName("2606:4700:4700::1111")));
     }
+    @Test public void appliesSandboxPortAndReservedNetworkPolicyToCustomAudio() throws Exception {
+        for (String value : new String[]{"http://example.com:25/a", "http://192.0.2.1/a", "http://198.51.100.1/a",
+            "http://host.internal./a", "http://[2001:db8::1]/a"}) {
+            try { LxAudioProxy.validateLx(value); fail(value); } catch (java.io.IOException expected) { }
+        }
+        assertEquals("example.com", LxAudioProxy.validateLx("https://example.com/audio").host());
+    }
 }

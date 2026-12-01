@@ -9,21 +9,26 @@ export type PageItem = {
     secondary?: string; secondaryLabel?: string; disabled?: boolean; selected?: boolean;
     number?: string; duration?: string;
     audioSpecs?: string[]; audioSpecsLabel?: string;
+    audioFormatLabel?: string;
+    sourceLabel?: string;
     audioCacheKey?:string; audioCached?:boolean; audioCachedLabel?:string;
 };
 export type PageSection = {
-    id: string; title?: string; layout: 'rows' | 'cards' | 'hero' | 'chips' | 'input' | 'message' | 'quickLinks' | 'discoverCards' | 'discoveryHero' | 'radarCards' | 'textActions' | 'bars';
+    id: string; title?: string; layout: 'rows' | 'cards' | 'hero' | 'chips' | 'input' | 'message' | 'inlineNotice' | 'quickLinks' | 'footprintCard' | 'discoverCards' | 'discoveryHero' | 'radarCards' | 'textActions' | 'bars';
     items?: PageItem[]; text?: string; value?: string; placeholder?: string; action?: string;
     submit?: string; more?: string; moreLabel?: string; busy?: boolean; expanded?: boolean;
+    rowKeys?: string[];
     total?: number; offset?: number; request?: string; key?: string; image?: string;
     description?: string; creator?: string; creatorImage?: string;
     activeKey?:string;playing?:boolean;activeIndex?:number;locateRevision?:number;pendingKey?:string;
+    footerAction?: string; footerLabel?: string;
 };
 export type NativePageModel = {
     key: string; title: string; subtitle?: string; leading?: string; trailing?: string;
     trailingLabel?: string; /** 顶部右侧胶囊的前置图标（lucide 几何名），本地音源用 smartphone。 */
     trailingIcon?: string; background?: 'home' | 'dark'; sections: PageSection[];
     bottomClearance?: number; topPadding?: number;
+    refreshAction?: string; refreshing?: boolean;
     document?:NativeSettingsDocument;
 };
 export type NativePageFrame = {

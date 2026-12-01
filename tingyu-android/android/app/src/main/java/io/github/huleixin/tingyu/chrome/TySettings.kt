@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -100,11 +101,11 @@ internal fun SettingsGroup(
         if (title.isNotBlank()) {
             Text(
                 title,
-                color = theme.muted,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+                color = LocalInterfacePalette.current.settingsGroup,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 4.dp, bottom = 7.dp),
             )
         }
         Column(
@@ -112,16 +113,15 @@ internal fun SettingsGroup(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(theme.card)
-                .border(1.dp, theme.line, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
             content = content,
         )
         if (hint.isNotBlank()) {
             Text(
                 hint,
-                color = theme.muted,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
+                color = theme.muted.copy(alpha = 0.88f),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp),
             )
         }
@@ -137,18 +137,23 @@ internal fun SettingsItem(
     title: String,
     hint: String = "",
     icon: String = "",
+    iconColor: Color = Color.Unspecified,
+    titleColor: Color = Color.Unspecified,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
+    val palette = LocalInterfacePalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val resolvedIconColor = if (iconColor != Color.Unspecified) iconColor else palette.settingsIcon
+    val resolvedTitleColor = if (titleColor != Color.Unspecified) titleColor else theme.text
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .chromePressed(interaction, tint = theme.line.copy(alpha = 0.35f))
+            .chromePressed(interaction, tint = palette.pressTint)
             .then(
                 if (onClick != null) Modifier.clickable(
                     interactionSource = interaction,
@@ -158,21 +163,20 @@ internal fun SettingsItem(
                     onClick = onClick,
                 ) else Modifier
             )
-            .padding(vertical = 10.dp)
-            .alpha(if (enabled) 1f else 0.45f),
+            .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon.isNotBlank()) {
-            Box(Modifier.size(18.dp)) { PageIcon(icon, theme.muted, Modifier.fillMaxSize()) }
+            Box(Modifier.size(NativePageDesign.SettingsIcon.dp)) { PageIcon(icon, if (enabled) resolvedIconColor else theme.muted, Modifier.fillMaxSize()) }
             Spacer(Modifier.size(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                color = theme.text,
-                fontSize = 14.sp,
+                color = if (enabled) resolvedTitleColor else theme.muted,
+                fontSize = 14.5.sp,
                 lineHeight = 20.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -180,9 +184,9 @@ internal fun SettingsItem(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     hint,
-                    color = theme.muted,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
+                    color = theme.muted.copy(alpha = 0.88f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.5.sp,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -198,7 +202,7 @@ internal fun SettingsItem(
 /** 分隔线：相邻两条设置项之间画一条，最后一条不画（由调用方控制）。 */
 @Composable
 internal fun SettingsDivider(theme: TyPanelTheme) {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(theme.line.copy(alpha = 0.6f)))
+    Box(Modifier.fillMaxWidth().height(0.75.dp).background(LocalInterfacePalette.current.controlDivider))
 }
 
 // ---------------------------------------------------------------------------
@@ -221,30 +225,28 @@ internal fun SettingsSwitch(
         enabled = enabled,
         onClick = { onCheckedChange(!checked) },
         trailing = {
-            // 44×52 的触摸区由 SettingsItem 的整行点击承担；这里只画开关本体，
-            // 因此视觉与实际命中区完全一致（旧实现里 24dp 的开关常被点空）。
-            val knob = 22.dp
-            Canvas(
-                Modifier
-                    .size(width = 46.dp, height = 28.dp)
-                    .semantics { contentDescription = title }
-            ) {
-                val trackH = size.height
-                val travel = size.width - knob.toPx() - 4.dp.toPx()
-                drawRoundRect(
-                    color = if (checked) theme.accent.copy(alpha = 0.75f) else theme.muted.copy(alpha = 0.28f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH / 2f),
-                    size = androidx.compose.ui.geometry.Size(size.width, trackH),
-                )
-                val x = 2.dp.toPx() + if (checked) travel else 0f
-                drawCircle(theme.knob.copy(alpha = if (checked) 0.95f else 0.85f), knob.toPx() / 2f,
-                    Offset(x + knob.toPx() / 2f, size.height / 2f))
-            }
+            SettingsSwitchGlyph(theme, checked, enabled, Modifier.semantics { contentDescription = title })
         },
     )
 }
 
 @Composable
+internal fun SettingsSwitchGlyph(theme: TyPanelTheme, checked: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(width = 46.dp, height = 28.dp)) {
+        val track = when {
+            !enabled -> theme.muted.copy(alpha = .20f)
+            checked -> theme.accent.copy(alpha = .75f)
+            else -> theme.muted.copy(alpha = .28f)
+        }
+        val radius = 11.dp.toPx()
+        val center = if (checked) size.width - 2.dp.toPx() - radius else 2.dp.toPx() + radius
+        drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+        drawCircle(theme.knob.copy(alpha = if (enabled) .95f else .58f), radius, Offset(center, size.height / 2))
+    }
+}
+
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 internal fun SettingsSelect(
     theme: TyPanelTheme,
     title: String,
@@ -254,6 +256,7 @@ internal fun SettingsSelect(
     enabled: Boolean = true,
     placeholder: String = "",
     onOpen: () -> Unit = {},
+    sheet:Boolean=false,
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -269,17 +272,25 @@ internal fun SettingsSelect(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         current,
+                        modifier=Modifier.widthIn(max=130.dp),
                         color = if (enabled) theme.accent else theme.muted,
                         fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.size(4.dp))
-                    Box(Modifier.size(15.dp)) { PageIcon("chevron-down", theme.muted, Modifier.fillMaxSize()) }
+                    Box(Modifier.size(16.dp)) { PageIcon(if(sheet)"chevron-right"else"chevron-down", theme.muted, Modifier.fillMaxSize()) }
                 }
             },
         )
-        SettingsOptionPopup(theme, title, options, value, visible = expanded, onClose = { expanded = false }) { picked ->
+        if(sheet&&expanded)androidx.compose.material3.ModalBottomSheet(onDismissRequest={expanded=false},containerColor=theme.surface){
+            Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).heightIn(max=520.dp).verticalScroll(rememberScrollState())){
+                Text(title,color=theme.text,fontSize=18.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(vertical=12.dp))
+                options.forEach { option -> SettingsAction(theme,option.label,detail=if(option.value==value)"✓"else"",enabled=!option.disabled){expanded=false;onSelect(option.value)} }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        if(!sheet)SettingsOptionPopup(theme, title, options, value, visible = expanded, onClose = { expanded = false }) { picked ->
             expanded = false
             onSelect(picked)
         }
@@ -297,6 +308,7 @@ internal fun SettingsOptionPopup(
     visible: Boolean,
     onDismiss: (String) -> Unit,
 ) {
+    val palette = LocalInterfacePalette.current
     LiquidPopup(visible = visible, onDismissRequest = onClose) {
         Column(
             Modifier
@@ -304,7 +316,7 @@ internal fun SettingsOptionPopup(
                 .heightIn(max = 360.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(theme.surface)
-                .border(1.dp, theme.line, RoundedCornerShape(14.dp))
+                .border(0.75.dp, palette.controlStroke, RoundedCornerShape(14.dp))
                 .padding(vertical = 6.dp),
         ) {
             if (label.isNotBlank()) {
@@ -326,19 +338,19 @@ internal fun SettingsOptionPopup(
                             role = Role.Button,
                             onClick = { onDismiss(option.value) },
                         )
-                        .background(if (selected) theme.accent.copy(alpha = 0.10f) else Color.Transparent)
+                        .background(if (selected) palette.choiceSurface else Color.Transparent)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         option.label,
-                        color = if (selected) theme.accent else theme.text,
+                        color = if (option.disabled) theme.muted else if (selected) palette.choiceInk else theme.text,
                         fontSize = 14.sp,
                         modifier = Modifier.weight(1f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (selected) Box(Modifier.size(16.dp)) { CheckGlyph(theme.accent, Modifier.fillMaxSize()) }
+                    if (selected) Box(Modifier.size(16.dp)) { CheckGlyph(palette.choiceInk, Modifier.fillMaxSize()) }
                 }
             } }
         }
@@ -360,10 +372,12 @@ internal fun SettingsSlider(
     unit: String = "",
     enabled: Boolean = true,
     showLabel: Boolean = true,
+    onPreview: ((Float) -> Unit)? = null,
     onCommit: (Float) -> Unit,
 ) {
     var draft by remember(title) { mutableFloatStateOf(value) }
     var dragging by remember { mutableStateOf(false) }
+    val preview = androidx.compose.runtime.rememberUpdatedState(onPreview)
     // 外部值变化（预设切换、恢复默认）在非拖动期同步进来，拖动中不打断手指。
     LaunchedEffect(value) { if (!dragging) draft = value }
     val span = (max - min).coerceAtLeast(0.0001f)
@@ -375,18 +389,18 @@ internal fun SettingsSlider(
         if(showLabel){
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, color = theme.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                Text(title, color = theme.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (hint.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
-                    Text(hint, color = theme.muted, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(hint, color = theme.muted.copy(alpha = 0.88f), fontSize = 12.sp, lineHeight = 16.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.size(12.dp))
             Text(
                 formatSettingValue(draft, step) + unit,
                 color = theme.accent,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -401,6 +415,7 @@ internal fun SettingsSlider(
                     detectTapGestures { point ->
                         val next = quantize(min + (point.x / size.width).coerceIn(0f, 1f) * span)
                         draft = next
+                        preview.value?.invoke(next)
                         onCommit(next)
                     }
                 }
@@ -410,12 +425,14 @@ internal fun SettingsSlider(
                         onDragStart = { point ->
                             dragging = true
                             draft = quantize(min + (point.x / size.width).coerceIn(0f, 1f) * span)
+                            preview.value?.invoke(draft)
                         },
                         onDragEnd = { dragging = false; onCommit(draft) },
                         onDragCancel = { dragging = false; onCommit(draft) },
                     ) { change, _ ->
                         change.consume()
                         draft = quantize(min + (change.position.x / size.width).coerceIn(0f, 1f) * span)
+                        preview.value?.invoke(draft)
                     }
                 },
         ) {
@@ -455,12 +472,13 @@ internal fun SettingsInput(
 ) {
     var draft by remember(title) { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
+    val palette = LocalInterfacePalette.current
     LaunchedEffect(value, focused) { if (!focused && value != draft) draft = value }
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        Text(title, color = theme.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        Text(title, color = theme.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
         if (hint.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
-            Text(hint, color = theme.muted, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(hint, color = theme.muted.copy(alpha = 0.88f), fontSize = 12.sp, lineHeight = 16.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(8.dp))
         Box(
@@ -468,8 +486,8 @@ internal fun SettingsInput(
                 .fillMaxWidth()
                 .heightIn(min = 46.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(theme.surface.copy(alpha = 0.6f))
-                .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                .background(palette.subtle)
+                .then(if (focused) Modifier.border(1.dp, palette.fieldFocus, RoundedCornerShape(12.dp)) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .alpha(if (enabled) 1f else 0.45f),
             contentAlignment = Alignment.CenterStart,
@@ -490,13 +508,17 @@ internal fun SettingsInput(
                 modifier = Modifier.fillMaxWidth().onFocusChanged { if (focused != it.isFocused) { focused = it.isFocused; onFocus(focused) } },
             )
         }
-        if (!immediate) { Spacer(Modifier.height(8.dp))
-        SettingsAction(
-            theme = theme,
-            title = confirmLabel,
-            enabled = enabled,
-            onClick = { onSubmit(draft) },
-        ) }
+        if (!immediate) {
+            Spacer(Modifier.height(10.dp))
+            DialogButton(
+                theme = theme,
+                label = confirmLabel,
+                primary = true,
+                danger = false,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) { onSubmit(draft) }
+        }
     }
 }
 
@@ -516,6 +538,8 @@ internal fun SettingsAction(
         title = title,
         hint = hint,
         icon = icon,
+        iconColor = if (danger) theme.danger else Color.Unspecified,
+        titleColor = if (danger) theme.danger else Color.Unspecified,
         enabled = enabled,
         onClick = onClick,
         trailing = {
@@ -524,7 +548,7 @@ internal fun SettingsAction(
                     Text(detail, color = theme.muted, fontSize = 12.5.sp, maxLines = 1)
                     Spacer(Modifier.size(4.dp))
                 }
-                Box(Modifier.size(15.dp)) { PageIcon("chevron-right", if (danger) theme.danger else theme.muted, Modifier.fillMaxSize()) }
+                Box(Modifier.size(16.dp)) { PageIcon("chevron-right", if (danger) theme.danger else theme.muted, Modifier.fillMaxSize()) }
             }
         },
     )
@@ -545,25 +569,25 @@ internal fun SettingsDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    androidx.activity.compose.BackHandler(enabled = true) { onDismiss() }
+    io.github.huleixin.tingyu.chrome.CommittedBackHandler(enabled = true) { onDismiss() }
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(TyPanelDims.DialogRadius.dp))
                 .background(theme.surface)
-                .border(1.dp, theme.line, RoundedCornerShape(18.dp))
-                .padding(20.dp),
+                .border(0.5.dp, theme.line.copy(alpha = 0.45f), RoundedCornerShape(TyPanelDims.DialogRadius.dp))
+                .padding(22.dp),
         ) {
             if (title.isNotBlank()) {
-                Text(title, color = theme.text, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text(title, color = theme.text, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
             }
-            Text(message, color = theme.muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Spacer(Modifier.height(18.dp))
+            Text(message, color = theme.muted, fontSize = 13.5.sp, lineHeight = 20.sp)
+            Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DialogButton(theme, cancelLabel, primary = false, danger = false, Modifier.weight(1f), onDismiss)
-                DialogButton(theme, confirmLabel, primary = true, danger = danger, Modifier.weight(1f), onConfirm)
+                DialogButton(theme, cancelLabel, primary = false, danger = false, modifier = Modifier.weight(1f), onClick = onDismiss)
+                DialogButton(theme, confirmLabel, primary = true, danger = danger, modifier = Modifier.weight(1f), onClick = onConfirm)
             }
         }
     }
@@ -576,18 +600,35 @@ private fun DialogButton(
     primary: Boolean,
     danger: Boolean,
     modifier: Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val accent = if (danger) theme.danger else theme.accent
+    val palette = LocalInterfacePalette.current
+    val fill = when {
+        !enabled -> theme.card
+        primary && danger -> theme.danger
+        primary -> palette.button
+        else -> theme.card
+    }
+    val ink = when {
+        !enabled -> theme.muted.copy(alpha = 0.55f)
+        primary && danger -> Color.White
+        primary -> palette.onAccent
+        else -> theme.text.copy(alpha = 0.88f)
+    }
     Box(
         modifier
             .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (primary) accent.copy(alpha = 0.16f) else Color.Transparent)
-            .border(1.dp, if (primary) accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(12.dp))
+            .background(fill)
+            .then(
+                if (!primary) Modifier.border(0.5.dp, theme.line.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                else Modifier
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
+                enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
             ),
@@ -595,7 +636,7 @@ private fun DialogButton(
     ) {
         Text(
             label,
-            color = if (primary) accent else theme.muted,
+            color = ink,
             fontSize = 14.sp,
             fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
         )
@@ -622,26 +663,35 @@ internal fun TySettingsPageView(
     /** 顶部固定栏（毛玻璃标题栏）占用的高度：内容从这里往下开始，滚动时从玻璃后方穿出。 */
     contentTop: androidx.compose.ui.unit.Dp = 0.dp,
     bottomPadding: androidx.compose.ui.unit.Dp = 28.dp,
+    scrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
     onAction: (String, String, Double) -> Unit,
 ) {
     // 标题由页面外框（SettingsFlowPage 的固定顶栏）绘制，这里只出内容 ——
     // 两级都画标题会在滚动时出现两个。
-    val scrollState = rememberScrollState()
     androidx.compose.runtime.CompositionLocalProvider(LocalSettingsScrollState provides scrollState) {
         val window = LocalPadWindow.current
-        Column(modifier.fillMaxSize().imePadding(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-            val maxContentWidth = when {
-                page.layout != null -> androidx.compose.ui.unit.Dp.Unspecified
-                window.settingsDualPane && groupSettingsNodes(page.nodes).size > 1 -> 1040.dp
-                else -> window.settingsDetailMaxWidth.dp
-            }
+        val isSplitDetail = window.settingsDualPane
+        val maxContentWidth = if (isSplitDetail || window.tablet) {
+            window.settingsDetailMaxWidth.dp
+        } else {
+            androidx.compose.ui.unit.Dp.Unspecified
+        }
+        val horizontalPad = if (page.layout == null) {
+            if (isSplitDetail) 22.dp else window.pageHorizontalMargin.dp
+        } else {
+            0.dp
+        }
+        Column(
+            modifier.fillMaxSize().imePadding(),
+            horizontalAlignment = if (isSplitDetail) androidx.compose.ui.Alignment.Start else androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
             Column(
                 Modifier
                     .fillMaxWidth()
                     .then(if (maxContentWidth != androidx.compose.ui.unit.Dp.Unspecified) Modifier.widthIn(max = maxContentWidth) else Modifier)
                     .weight(1f)
                     .verticalScroll(scrollState)
-                    .padding(start = if(page.layout==null) window.pageHorizontalMargin.dp else 0.dp, end = if(page.layout==null) window.pageHorizontalMargin.dp else 0.dp, top = contentTop)
+                    .padding(start = horizontalPad, end = horizontalPad, top = contentTop)
                     .padding(bottom = bottomPadding),
             ) {
                 // 分组切分：group 节点开一张卡片，其后的普通节点都装进这张卡片，
@@ -654,17 +704,6 @@ internal fun TySettingsPageView(
 
 @Composable
 internal fun TySettingsContent(page: TySettingsPage, theme: TyPanelTheme, onAction: PageAction) {
-    val padGroups=groupSettingsNodes(page.nodes)
-    if(LocalPadWindow.current.settingsDualPane&&page.layout==null&&padGroups.size>1){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(24.dp)){
-            repeat(2){column->Column(Modifier.weight(1f)){
-                padGroups.filterIndexed{index,_->index%2==column}.forEach{(group,nodes)->
-                    TySettingsContent(page.copy(nodes=listOfNotNull(group)+nodes),theme,onAction)
-                }
-            }}
-        }
-        return
-    }
     if(page.layout!=null){
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides TextStyle(color=theme.text,fontSize=14.sp,lineHeight=20.sp)){
             SettingsLayoutView(page.layout,page.nodes.associateBy{it.id},theme,onAction)
@@ -729,6 +768,7 @@ private fun TySettingItemView(
         ) { text -> onAction(TySettingEvent.submit(node.action), text, 0.0) }
         "color" -> SettingsColor(theme, node, onAction)
         "checkbox" -> SettingsCheckbox(theme, node, onAction)
+        "multiSelect" -> SettingsMultiSelect(theme, node, onAction)
         "reorder" -> SettingsOrder(theme, node, onAction)
         "source" -> DiscoverySourceSetting(theme, node, onAction)
         "sourceOrder" -> DiscoverySourceOrder(theme, node, onAction)

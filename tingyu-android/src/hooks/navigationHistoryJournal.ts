@@ -21,6 +21,8 @@ export type NavigationHistoryState = {
     view: AppView;
     search?: { query: string; sourceTab: SearchSource; returnView?: SearchReturnView; } | null;
     collection?: CollectionNavigationSnapshot | null;
+    /** Identifies one expanded-player visit across its detail-page detours. */
+    playerSession?: string;
     appHistoryIndex: number;
     /** 写这条记录的页面会话（每次加载页面一个新值）；旧记录没有它。 */
     appHistorySession?: string;
@@ -101,6 +103,23 @@ export const findLayerBaseIndex = (
         base -= 1;
     }
     return base;
+};
+
+/** Find the existing player history entry that owns this detail visit. */
+export const findPlayerSessionTraversal = (
+    journal: Pick<NavigationHistoryJournal, 'get'>,
+    currentIndex: number,
+    playerSession: string | undefined,
+): number | null => {
+    if (!playerSession) return null;
+    const current = journal.get(currentIndex);
+    if (!current || current.view !== 'home' || current.collection?.origin !== 'player' || current.playerSession !== playerSession) return null;
+    for (let index = currentIndex - 1; index >= 0; index -= 1) {
+        const entry = journal.get(index);
+        if (!entry || entry.playerSession !== playerSession) return null;
+        if (entry.view === 'player' && entry.playerSession === playerSession) return currentIndex - index;
+    }
+    return null;
 };
 
 /**

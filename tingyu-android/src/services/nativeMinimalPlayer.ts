@@ -13,6 +13,7 @@ import { chromeNative } from './nativeChrome';
 
 export type MinimalPlayerFrame = {
     session: string;
+    sourceLabel?: string;
     trackKey: string;
     title: string;
     artist: string;

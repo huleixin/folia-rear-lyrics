@@ -1,5 +1,6 @@
 import React from 'react';
 import { DEFAULT_MONET_BACKGROUND_TUNING } from '../../../../types';
+import { getOriginalCoverUrl } from '../../../../utils/coverUrl';
 import { MonetBackgroundSettingsCard } from './MonetBackgroundSettingsCard';
 import MonetBackgroundLayer from './MonetBackgroundLayer';
 import { defineVisualizerBackground } from '../definition';
@@ -15,7 +16,7 @@ export default defineVisualizerBackground({
     labelFallback: 'Monet',
     render: ({ config, coverUrl, theme, isDaylight, staticMode, paused }) => (
         <MonetBackgroundLayer
-            coverUrl={coverUrl}
+            coverUrl={coverUrl ? getOriginalCoverUrl(coverUrl) : coverUrl}
             monetBackgroundImage={config?.customImage}
             theme={theme}
             isDaylight={isDaylight}

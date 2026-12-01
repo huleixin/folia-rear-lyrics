@@ -87,6 +87,12 @@ class TelemetryManager internal constructor(
         if (!enabled) {
             loopJob?.cancel()
             loopJob = null
+            synchronized(listeningLock) {
+                prefs.edit()
+                    .remove(KEY_LISTENING_PENDING)
+                    .remove(KEY_LISTENING_PLAYS_PENDING)
+                    .apply()
+            }
             return
         }
         syncLoopState(triggerImmediateIfEligible = true)
@@ -194,7 +200,273 @@ class TelemetryManager internal constructor(
         }
     }
 
+    @Volatile
+    private var lastListeningSyncElapsedMs: Long = 0L
+    private val listeningLock = Any()
+
     internal fun sendHeartbeatNowForTest(): Boolean = sendHeartbeatInternal(forceForVersionChange = true)
+
+    internal fun flushPendingListeningDaysForTest(): Boolean = flushPendingListeningDays(force = true)
+
+    fun onListeningProgress(dailySeconds: Map<String, Long>, flushNow: Boolean = false) {
+        onListeningProgress(dailySeconds, emptyMap(), flushNow)
+    }
+
+    fun onListeningProgress(dailySeconds: Map<String, Long>, dailyValidPlays: Map<String, Long>, flushNow: Boolean = false) {
+        if (!isEnabled()) return
+        if (dailySeconds.isEmpty() && dailyValidPlays.isEmpty()) return
+        var hasNewWork = false
+        synchronized(listeningLock) {
+            val nativeSec = readDayMapLocked(KEY_NATIVE_LISTENING_SECONDS)
+            val compatSec = readDayMapLocked(KEY_COMPAT_LISTENING_SECONDS)
+            val nativePlays = readDayMapLocked(KEY_NATIVE_LISTENING_PLAYS)
+            val compatPlays = readDayMapLocked(KEY_COMPAT_LISTENING_PLAYS)
+
+            for ((day, sec) in dailySeconds) {
+                if (!DAY_REGEX.matches(day) || sec <= 0L) continue
+                val clamped = sec.coerceAtMost(MAX_DAILY_SECONDS)
+                if (clamped > (nativeSec[day] ?: 0L)) {
+                    nativeSec[day] = clamped
+                }
+            }
+            for ((day, plays) in dailyValidPlays) {
+                if (!DAY_REGEX.matches(day) || plays <= 0L) continue
+                val clamped = plays.coerceAtMost(MAX_DAILY_PLAYS)
+                if (clamped > (nativePlays[day] ?: 0L)) {
+                    nativePlays[day] = clamped
+                }
+            }
+            pruneDayMapLocked(nativeSec, MAX_REPORTED_DAYS)
+            pruneDayMapLocked(nativePlays, MAX_REPORTED_DAYS)
+            writeDayMapLocked(KEY_NATIVE_LISTENING_SECONDS, nativeSec)
+            writeDayMapLocked(KEY_NATIVE_LISTENING_PLAYS, nativePlays)
+
+            hasNewWork = recomputePendingListeningLocked(nativeSec, compatSec, nativePlays, compatPlays)
+        }
+        if (flushNow && hasNewWork) {
+            if (transport != null) {
+                flushPendingListeningDays(force = false)
+            } else {
+                scope.launch { flushPendingListeningDays(force = false) }
+            }
+        }
+    }
+
+    /**
+     * 兼容播放通道（Web/AudioElement/Compat AutoMix）增量合流：
+     * 仅累加增量并与原生 Media3 同日总量安全相加（不互相覆盖），遵守同一开关、脱敏白名单与低频节流队列。
+     */
+    fun addCompatListeningProgress(
+        deltaSeconds: Long,
+        deltaValidPlays: Long,
+        wallMs: Long = System.currentTimeMillis(),
+        flushNow: Boolean = false,
+    ): Boolean {
+        if (!isEnabled()) return false
+        if (deltaSeconds <= 0L && deltaValidPlays <= 0L) return true
+        val day = formatCnDay(wallMs)
+        var hasNewWork = false
+        synchronized(listeningLock) {
+            val nativeSec = readDayMapLocked(KEY_NATIVE_LISTENING_SECONDS)
+            val compatSec = readDayMapLocked(KEY_COMPAT_LISTENING_SECONDS)
+            val nativePlays = readDayMapLocked(KEY_NATIVE_LISTENING_PLAYS)
+            val compatPlays = readDayMapLocked(KEY_COMPAT_LISTENING_PLAYS)
+
+            if (deltaSeconds > 0L) {
+                val updated = ((compatSec[day] ?: 0L) + deltaSeconds.coerceAtMost(MAX_DAILY_SECONDS))
+                    .coerceAtMost(MAX_DAILY_SECONDS)
+                compatSec[day] = updated
+                pruneDayMapLocked(compatSec, MAX_REPORTED_DAYS)
+                writeDayMapLocked(KEY_COMPAT_LISTENING_SECONDS, compatSec)
+            }
+            if (deltaValidPlays > 0L) {
+                val updated = ((compatPlays[day] ?: 0L) + deltaValidPlays.coerceAtMost(MAX_DAILY_PLAYS))
+                    .coerceAtMost(MAX_DAILY_PLAYS)
+                compatPlays[day] = updated
+                pruneDayMapLocked(compatPlays, MAX_REPORTED_DAYS)
+                writeDayMapLocked(KEY_COMPAT_LISTENING_PLAYS, compatPlays)
+            }
+            hasNewWork = recomputePendingListeningLocked(nativeSec, compatSec, nativePlays, compatPlays)
+        }
+        if (flushNow && hasNewWork) {
+            if (transport != null) {
+                flushPendingListeningDays(force = false)
+            } else {
+                scope.launch { flushPendingListeningDays(force = false) }
+            }
+        }
+        return true
+    }
+
+    private fun recomputePendingListeningLocked(
+        nativeSec: Map<String, Long>,
+        compatSec: Map<String, Long>,
+        nativePlays: Map<String, Long>,
+        compatPlays: Map<String, Long>,
+    ): Boolean {
+        val pendingSec = readDayMapLocked(KEY_LISTENING_PENDING)
+        val reportedSec = readDayMapLocked(KEY_LISTENING_REPORTED)
+        val pendingPlays = readDayMapLocked(KEY_LISTENING_PLAYS_PENDING)
+        val reportedPlays = readDayMapLocked(KEY_LISTENING_PLAYS_REPORTED)
+        var changed = false
+
+        val allDays = (nativeSec.keys + compatSec.keys + nativePlays.keys + compatPlays.keys).toSortedSet()
+        for (day in allDays) {
+            if (!DAY_REGEX.matches(day)) continue
+            val totalSec = ((nativeSec[day] ?: 0L) + (compatSec[day] ?: 0L)).coerceAtMost(MAX_DAILY_SECONDS)
+            val totalPlays = ((nativePlays[day] ?: 0L) + (compatPlays[day] ?: 0L)).coerceAtMost(MAX_DAILY_PLAYS)
+            if (totalSec > (reportedSec[day] ?: 0L) && totalSec > (pendingSec[day] ?: 0L)) {
+                pendingSec[day] = totalSec
+                changed = true
+            }
+            if (totalPlays > (reportedPlays[day] ?: 0L) && totalPlays > (pendingPlays[day] ?: 0L)) {
+                pendingPlays[day] = totalPlays
+                if (totalSec > 0L && (pendingSec[day] ?: 0L) < totalSec) {
+                    pendingSec[day] = totalSec
+                }
+                changed = true
+            }
+        }
+        if (changed) {
+            pruneDayMapLocked(pendingSec, MAX_REPORTED_DAYS)
+            pruneDayMapLocked(pendingPlays, MAX_REPORTED_DAYS)
+            writeDayMapLocked(KEY_LISTENING_PENDING, pendingSec)
+            writeDayMapLocked(KEY_LISTENING_PLAYS_PENDING, pendingPlays)
+        }
+        return changed
+    }
+
+    private data class PendingDayEntry(val day: String, val sec: Long, val plays: Long)
+
+    private fun collectPendingListeningEntriesLocked(): List<PendingDayEntry> {
+        val pendingSec = readDayMapLocked(KEY_LISTENING_PENDING)
+        val reportedSec = readDayMapLocked(KEY_LISTENING_REPORTED)
+        val pendingPlays = readDayMapLocked(KEY_LISTENING_PLAYS_PENDING)
+        val reportedPlays = readDayMapLocked(KEY_LISTENING_PLAYS_REPORTED)
+        val allDays = (pendingSec.keys + pendingPlays.keys).toSortedSet()
+        val list = mutableListOf<PendingDayEntry>()
+        for (day in allDays) {
+            if (!DAY_REGEX.matches(day)) continue
+            val sec = maxOf(pendingSec[day] ?: 0L, reportedSec[day] ?: 0L).coerceAtMost(MAX_DAILY_SECONDS)
+            val plays = maxOf(pendingPlays[day] ?: 0L, reportedPlays[day] ?: 0L).coerceAtMost(MAX_DAILY_PLAYS)
+            val needSec = sec > (reportedSec[day] ?: 0L)
+            val needPlays = plays > (reportedPlays[day] ?: 0L)
+            if ((needSec || needPlays) && (sec > 0L || plays > 0L)) {
+                list.add(PendingDayEntry(day, sec, plays))
+            }
+        }
+        return list
+    }
+
+    private fun markListeningEntriesReportedLocked(entries: List<PendingDayEntry>) {
+        val pendingSec = readDayMapLocked(KEY_LISTENING_PENDING)
+        val reportedSec = readDayMapLocked(KEY_LISTENING_REPORTED)
+        val pendingPlays = readDayMapLocked(KEY_LISTENING_PLAYS_PENDING)
+        val reportedPlays = readDayMapLocked(KEY_LISTENING_PLAYS_REPORTED)
+        for (e in entries) {
+            if (e.sec > 0L) {
+                reportedSec[e.day] = maxOf(reportedSec[e.day] ?: 0L, e.sec)
+                if ((pendingSec[e.day] ?: 0L) <= e.sec) pendingSec.remove(e.day)
+            }
+            if (e.plays >= 0L) {
+                reportedPlays[e.day] = maxOf(reportedPlays[e.day] ?: 0L, e.plays)
+                if ((pendingPlays[e.day] ?: 0L) <= e.plays) pendingPlays.remove(e.day)
+            }
+        }
+        pruneDayMapLocked(reportedSec, MAX_REPORTED_DAYS)
+        pruneDayMapLocked(reportedPlays, MAX_REPORTED_DAYS)
+        writeDayMapLocked(KEY_LISTENING_PENDING, pendingSec)
+        writeDayMapLocked(KEY_LISTENING_REPORTED, reportedSec)
+        writeDayMapLocked(KEY_LISTENING_PLAYS_PENDING, pendingPlays)
+        writeDayMapLocked(KEY_LISTENING_PLAYS_REPORTED, reportedPlays)
+    }
+
+    private fun flushPendingListeningDays(force: Boolean): Boolean {
+        if (!isEnabled()) return false
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && lastListeningSyncElapsedMs > 0L && nowElapsed - lastListeningSyncElapsedMs < MIN_LISTENING_SYNC_GAP_MS) {
+            return false
+        }
+        val toSend: List<PendingDayEntry> = synchronized(listeningLock) {
+            collectPendingListeningEntriesLocked()
+        }
+        if (toSend.isEmpty()) return true
+        lastListeningSyncElapsedMs = nowElapsed
+        val installId = getOrCreateInstallId()
+        var allOk = true
+        val chunks = toSend.chunked(14)
+        for (chunk in chunks) {
+            if (!isEnabled()) return false
+            val payload = JSONObject().apply {
+                put("installId", installId)
+                put("schemaVersion", LISTENING_SCHEMA_VERSION)
+                if (chunk.size == 1) {
+                    val only = chunk[0]
+                    put("day", only.day)
+                    put("effectiveSeconds", only.sec)
+                    if (only.plays > 0L) put("validPlays", only.plays)
+                } else {
+                    val arr = org.json.JSONArray()
+                    for (entry in chunk) {
+                        arr.put(JSONObject().apply {
+                            put("day", entry.day)
+                            put("effectiveSeconds", entry.sec)
+                            put("validPlays", entry.plays)
+                        })
+                    }
+                    put("items", arr)
+                }
+            }
+            val response = postJsonSafely(LISTENING_URL, payload)
+            if (response != null && response.optBoolean("ok", false)) {
+                val accepted = response.optBoolean("accepted", true)
+                if (accepted) {
+                    synchronized(listeningLock) {
+                        markListeningEntriesReportedLocked(chunk)
+                    }
+                } else {
+                    allOk = false
+                    break
+                }
+            } else {
+                allOk = false
+                break
+            }
+        }
+        return allOk
+    }
+
+    private fun readDayMapLocked(key: String): MutableMap<String, Long> {
+        val result = linkedMapOf<String, Long>()
+        val raw = prefs.getString(key, null) ?: return result
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (DAY_REGEX.matches(k) && v > 0L) result[k] = v
+            }
+        }
+        return result
+    }
+
+    private fun writeDayMapLocked(key: String, map: Map<String, Long>) {
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            if (v > 0L) obj.put(k, v)
+        }
+        prefs.edit().putString(key, obj.toString()).apply()
+    }
+
+    private fun pruneDayMapLocked(map: MutableMap<String, Long>, maxEntries: Int) {
+        if (map.size <= maxEntries) return
+        val sortedKeys = map.keys.sorted()
+        val dropCount = sortedKeys.size - maxEntries
+        for (i in 0 until dropCount) {
+            map.remove(sortedKeys[i])
+        }
+    }
 
     private fun sendHeartbeatInternal(forceForVersionChange: Boolean): Boolean {
         if (!isEnabled()) return false
@@ -206,6 +478,20 @@ class TelemetryManager internal constructor(
         }
 
         val payload = buildHeartbeatPayload()
+        var piggybacked: PendingDayEntry? = null
+        synchronized(listeningLock) {
+            val pendingEntries = collectPendingListeningEntriesLocked()
+            if (pendingEntries.size == 1) {
+                val entry = pendingEntries[0]
+                piggybacked = entry
+                payload.put("listening", JSONObject().apply {
+                    put("day", entry.day)
+                    put("effectiveSeconds", entry.sec)
+                    if (entry.plays > 0L) put("validPlays", entry.plays)
+                    put("schemaVersion", LISTENING_SCHEMA_VERSION)
+                })
+            }
+        }
         lastSentElapsedMs = nowElapsed
         val response = postJsonSafely(HEARTBEAT_URL, payload) ?: return false
 
@@ -214,13 +500,23 @@ class TelemetryManager internal constructor(
             dynamicIntervalMs = nextSec * 1_000L
         }
         if (response.optBoolean("ok", false)) {
+            val accepted = response.optBoolean("accepted", true)
+            if (accepted) {
+                piggybacked?.let { entry ->
+                    synchronized(listeningLock) {
+                        markListeningEntriesReportedLocked(listOf(entry))
+                    }
+                }
+            }
             prefs.edit()
                 .putInt(KEY_LAST_REPORTED_VC, currentVersionCode)
                 .putInt(KEY_LAST_SEEN_LOCAL_VC, currentVersionCode)
                 .putInt(KEY_PENDING_UPGRADE_FROM_VC, 0)
                 .apply()
+            if (accepted) flushPendingListeningDays(force = false)
             return true
         }
+        flushPendingListeningDays(force = false)
         return false
     }
 
@@ -299,6 +595,12 @@ class TelemetryManager internal constructor(
     }
 
     companion object {
+        private fun formatCnDay(wallMs: Long): String {
+            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            sdf.timeZone = java.util.TimeZone.getTimeZone("GMT+8")
+            return sdf.format(java.util.Date(wallMs))
+        }
+
         internal const val PREFS_NAME = "tingyu_telemetry_prefs"
         internal const val KEY_INSTALL_ID = "install_id"
         internal const val KEY_ENABLED = "telemetry_enabled"
@@ -306,15 +608,30 @@ class TelemetryManager internal constructor(
         internal const val KEY_LAST_REPORTED_VC = "last_reported_version_code"
         internal const val KEY_LAST_SEEN_LOCAL_VC = "last_seen_local_version_code"
         internal const val KEY_PENDING_UPGRADE_FROM_VC = "pending_upgrade_from_version_code"
+        internal const val KEY_LISTENING_PENDING = "listening_pending_days_json"
+        internal const val KEY_LISTENING_REPORTED = "listening_reported_days_json"
+        internal const val KEY_LISTENING_PLAYS_PENDING = "listening_plays_pending_days_json"
+        internal const val KEY_LISTENING_PLAYS_REPORTED = "listening_plays_reported_days_json"
+        internal const val KEY_NATIVE_LISTENING_SECONDS = "listening_native_seconds_json"
+        internal const val KEY_COMPAT_LISTENING_SECONDS = "listening_compat_seconds_json"
+        internal const val KEY_NATIVE_LISTENING_PLAYS = "listening_native_plays_json"
+        internal const val KEY_COMPAT_LISTENING_PLAYS = "listening_compat_plays_json"
 
         private const val HEARTBEAT_URL = "https://feedback.20262000.xyz/api/public/telemetry/heartbeat"
         private const val UPDATE_EVENT_URL = "https://feedback.20262000.xyz/api/public/telemetry/update-event"
+        private const val LISTENING_URL = "https://feedback.20262000.xyz/api/public/telemetry/listening"
 
         private const val COLD_START_DELAY_MS = 3_500L
         private const val DEFAULT_HEARTBEAT_INTERVAL_MS = 15 * 60_000L // 15 分钟
         private const val MIN_HEARTBEAT_GAP_MS = 90_000L // 生命周期切换去重间隔 90 秒
+        private const val MIN_LISTENING_SYNC_GAP_MS = 60_000L // 听歌时长聚合上报最小间隔 60 秒
         private const val HTTP_TIMEOUT_MS = 6_000
+        private const val LISTENING_SCHEMA_VERSION = 1
+        private const val MAX_DAILY_SECONDS = 86_400L
+        private const val MAX_DAILY_PLAYS = 2_000L
+        private const val MAX_REPORTED_DAYS = 35
 
+        private val DAY_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         private val UUID_V4_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
         private val ALLOWED_UPDATE_EVENTS = setOf("download_started", "download_succeeded", "download_failed", "verify_failed")
 

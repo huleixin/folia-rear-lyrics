@@ -17,6 +17,8 @@ import { setAudioSrc, setCurrentSong, setPlayQueue, usePlaybackStore } from '../
 
 import { useLxSourceStore } from '../../../stores/useLxSourceStore';
 import { probeAudioSource } from '../../../services/probeAudioSource';
+import { isNativeAudioElement } from '../../../services/nativeAudioElement';
+import { selectPlaybackResolution } from '../../../services/playingAudioFormat';
 
 // src/components/app/playback/createOnlineRecoveryController.ts
 
@@ -112,11 +114,20 @@ export const createOnlineRecoveryController = ({
         force = false,
         bypassMediaCache = false,
         qualityOverride,
+        sameProvider,
+        sourceChoice,
     }: OnlineRecoveryOptions): Promise<OnlineRecoveryResult> => {
         const song = currentSong;
         const audioElement = audioRef.current;
 
         if (!song || !audioElement || isLocalPlaybackSong(song) || isNavidromePlaybackSong(song) || isStagePlaybackSong(song)) {
+            return { status: 'not-attempted' };
+        }
+        const providerId = getOnlineProviderIdForSong(song) ?? undefined;
+        const actualProvider = sameProvider ? selectPlaybackResolution(song, audioSrc)?.providerId : undefined;
+        if (!sourceChoice && providerId && actualProvider && actualProvider !== providerId) return { status: 'not-attempted' };
+        const lx = useLxSourceStore.getState();
+        if (!sourceChoice && sameProvider && lx.extensionEnabled && lx.activeId && lx.policy.routing !== 'original-first') {
             return { status: 'not-attempted' };
         }
 
@@ -143,19 +154,19 @@ export const createOnlineRecoveryController = ({
         if (failed.urls.size > 4) return { status: 'not-attempted' };
         const excludedUrls = new Set(failed.urls);
         if (!qualityOverride) {
-            const qualityTask = Array.from(pendingMap.entries()).find(([key]) => key.startsWith(`${baseKey}#quality:`));
+            const qualityTask = Array.from(pendingMap.entries()).reverse().find(([key]) => key.startsWith(`${baseKey}#quality:`));
             if (qualityTask) return qualityTask[1];
         }
-        const recoveryKey = qualityOverride ? `${baseKey}#quality:${qualityOverride}` : baseKey;
+        const nextQualityEpoch = (explicitQualityEpoch.get(pendingMap) ?? 0) + 1;
+        const recoveryKey = qualityOverride ? `${baseKey}#quality:${qualityOverride}${sameProvider || sourceChoice ? ':' + nextQualityEpoch : ''}` : baseKey;
         const pendingRecovery = onlinePlaybackRecoveryRef.current.get(recoveryKey);
         if (pendingRecovery) {
             return pendingRecovery;
         }
-        if (qualityOverride) explicitQualityEpoch.set(pendingMap, (explicitQualityEpoch.get(pendingMap) ?? 0) + 1);
+        if (qualityOverride) explicitQualityEpoch.set(pendingMap, nextQualityEpoch);
         const qualityEpoch = explicitQualityEpoch.get(pendingMap) ?? 0;
         const isCurrent = () => useLxSourceStore.getState().revision === sourceRevision && playbackGenerationRef.current === generation && currentSongRef.current === songKey && (explicitQualityEpoch.get(pendingMap) ?? 0) === qualityEpoch;
 
-        const providerId = getOnlineProviderIdForSong(song) ?? undefined;
         const recoveryTask = (async (): Promise<OnlineRecoveryResult> => {
             if (normalizedFailedSrc && !qualityOverride) {
                 lastAudioRecoverySourceRef.current = normalizedFailedSrc;
@@ -164,6 +175,8 @@ export const createOnlineRecoveryController = ({
             try {
                 const audioResult = await loadOnlineSongAudioSource(song, qualityOverride ?? audioQuality, null, {
                     stage: 'refresh', bypassMediaCache, isCurrent,
+                    ...(sameProvider ? {sameProvider} : {}),
+                    ...(sourceChoice ? {sourceChoice} : {}),
                     ...(!qualityOverride && excludedUrls.size ? { excludedUrls } : {}),
                 });
                 if (!isCurrent() || !audioRef.current) {
@@ -177,7 +190,7 @@ export const createOnlineRecoveryController = ({
                     return { status: 'failed', failure: { ...audioResult.failure, stage: 'refresh' } };
                 }
 
-                if (qualityOverride) {
+                if (sourceChoice || (qualityOverride && !isNativeAudioElement(audioRef.current))) {
                     await probeAudioSource(audioResult.audioSrc, isCurrent);
                     if (!isCurrent()) return { status: 'stale' };
                 }
@@ -216,7 +229,12 @@ export const createOnlineRecoveryController = ({
                     ? null
                     : Date.now();
                 setAudioSrc(audioResult.audioSrc);
-                return { status: 'recovered' };
+                return {
+                    status: 'recovered',
+                    reportedQuality: audioResult.reportedQuality,
+                    returnedQualityLabel: audioResult.returnedQualityLabel,
+                    qualityFallbackReason: audioResult.qualityFallbackReason,
+                };
             } catch (error) {
                 if (!isCurrent()) return { status: 'stale' };
                 console.error('[App] Failed to recover online playback source', error);

@@ -35,14 +35,18 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     const { t } = useTranslation();
 
     const cancelClass = isDaylight
-        ? 'bg-zinc-100/80 hover:bg-zinc-200 border-zinc-200 text-zinc-700'
-        : 'bg-white/5 hover:bg-white/10 border-white/10 text-white';
+        ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/10 text-zinc-800'
+        : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-100';
 
-    const confirmClass = confirmVariant === 'danger'
-        ? 'bg-red-500 hover:bg-red-600 text-white shadow-lg shadow-red-500/20'
-        : isDaylight
-            ? 'bg-zinc-900 hover:bg-zinc-800 text-white shadow-lg shadow-zinc-900/20'
-            : 'bg-white hover:bg-zinc-100 text-zinc-900 shadow-lg shadow-white/20';
+    const confirmStyle: React.CSSProperties = confirmVariant === 'danger'
+        ? {
+            backgroundColor: 'var(--if-danger, var(--ty-color-danger, #dc2626))',
+            color: '#ffffff',
+        }
+        : {
+            backgroundColor: `var(--if-button, ${isDaylight ? 'var(--it-tokens-color-accent-light, #246e55)' : 'var(--it-tokens-color-accent-dark, #9fe0c4)'})`,
+            color: `var(--if-onAccent, ${isDaylight ? 'var(--it-tokens-color-on-accent-light, #ffffff)' : 'var(--it-tokens-color-on-accent-dark, #04231b)'})`,
+        };
 
     const defaultConfirmLabel = t('status.confirm') !== 'status.confirm' ? t('status.confirm') : t('ui.confirm');
     const defaultCancelLabel = t('status.cancel') !== 'status.cancel' ? t('status.cancel') : t('ui.cancel');
@@ -61,6 +65,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                     <button
                         type="button"
                         onClick={onClose}
+                        data-ty-action="secondary"
                         className={`rounded-full border px-5 py-2.5 text-sm font-medium transition-colors ${cancelClass}`}
                      data-settings-style='{"radius":64,"border":true,"font":14,"weight":500,"padding":[20,10,20,10]}' data-settings-layout="row">
                         {cancelText || defaultCancelLabel}
@@ -70,8 +75,10 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                         onClick={() => {
                             onConfirm();
                         }}
-                        className={`rounded-full px-5 py-2.5 text-sm font-medium transition-colors ${confirmClass}`}
-                     data-settings-style='{"radius":64,"font":14,"weight":500,"padding":[20,10,20,10]}' data-settings-layout="row">
+                        style={confirmStyle}
+                        data-ty-action={confirmVariant}
+                        className="rounded-full px-5 py-2.5 text-sm font-semibold shadow-sm transition-opacity hover:opacity-90"
+                     data-settings-style='{"radius":64,"font":14,"weight":600,"tone":"primary","padding":[20,10,20,10]}' data-settings-layout="row">
                         {confirmText || defaultConfirmLabel}
                     </button>
                 </>

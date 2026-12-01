@@ -87,7 +87,7 @@
     {
       "id": "settings-hook-no-measured-capture",
       "file": "src/hooks/useNativeSettingsDocument.ts",
-      "mustContain": "captureSemanticSettings(element,key,title)",
+      "mustContain": "captureSemanticSettings(element,key,title,",
       "mustNotContain": "captureSettingsDocument(",
       "why": "实际设置路由只生成语义化模型，历史显示列表仅兼容读取"
     },
@@ -99,6 +99,9 @@
     }
   ],
   "webviewAllowlist": [
+    "src/components/perfCheck/PerfCheckApp.tsx",
+    "src/components/perfCheck/PerfCheckOverlay.tsx",
+    "src/components/modal/settings/PlatformAccountsPage.tsx",
     "src/components/app/overlays/minimal-stage/MinimalStage.tsx",
     "src/components/app/overlays/mobile-stage/MobileStageChrome.tsx",
     "src/components/modal/SettingsModal.tsx",

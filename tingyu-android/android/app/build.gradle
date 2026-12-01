@@ -12,6 +12,10 @@ def motionTestBuild = (project.findProperty('tingyuMotionTest') == 'true')
 def feedbackTestBuild = (project.findProperty('tingyuFeedbackTest') == 'true')
 def localUpdateTestBaseUrl = (project.findProperty('tingyuLocalUpdateTestBaseUrl') ?: '').toString().trim()
 def localUpdateTestSpki = (project.findProperty('tingyuLocalUpdateTestSpki') ?: '').toString().trim()
+def entitlementsWorkerVersion = (System.getenv('TINGYU_ENTITLEMENTS_WORKER_VERSION') ?: '').trim()
+if (entitlementsWorkerVersion && !(entitlementsWorkerVersion ==~ /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/)) {
+    throw new GradleException('Invalid private beta Worker version')
+}
 if (feedbackTestBuild && (motionTestBuild || playbackTestBuild || graphicsTestBuild)) {
     throw new GradleException('Feedback test must use the ordinary app configuration')
 }
@@ -50,12 +54,20 @@ if (hasReleaseKeystore) {
 
 android {
     namespace = "io.github.huleixin.tingyu"
+    ndkVersion = "28.0.13004108"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
         }
     }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     defaultConfig {
+        buildConfigField 'String', 'ENTITLEMENTS_WORKER_VERSION', '"' + entitlementsWorkerVersion + '"'
         buildConfigField 'boolean', 'COMPOSE_CHROME', (System.getenv('TINGYU_COMPOSE_CHROME') == 'false' ? 'false' : 'true')
         // 极简播放页 Compose 原生化的总开关。**默认开启**：它与上面的 COMPOSE_CHROME 同一套
         // 语义 —— 忘设环境变量的构建曾让 1.3.131/1.3.132 两次悄悄回退到 WebView 极简页
@@ -100,6 +112,11 @@ android {
         unitTests {
             // Robolectric 需要真实的合并清单与资源，才能渲染真实的 Compose 组合。
             includeAndroidResources = true
+            all {
+                // Native Compose screenshots and large audio fixtures share this test VM.
+                maxHeapSize = '1536m'
+                maxParallelForks = 1
+            }
         }
     }
     signingConfigs {
@@ -140,6 +157,9 @@ repositories {
 }
 
 dependencies {
+    // Compile annotations retained by the pinned USB-only Media3 source patch.
+    compileOnly "com.google.errorprone:error_prone_annotations:2.36.0"
+    compileOnly "org.checkerframework:checker-qual:3.43.0"
     compileOnly 'de.robv.android.xposed:api:82'
     implementation 'androidx.activity:activity-compose:1.12.4'
     implementation 'androidx.compose.ui:ui:1.10.3'
@@ -251,6 +271,8 @@ tasks.register('verifyWebAssetsFresh') {
         }
         def html = new File(webRoot, 'index.html')
         if (html.isFile() && (newest == null || html.lastModified() > newest.lastModified())) newest = html
+        def pkgJson = new File(webRoot, 'package.json')
+        if (pkgJson.isFile() && (newest == null || pkgJson.lastModified() > newest.lastModified())) newest = pkgJson
         if (newest != null && newest.lastModified() > index.lastModified()) {
             throw new GradleException(
                 "网页源比入包资源新，APK 会打出旧界面：\n" +

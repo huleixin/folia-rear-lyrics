@@ -24,6 +24,7 @@ import { noteAudioContext } from '../utils/mediaDiagnostics';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { bindPlaybackContextIdle, needsProcessedPlayback } from '../services/playbackPower';
 import { isNativeAudioElement } from '../services/nativeAudioElement';
+import { setPlaybackAudioContextReader } from '../services/compatibleSleepOutput';
 
 // src/hooks/usePlaybackAudioBridge.ts
 
@@ -166,6 +167,7 @@ export function usePlaybackAudioBridge({
             // Android WebView the interactive default can underrun under load and produce clicks.
             const ctx = new AudioContextClass({ latencyHint: 'playback' });
             audioContextRef.current = ctx;
+            setPlaybackAudioContextReader(() => audioContextRef.current?.state ?? 'none');
             noteAudioContext(ctx, 'playback');
 
             const analyser = ctx.createAnalyser();
@@ -253,7 +255,12 @@ export function usePlaybackAudioBridge({
             return;
         }
         graphRef.current.equalizer.apply(audioEqualizerSettings);
-        graphRef.current.effectChain.apply(audioEqualizerSettings.effects, audioEqualizerSettings.enabled);
+        graphRef.current.effectChain.apply(audioEqualizerSettings.effects, audioEqualizerSettings.enabled && !audioEqualizerSettings.bypass);
+        graphRef.current.applySafetyHeadroom(
+            audioEqualizerSettings.headroomDb ?? 0,
+            !audioEqualizerSettings.enabled || Boolean(audioEqualizerSettings.bypass),
+            audioEqualizerSettings,
+        );
     }, [audioContextRef, audioEqualizerSettings]);
 
     useEffect(() => {
@@ -263,6 +270,7 @@ export function usePlaybackAudioBridge({
     }, [view, rearAwake, playing, mainStageActive]);
 
     useEffect(() => () => {
+        setPlaybackAudioContextReader(null);
         idleCleanup.current?.(); idleCleanup.current = null;
         registerPlaybackFadeGraph(null);
         graphRef.current?.dispose();
@@ -338,10 +346,12 @@ export function usePlaybackAudioBridge({
                 }
 
                 syncOutputGain(getTargetPlaybackVolume(), 0);
-                const playPromise = audioRef.current.play();
+                const playingElement = audioRef.current;
+                const playPromise = playingElement.play();
                 if (playPromise !== undefined) {
                     playPromise
                         .then(() => {
+                            if (audioRef.current !== playingElement || playingElement.getAttribute('src') !== audioSrc) return;
                             setPlayerState(PlayerState.PLAYING);
                             setupAudioAnalyzer();
                             // Playback has really started. The transport hands a refreshed source (its TTL
@@ -351,6 +361,7 @@ export function usePlaybackAudioBridge({
                             setStatusMsg(prev => (isPlaybackFailureStatus(prev) ? null : prev));
                         })
                         .catch(error => {
+                            if (audioRef.current !== playingElement || playingElement.getAttribute('src') !== audioSrc) return;
                             if (audioRef.current && !audioRef.current.paused && !audioRef.current.ended) {
                                 setPlayerState(PlayerState.PLAYING);
                                 return;
@@ -370,7 +381,10 @@ export function usePlaybackAudioBridge({
                             if (error.name === 'NotAllowedError') {
                                 setStatusMsg({ type: 'info', text: t('status.clickToPlay') });
                                 setPlayerState(PlayerState.PAUSED);
+                                return;
                             }
+                            setPlayerState(PlayerState.PAUSED);
+                            setStatusMsg(previous => isPlaybackFailureStatus(previous) ? previous : { type: 'error', text: t('status.playbackError') });
                         });
                 }
             }

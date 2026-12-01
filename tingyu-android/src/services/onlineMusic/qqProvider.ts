@@ -1,6 +1,7 @@
 import type { SongResult, UnifiedSong } from '../../types';
 import { getQqChartTracks, getQqNewReleaseCollection, parseQqChartId } from './qqCharts';
 import type {
+    AudioQualityFallbackReason,
     AudioQualityPreference,
     MediaId,
     OnlineMusicProvider,
@@ -11,14 +12,16 @@ import type {
     ProviderUser,
     QrLoginMethod,
     QrLoginState,
+    ReportedAudioQuality,
 } from '../../types/onlineMusic';
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 import { OnlineProviderError } from '../../types/onlineMusic';
 import { createProviderSongMetadata } from '../../utils/songMetadata';
 import { toSafePlaybackUrl } from '../../utils/appPlaybackHelpers';
 import { fetchQQLyrics, searchQQLyrics } from '../../utils/lyrics/providers/qqLyricProvider';
 import { writeProviderSessionValue } from './providerStorage';
 import { normalizeQqCollection, normalizeQqSong, normalizeQqUser } from './qqNormalize';
-import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqSession, requestQq } from './qqTransport';
+import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqExtensionSession, hasQqSession, requestQq } from './qqTransport';
 import { attemptChainDecision, attemptFromError, emptyAttempt, summarizePlaybackAttempts } from './playbackAttempts';
 import { collectLoginBackendDiagnostics } from './loginBackendDiagnostics';
 import { canRunLoginSelfCheck, runLoginSelfCheck } from './loginSelfCheck';
@@ -119,8 +122,38 @@ const QQ_QUALITY_FALLBACKS: Record<
         { apiQuality: '320', resolvedQuality: 'high' },
         { apiQuality: '128', resolvedQuality: 'standard' },
     ],
-    // The current backend protocol exposes FLAC but no distinct Hi-Res tier.
+    // Standalone qq-music-api exposes FLAC as its top non-extension tier.
     hires: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    master: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    jyeffect: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    atmos_master: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    sky: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    vivid: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    dolby: [
         { apiQuality: 'flac', resolvedQuality: 'lossless' },
         { apiQuality: '320', resolvedQuality: 'high' },
         { apiQuality: '128', resolvedQuality: 'standard' },
@@ -409,7 +442,12 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             return await requestQq<any>('music_play', params);
         }
     };
-    for (const candidate of QQ_QUALITY_FALLBACKS[quality]) {
+    const targetQuality = resolvePlatformTargetQuality('qq', quality);
+    const bundled = hasQqExtensionSession();
+    const candidates = bundled
+        ? [{ apiQuality: targetQuality, resolvedQuality: targetQuality }]
+        : QQ_QUALITY_FALLBACKS[targetQuality];
+    for (const candidate of candidates) {
         try {
             const response = await requestPlay({
                 songmid,
@@ -423,10 +461,32 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             const entry = direct ?? fallback;
             const url = toSafePlaybackUrl(String(direct?.url || fallback?.url || ''));
             if (url) {
+                const level = String(entry?.level ?? '');
+                const reportedQuality: ReportedAudioQuality | undefined =
+                    level === 'exhigh' ? 'high'
+                    : level === 'aac' ? 'standard'
+                    : level === 'master' || level === 'atmos_master' || level === 'dolby'
+                        || level === 'hires' || level === 'lossless' || level === 'standard'
+                        ? level
+                        : undefined;
+                const rawReason = entry?.qualityFallbackReason;
+                const fallbackReason: AudioQualityFallbackReason | undefined =
+                    rawReason === 'unsupported' || rawReason === 'entitlement' || rawReason === 'request-failed'
+                        ? rawReason
+                        : !bundled && isQualityDowngraded(targetQuality, reportedQuality ?? candidate.resolvedQuality)
+                            ? 'unsupported'
+                            : isQualityDowngraded(targetQuality, reportedQuality)
+                                ? 'unconfirmed'
+                                : undefined;
                 return {
                     url,
                     fetchedAt: Date.now(),
-                    quality: candidate.resolvedQuality,
+                    quality: reportedQuality ?? candidate.resolvedQuality,
+                    requestedQuality: targetQuality,
+                    qualityVerified: false,
+                    ...(reportedQuality ? { reportedQuality } : {}),
+                    ...(entry?.quality ? { returnedQualityLabel: String(entry.quality) } : {}),
+                    ...(fallbackReason ? { qualityFallbackReason: fallbackReason } : {}),
                 };
             }
             if (entry && typeof entry === 'object') {
@@ -806,19 +866,32 @@ const getUserPlaylists = async (
     };
 };
 
-const getLikedSongIds = async (_userId: MediaId): Promise<MediaId[]> => {
-    const tracks: unknown[] = [];
+const loadAllLikedSongs = async (): Promise<ReturnType<typeof normalizeQqSong>[]> => {
+    const out: ReturnType<typeof normalizeQqSong>[] = [];
+    const seen = new Set<string>();
     let offset = 0;
     while (offset < 10000) {
         const page = await loadRawLikedTracks(100, offset);
-        tracks.push(...page.tracks);
+        for (const raw of page.tracks) {
+            const song = normalizeQqSong(raw);
+            const mediaId = String(song.sourceRef?.kind === 'online' ? song.sourceRef.mediaId : song.id);
+            if (!mediaId || seen.has(mediaId)) continue;
+            seen.add(mediaId);
+            out.push(song);
+        }
         const nextOffset = offset + page.tracks.length;
         if (page.tracks.length === 0 || (!page.more && (page.total === undefined || nextOffset >= page.total)))
             break;
         offset = nextOffset;
     }
-    return tracks
-        .map(normalizeQqSong)
+    return out;
+};
+
+const getLikedSongs = async (_userId: MediaId) => loadAllLikedSongs();
+
+const getLikedSongIds = async (_userId: MediaId): Promise<MediaId[]> => {
+    const songs = await loadAllLikedSongs();
+    return songs
         .map(item => item.sourceRef?.kind === 'online' ? item.sourceRef.mediaId : item.id)
         .filter((id): id is MediaId => id !== undefined && id !== null && id !== '');
 };
@@ -1076,7 +1149,7 @@ export const qqProvider: OnlineMusicProvider = {
             });
         },
     },
-    library: { getUserPlaylists, getUserAlbums, getLikedSongIds },
+    library: { getUserPlaylists, getUserAlbums, getLikedSongIds, getLikedSongs },
     catalog: {
         getNewReleaseCollection: getQqNewReleaseCollection,
         // 只要拿得到 songmid 就补得回 mid，所以能否导航等同于这首歌是不是 QQ 的歌。

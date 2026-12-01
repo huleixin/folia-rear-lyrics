@@ -4,14 +4,8 @@ import type { AppOverlaysModel } from '../buildAppOverlaysModel';
 import MinimalArtistLink from './MinimalArtistLink';
 import MinimalLiveLyric from './MinimalLiveLyric';
 import { MinimalArtworkFrame } from './MinimalArtwork';
-import { resolveQualityBadges } from './minimalQuality';
-import { resolvePlayingQualityLevel } from './qualityBadgeSpecs';
-import { getCatalogBadges } from '../../../../utils/catalogAudioLabels';
-import { QualityBadge } from './QualityBadge';
-import { nativeAudioSpecStore } from '../../../../services/nativeAudioElement';
 import PlayerControlIcon from '../../icons/PlayerControlIcon';
 import type { LyricData } from '../../../../types';
-import type { CatalogAudioSpec } from '../../../../types/catalogAudioSpecs';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
 import { useMinimalArtwork } from './useMinimalArtwork';
 import { useMinimalCoverTransition, type MinimalCoverSnapshot } from './useMinimalCoverTransition';
@@ -46,7 +40,6 @@ function PlayingMeter({ playing }: { playing: boolean }) {
 interface CoverSnapshot extends MinimalCoverSnapshot {
     song: CoverSong;
     audioSrc: string | null;
-    specs: readonly CatalogAudioSpec[] | null | undefined;
     artworkFailed: boolean;
     artworkImage: HTMLImageElement | null;
 }
@@ -65,25 +58,14 @@ function CoverMetadata({
     metaRef?: React.Ref<HTMLDivElement>;
 }) {
     const { t } = useTranslation();
-    // 全局音质标签：只按真实播放音质显示（Media3 规格 / 兼容通道 URL 容器）。
-    // 没有可靠信息就整个隐藏 —— 不再回退旧版半透明金色 chip，避免误导。
-    const playingQuality = useMemo(
-        () => resolvePlayingQualityLevel(snapshot.specs, snapshot.audioSrc, nativeAudioSpecStore.value),
-        [snapshot.specs, snapshot.audioSrc],
-    );
     const title = snapshot.song?.title || t('mobileLibrary.nothingPlaying');
     const artist = snapshot.song?.artist || '';
-    // Playing quality is evidence from the current stream; catalog versions remain separate facts.
-    const catalogBadges = getCatalogBadges(snapshot.song?.track ?? {}, t);
 
     return (
         <div className={className} ref={metaRef}>
             <h2 className="min-cover__title" title={title}>{title}</h2>
             <MinimalArtistLink label={artist} track={snapshot.song?.track ?? null} className="min-cover__artist" onOpen={onOpenArtist} />
             <div className="min-cover__foot">
-                {playingQuality && <QualityBadge level={playingQuality.level} size="full" labelOverride={playingQuality.labelOverride} />}
-                {catalogBadges.filter(badge => badge.id === 'dolby' || badge.id === 'dts' || badge.id === 'jyeffect' || badge.id === 'sky').map(badge =>
-                    <span key={badge.id} className="min-cover__catalog-version">{badge.label}</span>)}
                 <PlayingMeter playing={playing} />
             </div>
         </div>
@@ -120,7 +102,6 @@ export default function MinimalCoverPage({
     metaRef?: React.Ref<HTMLDivElement>;
 }) {
     const { t } = useTranslation();
-    const specs = song?.track?.catalogAudioSpecs;
     const coverUrl = song?.coverUrl ?? null;
     const artwork = useMinimalArtwork(coverUrl, song?.track);
     const songKey = song?.track ? getPlaybackSongKey(song.track) : song?.title ?? '';
@@ -132,8 +113,7 @@ export default function MinimalCoverPage({
         artworkFailed: artwork.failed,
         artworkImage: artwork.image,
         audioSrc: controls.audioSrc ?? null,
-        specs,
-    }), [songKey, coverUrl, song, artwork.source, artwork.image, artwork.failed, controls.audioSrc, specs]);
+    }), [songKey, coverUrl, song, artwork.source, artwork.image, artwork.failed, controls.audioSrc]);
     const artworkReady = artwork.source !== null || artwork.failed;
     const { current, previous } = useMinimalCoverTransition(
         latest,

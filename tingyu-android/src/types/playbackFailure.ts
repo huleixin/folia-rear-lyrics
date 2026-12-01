@@ -1,6 +1,12 @@
 import type { ReplayGainInfo } from '../types';
 import type { SkipPromptMessageKey } from './appPlayback';
-import type { OnlineProviderId, ProviderErrorCode, ProviderPlaybackAttempt } from './onlineMusic';
+import type {
+    AudioQualityFallbackReason,
+    OnlineProviderId,
+    ProviderErrorCode,
+    ProviderPlaybackAttempt,
+    ReportedAudioQuality,
+} from './onlineMusic';
 
 // src/types/playbackFailure.ts
 // 一次播放请求失败的跨层契约；与歌曲的静态可用性（ProviderSongAvailability）分开表达。
@@ -65,11 +71,21 @@ export interface PlaybackFailurePolicy {
 }
 
 export type OnlineAudioSourceResult =
-    | { kind: 'ok'; audioSrc: string; blobUrl?: string; replayGain?: ReplayGainInfo }
+    | {
+        kind: 'ok';
+        audioSrc: string;
+        blobUrl?: string;
+        replayGain?: ReplayGainInfo;
+        reportedQuality?: ReportedAudioQuality;
+        returnedQualityLabel?: string;
+        qualityFallbackReason?: AudioQualityFallbackReason;
+    }
     | { kind: 'failed'; failure: PlaybackFailure };   // 原来的 'unavailable' 改名，避免暗示“下架”
 
 export interface OnlineRecoveryOptions {
     qualityOverride?: import('./onlineMusic').AudioQualityPreference;
+    sameProvider?: boolean;
+    sourceChoice?: import('../services/onlineMusic/playbackFallback').SourceRelayChoice;
     failedSrc?: string | null;
     resumeAt?: number;
     autoplay: boolean;
@@ -79,7 +95,12 @@ export interface OnlineRecoveryOptions {
 }
 
 export type OnlineRecoveryResult =
-    | { status: 'recovered' }
+    | {
+        status: 'recovered';
+        reportedQuality?: ReportedAudioQuality;
+        returnedQualityLabel?: string;
+        qualityFallbackReason?: AudioQualityFallbackReason;
+    }
     | { status: 'stale' }          // 歌曲已切换或 audio 元素已不在：调用方什么都不做
     | { status: 'not-attempted' }  // 不适用，或这个媒体文件已经刷新过
     | { status: 'failed'; failure: PlaybackFailure };

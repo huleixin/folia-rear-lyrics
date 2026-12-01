@@ -20,6 +20,9 @@ const clampClassicWordSpacing = (value: number) => Math.min(2, Math.max(0, value
 const clampCladdaghFocusScaleRatio = (val: number) => Math.min(1.5, Math.max(0.0, val));
 const clampCladdaghRadiusScale = (val: number) => Math.min(1.5, Math.max(0.5, val));
 const clampCladdaghEllipseTiltDeg = (val: number) => Math.min(60, Math.max(0, val));
+const clampCladdaghPosition = (val: number) => Math.min(40, Math.max(-40, val));
+const clampCladdaghTranslationScale = (val: number) => Math.min(2, Math.max(0.5, val));
+const clampCladdaghTranslationLetterSpacing = (val: number) => Math.min(20, Math.max(-5, val));
 
 export const ClassicSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
     t,
@@ -1156,9 +1159,18 @@ export const CladdaghSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
         ellipseTiltDeg: clampCladdaghEllipseTiltDeg(claddaghTuning.ellipseTiltDeg ?? DEFAULT_CLADDAGH_TUNING.ellipseTiltDeg),
         showAxisLine: claddaghTuning.showAxisLine ?? DEFAULT_CLADDAGH_TUNING.showAxisLine,
         letterSpacingOffset: clampCladdaghLetterSpacingOffset(claddaghTuning.letterSpacingOffset ?? DEFAULT_CLADDAGH_TUNING.letterSpacingOffset),
+        positionX: clampCladdaghPosition(claddaghTuning.positionX ?? DEFAULT_CLADDAGH_TUNING.positionX ?? 0),
+        positionY: clampCladdaghPosition(claddaghTuning.positionY ?? DEFAULT_CLADDAGH_TUNING.positionY ?? 0),
+        showTranslation: claddaghTuning.showTranslation ?? DEFAULT_CLADDAGH_TUNING.showTranslation ?? false,
+        translationScale: clampCladdaghTranslationScale(claddaghTuning.translationScale ?? DEFAULT_CLADDAGH_TUNING.translationScale ?? 1),
+        translationLetterSpacingOffset: clampCladdaghTranslationLetterSpacing(claddaghTuning.translationLetterSpacingOffset ?? DEFAULT_CLADDAGH_TUNING.translationLetterSpacingOffset ?? 0),
     };
 
     const axisLineOptions: PresetOption<boolean>[] = useMemo(() => ([
+        { value: true, label: t('options.partitaGuideLinesOn') },
+        { value: false, label: t('options.partitaGuideLinesOff') },
+    ]), [t]);
+    const translationOptions: PresetOption<boolean>[] = useMemo(() => ([
         { value: true, label: t('options.partitaGuideLinesOn') },
         { value: false, label: t('options.partitaGuideLinesOff') },
     ]), [t]);
@@ -1265,6 +1277,99 @@ export const CladdaghSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
                     className={rangeInputClass}
                  data-settings-layout="column"/>
             </div>
+
+            <div className="space-y-2" data-settings-style='{"gap":8}' data-settings-layout="column">
+                <div className="flex items-center justify-between text-sm" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"between","font":14,"tone":"text"}' data-settings-layout="row">
+                    <span data-settings-style='{"grow":true}' data-settings-layout="wrap">{t('options.claddaghPositionX')}</span>
+                    <span className="font-mono opacity-70" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"tone":"muted"}' data-settings-layout="wrap">
+                        {(resolvedTuning.positionX ?? 0) > 0 ? '+' : ''}{Math.round(resolvedTuning.positionX ?? 0)}%
+                    </span>
+                </div>
+                <input
+                    type="range"
+                    min="-40"
+                    max="40"
+                    step="1"
+                    value={resolvedTuning.positionX ?? 0}
+                    onChange={(event) => onCladdaghTuningChange?.({ positionX: parseFloat(event.target.value) })}
+                    onPointerDown={onSliderPointerDown}
+                    onPointerUp={onSliderCommit}
+                    className={rangeInputClass}
+                 data-settings-layout="column"/>
+            </div>
+
+            <div className="space-y-2" data-settings-style='{"gap":8}' data-settings-layout="column">
+                <div className="flex items-center justify-between text-sm" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"between","font":14,"tone":"text"}' data-settings-layout="row">
+                    <span data-settings-style='{"grow":true}' data-settings-layout="wrap">{t('options.claddaghPositionY')}</span>
+                    <span className="font-mono opacity-70" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"tone":"muted"}' data-settings-layout="wrap">
+                        {(resolvedTuning.positionY ?? 0) > 0 ? '+' : ''}{Math.round(resolvedTuning.positionY ?? 0)}%
+                    </span>
+                </div>
+                <input
+                    type="range"
+                    min="-40"
+                    max="40"
+                    step="1"
+                    value={resolvedTuning.positionY ?? 0}
+                    onChange={(event) => onCladdaghTuningChange?.({ positionY: parseFloat(event.target.value) })}
+                    onPointerDown={onSliderPointerDown}
+                    onPointerUp={onSliderCommit}
+                    className={rangeInputClass}
+                 data-settings-layout="column"/>
+            </div>
+
+            <PresetGroup
+                label={t('options.claddaghShowTranslation')}
+                value={resolvedTuning.showTranslation ?? false}
+                options={translationOptions}
+                onChange={(next) => onCladdaghTuningChange?.({ showTranslation: next })}
+                isDaylight={isDaylight}
+                theme={theme}
+            />
+
+            {resolvedTuning.showTranslation && (
+                <>
+                    <div className="space-y-2" data-settings-style='{"gap":8}' data-settings-layout="column">
+                        <div className="flex items-center justify-between text-sm" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"between","font":14,"tone":"text"}' data-settings-layout="row">
+                            <span data-settings-style='{"grow":true}' data-settings-layout="wrap">{t('options.claddaghTranslationScale')}</span>
+                            <span className="font-mono opacity-70" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"tone":"muted"}' data-settings-layout="wrap">
+                                {(resolvedTuning.translationScale ?? 1).toFixed(2)}×
+                            </span>
+                        </div>
+                        <input
+                            type="range"
+                            min="0.5"
+                            max="2"
+                            step="0.05"
+                            value={resolvedTuning.translationScale ?? 1}
+                            onChange={(event) => onCladdaghTuningChange?.({ translationScale: parseFloat(event.target.value) })}
+                            onPointerDown={onSliderPointerDown}
+                            onPointerUp={onSliderCommit}
+                            className={rangeInputClass}
+                         data-settings-layout="column"/>
+                    </div>
+
+                    <div className="space-y-2" data-settings-style='{"gap":8}' data-settings-layout="column">
+                        <div className="flex items-center justify-between text-sm" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"between","font":14,"tone":"text"}' data-settings-layout="row">
+                            <span data-settings-style='{"grow":true}' data-settings-layout="wrap">{t('options.claddaghTranslationLetterSpacingOffset')}</span>
+                            <span className="font-mono opacity-70" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"tone":"muted"}' data-settings-layout="wrap">
+                                {(resolvedTuning.translationLetterSpacingOffset ?? 0) > 0 ? '+' : ''}{(resolvedTuning.translationLetterSpacingOffset ?? 0).toFixed(1)}px
+                            </span>
+                        </div>
+                        <input
+                            type="range"
+                            min="-5"
+                            max="20"
+                            step="0.5"
+                            value={resolvedTuning.translationLetterSpacingOffset ?? 0}
+                            onChange={(event) => onCladdaghTuningChange?.({ translationLetterSpacingOffset: parseFloat(event.target.value) })}
+                            onPointerDown={onSliderPointerDown}
+                            onPointerUp={onSliderCommit}
+                            className={rangeInputClass}
+                         data-settings-layout="column"/>
+                    </div>
+                </>
+            )}
         </div>
     );
 };

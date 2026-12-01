@@ -29,14 +29,20 @@ export function bindPlaybackContextIdle(context: AudioContext, elements: readonl
             }).catch(()=>{});
         },600);
     };
+    const onStateChange=()=>{if(!disposed&&audible()&&context.state==='suspended')resume();};
+    const onVisible=()=>{if(!disposed&&typeof document!=='undefined'&&document.visibilityState==='visible'&&audible()&&context.state==='suspended')resume();};
     for(const element of elements){
         element.addEventListener('play',resume);element.addEventListener('playing',resume);
         element.addEventListener('pause',pause);element.addEventListener('ended',pause);
         element.addEventListener('emptied',pause);
     }
+    context.addEventListener?.('statechange',onStateChange);
+    if(typeof document!=='undefined')document.addEventListener('visibilitychange',onVisible);
     if(!audible())pause();
     return()=>{
         disposed=true;clearTimeout(timer);
+        context.removeEventListener?.('statechange',onStateChange);
+        if(typeof document!=='undefined')document.removeEventListener('visibilitychange',onVisible);
         for(const element of elements){
             element.removeEventListener('play',resume);element.removeEventListener('playing',resume);
             element.removeEventListener('pause',pause);element.removeEventListener('ended',pause);

@@ -91,6 +91,7 @@ export const useVisualizerRendererModel = ({
         harmonySubtitleBackground: state.harmonySubtitleBackground,
         showSubtitleTranslation: state.showSubtitleTranslation,
         subtitleContentMode: state.subtitleContentMode,
+        subtitleOverlayLayout: state.subtitleOverlayLayout,
     })));
     const assets = useVisualizerAssetStore(useShallow(state => ({
         cappellaCustomEmojiImages: state.cappellaCustomEmojiImages,

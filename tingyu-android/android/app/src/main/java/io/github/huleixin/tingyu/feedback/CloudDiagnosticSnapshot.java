@@ -18,6 +18,7 @@ public final class CloudDiagnosticSnapshot {
                 JSObject result = new JSObject();
                 result.put("events", DiagnosticLog.previousSessionJsonl(160_000) + "\n" + DiagnosticLog.snapshotJsonl());
                 result.put("crashes", io.github.huleixin.tingyu.CrashDiagnostics.read(context));
+                result.put("carLyrics", io.github.huleixin.tingyu.lyrics.CarLyricsDiagnostics.snapshotJson());
                 call.resolve(result);
             } catch (Exception ignored) { call.reject("Diagnostic read failed"); }
         }); } catch (Exception ignored) { call.reject("Diagnostic reader busy"); }

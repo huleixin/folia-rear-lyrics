@@ -52,6 +52,7 @@ fun MinimalPlayerSurface(
     onCollapse: () -> Unit,
     onOpenStage: () -> Unit,
     modifier: Modifier = Modifier,
+    queueCommands: MinimalPlayerCommands = commands,
 ) {
     val state by runtime.state.collectAsState()
     val artwork by runtime.artwork.collectAsState()
@@ -64,9 +65,10 @@ fun MinimalPlayerSurface(
         ImmersivePlayerHost(state, artwork, commands, queue, active, resetToken,
             onCollapse, reportPage, { actions = true }, { onOpenTools("quality") }, Modifier,
             safeTop = safeTop,
+            queueCommands = queueCommands,
             initialPage = if (retainedPage == 1) io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Lyrics else io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Artwork)
         ImmersiveActionsSheet(actions, light, { actions = false }, onOpenStyle,
-            onOpenSleep ?: {}, onOpenTools, commands)
+            onOpenSleep ?: {}, onOpenTools, commands, state.controls.effectsOn, sleepLabel.takeIf { sleepActive }.orEmpty(), state.playback.track.key)
         return@PlayerStyleTransition
     }
     MinimalPlayerScreen(

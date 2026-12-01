@@ -18,11 +18,13 @@ public final class ResolverRegistry {
     private static final ResolverRegistry INSTANCE = new ResolverRegistry();
 
     private final List<SourceResolver> resolvers = new ArrayList<>();
+    private final PlaybackSessionRecovery recovery = new PlaybackSessionRecovery();
     private volatile OriginalPlaybackFallback fallback = new OriginalPlaybackFallback(new BackupCatalog()::search);
 
     private ResolverRegistry() {
         // 顺序即优先级：先洛雪脚本（用户真正在用的音源），再平台原版解析器，最后是
         // 没有原生等价物的兜底说明。
+        resolvers.add(new AndroidLocalResolver());
         resolvers.add(new LxNativeResolver());
         resolvers.add(QqResolver.fromCredentials());
         resolvers.add(NeteaseResolver.fromCredentials());
@@ -40,6 +42,7 @@ public final class ResolverRegistry {
     public synchronized void refresh() {
         fallback = new OriginalPlaybackFallback(new BackupCatalog()::search);
         resolvers.clear();
+        resolvers.add(new AndroidLocalResolver());
         resolvers.add(new LxNativeResolver());
         resolvers.add(QqResolver.fromCredentials());
         resolvers.add(NeteaseResolver.fromCredentials());
@@ -81,6 +84,7 @@ public final class ResolverRegistry {
      */
     public synchronized SourceResolver forTrack(NativePlaylist.Track track) {
         if (track == null) return null;
+        if ("local".equals(track.providerId)) return forProvider("local");
         SourceRouting.Kind kind = SourceRouting.kindOf(track.sourceId);
         if (kind == SourceRouting.Kind.LX) {
             // 用户选了洛雪：只有洛雪能答。脚本没装时它明确回 SCRIPT_NOT_INSTALLED，
@@ -139,16 +143,32 @@ public final class ResolverRegistry {
     public SourceResolution resolve(NativePlaylist.Track track, String quality) {
         io.github.huleixin.tingyu.playback.AudioCacheStore cache=io.github.huleixin.tingyu.playback.AudioCacheStore.peek();
         if(cache!=null&&track!=null){java.io.File file=cache.lookup(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality));if(file!=null)return cachedResult(track,quality,android.net.Uri.fromFile(file).toString(),cache.info(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality)));}
+        long sessionRevision = ResolverCredentials.revision();
         SourceResolution primary = resolvePrimary(track, quality);
+        if (primary.authRequired && track != null && SourceRouting.kindOf(track.sourceId) != SourceRouting.Kind.LX
+                && recovery.recover(track.providerId, sessionRevision, () -> recoverSession(track.providerId))) {
+            if (sessionRevision != ResolverCredentials.revision()) return primary;
+            primary = resolvePrimary(track, quality);
+        }
         if(primary.ok())bindCache(track,quality,primary);
         if(primary.ok())return primary;
-        if(track!=null&&track.sourceId.endsWith("-original-lx-fallback")&&allowsFallback(primary.reason)) {
+        SourceResolution backup = resolveBackup(track, quality);
+        if (backup.ok()) { bindCache(track,quality,backup); return backup; }
+        if(track!=null&&track.sourceId.endsWith("-original-lx-fallback")&&!primary.authRequired&&allowsLxRelay(primary.reason)) {
             SourceResolution lx=lxResolver().resolve(track,quality);if(lx.ok()){bindCache(track,quality,lx);return lx;}
         }
-        if (!allowsFallback(primary.reason)||!OriginalPlaybackFallback.eligible(track)) return primary;
-        SourceResolution backup = resolveBackup(track, quality);
-        if(backup.ok())bindCache(track,quality,backup);
-        return backup.ok() ? backup : primary;
+        return primary;
+    }
+
+    public boolean recoverQishuiPlaybackSession() {
+        return recovery.recover("qishui", ResolverCredentials.revision(), QishuiSessionRenewal::recover);
+    }
+
+    private boolean recoverSession(String provider) {
+        if ("qishui".equals(provider)) return QishuiSessionRenewal.recover();
+        if (!ResolverCredentials.refreshMatchingPlatformCookie(provider)) return false;
+        refresh();
+        return true;
     }
 
     /** Preserve the negotiated quality and backup identity when replaying private verified files. */
@@ -169,11 +189,18 @@ public final class ResolverRegistry {
         return reason==null||!reason.toLowerCase(Locale.ROOT).matches(".*(auth|forbidden|restricted|entitlement|membership|purchase|preview|region|taken.?down|copyright|vip|会员|权限|登录|下架|版权).*" );
     }
 
+    private static boolean allowsLxRelay(String reason) {
+        return reason != null && allowsFallback(reason) && reason.toLowerCase(Locale.ROOT)
+            .matches(".*(network|timeout|timed out|connection|temporarily|网络|超时).*" );
+    }
+
     /** Called on media failure too, even when the original provider keeps returning a dead URL. */
     public SourceResolution resolveBackup(NativePlaylist.Track track, String quality) {
+        if (!canTryBackup(track)) return SourceResolution.failure("backup not applicable");
         return fallback.resolve(track, quality, new OriginalPlaybackFallback.Resolver() {
             public boolean available(String provider) { return backupProviderAvailable(provider); }
             public SourceResolution resolve(NativePlaylist.Track candidate, String requested) { return resolvePrimary(candidate, requested); }
+            public List<String> providers() { return relayProviders(); }
         });
     }
 
@@ -183,8 +210,18 @@ public final class ResolverRegistry {
 
     public boolean canTryBackup(NativePlaylist.Track track) {
         return OriginalPlaybackFallback.eligible(track)
-            && ((!"qq".equals(track.providerId) && backupProviderAvailable("qq"))
-                || (!"netease".equals(track.providerId) && backupProviderAvailable("netease")));
+            && relayProviders().stream().anyMatch(provider -> !provider.equals(track.providerId) && backupProviderAvailable(provider));
+    }
+
+    private List<String> relayProviders() {
+        List<String> compatible = BackupCatalog.providers();
+        android.content.Context context = io.github.huleixin.tingyu.playback.PlaybackDiagnostics.contextOrNull();
+        if (context == null) return compatible;
+        android.content.SharedPreferences prefs = context.getSharedPreferences("source-relay", 0);
+        if (!prefs.getBoolean("official", true)) return List.of();
+        String order = prefs.getString("providers", "");
+        if (order == null || order.isEmpty()) return compatible;
+        return java.util.Arrays.stream(order.split(",")).filter(compatible::contains).distinct().collect(java.util.stream.Collectors.toList());
     }
 
     private SourceResolution resolvePrimary(NativePlaylist.Track track, String quality) {
@@ -195,6 +232,7 @@ public final class ResolverRegistry {
                 "no native resolver for provider " + track.providerId);
         }
         try {
+            if (resolver instanceof QishuiResolver) resolver = QishuiResolver.fromPlaybackSession();
             return resolver.resolve(track, quality);
         } catch (Exception error) {
             String name = error.getClass().getSimpleName();
@@ -214,6 +252,7 @@ public final class ResolverRegistry {
         if (track == null) return false;
         SourceResolver resolver = forTrack(track);
         if (resolver == null) return false;
+        if (resolver instanceof AndroidLocalResolver) return !AndroidLocalResolver.audioRef(track).isEmpty();
         // LxScriptResolver 是"明确没有原生等价物"的说明，不是可执行解析器。
         if (resolver instanceof LxScriptResolver) return false;
         // 洛雪链路：脚本没装就别接管，让它在诊断里说出 SCRIPT_NOT_INSTALLED。
@@ -245,6 +284,7 @@ public final class ResolverRegistry {
         // Fake primary resolvers must never accidentally start live catalog requests.
         fallback = new OriginalPlaybackFallback((provider, query) -> List.of());
         resolvers.clear();
+        resolvers.add(new AndroidLocalResolver());
         resolvers.add(new LxNativeResolver());
         resolvers.add(new LxScriptResolver());
     }

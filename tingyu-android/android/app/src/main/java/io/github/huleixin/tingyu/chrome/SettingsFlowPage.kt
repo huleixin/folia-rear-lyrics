@@ -1,6 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -14,9 +14,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.ScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -54,15 +58,63 @@ import androidx.compose.ui.unit.sp
 /** 设置页表面色：取自设计系统既有 token（与 NativeSettingsPage 的 SettingsCard 一致）。 */
 @Composable
 internal fun settingsFlowTheme(): TyPanelTheme {
-    val light = LocalInterfacePalette.current.light
-    return TyPanelTheme.from(LocalInterfacePalette.current).copy(
-        surface = LocalInterfacePalette.current.sheet,
-        card = LocalInterfacePalette.current.card,
-        text = LocalInterfacePalette.current.settingsInk,
-        muted = LocalInterfacePalette.current.settingsMuted,
-        accent = LocalInterfacePalette.current.settingsAccentSurface,
-        line = LocalInterfacePalette.current.border,
+    val palette = LocalInterfacePalette.current
+    return TyPanelTheme.from(palette).copy(
+        surface = palette.sheet,
+        card = palette.card,
+        text = palette.settingsInk,
+        muted = palette.settingsMuted,
+        accent = palette.ordinary.link,
+        line = palette.controlDivider,
     )
+}
+
+internal val LocalGlobalSettingsModalHostActive = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * 统一的设置弹窗内容渲染：如果语义布局的末尾节点声明了 `divider = true`（如问题反馈的底部提交栏），
+ * 则自动拆分至 `TyDialogFrame` 的固定底部操作区，中部表单独立滚动，顶部标题与关闭按钮固定。
+ */
+@Composable
+internal fun SettingsModalDialogContent(
+    modal: TySettingsPage,
+    theme: TyPanelTheme,
+    viewportWidth: Float,
+    viewportHeight: Float,
+    onAction: PageAction,
+) {
+    val rootLayout = modal.layout
+    val hasPinnedFooter = rootLayout != null &&
+        rootLayout.kind == "column" &&
+        rootLayout.children.size >= 2 &&
+        rootLayout.children.last().style.divider
+    val bodyPage = if (hasPinnedFooter) {
+        modal.copy(layout = rootLayout.copy(children = rootLayout.children.dropLast(1)))
+    } else {
+        modal
+    }
+    val footerPage = if (hasPinnedFooter) {
+        val last = rootLayout.children.last()
+        modal.copy(layout = last.copy(style = last.style.copy(divider = false)))
+    } else {
+        null
+    }
+    CompositionLocalProvider(LocalSettingsPreviewViewport provides Rect(0f, 0f, viewportWidth, viewportHeight)) {
+        TyDialogFrame(
+            theme = theme,
+            title = modal.title,
+            subtitle = modal.subtitle,
+            onClose = { onAction("dismiss", "", 0.0) },
+            settingsLayout = modal.layout != null,
+            footer = footerPage?.let { pinned ->
+                {
+                    key("${modal.key}:footer") { TySettingsContent(pinned, theme, onAction) }
+                }
+            },
+        ) {
+            key(modal.key) { TySettingsContent(bodyPage, theme, onAction) }
+        }
+    }
 }
 
 /**
@@ -75,16 +127,21 @@ internal fun SettingsFlowPage(
     flow: TySettingsPage,
     page: NativePage,
     modifier: Modifier = Modifier,
+    splitPane: Boolean = false,
+    showBack: Boolean = true,
     action: PageAction,
 ) {
     val theme = settingsFlowTheme()
+    val globalModalHosted = LocalGlobalSettingsModalHostActive.current
     val retainedModal = remember(flow.key) { androidx.compose.runtime.mutableStateOf(flow.modal) }
     val currentModal = androidx.compose.runtime.rememberUpdatedState(flow.modal)
     androidx.compose.runtime.SideEffect { if (flow.modal != null) retainedModal.value = flow.modal }
     val colors = page.surfaceColors()
     // 返回：更内层的面板/弹层各自有 BackHandler，会先吃掉；到这里才是退设置分区。
     // 当 WebView 覆盖层（如音乐平台账号页）处于前台时，不得拦截系统返回手势。
-    BackHandler(enabled = !LocalWebOverlayActive.current) { action(if (flow.modal != null) "dismiss" else "back", "", 0.0) }
+    SettingsBackHandler(enabled = !LocalWebOverlayActive.current && (!splitPane || (!globalModalHosted && flow.modal != null) || showBack), predictive = flow.modal == null && flow.backPreview) {
+        action(if (flow.modal != null) "dismiss" else "back", "", 0.0)
+    }
     val density = LocalDensity.current
     val cutouts = remember(flow.key) { SettingsPreviewCutouts() }
     val live = LocalSettingsTraceIdentity.current.liveEnabled
@@ -92,50 +149,70 @@ internal fun SettingsFlowPage(
         val viewportWidth = constraints.maxWidth.toFloat()
         val viewportHeight = constraints.maxHeight.toFloat()
         val inset = 22.dp
-        val railInset = if(LocalPadWindow.current.expanded)104.dp else 0.dp
-        val glass = rememberTyTopGlassState(estimateHeaderBottomDp = page.safeTop + 84f)
+        val railInset = if (!splitPane && LocalPadWindow.current.expanded) 104.dp else 0.dp
+        val safeTopPad = if (splitPane) (page.safeTop + if (LocalPadWindow.current.shortWindow) 14 else 20).dp else (page.safeTop + 24).dp
+        val hostBottom = with(density) { LocalNativePageBottomPx.current.toDp() }
+        val bottomPad = if (splitPane) maxOf(hostBottom, (page.safeBottom + if (LocalPadWindow.current.expanded) 96 else 36).dp) else maxOf(hostBottom, (24 + page.safeBottom).dp)
+        val glass = rememberTyTopGlassState(estimateHeaderBottomDp = safeTopPad.value + 56f)
+        val scrollState = key(flow.key) { rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) } }
+        val isScrolled by remember(scrollState) { derivedStateOf { scrollState.value > 0 } }
+        val maxDetailWidthPx = with(density) { LocalPadWindow.current.settingsDetailMaxWidth.dp.toPx() }
+        val effectiveViewportWidth = if (splitPane) minOf(viewportWidth, maxDetailWidthPx) else viewportWidth
+        val contentTopPx = with(density) { glass.contentTop.toPx() }
+        val localViewport = remember(contentTopPx, effectiveViewportWidth, viewportHeight) {
+            Rect(0f, contentTopPx, effectiveViewportWidth, viewportHeight)
+        }
+        val readOrigin = remember(glass) {
+            { androidx.compose.ui.geometry.Offset(glass.originLeftPx, glass.originTopPx.takeIf { it.isFinite() } ?: 0f) }
+        }
         Box(Modifier.fillMaxSize()) {
             TyTopGlassContentLayer(
                 glass, colors, ambientImage = null, ambientViewportHeight = null,
                 modifier = Modifier.fillMaxSize(),
-                backgroundCutout = {
-                    if (live) cutouts.path(glass.originLeftPx, glass.originTopPx.takeIf { it.isFinite() } ?: 0f, with(density) { 28.dp.toPx() }) else null
-                },
+                backgroundCutout = if (live) {
+                    { cutouts.path(glass.originLeftPx, glass.originTopPx.takeIf { it.isFinite() } ?: 0f, with(density) { 28.dp.toPx() }) }
+                } else null,
+                lightweight = true,
             ) {
-                val origin = glass.originTopPx.takeIf { it.isFinite() } ?: 0f
                 CompositionLocalProvider(
                     LocalSettingsPreviewCutouts provides cutouts,
-                    LocalSettingsPreviewViewport provides Rect(glass.originLeftPx, origin + with(density) { glass.contentTop.toPx() }, glass.originLeftPx + viewportWidth, origin + viewportHeight),
+                    LocalSettingsPreviewViewport provides localViewport,
+                    LocalSettingsPreviewOrigin provides readOrigin,
                 ) {
                 key(flow.key) { TySettingsPageView(
                     page = flow,
                     theme = theme,
                     modifier = Modifier.fillMaxSize().padding(start=railInset),
                     contentTop = glass.contentTop,
-                    bottomPadding = (24 + page.safeBottom).dp,
+                    bottomPadding = bottomPad,
+                    scrollState = scrollState,
                     onAction = action,
                 ) } }
             }
-            TyTopGlassSurface(glass, colors)
+            TyTopGlassSurface(glass, colors, blurAllowed = isScrolled, lightweight = true)
             // 顶栏清晰层：返回 + 标题。绘制在玻璃之上，只吃自己的点击。
             TyTopGlassForeground {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = inset + railInset, end = inset, top = (page.safeTop + 24).dp, bottom = 20.dp)
-                        .heightIn(min = 40.dp)
-                        .onGloballyPositioned { glass.reportHeader(it.positionInWindow().y, it.size.height) },
+                        .padding(start = inset + railInset, end = inset, top = safeTopPad, bottom = 16.dp)
+                        .onGloballyPositioned { coords ->
+                            glass.reportHeader(coords.positionInWindow().y, coords.size.height)
+                        }
+                        .heightIn(min = 40.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .semantics { contentDescription = "返回" }
-                            .chromeClickable(role = Role.Button, scaleTo = .94f) { action("back", "", 0.0) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PageIcon("chevron-left", topGlassForegroundColor(theme.text, LocalInterfacePalette.current.topInk), Modifier.size(24.dp))
+                    if (showBack) {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .semantics { contentDescription = "返回" }
+                                .chromeClickable(role = Role.Button, scaleTo = .94f) { action("back", "", 0.0) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PageIcon("chevron-left", topGlassForegroundColor(theme.text, LocalInterfacePalette.current.topInk), Modifier.size(22.dp))
+                        }
                     }
                     Text(
                         flow.title.ifBlank { page.title },
@@ -145,29 +222,27 @@ internal fun SettingsFlowPage(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 10.dp).weight(1f),
+                        modifier = Modifier.padding(start = if (showBack) 8.dp else 0.dp).weight(1f),
                     )
                     flow.headerActions.forEach { id -> flow.nodes.firstOrNull { it.id == id }?.let { node ->
-                        Box(Modifier.then(if(node.icon.isBlank())Modifier.widthIn(min=40.dp,max=112.dp).height(40.dp).padding(horizontal=6.dp)else Modifier.size(40.dp)).clip(RoundedCornerShape(999.dp))
+                        val headerActionInk = topGlassForegroundColor(theme.text, LocalInterfacePalette.current.topInk)
+                        Box(Modifier.then(if(node.icon.isBlank())Modifier.widthIn(min=44.dp,max=112.dp).height(44.dp).padding(horizontal=8.dp)else Modifier.size(44.dp)).clip(RoundedCornerShape(999.dp))
                             .semantics { contentDescription = node.title }
                             .chromeClickable(enabled = !node.disabled) { action(TySettingEvent.action(node.action), "", 0.0) }, contentAlignment = Alignment.Center) {
-                            if(node.icon.isNotBlank())PageIcon(node.icon,theme.text,Modifier.size(20.dp))
-                            else Text(node.title,color=theme.text,fontSize=12.sp,maxLines=1)
+                            if(node.icon.isNotBlank())PageIcon(node.icon,headerActionInk,Modifier.size(20.dp))
+                            else Text(node.title,color=headerActionInk,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=1)
                         }
                     } }
                 }
             }
-            TyPanelOverlay(flow.modal != null, LocalInterfacePalette.current.light, onClose = { action("dismiss", "", 0.0) }) {
-                (flow.modal ?: retainedModal.value)?.let { modal ->
-                    // Retain pixels for exit, not authority to act on a closed/replaced form.
-                    val modalAction: PageAction = { name, text, value ->
-                        if (currentModal.value?.key == modal.key) action(name, text, value)
-                    }
-                    // Modal layouts need the same native viewport width for responsive rules.
-                    CompositionLocalProvider(LocalSettingsPreviewViewport provides Rect(0f, 0f, viewportWidth, viewportHeight)) {
-                        TyDialogFrame(theme, modal.title, modal.subtitle, onClose = { modalAction("dismiss", "", 0.0) }, settingsLayout = modal.layout != null) {
-                            key(modal.key) { TySettingsContent(modal, theme, modalAction) }
+            if (!globalModalHosted) {
+                TyPanelOverlay(flow.modal != null, LocalInterfacePalette.current.light, onClose = { action("dismiss", "", 0.0) }) {
+                    (flow.modal ?: retainedModal.value)?.let { modal ->
+                        // Retain pixels for exit, not authority to act on a closed/replaced form.
+                        val modalAction: PageAction = { name, text, value ->
+                            if (currentModal.value?.key == modal.key) action(name, text, value)
                         }
+                        SettingsModalDialogContent(modal, theme, viewportWidth, viewportHeight, modalAction)
                     }
                 }
             }

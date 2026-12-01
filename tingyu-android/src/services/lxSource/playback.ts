@@ -2,23 +2,28 @@ import type { SongResult } from '../../types';
 import { OnlineProviderError, type AudioQualityPreference, type OmniAudioSource } from '../../types/onlineMusic';
 import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 import { noteOnlinePlaybackOutcome } from '../../utils/onlinePlaybackDiagnostics';
-import { lxQualityAttempts, LX_QUALITIES, validateRemoteUrl } from './contract';
+import { useLxSourceStore } from '../../stores/useLxSourceStore';
+import { lxQualityAttempts, lxScriptRevision, LX_QUALITIES, validateRemoteUrl } from './contract';
 import { prepareLxAudio } from './media';
 import { enabledLxScripts } from './selection';
 import type { LxScript } from './contract';
 import { lxPlatformFor } from './selection';
 import { matchLxCatalogSong } from './catalogMatch';
 import { buildLxMusicInfo } from './musicInfo';
-import { withLxRuntime, waitForLxReady } from './session';
-import { classifyLx, noteLx, redactLx } from './diagnostics';
+import { withLxRuntime, waitForLxReady, releaseIdleLxRuntime } from './session';
+import { classifyLx, noteLx, redactLx, lxUserMessage } from './diagnostics';
+import { playbackUrlIdentity } from '../onlineMusic/playbackFallback';
 
 // src/services/lxSource/playback.ts
-async function resolveScript(song:SongResult,quality:AudioQualityPreference,script:LxScript,deadline:number,budget:{remaining:number}):Promise<OmniAudioSource|null>{
+async function resolveScript(song:SongResult,quality:AudioQualityPreference,script:LxScript,deadline:number,budget:{remaining:number},
+    isCurrent:()=>boolean,excludedUrls?:ReadonlySet<string>):Promise<OmniAudioSource|null>{
     const ref=getPlaybackSourceRef(song);
     if(ref.kind!=='online')return null;
-    return withLxRuntime(async(active,state,current)=>{
+    return withLxRuntime(async(active,state,assertRevision)=>{
+        const current=()=>{assertRevision();if(!isCurrent())throw new DOMException('Playback changed','AbortError');};
         try{
             const declared=await waitForLxReady(active,Math.min(15000,deadline-Date.now()));current();
+            useLxSourceStore.getState().updateScriptStatus(script.id,{state:'ready'});
             if(!Object.keys(declared).some(source=>source!=='local'))return null;
             const preferred=state.policy.preferredSource;
             if(preferred&&!declared[preferred])throw Error('所选音源不支持默认播放来源，请选择其他来源');
@@ -41,9 +46,21 @@ async function resolveScript(song:SongResult,quality:AudioQualityPreference,scri
                             const value=await active.request({source,action:'musicUrl',info:{type,musicInfo:buildLxMusicInfo(candidate,source,capabilities[source])}},Math.min(15000,remaining));
                             current();if(typeof value!=='string')throw Error('音源未返回有效播放地址');
                             const remote=validateRemoteUrl(value),url=await prepareLxAudio(remote);current();
-                            noteLx('resolved','resolve',`source=${source} negotiated=${type} verified=false attempts=${12-budget.remaining}`);
+                            if(excludedUrls?.has(playbackUrlIdentity(url))||excludedUrls?.has(playbackUrlIdentity(remote)))throw Error('音频地址已失效');
+                            noteLx('resolved','resolve',`source=${source} negotiated=${type} verified=false`);
                             noteOnlinePlaybackOutcome({stage:'resolve',outcome:'ok',providerId:ref.providerId,mediaId:ref.mediaId,quality,kind:`lx:${source}`});
-                            return {provenance:{scriptId:script.id,scriptVersion:script.version,providerId:target.kind==='online'?target.providerId:ref.providerId,mediaId:target.kind==='online'?target.mediaId:ref.mediaId},url,fetchedAt:Date.now(),quality:(['standard','high','lossless','hires'] as const)[LX_QUALITIES.indexOf(type)],qualityVerified:false};
+                            const resolvedTier=(['standard','high','lossless','hires'] as const)[LX_QUALITIES.indexOf(type)];
+                            const requestedTier=(['standard','high','lossless','hires'] as const)[Math.min(3,Math.max(0,['standard','high','lossless','hires'].indexOf(quality)<0?3:['standard','high','lossless','hires'].indexOf(quality)))];
+                            const downgraded=LX_QUALITIES.indexOf(type)<['standard','high','lossless','hires'].indexOf(requestedTier);
+                            return {
+                                provenance:{scriptId:script.id,scriptName:script.name,scriptVersion:script.version,providerId:target.kind==='online'?target.providerId:ref.providerId,mediaId:target.kind==='online'?target.mediaId:ref.mediaId},
+                                playbackCandidate: candidate,
+                                url,fetchedAt:Date.now(),quality:resolvedTier,
+                                // flac24bit 只是请求档位，未经过原生音轨解码确认前不直接标为已确认的 Hi-Res
+                                reportedQuality:resolvedTier==='hires'?undefined:resolvedTier,
+                                qualityVerified:false,
+                                ...(downgraded?{qualityFallbackReason:'unsupported' as const}:{}),
+                            };
                         }catch(error){current();lastError=error;noteLx('attempt',classifyLx(error),error);if(active.isClosed)throw error;}
                     }
                 }
@@ -55,19 +72,58 @@ async function resolveScript(song:SongResult,quality:AudioQualityPreference,scri
             if((error as Error)?.name==='AbortError')throw error;
             noteLx('failed',classifyLx(error),error);
             const detail=redactLx(error);
-            throw new OnlineProviderError('unavailable',detail,ref.providerId,undefined,undefined,undefined,{userMessage:detail||'自定义源未能提供播放地址，请更换音源或恢复原音源'});
+            throw new OnlineProviderError('unavailable',detail,ref.providerId,undefined,undefined,undefined,{userMessage:lxUserMessage(error)});
         }
     },script);
 }
 
-export async function resolveLxSource(song:SongResult,quality:AudioQualityPreference):Promise<OmniAudioSource|null>{
-    const scripts=enabledLxScripts(),deadline=Date.now()+65000,budget={remaining:12};
+const cooldowns = new Map<string,{revision:string;until:number}>();
+export async function resolveLxSource(song:SongResult,quality:AudioQualityPreference,scriptId?: string,
+    isCurrent=()=>true,excludedUrls?:ReadonlySet<string>):Promise<OmniAudioSource|null>{
+    const state=useLxSourceStore.getState();
+    const scripts=scriptId ? state.scripts.filter(script=>state.extensionEnabled&&!script.disabled&&script.id===scriptId)
+        : enabledLxScripts();
+    const deadline=Date.now()+20000;
+    const relayAttempts: NonNullable<OmniAudioSource['relayAttempts']>=[];
     let last:unknown;
+    const taskId=crypto.randomUUID();
+    noteLx('relay-start','resolve',`task=${taskId} applicable=${scripts.length}`);
     for(const script of scripts){
-        if(Date.now()>=deadline||budget.remaining<=0)break;
-        try {const source=await resolveScript(song,quality,script,deadline,budget);if(source)return source;}
-        catch(error){if((error as Error)?.name==='AbortError')throw error;last=error;}
+        if(!isCurrent())throw new DOMException('Playback changed','AbortError');
+        if(Date.now()>=deadline)break;
+        if (Object.keys(script.capabilities).length===1&&script.capabilities.local) continue;
+        const revision=lxScriptRevision(script);
+        const cooldown=cooldowns.get(script.id);
+        if(!scriptId&&cooldown?.revision===revision&&cooldown.until>Date.now())continue;
+        const before=useLxSourceStore.getState().scriptStatus[script.id]?.state;
+        if(before!=='ready')useLxSourceStore.getState().updateScriptStatus(script.id,{state:'initializing'});
+        const attemptStarted=Date.now();
+        noteLx('relay-attempt','resolve',`task=${taskId} script=${script.id}`);
+        try {
+            const source=await resolveScript(song,quality,script,scripts.length>1?Math.min(deadline,Date.now()+7000):deadline,
+                {remaining:scripts.length>1?3:12},isCurrent,excludedUrls);
+            if(source){
+                noteLx('relay-success','resolve',`task=${taskId} script=${script.id} ms=${Date.now()-attemptStarted}`);
+                cooldowns.delete(script.id);
+                return relayAttempts.length ? {...source,relayAttempts:[...relayAttempts,{source:script.name,result:'已取得音频'}]} : source;
+            }
+        } catch(error) {
+            if((error as Error)?.name==='AbortError')throw error;
+            last=error;
+            const reason=classifyLx(error);
+            const initialized=useLxSourceStore.getState().scriptStatus[script.id]?.state==='ready';
+            const summary=reason==='security'?'网络安全限制':reason==='dns'?'DNS解析失败':reason==='connection'?'服务器连接失败':reason==='timeout'?'请求超时':!initialized?'初始化失败':reason==='invalid-url'?'音频地址不可用':'未能提供当前歌曲';
+            relayAttempts.push({source:script.name,result:summary});
+            noteLx('relay-failed',reason,`task=${taskId} script=${script.id} category=${reason} ms=${Date.now()-attemptStarted}`);
+            releaseIdleLxRuntime(script.id);
+            useLxSourceStore.getState().updateScriptStatus(script.id,{state:initialized?'ready':'failed',lastFailure:summary});
+            if(!initialized){
+                if(cooldowns.size>=32)cooldowns.delete(cooldowns.keys().next().value!);
+                cooldowns.set(script.id,{revision,until:Date.now()+60_000});
+            }
+        }
     }
+    noteLx('relay-end','resolve',`task=${taskId} result=unavailable attempts=${relayAttempts.length} deadlineReached=${Date.now()>=deadline}`);
     if(last)throw last;
     return null;
 }

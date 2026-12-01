@@ -8,7 +8,10 @@ const SNAPSHOT_VERSION = 1;
 const SNAPSHOT_CACHE_NAME = 'user_home_snapshot';
 // Serialize writes and logout removal per provider so an earlier write cannot resurrect a cleared account.
 const pendingWrites = new Map<string, Promise<unknown>>();
-function enqueueSnapshotWrite<T>(providerId: string, write: () => Promise<T>): Promise<T> {
+const pendingReads = new Map<OnlineProviderId, Promise<ProviderAccountSnapshot | null>>();
+function enqueueSnapshotWrite<T>(providerId: OnlineProviderId, write: () => Promise<T>): Promise<T> {
+    // A read that started before this mutation must not hydrate the old account.
+    pendingReads.delete(providerId);
     const task = (pendingWrites.get(providerId) ?? Promise.resolve()).catch(() => undefined).then(write);
     pendingWrites.set(providerId, task);
     void task.finally(() => {
@@ -33,10 +36,9 @@ export const getProviderAccountSnapshotCacheKey = (providerId: OnlineProviderId)
     getProviderCacheKey(providerId, SNAPSHOT_CACHE_NAME)
 );
 
-export const loadProviderAccountSnapshot = async (
+const readProviderAccountSnapshot = async (
     providerId: OnlineProviderId,
 ): Promise<ProviderAccountSnapshot | null> => {
-    await pendingWrites.get(providerId)?.catch(() => undefined);
     const cached = await getFromCache<ProviderAccountSnapshot>(getProviderAccountSnapshotCacheKey(providerId));
     if (!cached || cached.version !== SNAPSHOT_VERSION || !cached.user) return null;
     if (!Array.isArray(cached.collections) || !Array.isArray(cached.likedSongIds)) return null;
@@ -47,6 +49,23 @@ export const loadProviderAccountSnapshot = async (
     // 缓存可能是上一版本、另一台设备或被改坏的文件写的。坏元素单独剔除就够了，
     // 为一个空字符串丢掉整份快照会让首页白屏到刷新结束。
     return { ...snapshot, likedSongIds: snapshot.likedSongIds.filter(isUsableMediaId) };
+};
+
+export const loadProviderAccountSnapshot = (
+    providerId: OnlineProviderId,
+): Promise<ProviderAccountSnapshot | null> => {
+    const current = pendingReads.get(providerId);
+    if (current) return current;
+
+    const task: Promise<ProviderAccountSnapshot | null> = (pendingWrites.get(providerId) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => pendingReads.get(providerId) === task ? readProviderAccountSnapshot(providerId) : null)
+        .then(snapshot => pendingReads.get(providerId) === task ? snapshot : loadProviderAccountSnapshot(providerId))
+        .finally(() => {
+            if (pendingReads.get(providerId) === task) pendingReads.delete(providerId);
+        });
+    pendingReads.set(providerId, task);
+    return task;
 };
 
 export const saveProviderAccountSnapshot = async (

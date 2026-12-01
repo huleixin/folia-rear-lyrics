@@ -104,3 +104,4 @@ app/src/main/res/xml/config.xml
 
 # Temporary inputs created by scripts/generate-android-assets.mjs
 .asset-staging/
+.kotlin/

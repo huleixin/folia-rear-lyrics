@@ -5,11 +5,13 @@ import { useMobileLibraryStore } from '../stores/useMobileLibraryStore';
 import { isLocalPlaybackSong, isNavidromePlaybackSong } from '../utils/appPlaybackGuards';
 import { recordLocalSongPlay } from '../services/localPlayHistory';
 import { useDiscoveryListening } from './useDiscoveryListening';
+import { useAnonymousListeningTelemetry } from '../utils/anonymousListeningTelemetry';
 
 // src/hooks/useMobileListeningHistory.ts
 // Subscribe to discrete playback changes, not a clock; remains active while the original stage is open.
 export const useMobileListeningHistory = () => {
     useDiscoveryListening();
+    useAnonymousListeningTelemetry();
     useEffect(() => {
         const record = () => {
             const state = usePlaybackStore.getState();

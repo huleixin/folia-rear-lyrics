@@ -330,10 +330,10 @@ function createSessionRepository() {
     const native = getNativeSecureAuth();
     if (native) void native.setSecureItem({ key, value }).catch(() => {});
   };
-  const mirrorRemove = (key) => {
+  const mirrorRemove = (key, manualLogout) => {
     const native = getNativeSecureAuth();
     if (native && typeof native.removeSecureItem === 'function') {
-      void native.removeSecureItem({ key }).catch(() => {});
+      void native.removeSecureItem({ key, manualLogout }).catch(() => {});
     }
   };
   const hydrate = () => {
@@ -358,7 +358,8 @@ function createSessionRepository() {
           const sessRes = await native.getSecureItem({ key: SESSION_KEY });
           const nativeRaw = sessRes?.value;
           const nativeParsed = readSessionRecord(nativeRaw);
-          if (nativeParsed && !localParsed) {
+          if (nativeParsed && (!localParsed || (nativeParsed.userId === localParsed.userId
+              && Number(nativeParsed.nativeRenewedAt || 0) > Number(localParsed.nativeRenewedAt || 0)))) {
             current = nativeParsed;
             loaded = true;
             storage.set(SESSION_KEY, serializeSession(nativeParsed));
@@ -383,6 +384,19 @@ function createSessionRepository() {
     get deviceId() { return deviceId; },
     get revision() { return revision; },
     hydrate,
+    async readNativeRenewal() {
+      const native = getNativeSecureAuth();
+      if (!native || !current) return;
+      const started = revision;
+      try {
+        const saved = readSessionRecord((await native.getSecureItem({ key: SESSION_KEY }))?.value);
+        if (revision !== started || saved?.userId !== current?.userId
+          || !(Number(saved?.nativeRenewedAt || 0) > Number(current?.nativeRenewedAt || 0))) return;
+        current = saved;
+        revision += 1;
+        storage.set(SESSION_KEY, serializeSession(saved));
+      } catch { /* Existing session remains usable if the native bridge is unavailable. */ }
+    },
     get() {
       if (!loaded) {
         loaded = true;
@@ -412,7 +426,7 @@ function createSessionRepository() {
       current = null;
       revision += 1;
       storage.remove(SESSION_KEY);
-      mirrorRemove(SESSION_KEY);
+      mirrorRemove(SESSION_KEY, reason === 'manual-logout');
       sessionDiagnostics.hasPersistedSession = false;
       sessionDiagnostics.sessionSchemaValid = false;
       sessionDiagnostics.expiresRemainingMs = null;
@@ -1107,6 +1121,7 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
   }
   async function renew() {
     await sessions.hydrate();
+    await sessions.readNativeRenewal();
     const old = sessions.get();
     if (!old) {
       sessionDiagnostics.loginCheckResult = 'anonymous';
@@ -1133,6 +1148,24 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
       const renewTicket = async () => {
         if (revision !== sessions.revision) return false;
         sessionDiagnostics.renewAttempted = true;
+        const native = getNativeSecureAuth();
+        if (typeof native?.recoverQishuiPlaybackSession === 'function') {
+          try {
+            const result = await native.recoverQishuiPlaybackSession();
+            if (revision !== sessions.revision) return false;
+            await sessions.readNativeRenewal();
+            if (sessions.get()?.userId !== old.userId) return false;
+            const saved = sessions.get();
+            if (!result?.recovered && saved?.ticket === candidate.ticket) {
+              throw new QishuiError('network', 'Qishui authorization could not be refreshed');
+            }
+            revision = sessions.revision;
+            candidate = saved;
+            return true;
+          } catch (error) {
+            if (error?.code !== 'UNIMPLEMENTED') throw error;
+          }
+        }
         let access = { access_code: candidate.accessCode, open_id: candidate.openId, expires_time: candidate.expiresAt };
         if (candidate.expiresAt < Date.now() + 3600000) {
           const result = await http(query(`https://open.qishui.com${QISHUI_PREFIX}/access/code/refresh/`, { access_code: candidate.accessCode }, candidate.deviceId || sessions.deviceId));
@@ -1177,10 +1210,16 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
     }
   }
   return {
-    async start() {
+    async start() { return step('qr-code', async () => {
       clean(); pending.clear();
       const mine = ++generation;
-      const result = await http(`https://open.douyin.com/oauth/get_qrcode/?${new URLSearchParams(qrParams())}`);
+      const url = `https://open.douyin.com/oauth/get_qrcode/?${new URLSearchParams(qrParams())}`;
+      let result;
+      try { result = await http(url); }
+      catch (error) {
+        if (!(error instanceof QishuiError) || error.code !== 'network' || mine !== generation) throw error;
+        result = await http(url);
+      }
       const data = result.data.data;
       if (!data?.token || !data.qrcode) throw new QishuiError('invalid-response', 'QR code is missing');
       if (mine !== generation) throw new QishuiError('unavailable', 'Sign-in was cancelled');
@@ -1188,7 +1227,7 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
       pending.set(key, { token: data.token, qr: `data:image/png;base64,${data.qrcode}`, expires: Date.now() + QR_TTL_MS });
       log('[Qishui] Sign-in QR created');
       return { key };
-    },
+    }); },
     qr(key) {
       clean();
       const value = pending.get(key);
@@ -1331,6 +1370,7 @@ function createQishuiApi(sessions) {
           case 'lyrics': data = (await catalog.track(p.id)).display_info?.lyric_info || {}; break;
           case 'audio': {
             if (!['standard', 'high', 'lossless', 'hires'].includes(raw.quality)) throw new QishuiError('invalid-response', 'Invalid Qishui audio quality');
+            await client.sessions.readNativeRenewal();
             data = await resolveAudio(client, await catalog.track(p.id), raw.quality);
             break;
           }

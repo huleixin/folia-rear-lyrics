@@ -3,7 +3,9 @@ import { kugouCatalogAudioFields } from './catalogAudioSpecs';
 import { KUGOU_PLAYLIST_PAGE_SIZE, readKugouPlaylistInClientOrder } from './kugouPlaylistOrder';
 import {
     OnlineProviderError,
+    type AudioQualityFallbackReason,
     type AudioQualityPreference,
+    type ReportedAudioQuality,
     type ChorusRange,
     type JsonValue,
     type MediaId,
@@ -23,6 +25,7 @@ import { hasRenderableLyrics } from '../../utils/lyrics/validity';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { decibelsToLinearPeak, toFiniteNumber } from '../../utils/replayGain';
 import { createProviderSongMetadata } from '../../utils/songMetadata';
+import { isAndroidNativeRuntime } from '../../utils/platform';
 import {
     buildKugouLyricSearchQuery,
     normalizeSongTitleForLyricSearch,
@@ -38,7 +41,7 @@ import {
     requestKugouLegacyPlayInfo,
 } from './kugouTransport';
 
-// src/services/onlineMusic/kugouProvider.ts
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 
 /** 一次取链的总预算：超过就认输并报错，别把播放器无限期挂在加载态。 */
 const KUGOU_PLAY_TOTAL_BUDGET_MS = 25000;
@@ -206,9 +209,7 @@ const kugouArtistNameOf = (entry: any): string => {
 /**
  * 歌手 id。
  *
- * `allowGenericId` 只对 `singerinfo` 为真：那一类的 `id` 就是作者 id；
- * 而 `Singers` 里的 `id` 语义不同，老实现刻意不用它，这里保持一致（否则会把歌手的
- * 内部序号当成作者 id，挂上一条指错的 catalogRef）。
+ * 搜索的 `Singers`、歌单的 `singerinfo` 及安卓桥的 `artists` 使用作者 ID。
  */
 const kugouArtistIdOf = (entry: any, allowGenericId: boolean): MediaId | undefined => {
     const base = kugouArtistBaseOf(entry);
@@ -240,7 +241,7 @@ const normalizeArtists = (raw: any) => {
         const value = raw?.[key];
         if (value === undefined || value === null) continue;
         const list = Array.isArray(value) ? value : [value];
-        const allowGenericId = key === 'singerinfo';
+        const allowGenericId = key === 'singerinfo' || key === 'Singers' || key === 'artists';
         const artists = list
             .map((entry, index) => {
                 const authorId = kugouArtistIdOf(entry, allowGenericId);
@@ -253,10 +254,20 @@ const normalizeArtists = (raw: any) => {
                 };
             })
             .filter(artist => artist.name);
+        if (artists.length === 1 && !artists[0].catalogRef) {
+            const id = valueOf(raw, 'singerId', 'singerid', 'SingerId', 'artistId');
+            const ref = catalogRef('artist', id);
+            if (ref) return [{ ...artists[0], id, catalogRef: ref }];
+        }
         if (artists.length > 0) return artists;
     }
     const names = kugouArtistStringOf(raw)
         .split(/[、,&/]/).map(name => name.trim()).filter(Boolean);
+    if (names.length === 1) {
+        const id = valueOf(raw, 'singerId', 'singerid', 'SingerId', 'artistId');
+        const ref = catalogRef('artist', id);
+        if (ref) return [{ id, name: names[0], catalogRef: ref }];
+    }
     return names.map((name, index) => ({ id: `kugou-artist-${index}-${name}`, name }));
 };
 
@@ -418,6 +429,7 @@ const createKugouRecommendationCollection = (
         trackCount: songs.length,
         providerData: {
             virtualRecommendation: true,
+            recommendationKind: 'dynamic_card',
             cardId: card.id,
         },
     };
@@ -695,9 +707,10 @@ type KugouUserCollectionType = 'playlist' | 'album';
 // Distinguishes KuGou's mixed user-library response before normalizing collection ids.
 const getKugouUserCollectionType = (raw: any): KugouUserCollectionType => {
     const source = Number(valueOf(raw, 'source'));
-    return source === 2 || valueOf(raw, 'musiclib_id', 'musicLibId') !== undefined
-        ? 'album'
-        : 'playlist';
+    if (source === 2 || String(valueOf(raw, 'musiclib_id', 'musicLibId') ?? '').trim()) return 'album';
+    const albumId = valueOf(raw, 'album_id', 'albumid', 'albumId', 'AlbumID');
+    const playlistId = valueOf(raw, 'global_collection_id', 'globalCollectionId', 'gid', 'listid', 'list_id', 'specialid', 'special_id');
+    return String(albumId ?? '').trim() && !String(playlistId ?? '').trim() ? 'album' : 'playlist';
 };
 
 const isKugouOwnedPlaylist = (raw: any): boolean => {
@@ -756,14 +769,41 @@ const normalizeKugouSearchSongs = (rawItems: any[]): UnifiedSong[] => {
 };
 
 const qualityValue = (quality: AudioQualityPreference): string => ({
-    standard: '128', high: '320', lossless: 'flac', hires: 'high',
-})[quality];
+    standard: '128',
+    high: '320',
+    lossless: 'flac',
+    hires: 'high',
+    master: 'high',
+    jyeffect: 'viper_clear',
+    atmos_master: 'high',
+    sky: 'viper_atmos',
+    vivid: 'viper_atmos',
+    dolby: 'viper_atmos',
+})[quality] ?? '320';
 
 const QUALITY_FALLBACKS: Record<AudioQualityPreference, AudioQualityPreference[]> = {
     standard: ['standard'],
     high: ['high', 'standard'],
     lossless: ['lossless', 'high', 'standard'],
     hires: ['hires', 'lossless', 'high', 'standard'],
+    master: ['hires', 'lossless', 'high', 'standard'],
+    jyeffect: ['jyeffect', 'hires', 'lossless', 'high', 'standard'],
+    atmos_master: ['hires', 'lossless', 'high', 'standard'],
+    sky: ['sky', 'hires', 'lossless', 'high', 'standard'],
+    vivid: ['sky', 'hires', 'lossless', 'high', 'standard'],
+    dolby: ['sky', 'hires', 'lossless', 'high', 'standard'],
+};
+
+const returnedKugouQuality = (level: unknown): ReportedAudioQuality | undefined => {
+    switch (level) {
+        case 'standard': return 'standard';
+        case 'exhigh': case 'high': return 'high';
+        case 'lossless': return 'lossless';
+        case 'hires': return 'hires';
+        case 'jyeffect': case 'viper_clear': return 'jyeffect';
+        case 'sky': case 'viper_atmos': return 'sky';
+        default: return undefined;
+    }
 };
 
 const qualityFallbacks = (quality: AudioQualityPreference): AudioQualityPreference[] => QUALITY_FALLBACKS[quality];
@@ -1144,7 +1184,8 @@ export const kugouProvider: OnlineMusicProvider = {
         async getAudioSource(song, quality) {
             const sourceRef = song.sourceRef?.kind === 'online' ? song.sourceRef : null;
             const hash = String(sourceRef?.providerData?.hash || sourceRef?.mediaId || song.kgHash || song.id).toUpperCase();
-            const qualities = sourceRef?.variant === 'cloud' ? [quality] : qualityFallbacks(quality);
+            const targetQuality = resolvePlatformTargetQuality('kugou', quality);
+            const qualities = sourceRef?.variant === 'cloud' ? [targetQuality] : qualityFallbacks(targetQuality);
             const albumId = String(sourceRef?.providerData?.albumId || '');
             const albumAudioId = String(sourceRef?.providerData?.albumAudioId || '');
             // 每档音质最多两种请求变体，桥侧单次请求最坏也要十几秒：不加总预算的话，一首取不到
@@ -1219,11 +1260,18 @@ export const kugouProvider: OnlineMusicProvider = {
                                 variant: requestVariant.name,
                                 quality: candidateQuality,
                             });
+                            const reportedQuality = returnedKugouQuality(valueOf(data, 'level') ?? valueOf(response, 'level')) ?? candidateQuality;
+                            const fallbackReason: AudioQualityFallbackReason | undefined = isQualityDowngraded(targetQuality, reportedQuality)
+                                ? 'unsupported'
+                                : undefined;
                             return {
                                 // Preserve the upstream candidate here; the shared playback transport normalizes its scheme.
                                 url,
                                 fetchedAt: Date.now(),
-                                quality: candidateQuality,
+                                quality: reportedQuality,
+                                requestedQuality: targetQuality,
+                                reportedQuality,
+                                ...(fallbackReason ? { qualityFallbackReason: fallbackReason } : {}),
                                 ...(replayGain ? { replayGain } : {}),
                             };
                         }
@@ -1299,6 +1347,9 @@ export const kugouProvider: OnlineMusicProvider = {
                             url: legacyUrl,
                             fetchedAt: Date.now(),
                             quality: 'standard',
+                            reportedQuality: 'standard',
+                            requestedQuality: targetQuality,
+                            ...(isQualityDowngraded(targetQuality, 'standard') ? { qualityFallbackReason: 'unsupported' as const } : {}),
                         };
                     }
                     const legacyStatus = valueOf(legacyResponse, 'status') ?? valueOf(dataOf(legacyResponse), 'status');
@@ -1484,6 +1535,18 @@ export const kugouProvider: OnlineMusicProvider = {
         canResolveSongCatalogRefs: song => Boolean(getKugouCatalogLookupId(song)),
         resolveSongCatalogRefs: resolveKugouSongCatalogRefs,
         async getPlaylistTracks(id, limit, offset, collection) {
+            const chartMatch = String(id ?? '').match(/^chart:(\d{1,10})$/);
+            if (chartMatch) {
+                const requestLimit = Math.min(Math.max(1, limit), KUGOU_MAX_PAGE_SIZE);
+                const page = Math.floor(offset / requestLimit) + 1;
+                const response = await requestKugou('rank_song', {
+                    rankid: chartMatch[1],
+                    page,
+                    pagesize: requestLimit,
+                });
+                const items = listOf(response).map(normalizeKugouSong);
+                return pageOf(items, response, requestLimit, offset);
+            }
             const recommendationPage = await getKugouRecommendationPage(collection, limit, offset);
             if (recommendationPage) return recommendationPage;
 
@@ -1523,6 +1586,24 @@ export const kugouProvider: OnlineMusicProvider = {
         },
         async getPlaylistDetail(id, existingCollection) {
             if (existingCollection && isKugouVirtualRecommendation(existingCollection)) return existingCollection;
+            const chartMatch = String(id ?? '').match(/^chart:(\d{1,10})$/);
+            if (chartMatch) {
+                if (existingCollection && existingCollection.providerId === 'kugou' && existingCollection.id === String(id)) {
+                    return existingCollection;
+                }
+                const infoRes = await requestKugou('rank_info', { rankid: chartMatch[1] });
+                const info = dataOf(infoRes);
+                return {
+                    providerId: 'kugou',
+                    id: String(id),
+                    type: 'playlist',
+                    name: String(info?.rankname || existingCollection?.name || `酷狗排行榜 #${chartMatch[1]}`),
+                    ...(info?.imgurl ? { coverUrl: String(info.imgurl) } : {}),
+                    description: String(info?.intro || existingCollection?.description || '').trim(),
+                    isOwned: false,
+                    providerData: { rankid: chartMatch[1] },
+                };
+            }
 
             const response = await requestKugou('playlist_detail', { ids: String(id) });
             const data = dataOf(response);
@@ -1630,11 +1711,13 @@ export const kugouProvider: OnlineMusicProvider = {
         },
         async getRecommendedCollections(limit) {
             const pagesize = Math.min(Math.max(Math.floor(limit) || KUGOU_RECOMMENDATION_PAGE_SIZE, 1), KUGOU_RECOMMENDATION_PAGE_SIZE);
+            const failures: unknown[] = [];
             const collections = await Promise.all(KUGOU_RECOMMENDATION_CARDS.map(async card => {
                 try {
                     const { response, songs } = await getKugouRecommendationCard(card.id, pagesize);
                     return songs.length > 0 ? createKugouRecommendationCollection(card, response, songs) : null;
                 } catch (error) {
+                    failures.push(error);
                     console.warn('[KugouProvider] recommendation-card:failed', {
                         cardId: card.id,
                         error: error instanceof Error ? error.message : String(error),
@@ -1642,7 +1725,9 @@ export const kugouProvider: OnlineMusicProvider = {
                     return null;
                 }
             }));
-            return collections.filter((collection): collection is ProviderCollection => Boolean(collection));
+            const available = collections.filter((collection): collection is ProviderCollection => Boolean(collection));
+            if (!available.length && failures.length) throw failures[0];
+            return available;
         },
         async getHistoryEntries() {
             const response = await requestKugou('everyday_history', { mode: 'list' });

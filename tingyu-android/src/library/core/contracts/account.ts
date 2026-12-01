@@ -4,6 +4,7 @@ import type {
     OnlineProviderId,
     ProviderAccountSummary,
     ProviderCapabilities,
+    ProviderLoginForm,
     QrLoginFailureKind,
     QrLoginMethod,
     QrLoginState,
@@ -28,6 +29,7 @@ import type { LibraryHomeMessage } from './homeModel';
 export type LibraryLoginPhase =
     | 'resolving-methods'
     | 'choosing-method'
+    | 'form'
     | 'loading'
     | QrLoginState['state'];
 
@@ -199,7 +201,7 @@ export type LibrarySwitchCancelResult =
  * 之后的扫码进度（含要码失败 start-error）都在快照里。superseded：登录方式还没解析完就有更新的 startLogin。
  */
 export type LibraryStartLoginResult =
-    | { status: 'started'; providerId: OnlineProviderId; sessionId: number; step: 'choosing-method' | 'qr' }
+    | { status: 'started'; providerId: OnlineProviderId; sessionId: number; step: 'choosing-method' | 'form' | 'qr' }
     | { status: 'superseded'; providerId: OnlineProviderId }
     | { status: 'unavailable'; providerId: OnlineProviderId; reason: LibraryProviderUnavailableReason };
 
@@ -271,6 +273,8 @@ export interface LibraryAccountController {
     selectLoginMethod(methodId: string): Promise<LibraryLoginRequestResult>;
     /** 保留已选的登录方式重新要码。 */
     retryLogin(): Promise<LibraryLoginRequestResult>;
+    /** 提交表单式登录（账号密码等字段）并完成账户刷新与切换确认。 */
+    submitFormLogin?(providerId: OnlineProviderId, values: Record<string, string>): Promise<LibraryLoginCompletion>;
     /** 停轮询、keyed 取消会话、清快照。 */
     closeLogin(): LibraryLoginCloseResult;
     /** 只在 backend.canRestart 时；恢复运行后自动要码。 */
@@ -291,6 +295,8 @@ export interface LibraryAccountController {
 export type LibraryAccountAuthPort = {
     /** 没有 auth 的 provider 回空数组。 */
     resolveQrLoginMethods(providerId: OnlineProviderId): Promise<QrLoginMethod[]>;
+    getLoginForm?(providerId: OnlineProviderId): ProviderLoginForm | null;
+    submitLoginForm?(providerId: OnlineProviderId, values: Record<string, string>): Promise<unknown>;
     createQrLogin(providerId: OnlineProviderId, methodId?: string): Promise<{ key: string; imageUrl: string }>;
     checkQrLogin(providerId: OnlineProviderId, key: string): Promise<QrLoginState>;
     /** 只释放这一把 key，幂等；调用方 fire-and-forget。 */

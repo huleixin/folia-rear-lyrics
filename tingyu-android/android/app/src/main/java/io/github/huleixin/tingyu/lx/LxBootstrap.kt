@@ -65,6 +65,7 @@ object LxBootstrap {
     // Serialize the entire options object: QuickJS binding objects are not JSONObject.
     const promise=http(String(url),JSON.stringify(options||{}),id).then(text=>{
       const response=JSON.parse(text);
+      if (typeof response.hostError === 'string') throw Error(response.hostError);
       if(response.binary)response.body=new Uint8Array(response.body);
       return response;
     });

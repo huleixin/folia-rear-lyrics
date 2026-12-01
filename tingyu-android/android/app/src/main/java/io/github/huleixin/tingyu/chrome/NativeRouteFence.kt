@@ -15,3 +15,12 @@ internal class NativeRouteFence {
 }
 internal fun webOwnsRoutePixels(route:String,overlay:Boolean,exiting:Boolean)=
     overlay||exiting||route in setOf("stage","web","settings")
+
+// Keep this decision out of the large Scene subcomposition. The shipped 421 dex
+// reused the route-result register for the collapse guard, making visibility false.
+internal fun webSurfaceVisible(route:String, overlay:Boolean, exiting:Boolean,
+    minimalCollapse:Boolean, composeMinimal:Boolean, minimalBound:Boolean):Boolean {
+    if (minimalCollapse) return false
+    if (composeMinimal && minimalBound) return false
+    return webOwnsRoutePixels(route,overlay,exiting)
+}

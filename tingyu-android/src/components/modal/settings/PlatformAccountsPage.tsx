@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { ArrowLeft, CheckCircle2, AlertCircle, UserRound, LogOut, RefreshCw, LogIn, ChevronRight, KeyRound } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, AlertCircle, UserRound, LogOut, RefreshCw, LogIn, ChevronRight, KeyRound, Loader2 } from 'lucide-react';
 import { omni } from '../../../services/onlineMusic/omni';
+import { isAuthRequiredFailure } from '../../../services/onlineMusic/loginStatusFailure';
 import { useOnlineProviderAccountStore, type OnlineProviderAccountState } from '../../../stores/useOnlineProviderAccountStore';
 import { clearProviderAccountSnapshot, loadProviderAccountSnapshot, saveProviderAccountSnapshot } from '../../../services/onlineMusic/providerAccountCache';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { registerModalBack, runTopModalBack } from '../../../services/modalBackStack';
-import type { OnlineProviderId, QrLoginMethod } from '../../../types/onlineMusic';
+import { OnlineProviderError, type OnlineProviderId, type ProviderLoginForm, type QrLoginMethod } from '../../../types/onlineMusic';
+import { useTranslation } from 'react-i18next';
+import { fnMusicBridgeStatus } from '../../../services/onlineMusic/fnmusic/fnmusicTransport';
 import MobileSheet from '../../shared/MobileSheet';
 import { useLiquidReduced } from '../../shared/useLiquidReduced';
 import { TY_DURATION, TY_EASE } from '../../shared/motionTokens';
 import { useSheetThemeTokens } from '../../../library/suites/mobile/native/sheetThemeTokens';
+import { handleSettingsPaneBack } from './settingsSplitNavigation';
 import qqIcon from '../../../assets/providers/qq.svg';
 import wechatIcon from '../../../assets/providers/wechat.svg';
 
@@ -22,6 +26,8 @@ const BRAND_STYLES: Record<string, { bg: string; fg: string; abbr: string }> = {
     kugou: { bg: '#0C84FF', fg: '#FFFFFF', abbr: '酷' },
     bodian: { bg: '#5B6CFF', fg: '#FFFFFF', abbr: '波' },
     qishui: { bg: '#00C2B3', fg: '#FFFFFF', abbr: '汽' },
+    fnmusic: { bg: '#2563EB', fg: '#FFFFFF', abbr: '飞' },
+    appleMusic: { bg: '#FA243C', fg: '#FFFFFF', abbr: 'A' },
 };
 
 export type AccountDisplayPhase = 'resolving' | 'authenticated' | 'network-error' | 'auth-required' | 'anonymous';
@@ -31,53 +37,80 @@ export function resolveAccountDisplayState(account: OnlineProviderAccountState |
     statusText: string;
     buttonLabel: string;
     isLoggedIn: boolean;
+    canManage: boolean;
 } {
+    const cachedName = account?.user
+        ? (account.user.nickname || String(account.user.id ?? '') || '已登录')
+        : '';
     if (!account || account.hydration === 'loading' || account.status === 'unknown') {
         return {
             phase: 'resolving',
-            statusText: '正在恢复登录状态…',
-            buttonLabel: '恢复中',
-            isLoggedIn: false,
+            statusText: cachedName ? `${cachedName} · 校验中` : '正在校验登录状态',
+            buttonLabel: cachedName ? '管理' : '校验中',
+            isLoggedIn: Boolean(cachedName),
+            canManage: Boolean(cachedName),
         };
     }
     if (account.status === 'authenticated' && account.user) {
-        const displayName = account.user.nickname || String(account.user.id ?? '') || '已登录';
         if (account.freshness === 'error') {
             return {
                 phase: 'network-error',
-                statusText: `${displayName} · 网络异常，暂时无法验证`,
+                statusText: `${cachedName} · 网络异常`,
                 buttonLabel: '管理',
                 isLoggedIn: true,
+                canManage: true,
+            };
+        }
+        if (account.freshness === 'refreshing') {
+            return {
+                phase: 'resolving',
+                statusText: `${cachedName} · 校验中`,
+                buttonLabel: '管理',
+                isLoggedIn: true,
+                canManage: true,
             };
         }
         return {
             phase: 'authenticated',
-            statusText: displayName,
+            statusText: cachedName,
             buttonLabel: '管理',
             isLoggedIn: true,
+            canManage: true,
         };
     }
     if (account.error === 'auth-required') {
         return {
             phase: 'auth-required',
-            statusText: '授权已失效，请重新扫码',
-            buttonLabel: '重新授权',
+            statusText: '凭证过期，请重登',
+            buttonLabel: '重登',
             isLoggedIn: false,
+            canManage: true,
         };
     }
     if (account.status === 'error' || account.freshness === 'error') {
         return {
             phase: 'network-error',
-            statusText: '网络异常，暂时无法验证登录状态',
-            buttonLabel: '重试校验',
+            statusText: '网络异常，校验失败',
+            buttonLabel: '管理',
             isLoggedIn: false,
+            canManage: true,
+        };
+    }
+    if (account.freshness === 'refreshing') {
+        return {
+            phase: 'resolving',
+            statusText: '正在校验登录状态',
+            buttonLabel: '校验中',
+            isLoggedIn: false,
+            canManage: false,
         };
     }
     return {
         phase: 'anonymous',
-        statusText: '未登录（可使用公开推荐与搜索）',
+        statusText: '未登录 · 可用公开内容',
         buttonLabel: '登录',
         isLoggedIn: false,
+        canManage: false,
     };
 }
 
@@ -95,6 +128,7 @@ export function qrMethodPrompt(providerId: OnlineProviderId, method?: QrLoginMet
     if (providerId === 'kugou') return '请使用酷狗音乐 App 扫码授权';
     if (providerId === 'bodian') return '请使用波点音乐 App 扫码授权';
     if (providerId === 'qishui') return '请使用抖音 / 汽水音乐 App 扫码授权';
+    if (providerId === 'appleMusic') return '请在弹出的 Apple 页面中完成登录';
     return '请使用对应平台 App 扫码授权';
 }
 
@@ -106,11 +140,12 @@ export function selectQrLoginStep(methods: readonly QrLoginMethod[]):
 }
 
 export default function PlatformAccountsPage({ onClose }: { onClose: () => void }) {
+    const { t } = useTranslation();
     const tokens = useSheetThemeTokens();
     const reduced = useLiquidReduced();
     const accounts = useOnlineProviderAccountStore(s => s.accounts);
     useSyncExternalStore(omni.subscribeProviders, omni.getProviderRegistryVersion);
-    const providers = omni.getProviderSummaries();
+    const providers = omni.getProviderSummaries().filter(provider => provider.requiresAccount !== false);
     const fromIndex = useSettingsModalStore(s => s.settingsModalState.returnToIndex);
     const [closing, setClosing] = useState(false);
     const closingRef = useRef(false);
@@ -118,8 +153,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const commitBack = useCallback(() => {
         if (closedRef.current) return;
         closedRef.current = true;
-        if (fromIndex) useSettingsModalStore.getState().returnSettingsToIndex();
-        else onClose();
+        handleSettingsPaneBack(fromIndex, onClose);
     }, [fromIndex, onClose]);
     const back = useCallback(() => {
         if (closingRef.current || closedRef.current) return;
@@ -143,6 +177,10 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const [managingId, setManagingId] = useState<OnlineProviderId | null>(null);
     const [confirmLogoutId, setConfirmLogoutId] = useState<OnlineProviderId | null>(null);
     const [methodPicker, setMethodPicker] = useState<{ providerId: OnlineProviderId; methods: readonly QrLoginMethod[] } | null>(null);
+    const [formLogin, setFormLogin] = useState<{ providerId: OnlineProviderId; form: ProviderLoginForm } | null>(null);
+    const [formValues, setFormValues] = useState<Record<string, string>>({});
+    const [formErrorKey, setFormErrorKey] = useState<string | null>(null);
+    const [formBusy, setFormBusy] = useState(false);
     const [qrLogin, setQrLogin] = useState<{
         providerId: OnlineProviderId;
         key: string;
@@ -190,10 +228,18 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const refreshProviderAccount = async (providerId: OnlineProviderId) => {
         setNotice('');
         setBusyId(providerId);
+        const store = useOnlineProviderAccountStore.getState();
+        const prevAccount = store.accounts[providerId];
+        const prevUser = prevAccount?.user ?? null;
+        store.updateAccount(providerId, { freshness: 'refreshing' });
         try {
             const user = await omni.getLoginStatus(providerId);
             if (!user) {
-                setNotice(`${omni.getProviderLabel(providerId, false)}登录状态已失效，请重新授权`);
+                await Promise.allSettled([omni.signInRanOut?.(providerId), clearProviderAccountSnapshot(providerId)]);
+                store.clearAccount(providerId, prevUser ? 'auth-required' : undefined);
+                setNotice(prevUser
+                    ? `${omni.getProviderLabel(providerId, false)} 登录凭证已过期，请重登`
+                    : `${omni.getProviderLabel(providerId, false)} 当前未登录`);
                 return false;
             }
             const capabilities = omni.getProviderCapabilities(providerId);
@@ -203,7 +249,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             const likedSongIds = capabilities.likes
                 ? await omni.getProviderLikedSongIds(providerId, user.id).catch(() => [])
                 : [];
-            useOnlineProviderAccountStore.getState().updateAccount(providerId, {
+            store.updateAccount(providerId, {
                 status: 'authenticated',
                 user,
                 collections,
@@ -216,13 +262,44 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             await saveProviderAccountSnapshot(providerId, { user, collections, likedSongIds }).catch(() => {});
             setNotice(`${omni.getProviderLabel(providerId, false)}登录状态已刷新`);
             return true;
-        } catch {
-            setNotice(`${omni.getProviderLabel(providerId, false)}网络异常，暂时无法刷新`);
+        } catch (error) {
+            if (isAuthRequiredFailure(error)) {
+                await Promise.allSettled([omni.signInRanOut?.(providerId), clearProviderAccountSnapshot(providerId)]);
+                store.clearAccount(providerId, prevUser ? 'auth-required' : undefined);
+                setNotice(`${omni.getProviderLabel(providerId, false)}登录凭证已过期，请重新登录`);
+                return false;
+            }
+            // 临时网络异常或伴生窗口尚未就绪：绝不清除已有登录凭证与缓存。
+            store.updateAccount(providerId, {
+                status: prevUser ? 'authenticated' : 'error',
+                hydration: 'ready',
+                freshness: 'error',
+                error: 'network',
+            });
+            setNotice(`${omni.getProviderLabel(providerId, false)}网络异常，暂时无法验证，已保留原有状态`);
             return false;
         } finally {
             setBusyId(null);
         }
     };
+
+    const refreshProviderAccountRef = useRef(refreshProviderAccount);
+    refreshProviderAccountRef.current = refreshProviderAccount;
+
+    useEffect(() => {
+        const handleAppleWindowClosed = () => {
+            const active = activeQrRef.current;
+            if (active?.providerId === 'appleMusic') {
+                activeQrRef.current = null;
+                qrTokenRef.current += 1;
+                setQrLogin(null);
+                void omni.cancelQrLogin('appleMusic', active.key).catch(() => {});
+                void refreshProviderAccountRef.current('appleMusic');
+            }
+        };
+        window.addEventListener('tingyu-apple-music-window-closed', handleAppleWindowClosed);
+        return () => window.removeEventListener('tingyu-apple-music-window-closed', handleAppleWindowClosed);
+    }, []);
 
     const beginQrSession = async (
         providerId: OnlineProviderId,
@@ -240,7 +317,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 if (qr?.key) void omni.cancelQrLogin(providerId, qr.key).catch(() => {});
                 return;
             }
-            if (!qr?.key || !qr?.imageUrl) {
+            const usesWindow = omni.usesLoginWindow(providerId);
+            if (!qr?.key || (!qr?.imageUrl && !usesWindow)) {
                 const recovered = await refreshProviderAccount(providerId);
                 if (!recovered) {
                     setNotice(`${omni.getProviderLabel(providerId, false)}暂未返回二维码，请重试`);
@@ -256,7 +334,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 method,
                 canReturnToMethods,
                 methods,
-                statusText: '等待扫码',
+                statusText: usesWindow ? '请在弹出的 Apple 窗口中登录，密码只会交给 Apple。' : '等待扫码',
                 expired: false,
             });
             const poll = async () => {
@@ -321,7 +399,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             if (!options?.forceLogin) {
                 const currentAccount = useOnlineProviderAccountStore.getState().accounts[providerId];
                 const currentPhase = resolveAccountDisplayState(currentAccount).phase;
-                if (currentPhase === 'resolving' || currentPhase === 'network-error') {
+                if (currentPhase === 'resolving') {
                     const recovered = await omni.getLoginStatus(providerId).catch(() => null);
                     if (recovered) {
                         const snapshot = await loadProviderAccountSnapshot(providerId).catch(() => null);
@@ -345,6 +423,23 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                         return;
                     }
                 }
+            }
+            const loginForm = omni.getLoginForm(providerId);
+            if (loginForm) {
+                setFormErrorKey(null);
+                setFormValues({});
+                setFormLogin({ providerId, form: loginForm });
+                if (providerId === 'fnmusic') {
+                    void fnMusicBridgeStatus().then(status => {
+                        if (!status) return;
+                        setFormValues(prev => ({
+                            base: prev.base || status.base || '',
+                            username: prev.username || status.username || '',
+                            password: prev.password || '',
+                        }));
+                    }).catch(() => {});
+                }
+                return;
             }
             const methods = await omni.resolveQrLoginMethods(providerId);
             const step = selectQrLoginStep(methods);
@@ -376,8 +471,65 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
         }
     };
 
-    const managingAccount = managingId ? accounts[managingId] : undefined;
+    const submitFormLogin = async () => {
+        if (!formLogin || formBusy) return;
+        const canSubmit = formLogin.form.fields.every(f => !f.required || Boolean((formValues[f.key] ?? '').trim()));
+        if (!canSubmit) return;
+        setFormBusy(true);
+        setFormErrorKey(null);
+        try {
+            await omni.submitLoginForm(formLogin.providerId, formValues);
+            await refreshProviderAccount(formLogin.providerId);
+            setFormLogin(null);
+        } catch (error) {
+            const code = error instanceof OnlineProviderError ? error.code : null;
+            setFormErrorKey(code ? formLogin.form.errorKeys?.[code] ?? 'login.formErrorUnknown' : 'login.formErrorUnknown');
+        } finally {
+            setFormBusy(false);
+        }
+    };
 
+    const formLoginSheet = formLogin ? (
+        <MobileSheet
+            title={`登录 ${omni.getProviderLabel(formLogin.providerId, false)}`}
+            subtitle={formLogin.form.noteKey ? t(formLogin.form.noteKey) : undefined}
+            onClose={() => { if (!formBusy) setFormLogin(null); }}
+        >
+            <div className="flex flex-col gap-3 py-1">
+                {formLogin.form.fields.map(field => (
+                    <label key={field.key} className="block text-[13px]" style={{ color: tokens.muted }}>
+                        <span>{field.labelKey ? t(field.labelKey) : (field.label ?? field.key)}</span>
+                        <input
+                            type={field.type === 'text' ? 'text' : field.type}
+                            value={formValues[field.key] ?? ''}
+                            onChange={e => setFormValues(prev => ({ ...prev, [field.key]: e.target.value }))}
+                            placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder}
+                            disabled={formBusy}
+                            className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-[14px] outline-none"
+                            style={{ background: tokens.cardBg, color: tokens.text, border: `1px solid ${tokens.border}` }}
+                        />
+                    </label>
+                ))}
+                {formErrorKey && (
+                    <div className="rounded-xl px-3 py-2 text-[12px] text-red-500" style={{ background: 'var(--ty-ui-danger-surface)', color: 'var(--ty-ui-danger)' }}>
+                        {t(formErrorKey)}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    disabled={formBusy || !formLogin.form.fields.every(f => !f.required || Boolean((formValues[f.key] ?? '').trim()))}
+                    onClick={() => void submitFormLogin()}
+                    className="mt-1 w-full rounded-full py-2.5 text-[14px] font-semibold disabled:opacity-45"
+                    style={{ background: tokens.primaryBtnBg, color: tokens.primaryBtnText }}
+                >
+                    {formBusy ? '正在登录…' : (formLogin.form.submitLabelKey ? t(formLogin.form.submitLabelKey) : '登录')}
+                </button>
+            </div>
+        </MobileSheet>
+    ) : null;
+
+    const managingAccount = managingId ? accounts[managingId] : undefined;
+    const managingDisplay = managingId ? resolveAccountDisplayState(managingAccount) : null;
     return createPortal(
         <motion.div
             initial={reduced ? false : { x: '100%', opacity: 0.92 }}
@@ -386,7 +538,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 ? { duration: TY_DURATION.panelExit, ease: TY_EASE.exit }
                 : { duration: TY_DURATION.slow, ease: TY_EASE.emphasized }}
             onAnimationComplete={finishClose}
-            className="fixed inset-0 overflow-y-auto"
+            className="fixed inset-0 overflow-hidden"
             style={{
                 zIndex: 136,
                 background: tokens.pageBg,
@@ -399,12 +551,13 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
         >
             <div
                 style={{
+                    height: '100%', overflowY: 'auto', overscrollBehavior: 'contain',
                     paddingLeft: 'max(20px, var(--folia-main-inset-left, env(safe-area-inset-left, 0px)))',
                     paddingRight: 'max(20px, var(--folia-main-inset-right, env(safe-area-inset-right, 0px)))',
                 }}
             >
                 {/* 二级顶部栏：高度 56dp，标题 22sp */}
-                <div className="flex items-center" style={{ height: 56 }}>
+                <div className="flex items-center" style={{ height: 56, position: 'sticky', top: 0, zIndex: 2, background: tokens.pageBg }}>
                     <button
                         type="button"
                         aria-label="返回"
@@ -443,21 +596,23 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                         const account = accounts[provider.providerId];
                         const display = resolveAccountDisplayState(account);
                         const loggedIn = display.isLoggedIn;
-                        const expired = display.phase === 'auth-required' || display.phase === 'network-error';
+                        const canManage = display.canManage;
+                        const warningState = display.phase === 'auth-required' || display.phase === 'network-error';
                         const brand = BRAND_STYLES[provider.providerId] ?? { bg: tokens.accent, fg: '#FFFFFF', abbr: provider.displayName.slice(0, 1) };
                         const label = omni.getProviderLabel(provider.providerId, false);
                         const statusText = display.statusText;
+                        const primaryStyle = !loggedIn && display.phase !== 'network-error';
 
                         return (
                             <div
                                 key={provider.providerId}
-                                className="flex items-center justify-between px-4"
+                                className="flex items-center justify-between px-4 py-2.5"
                                 style={{
                                     minHeight: 72,
                                     borderTop: idx > 0 ? `1px solid ${tokens.border}` : 'none',
                                 }}
                             >
-                                <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
+                                <div className="flex items-center gap-3 min-w-0 flex-1 pr-3">
                                     {loggedIn && account?.user?.avatarUrl ? (
                                         <img
                                             src={account.user.avatarUrl}
@@ -476,10 +631,11 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-1.5">
                                             <span className="truncate font-semibold" style={{ fontSize: 15 }}>{label}</span>
-                                            {loggedIn && <CheckCircle2 size={14} color="#12B76A" className="shrink-0" />}
-                                            {!loggedIn && expired && <AlertCircle size={14} color="#F59E0B" className="shrink-0" />}
+                                            {loggedIn && !warningState && <CheckCircle2 size={14} color="var(--ty-ui-success, #12B76A)" className="shrink-0" />}
+                                            {warningState && <AlertCircle size={14} color="var(--ty-ui-warning, #F59E0B)" className="shrink-0" />}
+                                            {!loggedIn && display.phase === 'resolving' && <Loader2 size={13} className="animate-spin shrink-0 opacity-70" />}
                                         </div>
-                                        <div className="truncate mt-0.5" style={{ fontSize: 12, color: tokens.muted }}>
+                                        <div className="mt-0.5 leading-snug break-words" style={{ fontSize: 12, color: tokens.muted }}>
                                             {statusText}
                                         </div>
                                     </div>
@@ -488,18 +644,22 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                 <button
                                     type="button"
                                     disabled={busyId === provider.providerId}
-                                    onClick={() => loggedIn ? setManagingId(provider.providerId) : void startProviderLogin(provider.providerId)}
+                                    onClick={() => (canManage && display.phase !== 'auth-required')
+                                        ? setManagingId(provider.providerId)
+                                        : void startProviderLogin(provider.providerId, { forceLogin: display.phase === 'auth-required' })}
                                     className="flex items-center justify-center shrink-0 disabled:opacity-50"
-                                    style={{ minHeight: 48, minWidth: 64 }}
+                                    style={{ minHeight: 48, minWidth: 72 }}
                                 >
                                     <span
-                                        className="flex items-center justify-center px-3.5 rounded-full"
+                                        className="inline-flex items-center justify-center rounded-full whitespace-nowrap"
                                         style={{
+                                            width: 72,
                                             height: 32,
+                                            padding: '0 8px',
                                             fontSize: 13,
                                             fontWeight: 600,
-                                            background: loggedIn ? tokens.secondaryBtnBg : tokens.primaryBtnBg,
-                                            color: loggedIn ? tokens.secondaryBtnText : tokens.primaryBtnText,
+                                            background: primaryStyle ? tokens.primaryBtnBg : tokens.secondaryBtnBg,
+                                            color: primaryStyle ? tokens.primaryBtnText : tokens.secondaryBtnText,
                                         }}
                                     >
                                         {busyId === provider.providerId ? '处理中' : display.buttonLabel}
@@ -539,15 +699,23 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                             )}
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                    <span className="truncate font-semibold" style={{ fontSize: 15 }}>
-                                        {managingAccount?.user?.nickname || String(managingAccount?.user?.id ?? '') || '已授权账号'}
+                                    <span className="font-semibold leading-snug" style={{ fontSize: 15 }}>
+                                        {managingAccount?.user
+                                            ? (managingAccount.user.nickname || String(managingAccount.user.id ?? '') || '已授权账号')
+                                            : (managingDisplay?.phase === 'network-error' ? '暂未验证登录状态' : '登录状态异常')}
                                     </span>
-                                    <CheckCircle2 size={14} color="#12B76A" className="shrink-0" />
+                                    {managingDisplay?.phase === 'network-error' || managingDisplay?.phase === 'auth-required'
+                                        ? <AlertCircle size={14} color="var(--ty-ui-warning, #F59E0B)" className="shrink-0" />
+                                        : <CheckCircle2 size={14} color="var(--ty-ui-success, #12B76A)" className="shrink-0" />}
                                 </div>
-                                <div className="truncate mt-0.5" style={{ fontSize: 12, color: tokens.muted }}>
-                                    {managingAccount?.lastUpdatedAt
-                                        ? `最近同步：${new Date(managingAccount.lastUpdatedAt).toLocaleString()}`
-                                        : '已登录'}
+                                <div className="mt-0.5 leading-snug break-words" style={{ fontSize: 12, color: tokens.muted }}>
+                                    {managingDisplay?.phase === 'network-error'
+                                        ? (managingAccount?.user ? '网络异常，暂时无法验证（已保留本地凭证）' : '当前网络异常，可选择重新校验或直接重新登录')
+                                        : managingDisplay?.phase === 'auth-required'
+                                            ? '登录凭证已过期，请重新登录或退出清理'
+                                            : managingAccount?.lastUpdatedAt
+                                                ? `最近同步：${new Date(managingAccount.lastUpdatedAt).toLocaleString()}`
+                                                : '已登录'}
                                 </div>
                             </div>
                         </div>
@@ -567,8 +735,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                     <RefreshCw size={20} color={tokens.accent} />
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    <div className="font-medium" style={{ fontSize: 15 }}>刷新登录状态</div>
-                                    <div className="truncate" style={{ fontSize: 12, color: tokens.muted }}>同步账号信息、歌单及收藏</div>
+                                    <div className="font-medium" style={{ fontSize: 15 }}>重新校验</div>
+                                    <div className="leading-snug" style={{ fontSize: 12, color: tokens.muted }}>重新验证登录状态并同步歌单收藏</div>
                                 </div>
                                 <ChevronRight size={18} color={tokens.muted} className="shrink-0" />
                             </button>
@@ -583,27 +751,31 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                     <KeyRound size={20} color={tokens.accent} />
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    <div className="font-medium" style={{ fontSize: 15 }}>重新授权</div>
-                                    <div className="truncate" style={{ fontSize: 12, color: tokens.muted }}>重新验证当前平台账号</div>
+                                    <div className="font-medium" style={{ fontSize: 15 }}>
+                                        {managingAccount?.user ? '重新授权' : '重新登录'}
+                                    </div>
+                                    <div className="leading-snug" style={{ fontSize: 12, color: tokens.muted }}>直接打开登录流程，不因校验失败阻塞</div>
                                 </div>
                                 <ChevronRight size={18} color={tokens.muted} className="shrink-0" />
                             </button>
 
-                            <button
-                                type="button"
-                                onClick={() => { const id = managingId; setManagingId(null); void startProviderLogin(id, { forceLogin: true }); }}
-                                className="flex items-center gap-3 w-full text-left"
-                                style={{ minHeight: 60, padding: '10px 16px', borderTop: `1px solid ${tokens.border}` }}
-                            >
-                                <span className="flex items-center justify-center shrink-0" style={{ width: 24, height: 24 }}>
-                                    <LogIn size={20} color={tokens.accent} />
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                    <div className="font-medium" style={{ fontSize: 15 }}>切换账号</div>
-                                    <div className="truncate" style={{ fontSize: 12, color: tokens.muted }}>使用其他账号登录</div>
-                                </div>
-                                <ChevronRight size={18} color={tokens.muted} className="shrink-0" />
-                            </button>
+                            {managingAccount?.user && (
+                                <button
+                                    type="button"
+                                    onClick={() => { const id = managingId; setManagingId(null); void startProviderLogin(id, { forceLogin: true }); }}
+                                    className="flex items-center gap-3 w-full text-left"
+                                    style={{ minHeight: 60, padding: '10px 16px', borderTop: `1px solid ${tokens.border}` }}
+                                >
+                                    <span className="flex items-center justify-center shrink-0" style={{ width: 24, height: 24 }}>
+                                        <LogIn size={20} color={tokens.accent} />
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="font-medium" style={{ fontSize: 15 }}>切换账号</div>
+                                        <div className="leading-snug" style={{ fontSize: 12, color: tokens.muted }}>使用其他账号登录</div>
+                                    </div>
+                                    <ChevronRight size={18} color={tokens.muted} className="shrink-0" />
+                                </button>
+                            )}
                         </div>
 
                         {/* 独立危险操作卡片 */}
@@ -686,6 +858,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 </MobileSheet>
             )}
 
+            {formLoginSheet}
             {qrLogin && (
                 <MobileSheet
                     title={qrLogin.method
@@ -700,12 +873,22 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                     }}
                 >
                     <div className="flex flex-col items-center py-3 gap-3">
-                        <img
-                            src={qrLogin.imageUrl}
-                            alt="登录二维码"
-                            className="rounded-2xl bg-white p-2"
-                            style={{ width: 200, height: 200, objectFit: 'contain' }}
-                        />
+                        {qrLogin.imageUrl ? (
+                            <img
+                                src={qrLogin.imageUrl}
+                                alt="登录二维码"
+                                className="rounded-2xl bg-white p-2"
+                                style={{ width: 200, height: 200, objectFit: 'contain' }}
+                            />
+                        ) : (
+                            <div
+                                className="rounded-2xl flex flex-col items-center justify-center gap-2 p-4 text-center"
+                                style={{ width: 200, height: 140, background: tokens.cardBg, border: `1px solid ${tokens.border}` }}
+                            >
+                                <Loader2 className="animate-spin opacity-70" size={26} />
+                                <span className="text-[12px] opacity-75">正在等待登录确认…</span>
+                            </div>
+                        )}
                         <p className="text-[13px] m-0 font-medium" style={{ color: qrLogin.expired ? '#EF4444' : tokens.muted }}>
                             {qrLogin.statusText}
                         </p>

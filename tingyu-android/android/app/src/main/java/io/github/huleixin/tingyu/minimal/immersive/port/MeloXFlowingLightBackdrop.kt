@@ -698,6 +698,10 @@ internal fun MeloXFlowingLightBackdrop(
             }
         }
 
+        // Preserve sampled hues while ensuring white lyrics stay readable on pale artwork.
+        val average = currentAverage[0]
+        val brightness = average.red * .2126f + average.green * .7152f + average.blue * .0722f
+        drawRect(Color.Black.copy(alpha = ((brightness - .28f) * .65f).coerceIn(0f, .38f)))
         // MeloX keeps the lower control region darker for white text/controls.
         drawRect(
             brush = Brush.verticalGradient(

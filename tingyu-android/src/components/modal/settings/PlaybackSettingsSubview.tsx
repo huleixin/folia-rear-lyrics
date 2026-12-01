@@ -14,8 +14,12 @@ import { SettingsAnchor } from './navigation/SettingsAnchorContext';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
 import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
+import { usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { useOnlineProviderAccountStore } from '../../../stores/useOnlineProviderAccountStore';
 import { isNeteaseScrobbleReady } from '../../../services/onlineMusic/playbackReportGate';
+import { isAndroidNativeRuntime } from '../../../utils/platform';
+import { chromeNative } from '../../../services/nativeChrome';
+import SourceRelaySettingsSection from './SourceRelaySettingsSection';
 
 // src/components/modal/settings/PlaybackSettingsSubview.tsx
 // Playback behavior and output-device settings extracted from the global settings modal.
@@ -25,6 +29,7 @@ interface MediaDevicesWithAudioOutput extends MediaDevices {
 }
 
 type PlaybackSettingsSubviewProps = {
+    scopes?: readonly string[];
     isDaylight: boolean;
     onAudioOutputDeviceChange: (deviceId: string) => Promise<boolean> | boolean;
     onOpenGlobalLyricOffsetSettings: () => void;
@@ -37,6 +42,7 @@ type PlaybackSettingsSubviewProps = {
 };
 
 const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
+    scopes,
     isDaylight,
     onAudioOutputDeviceChange,
     onOpenGlobalLyricOffsetSettings,
@@ -48,18 +54,27 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
     utilityGhostButtonClass,
 }) => {
     const { t } = useTranslation();
+    // A targeted native page projects only these anchors; don't mount their unrelated siblings.
+    const show = (...anchors: string[]) => !scopes?.length || anchors.some(anchor => scopes.includes(anchor));
+    const showScrobble = show('scrobbleSettings');
+    const showLyrics = show('lyrics', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority',
+        'lyricFormatOrder', 'lyricMatchPriority', 'globalLyricOffset', 'lyricFilter');
+    const showOutputPicker = show('audioOutputSettings', 'audioOutputDevice', 'audioOutputSelection');
+    const showOutput = showOutputPicker || show('playbackFade', 'usbAudioOutput');
     const {
         audioOutputDeviceId,
         enableTranscodeFallback,
         neteaseScrobbleEnabled,
         playbackFadeEnabled,
         autoSkipUnplayable,
+        shuffleRoundNoRepeat,
         allowSimultaneousPlayback,
         queueAddBehavior,
         onToggleTranscodeFallback,
         onToggleNeteaseScrobble,
         onTogglePlaybackFade,
         onToggleAutoSkipUnplayable,
+        onToggleShuffleRoundNoRepeat,
         onToggleAllowSimultaneousPlayback,
         onQueueAddBehaviorChange,
     } = useAudioSettingsStore(useShallow(state => ({
@@ -68,20 +83,22 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
         neteaseScrobbleEnabled: state.neteaseScrobbleEnabled,
         playbackFadeEnabled: state.playbackFadeEnabled,
         autoSkipUnplayable: state.autoSkipUnplayable,
+        shuffleRoundNoRepeat: state.shuffleRoundNoRepeat,
         allowSimultaneousPlayback: state.allowSimultaneousPlayback,
         queueAddBehavior: state.queueAddBehavior,
         onToggleTranscodeFallback: state.handleToggleTranscodeFallback,
         onToggleNeteaseScrobble: state.handleToggleNeteaseScrobble,
         onTogglePlaybackFade: state.handleTogglePlaybackFade,
         onToggleAutoSkipUnplayable: state.handleToggleAutoSkipUnplayable,
+        onToggleShuffleRoundNoRepeat: state.handleToggleShuffleRoundNoRepeat,
         onToggleAllowSimultaneousPlayback: state.handleToggleAllowSimultaneousPlayback,
         onQueueAddBehaviorChange: state.handleSetQueueAddBehavior,
     })));
     // Subscribed to rather than read once: the panel has to grey out the moment the NetEase account
     // signs out. `isNeteaseScrobbleReady` is the same predicate the command palette gates on, so the
     // two can never disagree about whether the toggle may be flipped.
-    useOnlineProviderAccountStore(state => state.accounts.netease?.status);
-    const canReportNeteasePlayback = isNeteaseScrobbleReady();
+    useOnlineProviderAccountStore(state => showScrobble ? state.accounts.netease?.status : undefined);
+    const canReportNeteasePlayback = showScrobble && isNeteaseScrobbleReady();
     const {
         autoUseBestLyric,
         preferredAlternativeLyricSource,
@@ -92,17 +109,20 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
         onPreferredAlternativeLyricSourceChange,
         onLocalLyricsPriorityChange,
         onLyricVariantChange,
-    } = useLyricSettingsStore(useShallow(state => ({
-        autoUseBestLyric: state.autoUseBestLyric,
-        preferredAlternativeLyricSource: state.preferredAlternativeLyricSource,
-        localLyricsPriority: state.localLyricsPriority,
-        globalLyricTimelineOffsetMs: state.globalLyricTimelineOffsetMs,
-        lyricVariant: state.lyricVariant,
-        onToggleAutoUseBestLyric: state.handleToggleAutoUseBestLyric,
-        onPreferredAlternativeLyricSourceChange: state.handleSetPreferredAlternativeLyricSource,
-        onLocalLyricsPriorityChange: state.handleSetLocalLyricsPriority,
-        onLyricVariantChange: state.handleSetLyricVariant,
-    })));
+    } = useLyricSettingsStore(useShallow(state => {
+        const source = showLyrics ? state : useLyricSettingsStore.getInitialState();
+        return {
+            autoUseBestLyric: source.autoUseBestLyric,
+            preferredAlternativeLyricSource: source.preferredAlternativeLyricSource,
+            localLyricsPriority: source.localLyricsPriority,
+            globalLyricTimelineOffsetMs: source.globalLyricTimelineOffsetMs,
+            lyricVariant: source.lyricVariant,
+            onToggleAutoUseBestLyric: source.handleToggleAutoUseBestLyric,
+            onPreferredAlternativeLyricSourceChange: source.handleSetPreferredAlternativeLyricSource,
+            onLocalLyricsPriorityChange: source.handleSetLocalLyricsPriority,
+            onLyricVariantChange: source.handleSetLyricVariant,
+        };
+    }));
     const {
         devices: audioOutputDevices,
         ensureLoaded: ensureAudioOutputDevicesLoaded,
@@ -113,7 +133,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
         refresh: refreshAudioOutputDevices,
         selectedDeviceLabel: selectedAudioOutputLabel,
         setErrorKey: setAudioOutputDevicesErrorKey,
-    } = useAudioOutputDevices(audioOutputDeviceId);
+    } = useAudioOutputDevices(audioOutputDeviceId, showOutputPicker);
     const [isSelectingAudioOutput, setIsSelectingAudioOutput] = useState(false);
     const mediaDevicesWithAudioOutput = navigator.mediaDevices as MediaDevicesWithAudioOutput | undefined;
     const accentOutlineColor = theme?.accentColor || (isDaylight ? '#44403c' : '#f4f4f5');
@@ -197,10 +217,11 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
 
     return (
         <div className="space-y-5" data-settings-style='{"gap":20}' data-settings-layout="column">
-            <MobilePlaybackStartupSetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} />
-            <SettingsAnchor anchorId="queueSettings" label={t('options.queueSettings')} nativeLayout={{"kind":"column"}}>
+            {show('playbackStartup') && <MobilePlaybackStartupSetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} />}
+            {show('queueSettings', 'queueAddition', 'autoSkipUnplayable', 'shuffleRoundNoRepeat', 'allowSimultaneousPlayback') && <SettingsAnchor anchorId="queueSettings" label={t('options.queueSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={PlayCircle} label={t('options.queueSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
+                    <div data-settings-anchor="queueAddition" data-settings-layout="column" data-settings-style='{"gap":8}'>
                     <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
                         <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                             {t('options.queueDefaultBehavior')}
@@ -234,7 +255,8 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                             );
                         })}
                     </div>
-                    <div className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
+                    </div>
+                    <div data-settings-anchor="autoSkipUnplayable" className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.autoSkipUnplayable')}
@@ -245,7 +267,18 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         {renderToggle(autoSkipUnplayable, () => onToggleAutoSkipUnplayable(!autoSkipUnplayable))}
                     </div>
-                    <div className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
+                    <div data-settings-anchor="shuffleRoundNoRepeat" className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
+                        <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
+                            <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
+                                {t('options.shuffleRoundNoRepeat')}
+                            </div>
+                            <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
+                                {t('options.shuffleRoundNoRepeatDesc')}
+                            </div>
+                        </div>
+                        {renderToggle(shuffleRoundNoRepeat, () => onToggleShuffleRoundNoRepeat(!shuffleRoundNoRepeat))}
+                    </div>
+                    <div data-settings-anchor="allowSimultaneousPlayback" className="flex items-start justify-between gap-3 border-t border-current/10 pt-4" data-settings-style='{"align":"between","gap":12,"padding":[0,16,0,0]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.allowSimultaneousPlayback')}
@@ -257,9 +290,13 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         {renderToggle(allowSimultaneousPlayback, () => onToggleAllowSimultaneousPlayback(!allowSimultaneousPlayback))}
                     </div>
                 </div>
-            </SettingsAnchor>
+            </SettingsAnchor>}
 
-            <SettingsAnchor anchorId="scrobbleSettings" label={t('options.scrobbleSettings')} nativeLayout={{"kind":"column"}}>
+            {show('sourceRelay') && <SettingsAnchor anchorId="sourceRelay" label="智能音源接力" nativeLayout={{"kind":"column"}}>
+                <SourceRelaySettingsSection cardClass={settingsCardClass} />
+            </SettingsAnchor>}
+
+            {showScrobble && <SettingsAnchor anchorId="scrobbleSettings" label={t('options.scrobbleSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Radio} label={t('options.scrobbleSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
                     <div className="flex items-start justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
@@ -283,15 +320,15 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         )}
                     </div>
                 </div>
-            </SettingsAnchor>
+            </SettingsAnchor>}
 
-            <TransitionSettingsSection
+            {show('transitionSettings') && <TransitionSettingsSection
                 isDaylight={isDaylight}
                 settingsCardClass={settingsCardClass}
                 theme={theme}
-            />
+            />}
 
-            <SettingsAnchor anchorId="replayGainSettings" label={t('options.replayGainSettings')} nativeLayout={{"kind":"column"}}>
+            {show('replayGainSettings') && <SettingsAnchor anchorId="replayGainSettings" label={t('options.replayGainSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={AudioLines} label={t('options.replayGainSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
                     <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
@@ -300,6 +337,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
                             {t('options.replayGainModeDesc')}
+                            {usePlaybackStore.getState().playbackRoute === 'external' ? ` · ${t('status.externalReplayGainBypassed')}` : ''}
                         </div>
                     </div>
                     <div className="grid grid-cols-3 gap-2" data-settings-style='{"columns":3,"gap":8}' data-settings-layout="grid">
@@ -320,12 +358,12 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         ))}
                     </div>
                 </div>
-            </SettingsAnchor>
+            </SettingsAnchor>}
 
-            <SettingsAnchor anchorId="lyrics" label={t('options.lyrics')} nativeLayout={{"kind":"column"}}>
+            {showLyrics && <SettingsAnchor anchorId="lyrics" label={t('options.lyrics')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Settings2} label={t('options.lyrics')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
-                    <div className="p-4 flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
+                    <div data-settings-anchor="autoUseBestLyric" className="p-4 flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
                                 <Settings2 size={14} />
@@ -337,7 +375,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         {renderToggle(autoUseBestLyric, () => onToggleAutoUseBestLyric(!autoUseBestLyric))}
                     </div>
-                    <div className="p-4 flex items-center justify-between gap-4 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
+                    <div data-settings-anchor="lyricVariantSimplified" className="p-4 flex items-center justify-between gap-4 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"align":"between","gap":16,"padding":[16,16,16,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
                                 {t('options.lyricVariantSimplified')}
@@ -348,74 +386,25 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                         {renderToggle(lyricVariant === 't2s', () => onLyricVariantChange(lyricVariant === 't2s' ? 'off' : 't2s'))}
                     </div>
-                    <div className="p-4 space-y-3 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
-                        <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
-                            <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                {t('options.localLyricsPriority')}
-                            </div>
-                            <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
-                                {t('options.localLyricsPriorityDesc')}
-                            </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
-                            {([
-                                { value: 'local', label: t('options.localLyricsPriorityLocal'), desc: t('options.localLyricsPriorityLocalDesc') },
-                                { value: 'online', label: t('options.localLyricsPriorityOnline'), desc: t('options.localLyricsPriorityOnlineDesc') },
-                            ] as Array<{ value: LocalLyricsPriority; label: string; desc: string }>).map((option) => {
-                                const selected = localLyricsPriority === option.value;
-                                return (
-                                    <button
-                                        key={option.value}
-                                        type="button"
-                                        aria-pressed={selected}
-                                        onClick={() => onLocalLyricsPriorityChange(option.value)}
-                                        className="rounded-xl border px-3 py-3 text-left transition-colors"
-                                        style={getAccentOptionStyle(selected)}
-                                     data-settings-style='{"radius":12,"border":true,"padding":[12,12,12,12]}' data-settings-layout="column">
-                                        <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                            {option.label}
-                                        </div>
-                                        <div className="mt-1 text-[11px] opacity-50" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted","margin":[0,4,0,0]}' data-settings-layout="column">
-                                            {option.desc}
-                                        </div>
-                                    </button>
-                                );
-                            })}
-                        </div>
+                    <div data-settings-anchor="localLyricPriority" data-settings-row data-settings-layout="column" data-settings-style='{"divider":true}'>
+                        <select data-native-standard aria-label={t('options.localLyricsPriority')} value={localLyricsPriority}
+                            onChange={event=>onLocalLyricsPriorityChange(event.target.value as LocalLyricsPriority)}>
+                            <option value="local">{t('options.localLyricsPriorityLocal')}</option>
+                            <option value="online">{t('options.localLyricsPriorityOnline')}</option>
+                        </select>
+                        <span data-settings-description>{t('options.localLyricsPriorityDesc')}</span>
                     </div>
-                    <LocalLyricFormatOrderSetting getOptionStyle={getAccentOptionStyle} />
-                    <div className="p-4 space-y-3 border-t" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
-                            <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
-                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                    {t('settings.lyricMatchPriority')}
-                                </div>
-                                <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
-                                    {t('settings.lyricMatchPriorityDesc')}
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2" data-settings-style='{"columns":2,"gap":8,"margin":[0,8,0,0]}' data-settings-layout="grid">
-                                {LYRIC_MATCH_SOURCES.map((source) => {
-                                    const option = { value: source, label: getLyricProviderPreferenceLabel(source) };
-                                    const selected = preferredAlternativeLyricSource === option.value;
-                                    return (
-                                        <button
-                                            key={option.value}
-                                            type="button"
-                                            aria-pressed={selected}
-                                            onClick={() => onPreferredAlternativeLyricSourceChange(option.value)}
-                                            className="rounded-xl border px-3 py-2 text-center transition-colors"
-                                            style={getAccentOptionStyle(selected)}
-                                         data-settings-style='{"radius":12,"border":true,"center":true,"padding":[12,8,12,8]}' data-settings-layout="column">
-                                            <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":12,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                                {option.label}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                    <div data-settings-anchor="lyricFormatOrder"><LocalLyricFormatOrderSetting getOptionStyle={getAccentOptionStyle}/></div>
+                    <div data-settings-anchor="lyricMatchPriority" data-settings-row data-settings-layout="column" data-settings-style='{"divider":true}'>
+                        <select data-native-standard aria-label={t('settings.lyricMatchPriority')} value={preferredAlternativeLyricSource}
+                            onChange={e=>onPreferredAlternativeLyricSourceChange(e.target.value as typeof preferredAlternativeLyricSource)}>
+                            {LYRIC_MATCH_SOURCES.map(source=><option key={source} value={source}>{getLyricProviderPreferenceLabel(source)}</option>)}
+                        </select>
+                        <span data-settings-description>{t('settings.lyricMatchPriorityDesc')}</span>
                     </div>
                     <button
                         type="button"
+                        data-settings-anchor="globalLyricOffset"
                         onClick={onOpenGlobalLyricOffsetSettings}
                         className="w-full p-4 border-t text-left transition-colors hover:bg-white/8"
                         style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }}
@@ -440,6 +429,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                     </button>
                     <button
                         type="button"
+                        data-settings-anchor="lyricFilter"
                         onClick={onOpenLyricFilterSettings}
                         className="w-full p-4 border-t text-left transition-colors hover:bg-white/8"
                         style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }}
@@ -458,12 +448,34 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </div>
                     </button>
                 </div>
-            </SettingsAnchor>
+            </SettingsAnchor>}
 
-            <SettingsAnchor anchorId="audioOutputSettings" label={t('options.audioOutputSettings')} nativeLayout={{"kind":"column"}}>
+            {showOutput && <SettingsAnchor anchorId="audioOutputSettings" label={t('options.audioOutputSettings')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Monitor} label={t('options.audioOutputSettings')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
-                    <div className="flex items-start justify-between gap-3 border-b border-current/10 pb-4" data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}' data-settings-layout="row">
+                    {isAndroidNativeRuntime() && (
+                        <button
+                            type="button"
+                            data-settings-anchor="usbAudioOutput"
+                            onClick={() => {
+                                void chromeNative.openUsbAudioSettings().catch(() => {});
+                            }}
+                            className="w-full flex items-center justify-between gap-3 border-b border-current/10 pb-4 text-left"
+                            data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}'
+                            data-settings-layout="row"
+                        >
+                            <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
+                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
+                                    USB 音频输出（USB 独占 / Bit-Perfect）
+                                </div>
+                                <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
+                                    配置 USB DAC 独占驱动、Bit-Perfect 原始直通、UAC 硬件音量与 Hi-Fi Pro 权益
+                                </div>
+                            </div>
+                            <ChevronRight size={18} className="shrink-0 opacity-60" style={{ color: 'var(--text-primary)' }} />
+                        </button>
+                    )}
+                    <div data-settings-anchor="playbackFade" className="flex items-start justify-between gap-3 border-b border-current/10 pb-4" data-settings-style='{"align":"between","gap":12,"divider":true,"padding":[0,0,0,16]}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.playbackFade')}
@@ -487,7 +499,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                             {renderToggle(enableTranscodeFallback, () => onToggleTranscodeFallback(!enableTranscodeFallback))}
                         </div>
                     )}
-                    <div className="flex items-start justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
+                    <div data-settings-anchor="audioOutputDevice" className="flex items-start justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
                         <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
                                 {t('options.audioOutputDevice')}
@@ -508,7 +520,7 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                         </button>
                     </div>
 
-                    {!supportsAudioOutputSelection ? (
+                    <div data-settings-anchor="audioOutputSelection">{!supportsAudioOutputSelection ? (
                         <div className="text-xs opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
                             {t('options.audioOutputUnsupported')}
                         </div>
@@ -547,9 +559,9 @@ const PlaybackSettingsSubview: React.FC<PlaybackSettingsSubviewProps> = ({
                                 </div>
                             )}
                         </div>
-                    )}
+                    )}</div>
                 </div>
-            </SettingsAnchor>
+            </SettingsAnchor>}
         </div>
     );
 };

@@ -84,6 +84,7 @@ fun MinimalTransport(
     onNext: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
     onMoreAnchor: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    onOpenQuality: () -> Unit = { commands.openAudioQuality() },
 ) {
     val live = commands.available && !controls.disabled
     Column(modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
@@ -118,6 +119,7 @@ fun MinimalTransport(
             onOpenMore = onOpenMore,
             onMoreAnchor = onMoreAnchor,
             moreMenu = moreMenu,
+            onOpenQuality = onOpenQuality,
         )
     }
 }
@@ -231,9 +233,10 @@ private fun SeekRow(
         // CSS：track 26 + gap 2 + time 14 —— 中心距 25dp。少了这个间距，时间会贴着轨道，
         // 整个传输条比参考矮一截，上方内容就会跟着往下沉。
         Spacer(Modifier.height(5.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Box(Modifier.fillMaxWidth().height(26.dp)) {
             Text(
                 text = timeText(elapsedSeconds),
+                modifier = Modifier.align(Alignment.CenterStart),
                 color = ink.muted,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
@@ -241,6 +244,7 @@ private fun SeekRow(
             )
             Text(
                 text = timeText(durationSeconds),
+                modifier = Modifier.align(Alignment.CenterEnd),
                 color = ink.muted,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,

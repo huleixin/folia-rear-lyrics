@@ -30,6 +30,8 @@ const AVATAR_BADGE_BY_PROVIDER: Record<string, { label: string; iconUrl?: string
     kugou: { label: 'K', className: 'bg-blue-600' },
     qq: { label: 'Q', className: 'bg-green-600' },
     bodian: { label: '波', className: 'bg-teal-600' },
+    fnmusic: { label: '飞', className: 'bg-cyan-600' },
+    appleMusic: { label: 'A', className: 'bg-rose-600' },
 };
 
 // Providers without a builtin badge (Folium mod sources) get their name's first letter, like the
@@ -229,6 +231,9 @@ const OnlineProviderSwitcher: React.FC<OnlineProviderSwitcherProps> = ({
                             const active = provider.providerId === activeProviderId;
                             const configured = provider.availability.configured;
                             const accountless = provider.requiresAccount === false;
+                            const checking = configured && !accountless
+                                && (provider.status === 'unknown' || provider.hydration === 'loading')
+                                && !provider.user;
                             return (
                                 <div
                                     key={provider.providerId}
@@ -238,8 +243,9 @@ const OnlineProviderSwitcher: React.FC<OnlineProviderSwitcherProps> = ({
                                         type="button"
                                         role="menuitemradio"
                                         aria-checked={active}
-                                        disabled={!configured}
+                                        disabled={!configured || checking}
                                         onClick={() => {
+                                            if (checking) return;
                                             onSelect(provider);
                                             if (canSwitchToProviderDirectly(provider)) setOpen(false);
                                         }}
@@ -259,10 +265,12 @@ const OnlineProviderSwitcher: React.FC<OnlineProviderSwitcherProps> = ({
                                                     ? t('home.providerNotConfigured')
                                                     : accountless
                                                         ? t('home.providerNoAccount')
-                                                        : provider.user?.nickname || t('home.providerNotLoggedIn')}
+                                                        : checking
+                                                            ? t('login.rowChecking', '正在确认登录状态…')
+                                                            : provider.user?.nickname || t('home.providerNotLoggedIn')}
                                             </span>
                                         </span>
-                                        {!active && !canSwitchToProviderDirectly(provider) ? <LogIn size={16} className="opacity-55" /> : null}
+                                        {!active && !checking && !canSwitchToProviderDirectly(provider) ? <LogIn size={16} className="opacity-55" /> : null}
                                     </button>
                                     {canLogoutProvider(provider, activeProviderId) && (
                                         <button

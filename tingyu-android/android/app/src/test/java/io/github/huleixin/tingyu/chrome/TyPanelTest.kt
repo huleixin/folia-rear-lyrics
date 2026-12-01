@@ -20,6 +20,19 @@ class TyPanelTest {
 
     private fun panel(json: String) = TyPanel.parse(JSONObject(json))
 
+    @Test fun songQuickLayoutAndPlaylistToggleKeepTheirPresentation() {
+        val parsed = panel("""{"id":"p","session":"s","blocks":[
+            {"kind":"actions","id":"quick","layout":"quick","items":[{"id":"like","label":"收藏","icon":"heart","selected":true}]},
+            {"kind":"toggle","id":"pin","label":"置顶歌单","icon":"pin","value":true}
+        ]}""")
+        val quick = parsed.blocks[0] as TyPanelBlock.Actions
+        assertEquals("quick", quick.layout)
+        assertTrue(quick.items[0].selected)
+        val pin = parsed.blocks[1] as TyPanelBlock.Toggle
+        assertEquals("pin", pin.icon)
+        assertTrue(pin.value)
+    }
+
     @Test fun parsesEveryBlockKindInOrder() {
         val parsed = panel(
             """

@@ -1,4 +1,5 @@
 import { normalizeRandomVisualizerModes } from '../../utils/randomVisualizerModes';
+import { parseSubtitleOverlayLayout } from '../../utils/lyrics/subtitleOverlayLayout';
 import { sanitizeDualTheme } from '../themeSanitizer';
 // 背景模式没有 mod 投稿通道，静态清单与活注册表在任何时刻都等价。
 import { isBuiltinVisualizerBackgroundMode } from '../../types/visualizerModes';
@@ -56,6 +57,10 @@ const parseSyncedVisualSettings = (value: Record<string, unknown>): SyncedVisual
     if (typeof value.showSubtitleTranslation === 'boolean') settings.showSubtitleTranslation = value.showSubtitleTranslation;
     if (value.subtitleContentMode === 'translation' || value.subtitleContentMode === 'romanization' || value.subtitleContentMode === 'both' || value.subtitleContentMode === 'none') {
         settings.subtitleContentMode = value.subtitleContentMode;
+    }
+    const subtitleOverlayLayout = parseSubtitleOverlayLayout(value.subtitleOverlayLayout);
+    if (subtitleOverlayLayout) {
+        settings.subtitleOverlayLayout = subtitleOverlayLayout;
     }
     if (typeof value.subtitleOverlayBackground === 'boolean') settings.subtitleOverlayBackground = value.subtitleOverlayBackground;
     if (typeof value.subtitleUpcomingLyricsBlur === 'boolean') settings.subtitleUpcomingLyricsBlur = value.subtitleUpcomingLyricsBlur;

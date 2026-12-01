@@ -105,6 +105,42 @@ export const createLibraryHomeActions = (port: LibraryHomePort): LibraryHomeActi
             if (!port.deviceScanAvailable()) return UNSUPPORTED;
             patch({ scanningDevice: true });
             try {
+                if (port.scanDeviceMusicDetailed) {
+                    const detail = await port.scanDeviceMusicDetailed();
+                    if (detail.cancelled) {
+                        port.notify({
+                            kind: 'status',
+                            type: 'info',
+                            message: { key: 'localMusicScanSettings.scanCancelled', fallback: '已取消扫描' },
+                        });
+                        return OK;
+                    }
+                    if (detail.emptyIncludeFolders) {
+                        port.notify({
+                            kind: 'status',
+                            type: 'info',
+                            message: {
+                                key: 'localMusicScanSettings.emptyIncludePrompt',
+                                fallback: '请先在「扫描设置」中选择至少一个指定扫描文件夹',
+                            },
+                        });
+                        return OK;
+                    }
+                    await port.refreshLocalSongs();
+                    if (detail.count > 0) {
+                        port.notify({
+                            kind: 'status',
+                            type: 'success',
+                            message: {
+                                key: 'localMusic.scanDeviceMusicDone',
+                                values: { count: detail.count },
+                            },
+                        });
+                    } else {
+                        port.notify({ kind: 'status', type: 'info', message: { key: 'localMusic.scanDeviceMusicEmpty' } });
+                    }
+                    return OK;
+                }
                 const imported = await port.scanDeviceMusic();
                 if (imported > 0) {
                     await port.refreshLocalSongs();

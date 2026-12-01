@@ -3,7 +3,7 @@
 
 import type { VisualizerFrameRate } from '../types';
 import { isAndroidNativeRuntime } from './platform';
-import { configureVisualizerFrameChannel, hasVisualizerFrameChannel } from './visualizerFrameChannel';
+import { configureVisualizerFrameChannel, getVisualizerFrameChannelRate, hasVisualizerFrameChannel } from './visualizerFrameChannel';
 
 type AnimationFrameCallback = FrameRequestCallback;
 type RequestAnimationFrameFn = (callback: AnimationFrameCallback) => number;
@@ -168,6 +168,25 @@ export const createFrameRateLimitedRaf = (
 };
 
 let installedLimiter: FrameRateLimitedRaf | null = null;
+
+/** 当前生效的全局上限；没有装限幅器时是 'off'（不限制）。 */
+export const getGlobalVisualizerFrameRate = (): VisualizerFrameRate => (
+    getVisualizerFrameChannelRate() ?? installedLimiter?.getFrameRate() ?? 'off'
+);
+
+/** 向未限流的原生 requestAnimationFrame 请求一帧（供性能检测等测量实际显示刷新节奏）。 */
+export const requestUncappedAnimationFrame = (callback: AnimationFrameCallback): number => {
+    const frameWindow = window as WindowWithVisualizerFrameRateLimiter;
+    const native = frameWindow.__foliaNativeRequestAnimationFrame;
+    return native ? native.call(window, callback) : window.requestAnimationFrame(callback);
+};
+
+export const cancelUncappedAnimationFrame = (handle: number): void => {
+    const frameWindow = window as WindowWithVisualizerFrameRateLimiter;
+    const native = frameWindow.__foliaNativeCancelAnimationFrame;
+    if (native) native.call(window, handle);
+    else window.cancelAnimationFrame(handle);
+};
 
 export const setGlobalVisualizerFrameRate = (frameRate: VisualizerFrameRate) => {
     if (typeof window === 'undefined') {

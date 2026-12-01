@@ -216,8 +216,8 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                                     className="rounded-xl border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                                     style={getAccentOptionStyle(selected)}
                                     aria-pressed={selected}
-                                 data-settings-style='{"radius":12,"border":true,"padding":[12,12,12,12]}' data-settings-layout="column">
-                                    <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
+                                 data-settings-style='{"radius":12,"tone":"choice","padding":[12,9,12,9]}' data-settings-layout="column">
+                                    <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style={JSON.stringify({ align: 'center', font: 14, weight: selected ? 600 : 500, gap: 8, tone: mode.disabled ? 'muted' : selected ? 'accent' : 'text' })} data-settings-layout="row">
                                         {mode.icon}
                                         {mode.label}
                                         {selected && (
@@ -231,7 +231,7 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                                             </span>
                                         )}
                                     </div>
-                                    <div className="mt-1 text-[11px] opacity-50" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted","margin":[0,4,0,0]}' data-settings-layout="column">
+                                    <div className="mt-1 text-[11px] opacity-50" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"weight":400,"tone":"muted","margin":[0,4,0,0]}' data-settings-layout="column">
                                         {mode.desc}
                                     </div>
                                 </button>
@@ -276,16 +276,16 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                                         color: isDaylight ? '#92400e' : '#fcd34d',
                                     }}
                                     role="status"
-                                 data-settings-style='{"gap":8,"radius":8,"border":true,"font":11,"padding":[12,10,12,10],"fill":true}' data-settings-layout="row">
+                                 data-settings-style='{"gap":8,"align":"start","radius":10,"font":12,"tone":"warning","padding":[10,8,10,8],"fill":true}' data-settings-layout="row">
                                     <AlertTriangle size={14} className="mt-px shrink-0" />
-                                    <div className="min-w-0 font-medium" data-settings-style='{"weight":500}' data-settings-layout="column">
+                                    <div className="min-w-0 font-medium" data-settings-style='{"grow":true}' data-settings-layout="column">
                                         {notice.text}
                                         {notice.fix && (
                                             <button
                                                 type="button"
                                                 onClick={notice.fix}
                                                 className="ml-2 font-semibold underline underline-offset-2"
-                                             data-settings-style='{"weight":600,"margin":[8,0,0,0]}' data-settings-layout="row">
+                                             data-settings-style='{"weight":600,"tone":"accent","padding":[0,4,0,4],"minHeight":36}' data-settings-layout="row">
                                                 {t(android?'audioCache.manage':'options.transitionAutomixEnableCache')}
                                             </button>
                                         )}
@@ -299,7 +299,7 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                             <div
                                 className="flex items-center gap-2 text-[11px]"
                                 style={{ color: 'var(--text-secondary)' }}
-                             data-settings-style='{"align":"center","gap":8,"font":11,"tone":"muted"}' data-settings-layout="row">
+                             data-settings-style='{"align":"start","gap":8,"font":12,"tone":"muted","padding":[4,2,4,2]}' data-settings-layout="row">
                                 <span
                                     className="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide shrink-0"
                                     style={{
@@ -308,10 +308,10 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                                             : isDaylight ? 'rgba(24,24,27,0.08)' : 'rgba(255,255,255,0.08)',
                                         color: 'var(--text-primary)',
                                     }}
-                                 data-settings-style='{"radius":64,"font":10,"weight":600,"padding":[8,2,8,2],"tone":"text"}' data-settings-layout="wrap">
+                                 data-settings-style='{"font":12,"weight":600,"tone":"muted"}' data-settings-layout="wrap">
                                     {t(capabilities.full ? 'options.transitionEngineFull' : 'options.transitionEngineLite')}
                                 </span>
-                                <span className="opacity-60" data-settings-style='{"tone":"muted"}' data-settings-layout="wrap">
+                                <span className="opacity-60" data-settings-style='{"tone":"muted","grow":true}' data-settings-layout="wrap">
                                     {t(capabilities.full
                                         ? 'options.transitionEngineFullDesc'
                                         : awaitingModels
@@ -330,9 +330,9 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                                 style={{
                                     borderColor: isDaylight ? 'rgba(24, 24, 27, 0.12)' : 'rgba(255, 255, 255, 0.1)',
                                 }}
-                             data-settings-style='{"align":"between","gap":16,"radius":8,"border":true,"padding":[12,12,12,12],"fill":true}' data-settings-layout="row">
+                             data-settings-style='{"align":"between","gap":12,"padding":[8,8,8,8],"divider":true}' data-settings-layout="row">
                                 <div className="min-w-0" data-settings-layout="column">
-                                    <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
+                                    <div className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style={JSON.stringify({ align: 'center', font: 14, weight: 500, gap: 8, tone: capabilities.stems ? 'text' : 'muted' })} data-settings-layout="row">
                                         <Sparkles size={14} />
                                         {t('options.transitionPerformance')}
                                     </div>
@@ -371,7 +371,7 @@ const TransitionSettingsSection: React.FC<TransitionSettingsSectionProps> = ({
                                 style={{
                                     borderColor: isDaylight ? 'rgba(24, 24, 27, 0.12)' : 'rgba(255, 255, 255, 0.1)',
                                 }}
-                             data-settings-style='{"radius":8,"border":true}' data-settings-layout="card">
+                             data-settings-style='{}' data-settings-layout="column">
                                 <button
                                     type="button"
                                     onClick={() => setAnimationOpen(open => !open)}

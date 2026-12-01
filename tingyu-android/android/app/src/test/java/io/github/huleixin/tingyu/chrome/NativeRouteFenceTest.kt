@@ -5,6 +5,16 @@ import org.junit.Test
 
 // android/app/src/test/java/io/github/huleixin/tingyu/chrome/NativeRouteFenceTest.kt
 class NativeRouteFenceTest {
+    @Test fun renderedWebDestinationsSurviveMinimalPlayerOwnership() {
+        assertTrue(webSurfaceVisible("stage",false,false,false,false,true))
+        assertTrue(webSurfaceVisible("settings",true,false,false,false,true))
+        assertTrue(webSurfaceVisible("home",true,false,false,false,true))
+        assertFalse(webSurfaceVisible("stage",false,false,false,true,true))
+        assertTrue(webSurfaceVisible("stage",false,false,false,true,false))
+        assertFalse(webSurfaceVisible("stage",false,true,true,false,true))
+        assertTrue(webSurfaceVisible("home",false,true,false,false,true))
+        assertFalse(webSurfaceVisible("home",false,false,false,false,true))
+    }
     @Test fun delayedStageFrameCannotReopenAfterBackOrAnotherNavigation(){
         val fence=NativeRouteFence()
         val stage=fence.request(5,2)!!;assertTrue(fence.current(stage))

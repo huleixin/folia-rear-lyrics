@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { canUseRearLyrics, rearLyricsPlugin, rememberRearControlStatus, type RearLyricsStatus } from '../../../services/rearLyricsControl';
+import { cachedSettingsDeviceCapabilities, canUseRearLyrics, rearLyricsPlugin, refreshSettingsDeviceCapabilities, rememberRearControlStatus, type RearLyricsStatus } from '../../../services/rearLyricsControl';
 import { rearSettingsCanToggle, rearSettingsFingerprint } from './rearLyricsSettingsModel';
 
 // src/components/modal/settings/useRearLyricsSettings.ts
 export function useRearLyricsSettings(poll = true) {
     const [available] = useState(canUseRearLyrics);
-    const [snapshot, setSnapshot] = useState<RearLyricsStatus | null>(null);
+    const [snapshot, setSnapshot] = useState<RearLyricsStatus | null>(() => {
+        const capabilities = cachedSettingsDeviceCapabilities();
+        return typeof capabilities?.rearHardwareSupported === 'boolean' ? { rearHardwareSupported: capabilities.rearHardwareSupported } : null;
+    });
     const [busy, setBusy] = useState(false);
     const [failed, setFailed] = useState(false);
     const [actionFailed, setActionFailed] = useState(false);
@@ -15,8 +18,9 @@ export function useRearLyricsSettings(poll = true) {
     const polling = useRef<Promise<void>|null>(null);
     const current = useRef(snapshot);
     const commit = useCallback((result: RearLyricsStatus) => {
-        current.current = result; rememberRearControlStatus(result);
-        setSnapshot(previous => previous && rearSettingsFingerprint(previous) === rearSettingsFingerprint(result) ? previous : result);
+        const next = { ...result, rearHardwareSupported: result.rearHardwareSupported ?? current.current?.rearHardwareSupported };
+        current.current = next; rememberRearControlStatus(result);
+        setSnapshot(previous => previous && rearSettingsFingerprint(previous) === rearSettingsFingerprint(next) ? previous : next);
         setFailed(false);
     }, []);
     const refresh = useCallback(async (afterChange=false) => {
@@ -29,7 +33,7 @@ export function useRearLyricsSettings(poll = true) {
         const requestedAt = revision.current;
         const request=(async()=>{
         try {
-            const result = await plugin.getRearLyricsStatus();
+            const result = await plugin.getRearLyricsStatus({ includeDiagnostics: false });
             if (mounted.current && requestedAt === revision.current) commit(result);
         } catch (error) {
             console.error('[settings/rear-lyrics] status unavailable', error);
@@ -41,15 +45,31 @@ export function useRearLyricsSettings(poll = true) {
     }, [commit]);
     useEffect(() => {
         mounted.current = true;
-        if (!available) return () => { mounted.current = false; };
-        void refresh();
-        const timer = poll ? window.setInterval(() => void refresh(), 3000) : undefined;
+        return () => { mounted.current = false; revision.current++; };
+    }, []);
+    useEffect(() => {
+        if (!available) return;
+        if (!poll) {
+            let active = true;
+            void refreshSettingsDeviceCapabilities().then(capabilities => {
+                const supported = capabilities?.rearHardwareSupported;
+                if (!active || typeof supported !== 'boolean' || current.current?.rearHardwareSupported === supported) return;
+                const next = { ...current.current, rearHardwareSupported: supported };
+                current.current = next;
+                setSnapshot(next);
+            });
+            return () => { active = false; };
+        }
+        // A control page may have just mounted while a previous read is settling.
+        const enter = async () => { await polling.current; if (active) void refresh(); };
+        let active = true;
+        void enter();
         const onVisibility = () => { if (!document.hidden) void refresh(); };
+        const timer = window.setInterval(() => void refresh(), 3000);
         document.addEventListener('visibilitychange', onVisibility);
         return () => {
-            mounted.current = false;
-            revision.current++;
-            if (timer !== undefined) window.clearInterval(timer);
+            active = false;
+            window.clearInterval(timer);
             document.removeEventListener('visibilitychange', onVisibility);
         };
     }, [available, poll, refresh]);
@@ -68,7 +88,7 @@ export function useRearLyricsSettings(poll = true) {
         } finally {
             // Read the persisted preference even after a launch failure; never pretend it switched off.
             try {
-                const result = await plugin.getRearLyricsStatus();
+                const result = await plugin.getRearLyricsStatus({ includeDiagnostics: false });
                 if (mounted.current) commit(result);
             } catch (error) {
                 console.error('[settings/rear-lyrics] refresh after action failed', error);

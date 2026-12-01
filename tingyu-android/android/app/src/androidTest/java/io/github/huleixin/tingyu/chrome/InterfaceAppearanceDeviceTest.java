@@ -14,13 +14,14 @@ public class InterfaceAppearanceDeviceTest {
     @Test public void appearanceSwitchKeepsActivityWebViewAndShellAndSurvivesRecreation(){
         android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         String previous=InterfaceAppearance.mode(context);
+        String previousStyle=InterfaceAppearance.style(context);
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
             scenario.onActivity(activity->{
                 ComposeChromeHost shell=activity.getNativeShell();
                 android.webkit.WebView web=activity.getBridge().getWebView();
                 assertNotNull(shell);
                 for(String mode:new String[]{"light","dark","system","light"}){
-                    shell.setAppearance(mode);
+                    shell.setAppearance(mode,previousStyle);
                     assertEquals(mode,InterfaceAppearance.mode(activity));
                     assertSame(shell,activity.getNativeShell());
                     assertSame(web,activity.getBridge().getWebView());
@@ -29,7 +30,7 @@ public class InterfaceAppearanceDeviceTest {
             });
             scenario.recreate();
             scenario.onActivity(activity->{assertEquals("light",InterfaceAppearance.mode(activity));assertTrue(InterfaceAppearance.light(activity));});
-            scenario.onActivity(activity->activity.getNativeShell().setAppearance(previous));
-        } finally { InterfaceAppearance.save(context,previous); }
+            scenario.onActivity(activity->activity.getNativeShell().setAppearance(previous,previousStyle));
+        } finally { InterfaceAppearance.save(context,previous,previousStyle); }
     }
 }

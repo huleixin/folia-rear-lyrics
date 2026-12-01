@@ -24,6 +24,7 @@ export const SETTINGS_ANCHOR_DEFINITIONS = {
 
     // GeneralSettingsSubview (PinnedCommandSettings and PonderHintSettingsSection render inside it)
     languageSettings: { section: 'general', labelKey: 'options.languageSettings' },
+    ownedPlaylists: { section: 'general', labelKey: 'libraryV2.ownedPlaylistSetting' },
     homeTabsVisibility: { section: 'general', labelKey: 'options.homeTabsVisibility' },
     rememberHomeCardPosition: { section: 'general', labelKey: 'options.rememberHomeCardPosition', androidHidden: true },
     playbackEntryView: { section: 'general', labelKey: 'options.playbackEntryView' },
@@ -37,6 +38,7 @@ export const SETTINGS_ANCHOR_DEFINITIONS = {
     // PlaybackSettingsSubview (TransitionSettingsSection renders inside it)
     playbackStartup: { section: 'playback', labelKey: 'mobileSettings.playbackStartup', androidOnly: true },
     queueSettings: { section: 'playback', labelKey: 'options.queueSettings' },
+    sourceRelay: { section: 'playback', labelKey: '智能音源接力', androidOnly: true },
     scrobbleSettings: { section: 'playback', labelKey: 'options.scrobbleSettings' },
     transitionSettings: { section: 'playback', labelKey: 'options.transitionSettings' },
     replayGainSettings: { section: 'playback', labelKey: 'options.replayGainSettings' },
@@ -54,8 +56,10 @@ export const SETTINGS_ANCHOR_DEFINITIONS = {
 
     // StorageSettingsSection (LocalLibraryWatchSection renders inside it)
     cacheDetails: { section: 'storage', labelKey: 'options.cacheDetails' },
+    androidOffline: { section: 'storage', labelKey: 'audioCache.title', androidOnly: true },
     r2Sync: { section: 'storage', labelKey: 'options.r2Sync' },
     localLibraryWatch: { section: 'storage', labelKey: 'options.localLibraryWatch' },
+    localMusicScan: { section: 'storage', labelKey: 'localMusicScanSettings.title' },
     mediaCache: { section: 'storage', labelKey: 'options.mediaCache' },
 
     // DesktopSettingsSubview

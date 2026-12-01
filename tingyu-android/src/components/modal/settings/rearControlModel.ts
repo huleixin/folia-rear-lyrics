@@ -27,6 +27,25 @@ export function rearRunLabel(s:RearLyricsStatus|null,failed:boolean,t:Translate)
 export function rearEntrySubtitle(s:RearLyricsStatus|null,failed:boolean,t:Translate){
     return `${s?.backendMode==='lsp'?'LSP':s?.backendMode==='shizuku'?'Shizuku':t('mobileSettings.rearState.detecting')} · ${rearRunLabel(s,failed,t)}`;
 }
+/**
+ * Rear-display hardware capability check independent of Shizuku authorization state.
+ * A device that has not granted Shizuku permission yet still reports rearHardwareSupported=true
+ * or rearDisplayId>=0, whereas an ordinary tablet without a rear screen reports neither.
+ */
+export function hasRearDisplayCapability(s: RearLyricsStatus | null | undefined): boolean {
+    if (!s) return false;
+    if (typeof s.rearHardwareSupported === 'boolean') return s.rearHardwareSupported;
+    return (s.rearDisplayId ?? -1) >= 0
+        || s.hostConnected === true
+        || s.lspConnected === true
+        || s.nativeCardKeepAwakeAvailable === true
+        || s.enabled === true
+        || s.active === true;
+}
+export function shouldShowRearLyricsEntry(s: RearLyricsStatus | null | undefined, isTablet: boolean): boolean {
+    if (!isTablet) return s?.rearHardwareSupported !== false || (s?.rearDisplayId ?? -1) >= 0 || !('rearHardwareSupported' in (s ?? {}));
+    return hasRearDisplayCapability(s);
+}
 /** Same compact, capability-aware presentation is consumed by Compose and the Web fallback. */
 export function buildRearControlPage(page:'control'|'advanced',state:RearPresentation,t:Translate):NativePageModel {
     const s=state.snapshot,backend=s?.backendMode??'shizuku',locked=rearModeLocked(s,state.busy);
@@ -53,6 +72,11 @@ export function buildRearControlPage(page:'control'|'advanced',state:RearPresent
             {id:'appearance',title:t('rearAppearance.title'),subtitle:t('rearAppearance.entryHint'),action:'rear:appearance'},
             {id:'tap-controls',title:t('rearControl.tapControls'),subtitle:t('rearControl.tapControlsHint'),action:'rear:tap-controls',selected:state.tapControls!==false},
             {id:'advanced',title:t('rearControl.advanced'),subtitle:t('rearControl.advancedBrief'),action:'rear:advanced'}]});
+        if(backend==='shizuku')sections.push({id:'shizuku-display',title:'显示与闲置护屏',layout:'rows',items:[
+            {id:'brightness',title:'正常亮度',subtitle:s?.shizukuBrightness===-1||s?.shizukuBrightness==null?'跟随系统':'自定义亮度 · '+s.shizukuBrightness+'%',action:'rear:brightness',disabled:!s},
+            {id:'idle-dim',title:'闲置自动降亮',subtitle:s?.shizukuIdleSeconds?s.shizukuIdleSeconds+' 秒后降至 '+(s.shizukuDimBrightness??12)+'%':'关闭',action:'rear:idle',disabled:!s},
+            ...(s?.shizukuBrightnessDetail?[{id:'brightness-state',title:'亮度状态',subtitle:s.shizukuBrightnessDetail}]:[]),
+        ]});
     }else{
         if(backend==='shizuku')sections.push({...chips('engine',t('rearControl.engine'),[['plan-a','Plan A'],['legacy','Legacy']],s?.controlEngine??'plan-a',locked),text:t('rearControl.engineBrief')});
         if(backend==='shizuku')sections.push({...chips('route',t('rearControl.lockedRoute'),[['auto','Auto'],['reuse','Reuse'],['migrate','Migrate']],s?.lockedRoute??'auto',!s||state.busy),text:t('rearControl.routeBrief')});
@@ -72,3 +96,4 @@ export function buildRearControlPage(page:'control'|'advanced',state:RearPresent
     }
     return {key:rearPageKey(page),title:t(page==='control'?'rearControl.title':'rearControl.advanced'),leading:'rear:back',trailingLabel:t('mobileSettings.back'),bottomClearance:24,sections};
 }
+function displayChoice(value:number|undefined,choices:number[],labels:string[]){const index=choices.indexOf(value??(choices[0]===-1?-1:0));return '当前：'+labels[Math.max(0,index)];}

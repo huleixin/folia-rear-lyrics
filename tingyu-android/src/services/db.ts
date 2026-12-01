@@ -3,6 +3,7 @@ import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import type { LocalLibrarySnapshot, LocalSong } from '../types';
 import type { MigrationResult } from '../utils/lyrics/renderHints';
 import { appDatabase } from './appDatabase';
+import { repairLocalSongIdentities } from './localLibraryIdentityRepository';
 import type { CacheData, SessionData } from './dbTypes';
 import {
   assignImportedSongs,
@@ -214,17 +215,20 @@ export const clearCacheByCategory = async (category: CacheCategory): Promise<voi
 };
 
 export const saveLocalSong = async (song: LocalSong): Promise<void> => {
+  await repairLocalSongIdentities();
   await ensureLocalLibraryInitialized();
   await assignImportedSongs([song]);
 };
 
-export const saveLocalSongs = async (songs: LocalSong[]): Promise<void> => {
+export const saveLocalSongs = async (songs: LocalSong[]): Promise<LocalSong[]> => {
+  await repairLocalSongIdentities();
   await ensureLocalLibraryInitialized();
-  await assignImportedSongs(songs);
+  return assignImportedSongs(songs);
 };
 
 export const getLocalSongs = async (): Promise<LocalSong[]> => {
   try {
+    await repairLocalSongIdentities();
     await ensureLocalLibraryInitialized();
     return await readLocalSongs();
   } catch (error) {
@@ -235,12 +239,13 @@ export const getLocalSongs = async (): Promise<LocalSong[]> => {
 
 /**
  * 按 id 读一首本地歌曲的最新记录。
- * 不走 ensureLocalLibraryInitialized：那一步会把 local_music 和 assignments 整表读一遍，
+ * 不走 ensureLocalLibraryInitialized：那一步要把 local_music 和 assignments 的主键整表读一遍，
  * 而这里只服务切歌、匹配写回这类「只关心一首」的热路径。读失败或记录不存在时返回 undefined。
  */
 export const getLocalSong = async (id: string): Promise<LocalSong | undefined> => {
   try {
-    return await readLocalSong(id);
+    const redirect = await appDatabase.local_song_redirects.get(id);
+    return await readLocalSong(redirect?.songId || id);
   } catch (error) {
     console.error('Failed to get local song', error);
     return undefined;

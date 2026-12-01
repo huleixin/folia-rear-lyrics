@@ -39,6 +39,7 @@ const FoliumSubtitleOverlay: React.FC<VisualizerSharedProps> = (props) => {
         hideTranslationSubtitle,
         showSubtitleTranslation,
         subtitleContentMode,
+        subtitleOverlayLayout,
     } = props;
     const { activeLine, recentCompletedLine, nextLines } = useVisualizerRuntime({
         currentTime,
@@ -64,6 +65,7 @@ const FoliumSubtitleOverlay: React.FC<VisualizerSharedProps> = (props) => {
             hideTranslationSubtitle={hideTranslationSubtitle}
             showSubtitleTranslation={showSubtitleTranslation}
             subtitleContentMode={subtitleContentMode}
+            subtitleOverlayLayout={subtitleOverlayLayout}
         />
     );
 };

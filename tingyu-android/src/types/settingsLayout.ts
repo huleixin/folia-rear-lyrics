@@ -5,7 +5,7 @@ export type SettingsLayoutStyle = {
     columns?: number; wideColumns?: number; breakpoint?: number;
     width?: number; height?: number; minHeight?: number; aspect?: number; grow?: boolean;
     align?: 'start'|'center'|'end'|'between'; font?: number; weight?: number;
-    tone?: 'text'|'muted'|'accent'|'danger'; border?: boolean; fill?: boolean;
+    tone?: 'text'|'muted'|'accent'|'danger'|'primary'|'choice'|'warning'; border?: boolean; fill?: boolean;
     center?: boolean; divider?: boolean; preview?: 'stage'|'rear-stage'|'theme'|'offset';
     overlay?: string; progress?: number; stackBelow?: number; maxHeight?: number; scroll?: boolean; reverse?: boolean;
 };

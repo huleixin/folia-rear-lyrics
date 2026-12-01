@@ -23,6 +23,8 @@ interface PendoloActiveLyricSweepProps {
     isChorus?: boolean;
     accentMix?: number;
     chorusGlowMultiplier?: number;
+    alignRight?: boolean;
+    alignCenter?: boolean;
 }
 
 interface PendoloSweepLineProps {
@@ -134,6 +136,8 @@ const PendoloActiveLyricSweep: React.FC<PendoloActiveLyricSweepProps> = ({
     isChorus = false,
     accentMix = 0.32,
     chorusGlowMultiplier = 0,
+    alignRight = false,
+    alignCenter = false,
 }) => {
     const text = line.fullText;
     const fontSpec = `${fontWeight} ${fontPx}px ${fontFamily}`;
@@ -187,6 +191,13 @@ const PendoloActiveLyricSweep: React.FC<PendoloActiveLyricSweepProps> = ({
         fontSize: `${fontPx}px`,
         lineHeight: `${lineHeight}px`,
         width: `${maxWidth}px`,
+        ...(alignCenter || alignRight
+            ? {
+                display: 'flex',
+                flexDirection: 'column' as const,
+                alignItems: alignCenter ? 'center' : 'flex-end',
+            }
+            : null),
     };
 
     return (

@@ -1,5 +1,5 @@
 import { isAndroidNativeRuntime } from '../../../utils/platform';
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import FloatingPlayerControls from '../../FloatingPlayerControls';
 import { createPreloadableComponent } from '../../../services/startupPreload';
 const searchWorkspaceLoader = createPreloadableComponent(() => import('../search/SearchWorkspace'));
@@ -17,6 +17,8 @@ import { usePlayerViewModeStore } from '../../../stores/usePlayerViewModeStore';
 import { useSearchNavigationStore } from '../../../stores/useSearchNavigationStore';
 import { scheduleUiWarmup } from '../../../services/uiWarmup';
 import { useNativeMinimalPlayer } from '../../../hooks/useNativeMinimalPlayer';
+import { useTrackEndCountdownStore, withTrackEndCountdown } from './now-playing-toast/trackEndCountdownStore';
+import PerfCheckOverlay from '../../perfCheck/PerfCheckOverlay';
 
 // Centralized app-level overlay renderer so App.tsx does not mount leaf overlays directly.
 type AppOverlaysProps = {
@@ -68,8 +70,14 @@ const AppOverlays: React.FC<AppOverlaysProps> = ({ model }) => {
         debugOverlay,
         memoryMonitor,
         floatingControls,
-        nowPlayingToast,
     } = model;
+    // 模型里的 isNextUp 只算混音。普通曲末的倒计时每首歌翻两次，放在 App 里每翻一次整棵重渲染一遍，
+    // 所以在这里读，合进卡片拿到的 props；没在倒计时就原样传下去。
+    const isTrackEndCountdownActive = useTrackEndCountdownStore(state => state.active);
+    const nowPlayingToast = useMemo(
+        () => withTrackEndCountdown(model.nowPlayingToast, isTrackEndCountdownActive),
+        [model.nowPlayingToast, isTrackEndCountdownActive],
+    );
     // The minimal player's Compose migration (phase 1). Native takes the surface over only after it
     // acks a frame, so a host that cannot render it leaves today's WebView page in place.
     //
@@ -109,6 +117,8 @@ const AppOverlays: React.FC<AppOverlaysProps> = ({ model }) => {
             {!isAndroidNativeRuntime() && !ownsLibraryChrome && !ownsStageChrome && !ownsMinimalStage && typeof window !== 'undefined' && !(window as unknown as { electron?: unknown }).electron && (
                 <BottomCommandPaletteButton />
             )}
+
+            <PerfCheckOverlay />
         </>
     );
 };

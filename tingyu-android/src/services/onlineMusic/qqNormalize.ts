@@ -322,7 +322,12 @@ export const normalizeQqCollection = (raw: unknown, type = 'playlist'): Provider
     // 账号里的目录号（实测收藏的他人歌单是 `dirId: 36`），所以不能拿 dirId 判断。自建条目来自
     // GetPlaylistByUin，带 `dirName` / `songNum`；收藏条目是另一套字段（`name` / `songnum` / `orderTime` /
     // `dirType`）。缓存回灌时沿用已经判过的结果。
-    const owned = pick(item, 'dirName') !== undefined ? true : pick(existing, 'owned');
+    const subscribedFlag = pick(item, 'subscribed');
+    const owned = subscribedFlag === true
+        ? false
+        : pick(item, 'dirName') !== undefined
+            ? true
+            : pick(existing, 'owned');
     const rawId = pick(item, 'id');
     const dissid = pick(item, 'dissid')
         ?? pick(existing, 'dissid')

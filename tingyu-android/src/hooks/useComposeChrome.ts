@@ -134,7 +134,7 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
                     schedule();return;
                 }
                 if(event.action==='interactionStart'){held=true;chromeWindowInteraction('start');return;}
-                navigationMark('chrome-business-start',undefined,event.nativeGestureId);chromeWindowInteraction('start');try{dispatchChromeAction(latest.current.actions,event.action,event.value);}finally{chromeWindowInteraction('end');}
+                navigationMark('chrome-business-start',undefined,event.nativeGestureId);chromeWindowInteraction('start',true);try{dispatchChromeAction(latest.current.actions,event.action,event.value);}finally{chromeWindowInteraction('end');}
             });
             if(disposed){void listener?.remove();return;}
             navigationMark('chrome-listener-ready');

@@ -2,6 +2,7 @@ package io.github.huleixin.tingyu.playback;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,11 +31,16 @@ public final class PlaybackDiagnostics {
     private static final String KEY_CRITICAL = "critical";
     private static final String KEY_ROUTINE = "routine";
     private static final String KEY_EPOCH = "epoch";
+    private static final String KEY_BACKGROUND = "background";
+    private static final int MAX_BACKGROUND = 24;
+    private static final long LOW_MEMORY_BACKOFF_MS = 30_000L;
 
     private static SharedPreferences prefs;
     private static DiagnosticLanes lanes;
+    private static JSONArray background;
     private static int epoch;
     private static Context appContext;
+    private static long resumeLoggingAt;
 
     /**
      * 进程级 ApplicationContext。后台续播要在没有 Activity、没有插件实例的情况下登记本地代理地址，
@@ -53,9 +59,11 @@ public final class PlaybackDiagnostics {
         if (context == null) return;
         Context app = context.getApplicationContext();
         if (app == null) app = context;
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.initialize(app);
         prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         lanes = new DiagnosticLanes(load(KEY_CRITICAL, DiagnosticLanes.MAX_CRITICAL),
             load(KEY_ROUTINE, DiagnosticLanes.MAX_ROUTINE));
+        background = load(KEY_BACKGROUND, MAX_BACKGROUND);
         epoch = prefs.getInt(KEY_EPOCH, 0) + 1;
         prefs.edit().putInt(KEY_EPOCH, epoch).apply();
         // One record per process start, so a report can tell whether the trail spans a restart.
@@ -64,31 +72,68 @@ public final class PlaybackDiagnostics {
             persistCritical();
         } catch (Exception ignored) {
             // The trail is best effort; a failure here must never block app start.
+        } catch (OutOfMemoryError ignored) {
+            pauseLoggingAfterOom();
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            final Context application = app;
+            final int processEpoch = epoch;
+            new Thread(() -> notePreviousProcessExit(application, processEpoch), "tingyu-playback-exit").start();
         }
     }
 
+    /** Ask Android once per process and record only the system classification for our own process. */
+    private static void notePreviousProcessExit(Context context, int processEpoch) {
+        try {
+            android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+            if (manager == null) return;
+            for (android.app.ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 8)) {
+                if (!android.app.Application.getProcessName().equals(exit.getProcessName())) continue;
+                note("previous-process-exit", new JSONObject().put("epoch", processEpoch)
+                    .put("reason", exit.getReason()).put("exitTimestampMs", exit.getTimestamp()));
+                return;
+            }
+        } catch (Exception ignored) {
+            // Some devices do not expose exit history.
+        }
+    }
     /** Callers must only pass anonymous fields; URLs/credentials are never accepted here. */
     public static synchronized void note(String type, JSONObject data) {
         if (prefs == null || lanes == null) return;
+        if (resumeLoggingAt != 0L) {
+            if (SystemClock.elapsedRealtime() < resumeLoggingAt) return;
+            resumeLoggingAt = 0L;
+        }
         boolean routine = DiagnosticLanes.isRoutine(type);
-        lanes.record(type, data);
         try {
-            if (routine) prefs.edit().putString(KEY_ROUTINE, lanes.routine().toString()).apply();
-            else persistCritical();
+            if (BackgroundPlaybackDiagnostics.EVENT.equals(type)) {
+                DiagnosticLanes.append(background, DiagnosticLanes.newEntry(type, data), MAX_BACKGROUND);
+                prefs.edit().putString(KEY_BACKGROUND, background.toString()).apply();
+            } else {
+                lanes.record(type, data);
+                if (routine) prefs.edit().putString(KEY_ROUTINE, lanes.routine().toString()).apply();
+                else persistCritical();
+            }
         } catch (Exception ignored) {
             // Diagnostics must never break playback.
+        } catch (OutOfMemoryError ignored) {
+            pauseLoggingAfterOom();
+            return;
         }
         // 统一事件流：只镜像非 routine 事件（routine 是节拍，不是信息）。这一层不改变原泳道
         // 的任何行为，只是把同一条记录再送一份到跨模块时间线上，便于和前端事件混排。
         if (!routine) {
-            io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event(
-                "playback",
-                levelFor(type),
-                type,
-                null,
-                data
-            );
+            try {
+                io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("playback", levelFor(type), type, null, data);
+            } catch (OutOfMemoryError ignored) {
+                pauseLoggingAfterOom();
+            }
         }
+    }
+
+    /** Avoid another serialization or mirrored log while the process is under memory pressure. */
+    private static void pauseLoggingAfterOom() {
+        resumeLoggingAt = SystemClock.elapsedRealtime() + LOW_MEMORY_BACKOFF_MS;
     }
 
     /**
@@ -113,11 +158,15 @@ public final class PlaybackDiagnostics {
      * failure record.
      */
     public static synchronized JSONArray snapshot() {
-        return merge(lanes == null ? null : lanes.critical(), lanes == null ? null : lanes.routine());
+        return merge(mergedCritical(), lanes == null ? null : lanes.routine());
     }
 
     public static synchronized JSONArray snapshotCritical() {
-        return copy(lanes == null ? null : lanes.critical());
+        return mergedCritical();
+    }
+
+    private static JSONArray mergedCritical() {
+        return merge(lanes == null ? null : lanes.critical(), background);
     }
 
     public static synchronized JSONArray snapshotRoutine() {
@@ -130,8 +179,9 @@ public final class PlaybackDiagnostics {
 
     public static synchronized void clear() {
         lanes = new DiagnosticLanes();
+        background = new JSONArray();
         if (prefs != null) {
-            prefs.edit().putString(KEY_CRITICAL, "[]").putString(KEY_ROUTINE, "[]").apply();
+            prefs.edit().putString(KEY_CRITICAL, "[]").putString(KEY_ROUTINE, "[]").remove(KEY_BACKGROUND).apply();
         }
     }
 

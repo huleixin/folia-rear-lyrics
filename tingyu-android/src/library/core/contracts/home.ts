@@ -91,7 +91,7 @@ export interface LibraryHomeData {
     onOpenSettings?: (initialTab?: 'help' | 'options') => void;
     onOpenLattice?: () => void;
     navidromeEnabled?: boolean;
-    onPlayAll?: (songs: SongResult[]) => void;
+    onPlayAll?: (songs: SongResult[], options?: { shuffle?: boolean }) => void;
     onAddAllToQueue?: (songs: SongResult[], options?: { suppressToast?: boolean }) => number | void;
     onAddSongToQueue?: (song: SongResult) => void;
     onStatusMessage?: (message: StatusMessage) => void;

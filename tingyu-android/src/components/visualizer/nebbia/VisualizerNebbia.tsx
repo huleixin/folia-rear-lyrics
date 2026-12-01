@@ -30,7 +30,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
         currentTime, currentLineIndex, lines, theme, audioPower, audioBands,
         showText = true, lyricsFontScale = 1, staticMode = false, paused = false, seed = 'nebbia', songTitle, songArtist,
         isPlayerChromeHidden = false, hideTranslationSubtitle = false, isPreviewMode = false,
-        subtitleContentMode, showSubtitleTranslation, subtitleTheme, subtitleFontScale, subtitleOverlayOpacity, subtitleOverlayBackground, subtitleUpcomingLyricsBlur,
+        subtitleContentMode, subtitleOverlayLayout, showSubtitleTranslation, subtitleTheme, subtitleFontScale, subtitleOverlayOpacity, subtitleOverlayBackground, subtitleUpcomingLyricsBlur,
         isDaylight = false, nebbiaTuning = DEFAULT_NEBBIA_TUNING,
     } = props;
     const { t } = useTranslation();
@@ -153,6 +153,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
                 isPlayerChromeHidden={isPlayerChromeHidden}
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
                 showSubtitleTranslation={showSubtitleTranslation}
             />
         </VisualizerShell>

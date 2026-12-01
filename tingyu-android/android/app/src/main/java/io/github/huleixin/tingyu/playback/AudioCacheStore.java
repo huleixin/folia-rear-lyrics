@@ -119,6 +119,9 @@ public final class AudioCacheStore {
             String key=hash(p.binding.key);File dest=new File(dir,key+".audio");
             JSONObject meta=new JSONObject().put("key",p.binding.key).put("actualSource",p.binding.actual).put("size",p.total).put("durationMs",duration).put("mime",audio.getString(MediaFormat.KEY_MIME)).put("cachedAt",System.currentTimeMillis()).put("qualityVerified",false).put("negotiatedQuality",p.binding.quality);
             if(audio.containsKey(MediaFormat.KEY_SAMPLE_RATE))meta.put("sampleRate",audio.getInteger(MediaFormat.KEY_SAMPLE_RATE));if(audio.containsKey(MediaFormat.KEY_BIT_RATE))meta.put("bitrate",audio.getInteger(MediaFormat.KEY_BIT_RATE));
+            // Store evidence for these exact completed bytes alongside the audio, under the same commit.
+            try { meta.put("audioFormat", SourceAudioFormat.fromExtractor(audio)); }
+            catch (RuntimeException ignored) { /* Optional format fields cannot reject playable cache bytes. */ }
             File tmp=new File(dir,id+"-"+p.generation+".json.tmp");try(java.io.FileOutputStream out=new java.io.FileOutputStream(tmp)){out.write(meta.toString().getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
             synchronized(this){if(p.generation!=generation||parts.get(id)!=p||p.failed)throw new IllegalStateException("cache cleared");
             new File(dir,key+".json").delete();long replaced=dest.length();dest.delete();usedBytes=Math.max(0,usedBytes-replaced);if(!p.file.renameTo(dest))throw new IllegalStateException("commit failed");if(!tmp.renameTo(new File(dir,key+".json"))){dest.delete();throw new IllegalStateException("metadata commit failed");}usedBytes+=p.total;completedKeys.add(p.binding.key);cachedCount=uniqueTracks();}

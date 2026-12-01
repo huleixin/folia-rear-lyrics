@@ -30,7 +30,6 @@ import android.util.Base64;
 import android.webkit.MimeTypeMap;
 
 import androidx.activity.result.ActivityResult;
-import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.PermissionState;
@@ -44,6 +43,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -61,6 +61,8 @@ import java.util.UUID;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.io.RandomAccessFile;
 
 import okhttp3.Headers;
@@ -115,8 +117,11 @@ public class FoliaNativePlugin extends Plugin {
         .build();
     private LocalAudioServer localAudioServer;
     private boolean isAudioPickerOpen = false;
+    private boolean isSaveDialogOpen = false;
     private boolean isSourcePickerOpen = false;
     private boolean isSettingsFilePickerOpen = false;
+    private boolean isScanDirectoryPickerOpen = false;
+    private final AtomicReference<AtomicBoolean> activeScanCancel = new AtomicReference<>(null);
     private final Map<String, File> pendingSettingsFiles = new ConcurrentHashMap<>();
     private static final int SHIZUKU_REQUEST_CODE = 0xF017;
 
@@ -130,6 +135,10 @@ public class FoliaNativePlugin extends Plugin {
     protected void handleOnDestroy() {
         if (instance == this) instance = null;
         super.handleOnDestroy();
+    }
+
+    public static void dispatchMediaAction(String action) {
+        emitMediaAction(action);
     }
 
     static void emitMediaAction(String action) {
@@ -230,13 +239,15 @@ public class FoliaNativePlugin extends Plugin {
     private static final java.util.concurrent.atomic.AtomicLong backEventSerial = new java.util.concurrent.atomic.AtomicLong();
 
     @PluginMethod public void setBackHandlerState(PluginCall call) {
-        mainBackPolicy.update(call.getBoolean("handledInWeb", true), call.getData().optLong("revision", 0));
+        mainBackPolicy.update(call.getBoolean("handledInWeb", true), call.getBoolean("overlayInWeb", false),
+            call.getData().optLong("revision", 0));
         call.resolve();
     }
 
     private static final String SECURE_AUTH_PREFS = "tingyu_secure_auth_v1";
     private static final String SECURE_KEY_ALIAS = "tingyu_qishui_auth_v1";
     private static final int GCM_IV_BYTES = 12;
+    private static final Object SECURE_AUTH_LOCK = new Object();
     private static final int GCM_TAG_BITS = 128;
 
     private static boolean isAllowedSecureAuthKey(String key) {
@@ -274,32 +285,26 @@ public class FoliaNativePlugin extends Plugin {
             call.reject("Context unavailable");
             return;
         }
+        String value = readSecureAuthItem(context, key);
+        call.resolve(new JSObject().put("value", value == null ? JSObject.NULL : value));
+    }
+
+    /** Read an existing platform session from the same Keystore-backed storage as login. */
+    public static String readSecureAuthItem(Context context, String key) {
+        if (context == null || !isAllowedSecureAuthKey(key)) return null;
         try {
             String encoded = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE).getString(key, null);
-            JSObject result = new JSObject();
-            if (encoded == null || encoded.isEmpty()) {
-                result.put("value", JSObject.NULL);
-                call.resolve(result);
-                return;
-            }
+            if (encoded == null || encoded.isEmpty()) return null;
             byte[] payload = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
-            if (payload.length <= GCM_IV_BYTES) {
-                result.put("value", JSObject.NULL);
-                call.resolve(result);
-                return;
-            }
+            if (payload.length <= GCM_IV_BYTES) return null;
             byte[] iv = java.util.Arrays.copyOfRange(payload, 0, GCM_IV_BYTES);
             byte[] cipherText = java.util.Arrays.copyOfRange(payload, GCM_IV_BYTES, payload.length);
             javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(javax.crypto.Cipher.DECRYPT_MODE, getOrCreateAuthSecretKey(),
                 new javax.crypto.spec.GCMParameterSpec(GCM_TAG_BITS, iv));
-            String plain = new String(cipher.doFinal(cipherText), java.nio.charset.StandardCharsets.UTF_8);
-            result.put("value", plain);
-            call.resolve(result);
+            return new String(cipher.doFinal(cipherText), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception error) {
-            JSObject result = new JSObject();
-            result.put("value", JSObject.NULL);
-            call.resolve(result);
+            return null;
         }
     }
 
@@ -317,24 +322,51 @@ public class FoliaNativePlugin extends Plugin {
             return;
         }
         try {
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateAuthSecretKey());
-            byte[] iv = cipher.getIV();
-            byte[] cipherText = cipher.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] payload = new byte[iv.length + cipherText.length];
-            System.arraycopy(iv, 0, payload, 0, iv.length);
-            System.arraycopy(cipherText, 0, payload, iv.length, cipherText.length);
-            String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
-            boolean ok = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(key, encoded)
-                .commit();
-            JSObject result = new JSObject();
-            result.put("ok", ok);
-            call.resolve(result);
+            boolean ok;
+            synchronized (SECURE_AUTH_LOCK) {
+                ok = writeSecureAuthItem(context, key, value);
+                if (ok && "qishuiSessionV1".equals(key))
+                    io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+            }
+            if (ok && "qishuiSessionV1".equals(key))
+                io.github.huleixin.tingyu.playback.NativeAudioEngine.recheckContinuationAfterLogin("qishui");
+            call.resolve(new JSObject().put("ok", ok));
         } catch (Exception error) {
             call.reject("Failed to persist secure item");
         }
+    }
+
+    private static boolean writeSecureAuthItem(Context context, String key, String value) throws Exception {
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getOrCreateAuthSecretKey());
+        byte[] iv = cipher.getIV();
+        byte[] cipherText = cipher.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] payload = new byte[iv.length + cipherText.length];
+        System.arraycopy(iv, 0, payload, 0, iv.length);
+        System.arraycopy(cipherText, 0, payload, iv.length, cipherText.length);
+        String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
+        return context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE).edit().putString(key, encoded).commit();
+    }
+
+    /** A renewal may replace its own record only while the same login is still active. */
+    public static boolean replaceQishuiSession(Context context, String expected, String replacement) {
+        if (context == null || expected == null) return false;
+        synchronized (SECURE_AUTH_LOCK) {
+            if (!expected.equals(readSecureAuthItem(context, "qishuiSessionV1"))) return false;
+            try {
+                return writeSecureAuthItem(context, "qishuiSessionV1", replacement);
+            } catch (Exception unavailable) {
+                return false;
+            }
+        }
+    }
+
+    @PluginMethod
+    public void recoverQishuiPlaybackSession(PluginCall call) {
+        java.util.concurrent.CompletableFuture
+            .supplyAsync(() -> io.github.huleixin.tingyu.resolver.ResolverRegistry.get().recoverQishuiPlaybackSession())
+            .whenComplete((recovered, error) -> call.resolve(new JSObject()
+                .put("recovered", error == null && Boolean.TRUE.equals(recovered))));
     }
 
     @PluginMethod
@@ -349,20 +381,229 @@ public class FoliaNativePlugin extends Plugin {
             call.reject("Context unavailable");
             return;
         }
-        boolean ok = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .remove(key)
-            .commit();
+        boolean ok;
+        synchronized (SECURE_AUTH_LOCK) {
+            if ("qishuiSessionV1".equals(key)) {
+                io.github.huleixin.tingyu.resolver.ResolverCredentials.clear("qishui");
+                io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+            }
+            ok = context.getSharedPreferences(SECURE_AUTH_PREFS, Context.MODE_PRIVATE).edit().remove(key).commit();
+        }
+        if (ok && "qishuiSessionV1".equals(key) && Boolean.TRUE.equals(call.getBoolean("manualLogout", false))) {
+            io.github.huleixin.tingyu.playback.NativeAudioEngine.cancelContinuationAfterLogout("qishui");
+        }
         JSObject result = new JSObject();
         result.put("ok", ok);
         call.resolve(result);
+    }
+
+    /**
+     * 向系统申请这个页面的刷新率：安卓 16（API 36）用 View.setRequestedFrameRate，更早的系统只能
+     * 改窗口的 preferredRefreshRate；fps<=0 表示撤回申请，交回系统自适应。系统不保证照办
+     * （省电策略、温度、屏幕档位都会把它压下来），所以只把申请值交回去，不承诺结果。
+     */
+    @PluginMethod
+    public void setDisplayFrameRate(PluginCall call) {
+        Integer requested = call.getInt("fps");
+        final float fps = requested == null || requested <= 0 ? 0f : Math.max(24f, Math.min(144f, requested));
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No activity");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                WebView frameWebView = activity instanceof com.getcapacitor.BridgeActivity
+                    ? ((com.getcapacitor.BridgeActivity) activity).getBridge().getWebView()
+                    : null;
+                if (Build.VERSION.SDK_INT >= 36 && frameWebView != null) {
+                    frameWebView.setRequestedFrameRate(fps);
+                }
+                WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+                attributes.preferredRefreshRate = fps;
+                writeRefreshRateBounds(attributes, fps);
+                int modeId = displayModeIdFor(activity, fps);
+                if (modeId != 0 || fps <= 0f) {
+                    attributes.preferredDisplayModeId = modeId;
+                }
+                activity.getWindow().setAttributes(attributes);
+                JSObject result = new JSObject();
+                result.put("fps", fps);
+                result.put("viewReadback", requestedFrameRateOf(activity));
+                WindowManager.LayoutParams applied = activity.getWindow().getAttributes();
+                result.put("windowPreferred", applied.preferredRefreshRate);
+                result.put("windowMin", readRefreshRateBound(applied, "preferredMinDisplayRefreshRate"));
+                result.put("windowMax", readRefreshRateBound(applied, "preferredMaxDisplayRefreshRate"));
+                result.put("windowModeId", applied.preferredDisplayModeId);
+                call.resolve(result);
+            } catch (Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    private static void writeRefreshRateBounds(WindowManager.LayoutParams attributes, float fps) {
+        for (String name : new String[]{"preferredMinDisplayRefreshRate", "preferredMaxDisplayRefreshRate"}) {
+            try {
+                java.lang.reflect.Field field = WindowManager.LayoutParams.class.getDeclaredField(name);
+                field.setAccessible(true);
+                field.setFloat(attributes, fps);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static float readRefreshRateBound(WindowManager.LayoutParams attributes, String name) {
+        try {
+            java.lang.reflect.Field field = WindowManager.LayoutParams.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.getFloat(attributes);
+        } catch (Throwable ignored) {
+            return 0f;
+        }
+    }
+
+    private static int displayModeIdFor(Activity activity, float fps) {
+        if (fps <= 0f) return 0;
+        try {
+            DisplayManager manager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
+            Display display = manager == null ? null : manager.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) return 0;
+            int bestId = 0;
+            float bestDelta = Float.MAX_VALUE;
+            for (Display.Mode mode : display.getSupportedModes()) {
+                float delta = Math.abs(mode.getRefreshRate() - fps);
+                if (delta < bestDelta) {
+                    bestDelta = delta;
+                    bestId = mode.getModeId();
+                }
+            }
+            return bestId;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static float requestedFrameRateOf(Activity activity) {
+        try {
+            if (Build.VERSION.SDK_INT >= 36 && activity instanceof com.getcapacitor.BridgeActivity) {
+                WebView webView = ((com.getcapacitor.BridgeActivity) activity).getBridge().getWebView();
+                if (webView != null) return webView.getRequestedFrameRate();
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0f;
+    }
+
+    @PluginMethod
+    public void getDisplayFrameRateInfo(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No activity");
+            return;
+        }
+        activity.runOnUiThread(() -> readDisplayFrameRateInfo(call, activity));
+    }
+
+    private void readDisplayFrameRateInfo(PluginCall call, Activity activity) {
+        try {
+            DisplayManager displayManager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
+            Display display = displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) {
+                JSObject missing = new JSObject();
+                missing.put("error", "no default display");
+                call.resolve(missing);
+                return;
+            }
+            Display.Mode mode = display.getMode();
+            JSONArray modes = new JSONArray();
+            for (Display.Mode supported : display.getSupportedModes()) {
+                modes.put(supported.getModeId() + ":" + supported.getRefreshRate() + "Hz@"
+                    + supported.getPhysicalWidth() + "x" + supported.getPhysicalHeight());
+            }
+            JSObject result = new JSObject();
+            result.put("refreshRate", display.getRefreshRate());
+            result.put("modeId", mode.getModeId());
+            result.put("modeRefreshRate", mode.getRefreshRate());
+            result.put("modeWidth", mode.getPhysicalWidth());
+            result.put("modeHeight", mode.getPhysicalHeight());
+            result.put("supportedModes", modes);
+            WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+            result.put("preferredRefreshRate", attributes.preferredRefreshRate);
+            result.put("preferredMinRefreshRate", readRefreshRateBound(attributes, "preferredMinDisplayRefreshRate"));
+            result.put("preferredMaxRefreshRate", readRefreshRateBound(attributes, "preferredMaxDisplayRefreshRate"));
+            result.put("requestedFrameRate", requestedFrameRateOf(activity));
+            result.put("resumed", activity instanceof com.getcapacitor.BridgeActivity
+                && ((com.getcapacitor.BridgeActivity) activity).getBridge() != null);
+            PowerManager power = (PowerManager) activity.getSystemService(Activity.POWER_SERVICE);
+            result.put("screenOn", power != null && power.isInteractive());
+            call.resolve(result);
+        } catch (Exception error) {
+            JSObject failure = new JSObject();
+            failure.put("error", error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.resolve(failure);
+        }
+    }
+
+    @PluginMethod
+    public void getDisplayFrameRateJournal(PluginCall call) {
+        try {
+            JSObject result = new JSObject();
+            result.put("samples", DisplayFrameRateJournal.snapshot());
+            call.resolve(result);
+        } catch (Exception error) {
+            JSObject failure = new JSObject();
+            failure.put("error", error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.resolve(failure);
+        }
+    }
+
+    @PluginMethod
+    public void sampleDisplayFrameRate(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No activity");
+            return;
+        }
+        Integer requested = call.getInt("durationMs");
+        final int durationMs = requested == null ? 2000 : Math.max(200, Math.min(6000, requested));
+        final Handler handler = new Handler(Looper.getMainLooper());
+        final JSONArray samples = new JSONArray();
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            try {
+                DisplayManager displayManager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
+                Display display = displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+                if (display != null) samples.put(display.getRefreshRate());
+            } catch (Exception ignored) {
+            }
+            if (android.os.SystemClock.elapsedRealtime() - startedAt >= durationMs) {
+                JSObject result = new JSObject();
+                result.put("samples", samples);
+                result.put("requestedFrameRate", requestedFrameRateOf(activity));
+                call.resolve(result);
+                return;
+            }
+            handler.postDelayed(tick[0], 100);
+        };
+        handler.post(tick[0]);
     }
 
     static boolean emitBackPressed() {
         return emitBackPressed(false);
     }
     static boolean emitBackPressed(boolean forceWeb) {
+        return emitBackPressed(forceWeb, false);
+    }
+
+    static boolean emitOverlayBackPressed() {
+        return emitBackPressed(true, true);
+    }
+
+    private static boolean emitBackPressed(boolean forceWeb, boolean overlayOnly) {
         FoliaNativePlugin plugin = instance;
+        if (overlayOnly && (plugin == null || !plugin.mainBackPolicy.hasWebOverlay())) return false;
         if (!forceWeb && plugin != null && !plugin.mainBackPolicy.needsWebHandler()) return false;
         if (plugin == null || !plugin.hasListeners("backButton")) {
             if (plugin != null) {
@@ -389,6 +630,7 @@ public class FoliaNativePlugin extends Plugin {
         );
         JSObject payload = new JSObject();
         payload.put("eventId", backEventSerial.incrementAndGet());
+        if (overlayOnly) payload.put("overlayOnly", true);
         activity.runOnUiThread(() -> plugin.notifyListeners("backButton", payload));
         return true;
     }
@@ -722,12 +964,102 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void scanLocalAudio(PluginCall call) {
+        LocalScanFilterEngine.ScanConfig config = LocalScanFilterEngine.ScanConfig.fromJson(call.getObject("config"));
+        if (LocalScanFilterEngine.SCOPE_FOLDERS.equals(config.scopeMode)) {
+            resolveLocalAudioScan(call);
+            return;
+        }
         String alias = audioPermissionAlias();
         if (getPermissionState(alias) != PermissionState.GRANTED) {
             requestPermissionForAlias(alias, call, "audioPermissionCallback");
             return;
         }
         resolveLocalAudioScan(call);
+    }
+
+    @PluginMethod
+    public void cancelLocalAudioScan(PluginCall call) {
+        AtomicBoolean current = activeScanCancel.get();
+        boolean cancelled = false;
+        if (current != null) {
+            current.set(true);
+            cancelled = true;
+        }
+        call.resolve(new JSObject().put("cancelled", cancelled));
+    }
+
+    @PluginMethod
+    public void pickScanDirectory(PluginCall call) {
+        if (isScanDirectoryPickerOpen) {
+            call.reject("Directory picker is already open");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        );
+        String initialUri = call.getString("initialUri", "");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && initialUri != null && !initialUri.trim().isEmpty()) {
+            try {
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(initialUri));
+            } catch (Exception ignored) {
+            }
+        }
+        isScanDirectoryPickerOpen = true;
+        try {
+            startActivityForResult(call, intent, "handlePickedScanDirectory");
+        } catch (Exception error) {
+            isScanDirectoryPickerOpen = false;
+            call.reject("Cannot open system directory picker", error);
+        }
+    }
+
+    @ActivityCallback
+    private void handlePickedScanDirectory(PluginCall call, ActivityResult result) {
+        isScanDirectoryPickerOpen = false;
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.resolve(new JSObject().put("cancelled", true));
+            return;
+        }
+        Uri treeUri = data.getData();
+        int flags = data.getFlags();
+        new Thread(() -> {
+            try {
+                JSObject described = LocalAudioScanner.describePickedDirectory(getContext(), treeUri, flags);
+                Activity activity = getActivity();
+                if (activity != null) activity.runOnUiThread(() -> call.resolve(described));
+                else call.resolve(described);
+            } catch (Exception error) {
+                Activity activity = getActivity();
+                String message = error.getMessage() == null ? error.toString() : error.getMessage();
+                if (activity != null) activity.runOnUiThread(() -> call.reject(message, error));
+                else call.reject(message, error);
+            }
+        }, "tingyu-scan-dir-pick").start();
+    }
+
+    @PluginMethod
+    public void inspectScanDirectories(PluginCall call) {
+        JSArray rawFolders = call.getArray("folders");
+        new Thread(() -> {
+            try {
+                JSONArray foldersJson = rawFolders == null ? new JSONArray() : rawFolders;
+                JSArray inspected = LocalAudioScanner.inspectDirectories(getContext(), foldersJson);
+                JSObject result = new JSObject().put("folders", inspected);
+                Activity activity = getActivity();
+                if (activity != null) activity.runOnUiThread(() -> call.resolve(result));
+                else call.resolve(result);
+            } catch (Exception error) {
+                Activity activity = getActivity();
+                String message = error.getMessage() == null ? error.toString() : error.getMessage();
+                if (activity != null) activity.runOnUiThread(() -> call.reject(message, error));
+                else call.reject(message, error);
+            }
+        }, "tingyu-scan-dir-inspect").start();
     }
 
     /**
@@ -777,15 +1109,41 @@ public class FoliaNativePlugin extends Plugin {
         if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
             call.resolve(new JSObject().put("cancelled", true)); return;
         }
+        java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "tingyu-source-import"));
+        java.util.concurrent.Future<JSObject> task = executor.submit(() -> {
+            String name = queryDisplayName(getContext().getContentResolver(), uri);
+            if ((name == null || name.trim().isEmpty()) && uri.getLastPathSegment() != null) {
+                name = uri.getLastPathSegment();
+            }
+            if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".js")) {
+                throw new IOException("请选择 .js 音源文件");
+            }
+            try (InputStream input = getContext().getContentResolver().openInputStream(uri)) {
+                return new JSObject().put("name", name).put("text", NativeTextDocument.read(input));
+            }
+        });
         new Thread(() -> {
             try {
-                String name = queryDisplayName(getContext().getContentResolver(), uri);
-                if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".js")) throw new IOException("请选择 .js 音源文件");
-                try (InputStream input = getContext().getContentResolver().openInputStream(uri)) {
-                    call.resolve(new JSObject().put("name", name).put("text", NativeTextDocument.read(input)));
+                call.resolve(task.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            } catch (java.util.concurrent.TimeoutException timeout) {
+                task.cancel(true);
+                call.reject("读取文件超时，请检查文件所在位置后重试", timeout);
+            } catch (java.util.concurrent.ExecutionException exec) {
+                Throwable cause = exec.getCause() != null ? exec.getCause() : exec;
+                if (cause instanceof SecurityException) {
+                    call.reject("没有读取所选文件的权限，请重新选择", (Exception) cause);
+                } else if (cause instanceof java.io.FileNotFoundException) {
+                    call.reject("找不到所选文件，可能已被移动或删除", (Exception) cause);
+                } else {
+                    String msg = cause.getMessage();
+                    call.reject(msg != null && !msg.trim().isEmpty() ? msg : "读取音源文件失败", cause instanceof Exception ? (Exception) cause : null);
                 }
-            } catch (Exception error) { call.reject(error.getMessage(), error); }
-        }, "tingyu-source-import").start();
+            } catch (Exception error) {
+                call.reject(error.getMessage() != null ? error.getMessage() : "读取音源文件失败", error);
+            } finally {
+                executor.shutdownNow();
+            }
+        }, "tingyu-source-import-wait").start();
     }
 
     /** Native settings render React controls on Compose; route their file inputs through SAF. */
@@ -947,7 +1305,9 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void preparePlaybackTestTone(PluginCall call){
-        if(!BuildConfig.PLAYBACK_ENGINE_TEST){call.reject("Not a playback test build");return;}
+        boolean betaChannel = "private_beta".equals(
+            io.github.huleixin.tingyu.update.UpdateManager.getInstance(getContext()).getActiveChannel());
+        if(!BuildConfig.PLAYBACK_ENGINE_TEST && !BuildConfig.DEBUG && !betaChannel){call.reject("Not a playback test build");return;}
         try{if(localAudioServer==null)localAudioServer=LocalAudioServer.shared(getContext());call.resolve(PlaybackTestTone.prepare(localAudioServer));}
         catch(Exception error){io.github.huleixin.tingyu.playback.PlaybackTestDiagnostics.error("test-tone-error",error);call.reject("生成测试音频失败",error);}
     }
@@ -1051,6 +1411,7 @@ public class FoliaNativePlugin extends Plugin {
         String rawName = call.getString("filename", "folia-diagnostics.txt");
         String content = call.getString("content", "");
         String title = call.getString("title", "听屿 diagnostics");
+        String mimeType = call.getString("mimeType", "text/plain");
         Activity activity = getActivity();
         if (activity == null) {
             call.reject("Activity is not available");
@@ -1062,7 +1423,8 @@ public class FoliaNativePlugin extends Plugin {
                 call.reject("Could not create diagnostics directory");
                 return;
             }
-            File target = new File(directory, sanitizeDiagnosticFileName(rawName));
+            String fileName = "text/plain".equals(mimeType) ? sanitizeDiagnosticFileName(rawName) : sanitizeExportFileName(rawName);
+            File target = new File(directory, fileName);
             try (FileOutputStream output = new FileOutputStream(target)) {
                 output.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
@@ -1072,7 +1434,7 @@ public class FoliaNativePlugin extends Plugin {
                 target
             );
             Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
+            send.setType(mimeType);
             send.putExtra(Intent.EXTRA_STREAM, uri);
             send.putExtra(Intent.EXTRA_SUBJECT, title);
             send.setClipData(ClipData.newUri(getContext().getContentResolver(), target.getName(), uri));
@@ -1083,6 +1445,177 @@ public class FoliaNativePlugin extends Plugin {
             call.resolve();
         } catch (Exception error) {
             call.reject("Could not share diagnostics: " + error.getMessage(), error);
+        }
+    }
+
+    /** Save an exported playlist through Android's document provider. */
+    @PluginMethod
+    public void saveTextFile(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity is not available");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (isSaveDialogOpen) {
+                call.reject("Save dialog is already open");
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(call.getString("mimeType", "text/plain"));
+            intent.putExtra(Intent.EXTRA_TITLE, sanitizeExportFileName(call.getString("filename", "tingyu-export.txt")));
+            try {
+                isSaveDialogOpen = true;
+                startActivityForResult(call, intent, "handleSavedTextFile");
+            } catch (android.content.ActivityNotFoundException error) {
+                isSaveDialogOpen = false;
+                call.reject("System save dialog is unavailable", "UNIMPLEMENTED", error);
+            } catch (Exception error) {
+                isSaveDialogOpen = false;
+                call.reject("Could not open the save dialog", error);
+            }
+        });
+    }
+
+    @ActivityCallback
+    private void handleSavedTextFile(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            isSaveDialogOpen = false;
+            return;
+        }
+        Uri uri = result.getResultCode() == Activity.RESULT_OK && result.getData() != null
+            ? result.getData().getData() : null;
+        if (uri == null) {
+            isSaveDialogOpen = false;
+            call.resolve(new JSObject().put("saved", false));
+            return;
+        }
+        getBridge().execute(() -> {
+            try {
+                try (OutputStream output = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                    if (output == null) throw new java.io.IOException("File could not be opened");
+                    output.write(call.getString("content", "").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                getBridge().executeOnMainThread(() -> {
+                    isSaveDialogOpen = false;
+                    call.resolve(new JSObject().put("saved", true));
+                });
+            } catch (Exception error) {
+                getBridge().executeOnMainThread(() -> {
+                    isSaveDialogOpen = false;
+                    call.reject("Could not write the chosen file", error);
+                });
+            }
+        });
+    }
+
+    private static byte[] decodeBase64ImagePayload(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        String clean = raw;
+        int comma = raw.indexOf(',');
+        if (raw.startsWith("data:") && comma >= 0) {
+            clean = raw.substring(comma + 1);
+        }
+        return android.util.Base64.decode(clean, android.util.Base64.DEFAULT);
+    }
+
+    @PluginMethod
+    public void saveImageToGallery(PluginCall call) {
+        String rawName = call.getString("filename", "tingyu-footprint.png");
+        String base64 = call.getString("base64", "");
+        byte[] bytes = decodeBase64ImagePayload(base64);
+        if (bytes == null || bytes.length == 0) {
+            call.reject("Invalid image payload");
+            return;
+        }
+        String safeName = sanitizeDiagnosticFileName(rawName);
+        if (!safeName.endsWith(".png")) safeName = safeName + ".png";
+        try {
+            android.content.ContentResolver resolver = getContext().getContentResolver();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Tingyu");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    call.reject("Could not create MediaStore image entry");
+                    return;
+                }
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new java.io.IOException("Failed to open output stream");
+                    out.write(bytes);
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Tingyu");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    call.reject("Could not create Pictures directory");
+                    return;
+                }
+                File target = new File(dir, safeName);
+                try (FileOutputStream out = new FileOutputStream(target)) {
+                    out.write(bytes);
+                }
+                android.media.MediaScannerConnection.scanFile(getContext(), new String[]{target.getAbsolutePath()}, new String[]{"image/png"}, null);
+            }
+            JSObject result = new JSObject();
+            result.put("ok", true);
+            result.put("filename", safeName);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Could not save image: " + error.getMessage(), error);
+        }
+    }
+
+    @PluginMethod
+    public void shareImageFile(PluginCall call) {
+        String rawName = call.getString("filename", "tingyu-footprint.png");
+        String base64 = call.getString("base64", "");
+        String title = call.getString("title", "分享听歌足迹");
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity is not available");
+            return;
+        }
+        byte[] bytes = decodeBase64ImagePayload(base64);
+        if (bytes == null || bytes.length == 0) {
+            call.reject("Invalid image payload");
+            return;
+        }
+        String safeName = sanitizeDiagnosticFileName(rawName);
+        if (!safeName.endsWith(".png")) safeName = safeName + ".png";
+        try {
+            File directory = new File(getContext().getCacheDir(), "diagnostics");
+            if (!directory.exists() && !directory.mkdirs()) {
+                call.reject("Could not create share directory");
+                return;
+            }
+            File target = new File(directory, safeName);
+            try (FileOutputStream output = new FileOutputStream(target)) {
+                output.write(bytes);
+            }
+            Uri uri = FileProvider.getUriForFile(
+                getContext(),
+                getContext().getPackageName() + ".fileprovider",
+                target
+            );
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, title);
+            send.setClipData(ClipData.newUri(getContext().getContentResolver(), target.getName(), uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, title);
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(chooser);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not share image: " + error.getMessage(), error);
         }
     }
 
@@ -1109,6 +1642,13 @@ public class FoliaNativePlugin extends Plugin {
         if (name.isEmpty() || name.contains("..")) name = "folia-diagnostics.txt";
         if (!name.toLowerCase(Locale.ROOT).endsWith(".txt")) name = name + ".txt";
         return name;
+    }
+
+    private static String sanitizeExportFileName(String rawName) {
+        String name = rawName == null ? "" : rawName.trim().replace('/', '_').replace('\\', '_');
+        if (name.isEmpty() || name.contains("..")) return "tingyu-export.txt";
+        int dot = name.lastIndexOf('.');
+        return dot > 0 && dot < name.length() - 1 && name.length() - dot <= 12 ? name : name + ".txt";
     }
 
     // ------------------------------------------------------------------ 统一诊断事件流
@@ -1158,6 +1698,7 @@ public class FoliaNativePlugin extends Plugin {
         result.put("bytes", io.github.huleixin.tingyu.diagnostics.DiagnosticLog.sessionFileBytes());
         result.put("zipBytes", io.github.huleixin.tingyu.diagnostics.DiagnosticPackage.totalBytes(getContext()));
         // 环境信息放在同一个调用里：前端只需要一次桥往返就能拼 metadata.json。
+        result.put("versionName", BuildConfig.VERSION_NAME);
         result.put("buildId", BuildConfig.BUILD_ID);
         result.put("versionCode", BuildConfig.VERSION_CODE);
         result.put("manufacturer", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
@@ -1196,6 +1737,35 @@ public class FoliaNativePlugin extends Plugin {
         io.github.huleixin.tingyu.diagnostics.DiagnosticLog.install(getContext());
         try {
             org.json.JSONObject metadata = call.getObject("metadata");
+            if (metadata == null) {
+                String rawMetadata = call.getString("metadata", "");
+                if (rawMetadata != null && !rawMetadata.trim().isEmpty()) {
+                    try {
+                        metadata = new org.json.JSONObject(rawMetadata);
+                    } catch (Exception ignored) {
+                        metadata = new org.json.JSONObject();
+                    }
+                } else {
+                    metadata = new org.json.JSONObject();
+                }
+            }
+            org.json.JSONObject appMeta = metadata.optJSONObject("app");
+            if (appMeta == null) {
+                appMeta = new org.json.JSONObject();
+                metadata.put("app", appMeta);
+            }
+            if (!appMeta.has("versionName") || appMeta.optString("versionName", "").isEmpty()) {
+                appMeta.put("versionName", BuildConfig.VERSION_NAME);
+            }
+            appMeta.put("nativeVersionName", BuildConfig.VERSION_NAME);
+            appMeta.put("versionCode", BuildConfig.VERSION_CODE);
+            if (!appMeta.has("buildId") || appMeta.optString("buildId", "").isEmpty()) {
+                appMeta.put("buildId", BuildConfig.BUILD_ID);
+            }
+            appMeta.put("nativeBuildId", BuildConfig.BUILD_ID);
+            if (!appMeta.has("packageName") || appMeta.optString("packageName", "").isEmpty()) {
+                appMeta.put("packageName", getContext().getPackageName());
+            }
             org.json.JSONArray screenshots = call.getArray("screenshots");
             String title = call.getString("title", "听屿 诊断包");
             // events 默认由原生拼：上一个会话（崩溃前）+ 本次会话内存环。前端已经通过
@@ -1407,8 +1977,18 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getSettingsDeviceCapabilities(PluginCall call) {
+        JSObject result = new JSObject();
+        Boolean rearSupport = SettingsDeviceCapabilities.rearSupport(getContext());
+        if (rearSupport != null) result.put("rearHardwareSupported", rearSupport);
+        SettingsDeviceCapabilities.appendDeviceFacts(getContext(), result);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void getRearLyricsStatus(PluginCall call) {
         JSObject result = new JSObject();
+        boolean includeDiagnostics = !Boolean.FALSE.equals(call.getBoolean("includeDiagnostics", true));
         if (LspRearBridge.selected(getContext())) LspRearBridge.request(getContext());
         result.put("backendMode", LspRearBridge.selected(getContext()) ? "lsp" : "shizuku");
         result.put("nativeCardKeepAwake",RearCardKeepAwake.requested(getContext()));
@@ -1427,12 +2007,23 @@ public class FoliaNativePlugin extends Plugin {
         // id keeps the settings page usable and lets recovery wake it again.
         int rear = RearHostBridge.display()>0?RearHostBridge.display():RearLyricsCoordinator.rearDisplayForShell(getContext());
         result.put("rearDisplayId", rear);
+        Boolean rearSupport = SettingsDeviceCapabilities.rearSupport(getContext());
+        if (rearSupport != null) result.put("rearHardwareSupported", rearSupport);
+        if (!LspRearBridge.selected(getContext())) {
+            var display = ShizukuRearDisplaySettings.read(getContext());
+            result.put("shizukuBrightness", display.brightness());
+            result.put("shizukuIdleSeconds", display.idleEnabled() ? display.idleDelaySeconds() : 0);
+            result.put("shizukuDimBrightness", display.dimBrightness());
+            result.put("shizukuBrightnessDetail", RearLyricsActivity.shizukuBrightnessDetail());
+        }
         result.put("yieldingToCamera", RearLyricsActivity.isYieldingToCamera());
         // 「背屏故障诊断」：锁屏前后 0/5/60 秒的状态快照（JSON lines），以及最近一次背屏唤醒
         // 的完整结果（含执行后的真实面板状态）。两者都随「导出诊断数据」一起带走。
-        result.put("faultLog", RearFaultDiagnostics.read(getContext()));
-        result.put("faultCount", RearFaultDiagnostics.count(getContext()));
-        result.put("lastWake", RearLyricsLauncher.lastWake());
+        if (includeDiagnostics) {
+            result.put("faultLog", RearFaultDiagnostics.read(getContext()));
+            result.put("faultCount", RearFaultDiagnostics.count(getContext()));
+            result.put("lastWake", RearLyricsLauncher.lastWake());
+        }
         boolean active = rear >= 0 && (RearHostBridge.active() || RearLyricsActivity.isShowingOnDisplay(rear))
             && RearLyricsLauncher.displayState(getContext(), rear) == Display.STATE_ON;
         boolean starting = coordinator.isStarting();
@@ -1443,12 +2034,14 @@ public class FoliaNativePlugin extends Plugin {
         result.put("userDismissed",coordinator.userDismissed());result.put("rendererFailed",coordinator.rendererFailed());
         result.put("hostConnected",RearHostBridge.connected());result.put("hostActive",RearHostBridge.active());result.put("hostDetail",RearHostBridge.detail());
         // 宿主握手证据：没有这几项时，「hostConnected=false」只能靠猜。
-        result.put("build", BuildConfig.BUILD_ID);
-        result.put("handshakeSeen", RearHostBridge.handshakeSeen());
-        result.put("hostStage", RearHostBridge.hostStage());
-        result.put("hostProcess", RearHostBridge.hostProcess());
-        result.put("hostBuild", RearHostBridge.hostBuild());
-        result.put("hostPing", RearHostBridge.pingData());
+        if (includeDiagnostics) {
+            result.put("handshakeSeen", RearHostBridge.handshakeSeen());
+            result.put("hostStage", RearHostBridge.hostStage());
+            result.put("hostProcess", RearHostBridge.hostProcess());
+            result.put("hostBuild", RearHostBridge.hostBuild());
+            result.put("hostPing", RearHostBridge.pingData());
+            result.put("sleepDiagnostics", coordinator.sleepDiagnostics());
+        }
         result.put("displayMode",RearHostBridge.hasSession()?"system-card":"independent");
         result.put("pauseReturnSeconds", RearPlaybackHandoff.PAUSE_DELAY_MS / 1000);
         result.put("coverSleepEnabled", coordinator.coverSleepEnabled());
@@ -1456,7 +2049,6 @@ public class FoliaNativePlugin extends Plugin {
         result.put("sleepUnsupported", coordinator.sleepUnsupported());
         result.put("sensorAvailable", coordinator.sensorAvailable());
         result.put("cameraSuspended", coordinator.cameraSuspended());
-        result.put("sleepDiagnostics", coordinator.sleepDiagnostics());
         String message = RearLyricsLauncher.message(getContext());
         if (!active && !starting && coordinator.isEnabled() && (message.isEmpty() || message.startsWith("已确认背屏")))
             message = "背屏歌词已启用，播放音乐时自动显示；锁屏后按需恢复";
@@ -1464,13 +2056,15 @@ public class FoliaNativePlugin extends Plugin {
         if (coordinator.rendererFailed())message="背屏渲染恢复失败，已让回系统；可点击重新显示";
         if (coordinator.isEnabled() && coordinator.cameraSuspended()) message = "等待相机空闲／状态稳定，随后自动恢复背屏歌词";
         result.put("message", message);
-        RearLyricsActivity.WindowState window = RearLyricsActivity.windowState();
-        result.put("diagnostics", RearLyricsLauncher.diagnostics(getContext()) + "\nCurrent window: " + window
-            + "\nCurrent rear power: " + RearLyricsLauncher.displayState(getContext(), rear)
-            + "\nKeeper: " + coordinator.diagnostics()
-            + "\n" + RearLyricsViewportMetrics.diagnostics()
-            + "\nLock history:\n" + RearLyricsTrace.read(getContext())
-            + "\nWindow event: " + getContext().getSharedPreferences("rear_lyrics", Context.MODE_PRIVATE).getString("last_window_event", ""));
+        if (includeDiagnostics) {
+            RearLyricsActivity.WindowState window = RearLyricsActivity.windowState();
+            result.put("diagnostics", RearLyricsLauncher.diagnostics(getContext()) + "\nCurrent window: " + window
+                + "\nCurrent rear power: " + RearLyricsLauncher.displayState(getContext(), rear)
+                + "\nKeeper: " + coordinator.diagnostics()
+                + "\n" + RearLyricsViewportMetrics.diagnostics()
+                + "\nLock history:\n" + RearLyricsTrace.read(getContext())
+                + "\nWindow event: " + getContext().getSharedPreferences("rear_lyrics", Context.MODE_PRIVATE).getString("last_window_event", ""));
+        }
         result.put("build", ShellUserService.VERSION);
         call.resolve(result);
     }
@@ -1719,20 +2313,30 @@ public class FoliaNativePlugin extends Plugin {
                     if (displayName == null || displayName.isEmpty()) displayName = "track-" + System.currentTimeMillis();
                     String safeName = "imported-" + stableFileId(displayName, fileSize, uri.toString());
                     File target = new File(directory, safeName);
-                    if (!target.isFile() || target.length() != fileSize) {
+                    File temporary = File.createTempFile("audio-import-", ".tmp", directory);
+                    String contentHash;
+                    try {
                         try (InputStream source = resolver.openInputStream(uri);
-                             OutputStream sink = new FileOutputStream(target)) {
-                            if (source == null) continue;
-                            byte[] buffer = new byte[128 * 1024];
-                            int read;
-                            while ((read = source.read(buffer)) != -1) {
-                                sink.write(buffer, 0, read);
-                            }
+                             OutputStream sink = new FileOutputStream(temporary)) {
+                            contentHash = LocalAudioIdentity.hashAndCopy(source, sink);
                         }
+                        // Replace only a complete copy, including same-size source edits.
+                        // File.renameTo is available on the app's minSdk; do not rely on
+                        // java.nio.file.Files.move being present on Android 7 devices.
+                        replaceImportedAudioFile(temporary, target);
+                    } finally {
+                        if (temporary.exists()) temporary.delete();
                     }
 
                     JSObject track = new JSObject();
                     track.put("id", safeName);
+                    track.put("sourceUri", uri.toString());
+                    String originalPath = LocalAudioIdentity.sourcePath(getContext(), uri);
+                    track.put("sourcePath", originalPath);
+                    long sourceModified = queryLastModified(getContext(), resolver, uri);
+                    if (sourceModified > 0) track.put("dateModified", sourceModified);
+                    track.put("contentHash", contentHash);
+
                     track.put("fileName", displayName);
                     String folderPath = folders.get(uri.toString());
                     track.put("folderPath", folderPath);
@@ -1792,7 +2396,7 @@ public class FoliaNativePlugin extends Plugin {
         int dot = candidate.lastIndexOf('.');
         String base = dot > 0 ? candidate.substring(0, dot) : candidate;
         String extension = dot > 0 ? candidate.substring(dot) : "";
-        String stamp = Integer.toHexString((sourceUri + ':' + displayName + ':' + fileSize).hashCode());
+        String stamp = LocalAudioIdentity.uriStamp(sourceUri);
         String name = base + "-" + stamp + extension;
         return name;
     }
@@ -1812,6 +2416,30 @@ public class FoliaNativePlugin extends Plugin {
         } catch (Exception ignored) {
         }
         return -1;
+    }
+
+    private static long queryLastModified(Context context, ContentResolver resolver, Uri uri) {
+        try (Cursor cursor = resolver.query(uri, new String[]{"last_modified", "date_modified"}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                for (int index = 0; index < cursor.getColumnCount(); index++) {
+                    if (cursor.isNull(index)) continue;
+                    long value = cursor.getLong(index);
+                    if (value <= 0) continue;
+                    return value < 100000000000L ? value * 1000L : value;
+                }
+            }
+        } catch (Exception ignored) { }
+        String path = LocalAudioIdentity.sourcePath(context, uri);
+        return path == null ? 0L : new File(path).lastModified();
+    }
+
+    private static void replaceImportedAudioFile(File temporary, File target) throws IOException {
+        if (target.exists() && !target.delete()) {
+            throw new IOException("Cannot replace existing imported audio file");
+        }
+        if (!temporary.renameTo(target)) {
+            throw new IOException("Cannot commit imported audio file");
+        }
     }
 
     @PluginMethod
@@ -1834,14 +2462,28 @@ public class FoliaNativePlugin extends Plugin {
         intent.putExtra("position", position == null ? 0L : position.longValue());
         intent.putExtra("capturedAtMs", call.getData().optLong("capturedAtMs", System.currentTimeMillis()));
         intent.putExtra("duration", duration == null ? 0L : duration.longValue());
-        ContextCompat.startForegroundService(getContext(), intent);
-        call.resolve();
+        Context context = getContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                FoliaPlaybackService.dispatchPlaybackUpdate(context, intent);
+                call.resolve();
+            } catch (RuntimeException error) {
+                call.reject("Playback service update failed", error);
+            }
+        });
     }
 
     @PluginMethod
     public void clearPlaybackState(PluginCall call) {
-        getContext().stopService(new Intent(getContext(), FoliaPlaybackService.class));
-        call.resolve();
+        Context context = getContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                FoliaPlaybackService.clearPlaybackUpdate(context);
+                call.resolve();
+            } catch (RuntimeException error) {
+                call.reject("Playback service stop failed", error);
+            }
+        });
     }
 
     @PermissionCallback
@@ -1854,41 +2496,37 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     /**
-     * 比 20 秒短的音频一律不当成音乐。
-     *
-     * 系统媒体库的 IS_MUSIC 标记并不可靠：铃声、通知音、录音、语音备忘常常带着它一起进来，
-     * 用户扫描完看到曲库里混进一百条「录音 001」是很糟的体验。旧播放器用的是 30 秒，
-     * 这里取 20 秒 —— 足够挡掉绝大多数提示音，又不会误伤真正的短曲（interlude、skit）。
+     * 执行本地音频扫描：同一时间仅允许一个有效扫描任务，并把扫描规则统一交由 LocalAudioScanner 执行。
      */
-    private static final long MIN_MUSIC_DURATION_MS = 20_000L;
-
-    /** 兜底扫描最多走这么多层目录，避免在异常目录结构上转不出来。 */
-    private static final int FALLBACK_SCAN_MAX_DEPTH = 8;
-    /** 兜底扫描最多收这么多首，防止把整个存储读一遍。 */
-    private static final int FALLBACK_SCAN_MAX_FILES = 20_000;
-
     private void resolveLocalAudioScan(PluginCall call) {
+        AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        if (!activeScanCancel.compareAndSet(null, cancelFlag)) {
+            call.reject("SCAN_IN_PROGRESS");
+            return;
+        }
         try {
             if (localAudioServer == null) {
                 localAudioServer = LocalAudioServer.shared(getContext());
             }
             final int port = localAudioServer.start();
-            final JSArray tracks = new JSArray();
+            final LocalScanFilterEngine.ScanConfig config = LocalScanFilterEngine.ScanConfig.fromJson(call.getObject("config"));
             new Thread(() -> {
                 try {
-                    int mediaCount = collectMediaStoreTracks(tracks, port);
-                    boolean allFiles = LocalAudioAccess.hasAllFilesAccess();
-                    if (mediaCount == 0 && allFiles) {
-                        // 媒体库一首都没有（有的 ROM 收录不全、或者刚恢复出厂），
-                        // 已授权「所有文件访问」时直接按目录走文件系统兜底。
-                        collectFileSystemTracks(tracks, port);
-                    }
-                    JSObject result = new JSObject();
-                    result.put("tracks", tracks);
-                    // 媒体库为空且没开「所有文件访问」：界面据此带用户去开一次，再重扫。
-                    // 以前这个标记从来没人写过，JS 里整条兜底链路是死的。
-                    result.put("needsAllFilesAccess", tracks.length() == 0 && !allFiles);
-                    result.put("allFilesAccess", allFiles);
+                    JSObject result = LocalAudioScanner.executeScan(
+                        getContext(),
+                        config,
+                        port,
+                        cancelFlag,
+                        (phase, discoveredCount, processedCount, totalCount, currentFolder) -> {
+                            JSObject event = new JSObject();
+                            event.put("phase", phase);
+                            event.put("discoveredCount", discoveredCount);
+                            event.put("processedCount", processedCount);
+                            event.put("totalCount", totalCount);
+                            event.put("currentFolder", currentFolder);
+                            notifyListeners("localAudioScanProgress", event);
+                        }
+                    );
                     Activity activity = getActivity();
                     if (activity != null) activity.runOnUiThread(() -> call.resolve(result));
                     else call.resolve(result);
@@ -1897,168 +2535,13 @@ public class FoliaNativePlugin extends Plugin {
                     Activity activity = getActivity();
                     if (activity != null) activity.runOnUiThread(() -> call.reject(message, error));
                     else call.reject(message, error);
+                } finally {
+                    activeScanCancel.compareAndSet(cancelFlag, null);
                 }
             }, "tingyu-media-scan").start();
         } catch (Exception error) {
+            activeScanCancel.compareAndSet(cancelFlag, null);
             call.reject(error.getMessage(), error);
-        }
-    }
-
-    /** 读系统媒体库，返回收录到的条数（过滤后）。 */
-    private int collectMediaStoreTracks(JSArray tracks, int port) {
-        List<String> projection = new ArrayList<>();
-        projection.add(MediaStore.Audio.Media._ID);
-        projection.add(MediaStore.Audio.Media.DISPLAY_NAME);
-        projection.add(MediaStore.Audio.Media.TITLE);
-        projection.add(MediaStore.Audio.Media.ARTIST);
-        projection.add(MediaStore.Audio.Media.ALBUM);
-        projection.add(MediaStore.Audio.Media.DURATION);
-        projection.add(MediaStore.Audio.Media.SIZE);
-        projection.add(MediaStore.Audio.Media.MIME_TYPE);
-        projection.add(MediaStore.Audio.Media.TRACK);
-        projection.add(MediaStore.Audio.Media.DATE_MODIFIED);
-        // 27 列里的 RELATIVE_PATH 从 29 才开始有，低版本退到 DATA。
-        projection.add(Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.Audio.Media.DATA);
-        projection.add(Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.VOLUME_NAME : MediaStore.Audio.Media.DATA);
-        if (Build.VERSION.SDK_INT >= 30) projection.add(MediaStore.Audio.Media.DISC_NUMBER);
-
-        int count = 0;
-        try (Cursor cursor = getContext().getContentResolver().query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            projection.toArray(new String[0]),
-            MediaStore.Audio.Media.IS_MUSIC + " != 0",
-            null,
-            MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC"
-        )) {
-            if (cursor == null) return 0;
-            // 全部用 getColumnIndex：某台设备的 ROM 少一列时只是那一个字段为空，
-            // 不会像 getColumnIndexOrThrow 那样让整次扫描直接抛异常、一首歌都进不来。
-            int idColumn = cursor.getColumnIndex(MediaStore.Audio.Media._ID);
-            int nameColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
-            int titleColumn = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE);
-            int artistColumn = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST);
-            int albumColumn = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
-            int durationColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
-            int sizeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
-            int mimeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
-            int trackColumn = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK);
-            int modifiedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED);
-            int locationColumn = cursor.getColumnIndex(Build.VERSION.SDK_INT >= 29
-                ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.Audio.Media.DATA);
-            int volumeColumn = cursor.getColumnIndex(Build.VERSION.SDK_INT >= 29
-                ? MediaStore.MediaColumns.VOLUME_NAME : MediaStore.Audio.Media.DATA);
-            int discColumn = Build.VERSION.SDK_INT >= 30 ? cursor.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER) : -1;
-            if (idColumn < 0) return 0;
-
-            while (cursor.moveToNext()) {
-                try {
-                    long duration = durationColumn < 0 ? 0 : cursor.getLong(durationColumn);
-                    if (duration > 0 && duration < MIN_MUSIC_DURATION_MS) continue;
-                    String location = locationColumn < 0 ? null : cursor.getString(locationColumn);
-                    if (isToneDirectory(location)) continue;
-                    long id = cursor.getLong(idColumn);
-                    JSObject track = new JSObject();
-                    track.put("id", String.valueOf(id));
-                    track.put("source", "media");
-                    String volume = volumeColumn < 0 || cursor.isNull(volumeColumn) ? "" : cursor.getString(volumeColumn);
-                    track.put("folderPath", NativeAudioFolders.mediaFolder(location, volume, Build.VERSION.SDK_INT >= 29));
-                    track.put("location", location);
-                    track.put("fileName", nameColumn < 0 ? null : cursor.getString(nameColumn));
-                    track.put("title", titleColumn < 0 ? null : cursor.getString(titleColumn));
-                    track.put("artist", artistColumn < 0 ? null : cursor.getString(artistColumn));
-                    track.put("album", albumColumn < 0 ? null : cursor.getString(albumColumn));
-                    track.put("duration", duration);
-                    track.put("fileSize", sizeColumn < 0 ? 0 : cursor.getLong(sizeColumn));
-                    track.put("mimeType", mimeColumn < 0 ? null : cursor.getString(mimeColumn));
-                    if (trackColumn >= 0 && !cursor.isNull(trackColumn)) {
-                        // MediaStore 的 TRACK 把碟号塞在高位（disc * 1000 + track）。
-                        int packed = cursor.getInt(trackColumn);
-                        if (packed > 0) {
-                            track.put("trackNumber", packed % 1000);
-                            if (packed / 1000 > 0) track.put("discNumber", packed / 1000);
-                        }
-                    }
-                    if (discColumn >= 0 && !cursor.isNull(discColumn)) track.put("discNumber", cursor.getInt(discColumn));
-                    if (modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) {
-                        track.put("dateModified", cursor.getLong(modifiedColumn) * 1000L);
-                    }
-                    track.put("url", "http://127.0.0.1:" + port + "/audio/" + id);
-                    tracks.put(track);
-                    count += 1;
-                } catch (Exception ignored) {
-                    // 单行读失败（坏文件、列类型异常）不该让整次扫描白跑。
-                }
-            }
-        } catch (Exception ignored) {
-            // 媒体库查询失败（权限刚被回收）时退回文件系统兜底，见调用方。
-        }
-        return count;
-    }
-
-    /** 铃声 / 通知音 / 闹钟目录里的一律不当音乐。 */
-    private static boolean isToneDirectory(String location) {
-        if (location == null) return false;
-        String lower = location.replace('\\', '/').toLowerCase(Locale.ROOT);
-        return lower.contains("/ringtones/") || lower.contains("/notifications/")
-            || lower.contains("/alarms/") || lower.contains("/ui/");
-    }
-
-    /**
-     * 文件系统兜底扫描：媒体库不认识的文件按目录直接找出来。
-     *
-     * 只在「媒体库一首都没有 + 已授予所有文件访问」时走，所以不需要为它再申请任何权限。
-     * 产出 `file-<编码后绝对路径>` 这种 ref，交给 LocalAudioServer 的 file- 路由流式播放。
-     */
-    private void collectFileSystemTracks(JSArray tracks, int port) {
-        File root = Environment.getExternalStorageDirectory();
-        if (root == null || !root.isDirectory()) return;
-        String[] standardDirs = {"Music", "Download", "Documents", "Podcasts", "Audiobooks", "Recorder", "netease", "kgmusic", "qqmusic"};
-        List<File> queue = new ArrayList<>();
-        for (String name : standardDirs) {
-            File dir = new File(root, name);
-            if (dir.isDirectory()) queue.add(dir);
-        }
-        int[] budget = {FALLBACK_SCAN_MAX_FILES};
-        for (File dir : queue) collectAudioFiles(dir, 0, tracks, port, budget);
-    }
-
-    private void collectAudioFiles(File dir, int depth, JSArray tracks, int port, int[] budget) {
-        if (dir == null || depth > FALLBACK_SCAN_MAX_DEPTH || budget[0] <= 0) return;
-        File[] children;
-        try {
-            children = dir.listFiles();
-        } catch (Exception error) {
-            return;
-        }
-        if (children == null) return;
-        for (File child : children) {
-            if (budget[0] <= 0) return;
-            String name = child.getName();
-            if (name.startsWith(".")) continue;
-            if (child.isDirectory()) {
-                collectAudioFiles(child, depth + 1, tracks, port, budget);
-                continue;
-            }
-            if (!LocalAudioServer.isAudioFileName(name)) continue;
-            long size = child.length();
-            if (size <= 0) continue;
-            try {
-                String path = child.getAbsolutePath();
-                JSObject track = new JSObject();
-                track.put("id", LocalAudioAccess.FILE_PREFIX + LocalAudioAccess.encodePath(path));
-                track.put("source", "file");
-                track.put("fileName", name);
-                track.put("folderPath", dir.getAbsolutePath());
-                track.put("location", dir.getAbsolutePath());
-                track.put("fileSize", size);
-                track.put("mimeType", LocalAudioServer.guessMimeType(name));
-                track.put("dateModified", child.lastModified());
-                track.put("url", "http://127.0.0.1:" + port + "/audio/" + track.getString("id"));
-                tracks.put(track);
-                budget[0] -= 1;
-            } catch (Exception ignored) {
-                // 单个文件读不了就跳过，不影响其余结果。
-            }
         }
     }
 
@@ -2102,6 +2585,29 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     /** 音频还在不在、多大、什么类型。用来判断「文件被删了 / 权限被回收了」。 */
+    @PluginMethod
+    public void localAudioIdentity(PluginCall call) {
+        JSArray refs = call.getArray("refs", new JSArray());
+        new Thread(() -> {
+            JSArray identities = new JSArray();
+            for (int index = 0; index < Math.min(refs.length(), 12); index++) {
+                String ref = refs.optString(index, "");
+                JSObject item = new JSObject();
+                item.put("ref", ref);
+                try (InputStream source = LocalAudioAccess.open(getContext(), ref)) {
+                    item.put("hash", LocalAudioIdentity.hashAndCopy(source, null));
+                    item.put("path", LocalAudioAccess.absolutePath(getContext(), ref));
+                } catch (Exception error) {
+                    item.put("unreadable", true);
+                }
+                identities.put(item);
+            }
+            JSObject result = new JSObject();
+            result.put("identities", identities);
+            call.resolve(result);
+        }, "tingyu-local-identity").start();
+    }
+
     @PluginMethod
     public void localAudioInfo(PluginCall call) {
         final String ref = call.getString("ref", "");
@@ -2203,6 +2709,10 @@ public class FoliaNativePlugin extends Plugin {
                 if (LocalAudioAccess.isMediaStoreId(ref)) {
                     retriever.setDataSource(getContext(), Uri.withAppendedPath(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ref));
+                } else if (LocalAudioAccess.isSafRef(ref)) {
+                    Uri safUri = LocalAudioAccess.safUri(getContext(), ref);
+                    if (safUri == null) throw new IOException("saf uri unavailable: " + ref);
+                    retriever.setDataSource(getContext(), safUri);
                 } else {
                     String path = LocalAudioAccess.absolutePath(getContext(), ref);
                     if (path == null) throw new IOException("audio path unavailable: " + ref);
@@ -2450,6 +2960,40 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void canDeleteDeviceAudio(PluginCall call) {
+        call.resolve(new JSObject().put("supported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && getActivity() instanceof MainActivity));
+    }
+
+    @PluginMethod
+    public void deleteDeviceAudio(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !(getActivity() instanceof MainActivity)) {
+            call.reject("系统暂不支持确认删除此文件", "UNSUPPORTED");
+            return;
+        }
+        try {
+            android.net.Uri target = LocalAudioAccess.mediaStoreDeletionTarget(getContext(), call.getString("ref"),
+                call.getString("source"), call.getString("name", ""), call.getLong("size", 0L), call.getLong("modifiedMs", 0L));
+            if (target == null) {
+                call.reject("文件已变化，请重新扫描后再试", "STALE_FILE");
+                return;
+            }
+            android.app.PendingIntent request = android.provider.MediaStore.createDeleteRequest(getContext().getContentResolver(), java.util.Collections.singletonList(target));
+            MainActivity activity = (MainActivity) getActivity();
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.confirmAudioDeletion(request, accepted -> call.resolve(new JSObject().put("deleted", accepted)));
+                } catch (RuntimeException error) {
+                    call.reject("无法打开系统删除确认，请稍后重试", "CONFIRM_UNAVAILABLE", error);
+                }
+            });
+        } catch (SecurityException error) {
+            call.reject("没有访问这个音频文件的权限", "PERMISSION", error);
+        } catch (RuntimeException error) {
+            call.reject("无法请求删除这个音频文件", "DELETE_FAILED", error);
+        }
+    }
+
+    @PluginMethod
     public void deleteImportedAudio(PluginCall call) {
         JSArray refs = call.getArray("refs", new JSArray());
         JSArray deleted = new JSArray();
@@ -2589,6 +3133,59 @@ public class FoliaNativePlugin extends Plugin {
             call.resolve(JSObject.fromJSONObject(telemetry.toBridgeJson()));
         } catch (Exception error) {
             call.reject("更新匿名统计开关失败", error);
+        }
+    }
+
+    @PluginMethod
+    public void reportCompatListening(PluginCall call) {
+        try {
+            long deltaSeconds = Math.max(0L, Math.min(86_400L, Long.valueOf(call.getInt("deltaSeconds", 0))));
+            long deltaValidPlays = Math.max(0L, Math.min(500L, Long.valueOf(call.getInt("deltaValidPlays", 0))));
+            boolean flushNow = Boolean.TRUE.equals(call.getBoolean("flushNow", false));
+            io.github.huleixin.tingyu.telemetry.TelemetryManager telemetry =
+                io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(getContext());
+            boolean accepted = telemetry.addCompatListeningProgress(deltaSeconds, deltaValidPlays, System.currentTimeMillis(), flushNow);
+            JSObject res = new JSObject();
+            res.put("accepted", accepted);
+            call.resolve(res);
+        } catch (Exception error) {
+            call.reject("上报兼容播放统计失败", error);
+        }
+    }
+
+    @PluginMethod
+    public void getAnnouncementSummary(PluginCall call) {
+        try {
+            io.github.huleixin.tingyu.update.AnnouncementManager manager =
+                io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(getContext());
+            io.github.huleixin.tingyu.update.AnnouncementUiState state = manager.getState().getValue();
+            JSObject result = new JSObject();
+            result.put("unreadCount", state.getUnreadIds().size());
+            result.put("totalCount", state.getItems().size());
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("读取公告摘要失败", error);
+        }
+    }
+
+    @PluginMethod
+    public void openAnnouncementCenter(PluginCall call) {
+        try {
+            Runnable openTask = () -> {
+                io.github.huleixin.tingyu.update.AnnouncementManager manager =
+                    io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(getContext());
+                manager.openCenter();
+            };
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(openTask);
+            } else {
+                openTask.run();
+            }
+            JSObject result = new JSObject();
+            result.put("opened", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("打开公告中心失败", error);
         }
     }
 

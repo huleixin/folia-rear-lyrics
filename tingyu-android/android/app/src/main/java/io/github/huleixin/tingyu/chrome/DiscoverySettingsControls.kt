@@ -1,4 +1,5 @@
 package io.github.huleixin.tingyu.chrome
+import androidx.compose.foundation.border
 
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -125,6 +126,7 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
     val haptics = LocalHapticFeedback.current
     val scrollState = LocalSettingsScrollState.current
     val viewport = LocalSettingsPreviewViewport.current
+    val readOrigin = LocalSettingsPreviewOrigin.current
     val reduced = LocalLiquidReduced.current
 
     val heights = remember { mutableStateMapOf<String, Float>() }
@@ -149,9 +151,10 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
         val maxStepPx = with(density) { 12.dp.toPx() }
         while (draggingId == id) {
             val fingerY = activeFingerWindowY
+            val originY = readOrigin?.invoke()?.y ?: 0f
             if (fingerY.isFinite() && viewport.height > 0f) {
-                val topDist = fingerY - viewport.top
-                val botDist = viewport.bottom - fingerY
+                val topDist = fingerY - (viewport.top + originY)
+                val botDist = (viewport.bottom + originY) - fingerY
                 val delta = when {
                     topDist < edgeZonePx && scroll.value > 0 ->
                         -maxStepPx * ((edgeZonePx - topDist) / edgeZonePx).coerceIn(0.15f, 1f)
@@ -234,7 +237,8 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                         )
                     }
 
-                    if (idx > 0) {
+                    if(idx>0&&node.inputType=="inline-order")Spacer(Modifier.height(8.dp))
+                    if (idx > 0 && node.inputType!="inline-order") {
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -254,7 +258,8 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                 shadowElevation = liftElevation
                             }
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDragging) theme.surface.copy(alpha = 0.98f) else Color.Transparent)
+                            .background(if (isDragging) theme.surface.copy(alpha = 0.98f) else if(node.inputType=="inline-order")theme.card else Color.Transparent)
+                            .then(if(node.inputType=="inline-order")Modifier.border(1.dp,theme.line,RoundedCornerShape(12.dp))else Modifier)
                             .heightIn(min = 62.dp)
                             .onSizeChanged { heights[item.id] = it.height.toFloat() }
                             .onGloballyPositioned { rowWindowTops[item.id] = it.positionInWindow().y }
@@ -286,16 +291,24 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                     onStepDrag(item.id, dragAmount.y, acc)
                                 }
                             }
-                            .padding(top = 8.dp, bottom = 8.dp),
+                            .padding(horizontal = if (node.kind == "reorder") 16.dp else 0.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if(node.kind=="reorder") {
+                            Box(Modifier.width(32.dp).heightIn(min=32.dp)
+                                .clip(RoundedCornerShape(8.dp)).background(theme.accent.copy(alpha=.10f)),
+                                contentAlignment=Alignment.Center) {
+                                Text("${idx+1}",color=theme.accent,fontSize=13.sp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                        }
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 item.label,
                                 color = theme.text,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight(600),
-                                maxLines = 1,
+                                maxLines = if(node.kind=="reorder")2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (item.status.isNotBlank()) {
@@ -318,6 +331,7 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (node.kind != "reorder") {
                             val weightLabel = node.options.firstOrNull { it.value == item.weight }?.label ?: "${item.weight}×"
                             Box(
                                 Modifier
@@ -347,10 +361,11 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                 currentAction(TySettingEvent.action(currentNode.action), "toggle:${item.id}", 0.0)
                             }
 
+                            }
                             // 右侧专属拖拽手柄：按住拖动立即 1:1 跟手响应，无长按迟滞、无文字误选
                             Box(
                                 Modifier
-                                    .size(width = 40.dp, height = 48.dp)
+                                    .size(48.dp)
                                     .semantics {
                                         contentDescription = "拖动排序：${item.label}"
                                         customActions = listOf(-1 to "上移", 1 to "下移").map { (direction, moveLabel) ->
@@ -370,7 +385,7 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                     }
                                     .pointerInput(item.id) {
                                         val acc = floatArrayOf(0f)
-                                        detectDragGestures(
+                                        detectDragGesturesAfterLongPress(
                                             onDragStart = { startOffset ->
                                                 draggingId = item.id
                                                 acc[0] = 0f
@@ -396,7 +411,7 @@ internal fun DiscoverySourceOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                             onStepDrag(item.id, dragAmount.y, acc)
                                         }
                                     },
-                                contentAlignment = Alignment.CenterEnd,
+                                contentAlignment = Alignment.Center,
                             ) {
                                 PageIcon(
                                     "grip-vertical",
@@ -475,6 +490,7 @@ internal fun DiscoveryModuleOrder(theme: TyPanelTheme, node: TySettingNode, acti
     val haptics = LocalHapticFeedback.current
     val scrollState = LocalSettingsScrollState.current
     val viewport = LocalSettingsPreviewViewport.current
+    val readOrigin = LocalSettingsPreviewOrigin.current
     val reduced = LocalLiquidReduced.current
 
     val heights = remember { mutableStateMapOf<String, Float>() }
@@ -501,9 +517,10 @@ internal fun DiscoveryModuleOrder(theme: TyPanelTheme, node: TySettingNode, acti
         val maxStepPx = with(density) { 12.dp.toPx() }
         while (draggingId == id) {
             val fingerY = activeFingerWindowY
+            val originY = readOrigin?.invoke()?.y ?: 0f
             if (fingerY.isFinite() && viewport.height > 0f) {
-                val topDist = fingerY - viewport.top
-                val botDist = viewport.bottom - fingerY
+                val topDist = fingerY - (viewport.top + originY)
+                val botDist = (viewport.bottom + originY) - fingerY
                 val delta = when {
                     topDist < edgeZonePx && scroll.value > 0 ->
                         -maxStepPx * ((edgeZonePx - topDist) / edgeZonePx).coerceIn(0.15f, 1f)
@@ -669,7 +686,7 @@ internal fun DiscoveryModuleOrder(theme: TyPanelTheme, node: TySettingNode, acti
 
                             Box(
                                 Modifier
-                                    .size(width = 40.dp, height = 48.dp)
+                                    .size(48.dp)
                                     .semantics {
                                         contentDescription = "拖动排序：${option.label}"
                                         customActions = listOf(-1 to "上移", 1 to "下移").map { (direction, label) ->
@@ -689,7 +706,7 @@ internal fun DiscoveryModuleOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                     }
                                     .pointerInput(option.value) {
                                         val acc = floatArrayOf(0f)
-                                        detectDragGestures(
+                                        detectDragGesturesAfterLongPress(
                                             onDragStart = { startOffset ->
                                                 draggingId = option.value
                                                 acc[0] = 0f
@@ -715,7 +732,7 @@ internal fun DiscoveryModuleOrder(theme: TyPanelTheme, node: TySettingNode, acti
                                             onStepModuleDrag(option.value, dragAmount.y, acc)
                                         }
                                     },
-                                contentAlignment = Alignment.CenterEnd,
+                                contentAlignment = Alignment.Center,
                             ) {
                                 PageIcon(
                                     "grip-vertical",

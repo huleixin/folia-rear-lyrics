@@ -14,6 +14,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
@@ -21,49 +24,99 @@ import com.getcapacitor.WebViewListener;
 import java.io.File;
 
 public class MainActivity extends BridgeActivity {
+    private SystemBackBridge systemBackBridge;
     private StageOrientation stageOrientation;
-    private android.window.OnBackInvokedCallback stageBackCallback;
+    private OnBackPressedCallback stageBackCallback;
+    private androidx.activity.result.ActivityResultLauncher<Intent> discoveryCoverPickerLauncher;
+    private java.util.function.Consumer<android.net.Uri> pendingCoverCallback;
+    private ActivityResultLauncher<IntentSenderRequest> audioDeleteLauncher;
+    private java.util.function.Consumer<Boolean> pendingAudioDelete;
+
+    void confirmAudioDeletion(android.app.PendingIntent request, java.util.function.Consumer<Boolean> callback) {
+        if (pendingAudioDelete != null || audioDeleteLauncher == null || isFinishing() || isDestroyed()) {
+            throw new IllegalStateException("Audio delete confirmation unavailable");
+        }
+        pendingAudioDelete = callback;
+        try {
+            audioDeleteLauncher.launch(new IntentSenderRequest.Builder(request.getIntentSender()).build());
+        } catch (RuntimeException error) {
+            pendingAudioDelete = null;
+            throw error;
+        }
+    }
+
+    public void pickDiscoveryCoverImage(java.util.function.Consumer<android.net.Uri> callback) {
+        if (discoveryCoverPickerLauncher == null) {
+            if (callback != null) callback.accept(null);
+            return;
+        }
+        pendingCoverCallback = callback;
+        Intent intent = null;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            Intent pickImages = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+            pickImages.setType("image/*");
+            if (pickImages.resolveActivity(getPackageManager()) != null) {
+                intent = pickImages;
+            }
+        }
+        if (intent == null) {
+            intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        try {
+            discoveryCoverPickerLauncher.launch(intent);
+        } catch (Throwable error) {
+            pendingCoverCallback = null;
+            if (callback != null) callback.accept(null);
+        }
+    }
 
     private void syncStageBackCallback(boolean forced) {
-        if (android.os.Build.VERSION.SDK_INT < 33) return;
-        if (forced && stageBackCallback == null) {
-            stageBackCallback = () -> getStageOrientation().handleBack();
-            // The temporary stage override precedes Compose/AndroidX navigation callbacks.
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, stageBackCallback);
-        } else if (!forced && stageBackCallback != null) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(stageBackCallback);
-            stageBackCallback = null;
-        }
+        if (stageBackCallback == null) {
+            stageBackCallback = new OnBackPressedCallback(forced) {
+                @Override public void handleOnBackPressed() {
+                    handleStageOrientationBack();
+                }
+            };
+            getOnBackPressedDispatcher().addCallback(this, stageBackCallback);
+        } else stageBackCallback.setEnabled(forced);
+    }
+
+    private boolean handleStageOrientationBack() {
+        StageOrientation orientation = getStageOrientation();
+        return orientation.state().landscape &&
+            (FoliaNativePlugin.emitOverlayBackPressed() || orientation.handleBack());
     }
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK
-            && io.github.huleixin.tingyu.update.UpdateManager.getInstance(this).getState().getValue().isForceUpdateActive()) {
-            return true;
+        if (event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
+        // Legacy keys commit on release. DOWN/repeats/cancellation never close an overlay.
+        if (systemBackBridge != null) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) systemBackBridge.legacyKeyDown();
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) systemBackBridge.legacyKeyUp(event.isCanceled());
+        } else if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
+            getOnBackPressedDispatcher().onBackPressed();
         }
-        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK
-            && getStageOrientation().overridesPhoneFit()) {
-            if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) getStageOrientation().handleBack();
-            return true;
-        }
-        return super.dispatchKeyEvent(event);
+        return true;
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (io.github.huleixin.tingyu.update.UpdateManager.getInstance(this).getState().getValue().isForceUpdateActive()) {
-            return;
-        }
-        if (!getStageOrientation().handleBack()) super.onBackPressed();
+        if (systemBackBridge != null) systemBackBridge.legacyBackPressed();
+        else getOnBackPressedDispatcher().onBackPressed();
     }
 
     private boolean lyricStageVisible;
     public void setLyricStageVisible(boolean visible) {
-        lyricStageVisible = visible;
-        getStageOrientation().setSurfaceVisible(visible);
+        setLyricStageVisible(visible, visible);
+    }
+    public void setLyricStageVisible(boolean visible, boolean orientationVisible) {
+        lyricStageVisible = orientationVisible;
+        getStageOrientation().setSurfaceVisible(orientationVisible);
         MainSystemBars.setStageVisible(this, visible);
         NativeKeepScreenOn.INSTANCE.setStageVisible(visible);
     }
@@ -179,19 +232,20 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FoliaNativePlugin.class);
         registerPlugin(io.github.huleixin.tingyu.playback.TingyuPlaybackPlugin.class);
         registerPlugin(io.github.huleixin.tingyu.lyrics.TingyuLyricsPlugin.class);
+        registerPlugin(io.github.huleixin.tingyu.pro.ProEntitlementPlugin.class);
         // 安全模式「跳过非必要模块」：原生 Compose 页面不是启动必需品，少装一份就少一个崩溃面。
         if (BuildConfig.COMPOSE_CHROME && !skipOptional) registerPlugin(io.github.huleixin.tingyu.chrome.TingyuChromePlugin.class);
         if (BuildConfig.GLASS_LAB) {
             registerPlugin(io.github.huleixin.tingyu.glass.TingyuGlassPlugin.class);
         }
         registerPlugin(io.github.huleixin.tingyu.coloros.FoliaColorOsLyricsPlugin.class);
+        registerPlugin(FoliaFnMusicPlugin.class);
+        registerPlugin(FoliaAppleMusicPlugin.class);
         // 窗口底色必须等于原生首页首帧的渐变首色（LaunchSurface）。原先深色用 #09090B，
         // 与页面真实的深绿底（#102D25 起）不同色，冷启动/重建时「窗口已起、内容未绘」
         // 的那 0.3~0.5s 就是录屏 68723 里那块纯黑色圆角窗口。
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
-            io.github.huleixin.tingyu.chrome.LaunchSurface.INSTANCE.color(
-                io.github.huleixin.tingyu.chrome.InterfaceAppearance.light(this),
-                io.github.huleixin.tingyu.chrome.InterfaceAppearance.style(this))));
+            io.github.huleixin.tingyu.chrome.InterfaceAppearance.launchColor(this)));
         // decor 背景会在 PhoneFitCutout/MainSystemBars 里被设成透明（避免舞台淡出透出色带），
         // 透明 + 不透明窗口 = 合成器清成黑色。首帧之前由 BootSurfaceTint 用页面底色顶着，
         // Compose 第一帧画出来后 settle() 交还透明（录屏 68736）。
@@ -201,6 +255,37 @@ public class MainActivity extends BridgeActivity {
         android.util.Log.i("TingyuEntry", "activity-create restored=" + (savedInstanceState != null));
         setTheme(io.github.huleixin.tingyu.chrome.InterfaceAppearance.launchTheme(this));
         super.onCreate(savedInstanceState);
+        audioDeleteLauncher = registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
+            java.util.function.Consumer<Boolean> callback = pendingAudioDelete;
+            pendingAudioDelete = null;
+            if (callback != null) callback.accept(result.getResultCode() == android.app.Activity.RESULT_OK);
+        });
+        discoveryCoverPickerLauncher = registerForActivityResult(
+            new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                java.util.function.Consumer<android.net.Uri> cb = pendingCoverCallback;
+                pendingCoverCallback = null;
+                android.content.Intent data = result != null ? result.getData() : null;
+                android.net.Uri uri = (result != null && result.getResultCode() == android.app.Activity.RESULT_OK && data != null)
+                    ? data.getData()
+                    : null;
+                if (cb == null) return;
+                if (uri == null) {
+                    cb.accept(null);
+                    return;
+                }
+                if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+                    try {
+                        getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+                    android.net.Uri staged = io.github.huleixin.tingyu.chrome.DiscoveryCoverStorage.INSTANCE.stagePickedUri(MainActivity.this, uri);
+                    runOnUiThread(() -> cb.accept(staged != null ? staged : uri));
+                });
+            }
+        );
         io.github.huleixin.tingyu.chrome.NavigationTiming.mark("activity-create-capacitor-ready");
         if (BuildConfig.DEBUG && (BuildConfig.GLASS_LAB || BuildConfig.COMPOSE_CHROME)) WebView.setWebContentsDebuggingEnabled(true);
         CrashDiagnostics.recordText(
@@ -275,8 +360,10 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                // Native owns this first Back, even before any WebView listener is ready.
-                if (getStageOrientation().handleBack()) return;
+                if (io.github.huleixin.tingyu.update.UpdateManager.getInstance(MainActivity.this).getState().getValue().isForceUpdateActive()) return;
+                if (FoliaAppleMusicPlugin.handleActiveBackPress(MainActivity.this)) return;
+                // A Web overlay sits above the stage rotation layer.
+                if (handleStageOrientationBack()) return;
                 // Let the WebView close its own settings/effects layer first. When nothing is open the
                 // JS handler now moves the task to the background so playback keeps running; this
                 // Also preserve playback if Back arrives before the JS listener is ready.
@@ -294,6 +381,7 @@ public class MainActivity extends BridgeActivity {
                 moveTaskToBack(true);
             }
         });
+        systemBackBridge = new SystemBackBridge(this);
         PhoneLayoutOrientation.apply(this);
         PhoneFitCutout.apply(this);
         restoreAdaptiveLayout(webView);
@@ -481,9 +569,12 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        // 前台时每秒记一次系统刷新率，供「复制诊断数据」导出回落过程。
+        DisplayFrameRateJournal.start(this);
         io.github.huleixin.tingyu.lyrics.DesktopLyricsController.setAppVisible(true);
         getStageOrientation().resume();
         io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("resume", true);
+        io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.onForeground(this);
         if (nativeShell != null) nativeShell.resume();
         updateStageActivity(true);
         if (getBridge() != null) {
@@ -493,8 +584,15 @@ public class MainActivity extends BridgeActivity {
             }
         }
         PhoneFitCutout.apply(this);
+        FoliaAppleMusicPlugin.refreshActiveInsets();
         io.github.huleixin.tingyu.update.UpdateManager.getInstance(this).onAppForegroundResume(this);
         io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(this).onForegroundChanged(true);
+    }
+
+    @Override
+    public void onPause() {
+        DisplayFrameRateJournal.stop();
+        super.onPause();
     }
 
     @Override
@@ -529,7 +627,8 @@ public class MainActivity extends BridgeActivity {
             io.github.huleixin.tingyu.diagnostics.StartupGuard.noteUserExit();
         }
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.initialize(getApplicationContext());
-        io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("stop", false);
+        io.github.huleixin.tingyu.playback.PlaybackLifecycle.noteActivity("stop", true);
+        io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.onBackground(this);
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("activity-stop", new com.getcapacitor.JSObject()
             .put("finishing", isFinishing()).put("changingConfigurations", isChangingConfigurations()));
         if (nativeShell != null) nativeShell.suspend();
@@ -549,6 +648,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        java.util.function.Consumer<Boolean> audioDelete = pendingAudioDelete;
+        pendingAudioDelete = null;
+        if (audioDelete != null) audioDelete.accept(false);
         if (stageOrientation != null) stageOrientation.reset("destroy", true);
         io.github.huleixin.tingyu.chrome.NavigationTiming.destroy();
         // The Activity owns the Capacitor bridge, and the bridge is the only path JS has into the
@@ -577,7 +679,10 @@ public class MainActivity extends BridgeActivity {
         getStageOrientation().configurationChanged();
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
-            webView.post(() -> restoreAdaptiveLayout(webView));
+            webView.post(() -> {
+                restoreAdaptiveLayout(webView);
+                FoliaAppleMusicPlugin.refreshActiveInsets();
+            });
         }
     }
 

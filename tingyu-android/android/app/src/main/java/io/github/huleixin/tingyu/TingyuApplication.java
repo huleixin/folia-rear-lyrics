@@ -24,11 +24,16 @@ import io.github.huleixin.tingyu.diagnostics.StartupGuard;
  * 那是第二道保险）。没有它，Application/Provider 阶段的崩溃在下一包里会完全没有痕迹。
  */
 public final class TingyuApplication extends Application {
+    private boolean lxSandbox;
+
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
+        String processName = currentProcessName();
+        lxSandbox = processName.contains(":lx_sandbox") || android.os.Process.myUid() != base.getApplicationInfo().uid;
+        if (lxSandbox) return;
         try {
-            StartupGuard.noteProcessName(currentProcessName());
+            StartupGuard.noteProcessName(processName);
         } catch (Throwable ignored) {
         }
         // 崩溃处理器必须在任何业务代码之前装；失败也不能影响启动。
@@ -38,6 +43,7 @@ public final class TingyuApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (lxSandbox) return;
         // DEBUG 构建专用：允许通过 prefs 复现「Application 阶段崩溃」，release 里不读这个键。
         if (BuildConfig.DEBUG && "app-create".equals(
             getSharedPreferences("tingyu_debug_fault", MODE_PRIVATE)

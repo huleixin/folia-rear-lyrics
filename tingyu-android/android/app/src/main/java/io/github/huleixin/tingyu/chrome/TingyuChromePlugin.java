@@ -52,6 +52,10 @@ public class TingyuChromePlugin extends Plugin {
             try { notifyListeners("stageLayout",JSObject.fromJSONObject(value)); } catch(Exception ignored){}
             return kotlin.Unit.INSTANCE;
         });
+        host.setStageControlBlockListener(value -> {
+            try { notifyListeners("stageControlBlock",JSObject.fromJSONObject(value)); } catch(Exception ignored){}
+            return kotlin.Unit.INSTANCE;
+        });
         host.setPanelListener((id,session,key,action,text,value) -> {
             JSObject event=new JSObject();event.put("id",id);event.put("session",session);event.put("key",key);
             event.put("action",action);event.put("text",text);event.put("value",value);traceDispatch(event);notifyListeners("panelAction",event);
@@ -71,10 +75,22 @@ public class TingyuChromePlugin extends Plugin {
         try {
             String mode=call.getString("mode");
             String style=call.getString("style");
+            String dock=call.getString("dock");
             if(mode!=null||style!=null)host().setAppearance(mode!=null?mode:InterfaceAppearance.mode(getContext()),style!=null?style:InterfaceAppearance.style(getContext()));
+            if(dock!=null)host().updateDockStyle(dock);
             call.resolve(appearanceState());
         } catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
+    @PluginMethod public void openCustomThemeEditor(PluginCall call) {getActivity().runOnUiThread(() -> {
+        try {
+            ComposeChromeHost shell=host();
+            shell.setCustomThemeAppliedListener(() -> {
+                notifyListeners("appearanceChanged",appearanceState());
+                return kotlin.Unit.INSTANCE;
+            });
+            call.resolve(new JSObject().put("opened",shell.openCustomThemeEditor()));
+        } catch(Exception error){call.reject(error.getMessage(),error);}
+    });}
     @PluginMethod public void playerStyle(PluginCall call) { getActivity().runOnUiThread(() -> {
         try {
             ComposeChromeHost shell = host();
@@ -88,7 +104,8 @@ public class TingyuChromePlugin extends Plugin {
         } catch(Exception error) { call.reject(error.getMessage(), error); }
     }); }
     private JSObject appearanceState(){return new JSObject().put("mode",InterfaceAppearance.mode(getContext()))
-        .put("style",InterfaceAppearance.style(getContext())).put("systemLight",InterfaceAppearance.systemLight(getContext())).put("light",InterfaceAppearance.light(getContext()));}
+        .put("style",InterfaceAppearance.style(getContext())).put("dock",ChromeDockStyle.INSTANCE.style(getContext())).put("systemLight",InterfaceAppearance.systemLight(getContext())).put("light",InterfaceAppearance.light(getContext()))
+        .put("customTheme",CustomThemeStore.snapshot(getContext()));}
     @Override protected void handleOnConfigurationChanged(android.content.res.Configuration config){
         notifyListeners("appearanceChanged",appearanceState());
         InterfaceAppearance.applyBars(getActivity());
@@ -182,6 +199,41 @@ public class TingyuChromePlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void openDiscoveryCovers(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (!host().openDiscoveryCovers()) { call.reject("封面自定义页面暂不可用，请重试"); return; }
+                call.resolve();
+            } catch (Exception error) { call.reject("无法打开封面自定义页面", error); }
+        });
+    }
+
+    @PluginMethod public void openUsbAudioSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (!host().openUsbAudioSettings()) { call.reject("USB 音频输出页面暂不可用，请重试"); return; }
+                call.resolve();
+            } catch (Exception error) { call.reject("无法打开 USB 音频输出页面", error); }
+        });
+    }
+
+    @PluginMethod public void setDiscoveryCoverScope(PluginCall call) {
+        try {
+            String scope = call.getString("scope", "default");
+            DiscoveryCoverStorage.INSTANCE.setScope(getContext(), scope);
+            call.resolve();
+        } catch (Exception error) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod public void openEntitlementsSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try { call.resolve(new JSObject().put("opened", host().openEntitlementsSettings())); }
+            catch (Exception error) { call.reject("无法打开权益与兑换页面", error); }
+        });
+    }
+
     @PluginMethod public void openSleepTimer(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {
@@ -193,6 +245,19 @@ public class TingyuChromePlugin extends Plugin {
             } catch (Exception error) {
                 call.reject("无法打开原生定时面板", error);
             }
+        });
+    }
+
+    @PluginMethod public void prepareStageSurface(PluginCall call) {
+        // JS small integers arrive as JSONObject Integer values, not Java Long instances.
+        final long request = call.getData().optLong("request", 0L);
+        getActivity().runOnUiThread(() -> {
+            try { host().prepareStageSurface(request, result -> {
+                try { call.resolve(JSObject.fromJSONObject(result)); }
+                catch (Exception error) { call.reject("舞台首帧回执解析失败", error); }
+                return kotlin.Unit.INSTANCE;
+            }); }
+            catch (Exception error) { call.reject("舞台首帧交接失败", error); }
         });
     }
 
@@ -255,12 +320,37 @@ public class TingyuChromePlugin extends Plugin {
     @PluginMethod public void shell(PluginCall call) { getActivity().runOnUiThread(() -> {
         try { host().shell(call.getData(),()->{call.resolve();return kotlin.Unit.INSTANCE;}); } catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
+    @PluginMethod public void statusMessage(PluginCall call) { getActivity().runOnUiThread(() -> {
+        try {
+            boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", false));
+            String text = call.getString("text", "");
+            if (!visible || text == null || text.trim().isEmpty()) {
+                if (host != null) host.clearStatusToast();
+            } else {
+                String type = call.getString("type", "info");
+                boolean persistent = Boolean.TRUE.equals(call.getBoolean("persistent", false));
+                host().showStatusToast(type != null ? type : "info", text, persistent);
+            }
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(error.getMessage(), error);
+        }
+    }); }
+    @PluginMethod public void getStageControlBlock(PluginCall call) { getActivity().runOnUiThread(() -> {
+        try { call.resolve(JSObject.fromJSONObject(host().stageControlBlockSnapshot())); }
+        catch(Exception error) { call.reject(error.getMessage(),error); }
+    }); }
     @PluginMethod public void getStageLayout(PluginCall call) { getActivity().runOnUiThread(() -> {
         try { call.resolve(JSObject.fromJSONObject(host().stageLayoutSnapshot())); }
         catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
     @PluginMethod public void collapseStage(PluginCall call) { getActivity().runOnUiThread(() -> {
-        try { host().collapseStage(() -> { call.resolve();return kotlin.Unit.INSTANCE; }); }
+        try { host().collapseStage(committed -> {
+            JSObject result = new JSObject();
+            result.put("committed", committed);
+            call.resolve(result);
+            return kotlin.Unit.INSTANCE;
+        }); }
         catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
     @PluginMethod public void remove(PluginCall call) { getActivity().runOnUiThread(() -> { if (host != null) host.remove(call.getString("id",""),call.getString("session","")); call.resolve(); }); }

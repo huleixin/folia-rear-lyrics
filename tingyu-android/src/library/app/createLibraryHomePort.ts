@@ -5,7 +5,11 @@ import { translateHomeMessage } from '../core/model/homeSources';
 import { importFolder, resyncAllFolders, LOCAL_MUSIC_SCAN_PROGRESS_EVENT } from '../../services/localMusicService';
 import { getLocalLibraryAvailability } from '../../services/localLibraryAvailability';
 import { importLocalPlaylistFile } from '../../services/localPlaylistFileService';
-import { isAndroidNativeRuntime, scanAndroidDeviceMusic } from '../../services/nativeLocalMusic';
+import {
+    isAndroidNativeRuntime,
+    scanAndroidDeviceMusic,
+    scanAndroidDeviceMusicWithStats,
+} from '../../services/nativeLocalMusic';
 import { omni } from '../../services/onlineMusic/omni';
 import {
     createLocalGridViewCollection,
@@ -24,6 +28,16 @@ export const createLibraryHomePort = (getSurface: () => HomePortSurface): Librar
     localAvailability: () => getLocalLibraryAvailability(),
     importFolder: async () => (await importFolder()).length,
     scanDeviceMusic: async () => (await scanAndroidDeviceMusic()).length,
+    scanDeviceMusicDetailed: async () => {
+        const result = await scanAndroidDeviceMusicWithStats();
+        return {
+            count: result.visibleSongs.length,
+            addedCount: result.stats.addedCount,
+            filteredCount: result.stats.filteredCount,
+            emptyIncludeFolders: result.emptyIncludeFolders,
+            cancelled: result.cancelled,
+        };
+    },
     deviceScanAvailable: () => isAndroidNativeRuntime(),
     resyncAllFolders: async () => (await resyncAllFolders())?.length ?? 0,
     importPlaylistFile: async (file) => {

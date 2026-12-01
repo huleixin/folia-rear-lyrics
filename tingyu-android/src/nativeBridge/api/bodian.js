@@ -631,12 +631,142 @@ const createAuthOperations = (client) => {
   };
 };
 
+const KUWO_BANG_URL = 'https://kbangserver.kuwo.cn/ksong.s';
+let cachedBangPreviews = new Map();
+
+function normalizeKuwoCover(value) {
+  return String(value || '').trim().replace(/^http:\/\/(?=[\w-]+\.kuwo\.cn\/)/i, 'https://');
+}
+
+function createBangOperations(client) {
+  const fetchBangList = async () => {
+    const response = await client.call('/api/service/home/bang', { anonymous: true });
+    const modules = Array.isArray(response?.data) ? response.data : [];
+    const previewMap = new Map();
+    const charts = [];
+    const seen = new Set();
+    for (const mod of modules) {
+      const groupName = String(mod?.moduleName || '').trim();
+      for (const bang of Array.isArray(mod?.bangList) ? mod.bangList : []) {
+        const id = String(bang?.id ?? '').trim();
+        const name = String(bang?.name || '').trim();
+        if (!/^\d{1,10}$/.test(id) || !name || seen.has(id)) continue;
+        seen.add(id);
+        const musics = Array.isArray(bang.musics) ? bang.musics : [];
+        for (const m of musics) {
+          const mid = String(m?.id ?? '').trim();
+          const pic = normalizeKuwoCover(m?.albumPic || m?.albumPic120);
+          if (mid && pic) previewMap.set(mid, pic);
+        }
+        charts.push({
+          id,
+          name,
+          pic: normalizeKuwoCover(bang.pic),
+          pub: String(bang.pub || '').trim(),
+          groupName,
+        });
+      }
+    }
+    if (previewMap.size > 0) cachedBangPreviews = previewMap;
+    return { charts };
+  };
+
+  return {
+    bang_list: () => fetchBangList(),
+    bang_tracks: async (params = {}) => {
+      const id = String(params.id ?? '').trim();
+      if (!/^\d{1,10}$/.test(id) || Number(id) <= 0) {
+        throw new BodianError('invalid-response', 'Invalid Kuwo chart id');
+      }
+      const limit = Math.min(100, Math.max(1, Number(params.limit ?? 50) || 50));
+      const offset = Math.max(0, Number(params.offset ?? 0) || 0);
+      const pn = Math.floor(offset / limit);
+      const url = new URL(KUWO_BANG_URL);
+      url.searchParams.set('from', 'pc');
+      url.searchParams.set('fmt', 'json');
+      url.searchParams.set('type', 'bang');
+      url.searchParams.set('data', 'content');
+      url.searchParams.set('id', id);
+      url.searchParams.set('bangid', id);
+      url.searchParams.set('pn', String(pn));
+      url.searchParams.set('rn', String(limit));
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      let payload;
+      try {
+        const res = await fetch(url.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json, text/plain, */*' },
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new BodianError('network', `Kuwo chart HTTP ${res.status}`);
+        const text = await res.text();
+        if (!text || text.trimStart().startsWith('ks_data=')) {
+          throw new BodianError('invalid-response', 'Kuwo chart returned an error envelope');
+        }
+        payload = JSON.parse(text);
+      } catch (error) {
+        if (error instanceof BodianError) throw error;
+        const msg = error instanceof Error ? error.message : String(error || '');
+        throw new BodianError(/abort|timeout|failed to fetch|network/i.test(msg) ? 'network' : 'invalid-response', msg || 'Kuwo chart request failed');
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const rawList = Array.isArray(payload?.musiclist) ? payload.musiclist : null;
+      if (!rawList) throw new BodianError('invalid-response', 'Kuwo chart is missing its song list');
+      const sliceStart = offset % limit;
+      const pageItems = rawList.slice(sliceStart);
+      const total = Number(payload.num ?? payload.total);
+      const knownTotal = Number.isFinite(total) && total >= 0;
+      const pageEnd = (pn + 1) * limit;
+      const hasMore = rawList.length > 0 && (knownTotal ? pageEnd < total : rawList.length === limit);
+      const list = pageItems.map((row, idx) => {
+        const songId = String(row?.id ?? '').trim();
+        const seconds = Number(row?.song_duration);
+        return {
+          id: songId,
+          songName: String(row?.name || '').trim(),
+          name: String(row?.name || '').trim(),
+          artist: String(row?.artist || '').trim(),
+          artistId: String(row?.artistid || '').trim(),
+          album: String(row?.album || '').trim(),
+          albumId: String(row?.albumid || '').trim(),
+          albumPic: normalizeKuwoCover(row?.v9_pic2 || row?.pic || cachedBangPreviews.get(songId) || ''),
+          duration: Number.isFinite(seconds) && seconds > 0 ? seconds : 0,
+          online: row?.online === '0' || row?.online === 0 ? 0 : 1,
+          payInfo: row?.payInfo && typeof row.payInfo === 'object'
+            ? { cannotOnlinePlay: Number(row.payInfo.cannotOnlinePlay || 0) }
+            : undefined,
+          rank: offset + idx + 1,
+        };
+      }).filter(item => Boolean(item.id));
+
+      return {
+        id,
+        name: String(payload.name || '').trim(),
+        pic: normalizeKuwoCover(payload.pic),
+        pub: String(payload.pub || '').trim(),
+        info: String(payload.info || '').trim(),
+        ...(knownTotal ? { total } : {}),
+        list,
+        bodianPagination: {
+          nextOffset: hasMore ? pageEnd : offset + list.length,
+          hasMore,
+        },
+      };
+    },
+  };
+}
+
 const BODIAN_OPERATIONS = new Set([
   'search', 'song_detail', 'audio', 'lyrics', 'login_qr_key', 'login_qr_create', 'login_qr_check',
   'login_qr_cancel', 'login_status', 'logout', 'user_playlists', 'user_albums', 'liked_songs',
   'playlist_detail', 'playlist_tracks', 'album_detail', 'album_tracks', 'artist_detail',
   'artist_songs', 'artist_albums', 'recommendations', 'home_module', 'ai_playlist_detail',
   'personal_fm', 'like_song', 'playlist_tracks_add', 'playlist_tracks_del',
+  'bang_list', 'bang_tracks',
 ]);
 
 const deviceId = (() => {
@@ -656,6 +786,7 @@ const client = createClient(deviceId);
 const operations = {
   ...createAuthOperations(client),
   ...createCatalogOperations(client),
+  ...createBangOperations(client),
   ...createLibraryOperations(client),
   ...createMutationOperations(client),
   audio: createPlaybackOperation(client, deviceId),

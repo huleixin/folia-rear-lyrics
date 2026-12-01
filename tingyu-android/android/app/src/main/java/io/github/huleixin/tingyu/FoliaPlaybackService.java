@@ -15,6 +15,7 @@ import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -22,6 +23,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 
 import java.util.Collections;
 import java.util.Set;
@@ -55,17 +57,49 @@ public class FoliaPlaybackService extends Service {
     private volatile String cachedArtist = "";
     private volatile boolean foregroundStarted = false;
 
-    private void ensureForegroundStarted() {
-        if (foregroundStarted) return;
-        foregroundStarted = true;
-        startForeground(NOTIFICATION_ID,
-            buildNotification(cachedTitle, cachedArtist, cachedPlaying, appliedArtworkBitmap));
-    }
-
     private volatile String cachedAlbum = "";
     private volatile String cachedCoverUrl = "";
     private volatile String cachedSongKey = "";
     private volatile long cachedDurationMs = 0L;
+    private volatile String lastForegroundStartResult = "none";
+    private volatile long lastForegroundStartAtElapsed = 0L;
+
+    private void ensureForegroundStarted() {
+        if (foregroundStarted) return;
+        promoteForeground(
+            buildNotification(cachedTitle, cachedArtist, cachedPlaying, appliedArtworkBitmap),
+            true
+        );
+    }
+
+    private void promoteForeground(Notification notification, boolean rethrow) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                androidx.core.app.ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                );
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+            foregroundStarted = true;
+            lastForegroundStartResult = "ok";
+            lastForegroundStartAtElapsed = SystemClock.elapsedRealtime();
+        } catch (RuntimeException error) {
+            lastForegroundStartResult = error.getClass().getSimpleName();
+            lastForegroundStartAtElapsed = SystemClock.elapsedRealtime();
+            if (rethrow) throw error;
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                try {
+                    manager.notify(NOTIFICATION_ID, notification);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+    }
     /**
      * 这个时长是从哪来的：`media3`（播放器真实解析值，最可信）/ `playlist`（歌单给的值，
      * 换歌瞬间的期望值）/ `none`（谁都不知道）。诊断里必须能和 positionMs 一起看，
@@ -79,6 +113,104 @@ public class FoliaPlaybackService extends Service {
     private long lastSystemSeekAt;
     private static volatile boolean running = false;
     private static volatile FoliaPlaybackService activeService;
+    public static boolean playingCacheForDiagnostics() {
+        FoliaPlaybackService service = activeService;
+        return service != null && service.cachedPlaying;
+    }
+
+    public static io.github.huleixin.tingyu.playback.BackgroundSystemSnapshot.ServiceStatus inspectServiceForDiagnostics(Context context) {
+        io.github.huleixin.tingyu.playback.BackgroundSystemSnapshot.ServiceStatus status =
+            new io.github.huleixin.tingyu.playback.BackgroundSystemSnapshot.ServiceStatus();
+        FoliaPlaybackService service = activeService;
+        status.serviceRunning = service != null && running;
+        try {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                status.notifEnabled = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = nm.getNotificationChannel(CHANNEL_ID);
+                    status.channelImportance = ch == null ? -2 : ch.getImportance();
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    for (android.service.notification.StatusBarNotification sbn : nm.getActiveNotifications()) {
+                        if (sbn != null && sbn.getId() == NOTIFICATION_ID) {
+                            status.notifPosted = true;
+                            Notification n = sbn.getNotification();
+                            if (n != null) {
+                                status.notifFgsFlag = (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+                                status.notifOngoingFlag = (n.flags & Notification.FLAG_ONGOING_EVENT) != 0;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (service == null) return status;
+        status.fgsTypeMedia = Build.VERSION.SDK_INT >= 29
+            ? (service.getForegroundServiceType() & android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) != 0
+            : service.foregroundStarted;
+        status.fgStartResult = service.lastForegroundStartResult;
+        status.wakeHeld = service.wakeLock != null && service.wakeLock.isHeld();
+        status.cachePlaying = service.cachedPlaying;
+        status.cachePositionMs = service.cachedPositionMs;
+        if (service.mediaSession != null) {
+            status.sessionActive = service.mediaSession.isActive();
+            try {
+                MediaController controller = service.mediaSession.getController();
+                PlaybackState pb = controller == null ? null : controller.getPlaybackState();
+                if (pb != null) {
+                    status.sessionPlaybackState = pb.getState();
+                    status.sessionPlaybackSpeed = pb.getPlaybackSpeed();
+                }
+                MediaMetadata meta = controller == null ? null : controller.getMetadata();
+                status.sessionHasMediaId = meta != null && meta.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) != null;
+            } catch (Throwable ignored) {
+            }
+        }
+        return status;
+    }
+
+    public static String backgroundDiagnosticState() {
+        FoliaPlaybackService service = activeService;
+        if (service == null) return "service:absent";
+        return inspectServiceForDiagnostics(service).toStatusSymbol();
+    }
+    private static final String ACTION_START_PLAYBACK = "io.github.huleixin.tingyu.action.START_PLAYBACK";
+    private static final String ACTION_CLEAR_PLAYBACK = "clear";
+    private static final PlaybackServiceStartQueue<Intent> playbackStart = new PlaybackServiceStartQueue<>();
+
+    // The Capacitor bridge delivers updates and clears on the same main queue as
+    // service lifecycle callbacks. Only a cold start acquires an Android FGS deadline.
+    static void dispatchPlaybackUpdate(Context context, Intent update) {
+        if (playbackStart.replacePending(update)) return;
+        FoliaPlaybackService service = activeService;
+        if (service != null && service.foregroundStarted && running) {
+            service.applyPlaybackUpdate(update);
+            return;
+        }
+        playbackStart.begin(update);
+        try {
+            ContextCompat.startForegroundService(context, new Intent(update).setAction(ACTION_START_PLAYBACK));
+        } catch (RuntimeException error) {
+            playbackStart.take();
+            throw error;
+        }
+    }
+
+    static void clearPlaybackUpdate(Context context) {
+        if (ignoreRendererClearWhilePlaying()) return;
+        // Android must see the requested service promote before it may be stopped.
+        if (playbackStart.replacePending(new Intent().setAction(ACTION_CLEAR_PLAYBACK))) return;
+        if (context.stopService(new Intent(context, FoliaPlaybackService.class))) running = false;
+    }
+    private static boolean ignoreRendererClearWhilePlaying() {
+        if (!io.github.huleixin.tingyu.playback.NativeAudioEngine.isPlaybackActive()) return false;
+        io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("service-clear-ignored",
+            new com.getcapacitor.JSObject().put("reason", "native-playback-intent"));
+        return true;
+    }
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private static volatile String powerDiagnostic = "inactive";
@@ -156,12 +288,8 @@ public class FoliaPlaybackService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        // 后台播放服务单独特拉起进程时不算「主界面启动」：它不加载 React，不该计入启动失败。
-        io.github.huleixin.tingyu.diagnostics.StartupGuard.noteEntry("service");
-        running = true;
-        if (LspRearBridge.selected(this)) LspRearBridge.request(this);
-        // 恢复 JS 同步过的歌词偏移（进程重建后、WebView 启动前，原生兜底取词就要用）。
-        io.github.huleixin.tingyu.playback.LyricOffsetPersistence.loadOnce(this);
+        // Create the MediaSession before starting the foreground notification so even the first
+        // cold-start notification already carries MediaStyle + session token.
         createNotificationChannel();
         mediaSession = new MediaSession(this, "FoliaPlayback");
         mediaSession.setPlaybackToLocal(new AudioAttributes.Builder()
@@ -187,6 +315,14 @@ public class FoliaPlaybackService extends Service {
             }
         });
         mediaSession.setActive(true);
+        // Satisfy the foreground-service deadline before disk IO, hooks or playback metadata.
+        ensureForegroundStarted();
+        // 后台播放服务单独特拉起进程时不算「主界面启动」：它不加载 React，不该计入启动失败。
+        io.github.huleixin.tingyu.diagnostics.StartupGuard.noteEntry("service");
+        running = true;
+        if (LspRearBridge.selected(this)) LspRearBridge.request(this);
+        // 恢复 JS 同步过的歌词偏移（进程重建后、WebView 启动前，原生兜底取词就要用）。
+        io.github.huleixin.tingyu.playback.LyricOffsetPersistence.loadOnce(this);
         PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         if (powerManager != null) {
             wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Folia:Playback");
@@ -207,16 +343,42 @@ public class FoliaPlaybackService extends Service {
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("service-create",
             new com.getcapacitor.JSObject().put("pid", android.os.Process.myPid()));
         activeService = this;
-        lyricsFeatures = new io.github.huleixin.tingyu.lyrics.LyricsFeatureHost(this, metadata -> {
-            if (mediaSession == null || !running) throw new IllegalStateException("Playback session unavailable");
-            mediaSession.setMetadata(metadata);
-            MediaMetadata observed = readSessionMetadata();
-            io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lyrics-metadata-session",
-                new com.getcapacitor.JSObject().put("readbackMatches", observed != null
-                    && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID), observed.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
-                    && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_TITLE), observed.getString(MediaMetadata.METADATA_KEY_TITLE)))
-                    .put("vehicleVerified", false));
-        });
+        lyricsFeatures = new io.github.huleixin.tingyu.lyrics.LyricsFeatureHost(this,
+            new io.github.huleixin.tingyu.lyrics.CarLyricsSessionSink() {
+                @Override
+                public void publishMetadata(MediaMetadata metadata, boolean syncQueue) {
+                    if (mediaSession == null || !running) throw new IllegalStateException("Playback session unavailable");
+                    // Queue must be written before metadata: AOSP Bluetooth MediaPlayerWrapper
+                    // compares the queue current item with the incoming metadata. If the queue
+                    // still carries the previous title, the update goes through the 2 s timeout
+                    // path and every lyric line in that window is dropped. NeriPlayer documents
+                    // the same ordering. A queue failure must not block metadata publication.
+                    if (syncQueue) {
+                        try {
+                            String mediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+                            String queueKey = mediaId == null || mediaId.isEmpty() ? cachedSongKey : mediaId;
+                            mediaSession.setQueue(Collections.singletonList(
+                                new MediaSession.QueueItem(metadata.getDescription(), queueId(queueKey))));
+                        } catch (Throwable queueError) {
+                            io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lyrics-queue-error",
+                                new com.getcapacitor.JSObject().put("error", queueError.getClass().getSimpleName()));
+                        }
+                    }
+                    mediaSession.setMetadata(metadata);
+                    MediaMetadata observed = readSessionMetadata();
+                    io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lyrics-metadata-session",
+                        new com.getcapacitor.JSObject().put("readbackMatches", observed != null
+                            && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID), observed.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+                            && java.util.Objects.equals(metadata.getString(MediaMetadata.METADATA_KEY_TITLE), observed.getString(MediaMetadata.METADATA_KEY_TITLE)))
+                            .put("vehicleVerified", false));
+                }
+
+                @Override
+                public void publishSessionExtras(Bundle extras) {
+                    if (mediaSession == null || !running) throw new IllegalStateException("Playback session unavailable");
+                    mediaSession.setExtras(extras);
+                }
+            });
         mainHandler.post(serviceHeartbeatRunnable);
         mainHandler.post(sessionClockRunnable);
     }
@@ -224,6 +386,8 @@ public class FoliaPlaybackService extends Service {
     /** 播放中周期性刷新 PlaybackState：消费端靠它的时间戳外推播放位置。 */
     private void refreshSessionClock() {
         if (mediaSession == null || !running) return;
+        // Reconcile a missed pause/buffering callback before a stopped clock suppresses the heartbeat.
+        refreshNativePlayback(false);
         // 门控用 Media3 的真实时钟：后台没有 WebView 推状态，cachedPlaying 可能停在
         // 几分钟前的结论上；而发布内容由 buildPlaybackState 自己取真实时钟，这里只判断
         // 「要不要发」。
@@ -341,9 +505,14 @@ public class FoliaPlaybackService extends Service {
             if (changed) {
                 io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("native-session-state",
                     new com.getcapacitor.JSObject().put("playing", cachedPlaying).put("positionMs", cachedPositionMs));
-                NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(cachedTitle, cachedArtist, cachedPlaying, appliedArtworkBitmap));
-            updatePlaybackLocks(cachedPlaying);
+                Notification updated = buildNotification(cachedTitle, cachedArtist, cachedPlaying, appliedArtworkBitmap);
+                if (cachedPlaying) {
+                    promoteForeground(updated, false);
+                } else {
+                    NotificationManager manager = getSystemService(NotificationManager.class);
+                    if (manager != null) manager.notify(NOTIFICATION_ID, updated);
+                }
+                updatePlaybackLocks(cachedPlaying);
             RearLyricsCoordinator.get(this).playback(cachedPlaying);
             recordServiceLifecycle("native-session-state", "playing=" + cachedPlaying + ", positionMs=" + cachedPositionMs);
         }
@@ -351,7 +520,8 @@ public class FoliaPlaybackService extends Service {
 
     /** Publish the new item's lock-screen metadata without waiting for a WebView round trip. */
     public static void publishQueuedTrack(android.content.Context context, JSONObject track, boolean playing) {
-        if(!running)return;
+        FoliaPlaybackService service=activeService;
+        if(!running||service==null)return;
         Intent intent=new Intent(context,FoliaPlaybackService.class);
         for(String key:new String[]{"title","artist","album","songKey"})intent.putExtra(key,track.optString(key));
         // 封面字段有**两个**名字：JS 播放插件推当前曲时叫 coverUrl，原生队列项（以及续播接管项）
@@ -365,7 +535,9 @@ public class FoliaPlaybackService extends Service {
         if(duration<=0L)duration=track.optLong("durationMs",0L);
         intent.putExtra("duration",duration).putExtra("position",0L)
             .putExtra("capturedAtMs",System.currentTimeMillis()).putExtra("playing",playing);
-        context.startService(intent);
+        service.mainHandler.post(()->{
+            if(activeService==service&&running)service.applyPlaybackUpdate(intent);
+        });
     }
 
     /**
@@ -499,8 +671,18 @@ public class FoliaPlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.initialize(this);
-        if ("clear".equals(intent == null ? null : intent.getAction())) {
+        if (intent != null && ACTION_START_PLAYBACK.equals(intent.getAction())) {
+            Intent latest = playbackStart.take();
+            if (latest != null) intent = latest;
+        }
+        if (ACTION_CLEAR_PLAYBACK.equals(intent == null ? null : intent.getAction())) {
+            if (ignoreRendererClearWhilePlaying()) {
+                restoreFromEngine();
+                applyCachedMetadata();
+                return START_STICKY;
+            }
             recordServiceLifecycle("service-stop-command", "Stop command received");
+            running = false;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -519,7 +701,7 @@ public class FoliaPlaybackService extends Service {
                 try {
                     restoreFromEngine();
                     applyCachedMetadata();
-                    startForeground(NOTIFICATION_ID, buildNotification(cachedTitle, cachedArtist, cachedPlaying, appliedArtworkBitmap));
+                    promoteForeground(buildNotification(cachedTitle, cachedArtist, cachedPlaying, appliedArtworkBitmap), true);
                     updatePlaybackLocks(cachedPlaying);
                     recordServiceLifecycle("service-restart-keepalive", "Sticky restart with active playback; foreground publication restored");
                     return START_STICKY;
@@ -541,6 +723,11 @@ public class FoliaPlaybackService extends Service {
             return START_STICKY;
         }
 
+        applyPlaybackUpdate(intent);
+        return START_STICKY;
+    }
+
+    private void applyPlaybackUpdate(Intent intent) {
         String title = intent.getStringExtra("title");
         String artist = intent.getStringExtra("artist");
         String album = intent.getStringExtra("album");
@@ -568,7 +755,7 @@ public class FoliaPlaybackService extends Service {
         long[] nativeClock = io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaClock(songKey);
         if(io.github.huleixin.tingyu.playback.NativeAudioEngine.isActive() && nativeClock==null){
             ensureForegroundStarted();
-            return START_STICKY;
+            return;
         }
         PlaybackSessionClock state = PlaybackSessionClock.resolve(intent.getBooleanExtra("playing", false),
             intent.getLongExtra("position", 0L), nativeClock);
@@ -623,7 +810,7 @@ public class FoliaPlaybackService extends Service {
             mediaSession.setPlaybackState(buildPlaybackState(cachedPlaying, cachedPositionMs, cachedSongKey));
             refreshArtwork();
             noteSessionSample("publish");
-            return START_STICKY;
+            return;
         }
         publishedPlayback = true;
         lastPlaying = cachedPlaying;
@@ -650,8 +837,7 @@ public class FoliaPlaybackService extends Service {
         FoliaNativePlugin.notePlaybackArtworkApplied(retainedArtwork != null);
 
         Notification notification = buildNotification(cachedTitle, cachedArtist, cachedPlaying, retainedArtwork);
-        foregroundStarted = true;
-        startForeground(NOTIFICATION_ID, notification);
+        promoteForeground(notification, true);
         updatePlaybackLocks(cachedPlaying);
         RearLyricsCoordinator.get(this).playback(cachedPlaying);
         refreshArtwork();
@@ -666,7 +852,6 @@ public class FoliaPlaybackService extends Service {
                 ensureLyricPublished("transition-retry");
             }, 1_500L);
         }
-        return START_STICKY;
     }
 
     private void refreshArtwork() {
@@ -839,8 +1024,14 @@ public class FoliaPlaybackService extends Service {
     private void publishMetadata(Bitmap artwork) {
         MediaMetadata metadata = buildMetadata(cachedTitle, cachedArtist, cachedAlbum, cachedDurationMs,
             artwork, cachedCoverUrl, cachedSongKey);
-        if (lyricsFeatures == null) mediaSession.setMetadata(metadata); else lyricsFeatures.canonical(metadata);
-        mediaSession.setQueue(Collections.singletonList(new MediaSession.QueueItem(metadata.getDescription(), queueId(cachedSongKey))));
+        if (lyricsFeatures == null) {
+            mediaSession.setMetadata(metadata);
+            mediaSession.setQueue(Collections.singletonList(new MediaSession.QueueItem(metadata.getDescription(), queueId(cachedSongKey))));
+        } else {
+            // The host owns metadata + queue publication: a projected lyric title and its queue
+            // current item must be written together, never as two independent calls.
+            lyricsFeatures.canonical(metadata);
+        }
         // 记账：会话里现在装的是哪个歌曲版本。applyNativeLyric / requestRefresh /
         // ensureLyricPublished 三条路径都经过这里，因此它们互相之间天然去重，
         // 不会各自再刷新一次（重复重建 metadata 会拖慢播放、闪烁卡片）。
@@ -914,8 +1105,12 @@ public class FoliaPlaybackService extends Service {
         // A drained native window with playlist left is a gap being bridged, not a finished
         // session: report buffering so the system panel does not tear the session down while
         // the next resolved items are on their way.
-        boolean bridging = !playing && io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForNext();
+        boolean bridging = !playing && (io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForNext()
+            || io.github.huleixin.tingyu.playback.NativeAudioEngine.isWaitingForPlaybackRecovery(songKey));
+        boolean continuationUnavailable = io.github.huleixin.tingyu.playback.NativeAudioEngine.isContinuationUnavailable();
+        boolean playbackFailure = io.github.huleixin.tingyu.playback.NativeAudioEngine.hasPlaybackFailure(songKey);
         int state = playing ? PlaybackState.STATE_PLAYING
+            : continuationUnavailable || playbackFailure ? PlaybackState.STATE_ERROR
             : bridging ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED;
         PlaybackState.Builder builder = new PlaybackState.Builder()
             .setActiveQueueItemId(queueId(songKey))
@@ -928,6 +1123,8 @@ public class FoliaPlaybackService extends Service {
                     | PlaybackState.ACTION_SEEK_TO
             )
             .setState(state, position, playing ? io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaSpeed(songKey) : 0f);
+        if (continuationUnavailable) builder.setErrorMessage("暂时无法加载下一首，可重试播放");
+        else if (playbackFailure) builder.setErrorMessage("播放中断，可重试播放");
         if (ColorOsLyricBridge.isSupported() && ColorOsLyricBridge.hasTranslationFor(songKey)) {
             builder.addCustomAction(new PlaybackState.CustomAction.Builder(
                 ColorOsLyricBridge.ACTION_TOGGLE_TRANSLATION,
@@ -977,6 +1174,7 @@ public class FoliaPlaybackService extends Service {
         );
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setContentTitle(title == null ? "听屿" : title)
             .setContentText(artist == null ? "" : artist)
             .setContentIntent(contentIntent)
@@ -985,10 +1183,9 @@ public class FoliaPlaybackService extends Service {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_media_previous, "Previous", previousIntent)
             .addAction(playPauseIcon, playing ? "Pause" : "Play", playPauseIntent)
-            .addAction(android.R.drawable.ic_media_next, "Next", nextIntent)
-            .setStyle(new Notification.MediaStyle()
-                .setMediaSession(mediaSession.getSessionToken())
-                .setShowActionsInCompactView(0, 1, 2));
+            .addAction(android.R.drawable.ic_media_next, "Next", nextIntent);
+        if (mediaSession != null) builder.setStyle(new Notification.MediaStyle()
+            .setMediaSession(mediaSession.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
         if (artwork != null) builder.setLargeIcon(artwork);
         return builder.build();
     }
@@ -1076,9 +1273,9 @@ public class FoliaPlaybackService extends Service {
      */
     private void updatePlaybackLocks(boolean playing) {
         io.github.huleixin.tingyu.telemetry.TelemetryManager.getInstance(getApplicationContext()).onPlaybackChanged(playing);
-        playing=playing&&!io.github.huleixin.tingyu.playback.NativeAudioEngine.isActive(); // Media3 owns its wake policy.
+        boolean holdWake = playing || io.github.huleixin.tingyu.playback.NativeAudioEngine.isPlaybackActive();
         try {
-            if (playing) {
+            if (holdWake) {
                 if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
                 if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
             } else {
@@ -1112,6 +1309,7 @@ public class FoliaPlaybackService extends Service {
     }
 
     private void emit(String action) {
+        io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.noteTransport("media-session", action);
         FoliaNativePlugin.emitMediaAction(action);
     }
 
@@ -1375,6 +1573,30 @@ public class FoliaPlaybackService extends Service {
         }
     }
 
+    public static void notifyEngineReleased() {
+        FoliaPlaybackService service = activeService;
+        if (service == null) return;
+        Runnable clear = () -> {
+            service.cachedPlaying = false;
+            service.lastPlaying = false;
+            service.updatePlaybackLocks(false);
+            if (service.mediaSession != null) {
+                service.lastPlaybackStateAtElapsed = SystemClock.elapsedRealtime();
+                service.mediaSession.setPlaybackState(
+                    service.buildPlaybackState(false, service.cachedPositionMs, service.cachedSongKey));
+            }
+            if (service.foregroundStarted) {
+                NotificationManager manager = service.getSystemService(NotificationManager.class);
+                if (manager != null) {
+                    manager.notify(NOTIFICATION_ID,
+                        service.buildNotification(service.cachedTitle, service.cachedArtist, false, service.appliedArtworkBitmap));
+                }
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) clear.run();
+        else service.mainHandler.post(clear);
+    }
+
     @Override
     public void onDestroy() {
         if (lyricsFeatures != null) { lyricsFeatures.close(); lyricsFeatures = null; }
@@ -1384,6 +1606,8 @@ public class FoliaPlaybackService extends Service {
             new com.getcapacitor.JSObject()
                 .put("lastSong", io.github.huleixin.tingyu.playback.PlaybackDiagnostics.anonKey(cachedSongKey))
                 .put("positionMs", cachedPositionMs).put("playing", cachedPlaying));
+        cachedPlaying = false;
+        lastPlaying = false;
         if (activeService == this) activeService = null;
         running = false;
         io.github.huleixin.tingyu.playback.NativeAudioEngine.releaseIfPresent();

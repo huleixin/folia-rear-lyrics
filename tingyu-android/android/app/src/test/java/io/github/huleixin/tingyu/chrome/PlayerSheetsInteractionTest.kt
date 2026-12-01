@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,6 +20,7 @@ import io.github.huleixin.tingyu.minimal.MinimalQueue
 import io.github.huleixin.tingyu.minimal.MinimalQueueItem
 import io.github.huleixin.tingyu.minimal.ui.*
 import io.github.huleixin.tingyu.playback.SleepTimerController
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -55,7 +57,7 @@ class PlayerSheetsInteractionTest {
                 MinimalSheetScrim(open.value,true,::dismiss)
                 AnimatedVisibility(open.value,enter=minimalSheetEnter(),exit=minimalSheetExit(),modifier=Modifier.fillMaxSize().zIndex(6f)) {
                     MinimalQueueSheet(MinimalQueue(total=count,items=List(count){MinimalQueueItem("u$it","k$it","歌曲$it","歌手")}),
-                        true,"shuffle",::dismiss,{plays.add(it);true},{true},{a,b->moves.add(a to b);true},{true},state)
+                        true,"shuffle",::dismiss,{plays.add(it);true},{true},{true},{a,b->moves.add(a to b);true},{true},state)
                 }
             }
         }
@@ -93,22 +95,29 @@ class PlayerSheetsInteractionTest {
         assertEquals(0,underlyingClicks)
     }
 
-    private fun sleepSheet() {
+    private fun sleepSheet(showCatalog: Boolean = false) {
         timer=SleepTimerController.get(compose.activity)
         val player=Proxy.newProxyInstance(ExoPlayer::class.java.classLoader,arrayOf(ExoPlayer::class.java)){_,method,_->
             when(method.name){"getCurrentMediaItem"->MediaItem.fromUri("https://example.invalid/audio");"getPlayWhenReady"->false;else->null}
         } as ExoPlayer
         timer!!.attach(player,{})
         sleep=MiniSleepUi(timer!!)
+        val catalog = NativePage.parse(JSONObject(
+            """{"id":"settings","session":"sleep","viewportWidth":393,"height":852,"model":{"key":"settings:index","title":"设置","sections":[{"id":"catalog-shortcuts","layout":"quickLinks","items":[{"id":"sleep","title":"睡眠定时","action":"sleep"}]}]}}"""
+        ))
         // ScrollTo/bringIntoView uses the frame clock; keep it advancing during scroll assertions.
         compose.mainClock.autoAdvance=true
         compose.setContent {
-            CompositionLocalProvider(LocalChromeRendering provides false,LocalInterfacePalette provides InterfacePalette(true)) {
+            CompositionLocalProvider(LocalChromeRendering provides false, LocalMiniSleepUi provides sleep,
+                LocalInterfacePalette provides InterfacePalette(true)) {
+                DisposableEffect(sleep) { sleep.observe(); onDispose { sleep.close() } }
                 Box(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().clickable{underlyingClicks++})
+                    Box(Modifier.fillMaxSize().clickable{underlyingClicks++}) {
+                        if (showCatalog) NativeSettingsCatalogPage(catalog, Modifier.fillMaxSize(), action = { _,_,_ -> })
+                    }
                     TyPanelScrim(open.value,true,::dismiss)
                     AnimatedVisibility(open.value,enter=minimalSheetEnter(),exit=minimalSheetExit()) {
-                        MiniSleepMenu(sleep,24f,24f,true,reduced=true,onDismiss=::dismiss)
+                        MiniSleepMenu(sleep, reduced = true, onDismiss = ::dismiss)
                     }
                 }
             }
@@ -117,7 +126,8 @@ class PlayerSheetsInteractionTest {
     }
 
     @Test fun sleepOutsideClosesAndQuickTimerAndCancelRemainFunctional() {
-        sleepSheet()
+        sleepSheet(showCatalog = true)
+        compose.onNodeWithText("当前未开启").assertIsDisplayed()
         compose.onNodeWithText("快捷定时").performTouchInput{click()}
         assertEquals(0,closed)
         compose.onRoot().performTouchInput{click(Offset(center.x,center.y*.2f))}
@@ -127,10 +137,22 @@ class PlayerSheetsInteractionTest {
         compose.onNodeWithText("15 分钟").performTouchInput{click()}
         settle()
         assertTrue(sleep.snapshot.active);assertEquals(900000L,sleep.snapshot.duration)
+        compose.onNodeWithText("剩余 15 分钟").assertIsDisplayed()
         reopen()
+        compose.onNodeWithText("当前已开启：剩余 15 分钟").assertIsDisplayed()
         compose.onNodeWithText("取消定时").performTouchInput{click()}
         settle()
         assertFalse(sleep.snapshot.active)
+        compose.onNodeWithText("剩余 15 分钟").assertDoesNotExist()
+
+        reopen()
+        compose.onNodeWithText("本曲结束").performTouchInput { click() }
+        settle()
+        compose.onNodeWithText("本曲结束后关闭").assertIsDisplayed()
+        compose.runOnIdle { timer!!.boundary() }
+        compose.onNodeWithText("本曲结束后关闭").assertDoesNotExist()
+        reopen()
+        compose.onNodeWithText("当前未开启").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers="w852dp-h393dp-420dpi")

@@ -8,8 +8,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Density
@@ -28,31 +30,57 @@ internal typealias PageAction = (String, String, Double) -> Unit
     else -> LocalInterfacePalette.current.backgrounds
 }
 
-@Composable fun NativePageView(page: NativePage, modifier: Modifier, cssScale: Float? = null, libraryPage:NativePage?=null, libraryAction:PageAction={_,_,_->}, onAction: PageAction) {
+@Composable fun NativePageView(page: NativePage, modifier: Modifier, cssScale: Float? = null, libraryPage:NativePage?=null, libraryAction:PageAction={_,_,_->}, settingsRootPage:NativePage?=null, settingsActiveAction:String="", splitLyricsMode:String?=null, onCloseSplitLyrics:()->Unit={}, onSettingsSelect:PageAction?=null, onAction: PageAction) {
     val density = LocalDensity.current
     val focus = LocalFocusManager.current
     val action: PageAction = { id, text, value ->
         if (!page.keepsEditing(id)) focus.clearFocus()
         onAction(id, text, value)
     }
+    val settingsSelect: PageAction = onSettingsSelect ?: action
     val colors = page.surfaceColors()
     Box(if(page.document!=null)modifier else modifier.background(Brush.verticalGradient(colors))) {
         // Match CSS viewport pixels, independent of Android system text magnification.
         val scheme = interfaceMaterialScheme(LocalInterfacePalette.current, MaterialTheme.colorScheme)
         MaterialTheme(colorScheme=scheme) {
-        CompositionLocalProvider(LocalDensity provides Density(cssScale ?: density.density, 1f)) {
+        CompositionLocalProvider(LocalDensity provides Density(cssScale ?: density.density, if (page.isSettingsCatalogPage()) density.fontScale else 1f)) {
             val padWindow = LocalPadWindow.current
+            val legacySettingsSplit = padWindow.settingsDualPane && settingsRootPage?.isSettingsCatalogPage() != true
             val libraryPaneWidth = when {
                 padWindow.contentWidth >= 1200f -> 340.dp
                 padWindow.contentWidth >= 960f -> 320.dp
                 else -> 280.dp
             }
             when {
+                padWindow.settingsDualPane && page.id == "settings" && settingsRootPage?.isSettingsCatalogPage() == true && !page.isFullscreenSettingsEditor() -> {
+                    // Document pages paint only the detail pane; keep the directory and rail gutter
+                    // opaque during window changes so backdrop layers cannot retain old rows.
+                    Row(Modifier.fillMaxSize().background(Brush.verticalGradient(colors)).clipToBounds()
+                        .padding(start = if (padWindow.expanded) 104.dp else 0.dp)) {
+                        NativeSettingsCatalogPage(settingsRootPage, Modifier.width((padWindow.settingsDirectoryWidth + 24f).coerceIn(280f, 320f).dp).fillMaxHeight(),
+                            splitPane = true, activeAction = settingsActiveAction, showBack = false, action = settingsSelect)
+                        PadSettingsDetail(page, splitLyricsMode, Modifier.weight(1f).fillMaxHeight()) { detailPage, lyricsMode ->
+                            Box(Modifier.widthIn(max = padWindow.settingsDetailMaxWidth.dp).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter)) {
+                                when {
+                                    lyricsMode != null -> (LocalContext.current as? android.app.Activity)?.let { activity ->
+                                        LyricsSettingsSheet(activity = activity, mode = lyricsMode, splitPane = true, showBack = false, onClose = onCloseSplitLyrics)
+                                    }
+                                    detailPage.document?.flow != null -> SettingsFlowPage(detailPage.document.flow, detailPage, Modifier.fillMaxSize(), splitPane = true, showBack = detailPage.isDeeperSettingsSubpage(), action = action)
+                                    detailPage.document != null -> NativeSettingsDocumentView(detailPage.document, Modifier.fillMaxSize(), action)
+                                    detailPage.key.startsWith("settings:rear:") -> NativeRearControlPage(detailPage, Modifier.fillMaxSize(), density.fontScale, splitPane = true, showBack = detailPage.isDeeperSettingsSubpage(), action = action)
+                                    detailPage.key != "settings:index" -> NativeSettingsCatalogPage(detailPage, Modifier.fillMaxSize(), splitPane = true, action = action)
+                                    else -> Text("从左侧选择设置分类", Modifier.align(androidx.compose.ui.Alignment.Center), color = PageMuted)
+                                }
+                            }
+                        }
+                    }
+                }
+                page.isSettingsCatalogPage() -> NativeSettingsCatalogPage(page, Modifier.fillMaxSize(), action = action)
                 padWindow.splitPlayer&&page.key.startsWith("library:") -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
                     NativeDirectoryPage(page.copy(bottomClearance=100f),Modifier.width(libraryPaneWidth).fillMaxHeight(),action)
                     Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=androidx.compose.ui.Alignment.Center){Text("选择歌单、专辑或电台查看内容",color=PageMuted)}
                 }
-                padWindow.splitPlayer&&page.id=="collection"&&!page.key.startsWith("collection:artist:")&&libraryPage!=null -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
+                padWindow.splitPlayer&&page.id=="collection"&&libraryPage!=null -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
                     NativeDirectoryPage(libraryPage.copy(bottomClearance=100f),Modifier.width(libraryPaneWidth).fillMaxHeight(),libraryAction)
                     Box(Modifier.weight(1f).fillMaxHeight()){
                         if (page.key == "collection:local-music") {
@@ -62,18 +90,54 @@ internal typealias PageAction = (String, String, Double) -> Unit
                         }
                     }
                 }
-                // 语义化设置页（原生化专项·第 22 轮）：自带底色 + 毛玻璃顶栏 + 原生排版，
-                // 不消费任何 DOM 矩形。没有 flow 的分区继续走下面的测量显示列表。
-                page.document?.flow!=null -> SettingsFlowPage(page.document.flow,page,Modifier.fillMaxSize(),action)
+                // Fullscreen stage / theme editors remain standalone exceptions on tablet.
+                legacySettingsSplit && page.id == "settings" && page.isFullscreenSettingsEditor() -> {
+                    when {
+                        page.document?.flow != null -> SettingsFlowPage(page.document.flow, page, Modifier.fillMaxSize(), action = action)
+                        page.document != null -> NativeSettingsDocumentView(page.document, Modifier.fillMaxSize(), action)
+                        else -> NativeRearControlPage(page, Modifier.fillMaxSize(), density.fontScale, action = action)
+                    }
+                }
+                legacySettingsSplit && page.id == "settings" -> {
+                    val activity = LocalContext.current as? android.app.Activity
+                    PadSettingsPage(
+                        settingsRootPage ?: page,
+                        Modifier.fillMaxSize(),
+                        settingsSelect,
+                        activeAction = settingsActiveAction,
+                        detailPage = page,
+                        lyricsMode = splitLyricsMode,
+                        detailContent = { detailPage, lyricsMode ->
+                            val isDeeper = detailPage.isDeeperSettingsSubpage()
+                            when {
+                                lyricsMode != null && activity != null -> LyricsSettingsSheet(
+                                    activity = activity,
+                                    mode = lyricsMode,
+                                    splitPane = true,
+                                    showBack = false,
+                                    onClose = onCloseSplitLyrics,
+                                )
+                                lyricsMode != null -> Unit
+                                detailPage.document?.flow != null ->
+                                    SettingsFlowPage(detailPage.document.flow, detailPage, Modifier.fillMaxSize(), splitPane = true, showBack = isDeeper, action = action)
+                                detailPage.document != null ->
+                                    NativeSettingsDocumentView(detailPage.document, Modifier.fillMaxSize(), action)
+                                detailPage.key.startsWith("settings:rear:") ->
+                                    NativeRearControlPage(detailPage, Modifier.fillMaxSize(), density.fontScale, splitPane = true, showBack = isDeeper, action = action)
+                                else -> Text("从左侧选择设置项", Modifier.align(androidx.compose.ui.Alignment.Center), color = PageMuted)
+                            }
+                        },
+                    )
+                }
+                page.document?.flow!=null -> SettingsFlowPage(page.document.flow,page,Modifier.fillMaxSize(),action=action)
                 page.document!=null -> NativeSettingsDocumentView(page.document,Modifier.fillMaxSize(),action)
-                page.id=="settings"&&page.key.startsWith("settings:rear:")->NativeRearControlPage(page,Modifier.fillMaxSize(),density.fontScale,action)
+                page.id=="settings"&&page.key.startsWith("settings:rear:")->NativeRearControlPage(page,Modifier.fillMaxSize(),density.fontScale,action=action)
                 page.id == "settings" -> NativeSettingsPage(page, Modifier.fillMaxSize(), action)
                 page.id == "search" -> NativeSearchPage(page, Modifier.fillMaxSize(), action)
                 page.id == "home" && !page.key.startsWith("library:") -> NativeHomePage(page, Modifier.fillMaxSize(), action)
                 // 集合详情按页面语义路由，不按 intro/playlistIntro 分流标记（阶段 E）：
                 // 歌手保留独立结构（NativeDirectoryPage artist 分支），本地音乐使用独立二级页，其余集合走统一 MediaDetailScaffold。
                 page.id == "collection" && page.key == "collection:local-music" -> NativeLocalMusicPage(page, Modifier.fillMaxSize().then(if(LocalPadWindow.current.expanded)Modifier.padding(start=104.dp)else Modifier), action = action)
-                page.id == "collection"&&page.key.startsWith("collection:artist:") -> NativeDirectoryPage(page, Modifier.fillMaxSize(), action)
                 page.id == "collection" -> MediaDetailScaffold(page,Modifier.fillMaxSize().then(if(LocalPadWindow.current.expanded)Modifier.padding(start=104.dp)else Modifier),action=action)
                 else -> NativeDirectoryPage(page, Modifier.fillMaxSize(), action)
             }
@@ -81,5 +145,36 @@ internal typealias PageAction = (String, String, Double) -> Unit
         }
     }
 }
+internal fun NativePage.isFullscreenSettingsEditor(): Boolean {
+    if (key.startsWith("settings:document:rear-appearance-editor") ||
+        key.startsWith("settings:document:rear-appearance-theme")) {
+        return true
+    }
+    if (key.startsWith("settings:document:options:") || key.startsWith("settings:document:help:")) {
+        return settingsEditorFlags().take(3).any { it == "true" }
+    }
+    return false
+}
+
+internal fun NativePage.isDeeperSettingsSubpage(): Boolean {
+    if (key.startsWith("settings:rear:") && key != "settings:rear:control") return true
+    if (key.startsWith("settings:document:rear-")) return true
+    if (key.startsWith("settings:document:accounts:")) return true
+    if (key.startsWith("settings:document:localMusicScan")) return true
+    if (document?.flow?.modal != null) return true
+    if (key.startsWith("settings:document:options:") || key.startsWith("settings:document:help:")) {
+        return settingsEditorFlags().any { it == "true" }
+    }
+    return false
+}
+
+// Scoped destination identity precedes the explicit editor marker. Legacy packets place
+// the same eight flags immediately after tab/section; a destination-only key has no flags.
+private fun NativePage.settingsEditorFlags(): List<String> = when {
+    ":editor:" in key -> key.substringAfter(":editor:").split(':')
+    ":destination:" in key -> emptyList()
+    else -> key.removePrefix("settings:document:").split(':').drop(2)
+}.take(8)
+
 internal fun NativePage.keepsEditing(action:String)=action.startsWith("scroll:")||action.startsWith("preview:")||action.startsWith("preview-tap:")||action.startsWith("submit:")||action.startsWith("focus:")||sections.any{it.action==action||it.request==action}
     ||document?.controls?.any{it.id==action&&it.kind!="click"}==true

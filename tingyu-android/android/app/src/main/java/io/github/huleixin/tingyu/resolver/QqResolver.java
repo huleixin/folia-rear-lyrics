@@ -50,7 +50,11 @@ public final class QqResolver implements SourceResolver {
 
     /** 与 `QQ_QUALITY_FALLBACKS` 同构：拿不到就退回下一档，而不是直接判失败。 */
     private static final String[] QUALITY_CHAIN = { "M500", "M800", "F000" };
-    private static final String[] BACKEND_CHAIN = { "128", "320", "flac" };
+    static String[] backendQualityChain(String quality) {
+        if ("standard".equals(quality)) return new String[] { "128" };
+        if ("high".equals(quality)) return new String[] { "320", "128" };
+        return new String[] { "flac", "320", "128" };
+    }
 
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -247,11 +251,10 @@ public final class QqResolver implements SourceResolver {
     }
 
     /**
-     * 扫描登录态响应的全部 midurlinfo 行，取第一个非空 purl。
-     * 与前台 `rows.find(item => item.purl)` 同规则；filename 用于回读音质档。
+     * 按请求的文件名顺序选择可用 purl，允许服务端改变响应行的顺序。
      * 返回 [url, filename]；取不到时 url 为空串。纯函数。
      */
-    static String[] parseAuthedMusicu(String body) {
+    static String[] parseAuthedMusicu(String body, String... requestedFiles) {
         if (body == null || body.isEmpty()) return new String[] { "", "" };
         try {
             org.json.JSONObject root = new org.json.JSONObject(body);
@@ -268,13 +271,23 @@ public final class QqResolver implements SourceResolver {
                 if (!first.isEmpty()) sip = first.endsWith("/") ? first : first + "/";
             }
             if (sip.isEmpty()) sip = DEFAULT_SIP;
+            java.util.List<String> order = java.util.Arrays.asList(requestedFiles);
+            String[] selected = { "", "" };
+            int best = order.size() + 1;
             for (int i = 0; i < infos.length(); i++) {
                 org.json.JSONObject info = infos.optJSONObject(i);
                 if (info == null) continue;
                 String purl = info.optString("purl", "");
-                if (!purl.isEmpty()) return new String[] { sip + purl, info.optString("filename", "") };
+                if (purl.isEmpty()) continue;
+                String file = info.optString("filename", "");
+                int index = order.indexOf(file);
+                int rank = index < 0 ? order.size() : index;
+                if (rank < best) {
+                    best = rank;
+                    selected = new String[] { sip + purl, file };
+                }
             }
-            return new String[] { "", "" };
+            return selected;
         } catch (Exception error) {
             return new String[] { "", "" };
         }
@@ -296,18 +309,30 @@ public final class QqResolver implements SourceResolver {
             .build();
         try (Response response = CLIENT.newCall(request).execute()) {
             int status = response.code();
-            if (status == 401 || status == 403) {
-                return SourceResolution.failure("authed musicu rejected the session (HTTP " + status + ")");
-            }
+            if (status == 401) return SourceResolution.authRequired("qq sign-in required (HTTP 401)");
+            if (status == 403) return SourceResolution.failure("qq musicu forbidden (HTTP 403)");
             if (status < 200 || status >= 300) return SourceResolution.failure("authed musicu HTTP " + status);
             String body = response.body() == null ? "" : response.body().string();
-            String[] parsed = parseAuthedMusicu(body);
+            String[] parsed = parseAuthedMusicu(body, authedFilenameCandidates(mediaMid, songmid, quality));
             if (!isPlayable(parsed[0])) {
-                return SourceResolution.failure("authed musicu returned no purl (login may be expired)");
+                return SourceResolution.failure(missingAuthedAddressReason(body));
             }
-            return SourceResolution.okDirect(parsed[0], parsed[1], System.currentTimeMillis());
+            String prefix = parsed[1].length() >= 4 ? parsed[1].substring(0, 4) : "";
+            return SourceResolution.okDirect(parsed[0], prefix.isEmpty() ? "" : qualityTokenForPrefix(prefix), System.currentTimeMillis());
         } catch (IOException error) {
             return SourceResolution.failure("authed musicu unreachable: " + error.getClass().getSimpleName());
+        }
+    }
+
+    /** Empty playback addresses do not prove session expiry; retain only numeric upstream evidence. */
+    static String missingAuthedAddressReason(String body) {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(body);
+            org.json.JSONObject request = root.optJSONObject("req_0");
+            return "qq playback address missing; upstream code=" + root.optInt("code", -1)
+                + ", request code=" + (request == null ? -1 : request.optInt("code", -1));
+        } catch (Exception ignored) {
+            return "qq playback address missing; invalid response";
         }
     }
 
@@ -498,9 +523,11 @@ public final class QqResolver implements SourceResolver {
         }
         String mediaMid = mediaMidFrom(track);
 
+        boolean tryAuthedFirst = "hires".equals(quality) && hasLoginContext();
+        SourceResolution preferred = tryAuthedFirst ? viaAuthedMusicu(songmid, mediaMid, quality) : null;
+        if (preferred != null && preferred.ok()) return preferred;
         if (isUsableBackendBase(backendBase)) {
-            String[] chain = "standard".equals(quality) ? new String[] { BACKEND_CHAIN[0] } : BACKEND_CHAIN;
-            for (String apiQuality : chain) {
+            for (String apiQuality : backendQualityChain(quality)) {
                 SourceResolution resolved = viaBackend(songmid, mediaMid, apiQuality);
                 if (resolved.ok()) return resolved;
             }
@@ -508,7 +535,7 @@ public final class QqResolver implements SourceResolver {
         // 登录态 web 形态：与前台 handleQQSongUrl 成功链路同构。有 uin + 播放票据才走；
         // 取不到会如实说"登录可能过期"，绝不回落到注定空的匿名通道假装成功。
         if (hasLoginContext()) {
-            return viaAuthedMusicu(songmid, mediaMid, quality);
+            return preferred == null ? viaAuthedMusicu(songmid, mediaMid, quality) : preferred;
         }
         // 匿名直连通道默认关闭：实测 purl 恒空 / result=104003，开了只能制造"解析过了"的假象。
         if (!allowAnonymous) {

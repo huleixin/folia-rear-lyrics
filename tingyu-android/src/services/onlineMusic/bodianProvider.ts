@@ -8,6 +8,7 @@ import { bodianCatalog } from './bodianCatalog';
 import { bodianLibrary, clearBodianLibraryCache } from './bodianLibrary';
 import { bodianMutations } from './bodianMutations';
 import { proxyNativeRemoteAudioUrl } from '../nativeRemoteAudio';
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 import type { BodianLyricsPayload } from 'bodian-music-api';
 import { getQrLoginTraceLines } from '../../nativeBridge/api/qrLoginTrace.js';
 
@@ -28,12 +29,11 @@ const normalizeBodianDiscoverCollection = (detail: BodianDiscoverDetail, index: 
         coverUrl: firstSong?.album.coverUrl || '',
         description: String(detail.subTitle || '「为你量身打造的专属歌单」'),
         trackCount: songs.length,
-        providerData: { discoverIndex: index },
+        providerData: { discoverIndex: index, recommendationKind: 'ai_playlist' },
     };
 };
 
 async function getBodianDiscoverCollections(): Promise<ProviderCollection[]> {
-    try {
         const module = await requestBodian<any>('home_module', { moduleId: BODIAN_DISCOVER_MODULE_ID });
         const cards = Array.isArray(module.songList) ? module.songList : [];
         const results = await Promise.allSettled(cards.map(async (card: any) => {
@@ -42,10 +42,12 @@ async function getBodianDiscoverCollections(): Promise<ProviderCollection[]> {
             const detail = await requestBodian<BodianDiscoverDetail>('ai_playlist_detail', { index });
             return normalizeBodianDiscoverCollection(detail, index, card?.title);
         }));
-        return results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
-    } catch {
-        return [];
-    }
+        const available = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+        if (!available.length) {
+            const failed = results.find(result => result.status === 'rejected');
+            if (failed?.status === 'rejected') throw failed.reason;
+        }
+        return available;
 }
 
 export const bodianProvider: OnlineMusicProvider = {
@@ -73,12 +75,21 @@ export const bodianProvider: OnlineMusicProvider = {
             if (source?.kind !== 'online' || source.providerId !== 'bodian') {
                 throw new OnlineProviderError('unsupported', 'Song does not belong to Bodian', 'bodian');
             }
+            const targetQuality = resolvePlatformTargetQuality('bodian', quality);
             const audio = await requestBodian<ProviderAudioSource & { preview?: { startTime: number; endTime: number } }>('audio', {
-                id: source.mediaId, quality, freeSign: typeof source.providerData?.freeSign === 'string' ? source.providerData.freeSign : '',
+                id: source.mediaId, quality: targetQuality, freeSign: typeof source.providerData?.freeSign === 'string' ? source.providerData.freeSign : '',
             });
             // Full-track caches and timing must never ingest a 30-second preview as the complete song.
             if (audio.preview) throw new OnlineProviderError('preview-only', 'Bodian only offers a preview; sign in with an eligible account', 'bodian');
-            return { ...audio, url: await proxyNativeRemoteAudioUrl(audio.url) };
+            const reportedQuality = audio.quality;
+            const downgraded = targetQuality !== quality || isQualityDowngraded(quality, reportedQuality);
+            return {
+                ...audio,
+                url: await proxyNativeRemoteAudioUrl(audio.url),
+                requestedQuality: targetQuality,
+                ...(reportedQuality ? { reportedQuality } : {}),
+                ...(downgraded ? { qualityFallbackReason: 'unsupported' as const } : {}),
+            };
         },
         // 只有下架信号会给 unavailable / taken-down；播放限制交给运行时。缓存里旧的布尔 `unavailable`
         // 分不清下架还是限制（缓存歌曲在 normalizeBodianSong 原样放行），一律按 unknown。
@@ -116,12 +127,20 @@ export const bodianProvider: OnlineMusicProvider = {
     mutations: bodianMutations,
     recommendations: {
         async getRecommendedCollections(limit) {
-            const [regular, discover] = await Promise.all([
+            const results = await Promise.allSettled([
                 requestBodian<any>('recommendations').then(data => (
-                    (data.lists || []).flatMap((group: any) => group.playLists || []).map((item: unknown) => normalizeBodianCollection(item))
-                )).catch(() => [] as ProviderCollection[]),
+                    (data.lists || []).flatMap((group: any) => group.playLists || []).map((item: unknown) => {
+                        const collection = normalizeBodianCollection(item);
+                        return { ...collection, providerData: { ...collection.providerData, recommendationKind: 'playlist' } };
+                    })
+                )),
                 getBodianDiscoverCollections(),
             ]);
+            const [regular, discover] = results.map(result => result.status === 'fulfilled' ? result.value : []);
+            if (!regular.length && !discover.length) {
+                const failure = results.find(result => result.status === 'rejected');
+                if (failure?.status === 'rejected') throw failure.reason;
+            }
             const seen = new Set<string>();
             return [...discover, ...regular].filter(collection => {
                 const key = `${collection.providerId}:${collection.id}`;
@@ -132,8 +151,7 @@ export const bodianProvider: OnlineMusicProvider = {
         },
         async getPersonalFm() {
             return requestBodian<any>('personal_fm')
-                .then(data => (data.musicList || []).map(normalizeBodianSong))
-                .catch(() => []);
+                .then(data => (data.musicList || []).map(normalizeBodianSong));
         },
     },
 };

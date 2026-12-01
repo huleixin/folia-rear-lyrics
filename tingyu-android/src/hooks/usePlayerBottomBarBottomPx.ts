@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useAndroidMobilePlayerStage } from './useAndroidMobilePlayerStage';
 import { useSpring, useTransform, type MotionValue } from 'framer-motion';
 import { playerBottomBarLiveOffset } from '../stores/motionSignals';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
@@ -59,9 +60,10 @@ const SUBTITLE_PRESENCE_SPRING = { stiffness: 280, damping: 28 } as const;
  */
 export const usePlayerSubtitleBottomPx = (isPlayerChromeHidden: boolean): MotionValue<number> => {
     const isBottomBarHost = useIsPlayerBottomBarHost();
+    const androidStage = useAndroidMobilePlayerStage();
     const isControlBarHidden = usePlayerChromeSettingsStore(state => state.hidePlayerProgressBar);
     // 底栏被整条关掉只对播放页成立；预览里那个全局开关和它无关。
-    const isControlBarAbsent = isPlayerChromeHidden || (isBottomBarHost && isControlBarHidden);
+    const isControlBarAbsent = !androidStage && (isPlayerChromeHidden || (isBottomBarHost && isControlBarHidden));
     const controlBarPresence = useSpring(isControlBarAbsent ? 0 : 1, SUBTITLE_PRESENCE_SPRING);
 
     useEffect(() => {

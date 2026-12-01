@@ -43,6 +43,8 @@ public class BackgroundContinuationTest {
         long lastRearmDelay;
         int rejectedAdoptionsLeft;
         boolean throwOnAdopt;
+        BackgroundContinuation.Decision network = BackgroundContinuation.Decision.TAKE_OVER;
+        String lastUri;
 
         void offerInitial(String... songKeys) {
             for (String key : songKeys) queue.add(key);
@@ -53,6 +55,7 @@ public class BackgroundContinuationTest {
         @Override public int remaining() { return Math.max(0, queue.size() - cursor - 1); }
         @Override public boolean ended() { return ended; }
         @Override public long msSinceJsWindow() { return msSinceJsWindow; }
+        @Override public BackgroundContinuation.Decision networkDecision(NativePlaylist.Track track) { return network; }
         @Override public boolean queueContains(String songKey) {
             for (int i = cursor; i < queue.size(); i++) if (queue.get(i).equals(songKey)) return true;
             return false;
@@ -60,6 +63,7 @@ public class BackgroundContinuationTest {
         @Override public boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation) {
             if (throwOnAdopt) throw new IllegalStateException("simulated queue failure");
             if (rejectedAdoptionsLeft > 0) { rejectedAdoptionsLeft--; return false; }
+            lastUri = uri;
             adopted.add(track.songKey);
             queue.add(track.songKey);
             if (ended) {
@@ -196,15 +200,55 @@ public class BackgroundContinuationTest {
     }
 
     @Test
-    public void aJsWindowThatIsFreshKeepsNativeOutOfTheWay() {
+    public void aPreparedSuccessorDoesNotTriggerAnyBrowserWork() {
         startBackgroundSession(10, 3);
         engine.msSinceJsWindow = 500L;   // JS 刚补过窗口：前台正常情况
         engine.drain();
         continuation.consider(engine, "drained");
-        assertTrue("a live WebView must keep answering, not be raced by native", engine.adopted.isEmpty());
-        assertEquals(BackgroundContinuation.Decision.WAIT_FOR_JS,
+        assertTrue("Media3 already has the successor", engine.adopted.isEmpty());
+        assertEquals(BackgroundContinuation.Decision.QUEUE_READY,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, false, 500L, true, true, true)));
+                1, false, false, true, true, true)));
+    }
+
+    @Test public void aFreshButEmptyWindowDoesNotDelayNativeRecoveryAtEof() {
+        startBackgroundSession(6, 1);
+        engine.msSinceJsWindow = 25L;
+        engine.drain();
+        continuation.consider(engine, "empty-window");
+        assertEquals("song-1", engine.currentSongKey());
+        assertFalse(engine.ended());
+    }
+
+    @Test public void aDrainedNativeQueueWaitsAndRecoversWithoutPassingOffToBrowser() {
+        startBackgroundSession(6, 1);
+        engine.drain();
+        engine.network = BackgroundContinuation.Decision.WAIT_FOR_NETWORK;
+        assertEquals(BackgroundContinuation.Decision.WAIT_FOR_NETWORK, continuation.consider(engine, "lost"));
+        assertTrue(resolver.asked.isEmpty());
+        engine.network = BackgroundContinuation.Decision.TAKE_OVER;
+        assertEquals(BackgroundContinuation.Decision.TAKE_OVER, continuation.consider(engine, "restored"));
+        assertEquals("song-1", engine.currentSongKey());
+    }
+
+    @Test public void reusesNativeLookaheadAcrossTwentyBoundariesWithoutWaitingForBrowser() {
+        startBackgroundSession(21, 1);
+        engine.msSinceJsWindow = 1L;
+        for (int i = 1; i <= 20; i++) {
+            assertEquals(BackgroundContinuation.Decision.TAKE_OVER, continuation.consider(engine, "ready"));
+            assertFalse(engine.ended());
+            engine.drain();
+            assertEquals("song-" + i, engine.currentSongKey());
+        }
+        assertEquals(0, engine.rearms);
+        assertEquals(20, resolver.asked.size());
+    }
+
+    @Test public void onlyAnExplicitBrowserHookCanKeepAResolvableSuccessorInTheBrowser() {
+        startBackgroundSession(3, 1);
+        NativePlaylist.get().replace(ledger(3), NativePlaylist.Mode.SEQUENCE, false, 1L, "test", null, true);
+        assertEquals(BackgroundContinuation.Decision.FALLBACK_TO_JS, continuation.consider(engine, "ready"));
+        assertTrue(resolver.asked.isEmpty());
     }
 
     @Test
@@ -220,7 +264,7 @@ public class BackgroundContinuationTest {
         assertTrue("an unsupported source must not be faked into a URL", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.FALLBACK_TO_JS,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, false, 600_000L, true, true, false)));
+                0, true, false, true, true, false)));
     }
 
     @Test
@@ -249,7 +293,7 @@ public class BackgroundContinuationTest {
         assertTrue("a paused session must never be filled behind the user's back", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.STOP,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, true, 600_000L, true, true, true)));
+                0, true, true, true, true, true)));
     }
 
     @Test
@@ -290,7 +334,7 @@ public class BackgroundContinuationTest {
         assertTrue("the real end must not invent another track", engine.adopted.isEmpty());
         assertEquals(BackgroundContinuation.Decision.STOP,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                0, true, false, 600_000L, true, false, true)));
+                0, true, false, true, false, true)));
     }
 
     @Test
@@ -318,9 +362,9 @@ public class BackgroundContinuationTest {
         engine.cursor = 0;   // 后面还有 5 首，远高于低水位
         continuation.consider(engine, "transition");
         assertTrue("a healthy window must not be topped up", engine.adopted.isEmpty());
-        assertEquals(BackgroundContinuation.Decision.WAIT_FOR_JS,
+        assertEquals(BackgroundContinuation.Decision.QUEUE_READY,
             BackgroundContinuation.decide(new BackgroundContinuation.Facts(
-                5, false, false, 600_000L, true, true, true)));
+                5, false, false, true, true, true)));
     }
 
     @Test
@@ -374,25 +418,32 @@ public class BackgroundContinuationTest {
 
     @Test
     public void aFailingResolverIsRetriedAtMostThreeTimesPerSong() {
-        // E：真机 1.3.48 同一首歌 187 次失败。这里证明它是有界的。
+        // 每首瞬时失败的歌最多试 3 次，耗尽后自动跳过到下一首；连续跳过达到上限后熔断停止，不会无限重试。
         startBackgroundSession(10, 1);
         resolver.failuresLeft = Integer.MAX_VALUE;   // 这个解析器从此永远失败
-        for (int i = 0; i < 25; i++) {
+        for (int i = 0; i < 40; i++) {
             engine.drain();
             continuation.consider(engine, "drained");
             continuation.advanceClockForTest(120_000L);   // 越过退避窗口，逼出下一次尝试
         }
-        assertTrue("同一首歌最多试 3 次，实测 " + resolver.asked.size(),
-            resolver.asked.size() <= 3);
-        for (String asked : resolver.asked) assertEquals("只该试那一首", "song-1", asked);
+        java.util.Map<String, Integer> perTrackCalls = new java.util.HashMap<>();
+        for (String asked : resolver.asked) {
+            perTrackCalls.put(asked, perTrackCalls.getOrDefault(asked, 0) + 1);
+        }
+        assertFalse(perTrackCalls.isEmpty());
+        for (Integer count : perTrackCalls.values()) {
+            assertTrue("同一首歌最多试 3 次，实测 " + count, count <= 3);
+        }
+        assertTrue("连续跳过应有界（最多 " + PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS + " 首）",
+            perTrackCalls.size() <= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS);
+        assertEquals(BackgroundContinuation.Decision.NATIVE_UNAVAILABLE, continuation.consider(engine, "terminal"));
         assertTrue("预算用完后不再排程重试", continuation.snapshot().optInt("budgetBlocked", 0) >= 1);
         assertTrue("失败确实被记进了诊断", continuation.failuresForTest() > 0);
     }
 
     @Test
     public void anUnsupportedSourceIsNeverRetried() {
-        // E：UNSUPPORTED（脚本没装 / 音源没声明这个平台）一次都不该重试 ——
-        // 重试不可能让脚本突然装上。
+        // UNSUPPORTED（脚本没装 / 音源没声明这个平台）单首一次都不重试；连续跳过受上限约束后停止。
         startBackgroundSession(10, 1);
         resolver.unsupportedProvider = "demo";
         for (int i = 0; i < 10; i++) {
@@ -400,8 +451,15 @@ public class BackgroundContinuationTest {
             continuation.consider(engine, "drained");
             continuation.advanceClockForTest(120_000L);
         }
-        assertEquals("UNSUPPORTED 只能试一次", 1, resolver.asked.size());
-        assertEquals("原样回落到 JS 通道，不当成失败重试风暴", 0, engine.rearms);
+        java.util.Map<String, Integer> perTrackCalls = new java.util.HashMap<>();
+        for (String asked : resolver.asked) {
+            perTrackCalls.put(asked, perTrackCalls.getOrDefault(asked, 0) + 1);
+        }
+        for (Integer count : perTrackCalls.values()) {
+            assertEquals("UNSUPPORTED 单首只能试一次", 1, count.intValue());
+        }
+        assertTrue(perTrackCalls.size() <= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS);
+        assertEquals(BackgroundContinuation.Decision.NATIVE_UNAVAILABLE, continuation.consider(engine, "terminal"));
     }
 
     @Test
@@ -429,8 +487,21 @@ public class BackgroundContinuationTest {
         for(Runnable action:engine.pendingMain)action.run();
         assertTrue(engine.adopted.isEmpty());
     }
+    @Test public void reorderingWhileResolvingSelectsTheNewSuccessorEvenIfTheOldOneStillExists() {
+        startBackgroundSession(6, 1);
+        engine.deferMain = true;
+        engine.drain();
+        continuation.consider(engine, "drained");
+        List<NativePlaylist.Track> reordered = ledger(6);
+        java.util.Collections.swap(reordered, 1, 2);
+        NativePlaylist.get().replace(reordered, NativePlaylist.Mode.SEQUENCE, false, 0L, "reorder");
+        engine.deferMain = false;
+        engine.pendingMain.remove(0).run();
+        assertEquals(java.util.List.of("song-2"), engine.adopted);
+        assertFalse(engine.ended());
+    }
     @Test public void tenThirtyAndFiftyTracksContinueWithNoJsCallbacks() throws Exception {
-        for(int total:new int[]{10,30,50}) {
+        for(int total:new int[]{10,20,30,50}) {
             setUp();startBackgroundSession(total,1);
             for(int i=0;i<total-1;i++){engine.drain();continuation.consider(engine,"drained");assertFalse(engine.ended());}
             assertEquals(total-1,engine.adopted.size());
@@ -460,14 +531,122 @@ public class BackgroundContinuationTest {
     @Test public void repeatedAdoptionFailuresCannotResetTheBudgetOrRetryForever() {
         startBackgroundSession(6, 1); engine.drain(); engine.rejectedAdoptionsLeft = 100;
         int before = continuation.takeoversForTest();
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 20; i++) {
             continuation.consider(engine, "tick");
             continuation.advanceClockForTest(120_000L);
         }
-        assertEquals(3, resolver.asked.size());
-        assertEquals(2, engine.rearms);
-        assertEquals(1, continuation.snapshot().optInt("budgetBlocked"));
+        assertTrue(resolver.asked.size() <= 3 * PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS);
+        assertTrue(continuation.snapshot().optInt("budgetBlocked") >= 1);
+        assertEquals(BackgroundContinuation.Decision.NATIVE_UNAVAILABLE, continuation.consider(engine, "terminal"));
         assertEquals(before, continuation.takeoversForTest());
+    }
+
+    @Test
+    public void skipsNeteasePreviewOnlyAndQishuiSignInRequiredWithoutStalling() {
+        startBackgroundSession(5, 1);
+        SourceResolver perTrack = new SourceResolver() {
+            @Override public String id() { return "per-track"; }
+            @Override public boolean supports(String providerId) { return "demo".equals(providerId); }
+            @Override public SourceResolution resolve(NativePlaylist.Track track, String quality) {
+                if ("song-1".equals(track.songKey)) {
+                    return SourceResolution.failure("netease preview-only");
+                }
+                if ("song-2".equals(track.songKey)) {
+                    return SourceResolution.failure("qishui sign-in required (upstream 28001003)");
+                }
+                return SourceResolution.ok("https://cdn.example/" + track.songKey + ".mp3", quality, System.currentTimeMillis());
+            }
+        };
+        ResolverRegistry.get().registerForTest(perTrack);
+        engine.drain();
+        continuation.consider(engine, "drained");
+        for (int step = 0; step < 4 && engine.adopted.isEmpty() && engine.lastRearmDelay == 0L; step++) {
+            engine.lastRearmDelay = -1L;
+            continuation.consider(engine, "rearm-" + step);
+        }
+        // song-1 preview-only -> song-2 sign-in required -> song-3 ok!
+        assertEquals(java.util.List.of("song-3"), engine.adopted);
+        assertEquals("song-3", engine.currentSongKey());
+        assertFalse(engine.ended());
+    }
+
+    @Test
+    public void retriesTransientNetworkFailureThreeTimesThenSkipsToNextPlayableTrack() {
+        startBackgroundSession(4, 1);
+        java.util.Map<String, Integer> calls = new java.util.HashMap<>();
+        SourceResolver flaky = new SourceResolver() {
+            @Override public String id() { return "flaky"; }
+            @Override public boolean supports(String providerId) { return "demo".equals(providerId); }
+            @Override public SourceResolution resolve(NativePlaylist.Track track, String quality) {
+                calls.put(track.songKey, calls.getOrDefault(track.songKey, 0) + 1);
+                if ("song-1".equals(track.songKey)) {
+                    return SourceResolution.failure("qishui unreachable: Failed to fetch");
+                }
+                return SourceResolution.ok("https://cdn.example/" + track.songKey + ".mp3", quality, System.currentTimeMillis());
+            }
+        };
+        ResolverRegistry.get().registerForTest(flaky);
+        engine.drain();
+        // Attempt 1 on song-1: schedules backoff, does NOT skip yet
+        continuation.consider(engine, "drained");
+        assertTrue(engine.adopted.isEmpty());
+        assertEquals(Integer.valueOf(1), calls.get("song-1"));
+        // Attempt 2
+        continuation.advanceClockForTest(10_000L);
+        continuation.consider(engine, "retry-1");
+        assertTrue(engine.adopted.isEmpty());
+        assertEquals(Integer.valueOf(2), calls.get("song-1"));
+        // Attempt 3 -> exhausted -> blocks song-1 & rearms immediately (0ms) -> adopts song-2!
+        continuation.advanceClockForTest(30_000L);
+        continuation.consider(engine, "retry-2");
+        assertEquals(Integer.valueOf(3), calls.get("song-1"));
+        assertEquals(0L, engine.lastRearmDelay);
+        continuation.consider(engine, "skip-after-retries-exhausted");
+        assertEquals(java.util.List.of("song-2"), engine.adopted);
+        assertEquals("song-2", engine.currentSongKey());
+    }
+
+    @Test
+    public void loopAllDoesNotLoopForeverWhenAllRemainingTracksAreUnplayable() {
+        NativePlaylist.get().replace(ledger(3), NativePlaylist.Mode.LOOP_ALL, true, 0L, "test");
+        engine.offerInitial("song-0");
+        engine.msSinceJsWindow = 600_000L;
+        SourceResolver broken = new SourceResolver() {
+            @Override public String id() { return "broken"; }
+            @Override public boolean supports(String providerId) { return "demo".equals(providerId); }
+            @Override public SourceResolution resolve(NativePlaylist.Track track, String quality) {
+                return SourceResolution.failure("netease preview-only");
+            }
+        };
+        ResolverRegistry.get().registerForTest(broken);
+        engine.drain();
+        BackgroundContinuation.Decision decision = continuation.consider(engine, "drained");
+        for (int step = 0; step < 4 && decision == BackgroundContinuation.Decision.TAKE_OVER && engine.lastRearmDelay == 0L; step++) {
+            engine.lastRearmDelay = -1L;
+            decision = continuation.consider(engine, "rearm-" + step);
+        }
+        assertEquals(BackgroundContinuation.Decision.NATIVE_UNAVAILABLE, decision);
+        assertTrue(engine.adopted.isEmpty());
+        assertEquals(2, continuation.lastSkippedCount());
+    }
+
+    @Test
+    public void externalOrDesiredPauseNeverTriggersContinuationSkip() {
+        startBackgroundSession(4, 1);
+        engine.paused = true;
+        SourceResolver broken = new SourceResolver() {
+            @Override public String id() { return "broken"; }
+            @Override public boolean supports(String providerId) { return "demo".equals(providerId); }
+            @Override public SourceResolution resolve(NativePlaylist.Track track, String quality) {
+                return SourceResolution.failure("netease preview-only");
+            }
+        };
+        ResolverRegistry.get().registerForTest(broken);
+        engine.drain();
+        BackgroundContinuation.Decision decision = continuation.consider(engine, "paused-external");
+        assertEquals(BackgroundContinuation.Decision.STOP, decision);
+        assertTrue(engine.adopted.isEmpty());
+        assertEquals(0, continuation.lastSkippedCount());
     }
 
     @Test public void anEngineExceptionAlsoRearmsWithBackoff() {

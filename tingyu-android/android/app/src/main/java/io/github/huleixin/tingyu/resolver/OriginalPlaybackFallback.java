@@ -21,6 +21,7 @@ final class OriginalPlaybackFallback {
     interface Resolver {
         boolean available(String provider);
         SourceResolution resolve(NativePlaylist.Track track, String quality);
+        default List<String> providers() { return List.of("qq", "netease"); }
     }
     // A transport ignoring interruption cannot accumulate unbounded background workers/queued jobs.
     private static final ThreadPoolExecutor WORK = new ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS,
@@ -47,13 +48,24 @@ final class OriginalPlaybackFallback {
     }
     static boolean eligible(NativePlaylist.Track track) {
         return track != null && track.prefersOriginal() && track.durationMs > 0 && !normalize(track.title).isEmpty()
-            && !artists(track).isEmpty() && Set.of("qq", "netease", "kugou", "bodian", "qishui").contains(track.providerId);
+            && !artists(track).isEmpty();
     }
     static boolean matches(NativePlaylist.Track original, NativePlaylist.Track candidate) {
         Set<String> names = artists(original);
+        boolean sameAlbum = !normalize(original.album).isEmpty() && normalize(original.album).equals(normalize(candidate.album));
+        String originalIsrc = recordingId(original), candidateIsrc = recordingId(candidate);
+        if (!originalIsrc.isEmpty() && !candidateIsrc.isEmpty() && !originalIsrc.equals(candidateIsrc)) return false;
         return !normalize(original.title).isEmpty() && normalize(original.title).equals(normalize(candidate.title))
             && !names.isEmpty() && names.equals(artists(candidate)) && original.durationMs > 0 && candidate.durationMs > 0
-            && Math.abs(original.durationMs - candidate.durationMs) <= Math.min(5000, original.durationMs * .03);
+            && Math.abs(original.durationMs - candidate.durationMs) <= (sameAlbum
+                ? Math.min(5000, original.durationMs * .03) : Math.min(2200, original.durationMs * .02));
+    }
+    private static String recordingId(NativePlaylist.Track track) {
+        try {
+            JSONObject data = new JSONObject(track.providerData);
+            String id = data.optString("isrc", data.optString("ISRC")).toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+            return id.matches("[A-Z]{2}[A-Z0-9]{3}\\d{7}") ? id : "";
+        } catch (Exception ignored) { return ""; }
     }
     private static <T> T bounded(Callable<T> work, long timeout) throws Exception {
         Future<T> future = WORK.submit(work);
@@ -65,7 +77,7 @@ final class OriginalPlaybackFallback {
         if (!eligible(original)) return SourceResolution.failure("backup not applicable");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         int attempts = 0;
-        for (String provider : new String[] { "qq", "netease" }) {
+        for (String provider : resolver.providers()) {
             if (provider.equals(original.providerId) || !resolver.available(provider)) continue;
             long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
             if (remaining <= 0 || Thread.currentThread().isInterrupted()) break;
@@ -81,7 +93,7 @@ final class OriginalPlaybackFallback {
                     try {
                         SourceResolution result = bounded(() -> resolver.resolve(candidate, quality), Math.min(6000, remaining));
                         if (result != null && result.ok() && (result.url.startsWith("https://") || result.url.startsWith("http://")))
-                            return result.asBackup(candidate.providerId);
+                            return result.asBackup(candidate.providerId, candidate.mediaId);
                     } catch (Exception ignored) { if (Thread.currentThread().isInterrupted()) break; }
                 }
             } catch (Exception ignored) { if (Thread.currentThread().isInterrupted()) break; }

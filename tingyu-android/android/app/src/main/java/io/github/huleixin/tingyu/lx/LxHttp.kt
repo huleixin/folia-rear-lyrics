@@ -4,9 +4,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.net.IDN
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -24,7 +24,8 @@ object LxHttp {
     private const val MAX_RESPONSE = 2_097_152
     private const val MAX_REDIRECTS = 5
     private val METHODS = setOf("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD")
-    private val BLOCKED_HEADERS = setOf("host")
+    private val BLOCKED_HEADERS = setOf("host", "content-length", "connection", "transfer-encoding", "upgrade",
+        "keep-alive", "te", "trailer", "expect", "proxy-authorization", "proxy-connection", "content-encoding", "accept-encoding")
     private val SENSITIVE_HEADERS = setOf("authorization", "proxy-authorization", "cookie", "x-token", "x-api-key", "x-auth-token", "x-access-token")
 
     // 真机 1.3.50 的第二次停播里，后台解析连续三次 `connection closed`（status=-1）。
@@ -37,15 +38,9 @@ object LxHttp {
     private val DISPATCHER = okhttp3.Dispatcher()
 
     private val CLIENT = OkHttpClient.Builder()
-        .dns(object : okhttp3.Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> = okhttp3.Dns.SYSTEM.lookup(hostname).also { addresses ->
-                if (addresses.any { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
-                    (it.address.size == 16 && (it.address[0].toInt() and 0xfe) == 0xfc) ||
-                    (it.address.size == 4 && ((it.address[0].toInt() and 255) == 0 || (it.address[0].toInt() and 255) >= 224 ||
-                        ((it.address[0].toInt() and 255) == 100 && (it.address[1].toInt() and 255) in 64..127))) })
-                    throw java.net.UnknownHostException("LX destination is not public")
-            }
-        })
+        .dns(LxEgress.dns)
+        .eventListenerFactory { call -> LxEgress.events(if(call.request().tag()=="script-update")"script-update"else"script-request") }
+        .proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(false)
@@ -69,7 +64,7 @@ object LxHttp {
             val keys = declared.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
-                if (!BLOCKED_HEADERS.contains(key.lowercase(Locale.US))) headers[key] = declared.opt(key).toString()
+                if (!BLOCKED_HEADERS.contains(key.lowercase(Locale.US))) headers[key] = declared.opt(key)?.toString() ?: ""
             }
         }
         val timeout = (options.opt("timeout") as? Number)?.toLong()?.takeIf { it > 0 }?.coerceAtMost(60_000) ?: 13_000L
@@ -90,7 +85,7 @@ object LxHttp {
             while (keys.hasNext()) {
                 val key = keys.next()
                 if (encoded.isNotEmpty()) encoded.append('&')
-                encoded.append(enc(key)).append('=').append(enc(form.opt(key).toString()))
+                encoded.append(enc(key)).append('=').append(enc(form.opt(key)?.toString() ?: ""))
             }
             body = encoded.toString()
             headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -128,7 +123,15 @@ object LxHttp {
 
     fun request(rawUrl: String, options: JSONObject, onCall: (Call) -> Unit): String = requestWithClient(rawUrl, options, CLIENT, onCall)
 
-    internal fun requestWithClient(rawUrl: String, options: JSONObject, client: OkHttpClient, onCall: (Call) -> Unit = {}): String {
+    /** User-initiated import gets its own size budget. lx.request always uses MAX_RESPONSE. */
+    fun downloadScript(rawUrl: String, onCall: (Call) -> Unit): String = requestWithClient(rawUrl,
+        JSONObject().put("timeout", 30_000), CLIENT, onCall, scriptDownload = true)
+
+    fun downloadScript(rawUrl: String, onCall: (Call) -> Unit, trace:LxNetworkTrace):String = requestWithClient(rawUrl,
+        JSONObject().put("timeout", 30_000), CLIENT.newBuilder().dns(trace.dns).eventListener(trace).build(),onCall,scriptDownload=true)
+
+    internal fun requestWithClient(rawUrl: String, options: JSONObject, client: OkHttpClient, onCall: (Call) -> Unit = {},
+        scriptDownload: Boolean = false): String {
         val first = plan(rawUrl, options)
         var target = first.url
         var activeMethod = first.method
@@ -136,25 +139,32 @@ object LxHttp {
         var activeHeaders = first.headers
         val timeout = first.timeoutMs
         var redirect = 0
-        val startedAt=System.nanoTime()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout)
         while (true) {
-            val remaining=timeout-(System.nanoTime()-startedAt)/1_000_000L
-            if(remaining<=0)throw java.net.SocketTimeoutException("LX HTTP timeout")
-            val response = execute(target, activeMethod, activeHeaders, activeBody, remaining, options.optBoolean("binary"), onCall, client)
+            val host = hostOf(target)
+            val response = LxLimits.scriptConcurrency().run(host, deadline) {
+                LxLimits.scriptRate().take(host, deadline)
+                val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                if (remaining <= 0) throw java.net.SocketTimeoutException("LX HTTP timeout")
+                execute(target, activeMethod, activeHeaders, activeBody, remaining, options.optBoolean("binary"), onCall, client, scriptDownload)
+            }
             val location = response.optString("location", "").takeIf { it.isNotEmpty() }
             val status = response.optInt("statusCode", 0)
-            if (status in 301..308 && location != null) {
+            if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && location != null) {
                 if (++redirect > MAX_REDIRECTS) throw IllegalArgumentException("too many redirects")
-                val next = validateUrl(URI(URI(target).toString()).resolve(location).toString(), allowRedirectTarget = true)
+                val resolved = target.toHttpUrl().resolve(location)?.toString()
+                    ?: throw IllegalArgumentException("Invalid LX HTTP redirect URL")
+                val next = validateUrl(resolved, allowRedirectTarget = true)
                 val nextHeaders = LinkedHashMap(activeHeaders)
                 val oldOrigin = originOf(target)
                 val newOrigin = originOf(next)
                 if (oldOrigin != newOrigin) nextHeaders.keys.removeAll { SENSITIVE_HEADERS.contains(it.lowercase(Locale.US)) }
-                val downgrade = status == 303 || ((status == 301 || status == 302) && activeMethod == "POST")
+                val downgrade = activeMethod != "GET" && activeMethod != "HEAD" && (status == 303 || status == 301 || status == 302)
                 target = next
                 if (downgrade) {
                     activeMethod = "GET"
                     activeBody = null
+                    nextHeaders.keys.removeAll { it.startsWith("content-", ignoreCase = true) }
                 }
                 activeHeaders = nextHeaders
                 continue
@@ -172,8 +182,9 @@ object LxHttp {
         val timeoutMs: Long,
     )
 
-    private fun execute(url: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Long, binary: Boolean, onCall: (Call) -> Unit, client: OkHttpClient): JSONObject {
-        val builder = Request.Builder().url(url)
+    private fun execute(url: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Long,
+        binary: Boolean, onCall: (Call) -> Unit, client: OkHttpClient, scriptDownload: Boolean): JSONObject {
+        val builder = Request.Builder().url(url).tag(if(scriptDownload)"script-update"else"script-request")
         headers.forEach { (key, value) -> builder.header(key, value) }
         if (body != null && method != "GET" && method != "HEAD") {
             builder.method(method, body.toRequestBody(contentType(headers)))
@@ -188,12 +199,13 @@ object LxHttp {
             .newCall(builder.build())
         onCall(call)
         call.execute().use { response ->
+            val sizeLimit = if (scriptDownload) io.github.huleixin.tingyu.NativeTextDocument.MAX_BYTES else MAX_RESPONSE
             val source = response.body?.source()
-            val data = source?.readByteArray((MAX_RESPONSE + 1).toLong().let { limit ->
+            val data = source?.readByteArray((sizeLimit + 1).toLong().let { limit ->
                 // Read at most the budget plus one byte; never allocate an unbounded body.
                 if (source.request(limit)) limit else source.buffer.size
             }) ?: ByteArray(0)
-            if (data.size > MAX_RESPONSE) throw IllegalArgumentException("Response too large")
+            if (data.size > sizeLimit) throw IllegalArgumentException(if (scriptDownload) "音源脚本不能超过 5 MiB" else "Response too large")
             val text = String(data, Charsets.UTF_8)
             val outHeaders = JSONObject()
             response.headers.forEach { pair -> outHeaders.put(pair.first, pair.second) }
@@ -201,7 +213,7 @@ object LxHttp {
             val trimmed=text.trim()
             val candidate=trimmed.startsWith("{")||trimmed.startsWith("[")||trimmed.startsWith("\"")||
                 Regex("(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)").matches(trimmed)
-            val parsed=if(candidate)try {
+            val parsed=if(candidate && !scriptDownload)try {
                 val tokenizer=org.json.JSONTokener(trimmed)
                 val value=tokenizer.nextValue()
                 if(tokenizer.nextClean().code==0)value else text
@@ -216,8 +228,8 @@ object LxHttp {
         }
     }
 
-    private fun originOf(url: String): String = URI(url).let {
-        "${it.scheme.lowercase(Locale.US)}://${it.host.lowercase(Locale.US)}:${if(it.port>=0)it.port else if(it.scheme.equals("https",true))443 else 80}"
+    private fun originOf(url: String): String = url.toHttpUrl().let {
+        "${it.scheme.lowercase(Locale.US)}://${it.host.lowercase(Locale.US)}:${it.port}"
     }
 
     private fun contentType(headers: Map<String, String>) =
@@ -228,31 +240,23 @@ object LxHttp {
     /** 公网 HTTP(S) 白名单校验，与 JS 侧 validateRemoteUrl 同规则。 */
     @JvmOverloads
     fun validateUrl(input: String, allowRedirectTarget: Boolean = false): String {
-        val uri = URI(input.trim())
-        val scheme = uri.scheme?.lowercase(Locale.US)
-        if (scheme != "http" && scheme != "https") throw IllegalArgumentException("only http(s) is allowed")
-        if (!uri.userInfo.isNullOrEmpty()) throw IllegalArgumentException("credentials in URL are not allowed")
-        val host = (uri.host ?: throw IllegalArgumentException("missing host")).lowercase(Locale.US)
-            .trim('[', ']').let { if (it.startsWith("xn--")) IDN.toUnicode(it) else it }
-        if (!host.contains('.')) throw IllegalArgumentException("host must be public")
-        if (host == "localhost" || host.endsWith(".local")) throw IllegalArgumentException("local host is not allowed")
-        if (host == "127.0.0.1" || host == "0.0.0.0" || host == "::1") throw IllegalArgumentException("loopback is not allowed")
-        val literal = host.matches(Regex("^\\d+(\\.\\d+){3}\$"))
-        if (literal) {
-            val parts = host.split('.').map { it.toInt() }
-            val blocked = parts[0] == 10 || parts[0] == 127 || parts[0] == 0 ||
-                (parts[0] == 192 && parts[1] == 168) ||
-                (parts[0] == 169 && parts[1] == 254) ||
-                (parts[0] == 172 && parts[1] in 16..31)
-            if (blocked) throw IllegalArgumentException("private address is not allowed")
-        }
-        return uri.toString()
+        val raw = input.trim()
+        val authority = raw.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#')
+        require(!authority.contains('@')) { "LX egress blocked (URL credentials)" }
+        val parsed = raw.toHttpUrl()
+        require(parsed.host.isNotBlank()) { "Invalid LX HTTP URL" }
+        LxEgress.validate(parsed)
+        return raw
     }
 
     fun hostOf(url: String): String = try {
-        URI(url).host?.lowercase(Locale.US) ?: ""
+        url.toHttpUrl().host.lowercase(Locale.US)
     } catch (_: Throwable) {
-        ""
+        try {
+            URI(url).host?.lowercase(Locale.US) ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
     }
 
     private fun clamp(value: Any?, min: Int, max: Int): Int {

@@ -37,6 +37,7 @@ interface MonetLyricsRailProps {
     /** Shared large-screen factor. Owned by VisualizerMonet so the column and the font scale together. */
     layoutScale?: number;
     rearFrame?: RearRect;
+    alignEnd?: boolean;
 }
 
 const MonetLyricsRail: React.FC<MonetLyricsRailProps> = ({
@@ -60,6 +61,7 @@ const MonetLyricsRail: React.FC<MonetLyricsRailProps> = ({
     seekDisabled = false,
     layoutScale = 1,
     rearFrame,
+    alignEnd = false,
 }) => {
     const railRef = useRef<HTMLDivElement | null>(null);
     const layoutCacheRef = useRef<MonetLayoutCache>(new Map());
@@ -287,7 +289,7 @@ const MonetLyricsRail: React.FC<MonetLyricsRailProps> = ({
             style={{
                 height: `clamp(280px, 52vh, ${railMaxHeightPx}px)`,
                 maxWidth: `${railMaxWidthPx}px`,
-                marginLeft: `-${glowBufferPx}px`,
+                marginLeft: alignEnd ? 'auto' : `-${glowBufferPx}px`,
                 marginRight: `-${glowBufferPx}px`,
                 paddingLeft: `${glowBufferPx}px`,
                 paddingRight: `${glowBufferPx}px`,
@@ -323,6 +325,7 @@ const MonetLyricsRail: React.FC<MonetLyricsRailProps> = ({
                             renderStaticPassed={isManualScrolling && entry.index !== currentLineIndex}
                             rearPanel={Boolean(rearFrame)}
                             rearHeight={rearFrame?.height}
+                            alignEnd={alignEnd}
                         />
                     ))}
                 </AnimatePresence>

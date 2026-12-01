@@ -29,8 +29,9 @@ export const connectAudioEqualizerGraph = ({
     input.connect(output);
     const apply = (next: AudioEqualizerSettings) => {
         clearTimeout(bypassTimer); bypassTimer = undefined;
-        // Flat/disabled EQ should be a wire, not ten nominally neutral DSP stages.
-        const needed = next.enabled && next.gains.some(gain => gain !== 0);
+        // Flat/disabled/bypassed EQ should be a wire, not ten nominally neutral DSP stages.
+        const active = next.enabled && !next.bypass;
+        const needed = active && next.gains.some(gain => gain !== 0);
         if (needed && nodes.length === 0) {
             nodes = AUDIO_EQUALIZER_BANDS.map((band, index) => {
                 const filter = context.createBiquadFilter();
@@ -73,7 +74,7 @@ export const applyAudioEqualizerSettings = (
     settings: AudioEqualizerSettings,
 ) => {
     nodes.forEach((filter, index) => {
-        const nextGain = settings.enabled ? (settings.gains[index] ?? 0) : 0;
+        const nextGain = settings.enabled && !settings.bypass ? (settings.gains[index] ?? 0) : 0;
         filter.gain.cancelScheduledValues(context.currentTime);
         filter.gain.setTargetAtTime(nextGain, context.currentTime, 0.015);
     });

@@ -1,5 +1,6 @@
 import { appDatabase, type LocalPlayHistoryRecord } from './appDatabase';
 import type { LocalSong } from '../types';
+import { isLocalSongVisibleInLibrary } from './localMusicScanFilter';
 
 // src/services/localPlayHistory.ts
 /**
@@ -39,30 +40,45 @@ const notifyUpdated = () => {
 export const recordLocalSongPlay = async (songId: string): Promise<void> => {
     if (!songId) return;
     const now = Date.now();
-    const previous = lastRecordedAt.get(songId);
-    if (previous && now - previous < DEDUPE_WINDOW_MS) return;
-    lastRecordedAt.set(songId, now);
     try {
-        const existing = await appDatabase.local_play_history.get(songId);
-        const record: LocalPlayHistoryRecord = existing
-            ? { ...existing, playCount: existing.playCount + 1, lastPlayedAt: now }
-            : { songId, playCount: 1, lastPlayedAt: now, firstPlayedAt: now };
-        await appDatabase.local_play_history.put(record);
+        await appDatabase.transaction('rw', appDatabase.local_song_redirects, appDatabase.local_music, appDatabase.local_play_history, async () => {
+            const redirect = await appDatabase.local_song_redirects.get(songId);
+            const id = redirect?.songId || songId;
+            const song = await appDatabase.local_music.get(id);
+            if (song?.removedAt || song?.excludedFolderPaths?.length) return;
+            const previous = lastRecordedAt.get(id);
+            if (previous && now - previous < DEDUPE_WINDOW_MS) return;
+            const existing = await appDatabase.local_play_history.get(id);
+            const record: LocalPlayHistoryRecord = existing
+                ? { ...existing, playCount: existing.playCount + 1, lastPlayedAt: now, hiddenFromRecent: false }
+                : { songId: id, playCount: 1, lastPlayedAt: now, firstPlayedAt: now };
+            await appDatabase.local_play_history.put(record);
+            lastRecordedAt.set(id, now);
+        });
         notifyUpdated();
     } catch (error) {
         console.warn('[LocalPlayHistory] Failed to record a local play:', error);
     }
 };
 
-export const getLocalPlayHistory = async (): Promise<LocalPlayHistoryRecord[]> => {
+export const getLocalPlayHistory = async (options?: { throwOnError?: boolean }): Promise<LocalPlayHistoryRecord[]> => {
     try {
         const records = await appDatabase.local_play_history.toArray();
         return records.sort((a, b) => b.lastPlayedAt - a.lastPlayedAt);
     } catch (error) {
+        if (options?.throwOnError) throw error;
         console.warn('[LocalPlayHistory] Failed to read local play history:', error);
         return [];
     }
 };
+
+export async function hideLocalSongFromRecent(songId: string): Promise<void> {
+    const updated = await appDatabase.transaction('rw', appDatabase.local_song_redirects, appDatabase.local_play_history, async () => {
+        const redirect = await appDatabase.local_song_redirects.get(songId);
+        return appDatabase.local_play_history.update(redirect?.songId || songId, { hiddenFromRecent: true });
+    });
+    if (updated) notifyUpdated();
+}
 
 /** 本地播放记录条数（空状态判断用）。 */
 export const countLocalPlayHistory = async (): Promise<number> => {
@@ -77,6 +93,7 @@ export type ResolvedLocalPlay = {
     song: LocalSong;
     playCount: number;
     lastPlayedAt: number;
+    hiddenFromRecent?: boolean;
 };
 
 /**
@@ -89,12 +106,12 @@ export const resolveLocalPlayHistory = async (
 ): Promise<ResolvedLocalPlay[]> => {
     const [records, songsById] = await Promise.all([
         getLocalPlayHistory(),
-        Promise.resolve(new Map(localSongs.map(song => [song.id, song]))),
+        Promise.resolve(new Map(localSongs.filter(isLocalSongVisibleInLibrary).map(song => [song.id, song]))),
     ]);
     const resolved: ResolvedLocalPlay[] = [];
     for (const record of records) {
         const song = songsById.get(record.songId);
-        if (song) resolved.push({ song, playCount: record.playCount, lastPlayedAt: record.lastPlayedAt });
+        if (song) resolved.push({ song, playCount: record.playCount, lastPlayedAt: record.lastPlayedAt, hiddenFromRecent: record.hiddenFromRecent });
     }
     return resolved;
 };

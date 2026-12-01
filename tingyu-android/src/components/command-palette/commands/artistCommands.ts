@@ -1,4 +1,4 @@
-import { ListPlus, Play, RefreshCw, RotateCcw, SquarePen } from 'lucide-react';
+import { ListPlus, Play, RefreshCw, RotateCcw, Shuffle, SquarePen } from 'lucide-react';
 import { createArtistSurfaceCommand } from '../commandFactories';
 import type { CommandPaletteCommand } from '../types';
 
@@ -18,6 +18,14 @@ export const artistCommands: CommandPaletteCommand[] = [
         ['play artist', 'play popular', '播放热门', '播放歌手'],
         'play-top-songs',
         Play,
+    ),
+    createArtistSurfaceCommand(
+        'artist-shuffle-top-songs',
+        'Shuffle top songs',
+        "Shuffle and play the artist's playable top songs",
+        ['shuffle artist', 'shuffle popular', '随机热门', '打乱热门'],
+        'shuffle-top-songs',
+        Shuffle,
     ),
     createArtistSurfaceCommand(
         'artist-enqueue-top-songs',

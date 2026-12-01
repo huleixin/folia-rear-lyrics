@@ -11,15 +11,20 @@ import type {
     StageStatus,
 } from '../types';
 import type { MediaId } from './onlineMusic';
+import type { NativePlaybackSource } from './nativeAudio';
 
 // Shared playback-specific types extracted from App.tsx.
 export type PlaybackNavigationOptions = {
     /** Explicit selections cut old output now; automatic advances retain their handover. */
     transition?: 'manual' | 'automatic';
     /** Reconcile an item already started by the native queue, without loading it again. */
-    nativeHandoff?: { uri:string;position:number;playing:boolean };
+    nativeHandoff?: { uri:string;position:number;playing:boolean;playbackSource?:NativePlaybackSource };
+    /** Resume offset in seconds when starting or seeking into an external track. */
+    startAtSec?: number;
     shouldNavigateToPlayer?: boolean;
     unavailableSkipCount?: number;
+    /** 本轮自动接续已经跳过过的曲目 key，避免在同一轮接续里重复尝试或循环。 */
+    skippedContinuationKeys?: string[];
     unifiedQueue?: SongResult[];
     /**
      * Set only by the automix blend's own advance. That play skips extension `beforePlay` hooks:

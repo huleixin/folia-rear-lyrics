@@ -46,7 +46,7 @@ internal object UnifiedHeaderTokens {
     val HeaderTouchSize = 48.dp
     val PlatformBarHeight = 48.dp
     val PlatformVisualHeight = 44.dp
-    val PlatformPillHeight = 36.dp
+    val PlatformPillHeight = NativePageDesign.FilterPillHeight.dp
     val PlatformPillPaddingH = 14.dp
     val PlatformPillGap = 8.dp
     val SnapDurationMs = 200
@@ -213,8 +213,7 @@ internal fun CompactPlatformDropdown(
 }
 
 /**
- * 统一平台筛选栏（轻透冰川风格）：
- * 选中项使用柔和 directorySelected 胶囊，未选中项保持透明轻盈，避免深色胶囊反客为主。
+ * 推荐与资料库共用的主题筛选栏。
  */
 @Composable
 internal fun UnifiedPlatformFilterBar(
@@ -246,17 +245,8 @@ internal fun UnifiedPlatformFilterBar(
     ) {
         itemsIndexed(section.items, key = { _, item -> item.id }) { _, item ->
             val selected = item.selected
-            val isGlacierLight = palette.light && palette.style == "glacier"
-            val pillBg = when {
-                !selected -> Color.Transparent
-                isGlacierLight -> Color(0xFFCEDDE9)
-                else -> palette.directorySelected
-            }
-            val pillFg = when {
-                !selected -> PageMuted
-                isGlacierLight -> Color(0xFF385B73)
-                else -> palette.accent
-            }
+            val pillBg = if (selected) palette.choiceSurface else Color.Transparent
+            val pillFg = if (selected) palette.choiceInk else PageMuted
             Box(
                 Modifier
                     .height(UnifiedHeaderTokens.PlatformBarHeight)
@@ -275,7 +265,7 @@ internal fun UnifiedPlatformFilterBar(
                 Box(
                     Modifier
                         .height(UnifiedHeaderTokens.PlatformPillHeight)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(percent = 50))
                         .background(pillBg)
                         .padding(horizontal = UnifiedHeaderTokens.PlatformPillPaddingH),
                     contentAlignment = Alignment.Center

@@ -1,6 +1,7 @@
 import type { LocalPlaylist, LocalSong } from '../types';
 import { createSafeObjectUrl } from '../utils/blobGuards';
 import { sanitizeDownloadFileName } from '../utils/downloadFileName';
+import { isAndroidNativeRuntime } from '../utils/platform';
 import { createLocalPlaylist } from './localPlaylistService';
 
 // src/services/localPlaylistFileService.ts
@@ -216,17 +217,43 @@ export const serializeLocalPlaylistToM3u8 = (
     return `${lines.join('\r\n')}\r\n`;
 };
 
-export const downloadLocalPlaylistM3u8 = (playlist: LocalPlaylist, localSongs: LocalSong[]): void => {
+export const downloadLocalPlaylistM3u8 = async (playlist: LocalPlaylist, localSongs: LocalSong[]): Promise<boolean> => {
     const content = serializeLocalPlaylistToM3u8(playlist, localSongs);
-    const blob = new Blob([content], { type: 'application/vnd.apple.mpegurl;charset=utf-8' });
+    const filename = `${sanitizeDownloadFileName(playlist.name, 'playlist')}.m3u8`;
+    const mimeType = 'application/vnd.apple.mpegurl';
+    if (isAndroidNativeRuntime()) {
+        const { getFoliaNative } = await import('../platform/foliaNative');
+        const plugin = getFoliaNative<{
+            saveTextFile(options: { filename: string; content: string; mimeType: string }): Promise<{ saved: boolean }>;
+            shareTextFile(options: { filename: string; content: string; mimeType: string; title: string }): Promise<void>;
+        }>();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const { saved } = await Promise.race([
+                plugin.saveTextFile({ filename, content, mimeType }),
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('System save dialog did not answer')), 60_000);
+                }),
+            ]);
+            return saved;
+        } catch (error) {
+            if (!(error instanceof Object) || !('code' in error) || error.code !== 'UNIMPLEMENTED') throw error;
+            await plugin.shareTextFile({ filename, content, mimeType, title: playlist.name });
+            return false;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
     const url = createSafeObjectUrl(blob);
     if (!url) throw new Error('Failed to create playlist download');
 
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${sanitizeDownloadFileName(playlist.name, 'playlist')}.m3u8`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    return true;
 };

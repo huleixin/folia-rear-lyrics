@@ -8,8 +8,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -48,21 +52,40 @@ private fun discoveryAssetFileName(kind: String): String = when (kind) {
 }
 
 @Composable
-internal fun DiscoveryAssetImage(kind: String, modifier: Modifier = Modifier) {
+internal fun DiscoveryAssetImage(
+    kind: String,
+    modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
+) {
     val context = LocalContext.current
+    val coverVersion = DiscoveryCoverStorage.version
     val fileName = discoveryAssetFileName(kind)
-    val request = remember(fileName, context) {
-        val assetPath = "public/assets/discovery/$fileName"
-        val hasAsset = runCatching { context.assets.open(assetPath).close(); true }.getOrDefault(false)
-        val data: Any = if (hasAsset) {
-            "file:///android_asset/$assetPath"
+    val customFile = remember(kind, coverVersion, context) {
+        DiscoveryCoverStorage.resolveCustomFile(context, kind)
+    }
+    var customFailed by remember(customFile?.path, coverVersion) { mutableStateOf(false) }
+    val activeCustom = if (!customFailed) customFile else null
+
+    val request = remember(fileName, activeCustom?.path, coverVersion, context) {
+        val data: Any
+        val cacheKey: String
+        if (activeCustom != null) {
+            data = activeCustom
+            cacheKey = "discovery:custom:$kind:$coverVersion:${activeCustom.lastModified()}"
         } else {
-            val local = File("public/assets/discovery/$fileName")
-            if (local.exists()) local else "file:///android_asset/$assetPath"
+            val assetPath = "public/assets/discovery/$fileName"
+            val hasAsset = runCatching { context.assets.open(assetPath).close(); true }.getOrDefault(false)
+            data = if (hasAsset) {
+                "file:///android_asset/$assetPath"
+            } else {
+                val local = File("public/assets/discovery/$fileName")
+                if (local.exists()) local else "file:///android_asset/$assetPath"
+            }
+            cacheKey = "discovery:$fileName"
         }
         ImageRequest.Builder(context)
             .data(data)
-            .memoryCacheKey("discovery:$fileName")
+            .memoryCacheKey(cacheKey)
             .crossfade(false)
             .build()
     }
@@ -70,13 +93,24 @@ internal fun DiscoveryAssetImage(kind: String, modifier: Modifier = Modifier) {
         model = request,
         contentDescription = null,
         modifier = modifier,
-        contentScale = ContentScale.Crop
+        alignment = alignment,
+        contentScale = ContentScale.Crop,
+        onError = {
+            if (activeCustom != null) {
+                customFailed = true
+            }
+        },
     )
 }
 
 @Composable
 internal fun DiscoveryHero(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
     val item = section.items.firstOrNull() ?: return
+    val context = LocalContext.current
+    val coverVersion = DiscoveryCoverStorage.version
+    val hasCustomRoam = remember(coverVersion, context) {
+        DiscoveryCoverStorage.hasCustomCover(context, "roam")
+    }
     Box(
         modifier
             .fillMaxWidth()
@@ -86,15 +120,15 @@ internal fun DiscoveryHero(section: NativePageSection, modifier: Modifier = Modi
             .clickable(enabled = !item.disabled) { action(item.action, "", 0.0) }
     ) {
         DiscoveryAssetImage("roam", Modifier.matchParentSize())
-        // 仅在左侧增加极轻的透明浅色渐变保障深色文字可读性，不改变右侧风景主体
+        // 默认图保持原有轻渐变；自定义图片在左侧增加可读性渐变保护，确保不同明暗图片下文字清晰
         Box(
             Modifier
                 .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to Color(0x66F2F8FC),
-                        0.45f to Color(0x28F2F8FC),
-                        0.72f to Color.Transparent
+                        0.0f to Color(if (hasCustomRoam) 0xBAF2F8FC else 0x66F2F8FC),
+                        0.45f to Color(if (hasCustomRoam) 0x78F2F8FC else 0x28F2F8FC),
+                        0.78f to Color(if (hasCustomRoam) 0x1AF2F8FC else 0x00000000)
                     )
                 )
         )
@@ -152,52 +186,66 @@ internal fun DiscoveryHero(section: NativePageSection, modifier: Modifier = Modi
 @Composable
 internal fun DiscoveryRadars(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
     val palette = LocalInterfacePalette.current
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val window = LocalPadWindow.current
+    val wideRadar = window.tablet && window.landscape
+    val cropAlignment = remember(wideRadar) {
+        if (wideRadar) BiasAlignment(0f, 0.16f) else Alignment.Center
+    }
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (window.tablet) 14.dp else 10.dp)) {
         section.items.forEach { item ->
             val canPlay = item.secondary.isNotBlank() && !item.disabled
             Column(
                 Modifier
                     .weight(1f)
                     .testTag("discovery-radar:" + item.id)
-                    .chromeClickable(enabled = !item.disabled, role = Role.Button, corner = 14.dp) { action(item.action, "", 0.0) }
+                    .chromeClickable(enabled = !item.disabled, role = Role.Button, corner = 14.dp, scaleTo = 0.985f) { action(item.action, "", 0.0) }
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                ) {
-                    DiscoveryAssetImage(item.id, Modifier.matchParentSize())
-                    // 右下角 32dp 播放按钮（距右/底 8dp），触区 48dp；数据不足时仅禁用播放，不禁用/灰化卡片
+                // Compute explicit height before clipping so capped 2:1 / 1:1 covers never overflow onto text below.
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val coverHeight = when {
+                        wideRadar -> minOf(maxWidth / 2f, 160.dp)
+                        window.tablet -> minOf(maxWidth, 212.dp)
+                        else -> maxWidth
+                    }
                     Box(
                         Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(48.dp)
-                            .then(
-                                if (canPlay) {
-                                    Modifier
-                                        .semantics { contentDescription = "播放" + item.title }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            role = Role.Button
-                                        ) { action(item.secondary, "", 0.0) }
-                                } else Modifier
-                            )
-                            .padding(end = 8.dp, bottom = 8.dp),
-                        contentAlignment = Alignment.BottomEnd
+                            .fillMaxWidth()
+                            .height(coverHeight)
+                            .testTag("discovery-radar-cover:" + item.id)
+                            .clip(RoundedCornerShape(14.dp))
                     ) {
+                        DiscoveryAssetImage(item.id, Modifier.fillMaxSize(), alignment = cropAlignment)
+                        // 右下角 32dp 播放按钮（距右/底 8dp），触区 48dp；无全图蒙层，保持原图真实色彩与对比度
                         Box(
                             Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (canPlay) DiscoveryCardColors.RadarPlayBg
-                                    else DiscoveryCardColors.RadarPlayBg.copy(alpha = 0.42f)
-                                ),
-                            contentAlignment = Alignment.Center
+                                .align(Alignment.BottomEnd)
+                                .size(48.dp)
+                                .then(
+                                    if (canPlay) {
+                                        Modifier
+                                            .semantics { contentDescription = "播放" + item.title }
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                role = Role.Button
+                                            ) { action(item.secondary, "", 0.0) }
+                                    } else Modifier
+                                )
+                                .padding(end = 8.dp, bottom = 8.dp),
+                            contentAlignment = Alignment.BottomEnd
                         ) {
-                            PageIcon("play", Color.White.copy(alpha = if (canPlay) 1f else 0.55f), Modifier.size(14.dp))
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canPlay) DiscoveryCardColors.RadarPlayBg
+                                        else DiscoveryCardColors.RadarPlayBg.copy(alpha = 0.42f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PageIcon("play", Color.White.copy(alpha = if (canPlay) 1f else 0.55f), Modifier.size(14.dp))
+                            }
                         }
                     }
                 }
@@ -209,7 +257,7 @@ internal fun DiscoveryRadars(section: NativePageSection, modifier: Modifier = Mo
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = 10.dp)
                 )
                 Text(
                     item.subtitle,
@@ -227,30 +275,6 @@ internal fun DiscoveryRadars(section: NativePageSection, modifier: Modifier = Mo
 
 @Composable
 internal fun DiscoveryTextActions(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
-    val palette = LocalInterfacePalette.current
-    if (section.id == "discovery-refresh") {
-        Column(modifier.fillMaxWidth().padding(top = 22.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().padding(bottom = 16.dp).height(0.8.dp).background(palette.homeBorder.copy(alpha = 0.45f)))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                section.items.forEach { item ->
-                    Row(
-                        Modifier
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.homeQuickCard)
-                            .chromeClickable(enabled = !item.disabled, corner = 999.dp) { action(item.action, "", 0.0) }
-                            .padding(horizontal = 18.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (item.image.isNotBlank()) PageIcon(item.image, PageMuted, Modifier.size(15.dp))
-                        Text(item.title, color = if (item.disabled) PageMuted else PageInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-        return
-    }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         section.items.forEach { item ->
             Row(

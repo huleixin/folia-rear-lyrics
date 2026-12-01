@@ -16,6 +16,8 @@ export const buildPlayerViewFlags = ({
     duration,
     activeAudio,
     songKey,
+    playbackRoute,
+    hasExternalSong,
 }: {
     currentView: string;
     disableHomeDynamicBackground: boolean;
@@ -29,6 +31,8 @@ export const buildPlayerViewFlags = ({
     duration: number;
     activeAudio?: HTMLMediaElement | null;
     songKey?: string;
+    playbackRoute?: 'web' | 'external';
+    hasExternalSong?: boolean;
 }) => {
     const identity = nativeAudioIdentity(activeAudio ?? null);
     // Read the existing output lease. A stale player-state flag or an old deck cannot enable it.
@@ -46,7 +50,11 @@ export const buildPlayerViewFlags = ({
         shouldHidePlayerTranslationSubtitle: isPlayerView && hidePlayerTranslationSubtitle,
         shouldHidePlayerRightPanelButton: isPlayerView && hidePlayerRightPanelButton,
         canToggleCurrentPlayback: !isNowPlayingControlDisabled && Boolean(
-            audioSrc || nativeControllable || (activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics' && duration > 0),
+            audioSrc
+            || nativeControllable
+            || playbackRoute === 'external'
+            || hasExternalSong
+            || (activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics' && duration > 0),
         ),
     };
 };

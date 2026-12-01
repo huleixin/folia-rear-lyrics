@@ -20,22 +20,26 @@ export type ChromeData = {
     title?: string; artist?: string; cover?: string; trackKey?: string; playing?: boolean; disabled?: boolean;
     canNext?: boolean; canPrevious?: boolean; duration?: number; selected?: number; loop?: string;
     sleepPreferredMinutes?: number;
-    light?: boolean; reducedMotion?: boolean; accent?: string; ink?: string; labels?: Record<string,string>; vertical?: boolean;
+    light?: boolean; reducedMotion?: boolean; accent?: string; ink?: string; backdropColor?: string; labels?: Record<string,string>; vertical?: boolean;
 };
 export type ChromeAction = {nativeDispatchedAt?:number;nativeGestureId?:number;id: ChromeActionId; session: string; action: string; value: number};
 export type ChromeFrame = {id: ChromeSurfaceId; session: string; generation: number; revision: number; enabled: boolean;
     left: number; top: number; width: number; height: number; alpha: number; viewportWidth: number; safeBottom?:number; data: ChromeData & {position?: number}};
 export const chromeNative = registerPlugin<{
+    prepareStageSurface(value:{request:number}):Promise<{accepted:boolean;reason?:string;request:number}>;
     playerStyle(value:{style?:'classic'|'immersive';open?:boolean}):Promise<{style:string}>;
     addListener(name:'playerStyleChanged',callback:(value:{style:string})=>void):Promise<{remove:()=>Promise<void>}>;
     graphicsProbe():Promise<Record<string,unknown>&{mode:GraphicsMode}>;
     graphicsConfigure(value:{mode:GraphicsMode}):Promise<{saved:boolean}>;
     addListener(name:'graphicsMark',listener:(value:Record<string,unknown>&{mode:GraphicsMode})=>void):Promise<{remove():Promise<void>}>;
     getStageLayout():Promise<NativeStageLayout>;
+    getStageControlBlock():Promise<{blocked:boolean}>;
+    addListener(name:'stageControlBlock',callback:(value:{blocked:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'stageLayout',callback:(value:NativeStageLayout)=>void):Promise<{remove:()=>Promise<void>}>;
     navigationDiagnostics(value:{enabled?:boolean}):Promise<{enabled:boolean;nativeNow:number;startedAt:number;frames?:Record<string,unknown>;frameWindowStartedAt?:number;frameSamplingActive?:boolean;samples:{phase:string;at:number;elapsedMs?:number;gestureId?:number;detail?:Record<string,unknown>}[]}>;
-    appearance(value:{mode?:string;style?:string}):Promise<{style:string;mode:'system'|'light'|'dark';systemLight:boolean;light:boolean}>;
-    addListener(name:'appearanceChanged',callback:(value:{systemLight:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
+    appearance(value:{mode?:string;style?:string;dock?:import('./interfaceAppearance').DockStyle}):Promise<{style:string;mode:'system'|'light'|'dark';dock:import('./interfaceAppearance').DockStyle;systemLight:boolean;light:boolean;customTheme?:unknown}>;
+    openCustomThemeEditor():Promise<{opened:boolean}>;
+    addListener(name:'appearanceChanged',callback:(value:{systemLight:boolean;style?:string;customTheme?:unknown})=>void):Promise<{remove:()=>Promise<void>}>;
     motionPreference():Promise<{reducedMotion:boolean}>;
     addListener(name:'motionPreferenceChanged',callback:(value:{reducedMotion:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     probe(): Promise<{supported:boolean;engine:string;pages?:boolean;minimalPlayer?:boolean;
@@ -62,6 +66,10 @@ export const chromeNative = registerPlugin<{
     openMinimalQueue(): Promise<void>;
     /** 当前路由共享的原生睡眠定时菜单，宿主不可用时拒绝请求。 */
     openThirdPartyLicenses(): Promise<void>;
+    openDiscoveryCovers(): Promise<void>;
+    openUsbAudioSettings(): Promise<void>;
+    openEntitlementsSettings(): Promise<{opened:boolean}>;
+    setDiscoveryCoverScope(value: { scope: string }): Promise<void>;
     openSleepTimer(): Promise<{ accepted: boolean }>;
     /**
      * 原生工具页（音质/效果器/歌词工具/洛雪音源）的状态快照。
@@ -86,8 +94,9 @@ export const chromeNative = registerPlugin<{
      */
     panelUpdate(frame:import('../types/nativePanels').NativePanelFrame):Promise<{accepted:boolean;session:string}>;
     panelRemove(value:{id:string;session:string}):Promise<void>;
-    shell(value:{generation:number;revision:number;route:string;webOverlay:boolean;selectedTab:number;pageTarget?:string;entryKey?:string;settingsRoot?:boolean;reducedMotion?:boolean;navigation?:string;collectionDetail?:boolean;playerPresentation?:'minimal'|'stage';stageVisible?:boolean;stageDisplayActive?:boolean;minimalPage?:'cover'|'lyrics';minimalLyricsKeepOn?:boolean}):Promise<void>;
-    collapseStage():Promise<void>;
+    shell(value:{generation:number;revision:number;route:string;webOverlay:boolean;selectedTab:number;pageTarget?:string;entryKey?:string;settingsRoot?:boolean;reducedMotion?:boolean;navigation?:string;collectionDetail?:boolean;collectionOrigin?:string;playerSession?:string;playerPresentation?:'minimal'|'stage';stageVisible?:boolean;stageDisplayActive?:boolean;minimalPage?:'cover'|'lyrics';minimalLyricsKeepOn?:boolean}):Promise<void>;
+    statusMessage(value:{visible:boolean;type?:'success'|'error'|'info';text?:string;persistent?:boolean}):Promise<void>;
+    collapseStage():Promise<{committed:boolean}>;
     addListener(name:'action',callback:(value:ChromeAction)=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'pageAction',callback:(value:NativePageEvent)=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'panelAction',callback:(value:import('../types/nativePanels').NativePanelEvent)=>void):Promise<{remove:()=>Promise<void>}>;
@@ -126,8 +135,8 @@ export function chromeClockNeedsAnchor(now:number,lastAt:number,position:number,
     const expected=lastPosition+(playing?(now-lastAt)/1000:0);
     return now-lastAt>=2000||Math.abs(position-expected)>.65;
 }
-export function chromeWindowInteraction(phase:'start'|'end') {
+export function chromeWindowInteraction(phase:'start'|'end', committed = false) {
     // Existing chrome auto-hide owns visibility. Native gestures report only their endpoints.
     window.dispatchEvent(new Event(phase==='start'?'pointerdown':'pointerup'));
-    window.dispatchEvent(new CustomEvent('tingyu-native-chrome-interaction',{detail:{held:phase==='start'}}));
+    window.dispatchEvent(new CustomEvent('tingyu-native-chrome-interaction',{detail:{held:phase==='start', committed}}));
 }

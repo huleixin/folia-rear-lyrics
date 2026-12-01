@@ -298,6 +298,7 @@ public final class NeteaseResolver implements SourceResolver {
         for (String level : qualityChain(quality)) {
             Attempt attempt = viaEapi(track.songKey, songId, level);
             if (attempt.ok()) return SourceResolution.ok(attempt.url, attempt.level, System.currentTimeMillis());
+            if (isAuthenticationFailure(attempt)) return SourceResolution.authRequired(attempt.error);
             if (!attempt.url.isEmpty()) {
                 // 记住试听结果并继续查低档；试听片段不能当成完整音频返回。
                 if (trialFallback == null) trialFallback = attempt;
@@ -312,24 +313,41 @@ public final class NeteaseResolver implements SourceResolver {
         return SourceResolution.failure(lastReason);
     }
 
-    /** 单档音质的 eapi 请求；v1 失败时按前台同构回落 legacy 接口。 */
-    private Attempt viaEapi(String songKey, String songId, String level) {
-        Attempt v1 = viaEapiPath(songKey, songId, level, URL_V1_PATH, "flac");
-        if (v1.ok() || !v1.url.isEmpty()) return v1;
-        Attempt legacy = viaEapiPath(songKey, songId, level, URL_LEGACY_PATH, "");
-        return legacy.ok() || !legacy.url.isEmpty() ? legacy : v1;
+    private static boolean isAuthenticationFailure(Attempt attempt) {
+        return "netease sign-in required (HTTP 401)".equals(attempt.error);
     }
 
-    private Attempt viaEapiPath(String songKey, String songId, String level, String apiPath, String encodeType) {
+    /** 单档音质的 eapi 请求；v1 失败时按前台同构回落 legacy 接口。 */
+    private Attempt viaEapi(String songKey, String songId, String level) {
+        Attempt v1 = viaEapiPath(songKey, songId, level, URL_V1_PATH);
+        if (v1.ok() || !v1.url.isEmpty() || isAuthenticationFailure(v1)) return v1;
+        if ("flac".equals(encodeTypeFor(level))) return v1;
+        Attempt legacy = viaEapiPath(songKey, songId, level, URL_LEGACY_PATH);
+        return legacy.ok() || !legacy.url.isEmpty() || isAuthenticationFailure(legacy) ? legacy : v1;
+    }
+
+    static String encodeTypeFor(String level) {
+        return "standard".equals(level) || "exhigh".equals(level) ? "mp3" : "flac";
+    }
+
+    static Map<String, Object> songUrlPayload(String songId, String level, String apiPath, Map<String, String> header) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("ids", "[" + songId + "]");
+        if (URL_LEGACY_PATH.equals(apiPath)) payload.put("br", brFor(level));
+        else {
+            payload.put("level", level);
+            payload.put("encodeType", encodeTypeFor(level));
+        }
+        payload.put("header", header);
+        return payload;
+    }
+
+    private Attempt viaEapiPath(String songKey, String songId, String level, String apiPath) {
         String uri = apiPath;
         String eapiPath = uri.substring("/api".length()); // /eapi/song/enhance/...
         Map<String, String> header = buildEapiHeader(cookie, "");
         try {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("ids", "[" + songId + "]");
-            if (!encodeType.isEmpty()) payload.put("encodeType", encodeType);
-            if (URL_LEGACY_PATH.equals(apiPath)) payload.put("br", brFor(level));
-            payload.put("header", header);
+            Map<String, Object> payload = songUrlPayload(songId, level, apiPath, header);
             String text = new org.json.JSONObject(payload).toString();
             String params = eapiEncrypt(uri, text);
             if (params.isEmpty()) return Attempt.fail("eapi encrypt failed");
@@ -344,9 +362,8 @@ public final class NeteaseResolver implements SourceResolver {
             try (Response response = CLIENT.newCall(request).execute()) {
                 rememberNmtid(response);
                 int status = response.code();
-                if (status == 401 || status == 403) {
-                    return Attempt.fail("netease rejected the session (HTTP " + status + ")");
-                }
+                if (status == 401) return Attempt.fail("netease sign-in required (HTTP 401)");
+                if (status == 403) return Attempt.fail("netease eapi forbidden (HTTP 403)");
                 if (status < 200 || status >= 300) {
                     return Attempt.fail("netease eapi HTTP " + status);
                 }

@@ -1,5 +1,6 @@
 import type { SongResult } from '../../../types';
-import type { MediaId, OmniCollection, OmniPage, ProviderCollection } from '../../../types/onlineMusic';
+import type { MediaId, OmniCollection, OmniPage, PersonalFmRequestOptions, ProviderCollection } from '../../../types/onlineMusic';
+import { loadInitialPersonalFmProgressive } from '../../../services/onlineMusic/personalFmSession';
 import { OmniError } from '../../../types/onlineMusic';
 import type { OnlineGridViewCollectionDescriptor } from '../contracts/collection';
 import type { CollectionLoadError, CollectionResource, CollectionResourceContext } from '../contracts/resource';
@@ -34,7 +35,7 @@ import {
 export type OnlineCollectionResourceDeps = {
     getCollectionTracks: (collection: OmniCollection, page: { limit: number; offset: number }) => Promise<OmniPage<SongResult>>;
     getCollectionDetail: (collection: OmniCollection) => Promise<ProviderCollection | null>;
-    getPersonalFm: () => Promise<SongResult[]>;
+    getPersonalFm: (collection?: OnlineGridViewCollectionDescriptor, options?: PersonalFmRequestOptions) => Promise<SongResult[]>;
     getDailySongs: () => Promise<SongResult[]>;
     readCache: (collection: OnlineGridViewCollectionDescriptor, currentUserId?: MediaId | null) => Promise<OnlineTracksCacheEntry>;
     writeCache: (cacheKey: string, tracks: SongResult[], snapshotTime: number, progress?: OnlineTracksCacheProgress) => Promise<void>;
@@ -224,13 +225,46 @@ export const createOnlineCollectionResource = (key: string, deps: OnlineCollecti
                 return;
             }
 
+            if (isPersonalFm(collection)) {
+                let firstBatchLanded = false;
+                const result = await loadInitialPersonalFmProgressive({
+                    providerId: collection.providerId,
+                    fetchBatch: (_pid, options) => deps.getPersonalFm(collection, options),
+                    ...(deps.wait ? { wait: deps.wait } : {}),
+                    isCancelled: stale,
+                    onBatch: (allTracks, _newTracks, meta) => {
+                        if (stale()) return;
+                        const visible = withoutTombstones(allTracks);
+                        if (!firstBatchLanded) {
+                            firstBatchLanded = true;
+                            loading = false;
+                            fetchedAt = Date.now();
+                        }
+                        if (meta.done) refreshing = false;
+                        // 首批即刻就绪可播，后续批次仅增量追加可见歌曲与同步指示，绝不回退 loading 或重排。
+                        state.set(
+                            {
+                                status: 'ready',
+                                tracks: visible,
+                                sync: meta.done ? { status: 'none' } : { status: 'syncing' },
+                            },
+                            meta.batchIndex === 1 ? 'background' : 'background',
+                        );
+                    },
+                });
+                if (stale()) return;
+                if (!firstBatchLanded && result.tracks.length === 0) {
+                    loading = false;
+                    refreshing = false;
+                    state.set({ status: 'ready', tracks: [], sync: { status: 'none' } }, 'urgent');
+                }
+                return;
+            }
             let responseTracks: SongResult[];
             let hasMore = false;
             let total: number | undefined;
             let nextOffset = 0;
-            if (isPersonalFm(collection)) {
-                responseTracks = await deps.getPersonalFm();
-            } else if (isDailyRecommendations(collection)) {
+            if (isDailyRecommendations(collection)) {
                 responseTracks = await deps.getDailySongs();
             } else {
                 const page = await deps.getCollectionTracks(collection, { limit: ONLINE_COLLECTION_FIRST_PAGE_SIZE, offset: 0 });

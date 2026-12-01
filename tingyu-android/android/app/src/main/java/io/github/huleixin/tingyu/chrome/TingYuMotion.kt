@@ -37,6 +37,8 @@ internal object TingYuMotion {
 
     /** 二级页推进/返回时长。 */
     const val PushMs = 240
+    /** 设置整页推进/返回，复用 TS TY_DURATION.slow / CSS --ty-duration-slow。 */
+    const val SettingsPageMs = 280
     /** 一级页签进入时长。 */
     const val TabInMs = 200
     /** 一级页签退出时长。 */

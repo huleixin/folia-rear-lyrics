@@ -132,7 +132,7 @@ export function useNativeSearchPage(p: Props) {
                 let item:PageItem;
                 if(best.kind==='song'){
                     const group=groups.find(group=>group.sources.includes(best.song))!;
-                    item=nativeSearchGroupItem(group,actions,callbacks,setSourceGroupKey,t);
+                    item=nativeSearchGroupItem(group,actions,callbacks,setSourceGroupKey,t,p.source==='aggregate');
                 }else{
                     const match=best, key=`best:${match.kind}:${match.hit.providerId}:${match.hit.id}`;
                     actions[key]=()=>p.openHit(match.kind,match.hit);
@@ -149,8 +149,9 @@ export function useNativeSearchPage(p: Props) {
                     activeKey:searchDisplayPlaybackKey(groups,activeKey),playing,pendingKey:searchDisplayPlaybackKey(groups,pendingKey),
                     busy:p.searching||p.loadingMore,more:p.error?'retry':p.tab==='overview'?(groups.length>3||p.hasMore?'allSongs':undefined):p.hasMore?'more':undefined,
                     moreLabel:t(p.error?'search.retry':p.tab==='overview'?'search.seeAll':'home.loadMore'),
-                    items:songs.slice(start,start+100).map(group=>nativeSearchGroupItem(group,actions,callbacks,setSourceGroupKey,t))});
-                if(!p.searching&&!p.results.length)sections.push({id:'songsEmpty',layout:'message',text:t(p.error?'search.error':'home.noResults')});
+                    items:songs.slice(start,start+100).map(group=>nativeSearchGroupItem(group,actions,callbacks,setSourceGroupKey,t,p.source==='aggregate'))});
+                if(!p.searching&&!p.results.length)sections.push({id:'songsEmpty',layout:'message',text:t(p.error?'search.error':'home.noResults'),
+                    action:p.error?'retry':undefined});
             }
             for(const kind of ['artist','album','playlist'] as const) {
                 if(p.tab!==kind&&p.tab!=='overview'||!p.tabs.includes(kind))continue;

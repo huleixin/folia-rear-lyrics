@@ -62,6 +62,10 @@ public final class LxNativeResolver implements SourceResolver {
 
     @Override
     public SourceResolution resolve(NativePlaylist.Track track, String quality) {
+        return resolve(track,quality,null);
+    }
+
+    public SourceResolution resolve(NativePlaylist.Track track, String quality, String failedScriptId) {
         if (track == null) return SourceResolution.failure("no track");
         String source = LxPlatform.INSTANCE.sourceFor(track.providerId);
         if (source == null) {
@@ -72,26 +76,29 @@ public final class LxNativeResolver implements SourceResolver {
             // 让调用方回落到 JS 通道 —— 绝不能因为 provider=qq 就静默改走 musicu。
             return SourceResolution.unsupported("SCRIPT_NOT_INSTALLED");
         }
-        final long deadline=System.nanoTime()+65_000_000_000L;
-        final int[] budget={12};
-        SourceResolution last=SourceResolution.failure("no matching LX source");
-        for(String id:io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.ids()) {
-            if(Thread.currentThread().isInterrupted()||System.nanoTime()>=deadline||budget[0]<=0)break;
-            last=io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.run(id,deadline,access -> {
+        final long deadline=System.nanoTime()+20_000_000_000L;
+        List<String> scripts=io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.ids();
+        io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lx-native-resolve-start",new com.getcapacitor.JSObject()
+            .put("originalProvider",track.providerId).put("song",io.github.huleixin.tingyu.playback.PlaybackDiagnostics.anonKey(track.mediaId))
+            .put("sourceRoute",track.sourceId).put("activeScript",LxRuntimeHost.INSTANCE.scriptId()).put("applicableScripts",scripts.size()));
+        return attemptScripts(scripts,LxRuntimeHost.INSTANCE.scriptId(),failedScriptId,deadline,(id,scriptDeadline)->{
+            String actualId=id.isEmpty()?LxRuntimeHost.INSTANCE.scriptId():id;
+            final int[] budget={scripts.size()>1?3:12};
+            return io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.run(id,scriptDeadline,access -> {
                 java.util.LinkedHashSet<String> platforms=new java.util.LinkedHashSet<>();
                 String preferred=LxRuntimeHost.INSTANCE.preferredSource();
                 if(!preferred.isEmpty())platforms.add(preferred);else platforms.add(source);
                 if(LxRuntimeHost.INSTANCE.autoSwitch()) {platforms.add(source);platforms.addAll(LxRuntimeHost.INSTANCE.priority());}
                 SourceResolution failure=SourceResolution.failure("no matching recording");
                 for(String platform:platforms) {
-                    if(System.nanoTime()>=deadline||budget[0]<=0||Thread.currentThread().isInterrupted())break;
+                    if(System.nanoTime()>=scriptDeadline||budget[0]<=0||Thread.currentThread().isInterrupted())break;
                     String provider=providerFor(platform);
                     List<String> qualitys=access.qualities(provider);
                     if(qualitys==null||qualitys.isEmpty())continue;
                     NativePlaylist.Track candidate=track;
                     if(!source.equals(platform)) {
                         candidate=null;
-                        try {for(NativePlaylist.Track item:new BackupCatalog().search(provider,track.title+" "+track.artist,(deadline-System.nanoTime())/1_000_000L))
+                        try {for(NativePlaylist.Track item:new BackupCatalog().search(provider,track.title+" "+track.artist,(scriptDeadline-System.nanoTime())/1_000_000L))
                             if(OriginalPlaybackFallback.matches(track,item)){candidate=item;break;}}catch(Exception ignored){}
                         if(candidate==null)continue;
                     }
@@ -103,21 +110,45 @@ public final class LxNativeResolver implements SourceResolver {
                         if(q!=target&&!LxRuntimeHost.INSTANCE.autoDowngrade())break;
                         String type=LxPlatform.INSTANCE.getQUALITIES()[q];if(!qualitys.contains(type))continue;
                         for(int attempt=0;attempt<=LxRuntimeHost.INSTANCE.retries()&&budget[0]>0;attempt++) {
-                            long remaining=(deadline-System.nanoTime())/1_000_000L;if(remaining<=0)break;
+                            long remaining=(scriptDeadline-System.nanoTime())/1_000_000L;if(remaining<=0)break;
                             budget[0]--;
                             LxOutcome outcome=access.resolve(platform,type,info,Math.min(15000,remaining));
                             if(outcome!=null&&outcome.getOk()&&isPlayable(outcome.getValue())) {
                                 SourceResolution result=SourceResolution.ok(outcome.getValue(),resolvedQuality(type),System.currentTimeMillis());
-                                return result.asBackup("lx:"+platform+(id.isEmpty()?"":":"+id));
+                                return result.asBackup("lx:"+platform+":"+actualId,candidate.mediaId);
                             }
-                            failure=SourceResolution.failure("LX source did not supply playable audio");
+                            String reason=outcome==null?"empty audio response":outcome.getOk()?playabilityFailure(outcome.getValue()):outcome.getReason();
+                            io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lx-native-resource-failed",new com.getcapacitor.JSObject()
+                                .put("script",actualId).put("platform",platform).put("quality",type)
+                                .put("category",io.github.huleixin.tingyu.lx.LxFailureInfo.category(reason))
+                                .put("detail",io.github.huleixin.tingyu.lx.LxFailureInfo.safeDetail(reason)));
+                            failure=SourceResolution.failure(io.github.huleixin.tingyu.lx.LxFailureInfo.userMessage(reason));
                         }
                     }
                 }
                 return failure;
             });
+        });
+    }
+    interface ScriptAttempt {SourceResolution run(String id,long deadline);}
+    static SourceResolution attemptScripts(List<String> scripts,String activeId,String failedId,long deadline,ScriptAttempt work){
+        String task=java.util.UUID.randomUUID().toString();
+        SourceResolution last=SourceResolution.failure("暂无适用的自定义音源");
+        int attempted=0;
+        for(String id:scripts){
+            String actual=id.isEmpty()?activeId:id;
+            if(actual.equals(failedId))continue;
+            if(Thread.currentThread().isInterrupted()||System.nanoTime()>=deadline)break;
+            long start=System.nanoTime();attempted++;
+            last=work.run(id,scripts.size()>1?Math.min(deadline,start+7_000_000_000L):deadline);
+            io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lx-native-relay-attempt",new com.getcapacitor.JSObject()
+                .put("task",task).put("script",actual).put("attempt",attempted).put("elapsedMs",(System.nanoTime()-start)/1_000_000L)
+                .put("result",last.ok()?"resource-returned":"failed").put("reason",io.github.huleixin.tingyu.lx.LxFailureInfo.safeDetail(last.reason)));
             if(last.ok())return last;
         }
+        io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lx-native-relay-end",new com.getcapacitor.JSObject()
+            .put("task",task).put("attempts",attempted).put("deadlineReached",System.nanoTime()>=deadline)
+            .put("cancelled",Thread.currentThread().isInterrupted()).put("reason",last.reason));
         return last;
     }
     private static String providerFor(String source) {
@@ -126,15 +157,18 @@ public final class LxNativeResolver implements SourceResolver {
 
     /** 与 JS validateRemoteUrl 同规则：只认公网 http(s)。 */
     static boolean isPlayable(String url) {
-        if (url == null || url.isEmpty()) return false;
+        return playabilityFailure(url).isEmpty();
+    }
+    static String playabilityFailure(String url) {
+        if (url == null || url.isEmpty()) return "empty audio URL";
         String lower = url.toLowerCase(Locale.US);
-        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false;
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return "invalid audio URL protocol";
         try {
             io.github.huleixin.tingyu.lx.LxHttp.INSTANCE.validateUrl(url);
         } catch (Exception error) {
-            return false;
+            return io.github.huleixin.tingyu.lx.LxFailureInfo.safeDetail(error.getMessage());
         }
-        return true;
+        return "";
     }
 
     static String resolvedQuality(String type) {

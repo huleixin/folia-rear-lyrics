@@ -9,12 +9,16 @@ import VisualizerHarmonyOverlay from './VisualizerHarmonyOverlay';
 import { useGraphicsStageProbe } from '../../hooks/useGraphicsStageProbe';
 import { getRearSafeInset } from '../../utils/visualizerSurface';
 import { RearStageReadingProvider } from './RearStageReadingArea';
+import { StageRenderBoundary, StageRenderCommit } from './StageRenderLifecycle';
 
 interface VisualizerRendererProps extends VisualizerSharedProps {
     mode: VisualizerMode;
+    surfaceRequest?: number;
+    onSurfaceReady?: () => void;
+    onSurfaceError?: () => void;
 }
 
-const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, ...props }) => {
+const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, surfaceRequest, onSurfaceReady, onSurfaceError, ...props }) => {
     useGraphicsStageProbe(mode,props);
     useStageQualityMonitor(mode, props.isPreviewMode, props.paused || props.staticMode);
     /* eslint-disable-next-line no-warning-comments -- @AI: KEEP THIS EXACTLY AS IS */
@@ -36,6 +40,7 @@ const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, ...props 
               */}
             <React.Suspense fallback={null}>
                 {getVisualizerRegistryEntry(mode).render(resolvedProps)}
+                <StageRenderCommit ready={onSurfaceReady} request={surfaceRequest} />
             </React.Suspense>
             <VisualizerHarmonyOverlay
                 currentTime={resolvedProps.currentTime}
@@ -54,10 +59,13 @@ const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, ...props 
             />
         </>
     );
-    const rearSafe = resolvedProps.rearSafeArea ?? getRearSafeInset();
-    return rearSafe && (mode === 'nebbia' || mode === 'machi')
-        ? <RearStageReadingProvider key={mode} area={rearSafe}>{content}</RearStageReadingProvider>
+    const guardedContent = surfaceRequest !== undefined
+        ? <StageRenderBoundary request={surfaceRequest} failed={onSurfaceError}>{content}</StageRenderBoundary>
         : content;
+    const rearSafe = resolvedProps.rearSafeArea ?? getRearSafeInset();
+    return rearSafe && (mode === 'nebbia' || mode === 'machi' || mode === 'metaphor')
+        ? <RearStageReadingProvider key={mode} area={rearSafe}>{guardedContent}</RearStageReadingProvider>
+        : guardedContent;
 };
 
 // Transport/chrome changes must not rebuild unchanged lyric renderer props.

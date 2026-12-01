@@ -14,6 +14,7 @@ import { useStableNativeData } from './useStableNativeData';
 import { sameNativeEnvelope } from '../utils/nativePacketData';
 import {flushNativeShellRoute} from '../services/nativeShellCommit';
 import { refreshNativeSettingsDocument, settingsDiagnostic } from '../services/settingsDiagnostics';
+import { useAppViewStore } from '../stores/useAppViewStore';
 
 /**
  * 跨挂载单调 revision（2026-11-05 入场错位专项）：原生 ChromeFrameOrder 的墓碑按
@@ -78,10 +79,12 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             setReady(value); latest.current.onReady?.(value);
         };
         const remove = () => nativePages.pageRemove({ id, session }).catch(() => {});
+        const behindPlayer = () => NATIVE_FIRST && (id === 'search' || id === 'collection') && useAppViewStore.getState().view === 'player';
         const measure = () => {
             const measuredAt=performance.timeOrigin+performance.now();
             frame = 0; if (disposed || !started) return;
-            if(!isMainStageActive())return;
+            // Keep the existing adapter alive. The native underlay owns pixels while the player covers it.
+            if(!isMainStageActive() || behindPlayer())return;
             flushNativeShellRoute();
             // 极简入场窗口（路由已指向 stage、呈现为 minimal）：首页此刻正被原生页整块举着，
             // 等极简页 360ms 上滑盖住。这里任何 ownership 翻转都会把 WebView 回退副本挂回来
@@ -102,6 +105,10 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             const current = latest.current, rect = node.getBoundingClientRect(), style = getComputedStyle(node);
             // 页面声明数据未就绪：不发空态包顶掉缓存页，也不翻转 ready —— 原生保持现状。
             if(!current.model)return;
+            // CSS can still be hiding the home host when the shell has already returned.
+            // The next measurable frame resumes the same session; never publish player geometry.
+            if (NATIVE_FIRST && id === 'collection' &&
+                (style.visibility === 'hidden' || rect.width === 0 || rect.height === 0)) return;
             // A document capture and its key are one model. Never publish a header-only
             // settings/index substitute between the two layout-effect passes.
             if(current.model.key.startsWith('settings:document:')&&!current.model.document)return;
@@ -109,7 +116,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
                 && window.matchMedia('(min-width:840px) and (min-height:480px) and (orientation:landscape)').matches
                 && document.documentElement.dataset.nativeRoute === 'collection';
             const enabled = current.active && isMainStageActive() && (NATIVE_FIRST&&id==='collection'||padLibrary||!node.closest('[inert]'))
-                && (padLibrary||style.visibility !== 'hidden'||node.dataset.nativeDocumentRoot==='true') && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+                && (padLibrary||style.visibility !== 'hidden'||node.dataset.nativeDocumentRoot==='true'||(NATIVE_FIRST&&id==='settings')) && style.display !== 'none' && rect.width > 0 && rect.height > 0;
             const safeTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--folia-main-inset-top')) || 0;
             const safeBottom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--folia-main-inset-bottom')) || 0;
             const packet = { id, session, generation, enabled, left: rect.left, top: rect.top, width: rect.width,
@@ -148,11 +155,18 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             // Register actions before exposing new controls; a first tap must have a listener.
             listener = await nativePages.addListener('pageAction', event => {
                 const current = latest.current;
-                if(disposed||!current.active||event.id!==id)return;
+                if(disposed||!current.active||event.id!==id||behindPlayer())return;
                 if(event.action==='__refresh'){
                     last=undefined;refreshNativeSettingsDocument(event.text??'native-stale-presentation');schedule();return;
                 }
-                const reason=event.session!==session?'session-mismatch':event.key!==current.model?.key?'key-mismatch':node.dataset.nativePage!=='true'?'ownership-mismatch':!current.actions[event.action]?'unknown-control':'';
+                if(id==='settings'&&event.action==='__splitSelect'){
+                    if(document.documentElement.dataset.nativeShellRouting==='true')return;
+                    noteUiInteraction();
+                    current.actions.__splitSelect?.({ text: event.text, value: event.value });
+                    return;
+                }
+                const bypassSessionMatch = id === 'settings' && event.action === 'close';
+                const reason=(!bypassSessionMatch&&event.session!==session)?'session-mismatch':(!bypassSessionMatch&&event.key!==current.model?.key)?'key-mismatch':node.dataset.nativePage!=='true'?'ownership-mismatch':!current.actions[event.action]?'unknown-control':'';
                 settingsDiagnostic(reason?'action-rejected':'action-accepted',{id,session,key:current.model?.key??'',eventSession:event.session,eventKey:event.key,control:event.action,route:document.documentElement.dataset.nativeRoute,navigation:document.documentElement.dataset.nativeNavigation,reason});
                 if(reason){last=undefined;refreshNativeSettingsDocument(reason);schedule();return;}
                 noteUiInteraction();

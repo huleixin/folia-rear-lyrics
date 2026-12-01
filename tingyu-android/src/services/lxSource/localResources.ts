@@ -6,8 +6,26 @@ import { parseLyricsAsync } from '../../utils/lyrics/workerClient';
 import { withLxRuntime } from './session';
 import { validateRemoteUrl } from './contract';
 import { noteLx, classifyLx } from './diagnostics';
+import { isAndroidNativeRuntime } from '../../utils/platform';
+import { lxHttp } from './http';
 
 // src/services/lxSource/localResources.ts
+async function resolveCover(value: string): Promise<string | null> {
+    const url = validateRemoteUrl(value);
+    if (!isAndroidNativeRuntime()) return url;
+    const response = await lxHttp(url, { binary: true, timeout: 5000 }, new AbortController().signal);
+    const type = Object.entries(response.headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1]
+        .split(';')[0].trim().toLowerCase();
+    if (response.statusCode !== 200 || !type || !['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(type)
+        || !Array.isArray(response.body) || response.body.length === 0) return null;
+    const bytes = Uint8Array.from(response.body);
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    return `data:${type};base64,${btoa(binary)}`;
+}
+
 /** Optional fallback for local files. No file path, file bytes, or application credentials leave the host. */
 export async function resolveLxLocalResources(song:SongResult,needs:{lyric:boolean;pic:boolean}):Promise<{lyrics:LyricData|null;coverUrl:string|null}> {
     const empty={lyrics:null,coverUrl:null};
@@ -25,7 +43,7 @@ export async function resolveLxLocalResources(song:SongResult,needs:{lyric:boole
             }catch(error){noteLx('local-lyric',classifyLx(error),error);}
         }
         if(needs.pic&&actions.includes('pic')){
-            try{const value=await active.request({source:'local',action:'pic',info:{musicInfo}});current();if(typeof value==='string')coverUrl=validateRemoteUrl(value);}catch(error){noteLx('local-pic',classifyLx(error),error);}
+            try{const value=await active.request({source:'local',action:'pic',info:{musicInfo}});current();if(typeof value==='string')coverUrl=await resolveCover(value);}catch(error){noteLx('local-pic',classifyLx(error),error);}
         }
         current();return {lyrics,coverUrl};
     })??empty;}catch(error){noteLx('local-resource',classifyLx(error),error);return empty;}

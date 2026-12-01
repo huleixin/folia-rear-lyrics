@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -8,8 +9,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.animation.animateBounds
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,38 +32,66 @@ import kotlin.math.max
 // Rich form controls share TySettings spacing/palette. Only the existing Folia renderer
 // remains a browser island, placed and clipped using native layout evidence.
 internal val LocalSettingsPreviewViewport = staticCompositionLocalOf { Rect(0f, 0f, Float.MAX_VALUE, Float.MAX_VALUE) }
+internal val LocalSettingsPreviewOrigin = staticCompositionLocalOf<(() -> Offset)?> { null }
 
-@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsOrder(theme: TyPanelTheme, node: TySettingNode, onAction: PageAction, showTitle: Boolean = true) {
-    val reduced = LocalLiquidReduced.current
-    androidx.compose.ui.layout.LookaheadScope {
-        Column(Modifier.fillMaxWidth()) {
-            if (showTitle) Text(node.title, color = theme.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 10.dp))
-            node.options.forEachIndexed { index, option ->
-                androidx.compose.runtime.key(option.value) {
-                    val placement = if (reduced) Modifier else Modifier.animateBounds(this@LookaheadScope,
-                        boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                            androidx.compose.animation.core.spring(dampingRatio = TingYuMotion.PanelDamping, stiffness = TingYuMotion.PanelStiffness)
-                        })
-                    Box(placement) {
-                        SettingsItem(theme, "${index + 1}. ${option.label}", trailing = {
-                            Row {
-                                listOf(-1 to node.placeholder, 1 to node.confirmLabel).forEach { (direction, label) ->
-                                    val target = index + direction
-                                    val enabled = !node.disabled && target in node.options.indices
-                                    Box(Modifier.size(44.dp).semantics { contentDescription = "$label ${option.label}" }
-                                        .chromeClickable(enabled = enabled, role = Role.Button) {
-                                            val order = node.options.map { it.value }.toMutableList()
-                                            java.util.Collections.swap(order, index, target)
-                                            onAction(TySettingEvent.action(node.action), org.json.JSONArray(order).toString(), 0.0)
-                                        }, contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                        PageIcon(if (direction < 0) "chevron-up" else "chevron-down", if (enabled) theme.accent else theme.muted.copy(alpha = .3f), Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        })
+    if (node.inputType == "inline-order") {
+        val data = org.json.JSONArray().apply { node.options.forEachIndexed { index, option ->
+            put(JSONObject().put("id",option.value).put("label",option.label).put("status",option.subtitle))
+        } }
+        DiscoverySourceOrder(theme,node.copy(title="",value=data.toString()),onAction)
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    var draft by remember(node.options) { mutableStateOf(node.options) }
+    SettingsAction(theme, node.title,
+        hint=node.options.take(3).joinToString(" → "){it.label} + if(node.options.size>3)" …"else"",
+        detail = "", enabled = !node.disabled) {
+        draft = node.options; open = true
+    }
+    if (open) androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = { open = false }, containerColor = theme.surface,
+    ) {
+        val scroll = androidx.compose.foundation.rememberScrollState()
+        var bounds by remember { mutableStateOf(Rect.Zero) }
+        Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).onGloballyPositioned { bounds = it.boundsInWindow() }) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(node.title, color = theme.text, fontSize = 18.sp)
+                if (node.detail.startsWith("[")) androidx.compose.material3.TextButton(onClick = {
+                    runCatching { val defaults = org.json.JSONArray(node.detail)
+                        draft = (0 until defaults.length()).mapNotNull { i -> node.options.find { it.value == defaults.optString(i) } }
                     }
+                }) { Text("恢复默认", color = theme.accent) }
+            }
+            if (node.options.all { it.label.startsWith(".") })
+                Text(".fia · 固定最高优先级 🔒", color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalSettingsScrollState provides scroll,
+                LocalSettingsPreviewViewport provides bounds,
+                LocalSettingsPreviewOrigin provides null,
+            ) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(scroll)) {
+                    val data = org.json.JSONArray().apply { draft.forEachIndexed { index, option ->
+                        put(JSONObject().put("id", option.value).put("label", option.label).put("status",option.subtitle))
+                    } }
+                    DiscoverySourceOrder(theme, node.copy(value = data.toString())) { _, text, _ ->
+                        runCatching { val order = org.json.JSONArray(text)
+                            val next = (0 until order.length()).mapNotNull { i -> draft.find { it.value == order.optString(i) } }
+                            if (next.size == draft.size && next.distinctBy { it.value }.size == draft.size) draft = next
+                        }
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SettingsAction(theme, "完成") {
+                    onAction(TySettingEvent.action(node.action), org.json.JSONArray(draft.map { it.value }).toString(), 0.0)
+                    open = false
                 }
             }
         }
@@ -114,7 +145,8 @@ internal fun SettingsImage(node: TySettingNode) {
 internal fun SettingsPreview(node: TySettingNode, onAction: PageAction) {
     val scale = LocalDensity.current.density
     val liveEnabled = LocalSettingsTraceIdentity.current.liveEnabled
-    val viewport = LocalSettingsPreviewViewport.current
+    val baseViewport = LocalSettingsPreviewViewport.current
+    val readOrigin = LocalSettingsPreviewOrigin.current
     val cutouts = LocalSettingsPreviewCutouts.current
     val lastPacket = remember(node.id) { arrayOf<String?>(null) }
     val lastVisible = remember(node.id) { arrayOf<Boolean?>(null) }
@@ -122,6 +154,8 @@ internal fun SettingsPreview(node: TySettingNode, onAction: PageAction) {
     val latestAction by rememberUpdatedState(onAction)
     Canvas(Modifier.fillMaxWidth().height(node.min.coerceIn(132f, 460f).dp)
         .onGloballyPositioned { coordinates ->
+            val origin = readOrigin?.invoke() ?: Offset.Zero
+            val viewport = baseViewport.translate(origin)
             val p = coordinates.positionInWindow(); val clipped = coordinates.boundsInWindow()
             val height = coordinates.size.height.toFloat()
             val bounds = Rect(p.x, p.y, p.x + coordinates.size.width, p.y + height)

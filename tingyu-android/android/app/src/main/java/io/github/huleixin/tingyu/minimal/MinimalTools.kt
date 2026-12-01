@@ -10,14 +10,134 @@ import org.json.JSONObject
 // 与 [MinimalQueue] 同一哲学：状态真身在 JS 的 store 里，这里解析的只是一份带版本号的
 // 快照；行内动作经命令总线发回 JS，由原来的处理器执行。原生不复制任何业务规则。
 
+/** 音质选项条目。 */
+data class MinimalQualityOption(
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val dimension: String = "conventional",
+    val availability: String = "available",
+    val availabilityText: String = "",
+    val selectable: Boolean = true,
+)
+
 /** 音质页的投影。 */
 data class MinimalQualityState(
     val current: String = "",
     val currentLabel: String = "",
+    val preferredLabel: String = "",
     val actual: String = "",
+    val specs: String = "",
+    val status: String = "",
+    val source: String = "",
+    val reported: String = "",
     val switching: Boolean = false,
+    val downgraded: Boolean = false,
+    val notice: String = "",
     val error: String = "",
     val local: Boolean = false,
+    val options: List<MinimalQualityOption> = emptyList(),
+    val originalSource: String = "",
+    val songTitle: String = "",
+    val attempts: List<String> = emptyList(),
+    val sourceChoices: List<Pair<String, String>> = emptyList(),
+    val searchingSources: Boolean = false,
+)
+
+data class MinimalSoundscapeCard(
+    val id: String,
+    val name: String,
+    val englishName: String,
+    val accentHint: String,
+    val tagline: String,
+)
+
+data class MinimalUserRecipeItem(
+    val id: String,
+    val name: String,
+)
+
+data class MinimalAiSimplePreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+)
+
+data class MinimalAiFeedbackOption(
+    val id: String,
+    val label: String,
+)
+
+data class MinimalAiTunerState(
+    val mode: String = "simple",
+    val busy: Boolean = false,
+    val testMode: Boolean = true,
+    val activeSimplePresetId: String = "",
+    val lastPrompt: String = "",
+    val explanation: String = "",
+    val error: String = "",
+    val notice: String = "",
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val hasRecipe: Boolean = false,
+    val abActive: Boolean = false,
+    val abSlot: String = "A",
+    val abWinner: String = "",
+    val abSummaryA: String = "",
+    val abSummaryB: String = "",
+    val simplePresets: List<MinimalAiSimplePreset> = emptyList(),
+    val feedbackOptions: List<MinimalAiFeedbackOption> = emptyList(),
+    val preferCloudAi: Boolean = false,
+    val cloudAvailable: Boolean = false,
+    val cloudReason: String = "",
+    val sourceLabel: String = "",
+    val recipeName: String = "",
+    val currentEntryId: String = "",
+    val aiCallsRemaining: Int = 0,
+    val followUpSuggestions: List<String> = emptyList(),
+)
+
+data class MinimalProEntitlementState(
+    val tier: String = "free",
+    val isPro: Boolean = false,
+    val isLifetime: Boolean = false,
+    val proExpiresAt: Long = 0L,
+    val aiCallsRemaining: Int = 0,
+    val paidAiCallsRemaining: Int = 0,
+    val promoAiCallsRemaining: Int = 0,
+    val promoExpiresAt: Long = 0L,
+    val entitlementSource: String = "free",
+    val isInternalTester: Boolean = false,
+    val hasBoundDevice: Boolean = false,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val error: String = "",
+    val recoveryCode: String = "",
+)
+
+/** 限免体验活动状态（完全由服务端 D1 驱动，关闭时不显示活动入口；未发布预览仅授权测试/指定内测设备可见）。 */
+data class MinimalPromoCampaignState(
+    val visible: Boolean = false,
+    val active: Boolean = false,
+    val claimed: Boolean = false,
+    val isPreview: Boolean = false,
+    val soldOut: Boolean = false,
+    val aiEnabled: Boolean = false,
+    val claimPaused: Boolean = false,
+    val campaignId: String = "",
+    val name: String = "",
+    val subtitle: String = "",
+    val description: String = "",
+    val maxClaims: Int = 0,
+    val claimedCount: Int = 0,
+    val remainingClaims: Int = 0,
+    val trialDays: Int = 7,
+    val aiCallsPerClaim: Int = 2,
+    val startsAt: Long = 0L,
+    val endsAt: Long = 0L,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val error: String = "",
 )
 
 /** 效果器页的投影。 */
@@ -27,6 +147,17 @@ data class MinimalEffectsState(
     val gains: List<Int> = List(10) { 0 },
     /** 与 JS `AUDIO_EFFECT_CONTROLS` 同序：highpass lowpass drive crush wow noise width space punch。 */
     val effectValues: List<Float> = List(9) { 0f },
+    val activeRecipeId: String = "builtin-flat",
+    val activeIntensity: Float = 1f,
+    val styleMode: String = "natural",
+    val vintageVinylNoise: Boolean = false,
+    val headroomDb: Float = 0f,
+    val bypass: Boolean = false,
+    val officialSoundscapes: List<MinimalSoundscapeCard> = emptyList(),
+    val userRecipes: List<MinimalUserRecipeItem> = emptyList(),
+    val aiTuner: MinimalAiTunerState = MinimalAiTunerState(),
+    val pro: MinimalProEntitlementState = MinimalProEntitlementState(),
+    val promo: MinimalPromoCampaignState = MinimalPromoCampaignState(),
 )
 
 /** 歌词工具页的投影。 */
@@ -92,13 +223,46 @@ data class MinimalTools(
             val lyricsJson = value.optJSONObject("lyrics")
             val lxJson = value.optJSONObject("lx")
             if (qualityJson == null || effectsJson == null || lyricsJson == null || lxJson == null) return null
+            val optionsJson = qualityJson.optJSONArray("options")
+            val parsedOptions = if (optionsJson != null) {
+                (0 until optionsJson.length()).mapNotNull { idx ->
+                    val item = optionsJson.optJSONObject(idx) ?: return@mapNotNull null
+                    val optId = item.optString("id", "").take(32)
+                    val optLabel = item.optString("label", "").take(32)
+                    if (optId.isEmpty() || optLabel.isEmpty()) return@mapNotNull null
+                    MinimalQualityOption(
+                        id = optId,
+                        label = optLabel,
+                        subtitle = item.optString("subtitle", "").take(80),
+                        dimension = item.optString("dimension", "conventional").take(24),
+                        availability = item.optString("availability", "available").take(32),
+                        availabilityText = item.optString("availabilityText", "").take(48),
+                        selectable = item.optBoolean("selectable", true),
+                    )
+                }
+            } else emptyList()
             val quality = MinimalQualityState(
                 current = qualityJson.optString("current", ""),
                 currentLabel = qualityJson.optString("currentLabel", ""),
+                preferredLabel = qualityJson.optString("preferredLabel", ""),
                 actual = qualityJson.optString("actual", ""),
+                specs = qualityJson.optString("specs", "").take(120),
+                status = qualityJson.optString("status", "").take(120),
+                source = qualityJson.optString("source", "").take(60),
+                originalSource = qualityJson.optString("originalSource").take(120),
+                songTitle = qualityJson.optString("songTitle").take(200),
+                attempts = qualityJson.optJSONArray("attempts")?.let { list -> (0 until minOf(list.length(), 12)).map { list.optString(it).take(180) } }.orEmpty(),
+                sourceChoices = qualityJson.optJSONArray("choices")?.let { list -> (0 until minOf(list.length(), 16)).mapNotNull {
+                    list.optJSONObject(it)?.let { item -> item.optString("key").take(180) to item.optString("label").take(120) }
+                } }.orEmpty(),
+                searchingSources = qualityJson.optBoolean("searchingSources"),
+                reported = qualityJson.optString("reported", "").take(32),
                 switching = qualityJson.optBoolean("switching", false),
+                downgraded = qualityJson.optBoolean("downgraded", false),
+                notice = qualityJson.optString("notice", "").take(160),
                 error = qualityJson.optString("error", ""),
                 local = qualityJson.optBoolean("local", false),
+                options = parsedOptions,
             )
             val gains = JSONArray()
             (0 until 10).forEach { index -> gains.put(effectsJson.optJSONArray("gains")?.optInt(index, 0) ?: 0) }
@@ -108,11 +272,149 @@ data class MinimalTools(
                 val key = EFFECT_KEYS[index]
                 effectValues.put((effectsRaw?.optDouble(key, 0.0) ?: 0.0).toFloat())
             }
+            val officialList = ArrayList<MinimalSoundscapeCard>()
+            val officialRaw = effectsJson.optJSONArray("officialSoundscapes")
+            if (officialRaw != null) {
+                (0 until officialRaw.length()).forEach { index ->
+                    val row = officialRaw.optJSONObject(index) ?: return@forEach
+                    officialList += MinimalSoundscapeCard(
+                        id = row.optString("id", ""),
+                        name = row.optString("name", ""),
+                        englishName = row.optString("englishName", ""),
+                        accentHint = row.optString("accentHint", ""),
+                        tagline = row.optString("tagline", ""),
+                    )
+                }
+            }
+            val userRecipeList = ArrayList<MinimalUserRecipeItem>()
+            val userRaw = effectsJson.optJSONArray("userRecipes")
+            if (userRaw != null) {
+                (0 until userRaw.length()).forEach { index ->
+                    val row = userRaw.optJSONObject(index) ?: return@forEach
+                    userRecipeList += MinimalUserRecipeItem(
+                        id = row.optString("id", ""),
+                        name = row.optString("name", ""),
+                    )
+                }
+            }
+            val aiJson = effectsJson.optJSONObject("aiTuner")
+            val aiPresets = ArrayList<MinimalAiSimplePreset>()
+            val aiPresetsRaw = aiJson?.optJSONArray("simplePresets")
+            if (aiPresetsRaw != null) {
+                (0 until aiPresetsRaw.length()).forEach { index ->
+                    val row = aiPresetsRaw.optJSONObject(index) ?: return@forEach
+                    aiPresets += MinimalAiSimplePreset(
+                        id = row.optString("id", ""),
+                        title = row.optString("title", ""),
+                        subtitle = row.optString("subtitle", ""),
+                    )
+                }
+            }
+            val aiFeedbacks = ArrayList<MinimalAiFeedbackOption>()
+            val aiFeedbacksRaw = aiJson?.optJSONArray("feedbackOptions")
+            if (aiFeedbacksRaw != null) {
+                (0 until aiFeedbacksRaw.length()).forEach { index ->
+                    val row = aiFeedbacksRaw.optJSONObject(index) ?: return@forEach
+                    aiFeedbacks += MinimalAiFeedbackOption(
+                        id = row.optString("id", ""),
+                        label = row.optString("label", ""),
+                    )
+                }
+            }
+            val aiFollowUps = ArrayList<String>()
+            val aiFollowUpsRaw = aiJson?.optJSONArray("followUpSuggestions")
+            if (aiFollowUpsRaw != null) {
+                (0 until aiFollowUpsRaw.length()).forEach { index ->
+                    val txt = aiFollowUpsRaw.optString(index, "").trim()
+                    if (txt.isNotEmpty()) aiFollowUps += txt
+                }
+            }
+            val aiTunerState = MinimalAiTunerState(
+                mode = aiJson?.optString("mode", "simple") ?: "simple",
+                busy = aiJson?.optBoolean("busy", false) ?: false,
+                testMode = aiJson?.optBoolean("testMode", true) ?: true,
+                activeSimplePresetId = aiJson?.optString("activeSimplePresetId", "") ?: "",
+                lastPrompt = aiJson?.optString("lastPrompt", "") ?: "",
+                explanation = aiJson?.optString("explanation", "") ?: "",
+                error = aiJson?.optString("error", "") ?: "",
+                notice = aiJson?.optString("notice", "") ?: "",
+                canUndo = aiJson?.optBoolean("canUndo", false) ?: false,
+                canRedo = aiJson?.optBoolean("canRedo", false) ?: false,
+                hasRecipe = aiJson?.optBoolean("hasRecipe", false) ?: false,
+                abActive = aiJson?.optBoolean("abActive", false) ?: false,
+                abSlot = aiJson?.optString("abSlot", "A") ?: "A",
+                abWinner = aiJson?.optString("abWinner", "") ?: "",
+                abSummaryA = aiJson?.optString("abSummaryA", "") ?: "",
+                abSummaryB = aiJson?.optString("abSummaryB", "") ?: "",
+                simplePresets = aiPresets,
+                feedbackOptions = aiFeedbacks,
+                preferCloudAi = aiJson?.optBoolean("preferCloudAi", false) ?: false,
+                cloudAvailable = aiJson?.optBoolean("cloudAvailable", false) ?: false,
+                cloudReason = aiJson?.optString("cloudReason", "") ?: "",
+                sourceLabel = aiJson?.optString("sourceLabel", "") ?: "",
+                recipeName = aiJson?.optString("recipeName", "") ?: "",
+                currentEntryId = aiJson?.optString("currentEntryId", "") ?: "",
+                aiCallsRemaining = aiJson?.optInt("aiCallsRemaining", 0) ?: 0,
+                followUpSuggestions = aiFollowUps,
+            )
+            val proJson = effectsJson.optJSONObject("pro")
+            val proState = MinimalProEntitlementState(
+                tier = proJson?.optString("tier", "free") ?: "free",
+                isPro = proJson?.optBoolean("isPro", false) ?: false,
+                isLifetime = proJson?.optBoolean("isLifetime", false) ?: false,
+                proExpiresAt = proJson?.optLong("proExpiresAt", 0L) ?: 0L,
+                aiCallsRemaining = proJson?.optInt("aiCallsRemaining", 0) ?: 0,
+                paidAiCallsRemaining = proJson?.optInt("paidAiCallsRemaining", 0) ?: 0,
+                promoAiCallsRemaining = proJson?.optInt("promoAiCallsRemaining", 0) ?: 0,
+                promoExpiresAt = proJson?.optLong("promoExpiresAt", 0L) ?: 0L,
+                entitlementSource = proJson?.optString("entitlementSource", "free") ?: "free",
+                isInternalTester = proJson?.optBoolean("isInternalTester", false) ?: false,
+                hasBoundDevice = proJson?.optBoolean("hasBoundDevice", false) ?: false,
+                busy = proJson?.optBoolean("busy", false) ?: false,
+                notice = proJson?.optString("notice", "") ?: "",
+                error = proJson?.optString("error", "") ?: "",
+                recoveryCode = proJson?.optString("recoveryCode", "") ?: "",
+            )
+            val promoJson = effectsJson.optJSONObject("promo")
+            val promoState = MinimalPromoCampaignState(
+                visible = promoJson?.optBoolean("visible", false) ?: false,
+                active = promoJson?.optBoolean("active", false) ?: false,
+                claimed = promoJson?.optBoolean("claimed", false) ?: false,
+                isPreview = promoJson?.optBoolean("isPreview", false) ?: false,
+                soldOut = promoJson?.optBoolean("soldOut", false) ?: false,
+                aiEnabled = promoJson?.optBoolean("aiEnabled", false) ?: false,
+                claimPaused = promoJson?.optBoolean("claimPaused", false) ?: false,
+                campaignId = promoJson?.optString("campaignId", "") ?: "",
+                name = promoJson?.optString("name", "") ?: "",
+                subtitle = promoJson?.optString("subtitle", "") ?: "",
+                description = promoJson?.optString("description", "") ?: "",
+                maxClaims = promoJson?.optInt("maxClaims", 0) ?: 0,
+                claimedCount = promoJson?.optInt("claimedCount", 0) ?: 0,
+                remainingClaims = promoJson?.optInt("remainingClaims", 0) ?: 0,
+                trialDays = promoJson?.optInt("trialDays", 7) ?: 7,
+                aiCallsPerClaim = promoJson?.optInt("aiCallsPerClaim", 2) ?: 2,
+                startsAt = promoJson?.optLong("startsAt", 0L) ?: 0L,
+                endsAt = promoJson?.optLong("endsAt", 0L) ?: 0L,
+                busy = promoJson?.optBoolean("busy", false) ?: false,
+                notice = promoJson?.optString("notice", "") ?: "",
+                error = promoJson?.optString("error", "") ?: "",
+            )
             val effects = MinimalEffectsState(
                 enabled = effectsJson.optBoolean("enabled", false),
                 preset = effectsJson.optString("preset", "flat"),
                 gains = (0 until 10).map { index -> gains.getInt(index) },
                 effectValues = (0 until 9).map { index -> effectValues.getDouble(index).toFloat() },
+                activeRecipeId = effectsJson.optString("activeRecipeId", "builtin-flat"),
+                activeIntensity = effectsJson.optDouble("activeIntensity", 1.0).toFloat().coerceIn(0f, 1f),
+                styleMode = effectsJson.optString("styleMode", "natural"),
+                vintageVinylNoise = effectsJson.optBoolean("vintageVinylNoise", false),
+                headroomDb = effectsJson.optDouble("headroomDb", 0.0).toFloat(),
+                bypass = effectsJson.optBoolean("bypass", false),
+                officialSoundscapes = officialList,
+                userRecipes = userRecipeList,
+                aiTuner = aiTunerState,
+                pro = proState,
+                promo = promoState,
             )
             val sources = ArrayList<Pair<String, String>>()
             val sourcesRaw = lyricsJson.optJSONArray("sources")

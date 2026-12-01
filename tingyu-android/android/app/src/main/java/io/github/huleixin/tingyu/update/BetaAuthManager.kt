@@ -3,6 +3,7 @@ package io.github.huleixin.tingyu.update
 import android.content.Context
 import android.os.Build
 import io.github.huleixin.tingyu.BuildConfig
+import io.github.huleixin.tingyu.pro.addEntitlementVersionOverride
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,13 +37,26 @@ class BetaAuthManager(
     }
 
     sealed class PrivatePolicyResult {
-        data class Success(val nodeId: String, val rawJson: String) : PrivatePolicyResult()
+        data class Success(
+            val nodeId: String,
+            val rawJson: String,
+            val extraPrimaryMirror: DownloadMirror? = null,
+        ) : PrivatePolicyResult()
         data class NoPublishedPolicy(val nodeId: String, val code: String = "policy_not_published") : PrivatePolicyResult()
         data class Revoked(val code: String) : PrivatePolicyResult()
         data class AuthFailure(val code: String, val httpStatus: Int) : PrivatePolicyResult()
         data class ServiceError(val reason: String, val httpStatus: Int) : PrivatePolicyResult()
         data class NetworkError(val reason: String) : PrivatePolicyResult()
     }
+
+    data class PrivateAnnouncementsResult(
+        val ok: Boolean,
+        val nodeId: String = "",
+        val nodeLabel: String = "",
+        val feedRawJson: String = "",
+        val deviceId: String = "",
+        val revoked: Boolean = false,
+    )
 
     private val revocationCodes = setOf(
         "not_authorized",
@@ -75,10 +89,12 @@ class BetaAuthManager(
         }
         val installId = store.getOrCreateBetaInstallId()
         val spki = store.getOrCreateDevicePublicKeySpki()
+        val encSpki = store.getOrCreateDeviceEncPublicKeySpki()
         val payload = JSONObject().apply {
             put("code", trimmed)
             put("installId", installId)
             put("publicKeySpki", spki)
+            put("encPublicKeySpki", encSpki)
             put("deviceModel", Build.MODEL ?: "")
             put("androidVersion", Build.VERSION.RELEASE ?: "")
             put("appVersionName", BuildConfig.VERSION_NAME)
@@ -142,6 +158,7 @@ class BetaAuthManager(
             put("appVersionName", BuildConfig.VERSION_NAME)
             put("appVersionCode", BuildConfig.VERSION_CODE)
             put("activeChannel", activeChannel)
+            put("encPublicKeySpki", store.getOrCreateDeviceEncPublicKeySpki())
         }.toString()
 
         var lastReason = "network_error"
@@ -199,6 +216,7 @@ class BetaAuthManager(
             put("appVersionName", BuildConfig.VERSION_NAME)
             put("appVersionCode", BuildConfig.VERSION_CODE)
             put("activeChannel", activeChannel)
+            put("encPublicKeySpki", store.getOrCreateDeviceEncPublicKeySpki())
         }.toString()
 
         var lastReason = "network_error"
@@ -238,6 +256,83 @@ class BetaAuthManager(
         lastAuthFailure ?: lastServiceError ?: PrivatePolicyResult.NetworkError(lastReason)
     }
 
+    suspend fun fetchPrivateBetaAnnouncements(
+        baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
+    ): PrivateAnnouncementsResult = withContext(Dispatchers.IO) {
+        val current = store.loadAuthorization() ?: return@withContext PrivateAnnouncementsResult(ok = false)
+        val now = System.currentTimeMillis()
+        if (current.expiresAtMs > 0L && current.expiresAtMs <= now) {
+            return@withContext PrivateAnnouncementsResult(ok = false, revoked = true)
+        }
+        val cnbEnv = fetchCnbVaultEnvelope(current.deviceId, announcementsOnly = true)
+            ?: fetchCnbVaultEnvelope(current.deviceId)
+        if (cnbEnv?.optString("status") == "revoked") {
+            return@withContext PrivateAnnouncementsResult(ok = false, revoked = true)
+        }
+
+        fun verifiedResult(feedObj: JSONObject?, nodeId: String, nodeLabel: String): Pair<Long, PrivateAnnouncementsResult>? {
+            val raw = feedObj?.toString() ?: return null
+            val verified = AnnouncementPolicy.verifyFeed(raw) as? AnnouncementPolicy.FeedVerifyResult.Valid ?: return null
+            val feed = verified.feed
+            if (feed.channel != "private_beta" || feed.expiresAtEpochMs <= now) return null
+            return feed.feedRevision to PrivateAnnouncementsResult(ok = true, nodeId = nodeId,
+                nodeLabel = nodeLabel, feedRawJson = raw, deviceId = current.deviceId)
+        }
+        val best = verifiedResult(cnbEnv?.optJSONObject("announcementsFeed"), "cnb-beta-primary", "CNB 国内加速")
+        val installId = store.getOrCreateBetaInstallId()
+        val body = JSONObject().apply {
+            put("installId", installId)
+            put("appVersionName", BuildConfig.VERSION_NAME)
+            put("appVersionCode", BuildConfig.VERSION_CODE)
+            put("activeChannel", "private_beta")
+            put("encPublicKeySpki", store.getOrCreateDeviceEncPublicKeySpki())
+        }.toString()
+        for (base in baseUrls) {
+            if (!isAllowedBaseUrl(base)) continue
+            val req = buildSignedBetaRequest(base, "/api/beta/announcements", body, installId, current.deviceToken)
+            try {
+                httpClient.newCall(req).execute().use { res ->
+                    val obj = JSONObject(res.body?.string().orEmpty())
+                    if (!res.isSuccessful) {
+                        if (obj.optString("error") in setOf("beta_revoked", "beta_expired", "beta_unauthorized", "beta_token_invalid")) {
+                            return@withContext PrivateAnnouncementsResult(ok = false, revoked = true)
+                        }
+                        return@use
+                    }
+                    if (obj.optString("deviceId") != current.deviceId) return@use
+                    val cf = verifiedResult(obj.optJSONObject("feed"), "cf-beta-backup", "Cloudflare 备用节点")
+                    if (cf != null) {
+                        val preferred = best?.takeIf { it.first >= cf.first } ?: cf
+                        return@withContext preferred.second
+                    }
+                }
+            } catch (_: Exception) { }
+        }
+        best?.second ?: PrivateAnnouncementsResult(ok = false, deviceId = current.deviceId)
+    }
+
+    private fun fetchCnbVaultEnvelope(deviceId: String, announcementsOnly: Boolean = false): JSONObject? {
+        if (BuildConfig.DEBUG && BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.isNotBlank()) return null
+        val url = UpdateTrustAnchors.betaVaultEnvelopeUrl(deviceId, announcementsOnly)
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
+            .header("User-Agent", "Tingyu-Android-BetaVault/1.0")
+            .build()
+        return try {
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val raw = res.body?.string().orEmpty()
+                if (raw.isBlank()) return null
+                store.decryptBetaVaultEnvelope(raw)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun fetchPrivateBetaHistory(
         currentVersionCode: Long,
         baseUrls: List<String> = UpdateTrustAnchors.betaBaseUrls(),
@@ -274,6 +369,7 @@ class BetaAuthManager(
                                 gitCommit = obj.optString("gitCommit", ""),
                                 publishedAt = obj.optString("publishedAt", "").take(10),
                                 releaseNotes = notes,
+                                richNotes = RichTextParser.parse(obj.optJSONObject("richNotes")),
                                 isCurrentInstalled = vCode == currentVersionCode,
                             )
                         )
@@ -305,6 +401,32 @@ class BetaAuthManager(
             }
         }
         store.clearAuthorization()
+    }
+
+    internal suspend fun callSharedAi(path: String, payload: JSONObject, baseUrls: List<String>): JSONObject = withContext(Dispatchers.IO) {
+        require(path in setOf("/api/ai/tuner", "/api/ai/tuner/status", "/api/ai/palette"))
+        val record = store.loadAuthorization()?.takeIf { it.isCurrentlyValid() }
+            ?: return@withContext JSONObject().put("ok", false).put("code", "unauthorized").put("message", "当前设备没有可用的云端 AI 权益")
+        val installId = store.getOrCreateBetaInstallId()
+        val body = JSONObject(payload.toString()).put("installId", installId).toString()
+        var lastServerError: JSONObject? = null
+        for (origin in baseUrls.filter(::isAllowedBaseUrl)) {
+            val outcome = runCatching {
+                val req = buildSignedBetaRequest(origin, path, body, installId, record.deviceToken).newBuilder()
+                    .addEntitlementVersionOverride(origin).build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val parsed = if (raw.isNotBlank()) JSONObject(raw) else null
+                    resp.code to parsed
+                }
+            }.getOrNull() ?: continue
+            val (code, parsed) = outcome
+            if (parsed != null) {
+                if (code < 500) return@withContext parsed
+                lastServerError = parsed
+            }
+        }
+        lastServerError ?: JSONObject().put("ok", false).put("code", "network_error").put("message", "云端 AI 暂不可用，请重试")
     }
 
     private fun buildSignedBetaRequest(

@@ -4,21 +4,20 @@ import android.os.Binder;
 import android.os.Parcel;
 import android.os.RemoteException;
 
-import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Starts, moves, refronts and wakes only Folia's lyrics window through the Shizuku shell process. */
 public final class ShellUserService extends Binder {
-    static final int VERSION = 255;
+    static final int VERSION = 256;
     static final String DESCRIPTOR = "io.github.huleixin.tingyu.REAR_LYRICS_V2";
     static final int TRANSACTION_START = FIRST_CALL_TRANSACTION;
     static final int TRANSACTION_MOVE = FIRST_CALL_TRANSACTION + 1;
@@ -74,7 +73,8 @@ public final class ShellUserService extends Binder {
     static final int TRANSACTION_FRONT_PROBE = FIRST_CALL_TRANSACTION + 9;
     /** HyperOS rear-screen sleep timeout; observed only, never written since 1.3.59. */
     static final String SUBSYSTEM_TIMEOUT_SETTING = "subscreen_display_time";
-    private static final ExecutorService OUTPUT_READER = Executors.newCachedThreadPool();
+    private static final ExecutorService OUTPUT_READER = new ThreadPoolExecutor(0, 4, 30,
+        TimeUnit.SECONDS, new SynchronousQueue<>());
 
     private static final Pattern ROOT_LINE =
         Pattern.compile("^\\s*(?:RootTask|Stack|Task) id=#?(\\d+)\\b.*\\bdisplayId=(\\d+)\\b");
@@ -283,27 +283,38 @@ public final class ShellUserService extends Binder {
 
     /** Runs one command with the historical 10 s cap; returns its exit code and merged output. */
     private Exec exec(String[] command, int cap) {
+        Process process = null;
+        Future<String> output = null;
         try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            Future<String> output = OUTPUT_READER.submit((Callable<String>) () -> {
+            process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            final Process child = process;
+            child.getOutputStream().close();
+            output = OUTPUT_READER.submit(() -> {
                 StringBuilder text = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        if (text.length() < cap) text.append(line).append('\n');
+                try (InputStreamReader reader = new InputStreamReader(child.getInputStream())) {
+                    char[] buffer = new char[4096];
+                    int count;
+                    while (!Thread.currentThread().isInterrupted() && (count = reader.read(buffer)) != -1) {
+                        int kept = Math.min(count, cap - text.length());
+                        if (kept > 0) text.append(buffer, 0, kept);
                     }
                 }
                 return text.toString().trim();
             });
             if (!process.waitFor(10, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
                 return new Exec(-1, "timed out after 10s");
             }
             String result = output.get(2, TimeUnit.SECONDS);
             return new Exec(process.exitValue(), result);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return new Exec(-1, "interrupted");
         } catch (Exception error) {
             String message = error.getMessage();
             return new Exec(-1, message == null ? error.getClass().getSimpleName() : message);
+        } finally {
+            if (process != null && process.isAlive()) process.destroyForcibly();
+            if (output != null) output.cancel(true);
         }
     }
 }

@@ -59,11 +59,49 @@ class DesktopLyricsRenderTest {
         } }
         for (mode in listOf("classic", "glacier-light", "glacier-dark")) {
             compose.runOnIdle { light = mode == "glacier-light"; style = if (mode == "classic") "classic" else "glacier" }
-            compose.onNodeWithText("实验功能 · 默认关闭").assertIsDisplayed(); save("bluetooth-$mode")
-            compose.onNodeWithText("测试当前歌词（3 秒）").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("仅兼容部分车机").performScrollTo()
+            compose.onNodeWithText("车载歌词").assertIsDisplayed()
+            save("bluetooth-$mode")
+            compose.onNodeWithText("设备与帮助").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("高级设置与诊断").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("实验性功能，实际显示效果取决于车机兼容性。").performScrollTo().assertIsDisplayed()
+            compose.runOnIdle { LyricsPreferences.get(compose.activity).update { it.copy(bluetooth = true) } }
+            compose.onNodeWithText("歌词设置").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("歌词同步偏移").performScrollTo().assertIsDisplayed()
+            save("bluetooth-enabled-$mode")
+            compose.runOnIdle { LyricsPreferences.get(compose.activity).update { it.copy(bluetooth = false) } }
         }
     }
+    @Test @Config(sdk=[30]) fun bluetoothDeviceAndDiagnosticsPagesKeepNativeLayout() {
+        compose.setContent {
+            CompositionLocalProvider(LocalInterfacePalette provides InterfacePalette(false, "classic")) {
+                BluetoothLyricsSettingsSheet(compose.activity, {}) {}
+            }
+        }
+        compose.runOnIdle {
+            LyricsPreferences.get(compose.activity).update {
+                it.copy(
+                    bluetooth = true,
+                    device = "",
+                    carProfiles = listOf(CarDeviceProfile(id = "icar", name = "iCAR 03", typeOverride = CarDeviceProfile.TYPE_CAR)),
+                )
+            }
+        }
+        compose.onNodeWithText("iCAR 03").assertIsDisplayed()
+        compose.onNodeWithText("车载设备管理").performClick()
+        compose.onNodeWithText("当前连接设备").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("取消车载设备标记").performScrollTo().assertIsDisplayed()
+        save("bluetooth-devices")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("高级设置与诊断").performClick()
+        compose.onNodeWithText("当前输出协议").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("AVRCP 字段布局").performScrollTo().assertIsDisplayed()
+        save("bluetooth-advanced")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("兼容性与使用帮助").performClick()
+        compose.onNodeWithText("普通蓝牙（AVRCP）").assertIsDisplayed()
+        save("bluetooth-help")
+    }
+
     @Test fun longSplitLinesKeepFullTextAndCompactIconActions() {
         val sentence = "这是一句很长很长的歌词需要跟随演唱进度滚动显示完整内容"
         val s = MinimalPlayerState(

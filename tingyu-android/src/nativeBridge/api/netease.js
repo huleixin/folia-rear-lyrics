@@ -272,15 +272,23 @@ function normalizeLoginInfo(profile, account, body) {
 
 const NETEASE_QUALITY = [
   { level: 'jymaster', br: 999000, label: '超清母带', svip: true, encodeType: 'flac' },
-  { level: 'hires', br: 1999000, label: '高清臻音', svip: true, encodeType: 'flac' },
+  { level: 'dolby', br: 999000, label: '杜比全景声', svip: true, encodeType: 'flac' },
+  { level: 'vivid', br: 999000, label: '臻音全景声', svip: true, encodeType: 'mp3' },
+  { level: 'sky', br: 999000, label: '沉浸环绕声', svip: true, encodeType: 'flac', immerseType: 'c51' },
+  { level: 'jyeffect', br: 999000, label: '高清臻音', svip: true, encodeType: 'flac' },
+  { level: 'hires', br: 1999000, label: 'Hi-Res', svip: true, encodeType: 'flac' },
   { level: 'lossless', br: 999000, label: '无损', svip: false, encodeType: 'flac' },
   { level: 'exhigh', br: 320000, label: '极高', svip: false, encodeType: 'mp3' },
   { level: 'standard', br: 128000, label: '标准', svip: false, encodeType: 'mp3' },
 ];
 
 function normalizeQualityPreference(value) {
-  value = String(value || '').toLowerCase();
+  value = String(value || '').toLowerCase().trim();
   if (value === 'jymaster' || value === 'master' || value === 'svip') return 'jymaster';
+  if (value === 'dolby') return 'dolby';
+  if (value === 'vivid') return 'vivid';
+  if (value === 'sky') return 'sky';
+  if (value === 'jyeffect') return 'jyeffect';
   if (value === 'hires' || value === 'hi-res' || value === 'highres' || value === 'highest') return 'hires';
   if (value === 'lossless' || value === 'flac' || value === 'sq') return 'lossless';
   if (value === 'exhigh' || value === 'high' || value === '320k' || value === 'hq') return 'exhigh';
@@ -289,14 +297,16 @@ function normalizeQualityPreference(value) {
 }
 
 function qualityCandidates(pref) {
-  const order = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
-  const idx = order.indexOf(normalizeQualityPreference(pref));
+  const normalized = normalizeQualityPreference(pref);
+  const linearOrder = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
+  if (['dolby', 'vivid', 'sky', 'jyeffect'].includes(normalized)) {
+    const special = NETEASE_QUALITY.find((q) => q.level === normalized);
+    const fallback = NETEASE_QUALITY.filter((q) => ['hires', 'lossless', 'exhigh', 'standard'].includes(q.level));
+    return special ? [special, ...fallback] : fallback;
+  }
+  const idx = linearOrder.indexOf(normalized);
   const start = idx >= 0 ? idx : 1;
-  return NETEASE_QUALITY.filter((q) => order.indexOf(q.level) >= start);
-}
-
-function hasNeteaseSvip(info) {
-  return !!(info && info.isSvip);
+  return linearOrder.slice(start).map((level) => NETEASE_QUALITY.find((q) => q.level === level)).filter(Boolean);
 }
 
 function extractAccountPayload(body) {
@@ -535,15 +545,14 @@ export async function handleSearch(keywords, limit, cookie, offset) {
 
 export async function handleSongUrl(id, cookie, qualityPreference) {
   cookie = await ensureNeteaseCookieHeader(cookie);
-  const loginInfo = await getLoginInfo(cookie);
-  const svipReady = hasNeteaseSvip(loginInfo);
-  const vipReady = !!(loginInfo.isVip || loginInfo.isSvip);
-  const qualities = qualityCandidates(qualityPreference).filter((q) => !q.svip || svipReady);
+  // Account profile fields can be stale or incomplete. The playback response is the permission check.
+  const qualities = qualityCandidates(qualityPreference);
   // A preview clip is only the last resort: NetEase can answer a high level with freeTrialInfo
   // and still hand out a full URL for a lower level, so keep asking after a trial result.
   let trialFallback = null;
   let lastData = null;
   let lastError = null;
+  let fallbackReason;
   const songId = String(id || '').trim();
   if (!songId) {
     return { url: null, trial: false, playable: false, requestedQuality: normalizeQualityPreference(qualityPreference), reason: 'missing_id' };
@@ -554,10 +563,15 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
       try {
         // Asking for flac while requesting a 320k mp3 level is what pushes NetEase into returning
         // a 30-second trial even though the account can stream that level in full.
-        const v1 = await api('/api/song/enhance/player/url/v1', { ids: `[${songId}]`, level: q.level, encodeType: q.encodeType }, cookie);
+        const payload = { ids: `[${songId}]`, level: q.level, encodeType: q.encodeType };
+        if (q.immerseType) payload.immerseType = q.immerseType;
+        const v1 = await api('/api/song/enhance/player/url/v1', payload, cookie);
         d = v1.data && v1.data[0];
       } catch (err) {
         lastError = err;
+        fallbackReason ||= 'request-failed';
+        // This legacy endpoint only negotiates a bitrate. Use it at lossy tiers.
+        if (q.encodeType === 'flac') continue;
         const legacy = await api('/api/song/enhance/player/url', { ids: `[${songId}]`, br: q.br }, cookie);
         d = legacy.data && legacy.data[0];
       }
@@ -569,43 +583,37 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
           url,
           trial: false,
           playable: true,
-          level: q.level,
-          quality: q.label,
-          format: d.type || 'mp3',
+          level: d.level || null,
+          format: d.type || '',
           br: d.br,
           requestedQuality: normalizeQualityPreference(qualityPreference),
-          loggedIn: loginInfo.loggedIn,
-          vipType: loginInfo.vipType || 0,
-          vipLevel: loginInfo.vipLevel || 'none',
-          isVip: !!loginInfo.isVip,
-          isSvip: !!loginInfo.isSvip,
-          vipLabel: loginInfo.vipLabel || '无VIP',
+          qualityFallbackReason: fallbackReason,
         };
       }
+      if (Number(d?.code) === -110) fallbackReason = 'entitlement';
       if (url && freeTrial && !trialFallback) {
         trialFallback = {
           url,
           trial: true,
           playable: true,
-          level: q.level,
-          quality: q.label,
-          format: d.type || 'mp3',
+          level: d.level || null,
+          format: d.type || '',
           br: d.br,
           requestedQuality: normalizeQualityPreference(qualityPreference),
-          restriction: classifyNeteasePlaybackRestriction(d, loginInfo),
-          loggedIn: loginInfo.loggedIn,
-          vipType: loginInfo.vipType || 0,
-          vipLevel: loginInfo.vipLevel || 'none',
-          isVip: !!loginInfo.isVip,
-          isSvip: !!loginInfo.isSvip,
-          vipLabel: loginInfo.vipLabel || '无VIP',
+          trialData: d,
         };
       }
     } catch (err) {
       lastError = err;
+      fallbackReason ||= 'request-failed';
     }
   }
-  if (trialFallback) return trialFallback;
+  const loginInfo = await getLoginInfo(cookie);
+  const vipReady = !!(loginInfo.isVip || loginInfo.isSvip);
+  if (trialFallback) {
+    const { trialData, ...preview } = trialFallback;
+    return { ...preview, restriction: classifyNeteasePlaybackRestriction(trialData, loginInfo) };
+  }
   const restriction = classifyNeteasePlaybackRestriction(lastData, loginInfo);
   return {
     url: null,

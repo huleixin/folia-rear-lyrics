@@ -20,11 +20,34 @@ export const useBodianLibrary = () => {
                 await clearProviderAccountSnapshot('bodian');
                 return false;
             }
-            store.updateAccount('bodian', { freshness: 'refreshing', error: undefined });
+            const existing = store.accounts.bodian;
+            if (existing?.user) {
+                store.updateAccount('bodian', { freshness: 'refreshing', error: undefined });
+            } else {
+                const cached = await loadProviderAccountSnapshot('bodian').catch(() => null);
+                if (generation.current !== current) return false;
+                if (cached) {
+                    store.updateAccount('bodian', {
+                        status: 'authenticated',
+                        user: cached.user,
+                        collections: cached.collections,
+                        likedSongIds: cached.likedSongIds,
+                        hydration: 'ready',
+                        freshness: 'refreshing',
+                        lastUpdatedAt: cached.savedAt,
+                        error: undefined,
+                    });
+                } else {
+                    store.updateAccount('bodian', { freshness: 'refreshing', error: undefined });
+                }
+            }
+            const hadAuthenticatedUser = Boolean(
+                useOnlineProviderAccountStore.getState().accounts.bodian?.user,
+            );
             const user = await omni.getLoginStatus('bodian');
             if (generation.current !== current) return false;
             if (!user) {
-                store.clearAccount('bodian');
+                store.clearAccount('bodian', hadAuthenticatedUser ? 'auth-required' : undefined);
                 await pendingSave.current.catch(() => {});
                 await clearProviderAccountSnapshot('bodian');
                 return false;

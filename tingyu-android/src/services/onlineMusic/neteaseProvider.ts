@@ -3,6 +3,8 @@ import { neteaseCatalogAudioFields } from './catalogAudioSpecs';
 import { OnlineProviderError } from '../../types/onlineMusic';
 import type {
     AudioQualityPreference,
+    AudioQualityFallbackReason,
+    ReportedAudioQuality,
     MediaId,
     OnlineMusicProvider,
     ProviderCollection,
@@ -41,7 +43,7 @@ import { proxyNativeRemoteAudioUrl } from '../nativeRemoteAudio';
 import { notePlaybackStreamInfo } from '../../utils/mediaDiagnostics';
 import { isConnectionResetMessage, isNetworkFailureMessage } from '../../../shared/networkErrorText.mjs';
 
-// src/services/onlineMusic/neteaseProvider.ts
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 
 export const toNeteaseId = (id: MediaId): number => {
     const numericId = Number(id);
@@ -52,8 +54,24 @@ export const toNeteaseId = (id: MediaId): number => {
 const mapQuality = (quality: AudioQualityPreference): string => {
     if (quality === 'standard') return 'standard';
     if (quality === 'high') return 'exhigh';
+    if (quality === 'master') return 'jymaster';
     return quality;
 };
+
+function returnedNeteaseQuality(level: unknown): ReportedAudioQuality | undefined {
+    switch (level) {
+        case 'standard': return 'standard';
+        case 'higher': case 'exhigh': return 'high';
+        case 'lossless': return 'lossless';
+        case 'hires': return 'hires';
+        case 'jymaster': return 'master';
+        case 'jyeffect': return 'jyeffect';
+        case 'sky': return 'sky';
+        case 'vivid': return 'vivid';
+        case 'dolby': return 'dolby';
+        default: return undefined;
+    }
+}
 
 /** 诊断只回报主机名：播放地址带着签名与 token，整条写进报告没必要。 */
 const mediaHostOf = (url: string): string => {
@@ -405,15 +423,28 @@ export const neteaseProvider: OnlineMusicProvider = {
             return raw ? normalizeNeteaseSong(raw) : null;
         },
         async getAudioSource(song, quality) {
+            const targetQuality = resolvePlatformTargetQuality('netease', quality);
+            const linearTiers: readonly AudioQualityPreference[] = ['master', 'hires', 'lossless', 'high', 'standard'];
+            const tiers: readonly AudioQualityPreference[] = (targetQuality === 'jyeffect' || targetQuality === 'sky' || targetQuality === 'vivid' || targetQuality === 'dolby')
+                ? [targetQuality, 'hires', 'lossless', 'high', 'standard']
+                : linearTiers.slice(Math.max(0, linearTiers.indexOf(targetQuality)));
             let response: any;
-            try {
-                response = await neteaseApi.getSongUrl(toNeteaseId(song.id), mapQuality(quality));
-            } catch (error) {
-                throw toNeteaseRequestError(error, 'song-url');
+            let fallbackReason: AudioQualityFallbackReason | undefined;
+            let requested: AudioQualityPreference = targetQuality;
+            for (const tier of tiers) {
+                requested = tier;
+                try {
+                    response = await neteaseApi.getSongUrl(toNeteaseId(song.id), mapQuality(tier));
+                } catch (error) {
+                    throw toNeteaseRequestError(error, 'song-url');
+                }
+                const failure = classifyNeteaseSongUrlResponse(response);
+                if (!failure) break;
+                const denied = ['entitlement-required','membership-required','purchase-required'].includes(failure.code);
+                const unavailableTier = denied || failure.code === 'preview-only' || failure.code === 'not-playable';
+                if (!unavailableTier || tier === 'standard' || response?.qualityChainComplete) throw failure;
+                if (denied) fallbackReason = 'entitlement';
             }
-            // 没给出可播 URL（或只给了试听片段）时按响应形态抛出 OmniError；不在客户端换音质重试。
-            const failure = classifyNeteaseSongUrlResponse(response);
-            if (failure) throw failure;
             const raw = response?.data?.[0];
             const rawUrl = raw?.url;
             if (!rawUrl) return null;
@@ -423,7 +454,7 @@ export const neteaseProvider: OnlineMusicProvider = {
             // 只记元数据与主机名，签名路径与 token 不进报告。
             notePlaybackStreamInfo({
                 provider: 'netease',
-                requestedLevel: mapQuality(quality),
+                requestedLevel: mapQuality(requested),
                 resolvedLevel: String(raw?.level ?? 'unknown'),
                 // 网易云的 br 是比特每秒（320000 = 320kbps），报告里统一按 kbps 记。
                 bitrateKbps: Number(raw?.br) ? Number(raw.br) / 1000 : null,
@@ -432,10 +463,21 @@ export const neteaseProvider: OnlineMusicProvider = {
                 sizeMb: Number(raw?.size) ? Number(raw.size) / 1048576 : null,
                 trial: Boolean(raw?.freeTrialInfo),
             });
+            const reportedQuality = returnedNeteaseQuality(raw?.level);
+            const explicitReason = raw?.qualityFallbackReason === 'entitlement' || raw?.qualityFallbackReason === 'request-failed'
+                ? raw.qualityFallbackReason as AudioQualityFallbackReason
+                : undefined;
+            const qualityFallbackReason = fallbackReason
+                ?? explicitReason
+                ?? (isQualityDowngraded(targetQuality, reportedQuality) ? 'unsupported' : undefined);
             return {
                 url: await proxyNativeRemoteAudioUrl(url),
                 fetchedAt: Date.now(),
-                quality,
+                quality: reportedQuality ?? requested,
+                requestedQuality: targetQuality,
+                qualityVerified: false,
+                ...(reportedQuality ? { reportedQuality } : {}),
+                ...(qualityFallbackReason ? { qualityFallbackReason } : {}),
                 ...(trackGain === undefined ? {} : { replayGain: { trackGain } }),
             };
         },

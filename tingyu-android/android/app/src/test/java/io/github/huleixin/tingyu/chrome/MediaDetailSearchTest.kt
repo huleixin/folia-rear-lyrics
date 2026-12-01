@@ -3,6 +3,7 @@ package io.github.huleixin.tingyu.chrome
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -74,5 +75,68 @@ class MediaDetailSearchTest {
         compose.runOnIdle{searching=true};compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("原工具栏").assertDoesNotExist();compose.onNodeWithText("取消").assertIsDisplayed()
         assertEquals(0,closes)
+    }
+
+    @Test fun localFolderLocatesAnUnloadedPausedTrackAndPreservesManualScrollOnReturn() {
+        val total = 1103
+        val target = 1097
+        val button = "定位当前播放歌曲"
+        val sections = JSONArray("""[
+          {"id":"overview","layout":"rows","items":[{"id":"play-all","title":"播放全部"}]},
+          {"id":"categories","layout":"chips","items":[{"id":"folders","title":"文件夹","selected":true}]},
+          {"id":"subheader","layout":"chips","key":"folders:locate-test","title":"当前文件夹"},
+          {"id":"folder-groups","layout":"rows","items":[{"id":"child-1","title":"子目录一"},{"id":"child-2","title":"子目录二"}]},
+          {"id":"toolbar","layout":"chips","items":[{"id":"locateCurrent","title":"$button","action":"locateCurrent"}]}
+        ]""")
+        val shell = NativePage.parse(JSONObject().put("id", "collection").put("session", "folder-locator")
+            .put("viewportWidth", 393).put("width", 393).put("height", 700).put("safeBottom", 24)
+            .put("model", JSONObject().put("key", "collection:local-music").put("bottomClearance", 100).put("sections", sections)))
+        fun buildPage(offset: Int, request: Long, member: Boolean): NativePage {
+            val detail = page(false, "").sections.first { it.id == "tracks" }
+            val rows = (offset until minOf(offset + 100, total)).map { index ->
+                detail.items.first().copy(id = "$index:local:track-$index", title = "Track $index")
+            }
+            return shell.copy(sections = shell.sections.filter { member || it.id != "toolbar" } + detail.copy(
+                id = "local-songs", title = "当前目录歌曲", dataKey = "folders:locate-test:asc", total = total, offset = offset,
+                items = rows, request = "songRange", activeIndex = if (member) target else -1,
+                activeKey = if (member) "local:track-$target" else "local:outside", locateRevision = request,
+            ))
+        }
+        var open by mutableStateOf(true)
+        var offset by mutableIntStateOf(0)
+        var request by mutableLongStateOf(0L)
+        var member by mutableStateOf(true)
+        var locateClicks = 0
+        compose.setContent {
+            val saved = rememberSaveableStateHolder()
+            if (open) saved.SaveableStateProvider("folder-locator") {
+                val model = remember(offset, request, member) { buildPage(offset, request, member) }
+                NativePageView(model, Modifier.width(393.dp).height(700.dp)) { id, _, value ->
+                    when (id) {
+                        "locateCurrent" -> { locateClicks++; offset = 1000; request++ }
+                        "songRange" -> offset = value.toInt()
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Track $target").assertDoesNotExist()
+        compose.onNodeWithContentDescription(button).assertIsDisplayed().performClick()
+        compose.onNodeWithText("Track $target").assertIsDisplayed()
+        compose.onNodeWithContentDescription(button).assertDoesNotExist()
+        assertEquals(1, locateClicks)
+
+        val firstSongIndex = 6 // overview, sticky categories, subheader, two folders and the song heading
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(firstSongIndex + 221)
+        compose.onNodeWithText("Track 224").assertIsDisplayed()
+        compose.onNodeWithContentDescription(button).assertIsDisplayed()
+        compose.runOnIdle { open = false }
+        compose.waitForIdle()
+        compose.runOnIdle { open = true }
+        compose.onNodeWithText("Track 224").assertIsDisplayed()
+        compose.onNodeWithContentDescription(button).assertIsDisplayed()
+
+        compose.runOnIdle { member = false; request = 0 }
+        compose.onNodeWithContentDescription(button).assertDoesNotExist()
+        compose.onNodeWithText("Track 224").assertIsDisplayed()
     }
 }

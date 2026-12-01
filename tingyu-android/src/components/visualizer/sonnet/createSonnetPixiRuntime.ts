@@ -1,4 +1,4 @@
-import { getStageAntialias } from '../../../utils/stageQualityRuntime';
+import { getStageAntialias, getStageAntialiasMode } from '../../../utils/stageQualityRuntime';
 import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
 import { getRearSafeInset, resolveVisualizerDimension } from '../../../utils/visualizerSurface';
 import type { RearRect } from '../../../utils/rearCameraSafeArea';
@@ -198,6 +198,7 @@ export class SonnetPixiRuntime {
         if (this.app.renderer.resolution === resolution) return;
         this.app.renderer.resize(this.lastWidth, this.lastHeight, resolution);
         this.app.canvas.style.width = '100%'; this.app.canvas.style.height = '100%';
+        this.clearScenes();
         if (this.options.paused) this.renderOnce();
     }
 
@@ -325,6 +326,8 @@ export class SonnetPixiRuntime {
             lyricsFontScale: this.options.lyricsFontScale,
             staticMode: this.options.staticMode,
             transparentBackground: this.options.transparentBackground,
+            renderResolution: this.app.renderer.resolution,
+            antialiasMode: getStageAntialiasMode('sonnet'),
         }, iconTextures, song.program.paragraphs[index]);
     }
 
@@ -461,7 +464,7 @@ export class SonnetPixiRuntime {
                 if (fitted) bounds.push(fitted);
             }
             if (isFinalScene && hasCredits) {
-                this.outroBlur.update(scene, creditsFrame.lyricBlur);
+                this.outroBlur.update(scene, creditsFrame.lyricBlur, this.app.renderer.resolution);
             }
         });
 

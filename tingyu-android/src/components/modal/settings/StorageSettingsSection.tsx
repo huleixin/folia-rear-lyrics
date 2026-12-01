@@ -2,12 +2,13 @@ import { isCapacitorAndroid } from '../../../platform/runtime';
 import AudioCacheSettings from './AudioCacheSettings';
 import SmartResourceCacheSettings from './SmartResourceCacheSettings';
 import React from 'react';
-import { AudioWaveform, Check, ChevronDown, Cloud, Command, Database, Disc3, Download, FolderOpen, HardDrive, Layers, Loader2, Pencil, PlayCircle, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { AudioWaveform, Check, ChevronDown, ChevronRight, Cloud, Command, Database, Disc3, Download, FolderOpen, HardDrive, Layers, Loader2, Pencil, PlayCircle, RefreshCw, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../../types';
 import { getSyncConfig, getSyncStatus, saveSyncConfig, setSyncStatus, subscribeSyncConfig, subscribeSyncStatus } from '../../../services/sync/syncConfig';
 import { exportSyncLibraryBundle, importSyncLibraryBundle, isSyncLibraryExportBundle, syncNow, testSyncProviderConnection } from '../../../services/sync/syncCoordinator';
-import { createSyncLibraryZipBlob, readSyncLibraryZipFile } from '../../../services/sync/syncArchive';
+import { createSyncLibraryZipBlob, OWNED_PLAYLISTS_ARCHIVE_PATH, readSyncLibraryZipArchive } from '../../../services/sync/syncArchive';
+import { exportOwnedPlaylistBackup, restoreOwnedPlaylistBackup } from '../../../services/ownedPlaylistBackup';
 import { SYNC_PROVIDER, type SyncProviderConfig, type SyncRuntimeStatus } from '../../../services/sync/syncTypes';
 import { createSafeObjectUrl } from '../../../utils/blobGuards';
 import { formatLocalDateTimeStamp } from '../../../utils/downloadFileName';
@@ -16,7 +17,8 @@ import LocalLibraryWatchSection from './LocalLibraryWatchSection';
 import { SettingsAnchor } from './navigation/SettingsAnchorContext';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { openCommandPaletteCommand } from '../../../stores/useAppViewStore';
-import { closeSettings } from '../../../stores/useSettingsModalStore';
+import { closeSettings, useSettingsModalStore } from '../../../stores/useSettingsModalStore';
+import { useLocalMusicScanSettingsStore } from '../../../stores/useLocalMusicScanSettingsStore';
 import { LYRIC_EXPORT_COMMAND_ID } from '../../command-palette/commands/lyricExportCommands';
 
 // src/components/modal/settings/StorageSettingsSection.tsx
@@ -74,6 +76,7 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
     useInsetCacheRows = false,
 }) => {
     const { t } = useTranslation();
+    const scanSettings = useLocalMusicScanSettingsStore(state => state.settings);
     const [syncConfig, setSyncConfig] = React.useState<SyncProviderConfig>(() => getSyncConfig());
     const [draftSyncConfig, setDraftSyncConfig] = React.useState<SyncProviderConfig>(() => getSyncConfig());
     const [syncStatus, setSyncStatusState] = React.useState<SyncRuntimeStatus>(() => getSyncStatus());
@@ -198,8 +201,11 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
     const handleExportSyncLibrary = async () => {
         setSyncAction('exporting');
         try {
-            const bundle = await exportSyncLibraryBundle();
-            const blob = createSyncLibraryZipBlob(bundle);
+            const [bundle, ownedJson] = await Promise.all([
+                exportSyncLibraryBundle(),
+                exportOwnedPlaylistBackup().catch(() => ''),
+            ]);
+            const blob = createSyncLibraryZipBlob(bundle, ownedJson ? { [OWNED_PLAYLISTS_ARCHIVE_PATH]: ownedJson } : undefined);
             const url = createSafeObjectUrl(blob);
             if (!url) throw new TypeError('Sync export must produce a Blob');
             const link = document.createElement('a');
@@ -219,9 +225,10 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
 
         setSyncAction('importing');
         try {
-            const parsed = file.name.toLowerCase().endsWith('.zip')
-                ? await readSyncLibraryZipFile(file)
-                : JSON.parse(await file.text()) as unknown;
+            const archive = file.name.toLowerCase().endsWith('.zip')
+                ? await readSyncLibraryZipArchive(file)
+                : { bundle: JSON.parse(await file.text()) as unknown, ownedPlaylistsJson: undefined };
+            const parsed = archive.bundle;
             if (!isSyncLibraryExportBundle(parsed)) {
                 throw new Error('Invalid Folia sync export');
             }
@@ -232,6 +239,10 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
             await importSyncLibraryBundle(parsed, {
                 pushRemote: draftSyncConfig.enabled && syncConfigured,
             });
+            if (archive.ownedPlaylistsJson) {
+                const playlistResult = await restoreOwnedPlaylistBackup(new Blob([archive.ownedPlaylistsJson], { type: 'application/json' }));
+                setSyncSummaryMsg(`已恢复同步库与 ${playlistResult.restored} 个我的歌单（跳过 ${playlistResult.duplicates} 个已有歌单）`);
+            }
         } catch (error) {
             setSyncStatus({ state: 'error', lastError: error instanceof Error ? error.message : String(error) });
         } finally {
@@ -261,9 +272,9 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
             <SettingsAnchor anchorId="r2Sync" label={t('options.r2Sync') || 'Sync Server'} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Cloud} label={t('options.r2Sync') || 'Sync Server'} />
                 <div className="storage-sync-card" data-settings-style='{"padding":[18,18,18,18],"gap":16,"radius":20,"border":true}' data-settings-layout="card">
-                    <div className="storage-sync-summary" data-settings-style='{"gap":16,"align":"between"}' data-settings-layout="row"><div data-settings-style='{"grow":true}' data-settings-layout="column"><h4 data-settings-style='{"font":14,"weight":600}' data-settings-layout="wrap">{t('options.r2SyncEnable')}</h4><p data-settings-layout="wrap">在设备间同步主题与外观设置</p></div><button type="button" className="resource-switch" role="switch" aria-label={t('options.r2SyncEnable')} aria-checked={draftSyncConfig.enabled} onClick={()=>{updateDraftSyncConfig({enabled:!draftSyncConfig.enabled});setSyncExpanded(true);}} data-settings-layout="row"><span data-settings-layout="wrap"/></button></div>
+                    <div className="storage-sync-summary" data-settings-anchor="syncEnable" data-settings-style='{"gap":16,"align":"between"}' data-settings-layout="row"><div data-settings-style='{"grow":true}' data-settings-layout="column"><h4 data-settings-style='{"font":14,"weight":600}' data-settings-layout="wrap">{t('options.r2SyncEnable')}</h4><p data-settings-layout="wrap">在设备间同步主题与外观设置</p></div><button type="button" className="resource-switch" role="switch" aria-label={t('options.r2SyncEnable')} aria-checked={draftSyncConfig.enabled} onClick={()=>{updateDraftSyncConfig({enabled:!draftSyncConfig.enabled});setSyncExpanded(true);}} data-settings-layout="row"><span data-settings-layout="wrap"/></button></div>
                     <button type="button" className="storage-text-button" aria-label="服务器设置" aria-expanded={syncExpanded} onClick={()=>setSyncExpanded(!syncExpanded)} data-settings-layout="row" data-settings-style='{"gap":6,"minHeight":44,"font":13,"tone":"muted"}'>服务器设置{syncConfigDirty?' · 未保存':''}<ChevronDown size={16} style={{transform:syncExpanded?'rotate(180deg)':undefined}}/></button>
-                    {syncExpanded&&<div className="storage-sync-config" data-settings-style='{"gap":14,"padding":[0,16,0,0]}' data-settings-layout="column">
+                    {syncExpanded&&<div className="storage-sync-config" data-settings-anchor="syncConfiguration" data-settings-style='{"gap":14,"padding":[0,16,0,0]}' data-settings-layout="column">
                         <p className="storage-sync-help" data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{t('options.r2SyncEnableDesc')} <a href="https://folia-site.cielaniska.top/guide/deploy-sync" target="_blank" rel="noopener noreferrer" data-settings-layout="wrap">{t('options.r2SyncDeployDocs')}</a></p>
                         <label data-settings-layout="wrap"><span data-settings-layout="wrap">{t('options.r2SyncWorkerUrl')}</span><input type="url" value={draftSyncConfig.workerBaseUrl} onChange={event=>updateDraftSyncConfig({workerBaseUrl:event.target.value})} placeholder="https://your-server.workers.dev" data-settings-layout="column"/></label>
                         <label data-settings-layout="wrap"><span data-settings-layout="wrap">{t('options.r2SyncToken')}</span><input type="password" value={draftSyncConfig.authToken} onChange={event=>updateDraftSyncConfig({authToken:event.target.value})} placeholder={t('options.r2SyncTokenPlaceholder')} data-settings-layout="column"/></label>
@@ -272,16 +283,16 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
                             <button type="button" className="storage-button" onClick={()=>void handleTestSync()} disabled={!syncConfigured||syncAction!=='idle'} data-settings-layout="row" data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":8,"font":13}'>{syncAction==='testing'?<Loader2 size={16} className="animate-spin"/>:testResult==='success'?<Check size={16}/>:testResult==='error'?<X size={16}/>:<Cloud size={16}/>} {t('options.r2SyncTest')}</button>
                         </div>
                     </div>}
-                    {draftSyncConfig.enabled&&<div className="storage-sync-actions" data-settings-style='{"columns":2,"gap":10}' data-settings-layout="grid">
+                    {draftSyncConfig.enabled&&<div className="storage-sync-actions" data-settings-anchor="syncActions" data-settings-style='{"columns":2,"gap":10}' data-settings-layout="grid">
                         <button type="button" className="storage-button storage-button-primary" onClick={()=>void handleSyncNow()} disabled={!syncConfigured||syncAction!=='idle'} data-settings-layout="row" data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":8,"font":13}'>{syncAction==='syncing'?<Loader2 size={16} className="animate-spin"/>:<RefreshCw size={16}/>} {t('options.r2SyncNow')}</button>
                         <button type="button" className="storage-button storage-button-primary" onClick={()=>void handleSyncSettings()} disabled={!syncConfigured||syncAction!=='idle'} data-settings-layout="row" data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":8,"font":13}'>{syncAction==='syncingSettings'?<Loader2 size={16} className="animate-spin"/>:<Layers size={16}/>} {t('options.syncVisualSettings')}</button>
                     </div>}
-                    <div className="storage-sync-backup" data-settings-style='{"gap":10,"padding":[0,14,0,0]}' data-settings-layout="column"><p data-settings-layout="wrap">本地备份</p><div className="storage-sync-actions" data-settings-style='{"columns":2,"gap":10}' data-settings-layout="grid">
+                    <div className="storage-sync-backup" data-settings-anchor="libraryBackup" data-settings-style='{"gap":10,"padding":[0,14,0,0]}' data-settings-layout="column"><p data-settings-layout="wrap">本地备份</p><div className="storage-sync-actions" data-settings-style='{"columns":2,"gap":10}' data-settings-layout="grid">
                         <button type="button" className="storage-button" onClick={()=>void handleExportSyncLibrary()} disabled={syncAction!=='idle'} data-settings-layout="row" data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":8,"font":13}'>{syncAction==='exporting'?<Loader2 size={16} className="animate-spin"/>:<Download size={16}/>} {t('options.r2SyncExportLibrary')}</button>
                         <button type="button" className="storage-button" onClick={()=>syncImportInputRef.current?.click()} disabled={syncAction!=='idle'} data-settings-layout="row" data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":8,"font":13}'>{syncAction==='importing'?<Loader2 size={16} className="animate-spin"/>:<Upload size={16}/>} {t('options.r2SyncImportLibrary')}</button>
                     </div></div>
                     <input ref={syncImportInputRef} type="file" accept="application/zip,.zip,application/json,.json" className="hidden" onChange={event=>void handleImportSyncLibrary(event.target.files?.[0]??null)} data-settings-layout="column"/>
-                    {(draftSyncConfig.enabled||syncSummaryMsg||syncStatus.state==='error')&&<p role="status" className={`storage-sync-status ${syncStatus.state==='error'||testResult==='error'?'storage-error':''}`} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{syncSummaryMsg||syncStatusLabel}</p>}
+                    {(draftSyncConfig.enabled||syncSummaryMsg||syncStatus.state==='error')&&<p role="status" data-settings-anchor="syncStatus" className={`storage-sync-status ${syncStatus.state==='error'||testResult==='error'?'storage-error':''}`} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{syncSummaryMsg||syncStatusLabel}</p>}
                 </div>
             </SettingsAnchor>
 
@@ -291,6 +302,36 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
                 theme={theme}
                 toggleOffBackgroundClass={toggleOffBackgroundClass}
             />
+
+            <SettingsAnchor anchorId="localMusicScan" label={t('localMusicScanSettings.title') || '本地音乐扫描设置'} nativeLayout={{"kind":"column"}}>
+                <SettingsSectionHeading icon={SlidersHorizontal} label={t('localMusicScanSettings.title') || '本地音乐扫描设置'} />
+                <div className="storage-sync-card" data-settings-style='{"padding":[16,16,16,16],"gap":12,"radius":20,"border":true}' data-settings-layout="card">
+                    <div className="storage-sync-summary" data-settings-style='{"gap":12,"align":"between"}' data-settings-layout="row">
+                        <div data-settings-style='{"grow":true}' data-settings-layout="column">
+                            <h4 data-settings-style='{"font":14,"weight":600}' data-settings-layout="wrap">{t('localMusicScanSettings.storageEntryTitle') || '扫描范围与音频过滤'}</h4>
+                            <p data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">
+                                {(() => {
+                                    const dur = scanSettings.minDurationSec ? `${scanSettings.minDurationSec}s` : (t('localMusicScanSettings.unlimited') || '不限制');
+                                    const scope = scanSettings.scopeMode === 'folders'
+                                        ? (t('localMusicScanSettings.scopeFoldersSummary', { count: scanSettings.includeFolders.length }) || `指定 ${scanSettings.includeFolders.length} 个目录`)
+                                        : (t('localMusicScanSettings.scopeAll') || '全部可访问音频');
+                                    return `${scope} · ≥${dur}${scanSettings.needsRescan ? ` · ${t('localMusicScanSettings.pendingRescanBadge') || '待重扫'}` : ''}`;
+                                })()}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            className="storage-button"
+                            onClick={() => useSettingsModalStore.getState().pushSettingsSubview('localMusicScan')}
+                            data-settings-layout="row"
+                            data-settings-style='{"center":true,"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[14,9,14,9],"gap":6,"font":13}'
+                        >
+                            {t('localMusicScanSettings.openSettingsAction') || '扫描设置'}
+                            <ChevronRight size={15} />
+                        </button>
+                    </div>
+                </div>
+            </SettingsAnchor>
 
             {!isCapacitorAndroid()&&<SettingsAnchor anchorId="mediaCache" label={t('options.mediaCache') || 'Media Cache'} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Database} label={t('options.mediaCache') || 'Media Cache'} />

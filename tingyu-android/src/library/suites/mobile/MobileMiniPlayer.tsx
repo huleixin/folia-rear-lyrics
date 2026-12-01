@@ -29,6 +29,9 @@ import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../../../stores/useAudioToolsStore';
 import { QualityButton } from '../../../components/audio-tools/AudioToolButtons';
 import { PREHIDE_COMPOSE_CHROME } from '../../../services/nativeChrome';
+import { confirmedPlaybackSource, playbackSourceLabel, usePlayingAudioFormat } from '../../../services/playingAudioFormat';
+import { omni } from '../../../services/onlineMusic/omni';
+import { openNativeToolPage } from '../../../services/nativeMinimalTools';
 
 // src/library/suites/mobile/MobileMiniPlayer.tsx
 // Transport actions stay with the host; gestures and the tiny progress ring never re-render the page.
@@ -47,6 +50,8 @@ export default function MobileMiniPlayer({
     const song = usePlaybackStore(selectDisplaySong);
     const cover = usePlaybackStore(selectDisplayCoverUrl);
     const state = usePlaybackStore(selectDisplayPlayerState);
+    const url = usePlaybackStore(s => s.audioSrc);
+    const sourceLabel = usePlayingAudioFormat(format => playbackSourceLabel(confirmedPlaybackSource(song,url,format),id=>omni.getProviderLabel(id)));
     const glassRef = useRef<HTMLDivElement>(null);
 
     useMiniPlayerSwipe(glassRef, onNextTrack, onPreviousTrack, !!song && !!canNextTrack, !!song && !!canPreviousTrack);
@@ -81,8 +86,8 @@ export default function MobileMiniPlayer({
         trackKey:song?getPlaybackSongKey(song):'',playing:state===PlayerState.PLAYING,disabled:!song||!onTogglePlayback,
         sleepPreferredMinutes,
         duration,canNext:!!song&&!!canNextTrack,canPrevious:!!song&&!!canPreviousTrack,reducedMotion,ink:'#eef5ef',accent:'#86d8b8',
-        labels:{next:nextTrackLabel||t('ui.nextTrack'),previous:previousTrackLabel||t('ui.previousTrack'),play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileLibrary.queue'),quality:'音质切换',qualityValue:QUALITY_LABELS[quality]},
-    },{openStage:openPlayer,toggle:onTogglePlayback,next:onNextTrack,previous:onPreviousTrack,queue:openQueue,quality:()=>useAudioToolsStore.getState().show()},currentTime,recoveryHold);
+        labels:{next:nextTrackLabel||t('ui.nextTrack'),previous:previousTrackLabel||t('ui.previousTrack'),play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileLibrary.queue'),quality:'音质切换',qualityValue:QUALITY_LABELS[quality],source:sourceLabel},
+    },{openStage:openPlayer,toggle:onTogglePlayback,next:onNextTrack,previous:onPreviousTrack,queue:openQueue,quality:()=>{void openNativeToolPage('quality').then(opened=>{if(!opened)useAudioToolsStore.getState().show();});}},currentTime,recoveryHold);
     useMobileGlass(glassRef,!compose);
     return (
         <div ref={glassRef} className="ml-mini" data-testid="mobile-mini-player">

@@ -28,9 +28,18 @@ internal class MotionOrigin {
 
 /** Transform one retained live canvas; Folia, playback and lyric clocks keep their identity. */
 internal fun Modifier.liquidPlayer(origin: Rect?, entry: State<Float>, exit: NativeStageExit,
-    exitProgress: State<Float>, visible: Boolean = true, artwork: PlayerArtworkAnchor? = null) = graphicsLayer {
+    exitProgress: State<Float>, visible: Boolean = true, artwork: PlayerArtworkAnchor? = null,
+    handoffAlpha: Boolean = false) = graphicsLayer {
     val fraction = (entry.value * (if (exit.active) 1f - exitProgress.value else 1f)).coerceIn(0f, 1f)
-    alpha = if (!visible) 0f else if (origin == null) fraction else liquidReveal(fraction, 0f).let { (it * 12f).coerceAtMost(1f) }
+    // Guiyu hands the same pixels over to its mini shell at 12% progress. Fade the
+    // outgoing stage across that same window instead of keeping it opaque until the
+    // last few milliseconds, where it vanished as a full-screen dark flash.
+    alpha = when {
+        !visible -> 0f
+        handoffAlpha && exit.active -> (fraction / .12f).coerceIn(0f, 1f)
+        origin == null -> fraction
+        else -> liquidReveal(fraction, 0f).let { (it * 12f).coerceAtMost(1f) }
+    }
     transformOrigin = TransformOrigin(0f, 0f)
     if (origin != null) {
         val transform = playerTransform(origin, artwork?.bounds, size, fraction)

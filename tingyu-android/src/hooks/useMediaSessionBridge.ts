@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 import { PlayerState } from '../types';
 import type { SongResult } from '../types';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../services/onlineMusic/songMetadata';
+import { isAndroidNativeRuntime } from '../utils/platform';
 import {
     getSupportedMediaSessionArtworkUrl,
     isMediaSessionSourceReady,
@@ -50,8 +51,13 @@ export const useMediaSessionBridge = ({
     mediaSessionNextRef,
     isNowPlayingControlDisabledRef,
 }: UseMediaSessionBridgeOptions) => {
+    // On Android native builds, FoliaPlaybackService owns the canonical MediaSession, MediaStyle
+    // notification, audio controls, and ColorOS lyrics. Letting Chromium WebView register a second
+    // MediaSession creates competing media focus and state updates on backgrounding/screen-lock.
+    const webMediaSessionEnabled = !isAndroidNativeRuntime() && typeof navigator !== 'undefined' && 'mediaSession' in navigator;
+
     useEffect(() => {
-        if (!('mediaSession' in navigator)) {
+        if (!webMediaSessionEnabled) {
             return;
         }
 
@@ -104,10 +110,10 @@ export const useMediaSessionBridge = ({
             setActionHandlerSafely('previoustrack', null);
             setActionHandlerSafely('nexttrack', null);
         };
-    }, [audioRef, isNowPlayingControlDisabledRef, mediaSessionNextRef, mediaSessionPauseRef, mediaSessionPlayRef, mediaSessionPrevRef]);
+    }, [audioRef, isNowPlayingControlDisabledRef, mediaSessionNextRef, mediaSessionPauseRef, mediaSessionPlayRef, mediaSessionPrevRef, webMediaSessionEnabled]);
 
     useEffect(() => {
-        if (!('mediaSession' in navigator)) {
+        if (!webMediaSessionEnabled) {
             return;
         }
 
@@ -189,10 +195,10 @@ export const useMediaSessionBridge = ({
             audio.removeEventListener('playing', publish);
             if (disposableArtworkUrl) URL.revokeObjectURL(disposableArtworkUrl);
         };
-    }, [audioRef, audioSrc, cachedCoverUrl, currentSong, getDisplayAudioElement, unknownArtistLabel]);
+    }, [audioRef, audioSrc, cachedCoverUrl, currentSong, getDisplayAudioElement, unknownArtistLabel, webMediaSessionEnabled]);
 
     useEffect(() => {
-        if (!('mediaSession' in navigator)) {
+        if (!webMediaSessionEnabled) {
             return;
         }
 
@@ -205,5 +211,5 @@ export const useMediaSessionBridge = ({
         } catch (e) {
             console.warn('[MediaSession] Failed to update playback state', e);
         }
-    }, [currentSong, isNowPlayingStageActive, playerState]);
+    }, [currentSong, isNowPlayingStageActive, playerState, webMediaSessionEnabled]);
 };

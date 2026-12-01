@@ -23,10 +23,11 @@ import androidx.compose.ui.unit.dp
 internal fun SettingsLayoutInput(node:TySettingNode,theme:TyPanelTheme,modifier:Modifier,s:SettingsLayoutStyle,action:PageAction){
     var draft by remember(node.id){mutableStateOf(node.value)}
     var focused by remember{mutableStateOf(false)}
+    val palette = LocalInterfacePalette.current
     LaunchedEffect(node.value,focused){if(!focused)draft=node.value}
     Box(modifier.fillMaxWidth().heightIn(min=if(s.minHeight>0)s.minHeight.dp else if(node.multiline)88.dp else 44.dp)
-        .clip(RoundedCornerShape(if(s.radius>0)s.radius.dp else 12.dp)).background(theme.card)
-        .border(1.dp,theme.line,RoundedCornerShape(if(s.radius>0)s.radius.dp else 12.dp))
+        .clip(RoundedCornerShape(if(s.radius>0)s.radius.dp else 12.dp)).background(palette.subtle)
+        .then(if (focused) Modifier.border(1.dp,palette.fieldFocus,RoundedCornerShape(if(s.radius>0)s.radius.dp else 12.dp)) else Modifier)
         .then(if(s.padding.size==4)Modifier.layoutEdges(s.padding)else Modifier.padding(horizontal=12.dp,vertical=10.dp)),
         propagateMinConstraints=true){
         if(draft.isEmpty())Text(node.placeholder,color=theme.muted,style=LocalTextStyle.current)

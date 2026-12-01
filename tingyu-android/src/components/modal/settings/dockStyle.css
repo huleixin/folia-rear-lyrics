@@ -1,0 +1,177 @@
+/* src/components/modal/settings/dockStyle.css */
+.dock-style-setting h3,
+.dock-style-setting p { margin: 0; }
+.dock-style-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dock-style-card {
+    appearance: none;
+    min-width: 0;
+    border: 1px solid var(--ui-line, rgba(127, 138, 155, .28));
+    border-radius: 12px;
+    padding: 10px;
+    background: var(--ui-surface, rgba(255, 255, 255, .08));
+    color: var(--ui-ink, currentColor);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .18s ease, background-color .18s ease, transform .18s ease;
+}
+.dock-style-card:hover { transform: translateY(-1px); }
+.dock-style-card.is-selected {
+    border-color: var(--ui-accent, currentColor);
+    background: color-mix(in srgb, var(--ui-accent, currentColor) 9%, var(--ui-surface, transparent));
+}
+.dock-style-name { display: block; font-size: 13px; font-weight: 650; line-height: 1.25; }
+.dock-style-description { display: block; color: var(--ui-muted, rgba(127, 138, 155, .86)); font-size: 11px; line-height: 1.35; }
+.dock-preview {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 5px;
+    height: 72px;
+    padding: 7px;
+    overflow: hidden;
+    border-radius: 9px;
+    background:
+        radial-gradient(circle at 78% 12%, color-mix(in srgb, var(--ui-accent, currentColor) 20%, transparent), transparent 46%),
+        var(--ui-bg, Canvas);
+}
+.dock-preview--guiyu { padding: 0; }
+.dock-preview-mini {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    padding: 4px 5px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--ui-surface, #fff) 88%, transparent);
+}
+.dock-preview-mini.is-floating { box-shadow: 0 2px 5px rgba(30, 45, 65, .10); }
+.dock-preview-cover {
+    display: grid;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    place-items: center;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--ui-accent, currentColor) 32%, var(--ui-surface, #fff));
+    color: var(--ui-ink, #1e2a38);
+}
+.dock-preview-cover svg { width: 11px; height: 11px; fill: currentColor; opacity: .82; }
+.dock-preview-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.dock-preview-copy b, .dock-preview-copy i { display: block; height: 3px; border-radius: 2px; background: var(--ui-ink, #1e2a38); }
+.dock-preview-copy b { width: 46%; opacity: .8; }
+.dock-preview-copy i { width: 33%; opacity: .38; }
+.dock-preview-action {
+    display: grid;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    place-items: center;
+    color: var(--ui-ink, #1e2a38);
+}
+.dock-preview-nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; align-items: center; height: 27px; }
+.dock-preview-nav.is-floating { padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--ui-surface, #fff) 88%, transparent); box-shadow: 0 2px 5px rgba(30, 45, 65, .10); }
+.dock-preview-nav-item { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 6px; color: var(--ui-muted, #64748b); }
+.dock-preview-nav-item.is-selected { color: var(--ui-accent, currentColor); background: transparent; position: relative; }
+.dock-preview-nav-item.is-selected::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 7px;
+    width: 24px;
+    height: 24px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(circle, color-mix(in srgb, var(--ui-accent, currentColor) 22%, transparent), transparent 72%);
+}
+.dock-preview-nav-item.is-selected::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 1px;
+    width: 12px;
+    height: 2px;
+    transform: translateX(-50%);
+    border-radius: 2px;
+    background: var(--ui-accent, currentColor);
+}
+.dock-preview-nav-item i { display: block; width: 13px; height: 2px; border-radius: 2px; background: currentColor; opacity: .62; }
+.dock-preview--guiyu .dock-preview-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 65px;
+    padding: 7px 7px 4px;
+    border-radius: 12px 12px 7px 7px;
+    background: color-mix(in srgb, var(--ui-surface, #fff) 94%, transparent);
+    box-shadow: 0 -2px 8px rgba(30, 45, 65, .08);
+}
+.dock-preview--guiyu .dock-preview-mini { padding: 2px 3px; min-height: 22px; border-radius: 5px; background: transparent; }
+.dock-preview--guiyu .dock-preview-cover { width: 16px; height: 16px; flex-basis: 16px; }
+.dock-preview-progress { height: 3px; margin: 0 4px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--ui-line, rgba(127, 138, 155, .42)) 58%, transparent); }
+.dock-preview-progress span { display: block; width: 68%; height: 100%; border-radius: inherit; background: var(--ui-accent, currentColor); }
+.dock-preview--tablet {
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 6px;
+}
+.dock-preview-tablet-rail {
+    display: flex;
+    width: 20px;
+    flex: 0 0 20px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 2px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--ui-surface, #fff) 88%, transparent);
+}
+.dock-preview--tablet-guiyu .dock-preview-tablet-rail {
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--ui-surface, #fff) 94%, transparent);
+}
+.dock-preview-tablet-rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5px;
+    width: 16px;
+    height: 9px;
+}
+.dock-preview-tablet-main {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 4px;
+}
+.dock-preview-tablet-mini {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 21px;
+    padding: 3px 4px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ui-surface, #fff) 88%, transparent);
+}
+.dock-preview--tablet-guiyu .dock-preview-tablet-mini {
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--ui-surface, #fff) 94%, transparent);
+}
+.dock-preview-tablet-progress {
+    flex: 1;
+    height: 2.5px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--ui-line, rgba(127, 138, 155, .42)) 58%, transparent);
+}
+@media (max-width: 350px) {
+    .dock-style-choices { grid-template-columns: 1fr; }
+}
+@media (prefers-color-scheme: dark) {
+    .dock-preview { background: radial-gradient(circle at 78% 12%, color-mix(in srgb, var(--ui-accent, currentColor) 22%, transparent), transparent 46%), var(--ui-bg, CanvasText); }
+}

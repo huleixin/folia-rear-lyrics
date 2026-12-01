@@ -8,7 +8,7 @@ import type { LocalGridViewCollectionDescriptor } from './collection';
 /** 把「播放 / 入队」交给应用现有的播放控制器；核心层不知道队列怎么构造。 */
 export interface LibraryPlaybackPort {
     playTrack(track: SongResult, queue: SongResult[]): void;
-    playAll(tracks: SongResult[]): void;
+    playAll(tracks: SongResult[], options?: { shuffle?: boolean }): void;
     enqueueTrack(track: SongResult): void;
     /**
      * 整批入队。`suppressToast` 让队列不弹自己的「已加入」提示（调用方要报自己的，例如歌手页的「已加入 N 首热门歌曲」）；

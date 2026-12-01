@@ -24,6 +24,7 @@ public final class SourceResolution {
     public final Map<String, String> headers;
     /** UNSUPPORTED / FAILURE 的可解释原因，会原样进诊断报告。 */
     public final String reason;
+    public final boolean authRequired;
     public final long fetchedAt;
     /**
      * 这个地址是否应当经本地代理（LocalAudioServer）转交给播放器。
@@ -39,26 +40,33 @@ public final class SourceResolution {
     public final boolean proxied;
     /** Actual provider when a matching backup supplies the audio; logical song identity is unchanged. */
     public final String backupProviderId;
+    public final String actualMediaId;
 
     private SourceResolution(Status status, String url, String quality, Map<String, String> headers,
                              String reason, long fetchedAt, boolean proxied) {
-        this(status, url, quality, headers, reason, fetchedAt, proxied, "");
+        this(status, url, quality, headers, reason, fetchedAt, proxied, "", false, "");
     }
 
     private SourceResolution(Status status, String url, String quality, Map<String, String> headers,
-                             String reason, long fetchedAt, boolean proxied, String backupProviderId) {
+                             String reason, long fetchedAt, boolean proxied, String backupProviderId, boolean authRequired, String actualMediaId) {
         this.status = status;
         this.url = url == null ? "" : url;
         this.quality = quality == null ? "" : quality;
         this.headers = headers == null ? Collections.emptyMap() : headers;
         this.reason = reason == null ? "" : reason;
+        this.authRequired = authRequired;
         this.fetchedAt = fetchedAt;
         this.proxied = proxied;
         this.backupProviderId = backupProviderId;
+        this.actualMediaId = actualMediaId;
     }
 
     SourceResolution asBackup(String providerId) {
-        return new SourceResolution(status, url, quality, headers, reason, fetchedAt, proxied, providerId);
+        return asBackup(providerId, "");
+    }
+
+    SourceResolution asBackup(String providerId, String mediaId) {
+        return new SourceResolution(status, url, quality, headers, reason, fetchedAt, proxied, providerId, authRequired, mediaId);
     }
 
     public static SourceResolution ok(String url, String quality, long fetchedAt) {
@@ -82,6 +90,10 @@ public final class SourceResolution {
         return new SourceResolution(Status.FAILURE, "", "", Collections.emptyMap(), reason, 0L, true);
     }
 
+    public static SourceResolution authRequired(String reason) {
+        return new SourceResolution(Status.FAILURE, "", "", Collections.emptyMap(), reason, 0L, true, "", true, "");
+    }
+
     public boolean ok() {
         return status == Status.OK;
     }
@@ -89,6 +101,10 @@ public final class SourceResolution {
     /** 该地址交给播放器前是否要先在本地代理登记（见 {@link #proxied}）。 */
     public boolean proxy() {
         return proxied;
+    }
+
+    public boolean isLxSource() {
+        return backupProviderId.startsWith("lx:");
     }
 
     @Override

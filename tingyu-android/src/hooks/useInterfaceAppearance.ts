@@ -2,8 +2,9 @@ import {useEffect} from 'react';
 import {useThemeSettingsStore} from '../stores/useThemeSettingsStore';
 import {isAndroidNativeRuntime} from '../utils/platform';
 import {chromeNative} from '../services/nativeChrome';
-import {INTERFACE_APPEARANCE_EVENT,INTERFACE_APPEARANCE_KEY,INTERFACE_THEME_KEY,resolveInterfaceLight} from '../services/interfaceAppearance';
-import {interfaceThemes,resolveInterfaceTheme} from '../theme/interfaceThemes.generated';
+import {INTERFACE_APPEARANCE_EVENT,INTERFACE_APPEARANCE_KEY,INTERFACE_DOCK_KEY,INTERFACE_THEME_KEY,resolveInterfaceLight} from '../services/interfaceAppearance';
+import {interfaceThemes,interfaceThemeRoles,resolveInterfaceTheme} from '../theme/interfaceThemes.generated';
+import { readCustomTheme } from '../theme/customInterfaceTheme';
 import '../styles/interfaceAppearance.css';
 import '../styles/interfaceThemes.generated.css';
 import '../styles/interfaceSemantic.css';
@@ -15,19 +16,27 @@ export const useInterfaceLight = (webFallback?:boolean) => {
     return !isAndroidNativeRuntime()&&webFallback!==undefined?webFallback:resolved;
 };
 
+let lastPaint = '';
 function paintPreference() {
     if (!isAndroidNativeRuntime()) return;
     const state=useThemeSettingsStore.getState();
     const light=selectInterfaceLight(state);
     const style=resolveInterfaceTheme(state.interfaceTheme);
     const root=document.documentElement;
-    if(root.dataset.interfaceAppearance===(light?'light':'dark') && root.dataset.interfaceTheme===style)return;
+    const custom=style==='custom' ? state.customInterfaceTheme?.[light?'light':'dark'] : undefined;
+    const fingerprint = [light, style, custom && JSON.stringify(custom)].join(':');
+    if(lastPaint===fingerprint)return;
+    lastPaint=fingerprint;
     root.dataset.interfaceTheme=style;
     root.dataset.interfacePalette=style==='classic'?'classic':'semantic';
-    const palette=interfaceThemes[style][light?'light':'dark'].native;
-    const ink='#'+palette.launchInk.hex.slice(2);
+    const palette=interfaceThemes[style==='custom'?'glacier':style][light?'light':'dark'].native;
+    const ink=custom?.ink??'#'+palette.launchInk.hex.slice(2);
+    for(const role of interfaceThemeRoles) {
+        if (custom) root.style.setProperty('--custom-if-'+role,custom[role]);
+        else root.style.removeProperty('--custom-if-'+role);
+    }
     root.dataset.launchLight=String(light);
-    root.style.setProperty('--ty-launch-bg','#'+palette.launch.hex.slice(2));
+    root.style.setProperty('--ty-launch-bg',custom?.background??'#'+palette.launch.hex.slice(2));
     root.style.setProperty('--ty-launch-ink',ink);
     root.style.setProperty('--ty-launch-rgb',[1,3,5].map(i=>parseInt(ink.slice(i,i+2),16)).join(','));
     root.dataset.interfaceAppearance=light?'light':'dark';
@@ -45,24 +54,31 @@ export function useInterfaceAppearanceSync() {
             paintPreference();
             const mode=useThemeSettingsStore.getState().interfaceAppearance;
             const style=useThemeSettingsStore.getState().interfaceTheme;
-            const current=()=>mode===useThemeSettingsStore.getState().interfaceAppearance && style===useThemeSettingsStore.getState().interfaceTheme;
+            const dock=useThemeSettingsStore.getState().dockStyle;
+            const current=()=>mode===useThemeSettingsStore.getState().interfaceAppearance && style===useThemeSettingsStore.getState().interfaceTheme && dock===useThemeSettingsStore.getState().dockStyle;
             // Serial writes prevent an earlier bridge request winning after a rapid toggle.
             writes=writes.then(async()=>{
                 if(disposed || !current())return;
                 try {
                     const started=systemRevision;
-                    const result=await chromeNative.appearance({mode,style});
+                    const result=await chromeNative.appearance({mode,style,dock});
                     if(!disposed && started===systemRevision && current())
                         useThemeSettingsStore.getState().setInterfaceSystemLight(result.systemLight);
                 } catch { /* Web fallback retains the same CSS preference; retry on resume. */ }
             });
         };
         const unsubscribe=useThemeSettingsStore.subscribe((state,previous)=>{
-            if(state.interfaceAppearance!==previous.interfaceAppearance || state.interfaceTheme!==previous.interfaceTheme)send();
-            else if(state.interfaceSystemLight!==previous.interfaceSystemLight)paintPreference();
+            if(state.interfaceAppearance!==previous.interfaceAppearance || state.interfaceTheme!==previous.interfaceTheme || state.dockStyle!==previous.dockStyle)send();
+            else if(state.interfaceSystemLight!==previous.interfaceSystemLight || state.customInterfaceTheme!==previous.customInterfaceTheme)paintPreference();
         });
         const listener=chromeNative.addListener('appearanceChanged',value=>{
-            if(!disposed){systemRevision++;useThemeSettingsStore.getState().setInterfaceSystemLight(value.systemLight);}
+            if(!disposed){
+                systemRevision++;
+                const store=useThemeSettingsStore.getState();
+                const custom=readCustomTheme(value.customTheme);
+                if(custom)store.setCustomInterfaceTheme(custom, value.style==='custom' ? 'custom' : undefined);
+                store.setInterfaceSystemLight(value.systemLight);
+            }
         }).catch(()=>null);
         const media=window.matchMedia('(prefers-color-scheme: light)');
         const system=()=>{systemRevision++;useThemeSettingsStore.getState().setInterfaceSystemLight(media.matches);};
@@ -73,8 +89,11 @@ export function useInterfaceAppearanceSync() {
         const startupRevision=systemRevision;
         void chromeNative.appearance({}).then(result=>{
             if(disposed)return;
+            const custom=readCustomTheme(result.customTheme);
+            if(custom)useThemeSettingsStore.getState().setCustomInterfaceTheme(custom, result.style==='custom' ? 'custom' : undefined);
             if(!localStorage.getItem(INTERFACE_APPEARANCE_KEY))useThemeSettingsStore.getState().setInterfaceAppearance(result.mode);
             if(!localStorage.getItem(INTERFACE_THEME_KEY))useThemeSettingsStore.getState().setInterfaceTheme(resolveInterfaceTheme(result.style));
+            if(!localStorage.getItem(INTERFACE_DOCK_KEY))useThemeSettingsStore.getState().setDockStyle(result.dock);
             if(startupRevision===systemRevision)useThemeSettingsStore.getState().setInterfaceSystemLight(result.systemLight);
             send();
         }).catch(send);

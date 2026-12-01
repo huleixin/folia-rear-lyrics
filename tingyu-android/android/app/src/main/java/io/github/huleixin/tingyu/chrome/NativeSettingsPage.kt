@@ -1,5 +1,8 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,8 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -21,11 +23,87 @@ import androidx.compose.ui.unit.sp
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativeSettingsPage.kt
 // 设置页：统一可折叠顶部栏(72dp->56dp)、16dp圆角分组卡片、64dp最小行高及语义化图标。
 
-private val SettingIcons = mapOf(
-    "platform-accounts" to "user-round",
+internal val SettingIcons = mapOf(
+    "playback-queue" to "list-music",
+    "audio" to "sliders-horizontal",
+    "lyrics-stage" to "captions",
+    "appearance-interaction" to "palette",
+    "sources-library" to "library",
+    "storage-sync" to "database",
+    "system-about" to "info",
+    "system-support" to "settings2",
+    "about-updates" to "info",
+    "player-display" to "captions",
+    "stage-behavior" to "sliders-horizontal",
+    "video-layer" to "film",
+    "playback-basics" to "play-circle",
+    "playback-startup" to "play-circle",
+    "playback-fade" to "audio-waveform",
+    "queue-behavior" to "list-music",
+    "queue-add" to "list-ordered",
+    "queue-auto-skip" to "chevron-right",
+    "simultaneous-playback" to "layers",
+    "mixing" to "blend",
+    "sleep" to "timer",
+    "scrobble" to "radio",
+    "quality" to "audio-lines",
+    "effects" to "sliders-horizontal",
+    "loudness" to "audio-waveform",
+    "output" to "monitor",
+    "lyric-match" to "captions",
+    "best-lyric" to "sparkles",
+    "simplified-lyric" to "languages",
+    "local-lyric-priority" to "file-music",
+    "lyric-formats" to "list-ordered",
+    "lyric-source-priority" to "layers",
+    "lyric-offset" to "clock",
+    "lyric-filter" to "list-filter",
+    "stage-editor" to "lyric-stage",
+    "stage-renderer" to "lyric-stage",
+    "transparent-stage-bg" to "layers",
+    "random-stage-style" to "wand-sparkles",
+    "video-layer" to "film",
+    "minimal-lyrics" to "captions",
+    "minimal-lyrics-keep-on" to "sun",
+    "rear-entry" to "smartphone",
+    "rear-awake" to "sun",
     "desktop-lyrics" to "monitor",
     "bluetooth-lyrics" to "car",
-    "rear-entry" to "captions",
+    "coloros" to "activity",
+    "interface-theme" to "palette",
+    "interface-layout" to "layout-grid",
+    "motion" to "gauge",
+    "stage-quality" to "monitor-cog",
+    "reduce-motion" to "gauge",
+    "theme-management" to "sparkles",
+    "stage-theme-presets" to "palette",
+    "ai-theme-provider" to "wand-sparkles",
+    "appearance-import-export" to "download",
+    "theme-editor" to "palette",
+    "accounts" to "user-round",
+    "navidrome" to "server",
+    "local-scan" to "folder-search",
+    "local-watch" to "folder-open",
+    "library-display" to "layout-list",
+    "library-suite" to "library",
+    "bravais" to "layout-grid",
+    "discovery" to "compass",
+    "search-preferences" to "search",
+    "advanced-source" to "blocks",
+    "cache" to "database",
+    "sync" to "cloud",
+    "data-backup" to "archive",
+    "language" to "languages",
+    "compatibility" to "smartphone",
+    "phone-fit" to "smartphone",
+    "keep-screen-on" to "sun",
+    "immersive" to "eye-off",
+    "diagnostics" to "message-square-plus",
+    "version" to "refresh-cw",
+    "about" to "shield-check",
+    "privacy" to "shield-check",
+    "shortcut-playback" to "play-circle",
+    "platform-accounts" to "user-round",
     "discovery-settings" to "compass",
     "search-settings" to "search",
     "appearance" to "sparkles",
@@ -37,12 +115,12 @@ private val SettingIcons = mapOf(
     "graphics" to "gauge",
     "lab" to "flask-conical",
     "developer" to "terminal",
-    "about" to "circle-help",
     "adaptation" to "smartphone",
     "state" to "activity",
     "guide" to "info",
     "coffee" to "coffee",
     "community" to "messages-square",
+    "announcements" to "info",
 )
 
 internal val SettingsGroupIcons = mapOf(
@@ -66,6 +144,11 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
     val bottomClearance = with(LocalDensity.current) { LocalNativePageBottomPx.current.toDp() }
     val tablet = LocalPadWindow.current.tablet
     val reduced = LocalLiquidReduced.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val rearSupported = remember(context) { cachedRearHardwareSupport(context) }
+    val visibleSections = remember(page.sections, tablet, rearSupported) {
+        filterSettingsSectionsForDevice(page.sections, tablet = tablet, rearHardwareSupported = rearSupported)
+    }
 
     BoxWithConstraints(modifier) {
         val inset = UnifiedHeaderTokens.HorizontalPadding
@@ -75,7 +158,7 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
         val glass = rememberTyTopGlassState(estimateHeaderBottomDp = page.safeTop + 72f)
 
         Box(Modifier.fillMaxSize()) {
-            TyTopGlassContentLayer(glass, colors, ambientImage = null, ambientViewportHeight = null, modifier = Modifier.fillMaxSize()) {
+            TyTopGlassContentLayer(glass, colors, ambientImage = null, ambientViewportHeight = null, modifier = Modifier.fillMaxSize(), lightweight = true) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = list,
@@ -86,7 +169,7 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                         bottom = maxOf((24 + page.safeBottom).dp, bottomClearance)
                     )
                 ) {
-                    page.sections.filter { !tablet || it.id != "rear" }.forEach { section ->
+                    visibleSections.forEach { section ->
                         item(key = section.id) {
                             Column(Modifier.padding(bottom = 20.dp)) {
                                 if (section.title.isNotBlank()) {
@@ -95,7 +178,11 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        PageIcon(SettingsGroupIcons[section.id] ?: "settings2", LocalInterfacePalette.current.settingsGroup, Modifier.size(16.dp))
+                                        PageIcon(
+                                            SettingsGroupIcons[section.id] ?: "settings2",
+                                            LocalInterfacePalette.current.settingsAccentSurface.copy(alpha = 0.88f),
+                                            Modifier.size(16.dp),
+                                        )
                                         Text(
                                             section.title,
                                             color = LocalInterfacePalette.current.settingsGroup,
@@ -112,12 +199,43 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                             Box(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 62.dp, end = 14.dp)
+                                                    .padding(start = NativePageDesign.SettingsRowTextInset.dp, end = 14.dp)
                                                     .height(0.8.dp)
-                                                    .background(LocalInterfacePalette.current.settingsDivider)
+                                                    .background(LocalInterfacePalette.current.controlDivider)
                                             )
                                         }
-                                        NativeSettingsRow(item, action = action)
+                                        NativeSettingsRow(
+                                            item = item,
+                                            semanticIconContainer = true,
+                                            action = action,
+                                        )
+                                    }
+                                    if (section.id == "system") {
+                                        val annMgr = remember(context) { io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(context) }
+                                        val annState by annMgr.state.collectAsState()
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = NativePageDesign.SettingsRowTextInset.dp, end = 14.dp)
+                                                .height(0.8.dp)
+                                                .background(LocalInterfacePalette.current.controlDivider)
+                                        )
+                                        val unreadCount = annState.unreadIds.size
+                                        NativeSettingsRow(
+                                            item = NativePageItem(
+                                                id = "announcements",
+                                                title = "公告中心",
+                                                subtitle = if (unreadCount > 0) "有 $unreadCount 条未读公告" else "查看历史官方公告、活动说明与双节点状态",
+                                                image = "",
+                                                action = "open_announcement_center",
+                                                secondary = "",
+                                                secondaryLabel = "",
+                                                disabled = false,
+                                                selected = false,
+                                            ),
+                                            semanticIconContainer = true,
+                                            action = { _, _, _ -> annMgr.openCenter() },
+                                        )
                                     }
                                 } else {
                                     Text(section.text, color = PageMuted, fontSize = 12.sp)
@@ -128,9 +246,9 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                 }
             }
             val scrolled = list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
-            if (scrolled) TyTopGlassSurface(glass, colors)
+            if (scrolled) TyTopGlassSurface(glass, colors, lightweight = true)
             TyTopGlassForeground {
-                Box(Modifier.onGloballyPositioned { glass.reportHeader(it.positionInWindow().y, it.size.height) }) {
+                Box(Modifier.onSizeChanged { glass.reportHeader(0f, it.height) }) {
                     UnifiedCollapsingHeader(
                         title = page.title,
                         safeTopDp = page.safeTop.toFloat(),
@@ -147,41 +265,89 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
     }
 }
 
+internal fun settingsFunction(id: String): PageFunctionColor? = when (id) {
+    "playback-queue", "rear-entry", "sources-library" -> PageFunctionColor.PLAYBACK
+    "stage-editor", "stage-renderer", "lyrics-stage", "appearance-interaction" -> PageFunctionColor.LYRICS
+    "accounts", "platform-accounts", "audio", "effects", "storage-sync" -> PageFunctionColor.AUDIO
+    "sleep", "entitlements" -> PageFunctionColor.UTILITY
+    "system-about", "system-support", "about-updates", "guide", "community", "announcements" -> PageFunctionColor.TRENDING
+    "coffee", "support" -> PageFunctionColor.UTILITY
+    else -> null
+}
+
 @Composable
-internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsCard(background: Color = LocalInterfacePalette.current.card, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(InterfaceDesign.CardRadius.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(LocalInterfacePalette.current.card),
+            .clip(shape)
+            .background(background),
         content = content
     )
 }
 
 @Composable
-internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifier, inset: Dp = 14.dp, action: PageAction) {
+internal fun NativeSettingsRow(
+    item: NativePageItem,
+    modifier: Modifier = Modifier,
+    inset: Dp = 14.dp,
+    selectedAccent: Boolean = false,
+    semanticIconContainer: Boolean = false,
+    action: PageAction,
+) {
+    val palette = LocalInterfacePalette.current
+    val dualPane = LocalPadWindow.current.settingsDualPane
+    val selected = selectedAccent || item.selected
+    val rowShape = RoundedCornerShape(10.dp)
+    val unselectedIcon = settingsFunction(item.id)?.let { palette.ordinary.function(it).ink } ?: palette.settingsIcon
+    val iconColor = if (dualPane) {
+        animateColorAsState(
+            targetValue = if (selected) palette.choiceInk else unselectedIcon,
+            animationSpec = tween(durationMillis = 200),
+            label = "settings-row-icon",
+        ).value
+    } else if (selected) palette.choiceInk else unselectedIcon
+    val titleColor = if (dualPane) {
+        animateColorAsState(
+            targetValue = if (selected) palette.choiceInk else palette.settingsInk,
+            animationSpec = tween(durationMillis = 200),
+            label = "settings-row-title",
+        ).value
+    } else if (selected) palette.choiceInk else palette.settingsInk
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .chromeClickable(enabled=item.action.isNotBlank()&&!item.disabled,corner=12.dp) { action(item.action, "", 0.0) }
-            .padding(horizontal = inset, vertical = 12.dp),
+            .heightIn(min = 54.dp)
+            .clip(rowShape)
+            .background(if (selected) palette.choiceSurface else androidx.compose.ui.graphics.Color.Transparent)
+            .chromeClickable(enabled=item.action.isNotBlank()&&!item.disabled,corner=10.dp) { action(item.action, "", 0.0) }
+            .padding(horizontal = inset, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(LocalInterfacePalette.current.settingsIconSurface),
+                .width(3.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) palette.settingsAccentSurface else androidx.compose.ui.graphics.Color.Transparent),
+        )
+        Box(
+            Modifier.size(if (semanticIconContainer) 30.dp else NativePageDesign.SettingsIcon.dp),
             contentAlignment = Alignment.Center
         ) {
-            PageIcon(SettingIcons[item.id] ?: "settings2", LocalInterfacePalette.current.settingsIcon, Modifier.size(20.dp))
+            val iconPaint = settingsFunction(item.id)?.let { palette.ordinary.function(it) }
+            SettingsEntryIcon(
+                icon = SettingIcons[item.id] ?: "settings2",
+                color = iconColor,
+                containerColor = if (semanticIconContainer) iconPaint?.surface else null,
+            )
         }
         Column(Modifier.weight(1f)) {
             Text(
                 item.title,
-                color = LocalInterfacePalette.current.settingsInk,
+                color = titleColor,
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold
@@ -189,10 +355,10 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
             if (item.subtitle.isNotBlank()) {
                 Text(
                     item.subtitle,
-                    color = if (item.selected) LocalInterfacePalette.current.settingsAccentSurface else LocalInterfacePalette.current.settingsMuted,
+                color = if (item.disabled) palette.ordinary.weak else palette.settingsMuted,
                     fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(top = 4.dp)
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
         }
@@ -201,13 +367,43 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
                 item.secondaryLabel,
                 color = LocalInterfacePalette.current.settingsAccentSurface,
                 fontSize = 12.sp,
-                modifier = Modifier.chromeClickable(corner = 8.dp) { action(item.secondary, "", 0.0) }.padding(vertical = 10.dp)
+                modifier = Modifier.chromeClickable(corner = 8.dp) { action(item.secondary, "", 0.0) }.padding(vertical = 8.dp)
             )
         } else if (item.action.isNotBlank()) {
-            PageIcon("chevron-right", LocalInterfacePalette.current.settingsChevron, Modifier.size(16.dp))
+            PageIcon("chevron-right", palette.settingsChevron, Modifier.size(NativePageDesign.SettingsChevron.dp))
         }
     }
 }
+
+@Composable
+internal fun SettingsEntryIcon(
+    icon: String,
+    color: androidx.compose.ui.graphics.Color,
+    containerColor: androidx.compose.ui.graphics.Color? = null,
+) {
+    val content: @Composable () -> Unit = {
+        val size = Modifier.size(if (containerColor == null) NativePageDesign.SettingsIcon.dp else 18.dp)
+        if (icon == "lyric-stage") {
+            io.github.huleixin.tingyu.minimal.ui.LyricStageIcon(color, size, settingsEntry = true)
+        } else {
+            PageIcon(icon, color, size)
+        }
+    }
+    if (containerColor == null) {
+        content()
+    } else {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(containerColor),
+            contentAlignment = Alignment.Center,
+        ) { content() }
+    }
+}
+
+internal fun cachedRearHardwareSupport(context: android.content.Context): Boolean =
+    io.github.huleixin.tingyu.RearLyricsCoordinator.hasRearDisplayHardware(context.applicationContext)
 
 @Composable
 private fun NativeRearSettings(section: NativePageSection, action: PageAction) {

@@ -17,6 +17,9 @@ import org.json.JSONObject;
 // android/app/src/main/java/io/github/huleixin/tingyu/resolver/BackupCatalog.java
 /** Native equivalents of qqSearchTransport.ts and nativeBridge/api/netease.js search contracts. */
 final class BackupCatalog {
+    static List<String> providers() {
+        return List.of("qq", "netease", "kugou", "kuwo", "migu");
+    }
     interface Transport { String execute(Request request) throws Exception; }
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build();
     private final Transport transport;

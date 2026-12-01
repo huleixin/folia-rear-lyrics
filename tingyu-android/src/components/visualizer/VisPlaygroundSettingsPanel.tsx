@@ -1,5 +1,6 @@
 import type { NebbiaTuning } from './nebbia/types';
 import type { MachiTuning } from './machi/types';
+import type { MetaphorTuning } from './metaphor/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CaptionsOff, Focus, Monitor, PanelTop, RotateCcw, type LucideIcon } from 'lucide-react';
 import {
@@ -18,10 +19,26 @@ import {
     type TemperaTuning,
     type Theme,
     type SubtitleContentMode,
+    type SubtitleOverlayFollowRow,
+    type SubtitleOverlayLayout,
     type TiltTuning,
     type DioramaTuning,
     type VisualizerMode,
 } from '../../types';
+import {
+    DEFAULT_SUBTITLE_OVERLAY_LAYOUT,
+    getSubtitleOverlayRowCount,
+    getSubtitleOverlayRows,
+    SUBTITLE_OVERLAY_FOLLOW_ROWS,
+    SUBTITLE_OVERLAY_SINGLE_ROWS,
+    subtitleOverlayLayoutFromContentMode,
+    subtitleOverlayPreviewsUpcoming,
+    withSubtitleOverlayRow,
+    withSubtitleOverlayRowCount,
+    withSubtitleOverlayUpcomingPreview,
+    type SubtitleOverlayRowCount,
+    type SubtitleOverlaySingleRow,
+} from '../../utils/lyrics/subtitleOverlayLayout';
 import { colorWithAlpha } from './colorMix';
 import FontFallbackStackControl from './FontFallbackStackControl';
 import { VISUALIZER_REGISTRY, getVisualizerModeLabel, type VisualizerRegistryEntry } from './registry';
@@ -118,8 +135,10 @@ interface VisPlaygroundSettingsPanelProps {
     onTemperaTuningChange?: (patch: Partial<TemperaTuning>) => void;
     nebbiaTuning?: NebbiaTuning;
     machiTuning?: MachiTuning;
+    metaphorTuning?: MetaphorTuning;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
+    onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
     lumiereTuning?: LumiereTuning;
     onLumiereTuningChange?: (patch: Partial<LumiereTuning>) => void;
     cappellaTuning: CappellaTuning;
@@ -148,6 +167,8 @@ interface VisPlaygroundSettingsPanelProps {
     onToggleShowSubtitleTranslation?: (shown: boolean) => void;
     subtitleContentMode: SubtitleContentMode;
     onSubtitleContentModeChange?: (mode: SubtitleContentMode) => void;
+    subtitleOverlayLayout?: SubtitleOverlayLayout;
+    onSubtitleOverlayLayoutChange?: (layout: SubtitleOverlayLayout) => void;
     subtitleOverlayOpacity: number;
     onSubtitleOverlayOpacityChange?: (opacity: number) => void;
     subtitleOverlayBackground: boolean;
@@ -399,8 +420,10 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         onTemperaTuningChange,
         nebbiaTuning,
         machiTuning,
+        metaphorTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
+        onMetaphorTuningChange,
         lumiereTuning,
         onLumiereTuningChange,
         monetPortraitImage,
@@ -412,6 +435,8 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         onToggleShowSubtitleTranslation,
         subtitleContentMode,
         onSubtitleContentModeChange,
+        subtitleOverlayLayout,
+        onSubtitleOverlayLayoutChange,
         subtitleOverlayOpacity,
         onSubtitleOverlayOpacityChange,
         subtitleOverlayBackground,
@@ -779,8 +804,10 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                             onTemperaTuningChange,
                             nebbiaTuning,
                             machiTuning,
+                            metaphorTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
+        onMetaphorTuningChange,
         lumiereTuning,
                             onLumiereTuningChange,
                             monetPortraitImage,
@@ -843,6 +870,75 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                             isDaylight={isDaylight}
                             theme={theme}
                         />
+
+                        {(() => {
+                            const activeOverlayLayout = subtitleOverlayLayout ?? subtitleOverlayLayoutFromContentMode(subtitleContentMode ?? DEFAULT_SUBTITLE_OVERLAY_LAYOUT);
+                            const rowCount = getSubtitleOverlayRowCount(activeOverlayLayout);
+                            const overlayRows = getSubtitleOverlayRows(activeOverlayLayout);
+                            const rowCountOptions: PresetOption<SubtitleOverlayRowCount>[] = [
+                                { label: t('options.subtitleOverlayRowsOne'), value: 1 },
+                                { label: t('options.subtitleOverlayRowsTwo'), value: 2 },
+                                { label: t('options.subtitleOverlayRowsThree'), value: 3 },
+                            ];
+                            const sourceLabels: Record<SubtitleOverlaySingleRow | SubtitleOverlayFollowRow, string> = {
+                                current: t('options.subtitleOverlaySourceCurrent'),
+                                next: t('options.subtitleOverlaySourceNext'),
+                                translation: t('options.subtitleContentTranslation'),
+                                romanization: t('options.subtitleContentRomanization'),
+                            };
+                            const firstRowOptions = SUBTITLE_OVERLAY_SINGLE_ROWS.map(value => ({ label: sourceLabels[value], value }));
+                            const followRowOptions = SUBTITLE_OVERLAY_FOLLOW_ROWS.map(value => ({ label: sourceLabels[value], value }));
+                            return (
+                                <>
+                                    <PresetGroup
+                                        label={t('options.subtitleOverlayRows')}
+                                        value={rowCount}
+                                        options={rowCountOptions}
+                                        onChange={next => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRowCount(activeOverlayLayout, next))}
+                                        isDaylight={isDaylight}
+                                        theme={theme}
+                                    />
+                                    <PresetGroup
+                                        label={t('options.subtitleOverlayRow1')}
+                                        value={overlayRows[0] as SubtitleOverlaySingleRow}
+                                        options={firstRowOptions}
+                                        onChange={source => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRow(activeOverlayLayout, 0, source))}
+                                        isDaylight={isDaylight}
+                                        theme={theme}
+                                    />
+                                    {rowCount >= 2 && (
+                                        <PresetGroup
+                                            label={t('options.subtitleOverlayRow2')}
+                                            value={(overlayRows[1] ?? 'next') as SubtitleOverlayFollowRow}
+                                            options={followRowOptions}
+                                            onChange={source => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRow(activeOverlayLayout, 1, source))}
+                                            isDaylight={isDaylight}
+                                            theme={theme}
+                                        />
+                                    )}
+                                    {rowCount === 3 && (
+                                        <PresetGroup
+                                            label={t('options.subtitleOverlayRow3')}
+                                            value={(overlayRows[2] ?? 'next') as SubtitleOverlayFollowRow}
+                                            options={followRowOptions}
+                                            onChange={source => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRow(activeOverlayLayout, 2, source))}
+                                            isDaylight={isDaylight}
+                                            theme={theme}
+                                        />
+                                    )}
+                                    {overlayRows[0] !== 'current' && (
+                                        <ToggleRow
+                                            label={t('options.subtitleOverlayUpcomingFallback')}
+                                            description={t('options.subtitleOverlayUpcomingFallbackDesc')}
+                                            checked={subtitleOverlayPreviewsUpcoming(activeOverlayLayout)}
+                                            onChange={next => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayUpcomingPreview(activeOverlayLayout, next))}
+                                            theme={theme}
+                                            icon={Focus}
+                                        />
+                                    )}
+                                </>
+                            );
+                        })()}
 
                         <ToggleRow
                             label={t('options.subtitleOverlayBackground')}

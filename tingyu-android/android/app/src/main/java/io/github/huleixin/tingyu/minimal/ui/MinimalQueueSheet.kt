@@ -1,6 +1,6 @@
 package io.github.huleixin.tingyu.minimal.ui
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -58,6 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.huleixin.tingyu.minimal.MinimalQueue
 import io.github.huleixin.tingyu.chrome.liquidPanel
+import io.github.huleixin.tingyu.chrome.PageIcon
+import io.github.huleixin.tingyu.chrome.playerPanelTheme
+import io.github.huleixin.tingyu.chrome.TyPanelDims
+import io.github.huleixin.tingyu.chrome.TySheetHandle
+import io.github.huleixin.tingyu.chrome.TyCloseButton
+import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.delay
 
 // android/app/src/main/java/io/github/huleixin/tingyu/minimal/ui/MinimalQueueSheet.kt
@@ -96,6 +102,7 @@ fun MinimalQueueSheet(
     /** 返回 false = 命令没有接收方（桥不在），UI 不得进入"正在切换"的假状态。 */
     onPlay: (Int) -> Boolean,
     onRemove: (Int) -> Boolean,
+    onSongOperations: (Int) -> Boolean,
     onReorder: (from: Int, to: Int) -> Boolean,
     onToggleMode: () -> Boolean,
     /**
@@ -105,7 +112,8 @@ fun MinimalQueueSheet(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val reduced=io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current
-    val theme = queueTheme(light)
+    val panelTheme = playerPanelTheme()
+    val theme = remember(panelTheme) { QueueTheme(panelTheme.surface, panelTheme.text, panelTheme.muted, panelTheme.accent, lerp(panelTheme.surface, panelTheme.accent, .11f)) }
     val density = LocalDensity.current
 
     // ---- 高度：两档 + 平滑动画 + 把手拖拽 ----
@@ -205,7 +213,7 @@ fun MinimalQueueSheet(
                 .fillMaxWidth()
                 .height(animatedHeight)
                 .liquidPanel("sheet")
-                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .clip(RoundedCornerShape(topStart = TyPanelDims.TopRadius.dp, topEnd = TyPanelDims.TopRadius.dp))
                 .background(theme.surface)
                 .pointerInput(Unit) { detectTapGestures { /* 面板内空白不穿透到关闭遮罩。 */ } }
                 .align(Alignment.BottomCenter),
@@ -224,12 +232,7 @@ fun MinimalQueueSheet(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        Modifier
-                            .width(38.dp)
-                            .height(4.dp)
-                            .background(theme.muted.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                    )
+                    TySheetHandle(panelTheme)
                 }
                 Row(
                     Modifier
@@ -248,26 +251,9 @@ fun MinimalQueueSheet(
                     Spacer(Modifier.width(8.dp))
                     Text("${queue.total} 首", color = theme.muted, fontSize = 12.sp)
                     Spacer(Modifier.weight(1f))
-                    QueueModeButton(theme = theme, mode = mode, light = light, onClick = { onToggleMode() })
+                    QueueModeButton(theme = theme, mode = mode, onClick = { onToggleMode() })
                     Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .semantics { contentDescription = "关闭" }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onClose,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Canvas(Modifier.size(17.dp)) {
-                            val u = size.minDimension / 17f
-                            val w = 1.8f * u
-                            drawLine(theme.text, Offset(3f * u, 3f * u), Offset(14f * u, 14f * u), w, StrokeCap.Round)
-                            drawLine(theme.text, Offset(14f * u, 3f * u), Offset(3f * u, 14f * u), w, StrokeCap.Round)
-                        }
-                    }
+                    TyCloseButton(panelTheme, onClose)
                 }
                 if (queue.isEmpty) {
                     Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
@@ -334,6 +320,7 @@ fun MinimalQueueSheet(
                                         if (onPlay(index)) pendingKey = item.songKey
                                     }
                                 },
+                                onSongOperations = { if (!rowLocked) onSongOperations(index) },
                                 onRemove = {
                                     if (!rowLocked && item.uid !in removing) {
                                         if (onRemove(index)) removing = removing + item.uid
@@ -377,7 +364,7 @@ private fun dropTargetIndex(listState: LazyListState, dragUid: String?, center: 
 }
 
 @Composable
-private fun QueueModeButton(theme: QueueTheme, mode: String, light: Boolean, onClick: () -> Unit) {
+private fun QueueModeButton(theme: QueueTheme, mode: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
@@ -392,7 +379,7 @@ private fun QueueModeButton(theme: QueueTheme, mode: String, light: Boolean, onC
     ) {
         // 模式图标：全局唯一来源 PlayerIcons（第 20 轮听屿图标包几何），与传输条/歌曲工具同一套。
         // 激活态（非顺序）用薄荷绿，顺序播放随主题。
-        PlaybackModeIcon(mode, if (modeIsActive(mode)) mintActive(light) else theme.text, Modifier.size(15.dp))
+        PlaybackModeIcon(mode, if (modeIsActive(mode)) theme.accent else theme.text, Modifier.size(15.dp))
         Text(
             text = when (mode) {
                 "one" -> "单曲循环"
@@ -442,42 +429,20 @@ private fun QueueDragHandle(
     ) {
         Canvas(Modifier.size(18.dp)) {
             val u = size.minDimension / 18f
-            val w = 1.6f * u
-            val ink = theme.muted
-            listOf(5.5f, 9f, 12.5f).forEach { y ->
-                drawLine(ink, Offset(4.5f * u, y * u), Offset(13.5f * u, y * u), w, StrokeCap.Round)
+            for (x in listOf(7f, 11f)) for (y in listOf(5f, 9f, 13f)) {
+                drawCircle(theme.muted, 1.15f * u, Offset(x * u, y * u))
             }
         }
     }
 }
 
-/**
- * 队列的表面色。跟应用界面走，带一点听屿的墨绿：
- * 浅色是柔和的纸白 + 深绿字，深色是墨绿底 + 浅字。
- */
 private data class QueueTheme(
     val surface: Color,
     val text: Color,
     val muted: Color,
     val accent: Color,
     val highlight: Color,
-    val scrim: Float,
 )
-
-@Composable
-private fun queueTheme(light: Boolean): QueueTheme {
-    val palette = io.github.huleixin.tingyu.chrome.InterfacePalette(
-        light, io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.style,
-    )
-    return QueueTheme(
-        surface = palette.panelSurface,
-        text = palette.panelInk,
-        muted = palette.panelMuted,
-        accent = palette.panelAccent,
-        highlight = palette.queueHighlight,
-        scrim = if (light) 0.28f else 0.55f,
-    )
-}
 
 @Composable
 private fun QueueRow(
@@ -494,6 +459,7 @@ private fun QueueRow(
     theme: QueueTheme,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
+    onSongOperations: () -> Unit,
     /** 长按行本体（标题/歌手区域）也能拖，与 ≡ 手柄同一套回调；单击仍是播放。 */
     onRowDragStart: () -> Unit,
     onRowDrag: (Float) -> Unit,
@@ -522,6 +488,8 @@ private fun QueueRow(
                 shadowElevation = if (lifted) 18f else 0f
                 alpha = if (removing) 0.35f else 1f
             }
+            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 when {
                     lifted -> theme.accent.copy(alpha = 0.06f)
@@ -536,14 +504,16 @@ private fun QueueRow(
                 enabled = !removing && !lifted && !locked,
                 onClick = onPlay,
             )
-            .padding(start = 22.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+            .padding(start = 10.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = position.toString().padStart(2, '0'),
-            color = theme.muted.copy(alpha = 0.6f),
+            color = theme.muted,
             fontSize = 11.sp,
-            modifier = Modifier.width(24.dp),
+            modifier = Modifier.width(32.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Column(
             Modifier
@@ -562,6 +532,10 @@ private fun QueueRow(
                     )
                 },
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (current) Box(Modifier.semantics { contentDescription = "当前曲目" }) {
+                PageIcon("audio-lines", theme.accent, Modifier.size(15.dp))
+            }
             Text(
                 text = item.title.ifBlank { "未知曲目" },
                 color = if (current || pending) theme.accent else theme.text,
@@ -570,7 +544,8 @@ private fun QueueRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.artist.isNotBlank()) {
+            }
+            if (pending || item.artist.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (pending) "正在切换…" else item.artist,
@@ -581,10 +556,14 @@ private fun QueueRow(
                 )
             }
         }
-        // 每行只有 × 删除和 ≡ 拖拽手柄（参考截图的操作方式）。
+        Box(
+            Modifier.size(40.dp).semantics { contentDescription = "歌曲操作" }
+                .clickable(enabled = !removing && !lifted && !locked, onClick = onSongOperations),
+            contentAlignment = Alignment.Center,
+        ) { PageIcon("ellipsis", theme.muted, Modifier.size(17.dp)) }
         Box(
             Modifier
-                .size(40.dp)
+                .size(44.dp)
                 .semantics { contentDescription = "从队列移除" }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -594,11 +573,11 @@ private fun QueueRow(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.size(15.dp)) {
+            Canvas(Modifier.size(13.dp)) {
                 val u = size.minDimension / 15f
                 val w = 1.7f * u
-                drawLine(theme.muted, Offset(3.5f * u, 3.5f * u), Offset(11.5f * u, 11.5f * u), w, StrokeCap.Round)
-                drawLine(theme.muted, Offset(11.5f * u, 3.5f * u), Offset(3.5f * u, 11.5f * u), w, StrokeCap.Round)
+                drawLine(lerp(theme.muted, theme.surface, .22f), Offset(3.5f * u, 3.5f * u), Offset(11.5f * u, 11.5f * u), w, StrokeCap.Round)
+                drawLine(lerp(theme.muted, theme.surface, .22f), Offset(11.5f * u, 3.5f * u), Offset(3.5f * u, 11.5f * u), w, StrokeCap.Round)
             }
         }
         dragHandle()

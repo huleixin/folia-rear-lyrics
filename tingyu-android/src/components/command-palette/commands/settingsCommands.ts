@@ -24,6 +24,17 @@ import { canUseRearCardKeepAwake, toggleRearCardKeepAwake, canUseRearLyrics, tog
 // Commands in the `settings` group: settings subviews, app toggles, theme, sync, and desktop-only switches.
 
 export const settingsCommands: CommandPaletteCommand[] = [
+    defineCommand({
+        id: 'settings-entitlements', group: 'settings', title: 'Entitlements & redemption',
+        description: 'View benefits, shared AI quota and card history',
+        keywords: ['activation code', 'voucher', '权益与兑换', '通用额度', '卡密'],
+        isAvailable: isAndroidNativeRuntime,
+        execute: async () => {
+            const { chromeNative } = await import('../../../services/nativeChrome');
+            try { return (await chromeNative.openEntitlementsSettings()).opened; }
+            catch { return false; }
+        },
+    }),
     createSettingsCommand('settings-search', 'Search settings', 'Configure sources, ranking and search history', ['query preferences','搜索设置','搜索来源'], 'options', 'search', {isAvailable:isAndroidNativeRuntime}),
     defineCommand({id:'search-history-record-toggle',group:'settings',title:'Record search history',description:'Toggle local search history recording',keywords:['query privacy','搜索历史记录','搜索隐私'],isAvailable:isAndroidNativeRuntime,execute:async()=>{const {useSearchHistoryStore}=await import('../../../stores/useSearchHistoryStore');const store=useSearchHistoryStore.getState();store.setRecording(!store.recording);return true;}}),
     createSettingsCommand('settings-discovery', 'Music discovery settings', 'Configure recommendation sources, preferences and layout', ['recommendations', 'radar', '推荐设置', '雷达', '漫游'], 'options', 'discovery', {isAvailable:isAndroidNativeRuntime}),
@@ -610,6 +621,7 @@ export const settingsCommands: CommandPaletteCommand[] = [
     createToggleCommand('settings-toggle-transcode-fallback', 'settings', 'Transcode unsupported audio', 'Toggle Electron recovery for local and Navidrome audio Chromium cannot decode', ['ffmpeg', 'unsupported audio', 'decode fallback', '无法解码', '转码恢复'], context => context.settings.toggleTranscodeFallback(), { platform: ['electron'] }),
     createToggleCommand('settings-toggle-playback-fade', 'settings', 'Fade on pause and resume', 'Toggle the short fade when pausing and resuming playback', ['fade', 'fade in', 'fade out', 'pause fade', 'smooth pause', 'crossfade pause', '淡入淡出', '暂停淡出', '播放淡入', '渐入渐出'], context => context.settings.togglePlaybackFade()),
     createToggleCommand('settings-toggle-auto-skip-unplayable', 'settings', 'Skip unplayable songs', 'Toggle counting down to a skip when a song is restricted or fails for an unknown reason', ['auto skip', 'skip unavailable', 'skip restricted songs', 'cannot play', 'unplayable', 'vip only', '自动跳过', '跳过无法播放', '无法播放', '跳过会员歌曲', '跳过灰色歌曲', '播放失败跳过'], context => context.settings.toggleAutoSkipUnplayable()),
+    createToggleCommand('settings-toggle-shuffle-round-no-repeat', 'settings', 'Shuffle without repeating rounds', 'Keep unheard tracks ahead of heard ones until a full round completes', ['shuffle round', 'no repeat shuffle', '一轮不重复', '不重复洗牌'], context => context.settings.toggleShuffleRoundNoRepeat()),
     createToggleCommand('settings-toggle-bottom-subtitle-overlay', 'settings', 'Toggle bottom subtitle overlay', 'Show or hide the whole bottom subtitle overlay', [
             'bottom subtitle overlay',
             'subtitle overlay',

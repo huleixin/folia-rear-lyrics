@@ -84,6 +84,7 @@ export const resolveArtistCapabilities = ({
         play: capability(true, hasPlayable, emptyReason),
         enqueue: capability(true, hasPlayable, emptyReason),
         'play-scope': capability(true, hasPlayable, emptyReason),
+        'shuffle-scope': capability(true, hasPlayable, emptyReason),
         'enqueue-scope': capability(true, queueableTopSongCount > 0, emptyReason),
         filter: capability(true, true),
         reload: capability(collection.source !== 'local' || status === 'error', !isLoading, 'loading'),
@@ -97,6 +98,7 @@ export const resolveArtistCapabilities = ({
 /** 命令面板动作 → 歌手页语义动作（suite 在 entry 的 artist 声明里列的那套）。 */
 export const ARTIST_SURFACE_ACTION_SOURCES: Readonly<Record<LibraryArtistSurfaceActionId, LibraryArtistActionId>> = {
     'play-top-songs': 'play-scope',
+    'shuffle-top-songs': 'shuffle-scope',
     'enqueue-top-songs': 'enqueue-scope',
     reload: 'reload',
     'retry-albums': 'resume-sync',

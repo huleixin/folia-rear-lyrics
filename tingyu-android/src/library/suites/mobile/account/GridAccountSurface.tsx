@@ -18,6 +18,7 @@ import {
 } from '../../../core/bindings/useLibraryAccount';
 import OnlineProviderLoginModal from './OnlineProviderLoginModal';
 import { buildQrLoginFailureHelpProps } from './buildQrLoginFailureHelpProps';
+import { omni } from '../../../../services/onlineMusic/omni';
 import ConfirmDialog from '../../../../components/shared/ConfirmDialog';
 import qqIcon from '../../../../assets/providers/qq.svg';
 import wechatIcon from '../../../../assets/providers/wechat.svg';
@@ -56,6 +57,7 @@ const buildLoginModalProps = (
     features: GridLoginFeatures,
 ): LoginModalProps => {
     const { session } = view;
+    const form = session.phase === 'form' ? omni.getLoginForm(session.providerId) : null;
     // 失败帮助与常驻诊断入口共用同一份报告生成逻辑，避免两处各写一遍。
     const buildReport = async () => {
         const result = await account.buildLoginDiagnosticReport();
@@ -66,11 +68,22 @@ const buildLoginModalProps = (
         title: view.title,
         note: view.note,
         qrCodeImg: session.qrImageUrl,
-        statusText: view.status ?? '',
+        statusText: session.phase === 'waiting' && omni.usesLoginWindow(session.providerId)
+            ? t('home.loginNoteAppleMusic')
+            : (view.status ?? ''),
         state: toModalState(session.phase),
         retryLabel: view.retryLabel,
         closeLabel: view.closeLabel,
         retryDisabled: session.retryCooldownSeconds !== null,
+        formLogin: form
+            ? {
+                providerId: session.providerId,
+                form,
+                onSubmitForm: values => account.submitFormLogin
+                    ? account.submitFormLogin(session.providerId, values)
+                    : Promise.resolve({ sessionId: 0, providerId: session.providerId, outcome: 'activation-declined' as const }),
+            }
+            : undefined,
         loginMethods: view.methodStep
             ? {
                 title: view.methodStep.title,

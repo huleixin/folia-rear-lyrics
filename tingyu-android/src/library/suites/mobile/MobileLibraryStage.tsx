@@ -20,6 +20,7 @@ import { useComposeChrome } from '../../../hooks/useComposeChrome';
 import { COMPOSE_CHROME,PREHIDE_COMPOSE_CHROME } from '../../../services/nativeChrome';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { useAppViewStore } from '../../../stores/useAppViewStore';
+import { isStageSurface, usePlayerViewModeStore } from '../../../stores/usePlayerViewModeStore';
 import '../../../styles/composeChrome.css';
 
 // src/library/suites/mobile/MobileLibraryStage.tsx
@@ -42,25 +43,22 @@ function MobileLibraryStage(props: LibrarySuiteStageProps) {
     const footerRef = useRef<HTMLElement>(null);
     useMobileFooterMotion(footerRef, navRef, collectionDetail);
     const nativeNavigate = useCallback((index: number) => {
-        // 底栏现在在搜索/设置页也显示（2026-11-09 统一）。点了必须真能切走：
-        // 先收掉覆盖层，再切页，最后统一让原生路由重新发布一次。
+        // Settings covers search without resetting its query, results or return route.
         const search=useSearchNavigationStore.getState();
         const settings=useSettingsModalStore.getState();
+        const settingsWasOpen=settings.settingsModalState.isOpen;
         if(index===3){
-            if(search.isSearchOpen){
-                props.onCloseSearch ? props.onCloseSearch() : search.hideSearchOverlay();
-            }
-            if(!settings.settingsModalState.isOpen)settings.openSettings('options');
+            if(!settingsWasOpen)settings.openSettings('options');
         }else{
             if(search.isSearchOpen&&index!==2){
                 props.onCloseSearch ? props.onCloseSearch() : search.hideSearchOverlay();
             }
-            if(settings.settingsModalState.isOpen)settings.closeSettings();
+            if(settingsWasOpen)settings.closeSettings();
             if(index===0||index===1){
                 useMobileLibraryStore.getState().setPage(index===0?'home':'library');
                 props.onLibraryHome?.();
             }
-            else if(index===2){
+            else if(index===2&&!(settingsWasOpen&&search.isSearchOpen&&props.navigation.depth===0&&!localMusicOpen)){
                 // Search may still be open underneath a collection. Always leave that collection
                 // through the host; changing only the search store keeps the native collection route.
                 useMobileLibraryStore.getState().setLocalMusicOpen(false);
@@ -68,13 +66,14 @@ function MobileLibraryStage(props: LibrarySuiteStageProps) {
             }
         }
         scheduleNativeShellRoute();
-    }, [props.onCloseSearch, props.onLibraryHome, props.onSearchCommitted]);
+    }, [props.onCloseSearch, props.onLibraryHome, props.onSearchCommitted, props.navigation.depth, localMusicOpen]);
     const nativeGlass = useNativeGlassNav(navRef, !COMPOSE_CHROME && props.isInteractive && !settingsOpen && !searchOpen, `${collectionDetail}:${page}`, nativeNavigate);
     const reducedMotion = useReducedMotionFor('uiMicroMotion');
     const panelOpen = useAppViewStore(state => state.isPanelOpen);
     const homeView = useAppViewStore(state=>state.view==='home'&&!state.isPanelOpen);
+    const fullStage = usePlayerViewModeStore(state => isStageSurface(state.mode, state.detour) || state.stageTransition === 'to-minimal') && !homeView;
     const compose = useComposeChrome(navRef,'nav',PREHIDE_COMPOSE_CHROME ? !panelOpen : (homeView && !artistDetail && props.isInteractive && !(settingsOpen && settingsSubview)),{
-        selected:homeActive?0:libraryActive?1:searchOpen?2:settingsOpen?3:-1,vertical:wide,reducedMotion,
+        selected:homeActive?0:libraryActive?1:settingsOpen?3:searchOpen?2:-1,vertical:wide,reducedMotion,
         accent:'#86d8b8',ink:'#eef5ef',labels:{nav0:t('mobileLibrary.recommend'),nav1:t('mobileLibrary.libraryNav'),nav2:t('mobileLibrary.search'),nav3:t('mobileLibrary.settingsNav')},
     },{navigate:nativeNavigate});
     useMobileGlass(navRef, !nativeGlass && !compose);
@@ -93,7 +92,7 @@ function MobileLibraryStage(props: LibrarySuiteStageProps) {
     };
     return (
         <footer ref={footerRef} className="mobile-library ml-footer" data-footer-motion="true" data-collection-detail={collectionDetail ? 'true' : undefined} data-artist-detail={artistDetail ? 'true' : undefined} inert={artistDetail||!props.isInteractive&&!PREHIDE_COMPOSE_CHROME}>
-            <MobileMiniPlayer
+            {(PREHIDE_COMPOSE_CHROME || !fullStage) && <MobileMiniPlayer
                 onBackToPlayer={props.onBackToPlayer}
                 onTogglePlayback={props.onTogglePlayback}
                 onNextTrack={props.onNextTrack}
@@ -102,7 +101,7 @@ function MobileLibraryStage(props: LibrarySuiteStageProps) {
                 canPreviousTrack={props.canPreviousTrack}
                 nextTrackLabel={props.nextTrackLabel}
                 previousTrackLabel={props.previousTrackLabel}
-            />
+            />}
             <nav ref={navRef} inert={collectionDetail && !wide} aria-hidden={collectionDetail && !wide || undefined} aria-label={t('mobileLibrary.navigation')}>
                 {!compose && <>
                 <button

@@ -20,6 +20,16 @@ class NativeStartupMotionTest {
         for(back in listOf(false,true))for(target in listOf("library:qq","home:qq","search:qq","settings:index"))
             assertEquals(NativeMotionKind.TAB,NativeMotionPolicy.kind("home:local",target,back,false))
     }
+
+    @Test fun settingsIndexUsesTheSharedTabTransitionWithoutTheSettingsLayerSlide(){
+        assertEquals(NativeMotionKind.TAB,NativeMotionPolicy.kind("home:qq","settings:index",false,false))
+        assertEquals(NativeMotionKind.TAB,NativeMotionPolicy.kind("settings:index","search:qq",true,false))
+        assertFalse(NativeMotionPolicy.usesSettingsLayer("home:qq","settings:index",NativeMotionKind.TAB))
+        assertFalse(NativeMotionPolicy.usesSettingsLayer("settings:index","search",NativeMotionKind.TAB))
+        assertTrue(NativeMotionPolicy.usesSettingsLayer("settings:index","settings:document:audio",NativeMotionKind.PUSH))
+        assertTrue(NativeMotionPolicy.usesSettingsLayer("settings:document:audio","settings:index",NativeMotionKind.POP))
+        assertFalse(NativeMotionPolicy.usesSettingsLayer("stage","settings:index",NativeMotionKind.NONE))
+    }
     @Test fun navigationUsesOneAxisAndReversesOnlyOnBack(){
         assertEquals(NativeMotionKind.PUSH,NativeMotionPolicy.kind("settings:index","settings:document:general",false,false))
         assertEquals(NativeMotionKind.POP,NativeMotionPolicy.kind("settings:document:general","settings:index",true,false))

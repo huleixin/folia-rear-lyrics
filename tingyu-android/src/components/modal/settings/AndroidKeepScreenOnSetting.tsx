@@ -36,6 +36,7 @@ const AndroidKeepScreenOnSetting: React.FC<AndroidKeepScreenOnSettingProps> = ({
 
     return (
         <div className="space-y-4" data-settings-style='{"gap":16}' data-settings-layout="column">
+            <div data-settings-anchor="globalKeepScreenOn" className="space-y-4" data-settings-style='{"gap":16}' data-settings-layout="column">
             <SettingsSectionHeading icon={Sun} label={t('options.keepScreenOn')} />
             <div className={`p-4 rounded-xl border ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"padding":[16,16,16,16]}' data-settings-layout="card">
                 <div className="flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
@@ -60,10 +61,11 @@ const AndroidKeepScreenOnSetting: React.FC<AndroidKeepScreenOnSettingProps> = ({
                     </button>
                 </div>
             </div>
+            </div>
             {/* 极简歌词页常亮：独立开关、默认关。是否真的常亮由原生宿主按「当前是否
                 停在极简歌词页」判定（切回封面/退出播放器/顺访完整舞台/退后台立即释放），
                 与上面的全局常亮互不覆盖。 */}
-            <div className={`p-4 rounded-xl border ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"padding":[16,16,16,16]}' data-settings-layout="card">
+            <div data-settings-anchor="minimalLyricsKeepOn" className={`p-4 rounded-xl border ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"padding":[16,16,16,16]}' data-settings-layout="card">
                 <div className="flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
                     <div className="space-y-1 min-w-0" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
                         <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">

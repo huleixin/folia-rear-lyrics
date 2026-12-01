@@ -6,6 +6,9 @@ import android.webkit.WebView
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/ChromeSamplingPolicy.kt
 // Only a visible glass reader may record WebView. Native pages have a separate source.
 internal object ChromeSamplingPolicy {
+    // Presentation requires a stable HWUI layer even when glass no longer records WebView pixels.
+    fun webPresentation(route:String, exiting:Boolean, overlay:Boolean, active:Boolean, focused:Boolean)=
+        active&&focused&&!overlay&&(route=="stage"||exiting)
     fun webReader(route:String, exiting:Boolean, overlay:Boolean, active:Boolean, focused:Boolean, readers:Int)=
         active&&focused&&!overlay&&(route=="stage"||exiting)&&readers>0
 }

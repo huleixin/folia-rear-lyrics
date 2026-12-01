@@ -26,3 +26,6 @@ export function getStageRenderScale(mode: string) {
 export function getStageAntialias(mode: string, fallback: boolean) {
     return isRearQualitySurface() ? fallback : resolveLyricAntialias(stageModeQuality(settings, mode).antialias, fallback);
 }
+export function getStageAntialiasMode(mode: string) {
+    return isRearQualitySurface() ? 'auto' as const : stageModeQuality(settings, mode).antialias;
+}

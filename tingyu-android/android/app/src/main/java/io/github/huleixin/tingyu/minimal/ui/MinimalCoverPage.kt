@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -133,15 +134,15 @@ fun MinimalCoverPage(
      */
     skipTransaction: SkipTransaction = SkipTransaction(),
     onOpenLyrics: () -> Unit,
-    /** 波形（音质音效入口）：打开原版音质 / 音效面板。 */
-    onAudioTools: () -> Unit = {},
     /** 歌手名点击：参数是歌手串里的第几个名字（0 起）。 */
     onOpenArtist: (Int) -> Unit = {},
+    onOpenSource: () -> Unit = {},
     /** 封面的横向漂移（px）：由 pager 的拖动位置给出，0 表示静止。 */
     parallax: () -> Float = { 0f },
     /** 封面区域的拖动手势。**只**挂在这块封面上，页面其余区域不经过它。 */
     coverGesture: Modifier = Modifier,
     modifier: Modifier = Modifier,
+    visiblePage: Boolean = active,
 ) {
     val anchor = LocalPlayerArtworkAnchor.current
     val playback = state.playback
@@ -165,7 +166,7 @@ fun MinimalCoverPage(
             verticalArrangement = Arrangement.Bottom,
         ) {
             Box(Modifier.size(stageWidth).then(if(splitPlayer)Modifier.align(Alignment.CenterHorizontally)else Modifier).onGloballyPositioned {
-                anchor.artwork(it)
+                if (visiblePage) anchor.artwork(it)
                 val origin = it.positionInRoot()
                 val root = it.findRootCoordinates().size
                 stack.setViewport(-origin.x, -origin.y, root.width - origin.x, root.height - origin.y)
@@ -181,7 +182,7 @@ fun MinimalCoverPage(
                 covers = covers,
                 gesture = coverGesture,
                 modifier = Modifier
-                    .fillMaxSize().minimalMovingCover(anchor,active) { stack.phase != StackPhase.IDLE }
+                    .fillMaxSize().minimalMovingCover(anchor,visiblePage,active) { stack.phase != StackPhase.IDLE }
                     // 拖动 / 切歌动画期间把整摞封面提到本页文字之上：只有正在移动的那一张
                     // 会越出封面区域（后两层不越界，视觉上就是"拿起最上面这张盖住文字"），
                     // 松手回弹 / 补位完成（phase 回 IDLE）后立即恢复原层级。zIndex 只改
@@ -220,16 +221,11 @@ fun MinimalCoverPage(
             )
             val showPreparing = previewing || (playback.buffering && !playback.playing)
 
-            SongMetaSwap(displayMeta, vh, ink, titleSize, still, if (previewing) ({ _: Int -> }) else onOpenArtist)
+            SongMetaSwap(displayMeta, vh, ink, titleSize, still, if (previewing) ({ _: Int -> }) else onOpenArtist,
+                if (previewing) "" else state.controls.sourceLabel, onOpenSource)
 
             Spacer(Modifier.height(clampDp(6f, vh.value * 0.009f, 8f)))
             Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                // 全局音质标签：只按**真实播放音质**显示（Media3 所选音轨的源 Format 优先，
-                // 兼容通道按 URL 容器兜底）。没有可靠信息就整个隐藏 —— 正式播放页绝不
-                // 回退到旧版半透明金色 QualityChip：那套外观可能把未知音质渲染成金色，造成误导。
-                if (!previewing) QualityLevel.fromWire(state.controls.qualityLevel)?.let { level ->
-                    MinimalQualityBadge(level, QualityBadgeSize.FULL, labelOverride = state.controls.qualityLabelOverride.ifBlank { null })
-                }
                 // Catalog versions are provider facts, kept visually separate from current-stream quality.
                 if (!previewing) state.controls.catalogVersions.split(',').filter { it.isNotBlank() }.take(2).forEach { version ->
                     Spacer(Modifier.width(5.dp))
@@ -241,21 +237,7 @@ fun MinimalCoverPage(
                 }
                 Spacer(Modifier.width(12.dp))
                 Box(Modifier.weight(1f))
-                // 波形是音质音效的入口。视觉与原页面完全一致，只是补了 44dp 命中区 ——
-                // 参考图里它不可点，但需求明确要求这个入口能打开音质/音效。
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .semantics { contentDescription = "音质音效" }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onAudioTools,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PlayingWave(playing = playback.playing && active && !previewing, still = still, ink = ink)
-                }
+
             }
 
             if(!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer){
@@ -302,6 +284,8 @@ private fun SongMetaSwap(
     titleSize: androidx.compose.ui.unit.TextUnit,
     still: Boolean,
     onOpenArtist: (Int) -> Unit,
+    sourceLabel: String,
+    onOpenSource: () -> Unit,
 ) {
     var shown by remember { mutableStateOf(meta) }
     val latestMeta by rememberUpdatedState(meta)
@@ -343,7 +327,12 @@ private fun SongMetaSwap(
         )
         if (shown.artist.isNotBlank()) {
             Spacer(Modifier.height(clampDp(4f, vh.value * 0.006f, 6f)))
-            ArtistLine(shown.artist, ink, onOpenArtist)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtistLine(shown.artist, ink, onOpenArtist, Modifier.weight(1f, fill = false))
+                if (shown.key == meta.key && sourceLabel.isNotBlank()) Text(sourceLabel, color = ink.ink.copy(alpha = .65f),
+                    fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 108.dp).chromeClickable(corner = 6.dp, onClick = onOpenSource))
+            }
         }
     }
 }
@@ -379,11 +368,11 @@ private fun PreparingChip(ink: MinimalInk) {
  * 歌手串为空时整行不可点；多歌手按分隔符切段、每段一个点击区。
  */
 @Composable
-private fun ArtistLine(artist: String, ink: MinimalInk, onOpenArtist: (Int) -> Unit) {
+private fun ArtistLine(artist: String, ink: MinimalInk, onOpenArtist: (Int) -> Unit, modifier: Modifier = Modifier) {
     val segments = remember(artist) {
         ARTIST_SEPARATORS.split(artist).map { it.trim() }.filter { it.isNotEmpty() }
     }
-    Row(Modifier.semantics { contentDescription = "打开歌手：$artist" }.chromeClickable(corner=10.dp) { onOpenArtist(0) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.semantics { contentDescription = "打开歌手：$artist" }.chromeClickable(corner=10.dp) { onOpenArtist(0) }, verticalAlignment = Alignment.CenterVertically) {
         if (segments.isEmpty()) {
             Text(
                 text = artist,

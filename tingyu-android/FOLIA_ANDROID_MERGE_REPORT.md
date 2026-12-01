@@ -255,3 +255,74 @@ pm run typecheck 全面通过。
 - Android 原生单元测试 1311 项全部通过，其中 `RearLaunchRouteTest` 按新语义覆盖「锁屏不可见必须迁移」。
 - 正式包重新构建，Web 资产重新同步并逐个哈希核验。
 - 未连接真机：锁屏背屏保持、网易云可播曲目与深色下拉框观感需安装后确认。
+
+
+---
+
+## Folia Android `v0.7.27-android.449` → `v0.7.29-android.492` 完整选择性增量移植（1.5.154 / 370）
+
+### 可复现基线
+
+| 项目 | 版本 / Tag | 固定 Commit |
+| --- | --- | --- |
+| 听屿起始工作区基线 | 1.5.153 / 369 | `9dd7a614` |
+| 上游起始基线 | `whycfawa/folia-android` `v0.7.27-android.449` | `37ba4903a7148883d75492f0f07afbda2c68f647` |
+| 上游目标基线 | `whycfawa/folia-android` `v0.7.29-android.492` | `5fbeacdfcc88f4b24426e0015073ed8c287ee9e3` |
+| 交付版本号 | 1.5.154 / 370（`private_beta` 内测渠道） | 见 Git 提交记录 |
+
+本次严格以本地开发工作区及保留项（1.5.152 DSP 增益修复、1.5.153 播放引擎测试入口清理、Media3 / USB 独占、Compose 原生设置页、小米背屏与 Pro 权益）为基线，按阶段选择性移植：
+
+| 阶段 | 分阶段提交 | 移植内容 | 适配 / 保留 / 不引入边界 |
+| --- | --- | --- | --- |
+| 阶段一：歌词舞台全面升级 | `2a6fdc17` | 新增「隐喻」舞台（布局、镜头、关键字着色、纯音乐/长间奏、设置/预览/随机池/背屏独立配置与摄像头安全区）；莫奈镜像/隐藏肖像/自定义描述/显示切换与本地首帧背景修正；时计倾斜/视差/轮心视角；回环位置/环形翻译；自由多行字幕与缺失回退；TTML 折行扫字、慢速跳动与和声时间轴修复 | 保留听屿共享 `MotionValue` 歌词时钟、背屏安全区与所有原生/桌面/蓝牙歌词契约，未重建整套歌词架构 |
+| 阶段二：性能与资源管理升级 | `0549a2ac` | 设备性能检测（可取消、校准刷新率与 CPU 基准、仅给推荐档位不强改手动设置）；减少切歌整树重复渲染与异步任务取消；QQ/酷狗分用途封面尺寸与 OKLCH 取色缓存优化；GPU 着色器/纹理/排版缓存、隐藏停绘与上下文丢失恢复；本地曲库分批索引预取与大曲库（1000/5000/10000 首）基准测试 | 保留现有 `appDatabase` 用户曲库（不清空不重建）、原生封面缓存及帧预算；未引入上游实验性 Vulkan 舞台 |
+| 阶段三：账号与播放体验优化 | `97a475f5` | 账号 `checking`/`unknown`/`hydration` 冷启动防闪烁；酷狗概念版 VIP 与 401/300018 区分；无重复随机轮次（`shuffleRound`）；歌单页与歌手热门歌曲直接随机播放；私人 FM 单曲循环与边界预取 | 保留全部现有平台账号凭据、Cookie/Token 与退出登录逻辑，不要求已有用户重登 |
+| 阶段四：飞牛音乐（fnMusic） | `6cd14d97` | 新增 `FoliaFnMusicPlugin.java`（Keystore AES-256-GCM 凭据加密并迁移旧明文、公网/FN Connect 严格 TLS 校验证书与主机名、内网直连回退与本机 `127.0.0.1` 代理）与 `fnmusic` Provider、表单登录、`useFnMusicLibrary`、`coverUrl` 本机代理地址重写、音质声明 | 使用听屿原生 Keystore 安全存储方案替代上游明文存储；保留现有登录弹窗与设置账号管理双入口 |
+| 阶段五：Apple Music | `7f632a4e` | 新增 `FoliaAppleMusicPlugin.java`（严格校验 `music.apple.com` 的 EME `RESOURCE_PROTECTED_MEDIA_ID`）与 `appleMusicBridge.js`、`appleMusicProvider`、`useAppleMusicLibrary`、独立 `externalPlayback` 路线、窗口式交互登录与 Apple Music 诊断段落 | Apple Music 通过独立 WebView MusicKit 发声，与 Media3 互不干扰（切歌互停/让权、禁混音交叉）；不绕过 DRM/Widevine；对外部路线屏蔽听屿 DSP/EQ/ReplayGain 假调控并在音质窗标注自适应流说明 |
+
+### 未引入项目（按基线约束明确记录）
+
+- 不引入 Folia Desktop / Electron / mpv `hifi` IPC 或实验性 Vulkan 渲染器。
+- 未改动 1.5.152 DSP 增益链及 1.5.153 播放引擎正常通道逻辑。
+- 未连接到真机环境：Apple Music Widevine EME 真机播放、飞牛内网/FN Connect 实机拉流及背屏实机观感与功耗需在真机内测验收。
+
+## Folia Android `.492` 至 `.517` 增量审计
+
+2026-11-28 首次核对 `whycfawa/folia-android` 的默认分支 `android-0.7.22` 和 Android 标签时，两者指向 `v0.8.2-android.517`（`43c8e96c1d7a2f4415d8a9bb31b4df4e95420179`）。从 `.492` 的 `5fbeacdf` 起有 19 条第一父链记录，含合并进来的桌面和模组历史共 536 个可达提交。听屿通过上节记录的五个本地提交 `2a6fdc17`、`0549a2ac`、`97a475f5`、`6cd14d97`、`7f632a4e` 取得 `.492` 阶段的功能，构建元数据提交为 `7e648741`。上游标签在听屿分支中没有 Git 祖先关系。
+
+发布前复查时，默认分支和新标签 `v0.8.2-android.518` 已指向 `ed006b9a47a8c10f23c935024810c1e1ded7441a`。这一条新增提交改动上游灵动岛的 React 封面状态。听屿在混合转场期间已经按展示快照保留封面，原生宿主接管自己的浮岛和舞台。上游改动会固化共享 React 模型的封面，影响同曲补封面时机，因此暂缓移植。该提交不涉及洛雪和本轮播放器修复。
+
+| 上游提交 | 听屿处理 |
+| --- | --- |
+| `97d7f268`、`2b071096` | 当前源码已有 Apple Music `unplayable`、`stalled`、`movedOn`、提前换曲与正常交接判定，也有 QQ 昵称和头像缓存。保留当前实现并跑回归。 |
+| `3a8a7242` | 适配洛雪原生出口、每跳校验、限流、隔离执行及 Range 转发。保留移动版协议和原生后台续播。 |
+| `382f4c55` | 酷狗空数组与多种歌手字段的归一化已存在。分轨调音依赖上游的 Web Audio 路由，模组市场依赖 Folium 2.0，均暂缓。 |
+| `4bb0d5b5` | 适配 QQ 曲库路径、原始单曲详情与收藏 JSON 正文，以及酷狗 KRM 目录信息、歌手 ID。 |
+| `f8358d90`、`9bb8a22a`、`697cb9a8` | 听屿本地 M3U8 导出使用 Android 文档保存。系统面板退出会复位导出状态，系统缺少文档保存程序时使用分享面板。 |
+| `beaa765a`、`e2e63049` | 保留酷狗收藏专辑、歌单及其身份字段，兼容不同接口的曲目专辑名。 |
+| `f785b229` | 上游是自定义 AI 服务模型列表，听屿的 AI 调音师和灵感配色使用独立的权益及服务端链路。暂缓该设置项。 |
+| `43c8e96c` | AMLL 在线搜索和歌词正文在 Android 经 Capacitor 原生 HTTP 获取。 |
+
+`.493`、`.506`、`.510` 的 Folium 2.0 批量迁移、桌面伴侣及 Electron IPC 保持上游原状。Android 适配维持当前 Omni 和 Compose 路由。
+
+### 洛雪底层对照
+
+| 模块 | 上游 `.517` | 听屿本轮 |
+| --- | --- | --- |
+| 脚本与曲库 | `sources/lxmusic` 使用桌面版协议和独立音源模组，`androidLx` 实现 Android RPC、临时播放地址注册和 `folia:lxmusic:` 存储 | 使用已有移动版 `lx.env=mobile`、脚本选择及现有曲库映射。Android 的前台解析、导入校验、备用脚本和后台续播使用同一个隔离 QuickJS 实现，网页使用原 Worker。 |
+| 执行边界 | Activity 隐藏 WebView、CSP、导航拦截、回环 socket 受控出口 | `LxSandboxService` 为非导出的 Android 隔离进程。应用通过 Binder 和限长管道发送脚本与请求，子进程通过 Binder 请求宿主联网。超时、挂死或进程退出会结束本次会话。Android 10 起为每个会话绑定独立进程，旧 Android 版本共享隔离服务进程。 |
+| 验证与存储 | 系统选文件，初始化后根据能力表保存，`androidLx` 无直接 URL 导入入口 | 继续支持听屿现有 `.js` 文件与 HTTP(S) URL 导入。原样读取 `tingyu_lx_sources_v1` 和 `lx-source/active.json` / `fallbacks.json`，沿用风险同意、停用、启用顺序及脚本 ID。新导入由实际播放沙箱验证；本轮统一提升为单脚本 5 MiB，最多保存 16 个脚本。 |
+| 网络 | `LxSandboxServer` + `LxEgress` / `LxLimits`，按主机及全局限速并控制并发 | `LxHttp` 与 `LxAudioProxy` 共用受控 DNS 和目标策略，拦私网、保留段、危险端口及凭据 URL，逐跳判定。脚本请求和音频使用独立限额。受控出口直连公网，依赖系统 HTTP 代理或 fake-IP 地址的脚本可能失败。 |
+| 转发与构建 | `LocalAudioServer` 代理，`lxSandboxAsset.mjs` 把 JS 打进 APK | 复用听屿的本地 Range 代理、Media3、音频缓存和 USB 输出。前后台及缓存任务统一登记洛雪地址，限定响应类型、同时流数及单流大小。APK 通过 Gradle 打包已有 QuickJS 原生库和隔离服务，不需要 Folium 模组 JS 资产。 |
+
+上游 `test/unit/lxmusic` 的桌面沙箱和 RPC 测试以 Folium 与 Electron 为前提，本轮按听屿入口使用现有 JVM、Vitest 与 Android 设备用例。脚本目录接口与平台会员权限仍由原平台负责。
+
+## 听屿智能音源接力与洛雪升级审计（2026-11-28）
+
+本轮重新抓取并核对 `whycfawa/folia-android`。远程默认分支当前提交为 `ed006b9a47a8c10f23c935024810c1e1ded7441a`，`main` 当前提交为 `237a3fa83479162d10d4eaedb1a065867f33b56a`。目标路径查询未发现可直接迁移的 `sources/lxmusic/`、`src/services/onlineMusic/web/androidLx/`、`songCounterparts.ts`、`lxCounterparts.ts`、`FoliaLxSandboxPlugin.java`、`LxSandboxServer.java` 或 `LxLimits.java` 文件，因此本轮没有把不存在的上游模块伪装成已复用，也没有为此引入整套 Folium 2.0 架构。
+
+实际复用范围是上游 Android 播放诊断、账号恢复、资源解析和移动渲染方面的通用思路；洛雪隔离执行、原生受控网络出口、脚本生命周期、脚本链和接力契约均在听屿现有移动架构上完成。当前听屿实现使用独立 QuickJS 沙箱、`LxRuntimeHost`、`LxHttp`、`LxSandboxService`、`LxSandboxWire`、`LxScriptChain` 与原生 Media3/Range 转发链路，保留现有入口位置、默认停用状态和风险提示。
+
+本轮最终限制为单脚本 5 MiB（5,242,880 字节），最多保存 16 个脚本；文件导入、URL 导入、原生桥接、验证和存储统一使用该限制。脚本不会在日常播放中全部并行初始化，接力使用有界匹配缓存、最近成功来源、失败冷却、请求合并、单跳超时和整首歌时限。官方平台的账号与会员限制仍由平台授权接口决定，未使用自定义脚本绕过官方版权或会员限制。
+
+本轮验证采用听屿现有 Vitest、Android JVM/设备测试和代表性组件 UI 测试入口。未对第三方脚本逐个验收，也未将第三方脚本自身失效归类为听屿故障；完整播放器视觉验收、不同主题与尺寸的代表性检查结果以本轮发布记录为准。

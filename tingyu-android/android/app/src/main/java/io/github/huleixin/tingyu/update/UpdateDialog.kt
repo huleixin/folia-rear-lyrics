@@ -2,7 +2,7 @@ package io.github.huleixin.tingyu.update
 
 import android.app.Activity
 import android.graphics.drawable.BitmapDrawable
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,66 +64,26 @@ internal data class UpdateDialogColors(
 @Composable
 internal fun rememberUpdateDialogColors(): UpdateDialogColors {
     val palette = LocalInterfacePalette.current
-    val isGlacierLight = palette.light && palette.style != "classic"
     return remember(palette) {
-        if (isGlacierLight) {
-            UpdateDialogColors(
-                scrim = Color(0x8810202C),
-                dialogBg = Color(0xFFF6F9FC),
-                cardBg = Color(0xFFEDF3F8),
-                border = Color(0xFFD9E4EE),
-                ink = Color(0xFF1D3342),
-                muted = Color(0xFF567082),
-                primaryBtnBg = Color(0xFF385B73),
-                primaryBtnText = Color(0xFFFFFFFF),
-                secondaryBtnBg = Color(0xFFDCE7F0),
-                secondaryBtnText = Color(0xFF325268),
-                badgeForceBg = Color(0xFFFDE8E7),
-                badgeForceText = Color(0xFFB3261E),
-                badgeNormalBg = Color(0xFFDCE7F0),
-                badgeNormalText = Color(0xFF325268),
-                errorBg = Color(0xFFFDECEA),
-                errorText = Color(0xFFB3261E),
-            )
-        } else if (palette.light) {
-            UpdateDialogColors(
-                scrim = palette.scrim,
-                dialogBg = palette.sheet,
-                cardBg = palette.subtle,
-                border = palette.border,
-                ink = palette.ink,
-                muted = palette.muted,
-                primaryBtnBg = palette.button,
-                primaryBtnText = palette.onAccent,
-                secondaryBtnBg = palette.selected,
-                secondaryBtnText = palette.accent,
-                badgeForceBg = Color(0xFFFDE8E7),
-                badgeForceText = Color(0xFFB3261E),
-                badgeNormalBg = palette.selected,
-                badgeNormalText = palette.accent,
-                errorBg = Color(0xFFFDECEA),
-                errorText = Color(0xFFB3261E),
-            )
-        } else {
-            UpdateDialogColors(
-                scrim = Color(0xBE050A0F),
-                dialogBg = palette.panelSurface,
-                cardBg = palette.panelCard,
-                border = palette.border,
-                ink = palette.ink,
-                muted = palette.muted,
-                primaryBtnBg = palette.button,
-                primaryBtnText = palette.onAccent,
-                secondaryBtnBg = palette.selected,
-                secondaryBtnText = palette.accent,
-                badgeForceBg = Color(0x36FF6B6B),
-                badgeForceText = Color(0xFFFFB4AB),
-                badgeNormalBg = palette.selected,
-                badgeNormalText = palette.accent,
-                errorBg = Color(0x36FF6B6B),
-                errorText = Color(0xFFFFB4AB),
-            )
-        }
+        val colors = palette.ordinary
+        UpdateDialogColors(
+            scrim = palette.scrim,
+            dialogBg = palette.sheet,
+            cardBg = palette.card,
+            border = colors.divider,
+            ink = palette.ink,
+            muted = palette.muted,
+            primaryBtnBg = palette.button,
+            primaryBtnText = palette.onAccent,
+            secondaryBtnBg = colors.selection,
+            secondaryBtnText = colors.selectionInk,
+            badgeForceBg = colors.warning.surface,
+            badgeForceText = colors.warning.ink,
+            badgeNormalBg = colors.info.surface,
+            badgeNormalText = colors.info.ink,
+            errorBg = colors.error.surface,
+            errorText = colors.error.ink,
+        )
     }
 }
 
@@ -396,13 +356,25 @@ internal fun UpdateDialogSurface(
                         )
                     }
                 }
-                noteParagraphs.forEach { line ->
-                    Text(
-                        text = line,
-                        color = colors.ink.copy(alpha = 0.92f),
-                        fontSize = 14.sp,
-                        lineHeight = 22.sp,
+                val richDoc = manifest.richNotes
+                if (richDoc != null && richDoc.blocks.isNotEmpty()) {
+                    AnnouncementRichTextView(
+                        doc = richDoc,
+                        textColor = colors.ink.copy(alpha = 0.92f),
+                        mutedColor = colors.muted,
+                        accentColor = colors.primaryBtnBg,
+                        surfaceSubtle = colors.cardBg,
+                        dividerColor = colors.border,
                     )
+                } else {
+                    noteParagraphs.forEach { line ->
+                        Text(
+                            text = line,
+                            color = colors.ink.copy(alpha = 0.92f),
+                            fontSize = 14.sp,
+                            lineHeight = 22.sp,
+                        )
+                    }
                 }
             }
 
@@ -763,18 +735,30 @@ internal fun UpdateHistoryDialogSurface(
                                     Text(rightMeta, color = colors.muted, fontSize = 11.5.sp)
                                 }
                             }
-                            entry.releaseNotes
-                                .lines()
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                                .forEach { line ->
-                                    Text(
-                                        text = line,
-                                        color = colors.ink.copy(alpha = 0.92f),
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 21.sp,
-                                    )
-                                }
+                            val histRich = entry.richNotes
+                            if (histRich != null && histRich.blocks.isNotEmpty()) {
+                                AnnouncementRichTextView(
+                                    doc = histRich,
+                                    textColor = colors.ink.copy(alpha = 0.92f),
+                                    mutedColor = colors.muted,
+                                    accentColor = colors.primaryBtnBg,
+                                    surfaceSubtle = colors.cardBg,
+                                    dividerColor = colors.border,
+                                )
+                            } else {
+                                entry.releaseNotes
+                                    .lines()
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+                                    .forEach { line ->
+                                        Text(
+                                            text = line,
+                                            color = colors.ink.copy(alpha = 0.92f),
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 21.sp,
+                                        )
+                                    }
+                            }
                         }
                     }
                 }

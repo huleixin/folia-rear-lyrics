@@ -61,6 +61,13 @@ export function discoverySettingsModel(settings: DiscoverySettings, sources: Dis
         key: 'discovery',
         title: '推荐设置',
         nodes: [
+            group('appearance', '页面个性化'),
+            {
+                id: 'discoveryCovers',
+                kind: 'action',
+                title: '推荐页封面自定义',
+                hint: '独立更换听屿漫游横幅与风格/时光/探索雷达封面',
+            },
             group('personal', '个性化推荐'),
             { id: 'record', kind: 'switch', title: '个性化记录', hint: '仅保存在本机；关闭后不再记录新的偏好', value: settings.record ? '1' : '0' },
             { id: 'includeLocal', kind: 'switch', title: '包含本地音乐', hint: '将本地曲库纳入综合推荐；独立本地模式保持不变', value: settings.includeLocal ? '1' : '0' },
@@ -99,21 +106,6 @@ export function discoverySettingsModel(settings: DiscoverySettings, sources: Dis
                 title: '恢复默认顺序',
                 hint: '仅恢复平台排序，不重置开关、推荐权重与账号状态',
                 icon: 'rotate-ccw',
-            },
-            group('accountsAndExtensions', '账号与音源扩展'),
-            {
-                id: 'openAccounts',
-                kind: 'action',
-                title: '音乐平台账号',
-                hint: '管理各音乐平台的登录与授权状态',
-                icon: 'user-round',
-            },
-            {
-                id: 'manageSources',
-                kind: 'action',
-                title: '自定义音源与扩展',
-                hint: '管理第三方音源脚本与外部音乐服务',
-                icon: 'blocks',
             },
             group('layout', '页面管理'),
             {

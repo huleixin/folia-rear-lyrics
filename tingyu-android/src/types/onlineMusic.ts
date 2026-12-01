@@ -11,7 +11,33 @@ import type {
 
 export type MediaId = string | number;
 export type OnlineProviderId = 'netease' | (string & {});
-export type AudioQualityPreference = 'standard' | 'high' | 'lossless' | 'hires';
+export type AudioQualityPreference =
+    | 'standard'
+    | 'high'
+    | 'lossless'
+    | 'hires'
+    | 'master'
+    | 'jyeffect'
+    | 'atmos_master'
+    | 'sky'
+    | 'vivid'
+    | 'dolby';
+export type ReportedAudioQuality = AudioQualityPreference;
+export type AudioQualityFallbackReason =
+    | 'unsupported'
+    | 'entitlement'
+    | 'device-unsupported'
+    | 'request-failed'
+    | 'cached'
+    | 'unconfirmed';
+export type QualityDimension = 'conventional' | 'lossless' | 'master' | 'spatial';
+export type QualityOptionAvailability =
+    | 'available'
+    | 'song-unsupported'
+    | 'entitlement-required'
+    | 'device-unsupported'
+    | 'api-unsupported'
+    | 'unverified';
 export type ProviderCatalogEntityKind = 'album' | 'artist' | 'playlist';
 
 export interface ProviderCatalogRef {
@@ -57,11 +83,14 @@ export interface ProviderCapabilities {
     userAlbums?: boolean;
     /** The provider accepts a listening report for a track the user actually played. */
     playbackReports?: boolean;
+    /** The provider plays audio inside its own companion player outside Folia's audio elements. */
+    externalPlayback?: boolean;
 }
 
 export interface ProviderAvailability {
     configured: boolean;
     reason?: 'not-configured' | 'runtime-unavailable';
+    messageKey?: string;
 }
 
 export interface ProviderAccountSummary {
@@ -88,11 +117,22 @@ export interface ProviderPage<T> {
 }
 
 export interface ProviderAudioSource {
-    provenance?: { scriptId?: string; scriptVersion?: string; providerId: string; mediaId: string; };
+    provenance?: { scriptId?: string; scriptName?: string; scriptVersion?: string; providerId: string; mediaId: string; };
     /** Actual recording used by cross-platform recovery; the queue song keeps its own identity. */
     backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
+    playbackCandidate?: SongResult;
+    relayAttempts?: { source: string; result: string }[];
     /** False when a custom source only negotiated a quality without inspecting decoded media. */
     qualityVerified?: boolean;
+    /** Explicit playable response tier, independent of the decoded audio format. */
+    reportedQuality?: ReportedAudioQuality;
+    /** Provider-native label for the returned quality (e.g. 臻品母带, 超清母带, 蝰蛇全景声). */
+    returnedQualityLabel?: string;
+    /** Actual quality requested from the upstream provider after capability/fallback mapping. */
+    requestedQuality?: AudioQualityPreference;
+    qualityFallbackReason?: AudioQualityFallbackReason;
+    /** Trust level of the quality metadata. */
+    qualityVerification?: 'verified-native' | 'verified-provider' | 'unverified';
     url: string;
     fetchedAt: number;
     expiresAt?: number;
@@ -351,6 +391,7 @@ export const resolveSearchCapabilities = (search: OnlineSearchProvider | undefin
 });
 
 export interface OnlinePlaybackProvider {
+    audioQualityLevels?: AudioQualityPreference[];
     getSongDetail(id: MediaId): Promise<UnifiedSong | null>;
     getAudioSource(song: SongResult, quality: AudioQualityPreference): Promise<ProviderAudioSource | null>;
     getAvailability?(song: SongResult): ProviderSongAvailability;
@@ -375,9 +416,18 @@ export interface OnlinePlaybackReportProvider {
     reportPlayback(song: SongResult, report: ProviderPlaybackReport): Promise<void>;
 }
 
+export interface ProviderLyricSearchAlias {
+    song: SongResult;
+    title: string;
+    artist: string;
+    album?: string;
+}
+
 export interface OnlineLyricsProvider {
+    getSearchAlias?(song: SongResult): Promise<ProviderLyricSearchAlias | null>;
     getLyrics(song: SongResult, context?: { userId?: MediaId | null }): Promise<ProviderLyricsResult>;
     getChorusRanges?(songId: MediaId): Promise<ChorusRange[]>;
+    prefersOwnWordByWord?: boolean;
 }
 
 export interface OnlineSongMetadataProvider {
@@ -451,9 +501,81 @@ export type LoginSelfCheckResult = {
     credentialStore?: { encryptionAvailable?: boolean; backend?: string | null; error?: string } | null;
 };
 
+export type LoginState = QrLoginState;
+
+export type LoginFailureDetail = {
+    case: string;
+    message?: string;
+    code?: string;
+};
+
+export interface ProviderLoginFormField {
+    key: string;
+    type: 'text' | 'url' | 'password';
+    labelKey?: string;
+    label?: string;
+    placeholderKey?: string;
+    placeholder?: string;
+    required?: boolean;
+}
+
+export interface ProviderLoginForm {
+    fields: ProviderLoginFormField[];
+    submitLabelKey?: string;
+    submitLabel?: string;
+    noteKey?: string;
+    errorKeys?: Record<string, string>;
+}
+
+export interface ProviderLikedSongIds {
+    ids: MediaId[];
+    /** True when every favorites page was read completely so missing IDs represent unlikes. */
+    whole: boolean;
+}
+
+export interface ProviderExternalPlaybackStatus {
+    live?: boolean;
+    mediaId: string;
+    isPlaying: boolean;
+    positionMs: number;
+    durationMs: number;
+    ended: boolean;
+    seeking?: boolean;
+    starting?: boolean;
+    stalled?: boolean;
+    movedOn?: boolean;
+    unplayable?: 'content-restricted' | 'no-audio' | 'start-rejected' | 'auth-required' | 'subscription-required' | 'stream-unavailable';
+}
+
+export interface OnlineExternalPlaybackProvider {
+    canPlay?(song: SongResult): boolean;
+    prepareNext?(song: SongResult, upcoming: SongResult[]): Promise<void>;
+    isPrepared?(song: SongResult): boolean;
+    play(song: SongResult, startSec: number): Promise<void>;
+    adopt?(song: SongResult): void;
+    pause(): Promise<void>;
+    resume(): Promise<void>;
+    seek(seconds: number): Promise<void>;
+    setVolume?(volume: number): Promise<void>;
+    setRepeatOne?(enabled: boolean): Promise<void>;
+    getStatus(song: SongResult): Promise<ProviderExternalPlaybackStatus>;
+    isStatusForSong(song: SongResult, status: ProviderExternalPlaybackStatus): boolean;
+}
+
 export interface OnlineAuthProvider {
     getLoginStatus(): Promise<ProviderUser | null>;
     logout(): Promise<void>;
+    getLoginTexts?(): { title: string; note?: string };
+    getLoginForm?(): ProviderLoginForm;
+    submitLoginForm?(values: Record<string, string>): Promise<unknown>;
+    startLogin?(methodId?: string): Promise<string>;
+    checkLogin?(key: string): Promise<LoginState>;
+    cancelLogin?(key: string): Promise<void>;
+    describeLoginFailure?(step: string, error: unknown): LoginFailureDetail | null;
+    showsKeptAccountAtStart?: boolean;
+    signInRanOut?(): void | Promise<void>;
+    openLoginPage?(key: string): Promise<void>;
+    opensLoginPageItself?(key: string): boolean;
     getQrLoginMethods?(): QrLoginMethod[];
     // 需要远端能力发现的 provider 在这里等待结果；UI 用同一份返回值决定单步或多步流程。
     resolveQrLoginMethods?(): Promise<QrLoginMethod[]>;
@@ -476,6 +598,7 @@ export interface OnlineAuthProvider {
 }
 
 export interface OnlineLibraryProvider {
+    getSongLikeId?(song: SongResult): MediaId;
     getUserPlaylists(userId: MediaId, limit: number, offset: number): Promise<ProviderPage<ProviderCollection>>;
     getLikedSongIds?(userId: MediaId): Promise<MediaId[]>;
     /** Full liked-track records, used when a provider needs more than the song id (e.g. KuGou fileId). */
@@ -506,10 +629,12 @@ export interface OnlineCatalogProvider {
 export interface PersonalFmRequestOptions {
     mode?: string;
     submode?: string | null;
+    limit?: number;
 }
 
 export interface OnlineRecommendationProvider {
     getDailySongs?(refresh?: boolean): Promise<UnifiedSong[]>;
+    getChartSongs?(limit: number, offset: number): Promise<UnifiedSong[]>;
     getPersonalFm?(options?: PersonalFmRequestOptions): Promise<UnifiedSong[]>;
     getRecommendedCollections?(limit: number): Promise<ProviderCollection[]>;
     getHistoryEntries?(): Promise<ProviderHistoryEntry[]>;
@@ -519,9 +644,11 @@ export interface OnlineRecommendationProvider {
 }
 
 export interface OnlineMutationProvider {
+    canSubscribe?(): boolean;
     canAddToPlaylist?(playlist: ProviderCollection): boolean;
     /** 这个歌单能不能进编辑模式加删歌（「我喜欢」另走 likeSong）；不实现视为能。只有 QQ 需要它：自建但非普通目录的歌单不收写入。 */
     canEditPlaylistTracks?(playlist: ProviderCollection): boolean;
+    createPlaylist?(name: string): Promise<ProviderCollection>;
     likeSong?(
         song: MediaId | SongResult,
         liked: boolean,
@@ -540,7 +667,10 @@ export interface OnlineMusicProvider {
     id: OnlineProviderId;
     displayName: string;
     shortName?: string;
+    shortNameKey?: string;
+    mark?: { letter: string; color: string };
     getAvailability?(): ProviderAvailability;
+    describeFailure?(operation: string, error: unknown): LoginFailureDetail | null;
     capabilities: ProviderCapabilities;
     normalizeSong(raw: unknown): UnifiedSong;
     normalizeUser?(raw: unknown): ProviderUser;
@@ -549,6 +679,7 @@ export interface OnlineMusicProvider {
     getSongPageUrl?(song: SongResult): string | null;
     search?: OnlineSearchProvider;
     playback?: OnlinePlaybackProvider;
+    externalPlayback?: OnlineExternalPlaybackProvider;
     playbackReports?: OnlinePlaybackReportProvider;
     lyrics?: OnlineLyricsProvider;
     auth?: OnlineAuthProvider;

@@ -9,8 +9,6 @@ import type { NativePageModel } from '../types/nativePages';
 // src/hooks/useNativeAudioCacheBadges.ts
 // Batch-check only the presented songs, never full playlists or one native call per row.
 export function useNativeAudioCacheBadges(model: NativePageModel | null, active: boolean) {
-    useAudioSettingsStore(s => s.audioQuality);
-    useLxSourceStore(s => s.revision);
     const { t } = useTranslation();
     const signature = useMemo(() => {
         const keys = new Set<string>();
@@ -22,6 +20,8 @@ export function useNativeAudioCacheBadges(model: NativePageModel | null, active:
         }
         return [...keys].join('\n');
     }, [model?.sections]);
+    useAudioSettingsStore(s => active && signature ? s.audioQuality : null);
+    useLxSourceStore(s => active && signature ? s.revision : null);
     const [snapshot, setSnapshot] = useState<{ signature: string; keys: Set<string> }>({ signature: '', keys: new Set() });
     useEffect(() => {
         if (!active || !isCapacitorAndroid() || !signature) return;

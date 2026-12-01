@@ -130,6 +130,7 @@ const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
         isPlayerChromeHidden = false,
         hideTranslationSubtitle = false,
         subtitleContentMode,
+        subtitleOverlayLayout,
         seed,
         dioramaTuning,
     } = props;
@@ -516,6 +517,7 @@ const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
                 isPlayerChromeHidden={isPlayerChromeHidden}
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
             />
             </div>
         </VisualizerShell>

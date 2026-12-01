@@ -3,18 +3,19 @@ import type { OnlineCatalogProvider, OnlineLibraryProvider, ProviderCollection, 
 import { OnlineProviderError } from '../../../types/onlineMusic';
 import { normalizeQishuiCollection, normalizeQishuiSong, record, type QishuiRecord } from './qishuiNormalize';
 import { requestQishui } from './qishuiTransport';
-import { qishuiRecommendations } from './qishuiRecommendations';
-import { createQishuiSceneCover } from './qishuiSceneCover';
+import { qishuiRecommendations, getQishuiSceneCollections } from './qishuiRecommendations';
 
 // Catalogue and account collection reads; paging metadata is supplied by the car bridge.
 const RECENT_ID = 'recent-played';
 const recentCollection = async (): Promise<ProviderCollection> => ({ providerId: 'qishui', id: RECENT_ID, type: 'history',
-    name: i18n.t('qishui.recentPlayed'), isOwned: false, coverUrl: await createQishuiSceneCover(RECENT_ID, '') });
+    name: i18n.t('qishui.recentPlayed'), isOwned: false, coverUrl: '' });
 export const qishuiCatalog: OnlineCatalogProvider = {
     async getPlaylistTracks(id, limit, offset, collection) {
         if (String(id).startsWith('scene-')) {
             if (offset > 0) return { items: [], hasMore: false, nextOffset: offset };
-            const items = await qishuiRecommendations.getPersonalFm!({ mode: 'SCENE_RCMD', submode: String(id).slice(6) });
+            const sceneId = String(id).slice(6);
+            if (!/^\d+$/.test(sceneId)) return { items: [], hasMore: false, nextOffset: 0 };
+            const items = await qishuiRecommendations.getPersonalFm!({ mode: 'SCENE_RCMD', submode: sceneId });
             return { items, hasMore: false, nextOffset: items.length };
         }
         if (id === RECENT_ID) {
@@ -29,7 +30,21 @@ export const qishuiCatalog: OnlineCatalogProvider = {
         return { ...page, items: page.items.map(normalizeQishuiSong) };
     },
     async getPlaylistDetail(id, collection) {
-        if (String(id).startsWith('scene-')) return collection ?? null;
+        if (String(id).startsWith('scene-')) {
+            if (collection) return collection;
+            const scenes = await getQishuiSceneCollections().catch(() => []);
+            const matched = scenes.find(item => String(item.id) === String(id));
+            if (matched) return matched;
+            const sceneId = String(id).slice(6);
+            return {
+                providerId: 'qishui',
+                id: String(id),
+                type: 'radio',
+                name: '场景电台',
+                isOwned: false,
+                providerData: { recommendationKind: 'scene_radio', sceneId },
+            };
+        }
         if (id === RECENT_ID) return recentCollection();
         const raw = await requestQishui('playlist_detail', { id: String(id), limit: 1,
             ...(collection?.isLiked === true ? { liked: true } : {}),

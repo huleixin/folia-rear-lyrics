@@ -36,6 +36,8 @@ interface EmbeddedMetadataResult {
     sampleRate?: number;
     bitDepth?: number;
     codec?: string;
+    container?: string;
+    channels?: number;
     lossless?: boolean;
     lyrics?: string;
     translationLyrics?: string;
@@ -255,6 +257,8 @@ async function extractEmbeddedMetadata(file: File, includeCover = false): Promis
         sampleRate: parsed.format.sampleRate,
         bitDepth: parsed.format.bitsPerSample,
         codec: parsed.format.codec,
+        container: parsed.format.container,
+        channels: parsed.format.numberOfChannels,
         lossless: parsed.format.lossless,
         lyrics: originalLyric,
         translationLyrics: translationLyric,

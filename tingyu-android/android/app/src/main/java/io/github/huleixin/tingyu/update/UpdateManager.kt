@@ -6,6 +6,7 @@ import io.github.huleixin.tingyu.BuildConfig
 import io.github.huleixin.tingyu.CrashDiagnostics
 import io.github.huleixin.tingyu.telemetry.TelemetryManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,11 @@ class UpdateManager internal constructor(
     private val betaAuth: BetaAuthManager = BetaAuthManager(appContext),
     private val api: UpdateApi = UpdateApi(),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, throwable ->
+            recordDiagnostic("update-scope-exception", throwable.javaClass.simpleName)
+        }
+    )
     private val store = UpdateStateStore(appContext)
     private val downloader = UpdateDownloader(appContext)
 
@@ -169,6 +174,7 @@ class UpdateManager internal constructor(
             delay(1_800L)
             checkIfDue(reason = "cold-start")
         }
+        getAnnouncementManager(appContext).onAppColdStart()
     }
 
     fun onAppForegroundResume(activity: Activity?) {
@@ -184,9 +190,11 @@ class UpdateManager internal constructor(
 
         checkIfDue(reason = "foreground-resume")
         startPeriodicLowFrequencyLoop()
+        getAnnouncementManager(appContext).onAppForegroundResume()
     }
 
     fun onAppBackgroundPause() {
+        getAnnouncementManager(appContext).onAppBackgroundPause()
         periodicJob?.cancel()
         periodicJob = null
     }
@@ -240,6 +248,7 @@ class UpdateManager internal constructor(
 
         checkJob = scope.launch {
             val now = System.currentTimeMillis()
+            try {
             // 若设备持有内测授权但当前处于 stable，也在后台静默校验内测授权是否被撤销或过期（网络异常不误杀）
             if (channel != "private_beta" && betaAuth.hasActiveAuthorization(now)) {
                 when (betaAuth.verifyAuthorization(activeChannel = channel)) {
@@ -262,7 +271,12 @@ class UpdateManager internal constructor(
                         )
                         val m = selection.manifest
                         if (m != null && selection.selectedNodeId != null) {
-                            UpdateApi.FetchOutcome.Success(selection.selectedNodeId, m, selection.rejections)
+                            val mergedMirrors = if (betaRes.extraPrimaryMirror != null && m.updateEnabled) {
+                                listOf(betaRes.extraPrimaryMirror) + m.downloadUrls.filter { it.id != betaRes.extraPrimaryMirror.id }
+                            } else {
+                                m.downloadUrls
+                            }
+                            UpdateApi.FetchOutcome.Success(selection.selectedNodeId, m.copy(downloadUrls = mergedMirrors), selection.rejections)
                         } else {
                             val rejCode = selection.rejections.firstOrNull()?.second ?: "invalid_private_beta_policy"
                             UpdateApi.FetchOutcome.Failure(rejCode, selection.rejections)
@@ -417,6 +431,18 @@ class UpdateManager internal constructor(
                     val nodeDetail = outcome.nodeErrors.joinToString(",") { "${it.first}:${it.second}" }.take(180)
                     recordDiagnostic("check-failed", "reason=$reason ch=$channel err=${outcome.reason} nodes=[$nodeDetail]")
                 }
+            }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _state.update { prev ->
+                    prev.copy(
+                        checkPhase = CheckPhase.CHECK_FAILED,
+                        checkMessage = if (manual) "检查更新失败，请稍后重试" else prev.checkMessage,
+                        lastCheckedAtMs = now,
+                    )
+                }
+                recordDiagnostic("check-exception", "reason=$reason ch=$channel err=${t.javaClass.simpleName}")
             }
         }
     }
@@ -849,6 +875,7 @@ class UpdateManager internal constructor(
                             gitCommit = cached.gitCommit,
                             publishedAt = cached.publishedAt.take(10),
                             releaseNotes = cached.releaseNotes,
+                            richNotes = cached.richNotes,
                             isCurrentInstalled = cached.latestVersionCode == currentVersionCode,
                         )
                     )
@@ -906,10 +933,23 @@ class UpdateManager internal constructor(
         @Volatile
         private var instance: UpdateManager? = null
 
+        @Volatile
+        private var announcementInstance: AnnouncementManager? = null
+
         @JvmStatic
         fun getInstance(context: Context): UpdateManager {
             return instance ?: synchronized(this) {
                 instance ?: UpdateManager(context.applicationContext).also { instance = it }
+            }
+        }
+
+        @JvmStatic
+        fun getAnnouncementManager(context: Context): AnnouncementManager {
+            val upd = getInstance(context)
+            return announcementInstance ?: synchronized(this) {
+                announcementInstance ?: AnnouncementManager(context.applicationContext, upd, upd.betaAuth).also {
+                    announcementInstance = it
+                }
             }
         }
 

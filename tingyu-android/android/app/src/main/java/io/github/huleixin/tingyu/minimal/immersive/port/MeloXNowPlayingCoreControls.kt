@@ -20,6 +20,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.huleixin.tingyu.minimal.ui.PlayerAudioQualityChip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -125,6 +128,23 @@ internal const val MeloXCarHeadUnitSelectorHeight = 45
 internal val LocalMeloXPlayerControlsEnabled =
     androidx.compose.runtime.compositionLocalOf { true }
 
+internal data class MeloXNowPlayingControlsMetrics(
+    val controlsHeight: Dp = MeloXNowPlayingControlsHeight.dp,
+    val progressHeight: Dp = 52.dp,
+    val transportGap: Dp = 19.dp,
+    val transportRowHeight: Dp = 82.dp,
+    val transportButtonSize: Dp = 64.dp,
+    val transportSideGlyph: Dp = 34.dp,
+    val transportSideTextSp: Float = 34f,
+    val playPauseGlyphSize: Dp = 48.dp,
+    val volumeGap: Dp = 31.dp,
+    val volumeHeight: Dp = 42.dp,
+    val selectorGap: Dp = 3.dp,
+    val selectorHeight: Dp = 50.dp,
+    val selectorHorizontalPadding: Dp = 32.dp,
+    val selectorCompact: Boolean = false,
+)
+
 @Composable
 internal fun MeloXNowPlayingCoreControls(
     state: MeloXPlaybackUiState,
@@ -133,68 +153,46 @@ internal fun MeloXNowPlayingCoreControls(
     onShowQuality: () -> Unit,
     showPageSelector: Boolean = true,
     compact: Boolean = false,
-    /**
-     * 是否对「喇叭 / AirPlay / 列表」三类字形使用高精度矢量重绘（2026-09-30 用户要求）。
-     *
-     * 默认跟随 [compact]：横屏(compact=true)与竖屏 iOS 都走矢量；Classic 场景不传
-     * （compact 默认 false）⇒ 保留原 SF 字形，逐像素不变。竖屏 iOS 在调用处显式传
-     * `useVectorGlyphs = true`，只换字形、不动布局尺寸。
-     */
     useVectorGlyphs: Boolean = compact,
-    /**
-     * 进度条 / 音量条的**左右对称内缩**（dp）。
-     *
-     * 横屏封面页用：右列其它部件左缘一律与底部三键里最左那颗按钮齐平（基准 =
-     * [MeloXCompactPageSelectorHPadding]，见 `MeloXIOSNowPlayingScene` 顶部契约），
-     * 但这两条 bar **不许因此偏心** —— 左右同缩 ⇒ 左缘落到基准、中心仍与暂停键同轴
-     * （暂停键在满宽走带行里居中；走带行本身不缩，否则暂停键会跟着偏）。
-     * 与竖屏结构同理：竖屏两条 bar 也整体在 `padding(horizontal = 32.dp)` 里，
-     * 左缘与选择器按钮的 32dp 留白同基准、且中心在容器中心。
-     * 竖屏传默认 0.dp ⇒ 逐像素不变。
-     */
     barsInset: Dp = 0.dp,
-    /**
-     * 超宽车机档（2026-11-07 H 轮）：把控件压成参考图那种**紧凑窄带** ——
-     * 只保留进度 + 走带（+ 可选三键），跳过音量条与它的间距，并用
-     * [MeloXCarHeadUnitControlsHeight] 定高。默认 false ⇒ 竖屏 / 平板 / Classic
-     * 全部逐像素不变。
-     */
     carHeadUnit: Boolean = false,
     selectorModifier: Modifier = Modifier,
-    /**
-     * 拖动进度条时向上层广播「预览位置」，供歌词面板在对应进度跟随滚动
-     * （Apple Music 原版行为）。不传（null）则维持原行为，调用点（Classic / V2 / 横屏）
-     * 都不受影响。
-     */
     scrubPreviewState: MeloXScrubPreviewState? = null,
+    controlMetrics: MeloXNowPlayingControlsMetrics? = null,
 ) {
-    // 横屏布局把「歌词 / 播放设备 / 列表」三个按钮抽成常驻底栏，
-    // 控制区本身只保留进度 + 走带 + 音量，高度相应收窄。
-    val controlsHeight = when {
-        carHeadUnit -> MeloXCarHeadUnitControlsHeight +
-            if (showPageSelector) MeloXCarHeadUnitSelectorHeight else 0
-        showPageSelector -> MeloXNowPlayingControlsHeight
-        else -> MeloXNowPlayingControlsHeight - 53
+    val controlsHeightDp = when {
+        carHeadUnit -> (MeloXCarHeadUnitControlsHeight +
+            if (showPageSelector) MeloXCarHeadUnitSelectorHeight else 0).dp
+        controlMetrics != null && showPageSelector -> controlMetrics.controlsHeight
+        controlMetrics != null -> (controlMetrics.controlsHeight - controlMetrics.selectorGap - controlMetrics.selectorHeight).coerceAtLeast(1.dp)
+        showPageSelector -> MeloXNowPlayingControlsHeight.dp
+        else -> (MeloXNowPlayingControlsHeight - 53).dp
     }
-    val transportGap = if (compact) 14.dp else 19.dp
-    val volumeGap = if (compact) 22.dp else 31.dp
+    val transportGap = controlMetrics?.transportGap ?: if (compact) 14.dp else 19.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(controlsHeight.dp),
+            .height(controlsHeightDp),
     ) {
         SceneProgressControl(
             state,
             onShowQuality,
             Modifier.padding(horizontal = barsInset),
             scrubPreviewState = scrubPreviewState,
-            showQuality = false,
+            showQuality = true,
+            controlHeight = controlMetrics?.progressHeight ?: 52.dp,
         )
         Spacer(Modifier.height(transportGap))
-        SceneTransportControls(state, compact = compact)
-        Box(Modifier.fillMaxWidth().height(if (compact) 22.dp else 31.dp), contentAlignment = Alignment.Center) {
-            SceneQualityChip(state, onShowQuality)
-        }
+        SceneTransportControls(
+            state = state,
+            compact = compact,
+            rowHeight = controlMetrics?.transportRowHeight ?: if (compact) 70.dp else 82.dp,
+            buttonSize = controlMetrics?.transportButtonSize ?: if (compact) 52.dp else 64.dp,
+            sideGlyph = controlMetrics?.transportSideGlyph ?: if (compact) 28.dp else 34.dp,
+            sideTextSp = controlMetrics?.transportSideTextSp ?: 34f,
+            playPauseGlyphSize = controlMetrics?.playPauseGlyphSize ?: if (compact) 40.dp else 48.dp,
+        )
+        if (!carHeadUnit) Spacer(Modifier.height(controlMetrics?.volumeGap ?: if (compact) 22.dp else 31.dp))
         // ★ 车机档跳过音量条：高度预算全让给封面（见 [MeloXCarHeadUnitControlsHeight]）。
         if (!carHeadUnit) {
 
@@ -203,17 +201,21 @@ internal fun MeloXNowPlayingCoreControls(
                 Modifier.padding(horizontal = barsInset),
                 compact = compact,
                 useVectorGlyphs = useVectorGlyphs,
+                controlHeight = controlMetrics?.volumeHeight ?: 42.dp,
             )
         }
         if (showPageSelector) {
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(controlMetrics?.selectorGap ?: 3.dp))
             ScenePageSelector(
                 state = state,
                 page = page,
                 onPageSelected = onPageSelected,
-                compact = compact,
+                compact = controlMetrics?.selectorCompact ?: compact,
                 useVectorGlyphs = useVectorGlyphs,
                 modifier = selectorModifier,
+                selectorHeight = controlMetrics?.selectorHeight ?: 50.dp,
+                horizontalPadding = controlMetrics?.selectorHorizontalPadding
+                    ?: if (compact) MeloXCompactPageSelectorHPadding else 32.dp,
             )
         }
     }
@@ -255,6 +257,7 @@ internal fun SceneProgressControl(
     scrubPreviewState: MeloXScrubPreviewState? = null,
     // ★ 2026-10-25 同步上游 0.7.0：上游新增的开关（USB/音频输出面板里传 false）。
     showQuality: Boolean = true,
+    controlHeight: Dp = 52.dp,
 ) {
     val displayedDurationMs = state.durationMs
     var clockPositionMs by remember(state.mediaId, state.playback.epoch) { mutableLongStateOf(state.positionAtNow()) }
@@ -299,7 +302,7 @@ internal fun SceneProgressControl(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .height(controlHeight),
         verticalArrangement = Arrangement.Center,
     ) {
         Slider(
@@ -361,10 +364,10 @@ internal fun SceneProgressControl(
             },
         )
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp),
+                .height((controlHeight - 26.dp).coerceIn(22.dp, 26.dp)),
         ) {
             val shownPosition = if (scrubbing) {
                 (state.durationMs * localProgress).roundToLong()
@@ -380,11 +383,11 @@ internal fun SceneProgressControl(
                 fontWeight = FontWeight.Medium,
             )
 
-            if (showQuality && true) {
-                SceneQualityChip(
-                    state = state,
-                    onShowQuality = onShowQuality,
-                    modifier = Modifier.align(Alignment.Center),
+            if (showQuality) {
+                PlayerAudioQualityChip(
+                    label = state.qualityLabel,
+                    onClick = onShowQuality,
+                    modifier = Modifier.align(Alignment.Center).widthIn(max = (maxWidth - 112.dp).coerceAtLeast(0.dp).coerceAtMost(240.dp)),
                 )
             }
 
@@ -404,10 +407,12 @@ internal fun SceneProgressControl(
 private fun SceneTransportControls(
     state: MeloXPlaybackUiState,
     compact: Boolean = false,
+    rowHeight: Dp = if (compact) 70.dp else 82.dp,
+    buttonSize: Dp = if (compact) 52.dp else 64.dp,
+    sideGlyph: Dp = if (compact) 28.dp else 34.dp,
+    sideTextSp: Float = 34f,
+    playPauseGlyphSize: Dp = if (compact) 40.dp else 48.dp,
 ) {
-    val rowHeight = if (compact) 70.dp else 82.dp
-    val buttonSize = if (compact) 52.dp else 64.dp
-    val sideGlyph = if (compact) 28.dp else 34.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -419,17 +424,24 @@ private fun SceneTransportControls(
             kind = SceneGlyphKind.Backward,
             visualSize = sideGlyph,
             size = buttonSize,
+            textSizeSp = sideTextSp,
             onClick = {
                 if (state.hasPrevious) state.previous() else state.seekTo(0L)
             },
         )
         Spacer(Modifier.weight(1f))
-        ScenePlayPauseButton(state, compact = compact)
+        ScenePlayPauseButton(
+            state = state,
+            compact = compact,
+            buttonSize = buttonSize,
+            glyphSize = playPauseGlyphSize,
+        )
         Spacer(Modifier.weight(1f))
         SceneTransportButton(
             kind = SceneGlyphKind.Forward,
             visualSize = sideGlyph,
             size = buttonSize,
+            textSizeSp = sideTextSp,
             onClick = state::next,
         )
         Spacer(Modifier.weight(1f))
@@ -440,6 +452,8 @@ private fun SceneTransportControls(
 private fun ScenePlayPauseButton(
     state: MeloXPlaybackUiState,
     compact: Boolean = false,
+    buttonSize: Dp = if (compact) 52.dp else 64.dp,
+    glyphSize: Dp = if (compact) 40.dp else 48.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -457,8 +471,6 @@ private fun ScenePlayPauseButton(
         animationSpec = spring(dampingRatio = 1f, stiffness = 1500f),
         label = "scene-play-pause-press",
     )
-    val buttonSize = if (compact) 52.dp else 64.dp
-    val glyphSize = if (compact) 40.dp else 48.dp
 
     // ★ 还原 Apple Music 播放/暂停形变：一次连续的「收缩 → 谷底换字 → 弹簧弹回」。
     //
@@ -535,6 +547,7 @@ private fun SceneTransportButton(
     kind: SceneGlyphKind,
     visualSize: Dp,
     size: Dp = 64.dp,
+    textSizeSp: Float = 34f,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -640,7 +653,7 @@ private fun SceneTransportButton(
             color = Color.White,
             // 与 `SceneCupertinoGlyph` 里 Backward/Forward 分支的 34.sp **严格同值**
             // ⇒ 静止态（sv=0）与原静态字形逐像素相同。
-            textSizeSp = 34.sp,
+            textSizeSp = textSizeSp.sp,
             // ★ 绘制期读动画值（唯一正确的读法）：在 draw 阶段被登记为快照依赖
             //   ⇒ 弹簧每帧变化只让那块 Canvas 重绘，不触发上层 composition。
             scrollProvider = { scroll.value },
@@ -767,15 +780,9 @@ private const val STRETCH_EXTRA_W = 13f
 private fun SceneVolumeControl(
     state: MeloXPlaybackUiState,
     modifier: Modifier = Modifier,
-    // compact 仅决定音量条左右喇叭图标的**间距**（横屏 12dp / 竖屏 10dp）；
-    // 图标盒尺寸**不再随 compact 变化**（恒为 12 / 15dp）——2026-11-03 修：横屏(compact=true)
-    //   曾把喇叭盒放大到 18×24 / 36×24dp，部分机型（如 K20P 横屏走的是手机单栏路径，
-    //   非双栏）音量条两侧按钮显得异常巨大；统一回退到竖屏档尺寸即可消除该观感差异。
-    // useVectorGlyphs 决定喇叭是否走高精度矢量（左=无弧、右=三弧）。条体始终用**原材质**
-    // （轨道 0.20 白 + 当前音量 0.82 白填充、无白边），按用户要求只加粗到与进度条相当(4dp)
-    // 并去掉圆球 thumb，这一条对所有形态（竖屏 / 横屏 / Classic）全局一致。
     compact: Boolean = false,
     useVectorGlyphs: Boolean = false,
+    controlHeight: Dp = 42.dp,
 ) {
     var dragging by remember { mutableStateOf(false) }
     // ★ 用于把松手时的系统音量回读丢出主线程（binder 不能挡 UI 帧）。
@@ -1093,7 +1100,7 @@ private fun SceneVolumeControl(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(controlHeight)
             // ★ 音量区内的**竖直**拖拽必须在本层吃掉，不能冒泡到页面级「下拉收起」
             //   （2026-10-07 用户报障，完整根因见函数注释）。
             .meloXVolumeAreaBlocksPageCollapse()
@@ -1393,11 +1400,3 @@ private fun Modifier.meloXVolumeAreaBlocksPageCollapse(): Modifier = this.pointe
  *   `MeloXLandscapeLyricsStartInset`。调用点不要再写死 18.dp。
  */
 internal val MeloXCompactPageSelectorHPadding = 18.dp
-
-
-@Composable
-private fun SceneQualityChip(state: MeloXPlaybackUiState, onShowQuality: () -> Unit, modifier: Modifier = Modifier) {
-    val label = state.qualityLabel
-    if (label.isNotBlank()) Text(label, modifier.clickable(onClick = onShowQuality).padding(horizontal = 12.dp, vertical = 4.dp),
-        color = Color.White.copy(alpha = .72f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-}

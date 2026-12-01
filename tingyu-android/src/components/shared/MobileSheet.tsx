@@ -12,20 +12,26 @@ import MobileScrollFrame from './MobileScrollFrame';
 export default function MobileSheet({
     title,
     subtitle,
+    image,
     footer,
     onClose,
+    preventDismiss = false,
     children,
 }: React.PropsWithChildren<{
     title: string;
     subtitle?: string;
+    image?: string;
     footer?: React.ReactNode;
     onClose: () => void;
+    preventDismiss?: boolean;
 }>) {
     const ref = useRef<HTMLDivElement>(null);
     const reduced = useLiquidReduced();
     const [closing, setClosing] = useState(false);
     const closed = useRef(false);
-    const close = useCallback(() => setClosing(true), []);
+    const closeBlocked = useRef(preventDismiss);
+    closeBlocked.current = preventDismiss;
+    const close = useCallback(() => { if (!closeBlocked.current) setClosing(true); }, []);
     const finishClose = () => {
         if (closing && !closed.current) { closed.current = true; onClose(); }
     };
@@ -97,10 +103,11 @@ export default function MobileSheet({
                     aria-label={title}
                     className="ml-sheet"
                 >
-                    <header className="shrink-0" style={{ alignItems: subtitle ? 'flex-start' : 'center' }}>
-                        <div>
-                            <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>{title}</h2>
-                            {subtitle && <p style={{ fontSize: 12, opacity: 0.72, margin: '4px 0 0' }}>{subtitle}</p>}
+                    <header className="shrink-0" style={{ alignItems: 'center', gap: 12 }}>
+                        {image ? <img src={image} alt="" width={52} height={52} loading="lazy" style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 10, flexShrink: 0 }} /> : null}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                            <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', overflowWrap: 'anywhere' }}>{title}</h2>
+                            {subtitle && <p style={{ fontSize: 12, opacity: 0.72, margin: '4px 0 0', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>{subtitle}</p>}
                         </div>
                         <button className="ml-icon" style={{ minWidth: 48, minHeight: 48 }} aria-label={t('mobileLibrary.close')} onClick={close}>
                             <X />

@@ -8,6 +8,9 @@ internal object NativeMotionPolicy {
     val Stiffness=TingYuMotion.SpringStiffness
     val Damping=TingYuMotion.SpringDamping // Critically damped: nonlinear deceleration without overshoot.
     private fun root(key:String)=key in setOf("home","library","search","settings:index")||key.startsWith("home:")||key.startsWith("library:")||key.startsWith("search:")
+    fun usesSettingsLayer(from:String,to:String,kind:NativeMotionKind):Boolean =
+        kind != NativeMotionKind.NONE && kind != NativeMotionKind.TAB &&
+            (from.startsWith("settings:") || to.startsWith("settings:"))
     /**
      * 页面身份：`home:qq:2473297053:false` → `home:qq`。
      *

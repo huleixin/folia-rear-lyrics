@@ -1,6 +1,7 @@
 import OperationPanel from '../../shared/OperationPanel';
 import type { NativePanelModel, NativePanelActionRow } from '../../../types/nativePanels';
 import { getProviderSongMetadata } from '../../../services/onlineMusic/songMetadata';
+import { songActionBlocks, songPanelHeader } from '../../shared/songOperationMenu';
 import { canResolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
 import { isSongUnavailable } from '../../../services/onlineMusic/songAvailability';
 import {useInterfaceLight} from '../../../hooks/useInterfaceAppearance';
@@ -15,7 +16,8 @@ import type { LocalLibraryCatalogSnapshot } from '../../../hooks/useLocalLibrary
 import type { MediaId } from '../../../types/onlineMusic';
 import type { GridViewCollectionDescriptor } from '../../../library/core/contracts/collection';
 import type { SearchAlbumHit, SearchArtistHit, SearchPlaylistHit, SearchSuggestions } from '../../../types/search';
-import { type SearchSource, useSearchNavigationStore } from '../../../stores/useSearchNavigationStore';
+import { type SearchResultTab, type SearchSource, updateLocalSearchScope, useSearchNavigationStore } from '../../../stores/useSearchNavigationStore';
+import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { exploreCapabilities, useSearchExploreStore, type ExploreKind } from '../../../stores/useSearchExploreStore';
 import SearchResultsList from './SearchResultsList';
 import SearchLanding from './SearchLanding';
@@ -38,6 +40,13 @@ import { hasBlockingWindow } from '../../../utils/keyboardTargets';
 import { NATIVE_FIRST } from '../../../services/nativePages';
 import { useNativeSearchPage } from './useNativeSearchPage';
 import { canFavoriteSong, toggleFavoriteSong } from '../../../services/library/songActions';
+import {
+    resolveOptimisticFavorite,
+    useOptimisticFavoriteStore,
+} from '../../../services/library/optimisticFavorites';
+import { useLibraryStore } from '../../../stores/useLibraryStore';
+import { resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
+import { useOwnedPlaylistSettings } from '../../../services/ownedPlaylistService';
 import { openAddToPlaylistForSong } from '../../../stores/useAddToPlaylistStore';
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
@@ -52,7 +61,7 @@ type SearchWorkspaceProps = {
     theme: Theme;
     isDaylight: boolean;
     onClose: () => void;
-    onSubmitSearch: (source?: SearchSource) => void;
+    onSubmitSearch: (source?: SearchSource, reuse?: boolean) => void;
     onLoadMore: () => void;
     onPlayTrack: (track: UnifiedSong) => void;
     onAddTrackToQueue: (track: UnifiedSong) => void;
@@ -68,9 +77,8 @@ type SearchWorkspaceProps = {
     account?: LibraryAccountController;
 };
 
-type ResultTab = 'overview' | 'song' | ExploreKind;
 
-const TAB_LABEL: Record<ResultTab, string> = {
+const TAB_LABEL: Record<SearchResultTab, string> = {
     overview: 'search.tabOverview',
     song: 'search.tabSong',
     artist: 'search.tabArtist',
@@ -104,7 +112,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const { t } = useTranslation();
     const {
         searchQuery, searchSourceTab, searchResults, isSearchOpen, isSearching,
-        isLoadingMore, searchError, hasMore, scrollTop, setSearchQuery, setSearchScrollTop, sourcePages,
+        isLoadingMore, searchError, hasMore, scrollTop, setSearchQuery, setSearchScrollTop, sourcePages, resultTab, selectResultTab: setTab,
     } = useSearchNavigationStore(useShallow(state => ({
         searchQuery: state.searchQuery,
         searchSourceTab: state.searchSourceTab,
@@ -118,11 +126,14 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         scrollTop: state.scrollTop,
         setSearchQuery: state.setSearchQuery,
         setSearchScrollTop: state.setSearchScrollTop,
+        resultTab: state.resultTab,
+        selectResultTab: state.selectResultTab,
     })));
     const { artists, albums, playlists } = useSearchExploreStore(useShallow(state => ({
         artists: state.artists, albums: state.albums, playlists: state.playlists,
     })));
     const hasCollection = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
+    const coveredByPlayer = useAppViewStore(state => NATIVE_FIRST && state.view === 'player');
     const registryVersion = useSyncExternalStore(omni.subscribeProviders, omni.getProviderRegistryVersion, () => 0);
     const sources = useMemo<SearchSource[]>(() => ['aggregate', ...searchableSources(), 'navidrome'], [registryVersion]);
     // 当原保存的扩展音源暂未注册或被停用时，仅做运行时临时回退至综合搜索，绝不篡改用户已持久化的真实偏好。
@@ -137,7 +148,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const [mode, setMode] = useState<'landing' | 'suggest' | 'results'>(
         searchResults && searchQuery.trim() ? 'results' : searchQuery.trim() ? 'suggest' : 'landing',
     );
-    const [tab, setTab] = useState<ResultTab>('overview');
     const [composing, setComposing] = useState(false);
     const [floatingMenuSong, setFloatingMenuSong] = useState<UnifiedSong | null>(null);
     const menuAccount = useOnlineProviderAccountStore(state => {
@@ -151,7 +161,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         if (!isSearchOpen) { useSearchExploreStore.getState().reset(); setFloatingMenuSong(null); setClearHistorySource(null); return; }
         const snapshot = useSearchNavigationStore.getState();
         setMode(!snapshot.searchQuery.trim() ? 'landing' : snapshot.searchResults || snapshot.isSearching ? 'results' : 'suggest');
-        setTab('overview');
     }, [isSearchOpen]);
 
     const results = useMemo(() => {
@@ -176,6 +185,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         .slice(0, 4);
 
     const deps = useMemo(() => ({ localPlaylists, localSongs, localLibraryCatalog }), [localLibraryCatalog, localPlaylists, localSongs]);
+    useEffect(() => updateLocalSearchScope(localSongs, localLibraryCatalog), [localSongs, localLibraryCatalog]);
 
     const submit = useCallback((query?: string, source?: SearchSource) => {
         const nextQuery = (query ?? useSearchNavigationStore.getState().searchQuery).trim();
@@ -183,7 +193,6 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         const nextSource = sources.includes(rawSource) ? rawSource : 'aggregate';
         if (!nextQuery) return;
         setMode('results');
-        setTab('overview');
         setSearchQuery(nextQuery);
         onSubmitSearch(nextSource);
         if (nextSource !== 'navidrome' || getNavidromeConfig()) void useSearchExploreStore.getState().submit({ query: nextQuery, source: nextSource, deps });
@@ -196,11 +205,13 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         if (source === current.preferredSearchSource && source === current.searchSourceTab) return;
         const query = current.searchQuery.trim();
         current.selectSearchSource(source);
-        useSearchExploreStore.getState().reset();
-        setTab('overview');
-        if (!query || mode !== 'results') return;
-        onSubmitSearch(source);
-        if (source !== 'navidrome' || getNavidromeConfig()) void useSearchExploreStore.getState().submit({ query, source, deps });
+        if (!query || mode !== 'results' || source === 'navidrome' && !getNavidromeConfig()) {
+            useSearchExploreStore.getState().reset();
+            if (query && mode === 'results') onSubmitSearch(source, true);
+            return;
+        }
+        onSubmitSearch(source, true);
+        void useSearchExploreStore.getState().submit({ query, source, deps, reuse: true });
     }, [deps, mode, onSubmitSearch]);
 
     const openHit = useCallback((kind: 'artist' | 'album' | 'playlist', hit: SearchArtistHit | SearchAlbumHit | SearchPlaylistHit) => {
@@ -215,17 +226,15 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         return omni.getProviderLabel(source);
     };
 
-    const visibleTabs = useMemo<ResultTab[]>(() => [
+    const visibleTabs = useMemo<SearchResultTab[]>(() => [
         'overview', 'song',
         ...(['artist', 'playlist', 'album'] as const).filter(kind => !sourceNeedsSetup && capabilities[kind]),
     ], [capabilities, sourceNeedsSetup]);
 
-    useEffect(() => {
-        if (!visibleTabs.includes(tab)) setTab('overview');
-    }, [tab, visibleTabs]);
+    const tab = visibleTabs.includes(resultTab) ? resultTab : 'overview';
 
     useEffect(() => {
-        if (!isSearchOpen || hasCollection) return;
+        if (!isSearchOpen || hasCollection || coveredByPlayer) return;
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape' && !event.defaultPrevented && !hasBlockingWindow()) {
                 event.preventDefault();
@@ -234,7 +243,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [hasCollection, isSearchOpen, onClose]);
+    }, [coveredByPlayer, hasCollection, isSearchOpen, onClose]);
 
     const exploreCategory = tab === 'artist' ? artists : tab === 'album' ? albums : playlists;
     const loadMoreExplore = () => {
@@ -252,6 +261,23 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         submit,selectTab:setTab,switchSource,sourceLabel:getSourceLabel,loadMore:onLoadMore,loadExplore:kind=>{void useSearchExploreStore.getState().loadMore(kind,deps)},
         openHit,play:onPlayTrack,enqueue:onAddTrackToQueue,openArtist:onOpenArtist,openAlbum:onOpenAlbum,openMenu:setFloatingMenuSong});
 
+    const optimisticFavorites = useOptimisticFavoriteStore(state => state.overrides);
+    const starredNavidromeSongIds = useLibraryStore(state => state.starredNavidromeSongIds);
+
+    const resolveSearchSongLiked = useCallback((song: UnifiedSong): boolean => {
+        const source = getPlaybackSourceRef(song);
+        let baseLiked = false;
+        if (source.kind === 'local') {
+            baseLiked = localPlaylists.some(playlist => playlist.isFavorite && playlist.songIds.includes(String(source.mediaId)));
+        } else if (source.kind === 'navidrome') {
+            const songId = resolveNavidromePlaybackCarrier(song)?.navidromeData.id ?? String(source.mediaId);
+            baseLiked = starredNavidromeSongIds.has(songId);
+        } else {
+            baseLiked = omni.isSongLiked(song);
+        }
+        return resolveOptimisticFavorite(song, baseLiked, optimisticFavorites);
+    }, [localPlaylists, optimisticFavorites, starredNavidromeSongIds]);
+
     const searchMenuPanel = useMemo((): NativePanelModel | null => {
         if (!floatingMenuSong) return null;
         const song = floatingMenuSong;
@@ -263,12 +289,10 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         ];
         const source = getPlaybackSourceRef(song);
         if (canFavoriteSong(song)) {
-            const liked = source.kind === 'local'
-                ? localPlaylists.some(playlist => playlist.isFavorite && playlist.songIds.includes(String(source.mediaId)))
-                : omni.isSongLiked(song);
-            items.push({ id: 'favorite', label: t(liked ? 'player.unlike' : 'player.like'), icon: 'heart' });
+            const liked = resolveSearchSongLiked(song);
+            items.push({ id: 'favorite', label: t(liked ? 'player.unlike' : 'player.like'), icon: 'heart', selected: liked });
         }
-        if (source.kind === 'local' || source.kind === 'navidrome' || source.kind === 'online' && omni.canAddSongToPlaylist(song)) {
+        if (useOwnedPlaylistSettings.getState().enabled || source.kind === 'local' || source.kind === 'navidrome' || source.kind === 'online' && omni.canAddSongToPlaylist(song)) {
             items.push({ id: 'playlist', label: t('localMusic.addToPlaylist'), icon: 'list-plus' });
         }
         meta.artists.filter(a => song.isLocal ? a.entityId : song.isNavidrome ? song.navidromeData?.artistId : canResolveSongCatalogRef(song, 'artist', a)).forEach((a, index) => {
@@ -279,11 +303,11 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
             items.push({ id: 'album', label: t('search.tabAlbum') + ' · ' + album.name, icon: 'disc-2' });
         }
         return {
-            title: song.name,
+            ...songPanelHeader(song),
             kind: 'sheet',
-            blocks: [{ kind: 'actions', id: 'search-track-actions', items }],
+            blocks: songActionBlocks(items),
         };
-    }, [floatingMenuSong, t, menuAccount, localPlaylists]);
+    }, [floatingMenuSong, resolveSearchSongLiked, t, menuAccount]);
 
     const handleSearchMenuAction = useCallback((actionId: string) => {
         if (!floatingMenuSong) return;
@@ -297,9 +321,24 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         } else if (actionId === 'playlist') {
             openAddToPlaylistForSong(song);
         } else if (actionId === 'favorite') {
-            void toggleFavoriteSong(song).then(liked => {
-                setStatusMessage({ type: 'success', text: t(liked ? 'status.liked' : 'status.unliked') });
-            }).catch(() => setStatusMessage({ type: 'error', text: t('status.likeFailed') }));
+            const currentLiked = resolveSearchSongLiked(song);
+            const expectedNext = !currentLiked;
+            let task: Promise<boolean>;
+            try {
+                task = toggleFavoriteSong(song, { currentLiked });
+            } catch (error) {
+                const detail = error instanceof Error && error.message ? error.message : '';
+                setStatusMessage({ type: 'error', text: detail ? `${t('status.likeFailed')} (${detail})` : t('status.likeFailed') });
+                return;
+            }
+            setStatusMessage({ type: 'success', text: t(expectedNext ? 'status.liked' : 'status.unliked') });
+            void task.catch(error => {
+                const detail = error instanceof Error && error.message ? error.message : '';
+                setStatusMessage({
+                    type: 'error',
+                    text: detail ? `${t('status.likeFailed')} (${detail})` : t('status.likeFailed'),
+                });
+            });
         } else if (actionId.startsWith('artist:')) {
             const index = Number(actionId.slice(7));
             const validArtists = meta.artists.filter(a => song.isLocal ? a.entityId : song.isNavidrome ? song.navidromeData?.artistId : canResolveSongCatalogRef(song, 'artist', a));
@@ -309,7 +348,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
             const album = meta.album;
             if (album) onOpenAlbum(song, album.name, album.id, album.entityId);
         }
-    }, [floatingMenuSong, onPlayTrack, onAddTrackToQueue, onOpenArtist, onOpenAlbum, t]);
+    }, [floatingMenuSong, resolveSearchSongLiked, onPlayTrack, onAddTrackToQueue, onOpenArtist, onOpenAlbum, t]);
 
     return (
         <AnimatePresence>
@@ -516,8 +555,8 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         </div>
                     )}
                     </>}
-                    <OperationPanel panel={searchMenuPanel} onAction={handleSearchMenuAction} onClose={() => setFloatingMenuSong(null)} id="search-track-menu" />
-                    <OperationPanel id="search-history-confirm" panel={clearHistorySource?{title:t('mobileEnhancements.clearHistory'),kind:'dialog',blocks:[{id:'confirm',kind:'confirm',message:t('searchSettings.clearHint'),confirmLabel:t('searchSettings.confirm'),cancelLabel:t('searchSettings.cancel')}]}:null}
+                    <OperationPanel panel={coveredByPlayer ? null : searchMenuPanel} onAction={handleSearchMenuAction} onClose={() => setFloatingMenuSong(null)} id="search-track-menu" />
+                    <OperationPanel id="search-history-confirm" panel={!coveredByPlayer&&clearHistorySource?{title:t('mobileEnhancements.clearHistory'),kind:'dialog',blocks:[{id:'confirm',kind:'confirm',message:t('searchSettings.clearHint'),confirmLabel:t('searchSettings.confirm'),cancelLabel:t('searchSettings.cancel')}]}:null}
                         onClose={()=>setClearHistorySource(null)} onAction={id=>{if(id==='confirm'&&clearHistorySource)useSearchHistoryStore.getState().clear(clearHistorySource);setClearHistorySource(null)}}/>
                 </motion.section>
             )}

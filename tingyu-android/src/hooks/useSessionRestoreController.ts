@@ -11,7 +11,8 @@ import { useEffect, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { getFromCache, getLocalSongs } from '../services/db';
 import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
-import { buildLocalQueue } from '../services/playbackAdapters';
+import { appDatabase } from '../services/appDatabase';
+import { createLocalPlaybackReconciler } from '../utils/localPlaybackReconciliation';
 import { prefetchNearbySongs } from '../services/prefetchService';
 import type { ThemeCacheSongKey } from '../services/themeCache';
 import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
@@ -175,14 +176,9 @@ export function useSessionRestoreController({
                         getLocalSongs(),
                         getLocalLibraryCatalogSnapshot(),
                     ]);
-                    const songsById = new Map(localSongs.map(song => [song.id, song]));
-                    const rebuild = (cached: SongResult): SongResult | null => {
-                        const songId = (cached as any).localRef?.songId || (cached as any).localData?.id;
-                        if (!songId) return cached;
-                        const localSong = songsById.get(songId);
-                        if (!localSong) return null;
-                        return buildLocalQueue([localSong], undefined, catalog)[0] || null;
-                    };
+                    const redirects = await appDatabase.local_song_redirects.toArray();
+                    const reconciler = createLocalPlaybackReconciler(localSongs, redirects, catalog);
+                    const rebuild = (cached: SongResult): SongResult | null => reconciler.rebuild(cached);
                     lastSong = rebuild(lastSong);
                     lastQueue = (lastQueue || []).map(rebuild).filter((song): song is SongResult => Boolean(song));
                     if (!lastSong) return;

@@ -11,6 +11,8 @@ export interface EmbeddedMetadataResult {
     sampleRate?: number;
     bitDepth?: number;
     codec?: string;
+    container?: string;
+    channels?: number;
     lossless?: boolean;
     lyrics?: string;
     translationLyrics?: string;

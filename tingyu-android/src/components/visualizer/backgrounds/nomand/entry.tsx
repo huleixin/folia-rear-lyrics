@@ -1,6 +1,7 @@
 import React from 'react';
 import { Layers } from 'lucide-react';
 import { DEFAULT_NOMAND_BACKGROUND_TUNING } from '../../../../types';
+import { getOriginalCoverUrl } from '../../../../utils/coverUrl';
 import NomandBackgroundLayer from './NomandBackgroundLayer';
 import NomandBackgroundSettingsCard from './NomandBackgroundSettingsCard';
 import { defineVisualizerBackground } from '../definition';
@@ -16,7 +17,7 @@ export default defineVisualizerBackground({
     labelFallback: 'Nomand',
     render: ({ config, coverUrl, theme, isDaylight }) => (
         <NomandBackgroundLayer
-            coverUrl={coverUrl}
+            coverUrl={coverUrl ? getOriginalCoverUrl(coverUrl) : coverUrl}
             monetBackgroundImage={config?.customImage}
             tuning={config?.nomand?.tuning}
             theme={theme}

@@ -354,11 +354,8 @@ public final class SongInfoLoader {
     }
 
     private void runLyrics(SongInfo info) {
-        if (!isWanted(info.songKey)) {
-            PlaybackDiagnostics.note("lyrics-failure", describe("not-wanted", info, false)
-                    .put("reason", "dropped"));
-            return;
-        }
+        // An obsolete prefetch is expected after the queue moves on and needs no crash-durable write.
+        if (!isWanted(info.songKey)) return;
         // 统一歌词仓库优先：前台歌词舞台确认过的版本就是全局优先版本。
         // 后台播到这首歌时直接用同一份，绝不因为「前台没开」就换一个来源 ——
         // 这正是「打开主界面歌词就换版本」的根治点：两边读的是同一条记录。

@@ -18,6 +18,7 @@ import {
     APP_HISTORY_SESSION,
     createNavigationHistoryJournal,
     findCollectionTraversal,
+    findPlayerSessionTraversal,
     findLayerBaseIndex,
     type NavigationHistoryState,
 } from './navigationHistoryJournal';
@@ -56,13 +57,17 @@ const buildHistoryState = (
     search: NavigationHistoryState['search'] = null,
     collection: NavigationHistoryState['collection'] = null,
     appHistoryIndex = 0,
+    playerSession?: string,
 ): NavigationHistoryState => ({
     view,
     search,
     collection,
     appHistoryIndex,
     appHistorySession: APP_HISTORY_SESSION,
+    playerSession,
 });
+
+const createPlayerNavigationSession = (): string => `${APP_HISTORY_SESSION}-player-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 
 const getAppHistoryIndex = (state: unknown): number => {
     if (!state || typeof state !== 'object') return 0;
@@ -228,12 +233,14 @@ export function useAppNavigation() {
         hash,
         search = null,
         collection = null,
+        playerSession,
     }: {
         view: ViewState;
         replace?: boolean;
         hash?: string;
         search?: NavigationHistoryState['search'];
         collection?: NavigationHistoryState['collection'];
+        playerSession?: string;
     }) => {
         const currentHistoryIndex = getAppHistoryIndex(window.history.state);
         const nextState = buildHistoryState(
@@ -241,6 +248,7 @@ export function useAppNavigation() {
             search,
             collection,
             replace ? currentHistoryIndex : currentHistoryIndex + 1,
+            playerSession,
         );
         const method = replace ? window.history.replaceState.bind(window.history) : window.history.pushState.bind(window.history);
         // 当前记录可能是别处直接 pushState 写的（例如 suite 自己的面板记录），压栈前先把它同步进日志。
@@ -262,7 +270,7 @@ export function useAppNavigation() {
 
     useEffect(() => {
         const initialView = getStartupView();
-        const initialState = buildHistoryState(initialView);
+        const initialState = buildHistoryState(initialView, null, null, 0, initialView === 'player' ? createPlayerNavigationSession() : undefined);
         window.history.replaceState(
             initialState,
             '',
@@ -342,17 +350,28 @@ export function useAppNavigation() {
     }, []);
 
     const navigateToPlayer = useCallback(() => {
+        if (pendingTraversalRef.current !== null) return;
         const collection = useCollectionNavigationStore.getState().snapshot;
         const search = getSearchHistorySnapshot();
         const historyState = window.history.state as NavigationHistoryState | null;
+        historyJournal.observe(historyState);
+        const returnSteps = findPlayerSessionTraversal(historyJournal, getAppHistoryIndex(historyState), historyState?.playerSession);
+        if (historyState?.view !== 'player' && returnSteps !== null) {
+            beginCollectionTraversal();
+            window.history.go(-returnSteps);
+            return;
+        }
         pushNavigationState({
             view: 'player',
             replace: shouldReplacePlayerNavigation(historyState),
             hash: '#player',
             search,
             collection,
+            playerSession: historyState?.view === 'player'
+                ? historyState.playerSession ?? createPlayerNavigationSession()
+                : createPlayerNavigationSession(),
         });
-    }, [pushNavigationState]);
+    }, [beginCollectionTraversal, historyJournal, pushNavigationState]);
 
     useEffect(() => {
         if (!isFmMode || currentView !== 'lattice') return;
@@ -504,6 +523,7 @@ export function useAppNavigation() {
         collection: GridViewCollectionDescriptor,
         origin: CollectionNavigationOrigin,
     ) => {
+        if (pendingTraversalRef.current !== null) return;
         const snapshot = useCollectionNavigationStore.getState().openRoot(collection, origin);
         const search = origin === 'search' ? getSearchHistorySnapshot() : null;
         pushNavigationState({
@@ -511,6 +531,7 @@ export function useAppNavigation() {
             hash: collectionHashPath(collection),
             search,
             collection: snapshot,
+            playerSession: origin === 'player' ? (window.history.state as NavigationHistoryState | null)?.playerSession : undefined,
         });
     }, [pushNavigationState]);
 
@@ -541,6 +562,7 @@ export function useAppNavigation() {
                 hash: collectionHashPath(to.stack[to.stack.length - 1]),
                 search: to.origin === 'search' ? getSearchHistorySnapshot() : null,
                 collection: to,
+                playerSession: to.origin === 'player' ? (window.history.state as NavigationHistoryState | null)?.playerSession : undefined,
             });
             return;
         }
@@ -554,6 +576,7 @@ export function useAppNavigation() {
                 : search ? `#search/${encodeURIComponent(search.query)}` : '#home',
             search,
             collection: null,
+            playerSession: view === 'player' ? (window.history.state as NavigationHistoryState | null)?.playerSession : undefined,
         });
     }, [beginCollectionTraversal, historyJournal, pushNavigationState]);
 
@@ -610,6 +633,7 @@ export function useAppNavigation() {
             hash: collectionHashPath(collection),
             search: snapshot.origin === 'search' ? getSearchHistorySnapshot() : null,
             collection: snapshot,
+            playerSession: (window.history.state as NavigationHistoryState | null)?.playerSession,
         });
     }, [beginCollectionTraversal, popCollectionLayer, pushNavigationState]);
 

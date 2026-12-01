@@ -100,12 +100,15 @@ const createActiveAudioEffectChain = ({
         rampParam(context, nodes.leftCross.gain, cross);
         rampParam(context, nodes.rightCross.gain, cross);
 
-        rampParam(context, nodes.compressor.threshold, -6 - active.punch * 26);
-        rampParam(context, nodes.compressor.ratio, 1 + active.punch * 7);
+        const punchThreshold = -14 - active.punch * 10;
+        const punchRatio = 1 + active.punch * 2.5;
+        rampParam(context, nodes.compressor.threshold, punchThreshold);
+        rampParam(context, nodes.compressor.ratio, punchRatio);
         rampParam(context, nodes.compressor.knee, 30 - active.punch * 18);
-        // Compression pulls peaks down, so the makeup stage gives that headroom back.
-        // Saturation needs no term here: its transfer curve is already loudness matched.
-        rampParam(context, nodes.makeup.gain, dbToLinear(active.punch * 3));
+        // Match loudness around a -14 dBFS body level so enabling punch does not drop overall volume.
+        const refDb = -14;
+        const refAttn = refDb > punchThreshold ? punchThreshold + (refDb - punchThreshold) / punchRatio - refDb : 0;
+        rampParam(context, nodes.makeup.gain, dbToLinear(-refAttn + active.punch * 1.2));
     };
 
     apply(effects, enabled);

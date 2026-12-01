@@ -9,5 +9,7 @@ export function rearControlActions(rear:RearSettingsController,open:(page:RearSe
     for(const page of ['advanced','guide','diagnostics','appearance'] as const)actions[`rear:${page}`]=()=>open(page);
     for(const [kind,values] of [['backend',['lsp','shizuku']],['engine',['plan-a','legacy']],['route',['auto','reuse','migrate']]] as const)
         for(const value of values)actions[`${kind}:${value}`]=()=>{void rear.change(kind,value)};
+    actions['rear:brightness:save']=event=>{if(event?.text!=null)void rear.change('brightness',event.text);};
+    actions['rear:idle:save']=event=>{const [seconds,brightness]=String(event?.text??'').split('|');if(seconds!=null&&brightness!=null){void rear.change('idle',seconds).then(()=>rear.change('dimBrightness',brightness));}};
     return actions;
 }

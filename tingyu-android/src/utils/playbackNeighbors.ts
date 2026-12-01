@@ -1,8 +1,67 @@
 import { getPlaybackSongKey } from './appPlaybackGuards';
 import { resolvePlaybackSongArtist, resolvePlaybackSongCoverUrl } from './playbackSongMeta';
-import type { SongResult } from '../types';
+import type { SongResult, StageLoopMode } from '../types';
 import { shufflePlayback } from '../services/shufflePlayback';
 // src/utils/playbackNeighbors.ts
+
+export const queueIndexOfKey = (queue: SongResult[], songKey: string | null): number => (
+    songKey === null ? -1 : queue.findIndex(song => getPlaybackSongKey(song) === songKey)
+);
+
+export const queueIndexOf = (queue: SongResult[], song: SongResult | null | undefined): number => (
+    song ? queueIndexOfKey(queue, getPlaybackSongKey(song)) : -1
+);
+
+export const nextQueueIndex = (queueLength: number, currentIndex: number, loopMode: StageLoopMode): number => {
+    if (queueLength <= 0) return -1;
+    if (currentIndex < 0) return 0;
+    if (currentIndex < queueLength - 1) return currentIndex + 1;
+    return loopMode === 'all' ? 0 : -1;
+};
+
+export const prevQueueIndex = (queueLength: number, currentIndex: number, loopMode: StageLoopMode): number => {
+    if (currentIndex > 0) return currentIndex - 1;
+    return loopMode === 'all' ? queueLength - 1 : -1;
+};
+
+export const queueLoopMode = (loopMode: StageLoopMode, isFmMode: boolean): StageLoopMode => (
+    isFmMode ? 'off' : loopMode
+);
+
+export const hasTrackAfter = (queueLength: number, currentIndex: number, loopMode: StageLoopMode): boolean => (
+    (currentIndex >= 0 && currentIndex < queueLength - 1) || (loopMode === 'all' && queueLength > 1)
+);
+
+export const nextPlayableQueueIndex = <T>(
+    queue: T[],
+    currentIndex: number,
+    loopMode: StageLoopMode,
+    isPlayable: (song: T) => boolean,
+): number => {
+    let index = currentIndex;
+    for (let step = 0; step < queue.length; step++) {
+        index = nextQueueIndex(queue.length, index, loopMode);
+        if (index < 0) return -1;
+        if (isPlayable(queue[index])) return index;
+    }
+    return -1;
+};
+
+export const nextPlayableQueueSong = <T>(
+    queue: T[],
+    currentIndex: number,
+    loopMode: StageLoopMode,
+    isPlayable: (song: T) => boolean,
+): T | null => {
+    if (currentIndex < 0) return null;
+    let index = currentIndex;
+    for (let step = 1; step < queue.length; step += 1) {
+        index = nextQueueIndex(queue.length, index, loopMode);
+        if (index < 0) return null;
+        if (isPlayable(queue[index])) return queue[index];
+    }
+    return null;
+};
 
 export type PlaybackNeighbor = {
     /** 该方向是否可以跳转 */

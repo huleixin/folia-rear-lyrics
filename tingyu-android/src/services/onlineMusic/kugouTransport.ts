@@ -17,7 +17,7 @@ export const KUGOU_OPERATIONS = [
     'album_detail', 'album_songs', 'artist_detail', 'artist_albums', 'artist_audios',
     'everyday_recommend', 'everyday_history', 'personal_fm', 'top_card_youth', 'playlist_add',
     'playlist_del', 'playlist_tracks_add', 'playlist_tracks_del',
-    'playlist_track_all_new',
+    'playlist_track_all_new', 'rank_list', 'rank_info', 'rank_song',
 ] as const;
 
 export type KugouOperation = typeof KUGOU_OPERATIONS[number];
@@ -60,6 +60,9 @@ const ENDPOINTS: Record<KugouOperation, string> = {
     playlist_tracks_add: '/playlist/tracks/add',
     playlist_tracks_del: '/playlist/tracks/del',
     playlist_track_all_new: '/playlist/track/all/new',
+    rank_list: '/rank/list',
+    rank_info: '/rank/info',
+    rank_song: '/rank/song',
 };
 
 const getWebApiBase = (): string => {

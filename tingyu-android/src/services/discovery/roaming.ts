@@ -19,6 +19,7 @@ export interface DiscoveryRoamingState {
     active: boolean;
     mode: RoamingMode;
     status: RoamingStatus;
+    providerScope?: string;
     exhausted: boolean;
     remainingUpcoming: number;
     notice: string;
@@ -34,12 +35,14 @@ export interface StartDiscoveryRoamingOptions {
     mode?: RoamingMode;
     fetchMore?: RoamingFetchMore;
     seed?: string;
+    providerScope?: string;
 }
 
 const DEFAULT_STATE: DiscoveryRoamingState = {
     active: false,
     mode: 'balanced',
     status: 'idle',
+    providerScope: undefined,
     exhausted: false,
     remainingUpcoming: 0,
     notice: '',
@@ -294,6 +297,7 @@ export function startDiscoveryRoaming(
 
     useDiscoveryRoaming.setState({
         active: true,
+        providerScope: options.providerScope,
         mode,
         status: 'active',
         exhausted: false,
@@ -336,9 +340,9 @@ export function startDiscoveryRoaming(
  * Switch roaming mode directly without exiting roaming or interrupting the current song.
  * Replaces upcoming unplayed tracks with the newly mixed batch for the target mode.
  */
-export function switchRoamingMode(mode: RoamingMode, extraCandidates: SongResult[] = []): boolean {
+export function switchRoamingMode(mode: RoamingMode, extraCandidates: SongResult[] = [], providerScope?: string): boolean {
     const roamState = useDiscoveryRoaming.getState();
-    if (!roamState.active) return false;
+    if (!roamState.active || roamState.providerScope !== providerScope) return false;
 
     const state = usePlaybackStore.getState();
     const currentSong = state.currentSong;

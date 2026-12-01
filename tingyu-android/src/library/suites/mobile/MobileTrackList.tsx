@@ -27,6 +27,7 @@ type TrackRows = {
     header?: React.ReactNode;
     footer?: React.ReactNode;
     showArtwork: boolean;
+    showSources?: boolean;
     onHeaderHeight: (height: number) => void;
     onFooterHeight: (height: number) => void;
     onPlay: (track: SongResult) => void;
@@ -55,6 +56,7 @@ function TrackRow({
     header,
     footer,
     showArtwork,
+    showSources,
     onHeaderHeight,
     onFooterHeight,
     onPlay,
@@ -82,7 +84,7 @@ function TrackRow({
             </button>}
             <button className="ml-song-copy" onClick={() => onPlay(song)} disabled={isSongUnavailable(song)}>
                 <strong>{song.name}</strong>
-                <MobileSongSubtitle artist={getSongArtistLabel(song)} song={song} t={t} />
+                <MobileSongSubtitle artist={getSongArtistLabel(song)} song={song} t={t} showSource={showSources} />
             </button>
             {active && <MobilePlayingIndicator playing={playing} />}
             <span className="ml-duration">{formatTime(getSongDurationMs(song) / 1000)}</span>
@@ -107,6 +109,7 @@ export default function MobileTrackList({
     onClearQuery,
     footer,
     showArtwork = false,
+    showSources = false,
 }: {
     view: CollectionView;
     onPlay: TrackRows['onPlay'];
@@ -116,6 +119,7 @@ export default function MobileTrackList({
     header?: React.ReactNode;
     footer?: React.ReactNode;
     showArtwork?: boolean;
+    showSources?: boolean;
     revealHeader?: boolean;
     onClearQuery?: () => void;
 }) {
@@ -171,12 +175,13 @@ export default function MobileTrackList({
             header,
             footer,
             showArtwork,
+            showSources,
             onHeaderHeight,
             onFooterHeight: setFooterHeight,
             onPlay,
             onMenu,
         }),
-        [view.displayTracks, view.matchIndexes, active, playing, header, footer, showArtwork, onHeaderHeight, onPlay, onMenu]
+        [view.displayTracks, view.matchIndexes, active, playing, header, footer, showArtwork, showSources, onHeaderHeight, onPlay, onMenu]
     );
     return (
         <MobileScrollFrame fill className={`ml-track-frame${locator.located ? ' ml-track-located' : ''}`}>

@@ -3,6 +3,7 @@ import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
+import { useSourceRelaySettings } from '../stores/useSourceRelaySettings';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { shufflePlayback } from '../services/shufflePlayback';
 import { hasBeforePlayHook } from '../services/hostExtensionHooks';
@@ -10,7 +11,7 @@ import { resolveNativeQueueWindow } from '../services/nativeQueueWindow';
 import { primeNativeLyricsForSongs } from '../services/nativeLyricPriming';
 import { setNativeAudioQueue } from '../services/nativeAudioElement';
 import { configureNativeQueueSupervisor, installNativeQueueSupervisor, nextNativeQueueGeneration } from '../services/nativeQueueSupervisor';
-import { syncNativePlaylist, syncNativePlaylistMode, syncNeteaseResolverCredentials, syncResolverCredentials, syncKugouResolverCredentials, syncBodianResolverCredentials, syncQishuiResolverCredentials } from '../services/nativePlaylistSync';
+import { syncNativePlaylist, syncNativePlaylistMode } from '../services/nativePlaylistSync';
 import { syncLxScriptToNative } from '../services/lxNativeScriptSync';
 import type { LocalSong, SongResult } from '../types';
 import type { PlaybackNavigationOptions } from '../types/appPlayback';
@@ -52,7 +53,10 @@ export function useNativeQueuedPlayback(
     const loop = useAudioSettingsStore(s => s.loopMode);
     const shuffle = useAudioSettingsStore(s => s.shuffleEnabled);
     const lx = useLxSourceStore(s => s.revision);
-    const queueSourceRevision = useRef(lx);
+    const relayEnabled = useSourceRelaySettings(s=>s.enabled);
+    const officialRelay = useSourceRelaySettings(s=>s.official);
+    const queueSourceSignature = `${lx}:${relayEnabled}:${officialRelay}`;
+    const queueSourceRevision = useRef(queueSourceSignature);
     const latest = useRef({ play, queue, fm });
     latest.current = { play, queue, fm };
 
@@ -66,15 +70,10 @@ export function useNativeQueuedPlayback(
     // 所以必须在前台每次渲染都保持最新；同步签名未变时不会重复下发。
     useEffect(() => {
         if (!enabled || context !== 'main') return;
-        void syncNativePlaylist({ song, queue, loop, shuffle, quality });
-        void syncResolverCredentials();
-        void syncNeteaseResolverCredentials();
-        void syncKugouResolverCredentials();
-        void syncBodianResolverCredentials();
-        void syncQishuiResolverCredentials();
+        void syncNativePlaylist({ song, queue, loop, shuffle, quality, localSongs });
         // 阶段 B（洛雪）：脚本本身也要交给原生，否则后台没人能跑它。
         void syncLxScriptToNative();
-    }, [enabled, context, song, queue, loop, shuffle, quality, lx]);
+    }, [enabled, context, song, queue, loop, shuffle, quality, lx, localSongs, gainMode, relayEnabled, officialRelay]);
 
     // 只改模式也要单独同步：换代次会作废在飞的原生解析，避免"已切单曲循环还去取下一首"。
     useEffect(() => {
@@ -93,7 +92,7 @@ export function useNativeQueuedPlayback(
                 shufflePlayback.adoptNativePlan(current.queue, track, state.shuffleOrder);
             void current.play(track, current.queue, current.fm, {
                 shouldNavigateToPlayer: false,
-                nativeHandoff: { uri: state.uri, position: state.position, playing: !state.paused },
+                nativeHandoff: { uri: state.uri, position: state.position, playing: state.playing, playbackSource:state.playbackSource },
             });
         };
         window.addEventListener('tingyu-native-queue-track', transition);
@@ -126,7 +125,9 @@ export function useNativeQueuedPlayback(
             }
         };
         // Remove already resolved successors before replacing a source route.
-        if(queueSourceRevision.current!==lx){queueSourceRevision.current=lx;void send([], 'unknown', true);}
+        if(queueSourceRevision.current!==queueSourceSignature){queueSourceRevision.current=queueSourceSignature;void send([], 'unknown', true);}
+        // Browser pre-resolution is only an optional Automix enhancement. Native owns normal refill.
+        if (!mixing) return () => abort.abort();
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
         let retries = 0;
         // Reads live store state so a retry heals against the queue as it is now, not as it was
@@ -175,5 +176,5 @@ export function useNativeQueuedPlayback(
             if (valid()) console.warn('[NativeQueue] Preload failed; native supervisor will retry', error);
         });
         return () => { abort.abort(); if (retryTimer !== null) clearTimeout(retryTimer); };
-    }, [enabled, audio, song, queue, source, context, quality, loop, shuffle, lx, localSongs, gainMode, mixing, transitionMode, crossfadeMaxSec, lyrics, duration]);
+    }, [enabled, audio, song, queue, source, context, quality, loop, shuffle, lx, localSongs, gainMode, mixing, transitionMode, crossfadeMaxSec, lyrics, duration, queueSourceSignature]);
 }

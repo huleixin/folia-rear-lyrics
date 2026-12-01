@@ -1,6 +1,7 @@
 import {useRearStageAppearanceStore} from '../../../stores/useRearStageAppearanceStore';
 import { snapshotDesktopLyricsStyle, restoreDesktopLyricsStyle } from '../../../services/nativeLyrics';
 import InterfaceAppearanceSetting from './InterfaceAppearanceSetting';
+import DockStyleSetting from './DockStyleSetting';
 import MobileRandomVisualizerSettings from './MobileRandomVisualizerSettings';
 import { isAndroidNativeRuntime } from '../../../utils/platform';
 import React, { useState } from 'react';
@@ -21,11 +22,11 @@ import { importFoliumParams, snapshotFoliumParams } from '../../../mods/folium/p
 import { ACTIVATE_CUSTOM_THEME_KEY, buildImportPlan, THEME_DARK_KEY, THEME_LIGHT_KEY, type ImportPlan } from '../../../utils/appearanceImportPlan';
 import { isFontFamilyAvailable } from '../../../utils/fontAvailability';
 import ImportConfirmDialog from './ImportConfirmDialog';
-import AndroidImmersiveSetting from './AndroidImmersiveSetting';
 import MobilePlayerDisplaySetting from './MobilePlayerDisplaySetting';
 import { snapshotPlayerStyle, restorePlayerStyle } from '../../../stores/usePlayerStyleStore';
 import AiProviderSettings from './AiProviderSettings';
 import { extractCfgFromInput } from '../../../utils/obsUrl';
+import { parseSubtitleOverlayLayout } from '../../../utils/lyrics/subtitleOverlayLayout';
 import { buildCurrentObsUrl } from '../../../services/obs/currentObsUrl';
 import { ObsCopyUrlButton } from '../../shared/ObsCopyUrlButton';
 import { resolveWebObsTarget, selectWebObsSource } from '../../../services/obs/webObsTarget';
@@ -189,6 +190,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         hidePlayerTranslationSubtitle: state.hidePlayerTranslationSubtitle,
         showSubtitleTranslation: state.showSubtitleTranslation,
         subtitleContentMode: state.subtitleContentMode,
+        subtitleOverlayLayout: state.subtitleOverlayLayout,
         subtitleOverlayBackground: state.subtitleOverlayBackground,
         subtitleUpcomingLyricsBlur: state.subtitleUpcomingLyricsBlur,
         showHarmonySubtitle: state.showHarmonySubtitle,
@@ -206,6 +208,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         handleToggleHidePlayerTranslationSubtitle: state.handleToggleHidePlayerTranslationSubtitle,
         handleToggleShowSubtitleTranslation: state.handleToggleShowSubtitleTranslation,
         handleSetSubtitleContentMode: state.handleSetSubtitleContentMode,
+        handleSetSubtitleOverlayLayout: state.handleSetSubtitleOverlayLayout,
         handleToggleSubtitleOverlayBackground: state.handleToggleSubtitleOverlayBackground,
         handleToggleSubtitleUpcomingLyricsBlur: state.handleToggleSubtitleUpcomingLyricsBlur,
         handleSetSubtitleOverlayOpacity: state.handleSetSubtitleOverlayOpacity,
@@ -454,6 +457,12 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                     || config.subtitleContentMode === 'none')) {
                 storeTypographySettings.handleSetSubtitleContentMode(config.subtitleContentMode);
             }
+            const parsedSubtitleOverlayLayout = has('subtitleOverlayLayout')
+                ? parseSubtitleOverlayLayout(config.subtitleOverlayLayout)
+                : null;
+            if (parsedSubtitleOverlayLayout) {
+                storeTypographySettings.handleSetSubtitleOverlayLayout(parsedSubtitleOverlayLayout);
+            }
             if (has('subtitleOverlayBackground')) {
                 storeTypographySettings.handleToggleSubtitleOverlayBackground(Boolean(config.subtitleOverlayBackground));
             }
@@ -647,8 +656,8 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
 
     return (
         <div className="space-y-6" data-settings-style='{"gap":24}' data-settings-layout="column">
-            <InterfaceAppearanceSetting />
-            <AndroidImmersiveSetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} compact />
+            <div data-settings-anchor="interfaceAppearance"><InterfaceAppearanceSetting /></div>
+            <div data-settings-anchor="dockStyle"><DockStyleSetting /></div>
             <MobilePlayerDisplaySetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} />
             <MobileRandomVisualizerSettings />
             {/* Section 1: Lyrics Animation & Player View */}

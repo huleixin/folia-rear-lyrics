@@ -1,13 +1,16 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { List, useListRef, type RowComponentProps } from 'react-window';
-import { ListEnd, ListPlus, Trash2 } from 'lucide-react';
+import { Ellipsis, ListEnd, ListPlus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SongResult } from '../../types';
 import TextInputDialog from '../shared/TextInputDialog';
 import { getSongUnavailableLabel, isSongUnavailable } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { openSongOperations } from '../app/SongOperationsHost';
+import { usePlaybackStore } from '../../stores/usePlaybackStore';
+import { useAppViewStore } from '../../stores/useAppViewStore';
 
 // src/components/panelTab/QueueTab.tsx
 
@@ -26,6 +29,7 @@ interface QueueTabProps {
     onOpenLattice?: () => void;
     onSaveCurrentQueueAsPlaylist?: (name: string) => Promise<void>;
     isDaylight?: boolean;
+    onOpenOperations?: () => void;
 }
 
 type QueueRowProps = {
@@ -35,12 +39,14 @@ type QueueRowProps = {
     onMoveSongToNext: QueueTabProps['onMoveSongToNext'];
     onMoveSongToEnd: QueueTabProps['onMoveSongToEnd'];
     onRemoveSong: QueueTabProps['onRemoveSong'];
+    onOpenOperations: QueueTabProps['onOpenOperations'];
     isDaylight: boolean;
     labels: {
         unavailable: string;
         playNext: string;
         moveToEnd: string;
         remove: string;
+        more: string;
     };
 };
 
@@ -55,6 +61,7 @@ const QueueRow = ({
     onMoveSongToNext,
     onMoveSongToEnd,
     onRemoveSong,
+    onOpenOperations,
     isDaylight,
     labels,
 }: RowComponentProps<QueueRowProps>): React.ReactElement => {
@@ -111,6 +118,19 @@ const QueueRow = ({
                     </button>
                 ))}
             </div>
+            {onOpenOperations && <button type="button" title={labels.more} aria-label={labels.more}
+                className="grid min-h-10 min-w-10 shrink-0 place-items-center rounded-md active:bg-current/10"
+                onClick={event => {
+                    event.stopPropagation();
+                    const snapshot = usePlaybackStore.getState().playQueue;
+                    const selected = snapshot[index];
+                    if (!selected || getPlaybackSongKey(selected) !== getPlaybackSongKey(song)) return;
+                    if (openSongOperations(song, useAppViewStore.getState().view === 'player' ? 'player' : 'home', () => {
+                        if (usePlaybackStore.getState().playQueue !== snapshot) return false;
+                        onRemoveSong(index);
+                        return true;
+                    })) onOpenOperations();
+                }}><Ellipsis size={18} /></button>}
         </div>
     );
 };
@@ -127,6 +147,7 @@ const QueueTab: React.FC<QueueTabProps> = ({
     canSaveLocalPlaylist = false,
     onSaveCurrentQueueAsPlaylist,
     isDaylight = false,
+    onOpenOperations,
 }) => {
     const { t } = useTranslation();
     const ITEM_HEIGHT = 50;
@@ -157,12 +178,14 @@ const QueueTab: React.FC<QueueTabProps> = ({
         onMoveSongToNext,
         onMoveSongToEnd,
         onRemoveSong,
+        onOpenOperations,
         isDaylight,
         labels: {
             unavailable: t('status.songUnavailableTag'),
             playNext: t('queue.playNext'),
             moveToEnd: t('queue.moveToEnd'),
             remove: t('queue.remove'),
+            more: t('ui.more', { defaultValue: '歌曲操作' }),
         },
     }), [
         currentSongKey,
@@ -171,6 +194,7 @@ const QueueTab: React.FC<QueueTabProps> = ({
         onMoveSongToNext,
         onPlaySong,
         onRemoveSong,
+        onOpenOperations,
         playQueue,
         t,
     ]);

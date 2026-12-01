@@ -1,5 +1,5 @@
 import type { Album, Artist, SongResult, UnifiedSong } from '../../../types';
-import { resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
+import { getPlaybackSourceRef, resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
 
 // src/library/core/model/trackLinks.ts
 // 曲目上的歌手 / 专辑链接（P4.3 从 suites/grid/shared/gridTrackNavigation 挪进 core：网格的卡片与 TUI 的行认同一套规则）。
@@ -17,8 +17,9 @@ export const resolveTrackArtistTargetId = (
     track: TrackLinkSong | undefined,
     artist: TrackLinkArtist,
 ): number | string | undefined => {
-    if (track?.isNavidrome) {
-        return resolveNavidromePlaybackCarrier(track)?.navidromeData.artistId;
+    if (track && getPlaybackSourceRef(track).kind === 'navidrome') {
+        if (track.artists?.[0] !== artist) return undefined;
+        return resolveNavidromePlaybackCarrier(track)?.navidromeData?.artistId;
     }
 
     return artist.entityId || artist.id;
@@ -27,8 +28,8 @@ export const resolveTrackArtistTargetId = (
 export const resolveTrackAlbumTargetId = (
     track: TrackLinkSong | undefined,
 ): number | string | undefined => {
-    if (track?.isNavidrome) {
-        return resolveNavidromePlaybackCarrier(track)?.navidromeData.albumId;
+    if (track && getPlaybackSourceRef(track).kind === 'navidrome') {
+        return resolveNavidromePlaybackCarrier(track)?.navidromeData?.albumId;
     }
 
     return track?.album?.entityId || track?.album?.id;

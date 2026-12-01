@@ -197,6 +197,14 @@ export interface LibraryHomePort {
     importFolder(): Promise<number>;
     /** 安卓专有：扫描系统音乐库导入；返回新导入的歌曲数。 */
     scanDeviceMusic(): Promise<number>;
+    /** 可选：返回含过滤与范围校验结果的扫描详情。 */
+    scanDeviceMusicDetailed?(): Promise<{
+        count: number;
+        addedCount: number;
+        filteredCount: number;
+        emptyIncludeFolders?: boolean;
+        cancelled?: boolean;
+    }>;
     /** 安卓专有：宿主是否支持扫描系统音乐库。 */
     deviceScanAvailable(): boolean;
     /** 重扫全部导入根；返回新导入的歌曲数。 */

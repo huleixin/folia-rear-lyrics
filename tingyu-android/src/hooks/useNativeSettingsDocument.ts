@@ -1,12 +1,22 @@
 import { useLayoutEffect,useState,type RefObject } from 'react';
 import { isVisualOnlyStyleMutation } from '../utils/nativeSettingsMutations';
 import { NATIVE_FIRST } from '../services/nativePages';
-import { captureSemanticSettings } from '../services/nativeSettingsSemantic';
+import { captureSemanticSettings, settingsPortalSelector } from '../services/nativeSettingsSemantic';
 import { clearSemanticPreviews } from '../services/settingsSemanticPreview';
 import { useNativePage } from './useNativePage';
 import type { NativeSettingsDocument, NativeSettingsFlow } from '../types/nativeSettingsDocument';
 import type { PageActions } from '../types/nativePages';
 import { flushNativeShellRoute } from '../services/nativeShellCommit';
+import { dispatchSettingsSplitAction } from '../components/modal/settings/settingsSplitNavigation';
+import { useSettingsModalStore } from '../stores/useSettingsModalStore';
+import { equalNativeData } from '../utils/nativePacketData';
+import { navigationDetail, navigationDiagnosticsEnabled } from '../services/navigationTiming';
+
+const baseActions: PageActions = {
+    __splitSelect: event => { if (event?.text) dispatchSettingsSplitAction(event.text); },
+    close: () => useSettingsModalStore.getState().closeSettings(),
+};
+const observedPortal = settingsPortalSelector + ',[data-folia-keyboard-window],[role="listbox"],[role="dialog"]';
 
 // src/hooks/useNativeSettingsDocument.ts
 // Observe discrete form/layout edits only. Preview engine mutations never rebuild the form.
@@ -33,7 +43,10 @@ function flowOnlyDocument(flow: NativeSettingsFlow): NativeSettingsDocument {
 export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabled:boolean,key:string,title:string,
     flow?:NativeSettingsFlow|null,
     onFlowAction?:(nodeId:string,event:{text?:string;value?:number})=>void,
-    onFlowBack?:()=>void){
+    onFlowBack?:()=>void,
+    scopes?: readonly string[],
+    catalogTitle?: string,
+    focusScope?: string){
     const [snapshot,setSnapshot]=useState<{key:string;document:NativeSettingsDocument;actions:PageActions}>();
     const hasFlow=Boolean(flow);
     useLayoutEffect(()=>{
@@ -54,11 +67,25 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
         flushNativeShellRoute();
         window.document.documentElement.dataset.nativeSettingsDocument='true';
         window.document.documentElement.dataset.nativeSettingsSemantic='true';
-        let timer=0,disposed=false,last:NativeSettingsDocument|undefined;
-        const capture=()=>{timer=0;if(disposed)return;const snapshot=captureSemanticSettings(element,key,title);
-            // Always replace closures after a DOM update; unchanged display data can still
-            // refer to replaced input elements. This is event driven, never preview-frame driven.
-            last=snapshot.document;setSnapshot({key,document:last,actions:snapshot.actions})};
+        let timer=0,disposed=false,last:typeof snapshot;
+        const capture=()=>{
+            timer=0;if(disposed)return;
+            const started=navigationDiagnosticsEnabled()?performance.now():undefined;
+            const current=captureSemanticSettings(element,key,title,scopes,catalogTitle,focusScope);
+            const captured=started===undefined?undefined:performance.now();
+            const unchanged=last!==undefined&&equalNativeData(last.document,current.document);
+            if(unchanged&&last){
+                // A display match must still replace every handler in the published map.
+                for(const id of Object.keys(last.actions))delete last.actions[id];
+                Object.assign(last.actions,current.actions,baseActions);
+            }else{
+                last={key,document:current.document,actions:{...current.actions,...baseActions}};
+                setSnapshot(last);
+            }
+            if(started!==undefined&&captured!==undefined)navigationDetail('settings:semantic-capture',{
+                captureMs:captured-started,compareMs:performance.now()-captured,unchanged,nodes:current.document.flow.nodes.length,
+            });
+        };
         const schedule=()=>{if(!timer)timer=window.setTimeout(capture,48)};
         const mutation=new MutationObserver(records=>{if(records.some(record=>{
             const target=record.target instanceof Element?record.target:record.target.parentElement;
@@ -67,26 +94,40 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
                 && Boolean(target.closest('button,input,select,textarea'))
                 && ['aria-label','aria-checked','aria-pressed','disabled'].includes(record.attributeName??'');
             if(target?.hasAttribute('data-native-live-carrier')&&record.type==='attributes'&&record.attributeName==='style')return false;
-            const belongs=target&&(element.contains(target)||target.closest('[data-native-settings-portal]'));
-            const newPortal=record.type==='childList'&&[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&
-                (node.matches('[data-folia-keyboard-window],[role="listbox"],[role="dialog"]')||node.querySelector('[data-folia-keyboard-window],[role="listbox"],[role="dialog"]')));
-            if(!belongs&&!newPortal)return false;
             return !(record.type==='attributes'&&record.attributeName==='style'&&isVisualOnlyStyleMutation(record.oldValue,target?.getAttribute('style')??null));
         }))schedule()});
-        mutation.observe(window.document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-            attributeFilter:['class','style','value','checked','disabled','aria-label','aria-checked','aria-pressed','aria-selected','aria-expanded','open','data-native-value','data-native-options','data-native-color','data-native-order']});
+        const formObservation:MutationObserverInit={subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
+            attributeFilter:['class','style','hidden','aria-hidden','value','checked','disabled','aria-label','aria-checked','aria-pressed','aria-selected','aria-expanded','open','data-native-value','data-native-options','data-native-color','data-native-order']};
+        const observeForms=()=>{
+            mutation.disconnect();
+            mutation.observe(element,formObservation);
+            window.document.querySelectorAll<HTMLElement>(observedPortal).forEach(portal=>{
+                if(!element.contains(portal)&&!portal.contains(element))mutation.observe(portal,formObservation);
+            });
+        };
+        observeForms();
+        // Portals mount outside the form. Discover structural changes without collecting
+        // attribute and text mutations from the player and every other WebView surface.
+        const portalMounts=new MutationObserver(records=>{
+            if(!records.some(record=>!element.contains(record.target)&&[...record.addedNodes,...record.removedNodes].some(node=>
+                node instanceof Element&&(node.matches(observedPortal)||node.querySelector(observedPortal)))))return;
+            observeForms();schedule();
+        });
+        portalMounts.observe(window.document.body,{subtree:true,childList:true});
         element.addEventListener('input',schedule);element.addEventListener('change',schedule);
         window.document.addEventListener('tingyu-native-form-scroll',schedule);
-        const refresh=()=>{last=undefined;schedule()};
-        window.document.addEventListener('tingyu-native-settings-refresh',refresh);
+        window.document.addEventListener('tingyu-native-settings-refresh',schedule);
         window.document.addEventListener('tingyu-interface-appearance',schedule);
         const loaded=(event:Event)=>{const target=event.target;if(target instanceof Element&&!target.closest('[data-native-live]')&&(element.contains(target)||target.closest('[data-native-settings-portal]')))schedule()};
         window.addEventListener('resize',schedule);window.document.addEventListener('load',loaded,true);
-        window.document.fonts.ready.then(()=>{if(!disposed)schedule()});capture();
-        return()=>{disposed=true;clearTimeout(timer);mutation.disconnect();clearSemanticPreviews();
+        if (window.document.fonts && window.document.fonts.status !== 'loaded') {
+            window.document.fonts.ready.then(()=>{if(!disposed)schedule()});
+        }
+        capture();
+        return()=>{disposed=true;clearTimeout(timer);mutation.disconnect();portalMounts.disconnect();clearSemanticPreviews();
             element.removeEventListener('input',schedule);element.removeEventListener('change',schedule);
             window.document.removeEventListener('tingyu-native-form-scroll',schedule);
-            window.document.removeEventListener('tingyu-native-settings-refresh',refresh);
+            window.document.removeEventListener('tingyu-native-settings-refresh',schedule);
             window.document.removeEventListener('tingyu-interface-appearance',schedule);
             window.removeEventListener('resize',schedule);window.document.removeEventListener('load',loaded,true);
             delete window.document.documentElement.dataset.nativeSettingsDocument;
@@ -97,7 +138,7 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
             window.document.querySelectorAll<HTMLElement>('[data-native-live-carrier]').forEach(carrier=>delete carrier.dataset.nativeLiveCarrier);
             window.document.querySelectorAll<HTMLElement>('[data-native-settings-portal]').forEach(portal=>{delete portal.dataset.nativeSettingsPortal;delete portal.dataset.nativePage});
         };
-    },[root,enabled,key,hasFlow]);
+    },[root,enabled,key,title,hasFlow,scopes,catalogTitle,focusScope]);
     const flowHandlers:PageActions={};
     if(flow&&onFlowAction){
         // 语义化控件的动作名（与 Kotlin 侧 TySettingEvent 一一对应）。控件只报 id，
@@ -112,8 +153,8 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
         // 页面级返回：原生顶栏的左箭头与系统返回手势都发这一个动作。
         if(onFlowBack)flowHandlers.back=()=>onFlowBack();
     }
-    const handlers:PageActions=flow?flowHandlers:{...(snapshot?.key===key?snapshot.actions:{})};
+    const handlers:PageActions=flow?{...flowHandlers,...baseActions}:(snapshot?.key===key?snapshot.actions:baseActions);
     // 显式模型与表单投影模型都只有 flow；后者使用当前页面的 snapshot。
     const document=flow?flowOnlyDocument(flow):(snapshot?.key===key?snapshot.document:undefined);
-    useNativePage(root,'settings',NATIVE_FIRST&&enabled,{key:`settings:document:${key}`,title,sections:[],document},handlers);
+    useNativePage(root,'settings',NATIVE_FIRST&&enabled,document?{key:`settings:document:${key}`,title,sections:[],document}:null,handlers);
 }

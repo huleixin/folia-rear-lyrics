@@ -2,7 +2,7 @@ package io.github.huleixin.tingyu.chrome
 
 import android.graphics.Paint
 import android.graphics.Path
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.sp
 // 独立二级「本地音乐」页面：单滚动容器 + 56dp紧凑顶栏 + 曲库概览卡 + 48dp吸顶分类栏 + 68dp高歌曲/分组列表。
 
 private val savedLocalMusicScroll = mutableMapOf<String, Pair<Int, Int>>()
+private val LocalCategoryHeight = 44.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -89,15 +91,22 @@ internal fun NativeLocalMusicPage(
     }
 
     val activeCategoryId = categoriesSection?.items?.firstOrNull { it.selected }?.id ?: "songs"
-    val scrollKey = "local-music:$activeCategoryId"
+    val scrollKey = "local-music:${subheaderSection?.dataKey?.ifBlank { activeCategoryId } ?: activeCategoryId}"
     val initialScroll = remember(scrollKey) { savedLocalMusicScroll[scrollKey] ?: (0 to 0) }
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialScroll.first,
-        initialFirstVisibleItemScrollOffset = initialScroll.second,
-    )
-    LaunchedEffect(scrollKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
-        savedLocalMusicScroll[scrollKey] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+    val listState = key(scrollKey) { rememberLazyListState(initialScroll.first, initialScroll.second) }
+    DisposableEffect(scrollKey, listState) {
+        onDispose {
+            savedLocalMusicScroll.remove(scrollKey)
+            savedLocalMusicScroll[scrollKey] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            if (savedLocalMusicScroll.size > 64) savedLocalMusicScroll.remove(savedLocalMusicScroll.keys.first())
+        }
     }
+    val showOverview = overviewSection != null && !searchExpanded
+    val folderRows = folderGroupsSection?.items.orEmpty()
+    val showSongsHeading = localSongsSection != null && localSongsSection.total > 0 && localSongsSection.title.isNotBlank()
+    val firstSongIndex = (if (showOverview) 1 else 0) + (if (categoriesSection != null) 1 else 0) +
+        (if (subheaderSection != null) 1 else 0) + folderRows.size + (if (showSongsHeading) 1 else 0)
+    val focusManager = LocalFocusManager.current
 
     val horizontalMargin = 20.dp
     val topBarHeight = 56.dp
@@ -115,7 +124,7 @@ internal fun NativeLocalMusicPage(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = headerTotalDp.dp, bottom = bottomClearance),
         ) {
-            if (overviewSection != null && !searchExpanded) {
+            if (overviewSection != null && showOverview) {
                 item(key = "local-overview") {
                     LocalMusicOverviewCard(
                         section = overviewSection,
@@ -153,9 +162,9 @@ internal fun NativeLocalMusicPage(
                 }
             }
 
-            if (folderGroupsSection != null && folderGroupsSection.items.isNotEmpty()) {
+            if (folderRows.isNotEmpty()) {
                 items(
-                    items = folderGroupsSection.items,
+                    items = folderRows,
                     key = { "folder-row:${it.id}" },
                 ) { item ->
                     LocalMusicEntityRow(
@@ -167,7 +176,7 @@ internal fun NativeLocalMusicPage(
             }
 
             if (localSongsSection != null && songsCache != null && localSongsSection.total > 0) {
-                if (localSongsSection.title.isNotBlank()) {
+                if (showSongsHeading) {
                     item(key = "local-folder-songs-heading") {
                         Text(
                             text = localSongsSection.title,
@@ -179,7 +188,7 @@ internal fun NativeLocalMusicPage(
                                 .padding(
                                     start = horizontalMargin,
                                     end = horizontalMargin,
-                                    top = if (folderGroupsSection?.items?.isNotEmpty() == true) 16.dp else 4.dp,
+                                    top = if (folderRows.isNotEmpty()) 16.dp else 4.dp,
                                     bottom = 6.dp,
                                 ),
                         )
@@ -187,12 +196,12 @@ internal fun NativeLocalMusicPage(
                 }
                 items(
                     count = localSongsSection.total,
-                    key = { idx -> "local-song-row:${localSongsSection.dataKey}:$idx" },
+                    key = { idx -> "local-song-row:${localSongsSection.dataKey}:${localSongsSection.rowKeys.getOrNull(idx) ?: idx}" },
                 ) { index ->
                     val item = songsCache.get(localSongsSection, index)
                     if (item != null) {
                         LocalMusicSongRow(
-                            item = item,
+                            item = item.copy(selected = index == localSongsSection.activeIndex),
                             playing = localSongsSection.playing,
                             horizontalMargin = horizontalMargin,
                             action = action,
@@ -260,6 +269,19 @@ internal fun NativeLocalMusicPage(
                 onManage = { action("manage", "", 0.0) },
             )
         }
+        key(scrollKey) {
+            NativeTrackLocateOverlay(
+                page, localSongsSection, listState, firstSongIndex,
+                headerTotalDp.dp + (if (categoriesSection != null) LocalCategoryHeight else 0.dp) + 8.dp,
+                action,
+                onLocate = {
+                    if (localSongsSection?.activeIndex == -1) {
+                        focusManager.clearFocus()
+                        searchExpanded = false
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -297,7 +319,7 @@ private fun LocalMusicTopBar(
                 text = title,
                 color = PageInk,
                 fontSize = 22.sp,
-                fontWeight = FontWeight(650),
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -407,6 +429,7 @@ private fun LocalMusicOverviewCard(
     action: PageAction,
 ) {
     val palette = LocalInterfacePalette.current
+    val audio = palette.ordinary.function(PageFunctionColor.AUDIO)
     val playAllItem = section.items.firstOrNull { it.id == "play-all" }
     val shuffleItem = section.items.firstOrNull { it.id == "shuffle-all" }
     val manageItem = section.items.firstOrNull { it.id == "manage" }
@@ -420,7 +443,7 @@ private fun LocalMusicOverviewCard(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(palette.subtle)
+                .background(audio.surface)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -437,18 +460,18 @@ private fun LocalMusicOverviewCard(
                         text = "${section.total} 首本机歌曲",
                         color = PageInk,
                         fontSize = 17.sp,
-                        fontWeight = FontWeight(650),
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(palette.selected)
+                            .background(audio.highlight)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = "离线直连",
-                            color = PageAccent,
+                            color = audio.ink,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -490,7 +513,7 @@ private fun LocalMusicOverviewCard(
                         text = playAllItem.title,
                         color = palette.onAccent,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight(650),
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                 }
@@ -499,16 +522,16 @@ private fun LocalMusicOverviewCard(
                         .weight(1f)
                         .height(42.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(palette.mediaSubtle)
+                        .background(audio.surface)
                         .clickable(enabled = !shuffleItem.disabled) { action(shuffleItem.action, "", 0.0) }
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
-                    LocalShuffleIcon(color = PageInk, modifier = Modifier.size(17.dp))
+                    LocalShuffleIcon(color = audio.ink, modifier = Modifier.size(17.dp))
                     Text(
                         text = shuffleItem.title,
-                        color = PageInk,
+                        color = audio.ink,
                         fontSize = 14.sp,
                         fontWeight = FontWeight(600),
                         maxLines = 1,
@@ -532,7 +555,7 @@ private fun LocalMusicOverviewCard(
                     text = "扫描 / 导入本地音乐",
                     color = palette.onAccent,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight(650),
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -549,7 +572,7 @@ private fun LocalMusicCategoryBar(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(LocalCategoryHeight)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = horizontalMargin),
         verticalAlignment = Alignment.CenterVertically,
@@ -840,6 +863,7 @@ private fun LocalMusicEmptyCard(
     action: PageAction,
 ) {
     val palette = LocalInterfacePalette.current
+    val notice = palette.ordinary.info
     val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
@@ -847,7 +871,6 @@ private fun LocalMusicEmptyCard(
             .padding(horizontal = horizontalMargin, vertical = 16.dp)
             .clip(shape)
             .background(palette.card)
-            .border(1.dp, palette.border, shape)
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -856,10 +879,10 @@ private fun LocalMusicEmptyCard(
             Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.selected),
+                .background(notice.surface),
             contentAlignment = Alignment.Center,
         ) {
-            PageIcon("music2", PageAccent, Modifier.size(22.dp))
+            PageIcon("music2", notice.ink, Modifier.size(InterfaceDesign.Icon.dp))
         }
         if (section.title.isNotBlank()) {
             Text(

@@ -1,9 +1,18 @@
 import { rearPageKey } from '../components/modal/settings/rearControlModel';
 import { resolveInitialSettingsSection } from '../components/modal/settings/navigation/settingsLastSection';
 import type { SettingsModalState } from '../stores/useSettingsModalStore';
+import { settingsAccountsParent, settingsCatalogKey, settingsDocumentDestinationKey, settingsDocumentScopes } from '../components/modal/settings/navigation/settingsCatalogRoute';
 
 // src/utils/nativeShellState.ts
-export function resolveSettingsOverlayBacking(settings: SettingsModalState): {
+export function isTabletSettingsDualPane(): boolean {
+    if (typeof window === 'undefined') return false;
+    const width = window.innerWidth || 0;
+    const height = window.innerHeight || 0;
+    const contentWidth = width >= 840 ? width - 104 : width;
+    return contentWidth >= 680 && height >= 420;
+}
+
+export function resolveSettingsOverlayBacking(settings: SettingsModalState, dualPane = false): {
     settingsOwnsRoute: boolean;
     settingsIndex: boolean;
     pageTarget: string;
@@ -11,46 +20,19 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState): {
     if (!settings.isOpen) {
         return { settingsOwnsRoute: false, settingsIndex: false, pageTarget: '' };
     }
+    if (settings.initialSubview === 'lxSources') return {settingsOwnsRoute:true, settingsIndex:false, pageTarget:'settings:document:lxSources'};
+    if (settings.catalogPage) {
+        return { settingsOwnsRoute: true, settingsIndex: false, pageTarget: settingsCatalogKey(settings.catalogPage) };
+    }
 
-    // 「音乐平台账号」为 WebView 覆盖层：底板必须保持真实来源页，严禁落入默认 appearance（视觉设置）！
+    // 「音乐平台账号」在手机端或无设置上下文时为 WebView 覆盖层：底板保持来源页；
+    // 平板分栏（dualPane=true）下在右侧设置容器内以原生详情页直接呈现。
     if (settings.initialSubview === 'accounts') {
-        const parent = settings.subviewBackStack?.at(-1);
-        if (!parent) {
-            if (settings.returnToIndex) {
-                return {
-                    settingsOwnsRoute: true,
-                    settingsIndex: true,
-                    pageTarget: rearPageKey(settings.rearPage ?? 'index'),
-                };
-            }
-            // 从推荐页 / 资料库等非设置入口直达账号页时，保持原一级浏览路由在底板不变
-            return { settingsOwnsRoute: false, settingsIndex: false, pageTarget: '' };
-        }
-        const parentIsIndex = parent.initialTab === 'options' && !parent.initialSubview;
-        if (parentIsIndex) {
-            return {
-                settingsOwnsRoute: true,
-                settingsIndex: true,
-                pageTarget: rearPageKey(settings.rearPage ?? 'index'),
-            };
-        }
-        if (parent.initialSubview === 'discovery' || parent.initialSubview === 'search') {
-            return {
-                settingsOwnsRoute: true,
-                settingsIndex: false,
-                pageTarget: `settings:document:${parent.initialSubview}`,
-            };
-        }
-        const sec = resolveInitialSettingsSection({
-            initialSubview: parent.initialSubview ?? null,
-            hasInitialAnchor: false,
-            isElectron: false,
-        });
-        return {
-            settingsOwnsRoute: true,
-            settingsIndex: false,
-            pageTarget: `settings:document:${parent.initialTab}:${sec}:`,
-        };
+        const stack = settings.subviewBackStack ?? [];
+        const parent = settingsAccountsParent(settings);
+        if (parent) return resolveSettingsOverlayBacking({...settings, ...parent, isOpen:true, subviewBackStack:stack.slice(0,-1)}, dualPane);
+        return settings.returnToIndex ? {settingsOwnsRoute:true,settingsIndex:true,pageTarget:'settings:index'}
+            : {settingsOwnsRoute:false,settingsIndex:false,pageTarget:''};
     }
 
     const index = settings.initialTab === 'options'
@@ -64,7 +46,7 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState): {
             pageTarget: rearPageKey(settings.rearPage ?? 'index'),
         };
     }
-    if (settings.initialSubview === 'discovery' || settings.initialSubview === 'search') {
+    if (settings.initialSubview === 'discovery' || settings.initialSubview === 'search' || settings.initialSubview === 'localMusicScan') {
         return {
             settingsOwnsRoute: true,
             settingsIndex: false,
@@ -79,7 +61,8 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState): {
     return {
         settingsOwnsRoute: true,
         settingsIndex: false,
-        pageTarget: `settings:document:${settings.initialTab}:${sec}:`,
+        pageTarget: `settings:document:${settingsDocumentDestinationKey(settings.initialTab, sec,
+            settingsDocumentScopes(settings.catalogScopes, settings.initialAnchor, true), settings.catalogFocusScope)}`,
     };
 }
 

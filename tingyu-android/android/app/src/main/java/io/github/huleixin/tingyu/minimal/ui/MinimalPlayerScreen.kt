@@ -25,7 +25,7 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
@@ -183,7 +183,7 @@ fun MinimalPlayerScreen(
     val windowTop = WindowInsets.statusBars.getTop(density) / density.density
     val topInset = maxOf(safeTop, windowTop)
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
-    val interactiveRange = screenHeight * .86f
+    val interactiveRange = minimalMotion?.panel?.top?.takeIf { it > 0f } ?: screenHeight * density.density * .86f
     val latestReduced = rememberUpdatedState(still)
     val latestReveal = rememberUpdatedState(io.github.huleixin.tingyu.chrome.LocalPlayerReveal.current)
     fun beginPanelDrag() {
@@ -191,7 +191,7 @@ fun MinimalPlayerScreen(
         panel?.adopt(current); panel?.beginDrag()
     }
     fun dragPanel(dy: Float) {
-        panel?.dragBy(dy, interactiveRange * density.density)
+        panel?.dragBy(dy, interactiveRange)
     }
     fun settlePanel(velocity: Float, canceled: Boolean = false) {
         panel?.release(velocity, canceled, latestReduced.value)
@@ -213,33 +213,38 @@ fun MinimalPlayerScreen(
             var vertical = false
             tracker.resetTracking()
             tracker.addPosition(down.uptimeMillis, down.position)
-            while (true) {
-                if (vertical) {
-                    val early = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = early.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        settlePanel(tracker.calculateVelocity().y); break
+            try {
+                while (true) {
+                    if (vertical) {
+                        val early = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = early.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            vertical = false
+                            settlePanel(tracker.calculateVelocity().y); break
+                        }
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        val dy = change.position.y - lastY
+                        lastY = change.position.y
+                        dragPanel(dy); change.consume()
+                        continue
                     }
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
                     tracker.addPosition(change.uptimeMillis, change.position)
                     val dy = change.position.y - lastY
                     lastY = change.position.y
-                    dragPanel(dy); change.consume()
-                    continue
+                    total += dy
+                    if (change.isConsumed) break
+                    if (total > viewConfiguration.touchSlop &&
+                        abs(total) > abs(change.position.x - down.position.x) * 1.25f) {
+                        vertical = true
+                        beginPanelDrag()
+                        dragPanel(total); change.consume()
+                    }
                 }
-                val event = awaitPointerEvent(PointerEventPass.Main)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                tracker.addPosition(change.uptimeMillis, change.position)
-                val dy = change.position.y - lastY
-                lastY = change.position.y
-                total += dy
-                if (change.isConsumed) break
-                if (total > viewConfiguration.touchSlop &&
-                    abs(total) > abs(change.position.x - down.position.x) * 1.25f) {
-                    vertical = true
-                    beginPanelDrag()
-                    dragPanel(total); change.consume()
-                }
+            } finally {
+                if (vertical && panel.dragging) settlePanel(0f, canceled = true)
             }
         }
     }
@@ -247,7 +252,7 @@ fun MinimalPlayerScreen(
         rememberPagerState(initialPage = initialPage.coerceIn(0, PAGE_COUNT - 1)) { PAGE_COUNT }
     }
     val pageForScroll by rememberUpdatedState(pagerState.currentPage)
-    val panelScroll = remember(panel, detour) {
+    val panelScroll = remember(panel, detour, interactiveRange) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (panel == null || detour || source != NestedScrollSource.UserInput || !panel.dragging) return Offset.Zero
@@ -400,6 +405,7 @@ fun MinimalPlayerScreen(
                 ink = ink,
                 liked = state.controls.liked,
                 likeDisabled = state.controls.likeDisabled,
+                trackKey = playback.track.key,
                 onLyricsPage = padSplit || page == 1,
                 commands = commands,
                 onCollapse = onCollapse,
@@ -411,9 +417,10 @@ fun MinimalPlayerScreen(
                 Row(Modifier.fillMaxWidth().weight(1f)){
                     Column(Modifier.weight(1f)){
                         MinimalCoverPage(state,artwork,palette,ink,!dark,clock,!detour,still,coverStackState,coverCaches,
-                            skipTransaction=skipTransaction,onOpenLyrics={},onAudioTools={onOpenTools("quality")},
-                            onOpenArtist={commands.openArtist(it)},coverGesture=Modifier.coverStackDrag(coverStackState,coverController),modifier=Modifier.weight(1f))
+                            skipTransaction=skipTransaction,onOpenLyrics={},
+                            onOpenArtist={commands.openArtist(it)},coverGesture=Modifier.coverStackDrag(coverStackState,coverController),modifier=Modifier.weight(1f),visiblePage=true)
                         MinimalTransport(playback=playback,controls=state.controls,clock=clock,ink=ink,accent=Color(palette.accent),commands=sheetCommands,light=!dark,
+                            onOpenQuality={onOpenTools("quality")},
                             onOpenSleep=onOpenSleep,sleepActive=sleepActive,sleepLabel=sleepLabel,onSleepAnchor=onSleepAnchor,
                             onOpenMore={menuOpen=true;menuClosing=false},onMoreAnchor={moreAnchor=it},moreMenu={},onPrevious={coverController.skip(DragDirection.PREV)},onNext={coverController.skip(DragDirection.NEXT)})
                     }
@@ -449,14 +456,15 @@ fun MinimalPlayerScreen(
                         light = !dark,
                         clock = clock,
                         active = page == 0 && !detour,
+                        visiblePage = page == 0,
                         still = still,
                         stack = coverStackState,
                         covers = coverCaches,
                         skipTransaction = skipTransaction,
                         onOpenLyrics = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        onAudioTools = { onOpenTools("quality") },
                         // 歌手名点击 → 动作总线 artistOpen（value = 歌手串里的序号），由 JS 开歌手页。
                         onOpenArtist = { index -> commands.openArtist(index) },
+                        onOpenSource = { onOpenTools("quality") },
                         // 拖动时封面向反方向漂一点点（CSS 的 parallax），只动图层不重画。
                         parallax = {
                             if (pagerState.currentPage == 0) -pagerState.currentPageOffsetFraction * 22f else 0f
@@ -488,10 +496,12 @@ fun MinimalPlayerScreen(
                 accent = Color(palette.accent),
                 commands = sheetCommands,
                 light = !dark,
+                onOpenQuality = { onOpenTools("quality") },
                 onOpenSleep = onOpenSleep,
                 sleepActive = sleepActive,
                 sleepLabel = sleepLabel,
                 onSleepAnchor = onSleepAnchor,
+                onMoreAnchor = { moreAnchor = it },
                 onOpenMore = { menuOpen = true; menuClosing = false },
                 moreMenu = {},
                 // 与手势共用同一个过渡控制器：先跑封面动画，动画里的那一次命令由它发。
@@ -507,7 +517,9 @@ fun MinimalPlayerScreen(
                 shown = menuOpen,
                 safeBottom = safeBottom,
                 safeTop = safeTop,
-                anchor = moreAnchor.takeIf{padSplit&&it.width>0f},
+                anchor = moreAnchor.takeIf { it.width > 0f },
+                backdrop = Color(palette.base),
+                sleepStatus = sleepLabel.takeIf { sleepActive }.orEmpty(),
                 onExited = { menuClosing = false },
                 onDismiss = dismissMenu,
                 onPick = { pick ->
@@ -517,7 +529,8 @@ fun MinimalPlayerScreen(
                         0 -> sheetCommands.openAudioQuality()
                         1 -> sheetCommands.openAudioEffects()
                         2 -> sheetCommands.openLyricsPanel()
-                        3 -> sheetCommands.openQueue()
+                        3 -> onOpenSleep?.invoke()
+                        5 -> commands.songOperations(playback.track.key)
                         else -> commands.openPlaybackSettings()
                     }
                 },
@@ -553,6 +566,7 @@ private fun TopBar(
     ink: MinimalInk,
     liked: Boolean,
     likeDisabled: Boolean,
+    trackKey: String,
     onLyricsPage: Boolean,
     commands: MinimalPlayerCommands,
     onCollapse: () -> Unit,
@@ -573,43 +587,33 @@ private fun TopBar(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (trackKey.isNotBlank()) TopIcon("添加到歌单", onClick = { commands.addToPlaylist(trackKey) }) {
+                PlaylistAddGlyph(ink.ink, Modifier.size(21.dp))
+            }
             TopIcon(
                 label = if (liked) "取消喜欢" else "喜欢",
-                enabled = !likeDisabled,
+                enabled = true,
                 onClick = { commands.like() },
-            ) { LiquidIcon(liked) { shown -> HeartGlyph(shown, if (shown) Color(0xFFFF7B88) else ink.ink, Modifier.size(21.dp)) } }
+            ) {
+                Box(Modifier.graphicsLayer { alpha = if (likeDisabled) 0.55f else 1f }) {
+                    LiquidIcon(liked) { shown -> HeartGlyph(shown, if (shown) Color(0xFFFF7B88) else ink.ink, Modifier.size(21.dp)) }
+                }
+            }
 
             if (onLyricsPage) {
-                TopIcon("打开完整歌词舞台", onClick = onOpenStage) {
-                    Canvas(Modifier.size(21.dp)) {
-                        val u = size.minDimension / 21f
-                        val w = 1.7f * u
-                        val baseline = 17f * u
-                        listOf(0.9f, 0.55f, 0.75f).forEachIndexed { index, height ->
-                            val x = (5f + index * 5.5f) * u
-                            drawLine(ink.ink, Offset(x, baseline), Offset(x, baseline - 12f * height * u), w, StrokeCap.Round)
-                        }
-                    }
+                val stageInteraction = remember { MutableInteractionSource() }
+                Row(Modifier.height(48.dp).width(112.dp).semantics { contentDescription = "歌词舞台" }
+                    .clickable(interactionSource = stageInteraction, indication = null, onClick = onOpenStage), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                    LyricStageIcon(ink.ink, Modifier.size(28.dp))
+                    Text("歌词舞台", color = ink.ink, fontSize = 14.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
     }
 }
 
-/**
- * 更多菜单：条目、名称、图标与动作和 `MobileStageMenu` 完全一致（第 12 轮统一）。
- *
- * 五项名称固定为：音质选择 / 均衡器与音效 / 歌词工具 / 播放队列 / 播放设置，
- * 与 WebView 舞台菜单同一组 i18n 词。几何也照抄 `mobileStageMenu.css`：
- * 210dp 玻璃卡、17dp 圆角、7dp 内衬、47dp 行高、18dp 图标 + 标签 + 右侧淡色值。
- *
- * 不套 MaterialTheme。配色与 WebView 舞台菜单同一套：奶油底卡 + 深墨字 + 淡灰值，
- * 舞台菜单本身就是这一套固定表面（深色舞台上也是奶油卡），这里逐像素对齐。
- *
- * 开合动画（第 15 轮，与 WebView 菜单同一节奏）：打开 160ms 轻微下移 + 淡入 +
- * 0.97→1；关闭 120ms 反向淡出。`shown=false` 时弹窗还挂着，播完退场才由
- * `onExited` 摘除。
- */
+/** Anchored menu; lets the existing player own entry, exit and back. */
 @Composable
 internal fun MoreMenu(
     qualityMode: String,
@@ -618,12 +622,15 @@ internal fun MoreMenu(
     safeBottom: Float,
     safeTop: Float = 0f,
     anchor: Rect? = null,
+    backdrop: Color? = null,
+    sleepStatus: String = "",
     onExited: () -> Unit,
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
 ) {
     val reduced = io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current
     val progress = remember { Animatable(0f) }
+    val openingBackdrop = remember { backdrop }
     BackHandler(enabled = shown) { onDismiss() }
     LaunchedEffect(shown, reduced) {
         if (shown) {
@@ -673,126 +680,49 @@ internal fun MoreMenu(
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.92f, 1f)
                 },
         ) {
-            Box(if(anchor!=null)Modifier.verticalScroll(rememberScrollState())else Modifier){MoreMenuPanel(qualityMode, effectsOn, onPick)}
+            Box(if(anchor!=null)Modifier.verticalScroll(rememberScrollState())else Modifier){MoreMenuPanel(qualityMode, effectsOn, openingBackdrop, sleepStatus) { if (shown) onPick(it) }}
         }
     }
 }
 
-/** 菜单自己的墨色（与 WebView 舞台菜单同一套：奶油底 + 深墨字 + 淡灰值），不随页面取色。 */
-// Classic retains those exact menu colors; other styles use the global ordinary-menu roles.
-private val MenuSurface @Composable get() = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.menuSurface
-private val MenuInkColor @Composable get() = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.menuInk
-private val MenuMutedColor @Composable get() = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.menuMuted
-
-/** 更多菜单的可视面板（不含 Popup 外壳）：奶油卡 + 五个带图标条目。 */
 @Composable
 internal fun MoreMenuPanel(
     qualityMode: String,
     effectsOn: Boolean,
+    backdrop: Color? = null,
+    sleepStatus: String = "",
     onPick: (Int) -> Unit,
 ) {
     val radius = RoundedCornerShape(17.dp)
-    Column(
-        Modifier
-            .width(210.dp)
-            .clip(radius)
-            .background(MenuSurface.copy(alpha = 0.97f))
-            .border(1.dp, MenuInkColor.copy(alpha = 0.10f), radius)
-            .padding(7.dp),
-    ) {
-        listOf(
-            Triple("播放器风格", "当前：经典极简", MenuGlyph.Tune),
-            Triple("音质选择", qualityMode, MenuGlyph.AudioLines),
-            Triple("均衡器与音效", if (effectsOn) "已开启" else "已关闭", MenuGlyph.Sliders),
-            Triple("歌词工具", "", MenuGlyph.Captions),
-            Triple("播放队列", "", MenuGlyph.Queue),
-            Triple("播放设置", "", MenuGlyph.Tune),
-        ).forEachIndexed { index, (label, value, glyph) ->
-            // 按压反馈（第 15 轮，与 WebView 菜单的 :active 同一语言）：淡墨底 + 微缩 + 微降透明度。
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 47.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (pressed) MenuInkColor.copy(alpha = 0.07f) else Color.Transparent)
-                    .clickable(interactionSource = interaction, indication = null) { onPick(index - 1) }
-                    .graphicsLayer {
-                        val scale = if (pressed) 0.98f else 1f
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = if (pressed) 0.86f else 1f
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MenuGlyphIcon(glyph, MenuInkColor, Modifier.size(18.dp))
-                Text(label, color = MenuInkColor, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                if (value.isNotBlank()) {
-                    Text(value, color = MenuMutedColor, fontSize = 12.sp, maxLines = 1)
-                }
-            }
-        }
+    val theme = io.github.huleixin.tingyu.chrome.playerPanelTheme(backdrop)
+    val fontScale = LocalDensity.current.fontScale
+    Column(Modifier.width((252f + (fontScale - 1f).coerceAtLeast(0f) * 68f).dp)
+        .clip(radius).background(theme.surface).border(1.dp, theme.line, radius).padding(6.dp)) {
+        PlayerOverlayRows(theme, listOf(
+            PlayerOverlayItem(0, "音质选择", "audio-lines", qualityMode),
+            PlayerOverlayItem(1, "听屿音效", "sliders-horizontal", if (effectsOn) "已开启" else "已关闭"),
+            PlayerOverlayItem(-1, "播放器风格", "panels-top-left", "经典极简", divider = true),
+            PlayerOverlayItem(2, "歌词工具", "captions"),
+            PlayerOverlayItem(3, "睡眠定时", "timer", sleepStatus, divider = true),
+            PlayerOverlayItem(4, "播放设置", "settings-2"),
+            PlayerOverlayItem(5, "歌曲操作", "music2", divider = true),
+        ), onPick = onPick)
     }
 }
 
-/** 与 `MobileStageMenu` 同一套 lucide 图标的最小手绘等价。 */
-private enum class MenuGlyph { AudioLines, Sliders, Captions, Queue, Tune }
-
 @Composable
-private fun MenuGlyphIcon(glyph: MenuGlyph, color: Color, modifier: Modifier) {
+private fun HeartGlyph(liked: Boolean, color: Color, modifier: Modifier) {
     Canvas(modifier) {
-        val u = size.minDimension / 18f
-        val w = 1.7f * u
-        when (glyph) {
-            // AudioLines：五根高低起伏的竖条。
-            MenuGlyph.AudioLines -> {
-                val bars = listOf(6f to 12f, 3f to 9f, 8f to 15f, 4f to 10f, 7f to 13f)
-                bars.forEachIndexed { index, (top, bottom) ->
-                    val x = (2.2f + index * 3.4f) * u
-                    drawLine(color, Offset(x, top * u), Offset(x, bottom * u), w, StrokeCap.Round)
-                }
-            }
-            // SlidersHorizontal：三条横轨 + 错位旋钮。
-            MenuGlyph.Sliders -> {
-                listOf(4.5f, 9f, 13.5f).forEachIndexed { index, y ->
-                    drawLine(color, Offset(2f * u, y * u), Offset(16f * u, y * u), w, StrokeCap.Round)
-                    val knob = listOf(11.5f, 5.5f, 9f)[index]
-                    drawCircle(color, 1.9f * u, Offset(knob * u, y * u), style = Stroke(w))
-                }
-            }
-            // Captions：圆角对话框 + 两短横。
-            MenuGlyph.Captions -> {
-                drawRoundRect(
-                    color,
-                    topLeft = Offset(2f * u, 4f * u),
-                    size = androidx.compose.ui.geometry.Size(14f * u, 10f * u),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f * u),
-                    style = Stroke(w, cap = StrokeCap.Round),
-                )
-                drawLine(color, Offset(5f * u, 9f * u), Offset(9f * u, 9f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(11f * u, 9f * u), Offset(13f * u, 9f * u), w, StrokeCap.Round)
-            }
-            // ListMusic：三行列表 + 音符。
-            MenuGlyph.Queue -> {
-                drawLine(color, Offset(3f * u, 5f * u), Offset(10f * u, 5f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(3f * u, 9f * u), Offset(10f * u, 9f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(3f * u, 13f * u), Offset(7f * u, 13f * u), w, StrokeCap.Round)
-                drawCircle(color, 1.8f * u, Offset(13.2f * u, 13.5f * u))
-                drawLine(color, Offset(15f * u, 13.5f * u), Offset(15f * u, 5.5f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(15f * u, 5.5f * u), Offset(17f * u, 7f * u), w, StrokeCap.Round)
-            }
-            // Settings2：齿轮 = 外齿 + 内圆。
-            // Tune（Settings2 的 lucide 造型）：两根横轨 + 错位旋钮，与舞台菜单"播放设置"同款。
-            MenuGlyph.Tune -> {
-                drawLine(color, Offset(2f * u, 6f * u), Offset(16f * u, 6f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(2f * u, 12f * u), Offset(16f * u, 12f * u), w, StrokeCap.Round)
-                drawCircle(color, 1.9f * u, Offset(11.5f * u, 6f * u))
-                drawCircle(color, 1.9f * u, Offset(5.5f * u, 12f * u))
-            }
+        val u = size.minDimension / 21f
+        val path = Path().apply {
+            moveTo(10.5f * u, 17.6f * u)
+            cubicTo(3.2f * u, 12.4f * u, 2.2f * u, 8.6f * u, 4.4f * u, 6.3f * u)
+            cubicTo(6.4f * u, 4.2f * u, 9.6f * u, 4.9f * u, 10.5f * u, 7.1f * u)
+            cubicTo(11.4f * u, 4.9f * u, 14.6f * u, 4.2f * u, 16.6f * u, 6.3f * u)
+            cubicTo(18.8f * u, 8.6f * u, 17.8f * u, 12.4f * u, 10.5f * u, 17.6f * u)
+            close()
         }
+        if (liked) drawPath(path, color) else drawPath(path, color, style = Stroke(1.8f * u, cap = StrokeCap.Round))
     }
 }
 
@@ -813,21 +743,5 @@ private fun TopIcon(
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.35f }) { content() }
-    }
-}
-
-@Composable
-private fun HeartGlyph(liked: Boolean, color: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val u = size.minDimension / 21f
-        val path = Path().apply {
-            moveTo(10.5f * u, 17.6f * u)
-            cubicTo(3.2f * u, 12.4f * u, 2.2f * u, 8.6f * u, 4.4f * u, 6.3f * u)
-            cubicTo(6.4f * u, 4.2f * u, 9.6f * u, 4.9f * u, 10.5f * u, 7.1f * u)
-            cubicTo(11.4f * u, 4.9f * u, 14.6f * u, 4.2f * u, 16.6f * u, 6.3f * u)
-            cubicTo(18.8f * u, 8.6f * u, 17.8f * u, 12.4f * u, 10.5f * u, 17.6f * u)
-            close()
-        }
-        if (liked) drawPath(path, color) else drawPath(path, color, style = Stroke(1.8f * u, cap = StrokeCap.Round))
     }
 }

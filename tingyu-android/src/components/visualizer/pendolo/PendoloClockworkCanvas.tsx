@@ -16,6 +16,7 @@ import {
     type PendoloGearDecorMode,
 } from './pendoloClockworkScene';
 import { PendoloClockworkRenderer } from './pendoloClockworkWebGL';
+import type { PendoloDialProjection } from './pendoloDialProjection';
 
 // src/components/visualizer/pendolo/PendoloClockworkCanvas.tsx
 
@@ -39,6 +40,11 @@ export interface PendoloClockworkCanvasProps {
     enableLineGlow?: boolean;
     paused?: boolean;
     motionProfile: PendoloMotionProfile;
+    mirrored?: boolean;
+    projection?: PendoloDialProjection;
+    parallaxScalePx?: number;
+    depthStencil?: boolean;
+    onBackendChange?: (webgl: boolean) => void;
 }
 
 /**
@@ -66,15 +72,25 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
     enableLineGlow = false,
     paused = false,
     motionProfile,
+    mirrored = false,
+    projection,
+    parallaxScalePx = 0,
+    depthStencil = false,
+    onBackendChange,
 }) => {
     const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
     const rendererRef = useRef<PendoloClockworkRenderer | null>(null);
     const useWebglRef = useRef(false);
+    const lastBackendRef = useRef<boolean | null>(null);
+    const onBackendChangeRef = useRef(onBackendChange);
+    onBackendChangeRef.current = onBackendChange;
     const renderAntialias = useStageAntialias('pendolo', true);
     const motionStateRef = useRef(createPendoloClockworkMotionState());
     const lastTimestampRef = useRef<number | null>(null);
     const coverImageRef = useRef<HTMLImageElement | null>(null);
+    const coverNeeds2dRef = useRef(false);
+    const noCorsCoverOriginsRef = useRef(new Set<string>());
 
     // The canvases cover only the clockwork, not the viewport; everything is drawn relative to
     // the box, so the frame's centre is shifted by its offset.
@@ -87,9 +103,12 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             viewportWidth,
             viewportHeight,
             showCenterGradient,
+            mirrored,
+            Boolean(projection && !projection.flat),
         ),
-        [baseRadius, centerX, centerY, lyricRingRadius, showCenterGradient, viewportHeight, viewportWidth],
+        [baseRadius, centerX, centerY, lyricRingRadius, mirrored, projection, showCenterGradient, viewportHeight, viewportWidth],
     );
+    const projectionMatrix = mirrored || (projection && !projection.flat) ? projection?.matrix ?? null : null;
 
     const propsRef = useRef({
         contentBox,
@@ -108,6 +127,12 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
         enableLineGlow,
         paused,
         motionProfile,
+        projectionMatrix,
+        projectionPerspective: Boolean(projection && !projection.flat),
+        mirrored,
+        parallaxScalePx: projection && !projection.flat ? parallaxScalePx : 0,
+        parallaxLift: projection?.lift,
+        parallaxInvFocal: projection?.invFocal,
     });
 
     useEffect(() => {
@@ -128,18 +153,39 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             enableLineGlow,
             paused,
             motionProfile,
+            projectionMatrix,
+            projectionPerspective: Boolean(projection && !projection.flat),
+            mirrored,
+            parallaxScalePx: projection && !projection.flat ? parallaxScalePx : 0,
+            parallaxLift: projection?.lift,
+            parallaxInvFocal: projection?.invFocal,
         };
     }, [
+        projectionMatrix, projection, mirrored, parallaxScalePx,
         contentBox, centerX, centerY, baseRadius, lyricRingRadius, audioBass,
         primaryTextColor, accentTextColor, backgroundColor, showGearDecor,
         showCenterGradient, showCover, coverUrl, enableLineGlow, paused, motionProfile,
     ]);
 
     useEffect(() => {
+        if (showGearDecor !== 'none' || showCenterGradient || showCover) return;
+        lastBackendRef.current = null;
+        onBackendChangeRef.current?.(true);
+    }, [showGearDecor, showCenterGradient, showCover]);
+
+    useEffect(() => {
         // The previous song's cover must not stay on screen (or be uploaded under the new song)
         // while the new one loads.
         coverImageRef.current = null;
+        coverNeeds2dRef.current = false;
         if (!showCover || !coverUrl) return undefined;
+        let origin = '';
+        try {
+            origin = new URL(coverUrl, window.location.href).origin;
+        } catch {
+            origin = '';
+        }
+        coverNeeds2dRef.current = noCorsCoverOriginsRef.current.has(origin);
         let cancelled = false;
         let img: HTMLImageElement | null = null;
         // CORS first, like the other cover consumers: WebGL cannot upload a tainted image. A
@@ -148,12 +194,20 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             const next = new Image();
             if (crossOrigin) next.crossOrigin = 'anonymous';
             next.onload = () => {
-                if (!cancelled) coverImageRef.current = next;
+                if (cancelled) return;
+                coverImageRef.current = next;
+                coverNeeds2dRef.current = !crossOrigin;
+                if (crossOrigin) noCorsCoverOriginsRef.current.delete(origin);
+                else noCorsCoverOriginsRef.current.add(origin);
             };
             next.onerror = () => {
                 if (cancelled) return;
-                if (crossOrigin) load(false);
-                else coverImageRef.current = null;
+                if (crossOrigin) {
+                    load(false);
+                } else {
+                    coverImageRef.current = null;
+                    coverNeeds2dRef.current = false;
+                }
             };
             next.src = coverUrl;
             img = next;
@@ -181,7 +235,7 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
 
         const attachRenderer = () => {
             if (!webglCanvas || rendererRef.current) return;
-            const created = new PendoloClockworkRenderer(webglCanvas);
+            const created = new PendoloClockworkRenderer(webglCanvas, depthStencil);
             if (created.isReady) {
                 rendererRef.current = created;
                 useWebglRef.current = true;
@@ -248,6 +302,12 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
                 showCenterGradient: p.showCenterGradient,
                 showCover: p.showCover,
                 coverImage: coverImageRef.current,
+                projection: p.projectionMatrix,
+                projectionPerspective: p.projectionPerspective,
+                mirrored: p.mirrored,
+                parallaxScalePx: p.parallaxScalePx,
+                parallaxLift: p.parallaxLift,
+                parallaxInvFocal: p.parallaxInvFocal,
             };
 
             const width = box.width;
@@ -263,10 +323,15 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             // WebGL cannot upload a cover served without CORS headers, so frames that show such
             // a cover are drawn with Canvas2D, which can. The renderer stays attached.
             const coverNeeds2d = Boolean(
-                frame.showCover && renderer?.isCoverRejected(frame.coverImage),
+                frame.showCover && (coverNeeds2dRef.current || renderer?.isCoverRejected(frame.coverImage)),
             );
 
-            if (useWebglRef.current && renderer && !coverNeeds2d) {
+            const drawWebgl = Boolean(useWebglRef.current && renderer && !coverNeeds2d);
+            if (lastBackendRef.current !== drawWebgl) {
+                lastBackendRef.current = drawWebgl;
+                onBackendChangeRef.current?.(drawWebgl);
+            }
+            if (drawWebgl && renderer) {
                 if (webglCanvasRef.current) webglCanvasRef.current.style.visibility = 'visible';
                 if (canvas2dRef.current) canvas2dRef.current.style.visibility = 'hidden';
                 // Glow comes from the same CSS drop-shadow as Canvas2D, so both backends match.
@@ -298,7 +363,17 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
                 ctx.save();
                 ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
                 ctx.clearRect(0, 0, width, height);
+                const applyDialTransform = () => {
+                    const m = frame.projection;
+                    if (!m) return;
+                    ctx.translate(frame.centerX, frame.centerY);
+                    ctx.transform(m[0], m[3], m[1], m[4], 0, 0);
+                    ctx.translate(-frame.centerX, -frame.centerY);
+                };
+                ctx.save();
+                applyDialTransform();
                 drawPendoloClockwork2d(ctx, frame);
+                ctx.restore();
                 ctx.restore();
             }
 
@@ -312,7 +387,7 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             webglCanvas?.removeEventListener('webglcontextlost', handleContextLost);
             webglCanvas?.removeEventListener('webglcontextrestored', handleContextRestored);
         };
-    }, [showGearDecor, showCenterGradient, showCover, audioBassMotionValue, escapementAngleMotionValue, renderAntialias]);
+    }, [showGearDecor, showCenterGradient, showCover, audioBassMotionValue, escapementAngleMotionValue, renderAntialias, depthStencil]);
 
     useEffect(() => () => {
         rendererRef.current?.release();
@@ -339,7 +414,7 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
     return (
         <div className="absolute pointer-events-none" style={boxStyle}>
             <canvas
-                key={String(renderAntialias)} ref={webglCanvasRef}
+                key={`${String(renderAntialias)}-${depthStencil ? 'depth' : 'flat'}`} ref={webglCanvasRef}
                 className={canvasClass}
                 style={{ filter: lineGlow }}
                 aria-hidden="true"

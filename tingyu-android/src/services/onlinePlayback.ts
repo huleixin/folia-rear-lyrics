@@ -1,9 +1,9 @@
 import { readPersistentAudio } from './persistentAudioCache';
-import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { readSharedLyricRecord } from './sharedSongResources';
-import { useAudioToolsStore } from '../stores/useAudioToolsStore';
+import { registerCachedAudioFormat, registerPlaybackResolution } from './playingAudioFormat';
+import { fileAudioFormat } from '../utils/actualAudioFormat';
+import { parseEmbeddedMetadataAsync } from '../utils/localMetadataWorkerClient';
 import { selectedLxScript } from './lxSource/selection';
-import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { LyricData, OnlineLyricsState, ReplayGainInfo, SongResult } from '../types';
 import { saveToCache } from './db';
 import { PrefetchedSongData, isUrlValid, updatePrefetchedAudioUrl } from './prefetchService';
@@ -33,6 +33,8 @@ import { isCachedSongAudioDistrusted } from './playbackRecovery/mediaCacheGuard'
 export interface LoadOnlineAudioSourceOptions {
     stage?: 'resolve-url' | 'refresh' | 'restore';
     bypassMediaCache?: boolean;
+    sameProvider?: boolean;
+    sourceChoice?: import('./onlineMusic/playbackFallback').SourceRelayChoice;
     excludedUrls?: ReadonlySet<string>;
     isCurrent?: () => boolean;
     retry?: {
@@ -60,7 +62,26 @@ export async function loadOnlineSongAudioSource(
     if (!options.excludedUrls?.size && !options.bypassMediaCache && !isCachedSongAudioDistrusted(song)) {
         const persistent=await readPersistentAudio(song,audioQuality);
         if (!(options.isCurrent?.() ?? options.retry?.isCurrent?.() ?? true)) return {kind:'failed',failure:{reason:'unknown',stage:options.stage??'resolve-url'}};
-        if(persistent)return {kind:'ok',audioSrc:persistent.url,replayGain:persistent.originalRecording?(song.replayGain??prefetched?.replayGain??await getCachedSongReplayGain(song)):undefined};
+        if(persistent){
+            registerCachedAudioFormat(song,persistent.url,persistent.format??null);
+            registerPlaybackResolution(song,persistent.url,{
+                url:persistent.url,
+                fetchedAt:Date.now(),
+                quality:persistent.reportedQuality??audioQuality,
+                provenance:persistent.provenance,
+                ...(persistent.providerId&&!persistent.originalRecording&&!persistent.provenance
+                    ? {backupSource:{providerId:persistent.providerId,mediaId:persistent.actualMediaId??''}} : {}),
+                ...(persistent.reportedQuality?{reportedQuality:persistent.reportedQuality}:{}),
+                ...(persistent.qualityFallbackReason?{qualityFallbackReason:persistent.qualityFallbackReason}:{}),
+            },true,persistent.providerId);
+            return {
+                kind:'ok',
+                audioSrc:persistent.url,
+                replayGain:persistent.originalRecording?(song.replayGain??prefetched?.replayGain??await getCachedSongReplayGain(song)):undefined,
+                reportedQuality:persistent.reportedQuality,
+                qualityFallbackReason:persistent.qualityFallbackReason,
+            };
+        }
         let cachedAudioBlob: Blob | null = null;
         try {
             cachedAudioBlob = await getCachedSongAudioBlob(song,audioQuality);
@@ -70,6 +91,9 @@ export async function loadOnlineSongAudioSource(
         if (cachedAudioBlob) {
             const blobUrl = createSafeObjectUrl(cachedAudioBlob);
             if (blobUrl) {
+                registerPlaybackResolution(song,blobUrl,null,true);
+                if (typeof Worker !== 'undefined') void parseEmbeddedMetadataAsync(new File([cachedAudioBlob], 'cached-audio'))
+                    .then(metadata => registerCachedAudioFormat(song, blobUrl, metadata ? fileAudioFormat(metadata) : null)).catch(() => {});
                 // Nothing on this path ever asks the provider again, so the stored gain is the only
                 // one a cached track can have. Without it every cached track reaches the fader at 0dB.
                 let replayGain = song.replayGain ?? prefetched?.replayGain;
@@ -82,7 +106,7 @@ export async function loadOnlineSongAudioSource(
         }
     }
 
-    if (!options.excludedUrls?.size && !options.bypassMediaCache && prefetched?.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
+    if (!options.excludedUrls?.size && !options.bypassMediaCache && prefetched?.audioUrlQuality === audioQuality && prefetched.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
         return {
             kind: 'ok',
             audioSrc: prefetched.audioUrl,
@@ -122,6 +146,8 @@ export async function loadOnlineSongAudioSource(
                 excludedUrls: options.excludedUrls,
                 isCurrent: options.isCurrent ?? options.retry?.isCurrent,
                 skipPrimary: !!cooldown && !lxSelected,
+                ...(options.sameProvider ? {sameProvider:true} : {}),
+                ...(options.sourceChoice ? {sourceChoice:options.sourceChoice} : {}),
             });
             if (!source && cooldown && !lxSelected) failure = { reason: 'rate-limited', stage: 'cooldown', providerId, retryAfterMs: cooldown.remainingMs };
         } catch (error) {
@@ -139,11 +165,18 @@ export async function loadOnlineSongAudioSource(
         if (!failure) {
             const url = toPlayableAudioUrl(source?.url);
             if (url) {
+                registerPlaybackResolution(song, url, source);
                 const replayGain = applyOnlineAudioSourceMetadata(song, source?.replayGain).replayGain;
                 // 预取条目只在成功时更新；失败永不回写。
-                updatePrefetchedAudioUrl(song, url, audioQuality, replayGain);
-                if (getPlaybackSongKey(usePlaybackStore.getState().currentSong ?? song) === getPlaybackSongKey(song)) useAudioToolsStore.setState({ actual: source ? { key: getPlaybackSongKey(song), quality: source.quality, verified:source.qualityVerified } : null });
-                return { kind: 'ok', audioSrc: url, replayGain };
+                if(!options.sourceChoice && !source?.backupSource && !source?.provenance)updatePrefetchedAudioUrl(song, url, audioQuality, replayGain);
+                return {
+                    kind: 'ok',
+                    audioSrc: url,
+                    replayGain,
+                    reportedQuality: source?.reportedQuality,
+                    returnedQualityLabel: source?.returnedQualityLabel,
+                    qualityFallbackReason: source?.qualityFallbackReason,
+                };
             }
             failure = classifyMissingAudioUrl(source?.url, { stage, providerId });
             console.warn('[OnlinePlayback] Provider returned no playable audio URL', failure.reason);
@@ -164,7 +197,7 @@ export async function loadOnlineSongAudioSource(
             elapsedMs: 0,
         });
 
-        const delays = resolvePlaybackFailurePolicy(failure, 'play').autoRetryDelaysMs;
+        const delays = options.sourceChoice ? [] : resolvePlaybackFailurePolicy(failure, 'play').autoRetryDelaysMs;
         const retry = options.retry;
         if (retry && attempt < delays.length && retry.isCurrent()) {
             retry.onRetrying?.(failure, attempt + 1);

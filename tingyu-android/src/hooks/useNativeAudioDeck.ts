@@ -10,7 +10,7 @@ import { attachNativeAudioElement } from '../services/nativeAudioElement';
 import type { NativeAudioPort } from '../types/nativeAudio';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
-import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { usePlaybackStore, setPlayerState } from '../stores/usePlaybackStore';
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { useRearRuntimeStore } from '../stores/useRearRuntimeStore';
 import { useMainStageActive } from './useStageActivity';
@@ -22,7 +22,7 @@ import { buildNativePlaybackPayload } from '../services/nativePlaybackBridge';
 import { ensureCompatibleSleepOutput, hasCompatibleSleepOutput, releaseCompatibleSleepOutput } from '../services/compatibleSleepOutput';
 
 // src/hooks/useNativeAudioDeck.ts
-const native = getTingyuPlayback<NativeAudioPort>();
+const native = getTingyuPlayback<NativeAudioPort & { reportEngineState?: (options: Record<string, unknown>) => Promise<unknown> }>();
 export const nativeAudioUri = (source: string | null) => !source || /^(https?:|content:|file:|blob:)/.test(source);
 export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>, activeDeck: string, playbackGeneration?: RefObject<number>, quietCompatibleGraph?:(reason:'timer'|'handoff')=>Promise<boolean>, autoplayIntent?:RefObject<boolean>, localSongs?:LocalSong[]) {
     const android = isAndroidNativeRuntime(), requested = PLAYBACK_TEST_SESSION_ENGINE !== 'web';
@@ -68,8 +68,17 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
     }, [android, requested, attempt]);
     const reason = !requested ? 'selected-compatible' : restriction || failure || (supported === null ? 'probing' : supported === false ? 'native-unavailable' : 'native-selected');
     useEffect(() => {
-        const actual = own ? (ready ? 'media3' : 'pending') : android&&requested&&!webReady?'pending':'web';
-        setPlaybackTestActual(actual, reason); notePlaybackTest('actual-engine', { actual, reason });
+        const actual = own ? (ready ? 'media3' : 'pending') : android && requested && !webReady ? 'pending' : 'web';
+        setPlaybackTestActual(actual, reason);
+        notePlaybackTest('actual-engine', { actual, reason });
+        if (android) {
+            void native.reportEngineState?.({
+                selectedEngine: PLAYBACK_TEST_SESSION_ENGINE,
+                actualEngine: actual === 'web' ? 'compatible' : actual,
+                reason,
+                strictMedia3: false,
+            })?.catch(() => {});
+        }
     }, [own, ready, webReady, android, requested, reason]);
     useEffect(() => {
         const element = audioRef.current;
