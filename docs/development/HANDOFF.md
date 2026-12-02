@@ -1,0 +1,48 @@
+# 听屿 (Tingyu) 多 AI 开发交接记录 (`docs/development/HANDOFF.md`)
+
+> 跨 AI 工具（Codex / Claude Code / Google Antigravity 等）接手开发前，**必须先读取本文件、根目录 [`HANDOFF.md`](../../HANDOFF.md) 及真实 `git status` / `git worktree list`**。严禁仅凭旧聊天上下文推断状态或覆盖其他 AI 的未提交修改。
+
+- **最后更新**：`2026-12-02 22:20 (UTC+8)`
+- **更新执行方**：Google Antigravity（多 AI 共享开发体系施工）
+
+---
+
+## 1. 当前工作区与分支全景
+
+| 工作区路径 | 所属端别 | Git 分支 | HEAD 提交 | 工作区状态 |
+| --- | --- | --- | --- | --- |
+| `D:\tingyu\source\tingyu-repo` | **手机端主工作区 + 共享后端** | `feat/library-search-v2` | `8742a0130` | **存在大量未提交业务开发改动（约 554 项变更/新增，含 `1.5.229` 权益、AI 配色、Apple Music、自建歌单、LX QuickJS 隔离等）**——严禁回滚、clean 或覆盖 |
+| `D:\tingyu-drive` | **车机端独立 Worktree** | `feat/tingyu-drive` | `e4fa65497` | **独立进行中（Drive `0.4.0` / `versionCode 12` 视觉与原生舞台施工，含约 161 项变更/新增）**——与手机端隔离 |
+
+> 历史内测发布基线补充：
+> - 根目录 [`HANDOFF.md`](../../HANDOFF.md) 记录了 `1.5.179 (395)` 的详细交付交接；工作区顶层另有 `D:\tingyu\private-beta-1.5.220-notes.md`、`1.5.221`、`1.5.222` 及 `tingyu-android/private-beta-notes-1.5.225.md`，`package.json` 当前源码版本为 `1.5.229` (`androidVersionCode = 445`)。
+> - 车机端详细进度位于 `D:\tingyu-drive\DRIVE_PROGRESS.md`（已记录 `0.1.0` → `0.3.2` 及 `0.4.0` 独立 Drive Worker `tingyu-drive-api` 进展）。
+
+---
+
+## 2. 本轮已完成事项（多 AI 共享开发体系施工）
+
+1. **开源 Skills 审查与来源记录**：实际浅克隆并逐一审查了 `android/skills`、`skydoves/compose-performance-skills`、`AmolPardeshi99/android-performance-skills`、`android/performance-samples`、`vercel-labs/agent-skills`、`anthropics/skills/skill-creator`、`vercel-labs/skills`、`agentskills.io` 及 `openai/plugins`（核实 `plugins/test-android-apps/skills/android-performance` 已失效并记录替代来源），沉淀于 [`SKILL_SOURCES.md`](SKILL_SOURCES.md)。
+2. **跨 AI 统一规范入口落地**：更新根目录 `AGENTS.md`（保留全部既有铁律与 UI 规范），新增根目录 `CLAUDE.md`、`GEMINI.md` 及 `tingyu-android/` 对应索引指针，避免多套冲突规则。
+3. **8 个听屿专项 Skills 落地**：在 `.agents/skills/`（权威源）创建 `tingyu-performance`（含 3 份精炼参考文档）、`tingyu-ui`、`tingyu-architecture`、`tingyu-lyrics`、`tingyu-feedback`、`tingyu-release`、`tingyu-handoff`、`tingyu-car`，并在 `.claude/skills/` 建立 Windows 无符号链接薄转发指针，通过 `.agents/scripts/verify-skills.mjs` 校验。
+4. **共享开发文档落地**：建立 `docs/development/` 下的 `ARCHITECTURE.md`、`PERFORMANCE.md`、`DESIGN.md`、`HANDOFF.md`、`TASKS.md`、`SKILL_SOURCES.md`。
+
+---
+
+## 3. 未完成事项与施工边界确认
+
+- 本轮严格遵守施工边界：**未修改任何业务代码、UI、版本号或签名**；**未构建 APK、未推送 `private_beta` / `stable`、未部署 Worker、未触碰远程分支**。
+- 手机端既有 554 项未提交业务改动（`1.5.229` 等）保持原样未动，待后续专题提交或继续开发时由开发者按模块审查提交。
+
+---
+
+## 4. 下一步明确交接指令（给下一个接手的 AI）
+
+1. **接手手机端日常开发 / Bug 修复 / 性能优化**：
+   - 在 `D:\tingyu\source\tingyu-repo` 中先运行 `git status -s` 与 `python tingyu-android/tools/feedback.py handoff`（如需处理反馈）。
+   - 严禁对未提交改动执行 `git reset --hard` / `git checkout --` / `git clean`。
+   - 涉及性能专项时，按 `PERFORMANCE.md` 与 `tingyu-performance` 从「真机基准/Perfetto/冷启动诊断」入手，不编造性能数据。
+2. **接手车机端 (`Tingyu Drive`) 开发**：
+   - 切换工作区至 `D:\tingyu-drive`（分支 `feat/tingyu-drive`），先阅读 `D:\tingyu-drive\DRIVE_PROGRESS.md` 与 `tingyu-car` Skill。
+3. **跨客户端验证提醒**：
+   - 本机已验证 `.agents/skills/` 与 `.claude/skills/` 结构及前端脚本校验；由于当前命令行环境未安装 `codex` / `claude` CLI 可执行文件，Codex 与 Claude Code 的自动加载需在对应桌面/CLI 客户端首次启动时实机确认一次。
