@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 19,
+  "policyRevision": 20,
   "policyAction": "normal",
   "updateEnabled": true,
-  "latestVersionName": "1.5.242",
-  "latestVersionCode": 458,
+  "latestVersionName": "1.5.253",
+  "latestVersionCode": 469,
   "minSupportedVersionCode": 1,
-  "releaseId": "rel-stable-1.5.242-458",
+  "releaseId": "rel-stable-1.5.253-469",
   "gitCommit": "d996f195",
-  "releaseNotes": "全新背屏体验 · 主题模式正式上线\n\n听屿全新背屏歌词体验上线。原有 LSP 与 Shizuku 模式继续保留，可按设备与使用习惯自由选择。\n\n一、背屏歌词舞台\n\n• 新增主题模式：无需 Root、Shizuku 或 LSPosed，通过替换系统 AI 壁纸主题包即可使用。适用于支持对应妙享背屏环境的设备。\n\n• 18 种背屏歌词舞台免费开放，支持背屏独立歌词外观设置。\n\n• 支持原生 AOD 息屏歌词；具体显示与刷新表现依机型及系统能力而异。\n\n• 新增独立主题包下载及更新机制，后续主题端优化无需重新安装听屿。\n\n• 下载主题包时可直接选择保存位置，并显示下载、校验、保存与取消结果；已下载主题可再次保存。\n\n• 优化背屏显示、主题连接状态与使用体验，主题安装仍需按教程手动替换。\n\n二、体验优化与问题修复\n\n• 优化自建歌单添加歌曲的顺序：新加入的歌曲置于前部，并保留本次所选歌曲顺序，减少重复添加带来的困扰。\n\n• 优化播放队列的当前歌曲指示，播放与暂停状态更加直观。\n\n• 修复特定场景下的启动闪退，提升应用启动稳定性。\n\n• 完善主题下载、更新检查与诊断开关的操作反馈，减少点击后状态不明确的问题。\n\n本次为可选更新，可根据个人需要选择安装，也可以稍后再更新。",
+  "releaseNotes": "息屏，也能拥有完整歌词舞台\n\n背屏歌词\n\n• 主题模式新增息屏跟随歌词舞台，统一复用全部十八种生产歌词舞台，保留各自的字体、布局与视觉特色；具体显示效果与刷新表现以设备和系统兼容性为准。\n\n• 支持“精简歌词”和“跟随歌词舞台”两种息屏显示方式，使用整行可点的互斥单选与主题色勾选；关闭息屏歌词后隐藏选项，重新开启及重启应用后保留上次选择。\n\n• 选择保存后立即同步至主题端，兼容回退不会覆盖用户首选项。\n\n• 完善主题包独立下载、更新检查、保存结果及实际安装状态反馈；已安装主题模式的用户请检查更新，下载主题 1.2.0 并按教程重新替换。\n\n音乐播放\n\n• 新增播放器手动换源，可按当前歌曲选择可用音乐平台或解析渠道，并可返回自动选择。\n\n• 保留现有自动换源与失败回退策略，完善手动选择、异常提示及播放位置衔接。\n\n• 优化换源期间的播放状态同步，减少过期状态对当前播放的干扰。\n\n设置与交互\n\n• 优化设置滑块的手势判定，竖向滑动优先滚动页面，减少误触导致的参数跳变。\n\n• 完善响度均衡选项的选中状态与功能说明，避免重复勾选图标。\n\n• 清理不适用于安卓端的遗留设置，整理设置分类与重复功能入口。\n\n• 优化页面返回动画与底栏显示时序，使页面与底栏的过渡更加协调。\n\n本次为可选更新，不会强制安装，可根据个人需要选择更新或稍后再安装。",
   "richNotes": {
     "schemaVersion": 1,
     "blocks": [
@@ -19,16 +19,8 @@
         "level": 1,
         "runs": [
           {
-            "text": "全新背屏体验 · 主题模式正式上线",
+            "text": "息屏，也能拥有完整歌词舞台",
             "bold": true
-          }
-        ]
-      },
-      {
-        "type": "paragraph",
-        "runs": [
-          {
-            "text": "听屿全新背屏歌词体验上线。原有 LSP 与 Shizuku 模式继续保留，可按设备与使用习惯自由选择。"
           }
         ]
       },
@@ -37,7 +29,7 @@
         "level": 2,
         "runs": [
           {
-            "text": "一、背屏歌词舞台",
+            "text": "背屏歌词",
             "bold": true
           }
         ]
@@ -48,32 +40,22 @@
         "items": [
           [
             {
-              "text": "新增主题模式：无需 Root、Shizuku 或 LSPosed，通过替换系统 AI 壁纸主题包即可使用。适用于支持对应妙享背屏环境的设备。"
+              "text": "主题模式新增息屏跟随歌词舞台，统一复用全部十八种生产歌词舞台，保留各自的字体、布局与视觉特色；具体显示效果与刷新表现以设备和系统兼容性为准。"
             }
           ],
           [
             {
-              "text": "18 种背屏歌词舞台免费开放，支持背屏独立歌词外观设置。"
+              "text": "支持“精简歌词”和“跟随歌词舞台”两种息屏显示方式，使用整行可点的互斥单选与主题色勾选；关闭息屏歌词后隐藏选项，重新开启及重启应用后保留上次选择。"
             }
           ],
           [
             {
-              "text": "支持原生 AOD 息屏歌词；具体显示与刷新表现依机型及系统能力而异。"
+              "text": "选择保存后立即同步至主题端，兼容回退不会覆盖用户首选项。"
             }
           ],
           [
             {
-              "text": "新增独立主题包下载及更新机制，后续主题端优化无需重新安装听屿。"
-            }
-          ],
-          [
-            {
-              "text": "下载主题包时可直接选择保存位置，并显示下载、校验、保存与取消结果；已下载主题可再次保存。"
-            }
-          ],
-          [
-            {
-              "text": "优化背屏显示、主题连接状态与使用体验，主题安装仍需按教程手动替换。"
+              "text": "完善主题包独立下载、更新检查、保存结果及实际安装状态反馈；已安装主题模式的用户请检查更新，下载主题 1.2.0 并按教程重新替换。"
             }
           ]
         ]
@@ -83,7 +65,7 @@
         "level": 2,
         "runs": [
           {
-            "text": "二、体验优化与问题修复",
+            "text": "音乐播放",
             "bold": true
           }
         ]
@@ -94,22 +76,53 @@
         "items": [
           [
             {
-              "text": "优化自建歌单添加歌曲的顺序：新加入的歌曲置于前部，并保留本次所选歌曲顺序，减少重复添加带来的困扰。"
+              "text": "新增播放器手动换源，可按当前歌曲选择可用音乐平台或解析渠道，并可返回自动选择。"
             }
           ],
           [
             {
-              "text": "优化播放队列的当前歌曲指示，播放与暂停状态更加直观。"
+              "text": "保留现有自动换源与失败回退策略，完善手动选择、异常提示及播放位置衔接。"
             }
           ],
           [
             {
-              "text": "修复特定场景下的启动闪退，提升应用启动稳定性。"
+              "text": "优化换源期间的播放状态同步，减少过期状态对当前播放的干扰。"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "runs": [
+          {
+            "text": "设置与交互",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "text": "优化设置滑块的手势判定，竖向滑动优先滚动页面，减少误触导致的参数跳变。"
             }
           ],
           [
             {
-              "text": "完善主题下载、更新检查与诊断开关的操作反馈，减少点击后状态不明确的问题。"
+              "text": "完善响度均衡选项的选中状态与功能说明，避免重复勾选图标。"
+            }
+          ],
+          [
+            {
+              "text": "清理不适用于安卓端的遗留设置，整理设置分类与重复功能入口。"
+            }
+          ],
+          [
+            {
+              "text": "优化页面返回动画与底栏显示时序，使页面与底栏的过渡更加协调。"
             }
           ]
         ]
@@ -123,19 +136,19 @@
             "bold": true
           },
           {
-            "text": "，可根据个人需要选择安装，也可以稍后再更新。"
+            "text": "，不会强制安装，可根据个人需要选择更新或稍后再安装。"
           }
         ]
       }
     ]
   },
-  "publishedAt": "2026-12-04T02:14:34.960Z",
-  "publishedAtEpochMs": 1796350474960,
-  "policyExpiresAt": "2027-01-03T02:14:34.960Z",
-  "policyExpiresAtEpochMs": 1798942474960,
+  "publishedAt": "2026-12-04T17:13:23.404Z",
+  "publishedAtEpochMs": 1796404403404,
+  "policyExpiresAt": "2027-01-03T17:13:23.404Z",
+  "policyExpiresAtEpochMs": 1798996403404,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 62147219,
-  "sha256": "49a3cda8f36ed30c2095bf964776d866e2c6425d4fc44769393f47d9b3aeecb0",
+  "apkSizeBytes": 62241358,
+  "sha256": "fd47e518396fec16aaab267d50197145cfc75c6460f4b5be9cfd673ce6ad0fab",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -148,17 +161,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.242/tingyu-1.5.242-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.253/tingyu-1.5.253-release.apk",
       "priority": 1
     },
     {
       "id": "github-backup",
       "label": "GitHub 备用节点",
-      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.242/tingyu-1.5.242-release.apk",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.253/tingyu-1.5.253-release.apk",
       "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEUCIQCoeugt4wGEuvVDWguGA+o+LuLYxbWOCsIYmEsKbzrnHAIgDA9PGERlPNePstOxtynXS/Q0w47cDC0z4oeChe/tG0M="
+  "signature": "MEYCIQCEgtqwB/KqtvISTBmT4t1DX9mCOhXsTIPRZKu3oD2VHwIhAKHV3umDpzLKfbThuS5srsKZzEeL2QQ9DhLnNSMVwP+3"
 }
