@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 17,
+  "policyRevision": 19,
   "policyAction": "normal",
   "updateEnabled": true,
-  "latestVersionName": "1.5.220",
-  "latestVersionCode": 436,
+  "latestVersionName": "1.5.242",
+  "latestVersionCode": 458,
   "minSupportedVersionCode": 1,
-  "releaseId": "rel-stable-1.5.220-436",
-  "gitCommit": "64475398f39fedbca7ac49790098081721e74390",
-  "releaseNotes": "听屿 1.5.220 更新日志\n\n背屏功能优化\n\n• Shizuku 亮度与护屏：在背屏歌词控制中心设置跟随系统或自定义亮度，也可选择闲置 10 秒、30 秒或 60 秒后降亮并设定目标亮度。触摸背屏可恢复正常亮度。两个设置面板统一为底部弹层。\n\n• 设备识别：设置会保留已确认的背屏硬件能力，减少常用卡片在后台检测期间切换。Shizuku 授权与 LSP 运行状态仍会按需检查。亮度和闲置护屏仅适用于 Shizuku 模式。\n\n性能与流畅度\n\n• 资料库：保留已经加载的资料库、歌单、封面和听歌足迹数据，重新打开时优先显示已有内容，再在后台更新，减少反复加载和统计数字短暂归零。\n\n• 设置：减少重复的设备检测、状态查询和页面更新。设置首页与推荐、资料库、搜索使用同一套切换方式，各级设置子页保留原有横向转场。\n\n• 页面切换：自建歌单和平台歌单使用同一套详情页进退场。调整播放器与音乐详情页的交接，返回时保留播放器原来打开的页面。\n\n界面与交互优化\n\n• 音乐详情：歌单、歌手和专辑统一详情页布局，加载、无内容和失败时提供一致的提示；可重试的页面提供重试入口。\n\n• 歌曲操作：收藏、加入队列和缓存本地并排显示，其余操作按用途分组，从歌单移除和删除本地文件使用不同文案。歌曲和歌单操作弹层采用统一的主题样式。\n\n• 歌单管理：平台歌单管理补齐封面、标题和来源信息。置顶、排序和复制等操作按实际支持情况显示；本地分组通过独立面板选择、新建或移出。\n\n功能完善\n\n• 歌曲信息：操作菜单标明歌曲的实际音乐来源，并按可用信息提供歌手、专辑入口和歌曲信息匹配。\n\n• 自建歌单：保留编辑、导入、批量管理、复制和智能去重；移除歌曲仅影响当前歌单，不会删除音频文件。\n\n问题修复\n\n• 设置底栏：修正设置首页隐藏迷你播放器后仍留下的多余空间。\n\n• 闲置护屏：修正修改降亮配置后无法保存的问题；保存失败会保留编辑内容并显示原因。",
+  "releaseId": "rel-stable-1.5.242-458",
+  "gitCommit": "d996f195",
+  "releaseNotes": "全新背屏体验 · 主题模式正式上线\n\n听屿全新背屏歌词体验上线。原有 LSP 与 Shizuku 模式继续保留，可按设备与使用习惯自由选择。\n\n一、背屏歌词舞台\n\n• 新增主题模式：无需 Root、Shizuku 或 LSPosed，通过替换系统 AI 壁纸主题包即可使用。适用于支持对应妙享背屏环境的设备。\n\n• 18 种背屏歌词舞台免费开放，支持背屏独立歌词外观设置。\n\n• 支持原生 AOD 息屏歌词；具体显示与刷新表现依机型及系统能力而异。\n\n• 新增独立主题包下载及更新机制，后续主题端优化无需重新安装听屿。\n\n• 下载主题包时可直接选择保存位置，并显示下载、校验、保存与取消结果；已下载主题可再次保存。\n\n• 优化背屏显示、主题连接状态与使用体验，主题安装仍需按教程手动替换。\n\n二、体验优化与问题修复\n\n• 优化自建歌单添加歌曲的顺序：新加入的歌曲置于前部，并保留本次所选歌曲顺序，减少重复添加带来的困扰。\n\n• 优化播放队列的当前歌曲指示，播放与暂停状态更加直观。\n\n• 修复特定场景下的启动闪退，提升应用启动稳定性。\n\n• 完善主题下载、更新检查与诊断开关的操作反馈，减少点击后状态不明确的问题。\n\n本次为可选更新，可根据个人需要选择安装，也可以稍后再更新。",
   "richNotes": {
     "schemaVersion": 1,
     "blocks": [
@@ -19,8 +19,16 @@
         "level": 1,
         "runs": [
           {
-            "text": "听屿 1.5.220 更新日志",
+            "text": "全新背屏体验 · 主题模式正式上线",
             "bold": true
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "听屿全新背屏歌词体验上线。原有 LSP 与 Shizuku 模式继续保留，可按设备与使用习惯自由选择。"
           }
         ]
       },
@@ -29,7 +37,7 @@
         "level": 2,
         "runs": [
           {
-            "text": "背屏功能优化",
+            "text": "一、背屏歌词舞台",
             "bold": true
           }
         ]
@@ -40,20 +48,32 @@
         "items": [
           [
             {
-              "text": "Shizuku 亮度与护屏：",
-              "bold": true
-            },
-            {
-              "text": "在背屏歌词控制中心设置跟随系统或自定义亮度，也可选择闲置 10 秒、30 秒或 60 秒后降亮并设定目标亮度。触摸背屏可恢复正常亮度。两个设置面板统一为底部弹层。"
+              "text": "新增主题模式：无需 Root、Shizuku 或 LSPosed，通过替换系统 AI 壁纸主题包即可使用。适用于支持对应妙享背屏环境的设备。"
             }
           ],
           [
             {
-              "text": "设备识别：",
-              "bold": true
-            },
+              "text": "18 种背屏歌词舞台免费开放，支持背屏独立歌词外观设置。"
+            }
+          ],
+          [
             {
-              "text": "设置会保留已确认的背屏硬件能力，减少常用卡片在后台检测期间切换。Shizuku 授权与 LSP 运行状态仍会按需检查。亮度和闲置护屏仅适用于 Shizuku 模式。"
+              "text": "支持原生 AOD 息屏歌词；具体显示与刷新表现依机型及系统能力而异。"
+            }
+          ],
+          [
+            {
+              "text": "新增独立主题包下载及更新机制，后续主题端优化无需重新安装听屿。"
+            }
+          ],
+          [
+            {
+              "text": "下载主题包时可直接选择保存位置，并显示下载、校验、保存与取消结果；已下载主题可再次保存。"
+            }
+          ],
+          [
+            {
+              "text": "优化背屏显示、主题连接状态与使用体验，主题安装仍需按教程手动替换。"
             }
           ]
         ]
@@ -63,7 +83,7 @@
         "level": 2,
         "runs": [
           {
-            "text": "性能与流畅度",
+            "text": "二、体验优化与问题修复",
             "bold": true
           }
         ]
@@ -74,153 +94,48 @@
         "items": [
           [
             {
-              "text": "资料库：",
-              "bold": true
-            },
-            {
-              "text": "保留已经加载的资料库、歌单、封面和听歌足迹数据，重新打开时优先显示已有内容，再在后台更新，减少反复加载和统计数字短暂归零。"
+              "text": "优化自建歌单添加歌曲的顺序：新加入的歌曲置于前部，并保留本次所选歌曲顺序，减少重复添加带来的困扰。"
             }
           ],
           [
             {
-              "text": "设置：",
-              "bold": true
-            },
-            {
-              "text": "减少重复的设备检测、状态查询和页面更新。设置首页与推荐、资料库、搜索使用同一套切换方式，各级设置子页保留原有横向转场。"
+              "text": "优化播放队列的当前歌曲指示，播放与暂停状态更加直观。"
             }
           ],
           [
             {
-              "text": "页面切换：",
-              "bold": true
-            },
+              "text": "修复特定场景下的启动闪退，提升应用启动稳定性。"
+            }
+          ],
+          [
             {
-              "text": "自建歌单和平台歌单使用同一套详情页进退场。调整播放器与音乐详情页的交接，返回时保留播放器原来打开的页面。"
+              "text": "完善主题下载、更新检查与诊断开关的操作反馈，减少点击后状态不明确的问题。"
             }
           ]
         ]
       },
       {
-        "type": "heading",
-        "level": 2,
+        "type": "callout",
+        "tone": "info",
         "runs": [
           {
-            "text": "界面与交互优化",
+            "text": "本次为可选更新",
             "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "音乐详情：",
-              "bold": true
-            },
-            {
-              "text": "歌单、歌手和专辑统一详情页布局，加载、无内容和失败时提供一致的提示；可重试的页面提供重试入口。"
-            }
-          ],
-          [
-            {
-              "text": "歌曲操作：",
-              "bold": true
-            },
-            {
-              "text": "收藏、加入队列和缓存本地并排显示，其余操作按用途分组，从歌单移除和删除本地文件使用不同文案。歌曲和歌单操作弹层采用统一的主题样式。"
-            }
-          ],
-          [
-            {
-              "text": "歌单管理：",
-              "bold": true
-            },
-            {
-              "text": "平台歌单管理补齐封面、标题和来源信息。置顶、排序和复制等操作按实际支持情况显示；本地分组通过独立面板选择、新建或移出。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
+          },
           {
-            "text": "功能完善",
-            "bold": true
+            "text": "，可根据个人需要选择安装，也可以稍后再更新。"
           }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "歌曲信息：",
-              "bold": true
-            },
-            {
-              "text": "操作菜单标明歌曲的实际音乐来源，并按可用信息提供歌手、专辑入口和歌曲信息匹配。"
-            }
-          ],
-          [
-            {
-              "text": "自建歌单：",
-              "bold": true
-            },
-            {
-              "text": "保留编辑、导入、批量管理、复制和智能去重；移除歌曲仅影响当前歌单，不会删除音频文件。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "问题修复",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "设置底栏：",
-              "bold": true
-            },
-            {
-              "text": "修正设置首页隐藏迷你播放器后仍留下的多余空间。"
-            }
-          ],
-          [
-            {
-              "text": "闲置护屏：",
-              "bold": true
-            },
-            {
-              "text": "修正修改降亮配置后无法保存的问题；保存失败会保留编辑内容并显示原因。"
-            }
-          ]
         ]
       }
     ]
   },
-  "publishedAt": "2026-12-01T10:14:16.905Z",
-  "publishedAtEpochMs": 1796120056905,
-  "policyExpiresAt": "2026-12-31T10:14:16.905Z",
-  "policyExpiresAtEpochMs": 1798712056905,
+  "publishedAt": "2026-12-04T02:14:34.960Z",
+  "publishedAtEpochMs": 1796350474960,
+  "policyExpiresAt": "2027-01-03T02:14:34.960Z",
+  "policyExpiresAtEpochMs": 1798942474960,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 62046186,
-  "sha256": "b1901c898e7507700ba3c28ac0db7a4f97c8db91b835cb7bc43c4b8d6ae28bf3",
+  "apkSizeBytes": 62147219,
+  "sha256": "49a3cda8f36ed30c2095bf964776d866e2c6425d4fc44769393f47d9b3aeecb0",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -233,17 +148,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.220/tingyu-1.5.220-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.242/tingyu-1.5.242-release.apk",
       "priority": 1
     },
     {
       "id": "github-backup",
       "label": "GitHub 备用节点",
-      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.220/tingyu-1.5.220-release.apk",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.242/tingyu-1.5.242-release.apk",
       "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEUCIDihXr+O5mPU+C/JzXK9BOs7AnIOTHjN44uBwTSzVzLDAiEAy0EGv1U8LZcoJgtx7/uqzlnc1NC9JVyz6rCuonlboOc="
+  "signature": "MEUCIQCoeugt4wGEuvVDWguGA+o+LuLYxbWOCsIYmEsKbzrnHAIgDA9PGERlPNePstOxtynXS/Q0w47cDC0z4oeChe/tG0M="
 }
