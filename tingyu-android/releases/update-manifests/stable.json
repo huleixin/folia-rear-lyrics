@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 20,
+  "policyRevision": 21,
   "policyAction": "normal",
   "updateEnabled": true,
-  "latestVersionName": "1.5.253",
-  "latestVersionCode": 469,
+  "latestVersionName": "1.5.255",
+  "latestVersionCode": 471,
   "minSupportedVersionCode": 1,
-  "releaseId": "rel-stable-1.5.253-469",
+  "releaseId": "rel-stable-1.5.255-471",
   "gitCommit": "d996f195",
-  "releaseNotes": "息屏，也能拥有完整歌词舞台\n\n背屏歌词\n\n• 主题模式新增息屏跟随歌词舞台，统一复用全部十八种生产歌词舞台，保留各自的字体、布局与视觉特色；具体显示效果与刷新表现以设备和系统兼容性为准。\n\n• 支持“精简歌词”和“跟随歌词舞台”两种息屏显示方式，使用整行可点的互斥单选与主题色勾选；关闭息屏歌词后隐藏选项，重新开启及重启应用后保留上次选择。\n\n• 选择保存后立即同步至主题端，兼容回退不会覆盖用户首选项。\n\n• 完善主题包独立下载、更新检查、保存结果及实际安装状态反馈；已安装主题模式的用户请检查更新，下载主题 1.2.0 并按教程重新替换。\n\n音乐播放\n\n• 新增播放器手动换源，可按当前歌曲选择可用音乐平台或解析渠道，并可返回自动选择。\n\n• 保留现有自动换源与失败回退策略，完善手动选择、异常提示及播放位置衔接。\n\n• 优化换源期间的播放状态同步，减少过期状态对当前播放的干扰。\n\n设置与交互\n\n• 优化设置滑块的手势判定，竖向滑动优先滚动页面，减少误触导致的参数跳变。\n\n• 完善响度均衡选项的选中状态与功能说明，避免重复勾选图标。\n\n• 清理不适用于安卓端的遗留设置，整理设置分类与重复功能入口。\n\n• 优化页面返回动画与底栏显示时序，使页面与底栏的过渡更加协调。\n\n本次为可选更新，不会强制安装，可根据个人需要选择更新或稍后再安装。",
+  "releaseNotes": "听屿 1.5.255｜首页更稳定，外接声卡提示更清楚\n\n首页体验\n\n• 修复部分情况下打开首页、切换音源或返回首页时发生异常的问题。\n\n• 修复上述异常导致首页内容持续停留在“正在更新”状态的问题，让首页恢复正常加载与切换。\n\n外接声卡\n\n• 细化外接声卡独占初始化的失败提示，区分授权、连接、设备识别、接口申请和采样率匹配等不同环节的问题。\n\n• 完善连接过程的反馈记录；设备断开后，仍可保留最近一次独占尝试及失败原因，便于反馈时定位问题。\n\n问题反馈\n\n补充异常的详细信息，让闪退或页面异常的反馈更容易定位。\n\n兼容现有正式背屏主题 1.2.0，本次无需重新下载或替换主题包。\n\n本次为可选更新，不强制安装，可以按需更新或稍后再安装。",
   "richNotes": {
     "schemaVersion": 1,
     "blocks": [
@@ -19,7 +19,7 @@
         "level": 1,
         "runs": [
           {
-            "text": "息屏，也能拥有完整歌词舞台",
+            "text": "听屿 1.5.255｜首页更稳定，外接声卡提示更清楚",
             "bold": true
           }
         ]
@@ -29,7 +29,7 @@
         "level": 2,
         "runs": [
           {
-            "text": "背屏歌词",
+            "text": "首页体验",
             "bold": true
           }
         ]
@@ -40,22 +40,12 @@
         "items": [
           [
             {
-              "text": "主题模式新增息屏跟随歌词舞台，统一复用全部十八种生产歌词舞台，保留各自的字体、布局与视觉特色；具体显示效果与刷新表现以设备和系统兼容性为准。"
+              "text": "修复部分情况下打开首页、切换音源或返回首页时发生异常的问题。"
             }
           ],
           [
             {
-              "text": "支持“精简歌词”和“跟随歌词舞台”两种息屏显示方式，使用整行可点的互斥单选与主题色勾选；关闭息屏歌词后隐藏选项，重新开启及重启应用后保留上次选择。"
-            }
-          ],
-          [
-            {
-              "text": "选择保存后立即同步至主题端，兼容回退不会覆盖用户首选项。"
-            }
-          ],
-          [
-            {
-              "text": "完善主题包独立下载、更新检查、保存结果及实际安装状态反馈；已安装主题模式的用户请检查更新，下载主题 1.2.0 并按教程重新替换。"
+              "text": "修复上述异常导致首页内容持续停留在“正在更新”状态的问题，让首页恢复正常加载与切换。"
             }
           ]
         ]
@@ -65,7 +55,7 @@
         "level": 2,
         "runs": [
           {
-            "text": "音乐播放",
+            "text": "外接声卡",
             "bold": true
           }
         ]
@@ -76,17 +66,12 @@
         "items": [
           [
             {
-              "text": "新增播放器手动换源，可按当前歌曲选择可用音乐平台或解析渠道，并可返回自动选择。"
+              "text": "细化外接声卡独占初始化的失败提示，区分授权、连接、设备识别、接口申请和采样率匹配等不同环节的问题。"
             }
           ],
           [
             {
-              "text": "保留现有自动换源与失败回退策略，完善手动选择、异常提示及播放位置衔接。"
-            }
-          ],
-          [
-            {
-              "text": "优化换源期间的播放状态同步，减少过期状态对当前播放的干扰。"
+              "text": "完善连接过程的反馈记录；设备断开后，仍可保留最近一次独占尝试及失败原因，便于反馈时定位问题。"
             }
           ]
         ]
@@ -96,35 +81,25 @@
         "level": 2,
         "runs": [
           {
-            "text": "设置与交互",
+            "text": "问题反馈",
             "bold": true
           }
         ]
       },
       {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "优化设置滑块的手势判定，竖向滑动优先滚动页面，减少误触导致的参数跳变。"
-            }
-          ],
-          [
-            {
-              "text": "完善响度均衡选项的选中状态与功能说明，避免重复勾选图标。"
-            }
-          ],
-          [
-            {
-              "text": "清理不适用于安卓端的遗留设置，整理设置分类与重复功能入口。"
-            }
-          ],
-          [
-            {
-              "text": "优化页面返回动画与底栏显示时序，使页面与底栏的过渡更加协调。"
-            }
-          ]
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "补充异常的详细信息，让闪退或页面异常的反馈更容易定位。"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "兼容现有正式背屏主题 1.2.0，本次无需重新下载或替换主题包。"
+          }
         ]
       },
       {
@@ -136,19 +111,19 @@
             "bold": true
           },
           {
-            "text": "，不会强制安装，可根据个人需要选择更新或稍后再安装。"
+            "text": "，不强制安装，可以按需更新或稍后再安装。"
           }
         ]
       }
     ]
   },
-  "publishedAt": "2026-12-04T17:13:23.404Z",
-  "publishedAtEpochMs": 1796404403404,
-  "policyExpiresAt": "2027-01-03T17:13:23.404Z",
-  "policyExpiresAtEpochMs": 1798996403404,
+  "publishedAt": "2026-12-05T04:30:58.383Z",
+  "publishedAtEpochMs": 1796445058383,
+  "policyExpiresAt": "2027-01-04T04:30:58.383Z",
+  "policyExpiresAtEpochMs": 1799037058383,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 62241358,
-  "sha256": "fd47e518396fec16aaab267d50197145cfc75c6460f4b5be9cfd673ce6ad0fab",
+  "apkSizeBytes": 62242930,
+  "sha256": "6ef1fe5796d167029a717a966ed48e82c7d195146d0d00d63b62b075d5c4cc86",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -161,17 +136,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.253/tingyu-1.5.253-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.255/tingyu-1.5.255-release.apk",
       "priority": 1
     },
     {
       "id": "github-backup",
       "label": "GitHub 备用节点",
-      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.253/tingyu-1.5.253-release.apk",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.255/tingyu-1.5.255-release.apk",
       "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEYCIQCEgtqwB/KqtvISTBmT4t1DX9mCOhXsTIPRZKu3oD2VHwIhAKHV3umDpzLKfbThuS5srsKZzEeL2QQ9DhLnNSMVwP+3"
+  "signature": "MEUCIGRc7da15ZDDUFeg2RLph8xSUUVjrfFGsV5AENoqwDDuAiEAvKEIMNL02dX7pgCmrDyfrNoh2VdSuZzRkXl8TbMTWfI="
 }
