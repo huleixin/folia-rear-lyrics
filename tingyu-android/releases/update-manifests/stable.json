@@ -2,151 +2,19 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 22,
-  "policyAction": "normal",
-  "updateEnabled": true,
+  "policyRevision": 23,
+  "policyAction": "pause",
+  "updateEnabled": false,
   "latestVersionName": "1.5.277",
   "latestVersionCode": 493,
   "minSupportedVersionCode": 1,
   "releaseId": "rel-stable-1.5.277-493",
   "gitCommit": "d996f195",
   "releaseNotes": "听屿 1.5.277｜背屏画质与权益升级\n\n从上一正式版 1.5.255 更新，本版带来新的背屏画质与权益入口，并改进歌词旋转、播放器操作和 USB 独占播放。\n\n权益与兑换\n\n• 新增「价格与购买」，可查看商品规格、复制购买 QQ 和好友申请备注，收到卡密后在原入口兑换。\n\n• 背屏画质 Pro 永久卡为 ¥3.90，可手动锁定原画或省电。免费用户继续使用「自动」，最高为均衡画质。\n\n• 符合条件的老音效 Pro 用户已永久获赠背屏手动画质。上线前正式开通的月卡、年卡和永久卡均纳入，已到期的正式卡也适用。换机可用原恢复码找回。\n\n歌词与背屏\n\n• 歌词界面可跟随系统自动旋转，并提供独立开关。横屏极简播放器将封面和歌词并排显示。\n\n• 改进背屏舞台的歌词清晰度和出字节奏。原画档保留完整舞台特效。\n\n• 设置新增待机画面编辑，可选一张图片、动图或短视频，亮屏与息屏显示共用裁剪。\n\n主题模式的实际显示以已应用的主题版本为准。当前正式主题包为 1.2.0，可继续使用。新版待机显示和原画效果需要匹配的新主题包。\n\n播放与操作\n\n• 改进 USB 独占的自动切歌、播放中接管和失败回退，适配 24 位 PCM 输出及部分外接 DAC 的硬件音量调节。\n\n• 减少锁屏听歌时主屏的重复刷新，收起播放器时底栏定位更及时。\n\n本次为可选更新。首页提示可关闭，也可在「关于与使用说明」手动检查更新。",
-  "richNotes": {
-    "schemaVersion": 1,
-    "blocks": [
-      {
-        "type": "heading",
-        "level": 1,
-        "runs": [
-          {
-            "text": "听屿 1.5.277｜背屏画质与权益升级",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "paragraph",
-        "runs": [
-          {
-            "text": "从上一正式版 1.5.255 更新，本版带来新的背屏画质与权益入口，并改进歌词旋转、播放器操作和 USB 独占播放。"
-          }
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "权益与兑换",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "新增「价格与购买」，可查看商品规格、复制购买 QQ 和好友申请备注，收到卡密后在原入口兑换。"
-            }
-          ],
-          [
-            {
-              "text": "背屏画质 Pro 永久卡为 ¥3.90，可手动锁定原画或省电。免费用户继续使用「自动」，最高为均衡画质。"
-            }
-          ],
-          [
-            {
-              "text": "符合条件的老音效 Pro 用户已永久获赠背屏手动画质。上线前正式开通的月卡、年卡和永久卡均纳入，已到期的正式卡也适用。换机可用原恢复码找回。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "歌词与背屏",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "歌词界面可跟随系统自动旋转，并提供独立开关。横屏极简播放器将封面和歌词并排显示。"
-            }
-          ],
-          [
-            {
-              "text": "改进背屏舞台的歌词清晰度和出字节奏。原画档保留完整舞台特效。"
-            }
-          ],
-          [
-            {
-              "text": "设置新增待机画面编辑，可选一张图片、动图或短视频，亮屏与息屏显示共用裁剪。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "paragraph",
-        "runs": [
-          {
-            "text": "主题模式的实际显示以已应用的主题版本为准。当前正式主题包为 1.2.0，可继续使用。新版待机显示和原画效果需要匹配的新主题包。"
-          }
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "播放与操作",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "改进 USB 独占的自动切歌、播放中接管和失败回退，适配 24 位 PCM 输出及部分外接 DAC 的硬件音量调节。"
-            }
-          ],
-          [
-            {
-              "text": "减少锁屏听歌时主屏的重复刷新，收起播放器时底栏定位更及时。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "callout",
-        "tone": "info",
-        "runs": [
-          {
-            "text": "本次为可选更新",
-            "bold": true
-          },
-          {
-            "text": "。首页提示可关闭，也可在「关于与使用说明」手动检查更新。"
-          }
-        ]
-      }
-    ]
-  },
-  "publishedAt": "2026-12-07T03:43:10.731Z",
-  "publishedAtEpochMs": 1796614990731,
-  "policyExpiresAt": "2027-01-06T03:43:10.731Z",
-  "policyExpiresAtEpochMs": 1799206990731,
+  "publishedAt": "2026-12-07T03:51:17.484Z",
+  "publishedAtEpochMs": 1796615477484,
+  "policyExpiresAt": "2027-01-06T03:51:17.484Z",
+  "policyExpiresAtEpochMs": 1799207477484,
   "offlineGraceHours": 168,
   "apkSizeBytes": 62635523,
   "sha256": "1b7bdf48c79a2f2d0ca9abe048f5f11ef978dbdc512c1b4acda85de9e0ab747d",
@@ -174,5 +42,5 @@
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEUCIBkKZsUWvkk9uEGB/aa6w3rdUWar961J1bk6jI2COgDUAiEAgDGJQyakD6QOFYvvhSDeYMCRCtyLDFKi6bJkuGiocko="
+  "signature": "MEUCIQD8GtwbIa0sZEsmSa/28OeX0DU7k68dAbYefuMSFJkHqQIgcYFjvTSllfTRCfPmLelpsoDKT1xL5RkumFZAETQm4iQ="
 }
