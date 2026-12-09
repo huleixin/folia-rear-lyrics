@@ -20,13 +20,16 @@ import coil.compose.AsyncImage
 @Composable internal fun NativePlaylistBackdrop(image:String,viewportHeight:Dp) {
     if(image.isBlank()||viewportHeight<=0.dp)return
     val colors=LocalInterfacePalette.current.backgrounds
+    val lowEnd=io.github.huleixin.tingyu.LocalPerformanceTier.current==io.github.huleixin.tingyu.DevicePerformanceTier.LOW
     val ambientHeight=minOf(560.dp,viewportHeight*.7f)
     Box(Modifier.fillMaxWidth().height(ambientHeight).clipToBounds().drawWithCache {
         val fade=Brush.verticalGradient(*playlistAmbientCoverStops(viewportHeight.toPx(),size.height,colors))
         onDrawWithContent { drawContent();drawRect(fade) }
     }) {
-        AsyncImage(pageImage(image),null,Modifier.align(Alignment.TopEnd).offset(y=(-30).dp)
-            .fillMaxWidth().height(maxOf(440.dp,ambientHeight+60.dp)).graphicsLayer{alpha=.28f}
-            .blur(22.dp,edgeTreatment=BlurredEdgeTreatment.Unbounded),contentScale=ContentScale.Crop)
+        val artModifier=Modifier.align(Alignment.TopEnd).offset(y=(-30).dp)
+            .fillMaxWidth().height(maxOf(440.dp,ambientHeight+60.dp))
+            .graphicsLayer{alpha=if(lowEnd).18f else .28f}
+            .let{if(lowEnd)it else it.blur(22.dp,edgeTreatment=BlurredEdgeTreatment.Unbounded)}
+        AsyncImage(pageImage(image),null,artModifier,contentScale=ContentScale.Crop)
     }
 }

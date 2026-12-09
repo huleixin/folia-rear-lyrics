@@ -15,6 +15,7 @@ import { settingsDividerClassFor } from './settingsCardClasses';
 import { useThemeSettingsStore } from '../../../stores/useThemeSettingsStore';
 import { usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
 import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
+import { openPerfCheck } from '../../perfCheck/openPerfCheck';
 
 // src/components/modal/settings/GraphicsSettingsSubview.tsx
 // Everything that trades picture for smoothness or works around a renderer problem: static mode,
@@ -97,6 +98,22 @@ const GraphicsSettingsSubview: React.FC<GraphicsSettingsSubviewProps> = ({
             <SettingsAnchor anchorId="graphicsPerformance" label={t('options.labPerformanceSection')} className="space-y-4" nativeLayout={{"kind":"column","gap":16}}>
                 <SettingsSectionHeading icon={MonitorCog} label={t('options.labPerformanceSection')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
+                    <SettingsRow
+                        title={t('options.perfCheck')}
+                        description={t('options.perfCheckDesc')}
+                        dividerClass={dividerClass}
+                        control={
+                            <button
+                                type="button"
+                                onClick={() => openPerfCheck()}
+                                className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${utilityGhostButtonClass}`}
+                                data-settings-style='{"radius":12,"border":true,"font":12,"weight":500,"padding":[12,6,12,6]}'
+                                data-settings-layout="row"
+                            >
+                                {t('options.perfCheckRun')}
+                            </button>
+                        }
+                    />
                     <StageQualitySettings dividerClass={dividerClass} />
                     <SettingsRow
                         title={t(isAndroidNativeRuntime() ? 'mobileSettings.staticModeTitle' : 'options.enableStaticMode')}

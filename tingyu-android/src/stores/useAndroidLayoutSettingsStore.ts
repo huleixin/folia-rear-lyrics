@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { readStageSmartPreference } from '../services/stageControlVisibility';
+import { isAndroidNativeRuntime } from '../utils/platform';
 import {
     applyAndroidPhoneFit,
     readStoredAndroidPhoneFitOrientation,
@@ -17,6 +19,8 @@ import {
 } from '../services/androidKeepScreenOn';
 
 type AndroidLayoutSettingsState = {
+    lyricsAutoRotate: boolean;
+    setLyricsAutoRotate: (enabled: boolean) => void;
     phoneFitEnabled: boolean;
     phoneFitOrientation: AndroidPhoneFitOrientation;
     immersiveModeEnabled: boolean;
@@ -34,10 +38,11 @@ const IMMERSIVE_STORAGE_KEY = 'folia_android_immersive_mode';
 
 const readStoredImmersiveMode = (): boolean => {
     if (typeof window === 'undefined') return false;
+    const android = isAndroidNativeRuntime();
     try {
-        return localStorage.getItem(IMMERSIVE_STORAGE_KEY) === 'true';
+        return android ? readStageSmartPreference(localStorage) : localStorage.getItem(IMMERSIVE_STORAGE_KEY) === 'true';
     } catch {
-        return false;
+        return android;
     }
 };
 
@@ -51,6 +56,11 @@ const writeStoredImmersiveMode = (enabled: boolean): void => {
 };
 
 export const useAndroidLayoutSettingsStore = create<AndroidLayoutSettingsState>((set, get) => ({
+    lyricsAutoRotate: (() => { try { return localStorage.getItem('tingyu.lyrics.autoRotate') !== 'false'; } catch { return true; } })(),
+    setLyricsAutoRotate: enabled => {
+        try { localStorage.setItem('tingyu.lyrics.autoRotate', String(enabled)); } catch { /* session setting */ }
+        set({ lyricsAutoRotate: enabled });
+    },
     phoneFitEnabled: readStoredAndroidPhoneFit(),
     phoneFitOrientation: readStoredAndroidPhoneFitOrientation(),
     immersiveModeEnabled: readStoredImmersiveMode(),

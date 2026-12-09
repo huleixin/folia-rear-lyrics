@@ -62,7 +62,6 @@ internal fun Modifier.chromePressed(
     tint: Color = Color.Unspecified,
     scaleTo: Float = 1f,
 ): Modifier {
-    val pressed by source.collectIsPressedAsState()
     val reduced = LocalLiquidReduced.current
     val tintProgress = remember(source) { Animatable(0f) }
     LaunchedEffect(source, reduced) {
@@ -74,14 +73,15 @@ internal fun Modifier.chromePressed(
             }
         }
     }
-    // damping 0.62 / stiffness 1100：按下快、回弹略过冲，和底栏选中项的 press 曲线同一手感。
-    val progress by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 1f else 0f,
-        animationSpec = spring(dampingRatio = .62f, stiffness = 1100f),
-        label = "chrome-pressed",
-    )
     var modifier = this
     if (scaleTo != 1f) {
+        val pressed by source.collectIsPressedAsState()
+        // damping 0.62 / stiffness 1100：按下快、回弹略过冲，和底栏选中项的 press 曲线同一手感。
+        val progress by animateFloatAsState(
+            targetValue = if (pressed && !reduced) 1f else 0f,
+            animationSpec = spring(dampingRatio = .62f, stiffness = 1100f),
+            label = "chrome-pressed",
+        )
         modifier = modifier.graphicsLayer {
             val scale = 1f + (scaleTo - 1f) * progress
             scaleX = scale

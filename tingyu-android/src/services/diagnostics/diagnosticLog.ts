@@ -57,6 +57,7 @@ type NativeDiagnosticsPlugin = {
         events?: number;
         bytes?: number;
         zipBytes?: number;
+        versionName?: string;
         buildId?: string;
         versionCode?: number;
         model?: string;

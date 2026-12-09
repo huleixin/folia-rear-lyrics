@@ -3,6 +3,7 @@ import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import type { LocalLibrarySnapshot, LocalSong } from '../types';
 import type { MigrationResult } from '../utils/lyrics/renderHints';
 import { appDatabase } from './appDatabase';
+import { repairLocalSongIdentities } from './localLibraryIdentityRepository';
 import type { CacheData, SessionData } from './dbTypes';
 import {
   assignImportedSongs,
@@ -164,7 +165,7 @@ export const getCacheUsage = async (): Promise<number> => {
   }
 };
 
-export const getCacheUsageByCategory = async (): Promise<{
+export const getCacheUsageByCategory = async (signal?: AbortSignal): Promise<{
   playlist: number;
   lyrics: number;
   cover: number;
@@ -173,7 +174,9 @@ export const getCacheUsageByCategory = async (): Promise<{
   mediaCount: number;
 }> => {
   try {
-    const usage = await getBrowserCacheUsageByCategory();
+    // The browser scan can have multiple callers. Native and asset totals belong to this result only.
+    const usage = { ...await getBrowserCacheUsageByCategory(signal) };
+    signal?.throwIfAborted();
     if (hasElectronAudioCacheStatsBridge()) {
       const stats = await window.electron!.getAudioCacheStats();
       usage.media += stats.size;
@@ -182,14 +185,17 @@ export const getCacheUsageByCategory = async (): Promise<{
       usage.media += await window.electron!.getAudioCacheUsage();
     }
     usage.cover += await getCoverAssetUsage();
+    signal?.throwIfAborted();
     if(isCapacitorAndroid()){
       const native=getTingyuPlayback<{audioOffline(o:object):Promise<{bytes:number;cached:number}>;resourceCache(o:object):Promise<{lyricsBytes:number;artworkBytes:number}>}>();
       const [audio,resources]=await Promise.allSettled([native.audioOffline({}),native.resourceCache({})]);
       if(audio.status==='fulfilled'){usage.media+=audio.value.bytes;usage.mediaCount+=audio.value.cached;}
       if(resources.status==='fulfilled'){usage.lyrics+=resources.value.lyricsBytes;usage.cover+=resources.value.artworkBytes;}
     }
+    signal?.throwIfAborted();
     return usage;
   } catch {
+    signal?.throwIfAborted();
     return { playlist: 0, lyrics: 0, cover: 0, media: 0, analysis: 0, mediaCount: 0 };
   }
 };
@@ -214,17 +220,20 @@ export const clearCacheByCategory = async (category: CacheCategory): Promise<voi
 };
 
 export const saveLocalSong = async (song: LocalSong): Promise<void> => {
+  await repairLocalSongIdentities();
   await ensureLocalLibraryInitialized();
   await assignImportedSongs([song]);
 };
 
-export const saveLocalSongs = async (songs: LocalSong[]): Promise<void> => {
+export const saveLocalSongs = async (songs: LocalSong[]): Promise<LocalSong[]> => {
+  await repairLocalSongIdentities();
   await ensureLocalLibraryInitialized();
-  await assignImportedSongs(songs);
+  return assignImportedSongs(songs);
 };
 
 export const getLocalSongs = async (): Promise<LocalSong[]> => {
   try {
+    await repairLocalSongIdentities();
     await ensureLocalLibraryInitialized();
     return await readLocalSongs();
   } catch (error) {
@@ -235,12 +244,13 @@ export const getLocalSongs = async (): Promise<LocalSong[]> => {
 
 /**
  * 按 id 读一首本地歌曲的最新记录。
- * 不走 ensureLocalLibraryInitialized：那一步会把 local_music 和 assignments 整表读一遍，
+ * 不走 ensureLocalLibraryInitialized：那一步要把 local_music 和 assignments 的主键整表读一遍，
  * 而这里只服务切歌、匹配写回这类「只关心一首」的热路径。读失败或记录不存在时返回 undefined。
  */
 export const getLocalSong = async (id: string): Promise<LocalSong | undefined> => {
   try {
-    return await readLocalSong(id);
+    const redirect = await appDatabase.local_song_redirects.get(id);
+    return await readLocalSong(redirect?.songId || id);
   } catch (error) {
     console.error('Failed to get local song', error);
     return undefined;

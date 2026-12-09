@@ -39,3 +39,15 @@ it('binds and clears a public update URL without changing the installed script',
     state.setImportUrl('a','');expect(useLxSourceStore.getState().scripts[0].importUrl).toBeUndefined();
     expect(()=>state.setImportUrl('a','http://127.0.0.1/source.js')).toThrow('公网');
 });
+it('allows sixteen independent scripts, preserves ordering and keeps disabled scripts disabled',async()=>{
+    const state=useLxSourceStore.getState();
+    for(let i=0;i<16;i++)await save({...script(String(i),'v1'),name:'Fixture '+i});
+    await expect(save({...script('overflow','v1'),name:'Overflow'})).rejects.toThrow('16');
+    state.setPolicy({scriptFallback:true,scriptOrder:['0','1','2']});
+    state.moveBackup('2','0');
+    state.setScriptEnabled('1',false);
+    expect(useLxSourceStore.getState().policy.scriptOrder).toEqual(['2','0','1']);
+    const disk=JSON.parse(localStorage.getItem('tingyu_lx_sources_v1')!);
+    expect(disk.scripts).toHaveLength(16);
+    expect(disk.scripts[1]).toMatchObject({id:'1',disabled:true});
+});

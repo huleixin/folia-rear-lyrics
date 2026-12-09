@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Trash2 } from 'lucide-react';
-import { DEFAULT_MONET_TUNING, type MonetAudioStyle, type MonetPortraitSource } from '../../../types';
+import { DEFAULT_MONET_TUNING, type MonetAudioStyle, type MonetChromeVisibility, type MonetPortraitSource } from '../../../types';
+import { resolveMonetChromeVisibility } from '../../../stores/visualizerSettingsPersistence';
 import { colorWithAlpha } from '../colorMix';
 import { type VisualizerSettingsPanelProps } from '../definition';
 
@@ -58,7 +59,7 @@ const PresetGroup = <T,>({
 }: PresetGroupProps<T>) => (
     <div className="space-y-2.5" data-settings-style='{"gap":10}' data-settings-layout="column">
         <SectionLabel theme={theme}>{label}</SectionLabel>
-        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":8}' data-settings-layout="wrap">
+        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}' data-settings-layout={options.length <= 3 ? "segment" : "wrap"}>
             {options.map(option => {
                 const isActive = option.value === value;
                 return (
@@ -81,7 +82,7 @@ const PresetGroup = <T,>({
                                 : colorWithAlpha(theme.backgroundColor, isDaylight ? 0.24 : 0.34),
                             boxShadow: isActive ? `inset 0 0 0 1px ${theme.accentColor}` : 'none',
                         }}
-                     data-settings-style='{"radius":64,"border":true,"font":14,"padding":[12,8,12,8]}' data-settings-layout="row">
+                     data-settings-style='{"radius":12,"tone":"choice","font":12,"padding":[4,8,4,8],"minHeight":44,"center":true}' data-settings-layout="row">
                         {option.label}
                     </button>
                 );
@@ -151,15 +152,24 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
         portraitSource: monetTuning.portraitSource ?? DEFAULT_MONET_TUNING.portraitSource,
         portraitStyle: monetTuning.portraitStyle ?? DEFAULT_MONET_TUNING.portraitStyle ?? 'rectangular',
         showPortraitDragHanger: monetTuning.showPortraitDragHanger ?? DEFAULT_MONET_TUNING.showPortraitDragHanger,
+        descriptionVisibility: resolveMonetChromeVisibility(monetTuning.descriptionVisibility, monetTuning.showDescription),
+        portraitHangerVisibility: resolveMonetChromeVisibility(monetTuning.portraitHangerVisibility, monetTuning.showPortraitDragHanger),
+        mirrorLayout: monetTuning.mirrorLayout ?? false,
+        customDescription: monetTuning.customDescription ?? '',
     };
 
     const keywordColoringOptions = useMemo<PresetOption<boolean>[]>(() => ([
         { value: true, label: t('options.monetKeywordColoringOn') },
         { value: false, label: t('options.monetKeywordColoringOff') },
     ]), [t]);
-    const showDescriptionOptions = useMemo<PresetOption<boolean>[]>(() => ([
-        { value: true, label: t('options.partitaGuideLinesOn') },
-        { value: false, label: t('options.partitaGuideLinesOff') },
+    const mirrorLayoutOptions = useMemo<PresetOption<boolean>[]>(() => ([
+        { value: false, label: t('options.classicWordRotationOff') },
+        { value: true, label: t('options.classicWordRotationOn') },
+    ]), [t]);
+    const visibilityOptions = useMemo<PresetOption<MonetChromeVisibility>[]>(() => ([
+        { value: 'auto', label: t('options.monetChromeVisibilityAuto') },
+        { value: 'always', label: t('options.monetChromeVisibilityAlways') },
+        { value: 'hidden', label: t('options.monetChromeVisibilityHidden') },
     ]), [t]);
     const portraitSourceOptions = useMemo<PresetOption<MonetPortraitSource>[]>(() => ([
         { value: 'cover', label: t('options.monetPortraitSourceCover') },
@@ -168,6 +178,7 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
             label: t('options.monetPortraitSourceCustom'),
             disabled: !monetPortraitImage && !isLoadingMonetPortraitImage,
         },
+        { value: 'none', label: t('options.monetPortraitSourceNone') },
     ]), [isLoadingMonetPortraitImage, monetPortraitImage, t]);
     const audioStyleOptions = useMemo<PresetOption<MonetAudioStyle>[]>(() => ([
         { value: 'bar', label: t('options.monetAudioStyleBar') },
@@ -237,6 +248,15 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
                 />
 
                 <PresetGroup
+                    label={t('options.monetMirrorLayout')}
+                    value={resolvedTuning.mirrorLayout}
+                    options={mirrorLayoutOptions}
+                    onChange={(value) => onMonetTuningChange?.({ mirrorLayout: value })}
+                    isDaylight={isDaylight}
+                    theme={theme}
+                />
+
+                <PresetGroup
                     label={t('options.monetKeywordColoring')}
                     value={resolvedTuning.keywordColoringEnabled}
                     options={keywordColoringOptions}
@@ -247,12 +267,32 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
 
                 <PresetGroup
                     label={t('options.monetShowDescription')}
-                    value={resolvedTuning.showDescription}
-                    options={showDescriptionOptions}
-                    onChange={(value) => onMonetTuningChange?.({ showDescription: value })}
+                    value={resolvedTuning.descriptionVisibility}
+                    options={visibilityOptions}
+                    onChange={(value) => onMonetTuningChange?.({ descriptionVisibility: value, showDescription: value !== 'hidden' })}
                     isDaylight={isDaylight}
                     theme={theme}
                 />
+
+                {resolvedTuning.descriptionVisibility !== 'hidden' && (
+                    <div className="space-y-2" data-settings-style='{"gap":8}' data-settings-layout="column">
+                        <SectionLabel theme={theme}>{t('options.monetCustomDescription')}</SectionLabel>
+                        <input
+                            type="text"
+                            maxLength={120}
+                            value={resolvedTuning.customDescription}
+                            placeholder={t('options.monetCustomDescriptionPlaceholder')}
+                            aria-label={t('options.monetCustomDescription')}
+                            onChange={(event) => onMonetTuningChange?.({ customDescription: event.target.value })}
+                            className="w-full rounded-xl border px-3 py-2 text-sm outline-none transition-colors"
+                            style={{
+                                color: theme.primaryColor,
+                                borderColor: colorWithAlpha(theme.secondaryColor, isDaylight ? 0.18 : 0.14),
+                                backgroundColor: colorWithAlpha(theme.backgroundColor, isDaylight ? 0.45 : 0.34),
+                            }}
+                        />
+                    </div>
+                )}
             </div>
 
             {/* Section 2: Portrait Character */}
@@ -262,7 +302,7 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
                 </div>
 
                 <PresetGroup
-                    label={t('options.monetPortraitSource')}
+                    label={t(resolvedTuning.mirrorLayout ? 'options.monetPortraitSourceMirrored' : 'options.monetPortraitSource')}
                     value={resolvedTuning.portraitSource}
                     options={portraitSourceOptions}
                     onChange={(value) => onMonetTuningChange?.({ portraitSource: value })}
@@ -270,23 +310,25 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
                     theme={theme}
                 />
 
-                <PresetGroup
-                    label={t('options.monetPortraitStyle')}
-                    value={resolvedTuning.portraitStyle}
-                    options={portraitStyleOptions}
-                    onChange={(value) => onMonetTuningChange?.({ portraitStyle: value })}
-                    isDaylight={isDaylight}
-                    theme={theme}
-                />
+                {resolvedTuning.portraitSource !== 'none' && (
+                    <>
+                        <PresetGroup
+                            label={t('options.monetPortraitStyle')}
+                            value={resolvedTuning.portraitStyle}
+                            options={portraitStyleOptions}
+                            onChange={(value) => onMonetTuningChange?.({ portraitStyle: value })}
+                            isDaylight={isDaylight}
+                            theme={theme}
+                        />
 
-                <PresetGroup
-                    label={t('options.monetPortraitDragHanger')}
-                    value={resolvedTuning.showPortraitDragHanger}
-                    options={showPortraitDragHangerOptions}
-                    onChange={(value) => onMonetTuningChange?.({ showPortraitDragHanger: value })}
-                    isDaylight={isDaylight}
-                    theme={theme}
-                />
+                        <PresetGroup
+                            label={t('options.monetPortraitDragHanger')}
+                            value={resolvedTuning.portraitHangerVisibility}
+                            options={visibilityOptions}
+                            onChange={(value) => onMonetTuningChange?.({ portraitHangerVisibility: value, showPortraitDragHanger: value !== 'hidden' })}
+                            isDaylight={isDaylight}
+                            theme={theme}
+                        />
 
                 <div className="space-y-2.5" data-settings-style='{"gap":10}' data-settings-layout="column">
                     <SectionLabel theme={theme}>{t('options.monetUploadPortrait')}</SectionLabel>
@@ -331,6 +373,8 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps> = ({
                     className="hidden"
                     onChange={(event) => void handleFileChange(event)}
                  data-settings-layout="column"/>
+                    </>
+                )}
             </div>
 
             {/* Section 3: Audio Spectrum */}

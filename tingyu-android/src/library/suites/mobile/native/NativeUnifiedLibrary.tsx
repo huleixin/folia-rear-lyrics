@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ListPlus, SlidersHorizontal, TrendingUp, ArrowUpDown, RefreshCw,
+    ListPlus, List, SlidersHorizontal, ArrowUpDown, RefreshCw,
     LayoutGrid, Smartphone, RotateCcw, ChevronUp, ChevronDown, GripVertical,
 } from 'lucide-react';
 import { useNativePage } from '../../../../hooks/useNativePage';
@@ -30,11 +30,24 @@ import OperationPanel from '../../../../components/shared/OperationPanel';
 import MobileSheet from '../../../../components/shared/MobileSheet';
 import { MobileLocalTools } from '../MobileHomeSources';
 import { pageRowActions } from '../../../../utils/nativePageActions';
+import { songSourceLabel } from '../../../../services/onlineMusic/songSourcePresentation';
 import { getSongCoverUrl } from '../../../../services/onlineMusic/songMetadata';
 import { privateLibrarySongs } from '../../../core/model/privateLibrarySongs';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
+import { formatOverviewDuration, useFootprintOverview } from '../../../core/bindings/useFootprintOverview';
 import type { SongResult } from '../../../../types';
 import { useLibraryInsights } from './useLibraryInsights';
+import { useOwnedPlaylistDirectory, useOwnedPlaylistSourceCounts } from '../../../../hooks/useOwnedPlaylists';
+import type { OwnedPlaylist } from '../../../../types/ownedPlaylists';
+import { createOwnedPlaylist, getOwnedPlaylist, useOwnedPlaylistSettings } from '../../../../services/ownedPlaylistService';
+import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
+import { exportOwnedPlaylistBackup, restoreOwnedPlaylistBackup } from '../../../../services/ownedPlaylistBackup';
+import { peekOwnedCoverDataUrl, pickOwnedPlaylistFile, readOwnedCoverDataUrl, saveOwnedPlaylistBackup } from '../../../../services/ownedPlaylistFiles';
+import OwnedPlaylistImportPanel from './OwnedPlaylistImportPanel';
+import OwnedPlaylistManagePanel from './OwnedPlaylistManagePanel';
+import PlatformPlaylistManagePanel from './PlatformPlaylistManagePanel';
+import LibraryDisplaySettingsSheet from './LibraryDisplaySettingsSheet';
+import { buildLocalPlaylistImportSources, type PlaylistImportSource } from '../../../../services/ownedPlaylistImport';
 import { useSheetThemeTokens } from './sheetThemeTokens';
 
 // src/library/suites/mobile/native/NativeUnifiedLibrary.tsx
@@ -46,18 +59,45 @@ const SORT_LABELS: Array<{ id: LibrarySortKey; label: string }> = [
     { id: 'name', label: '歌单名称' },
 ];
 
+const EMPTY_OWNED: OwnedPlaylist[] = [];
+const browseSession = { query: '', offset: 0, group: '', resource: 'playlists' as 'playlists' | 'albums' };
+function useBrowseField<K extends keyof typeof browseSession>(key: K) {
+    const [value, setValue] = useState(browseSession[key]);
+    return [value, (next: typeof browseSession[K]) => { browseSession[key] = next; setValue(next); }] as const;
+}
+
 export default function NativeUnifiedLibrary({ root, props, sources, onSources, onReady }: NativeHomeProps) {
     const { t } = useTranslation();
     const tokens = useSheetThemeTokens();
     const organization = useLibraryOrganization();
+    const ownedEnabled = useOwnedPlaylistSettings(state => state.enabled);
+    const showOwnedGroup = organization.showOwnedGroup !== false;
+    const isUnified = organization.source === 'all';
+    const [resource, setResource] = useBrowseField('resource');
+    const ownedDirectory = useOwnedPlaylistDirectory(ownedEnabled && props.isInteractive);
+    const owned = ownedDirectory.data ?? EMPTY_OWNED;
+    const ownedSourceCounts = useOwnedPlaylistSourceCounts(ownedEnabled && showOwnedGroup && isUnified && resource === 'playlists' && props.isInteractive);
+    const [, setOwnedCoverTick] = useState(0);
+    useEffect(() => {
+        let alive = true;
+        const pending = owned.map(item => item.customCover).filter((blob): blob is Blob => Boolean(blob && !peekOwnedCoverDataUrl(blob)));
+        if (!pending.length) return;
+        void Promise.all(pending.map(readOwnedCoverDataUrl)).then(() => { if (alive) setOwnedCoverTick(v => v + 1); });
+        return () => { alive = false; };
+    }, [owned]);
+    const [newPlaylist, setNewPlaylist] = useState(false);
+    const [restoreOpen, setRestoreOpen] = useState(false);
+    const reportBackupFailure = () => setStatusMessage({ type: 'error', text: '歌单备份操作失败，请检查文件后重试。' });
+    const [importRequest, setImportRequest] = useState<{ target: { id: string; name: string } | { name: string; description?: string; coverUrl?: string }; seeds?: PlaylistImportSource[] } | null>(null);
+    const [ownedManageId, setOwnedManageId] = useState<string | null>(null);
     const discoverySettings = useDiscoverySettingsStore();
     const discoveryHydrated = useDiscoverySettingsHydrated();
-    const [resource, setResource] = useState<'playlists' | 'albums'>('playlists');
-    const [query, setQuery] = useState('');
-    const [offset, setOffset] = useState(0);
-    const [group, setGroup] = useState('');
+    const [query, setQuery] = useBrowseField('query');
+    const [offset, setOffset] = useBrowseField('offset');
+    const [group, setGroup] = useBrowseField('group');
     const [menu, setMenu] = useState<{ collection: ProviderCollection; key: string } | null>(null);
     const [manageOpen, setManageOpen] = useState(false);
+    const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false);
     const [localManageOpen, setLocalManageOpen] = useState(false);
     const [platformOrderOpen, setPlatformOrderOpen] = useState(false);
 
@@ -68,7 +108,6 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
     const dragStartY = useRef(0);
     const dragListRef = useRef<HTMLDivElement>(null);
 
-    const isUnified = organization.source === 'all';
     const showPlatformGrouping = isUnified && organization.sort === 'source' && organization.groupByPlatform;
     const searchActive = query.trim().length > 0;
     const isGroupCollapsed = (groupId: string) => !searchActive && Boolean(organization.collapsedGroups?.[groupId]);
@@ -222,9 +261,10 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
         for (const pid of effectivePlatformOrder) {
             if (selected.some(e => e.collection.providerId === pid)) ids.push(pid);
         }
+        if (ownedEnabled && showOwnedGroup && resource === 'playlists') ids.unshift('owned');
         if (sharedInsights.sections.some(s => s.id === 'smart-playlists')) ids.push('smart');
         return ids;
-    }, [showPlatformGrouping, effectivePlatformOrder, selected, sharedInsights.sections]);
+    }, [showPlatformGrouping, effectivePlatformOrder, selected, sharedInsights.sections, ownedEnabled, showOwnedGroup, resource]);
 
     const allCollapsed = visibleGroupIds.length > 0 && visibleGroupIds.every(id => isGroupCollapsed(id));
 
@@ -312,6 +352,61 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
         };
     };
 
+    if (ownedEnabled && showOwnedGroup && isUnified && resource === 'playlists' && !group) {
+        const filtered = owned.filter(playlist => (playlist.name + ' ' + playlist.description).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+        if (organization.sort === 'name') filtered.sort((a, b) => a.name.localeCompare(b.name));
+        if (organization.sort === 'count') filtered.sort((a, b) => b.trackCount - a.trackCount);
+        actions['owned:create'] = () => setNewPlaylist(true);
+        actions['owned:import'] = () => setImportRequest({ target: { name: '' } });
+        actions['toggle-group:owned'] = () => organization.toggleGroup('owned');
+        if (!searchActive || filtered.length > 0) {
+            sections.push({
+                id: 'directory-group:owned', title: '我的歌单', layout: organization.layout === 'list' ? 'rows' : 'cards',
+                more: 'toggle-group:owned', moreLabel: ownedDirectory.data ? `${owned.length}个` : undefined, text: isGroupCollapsed('owned') ? 'collapsed' : '',
+                key: `${owned.length}:${organization.layout}:${organization.sort}:${query}:${Object.keys(ownedSourceCounts).length}`,
+                items: filtered.map(playlist => {
+                    const action = 'owned:open:' + playlist.id;
+                    const menuAction = 'owned:menu:' + playlist.id;
+                    const coverUrl = peekOwnedCoverDataUrl(playlist.customCover) ?? playlist.inheritedCover ?? playlist.firstTrackCover;
+                    const sourcesCount = ownedSourceCounts[playlist.id] ?? 0;
+                    const subtitle = playlist.trackCount > 0 && sourcesCount > 0
+                        ? `${playlist.trackCount} 首 · ${sourcesCount} 个来源`
+                        : `${playlist.trackCount} 首`;
+                    actions[action] = () => props.onOpenGridView({ source: 'online', providerId: 'discovery', type: 'discovery',
+                        id: 'owned:' + playlist.id, ownedPlaylistId: playlist.id, name: playlist.name, description: playlist.description,
+                        trackCount: playlist.trackCount, coverUrl });
+                    actions[menuAction] = () => setOwnedManageId(playlist.id);
+                    return { id: action, title: playlist.name, subtitle,
+                        image: absolutePageImage(coverUrl), action, secondary: menuAction, secondaryLabel: t('mobileLibrary.more') };
+                }),
+            });
+        }
+    }
+    if (ownedEnabled && showOwnedGroup && isUnified && resource === 'playlists' && !group && (!ownedDirectory.data || ownedDirectory.error)) {
+        actions['owned:retry'] = ownedDirectory.retry;
+        sections.push({ id: 'owned-directory-state', layout: 'message', text: ownedDirectory.error
+            ? (ownedDirectory.data ? '我的歌单暂未刷新，已保留上次内容' : '我的歌单加载失败') : '正在读取我的歌单…',
+            ...(ownedDirectory.error ? { more: 'owned:retry', moreLabel: '重试' } : {}) });
+    }
+    const smartIndex = sections.length;
+    const favoriteNotices = new Map(insights.favoriteStates.filter(state => (state.issue || state.retrying) && visibleProviderSet.has(state.id))
+        .map(state => [state.id, state]));
+    const appendFavoriteNotice = (id: string) => {
+        const state = favoriteNotices.get(id);
+        if (!state) return;
+        favoriteNotices.delete(id);
+        const login = state.issue?.kind === 'login';
+        const action = 'favorite-retry:' + id;
+        const message = state.retrying ? 'favoriteRetrying' : login ? 'favoriteLogin'
+            : state.issue?.kind === 'network' ? 'favoriteNetwork' : state.issue?.kind === 'timeout' ? 'favoriteTimeout' : 'favoritePlatform';
+        if (!login && !state.retrying) actions[action] = () => insights.retryFavorite(id);
+        sections.push({ id: 'favorite-notice:' + id, layout: 'inlineNotice',
+            text: t('libraryV2.' + message, { platform: omni.getProviderLabel(id) })
+                + (!state.retrying && state.songs?.length ? ' · ' + t('libraryV2.favoriteCached') : ''),
+            more: state.retrying ? undefined : login ? 'open-accounts' : action,
+            moreLabel: login ? t('libraryV2.favoriteSignIn') : t('libraryV2.retry') });
+    };
+    const hasFavoriteIssue = favoriteNotices.size > 0;
     if (showPlatformGrouping) {
         const byProvider = new Map<string, typeof selected>();
         for (const entry of selected) {
@@ -320,6 +415,7 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             byProvider.set(entry.collection.providerId, list);
         }
         for (const providerId of effectivePlatformOrder) {
+            appendFavoriteNotice(providerId);
             const entriesForProvider = byProvider.get(providerId);
             if (!entriesForProvider || !entriesForProvider.length) continue;
             const toggleAction = 'toggle-group:' + providerId;
@@ -337,6 +433,7 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             });
         }
     } else {
+        favoriteNotices.forEach((_, id) => appendFavoriteNotice(id));
         const items = selected.slice(offset, offset + 100).map(toItem);
         if (items.length || !isUnified) {
             sections.push({
@@ -358,8 +455,8 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
         if (anyLoading && !feed.hasCached && !selected.length) {
             sections.push({ id: 'unified-loading', layout: 'message', text: '正在初始化资料库…' });
         }
-        const failed = visiblePages.filter(p => p.status === 'error');
-        if (failed.length && !selected.length) {
+        const failed = visiblePages.filter(p => feed.failedIds.includes(p.providerId));
+        if (failed.length) {
             sections.push({
                 id: 'unified-error',
                 layout: 'message',
@@ -391,7 +488,8 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
                 sections.push({ id: 'state:' + page.providerId, layout: 'message', text: `正在读取${label}资料库…` });
             } else if (page.status === 'empty' && !selected.length) {
                 sections.push({ id: 'state:' + page.providerId, layout: 'message', text: `${label}暂无${resource === 'playlists' ? '歌单' : '收藏专辑'}` });
-            } else if (page.status === 'error') {
+            }
+            if (feed.failedIds.includes(page.providerId)) {
                 const action = 'retry:' + page.providerId;
                 actions[action] = () => feed.retry();
                 sections.push({ id: 'state:' + page.providerId, layout: 'message', text: `${label}加载失败`, more: action, moreLabel: '重试' });
@@ -419,7 +517,7 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
                 return {
                     id: action,
                     title: song.name,
-                    subtitle: song.artists.map(artist => artist.name).join(' / '),
+                    subtitle: song.artists.map(artist => artist.name).join(' / '), sourceLabel: songSourceLabel(song),
                     image: absolutePageImage(getSongCoverUrl(song)),
                     action,
                 };
@@ -427,25 +525,68 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
         });
     }
 
-    if (query && !selected.length && !privateSongs.matches.length) {
+    if (query && !selected.length && !privateSongs.matches.length && !(ownedEnabled && showOwnedGroup && owned.some(playlist => playlist.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())))) {
         sections.push({ id: 'empty-query', layout: 'message', text: t('libraryV2.emptyQuery') });
     }
 
+    const trustedLikedCount = useMemo(() => {
+        const onlineLiked = all
+            .filter(entry => entry.collection.isLiked === true && typeof entry.collection.trackCount === 'number' && entry.collection.trackCount >= 0)
+            .reduce((sum, entry) => sum + (entry.collection.trackCount ?? 0), 0);
+        const localFav = localVisible
+            ? (props.localPlaylists.find(playlist => playlist.isFavorite)?.songIds.length ?? 0)
+            : 0;
+        return onlineLiked + localFav;
+    }, [all, localVisible, props.localPlaylists]);
+
+    const likesSubtitle = useMemo(() => {
+        if (privateSongs.liked.length > 0) {
+            if (insights.loading && trustedLikedCount > privateSongs.liked.length) {
+                return `${t('libraryV2.tracks', { count: trustedLikedCount })} · 加载中`;
+            }
+            return t('libraryV2.tracks', { count: privateSongs.liked.length });
+        }
+        if (insights.loading) {
+            return trustedLikedCount > 0 ? `${t('libraryV2.tracks', { count: trustedLikedCount })} · 加载中` : '加载中…';
+        }
+        if (insights.error || hasFavoriteIssue) {
+            return trustedLikedCount > 0 ? t('libraryV2.tracks', { count: trustedLikedCount })
+                : hasFavoriteIssue ? t('libraryV2.favoriteUnavailable') : '加载失败';
+        }
+        return t('libraryV2.tracks', { count: 0 });
+    }, [privateSongs.liked.length, insights.loading, insights.error, hasFavoriteIssue, trustedLikedCount, t]);
+
     actions.likes = () => openSongs('likes', t('libraryV2.likes'), privateSongs.liked, t('libraryV2.likesScope'));
     actions.recent = () => openSongs('recent', t('libraryV2.recent'), privateSongs.recent, t('libraryV2.recentScope'));
+    actions.footprint = () => footprint.open();
+    const footprintOverview = useFootprintOverview(props.isInteractive && !footprint.opened);
+    const metrics = footprintOverview.data;
+    const pendingMetrics = footprintOverview.error ? '加载失败' : '—';
     sections.splice(3, 0, {
         id: 'personal-shortcuts',
         layout: 'quickLinks',
         items: [
-            { id: 'likes', title: t('libraryV2.likes'), subtitle: t('libraryV2.tracks', { count: privateSongs.liked.length }), image: 'heart', action: 'likes' },
-            { id: 'recent', title: t('libraryV2.recent'), subtitle: t('libraryV2.tracks', { count: privateSongs.recent.length }), image: 'clock', action: 'recent' },
+            { id: 'likes', title: t('libraryV2.likes'), subtitle: likesSubtitle, image: 'heart', action: 'likes' },
+            { id: 'recent', title: t('libraryV2.recent'), subtitle: insights.ready
+                ? t('libraryV2.tracks', { count: privateSongs.recent.length }) : insights.error ? '加载失败' : '加载中…', image: 'clock', action: 'recent' },
             ...(localVisible
                 ? [{ id: 'local', title: t('libraryV2.localMusic'), subtitle: t('libraryV2.tracks', { count: props.localSongs.length }), image: 'smartphone', action: 'local' }]
                 : []),
         ],
+    }, {
+        id: 'footprint-overview',
+        title: '听歌足迹',
+        layout: 'footprintCard',
+        more: 'footprint',
+        moreLabel: '查看报告',
+        items: [
+            { id: 'today-duration', title: '今日时长', subtitle: metrics ? formatOverviewDuration(metrics.todaySeconds) : pendingMetrics },
+            { id: 'today-songs', title: '今日歌曲', subtitle: metrics ? `${metrics.todaySongs} 首` : pendingMetrics },
+            { id: 'month-duration', title: '本月时长', subtitle: metrics ? formatOverviewDuration(metrics.monthSeconds) : pendingMetrics },
+        ],
     });
 
-    sections.push(...sharedInsights.sections);
+    if (resource === 'playlists') sections.splice(smartIndex + 2, 0, ...sharedInsights.sections);
     Object.assign(actions, sharedInsights.actions);
 
     const rowActions = pageRowActions(actions, id => {
@@ -458,12 +599,12 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             : setMenu(item);
     });
 
-    // 关键修复：显示全屏 React 二级页（音乐足迹 / 本地目录管理）时必须将 active 置为 false，
-    // 否则 useNativePage 会继续将 Compose 原生页保留在屏幕上遮挡 WebView 二级页面。
+    // 保持底层 Compose 资料库页面实例活跃：当「听歌足迹」通过 data-folia-keyboard-window 覆盖层打开时，
+    // Compose 仅让位显隐而不销毁页面，从而完好保留滚动位置、平台筛选与歌单状态。
     useNativePage(
         root,
         'home',
-        props.isInteractive && !footprint.opened && !localManageOpen,
+        props.isInteractive && !localManageOpen,
         sources.online.accountView === 'resolving' || !orgHydrated ? null : {
             key: 'library:unified:' + feed.owner,
             title: t('libraryV2.library'),
@@ -525,6 +666,19 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
     };
 
     const manageRows: Array<{ id: string; title: string; subtitle: string; icon: React.ReactNode; onClick: () => void }> = [
+        ...(ownedEnabled ? [
+            { id: 'create-owned', title: '新建我的歌单', subtitle: '将不同来源的歌曲收录到同一个歌单', icon: <ListPlus size={20} />,
+                onClick: () => { setManageOpen(false); setNewPlaylist(true); } },
+            { id: 'export-owned', title: '导出我的歌单备份', subtitle: '保存歌曲来源、顺序和自定义封面', icon: <LayoutGrid size={20} />,
+                onClick: () => {
+                    setManageOpen(false);
+                    void exportOwnedPlaylistBackup().then(saveOwnedPlaylistBackup).then(saved => {
+                        if (saved) setStatusMessage({ type: 'success', text: '歌单备份已导出' });
+                    }).catch(reportBackupFailure);
+                } },
+            { id: 'restore-owned', title: '恢复我的歌单备份', subtitle: '添加备份中的歌单，保留本机已有歌单', icon: <RefreshCw size={20} />,
+                onClick: () => { setManageOpen(false); setRestoreOpen(true); } },
+        ] : []),
         {
             id: 'create-smart',
             title: '创建智能歌单',
@@ -540,13 +694,6 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             onClick: () => { setManageOpen(false); sharedInsights.openManageSmart(); },
         },
         {
-            id: 'footprint',
-            title: '音乐足迹',
-            subtitle: '查看真实有效收听时长、趋势与来源占比',
-            icon: <TrendingUp size={20} />,
-            onClick: () => { setManageOpen(false); sharedInsights.openFootprint(); },
-        },
-        {
             id: 'platform-order',
             title: '平台排序',
             subtitle: '长按拖拽调整综合资料库中各平台展示顺序',
@@ -559,6 +706,13 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             subtitle: '重新同步已登录平台的歌单、专辑与本地统计',
             icon: <RefreshCw size={20} />,
             onClick: () => { setManageOpen(false); feed.retry(); insights.retry(); },
+        },
+        {
+            id: 'display-settings',
+            title: '资料库显示设置',
+            subtitle: '控制「我的歌单」与「智能歌单」分组是否显示',
+            icon: <List size={20} />,
+            onClick: () => { setManageOpen(false); setDisplaySettingsOpen(true); },
         },
         {
             id: 'layout',
@@ -588,18 +742,96 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
     ];
 
     return <>
-        <OperationPanel
-            id="library-organization"
-            panel={menu ? {
-                title: menu.collection.name,
-                blocks: [
-                    { id: 'pin', kind: 'toggle', label: t('libraryV2.pin'), value: !!current?.pinned },
-                    { id: 'group', kind: 'input', label: t('libraryV2.group'), value: current?.group || '', placeholder: t('libraryV2.groupHint'), confirmLabel: t('libraryV2.saveGroup') },
-                    { id: 'order', kind: 'actions', items: [{ id: 'first', label: t('libraryV2.first') }, { id: 'detail', label: t('libraryV2.manage') }] },
+        <OperationPanel id="owned-playlist-restore" panel={ownedEnabled && restoreOpen ? { title: '恢复我的歌单', blocks: [
+            { kind: 'confirm', id: 'restore', confirmLabel: '选择备份文件', message: '恢复会加入备份中的新歌单。已存在的歌单将跳过。' },
+        ] } : null} onClose={() => setRestoreOpen(false)} onAction={id => {
+            if (id !== 'restore') return;
+            setRestoreOpen(false);
+            void pickOwnedPlaylistFile('application/json').then(async file => {
+                if (!file) return;
+                const result = await restoreOwnedPlaylistBackup(file);
+                setStatusMessage({ type: 'success', text: `恢复 ${result.restored} 个歌单 · 跳过 ${result.duplicates} 个已有歌单`
+                    + (result.localRefs ? ` · ${result.localRefs} 个本地文件引用需在此设备核对` : '') });
+            }).catch(reportBackupFailure);
+        }} />
+        {ownedEnabled && ownedManageId && <OwnedPlaylistManagePanel id={ownedManageId} onEnqueue={props.onAddAllToQueue}
+            onClose={() => setOwnedManageId(null)} onDeleted={() => setOwnedManageId(null)}
+            onImport={() => {
+                const target = owned.find(item => item.id === ownedManageId);
+                setOwnedManageId(null);
+                if (target) setImportRequest({ target: { id: target.id, name: target.name } });
+            }} />}
+        {ownedEnabled && importRequest && <OwnedPlaylistImportPanel target={importRequest.target} seeds={importRequest.seeds}
+            extra={[...sharedInsights.importSources, ...buildLocalPlaylistImportSources(props.localPlaylists, props.localSongs)]}
+            onOpenPlaylist={playlistId => {
+                void getOwnedPlaylist(playlistId).then(async playlist => {
+                    if (!playlist) return;
+                    const coverUrl = playlist.customCover
+                        ? (peekOwnedCoverDataUrl(playlist.customCover) ?? await readOwnedCoverDataUrl(playlist.customCover))
+                        : (playlist.inheritedCover ?? playlist.firstTrackCover);
+                    props.onOpenGridView({
+                        source: 'online',
+                        providerId: 'discovery',
+                        type: 'discovery',
+                        id: 'owned:' + playlist.id,
+                        ownedPlaylistId: playlist.id,
+                        name: playlist.name,
+                        description: playlist.description,
+                        trackCount: playlist.trackCount,
+                        coverUrl,
+                    });
+                });
+            }}
+            onClose={() => setImportRequest(null)} />}
+        <OperationPanel id="owned-playlist-create" panel={ownedEnabled && newPlaylist ? {
+            title: '新建歌单',
+            dragHandle: true,
+            blocks: [{
+                id: 'create-form',
+                kind: 'form',
+                fields: [
+                    { id: 'name', label: '歌单名称', value: '', placeholder: '输入歌单名称', required: true },
+                    { id: 'description', label: '简介（选填）', value: '', placeholder: '添加歌单简介', multiline: true },
                 ],
-            } : null}
-            onClose={() => setMenu(null)}
-            onAction={(id, payload) => {
+                submitLabel: '创建歌单',
+                secondaryAction: { id: 'import', label: '从其他平台导入并创建', icon: 'download' },
+            }],
+        } : null} onClose={() => setNewPlaylist(false)} onAction={(id, payload) => {
+            if (id === 'import') {
+                let parsedName = '';
+                let parsedDesc = '';
+                if (payload?.text) {
+                    try {
+                        const obj = JSON.parse(payload.text) as { name?: string; description?: string };
+                        parsedName = obj.name?.trim() ?? '';
+                        parsedDesc = obj.description?.trim() ?? '';
+                    } catch { /* ignore */ }
+                }
+                setNewPlaylist(false);
+                setImportRequest({ target: { name: parsedName, description: parsedDesc || undefined } });
+                return;
+            }
+            if (id === 'create-form' && payload?.text) {
+                let parsedName = '';
+                let parsedDesc = '';
+                try {
+                    const obj = JSON.parse(payload.text) as { name?: string; description?: string };
+                    parsedName = obj.name?.trim() ?? '';
+                    parsedDesc = obj.description?.trim() ?? '';
+                } catch {
+                    parsedName = payload.text.trim();
+                }
+                if (!parsedName) return;
+                setNewPlaylist(false);
+                void createOwnedPlaylist({ name: parsedName, description: parsedDesc || undefined })
+                    .catch(() => setStatusMessage({ type: 'error', text: '歌单创建失败' }));
+            }
+        }} />
+        <LibraryDisplaySettingsSheet open={displaySettingsOpen} onClose={() => setDisplaySettingsOpen(false)} />
+        {menu ? <PlatformPlaylistManagePanel collection={menu.collection} current={current ?? undefined}
+            groups={[...new Set(Object.values(organization.collections).map(value => value.group?.trim()).filter((value): value is string => Boolean(value)))]}
+            canCopy={ownedEnabled && menu.collection.type === 'playlist' && omni.supportsPlaylistImport(menu.collection.providerId, true)}
+            onClose={() => setMenu(null)} onAction={(id, payload) => {
                 if (!menu || keyOf(menu.collection) !== menu.key) { setMenu(null); return; }
                 if (id === 'pin') organization.organize(menu.key, { pinned: payload?.text === '1' });
                 if (id === 'group') organization.organize(menu.key, { group: payload?.text?.trim().slice(0, 60) || '' });
@@ -607,10 +839,11 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
                     organization.organize(menu.key, { order: Math.min(0, ...Object.values(organization.collections).map(value => value.order || 0)) - 1 });
                     organization.patch({ sort: 'manual' });
                 }
+                if (id === 'owned-copy') setImportRequest({ target: { name: menu.collection.name },
+                    seeds: [{ key: menu.key, collection: menu.collection }] });
                 if (id === 'detail') props.onOpenGridView({ ...menu.collection, source: 'online', raw: menu.collection });
                 if (id !== 'pin') setMenu(null);
-            }}
-        />
+            }} /> : null}
 
         {manageOpen && (
             <MobileSheet title="资料库管理" onClose={() => setManageOpen(false)}>

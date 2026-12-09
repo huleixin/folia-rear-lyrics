@@ -19,12 +19,35 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
     @PluginMethod
     public void isSupported(PluginCall call) {
         ColorOsLyricBridge.Detection detection = ColorOsLyricBridge.detect();
+        boolean enabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(getContext())
+                .getState().getValue().getColorOsLyrics();
         JSObject result = new JSObject();
         // LyricInfo is MediaSession metadata, independent of the display consumer or ROM.
         result.put("supported", true);
         result.put("nativeColorOs", detection.supported);
         result.put("colorOsMajor", detection.colorOsMajor);
         result.put("detail", detection.detail);
+        result.put("enabled", enabled);
+        call.resolve(result);
+    }
+
+    /** Persist the user toggle for system MediaSession lyricInfo publication and refresh session metadata. */
+    @PluginMethod
+    public void setEnabled(PluginCall call) {
+        boolean enabled = !Boolean.FALSE.equals(call.getBoolean("enabled", Boolean.TRUE));
+        io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(getContext()).update(state ->
+                state.copy(
+                        state.getDesktop(), state.getLocked(), state.getHideInApp(),
+                        state.getX(), state.getY(), state.getStyle(),
+                        state.getBluetooth(), state.getDevice(), state.getBtMode(),
+                        state.getBtContent(), state.getBtIntervalMs(), state.getBtMaxChars(),
+                        state.getCarMode(), state.getCarOffsetMs(), state.getCarProfiles(),
+                        enabled
+                ));
+        ColorOsLyricBridge.requestRefresh(getContext());
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        result.put("enabled", enabled);
         call.resolve(result);
     }
 
@@ -208,6 +231,13 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
             }
         }
         JSObject result = new JSObject();
+        ColorOsLyricBridge.Detection detection = ColorOsLyricBridge.detect();
+        boolean enabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(getContext())
+                .getState().getValue().getColorOsLyrics();
+        result.put("enabled", enabled);
+        result.put("nativeColorOs", detection.supported);
+        result.put("colorOsMajor", detection.colorOsMajor);
+        result.put("romDetail", detection.detail);
         result.put("state", ColorOsLyricBridge.stateOf(songKey));
         result.put("detail", ColorOsLyricBridge.describe(songKey));
         // 端到端同步账本：一次调用就能拿到「哪一环断了」的结论，不必再逐条翻日志。

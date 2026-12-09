@@ -19,7 +19,7 @@ import type { RearSettingsPage } from '../components/modal/settings/rearControlM
 
 export type SettingsModalInitialTab = 'help' | 'options';
 
-export type SettingsSubviewId = 'accounts' | 'search' | 'discovery' | 'appearance' | 'general' | 'playback' | 'interaction' | 'integration' | 'storage' | 'desktop' | 'graphics' | 'mods' | 'lab' | 'visualizer' | 'themePark' | 'lyricFilter' | 'globalLyricOffset' | 'developer';
+export type SettingsSubviewId = 'lxSources' | 'accounts' | 'search' | 'discovery' | 'localMusicScan' | 'appearance' | 'general' | 'playback' | 'interaction' | 'integration' | 'storage' | 'desktop' | 'graphics' | 'mods' | 'lab' | 'visualizer' | 'themePark' | 'lyricFilter' | 'globalLyricOffset' | 'developer';
 
 /** 歌词动画调参台的四页。列成数组是为了让「思索」的设置直达在单测里能核对 section 真实存在。 */
 export const VISUALIZER_SETTINGS_SECTIONS = ['common', 'background', 'visualizer', 'subtitle'] as const;
@@ -29,6 +29,14 @@ export type SettingsSubviewHistoryEntry = {
     initialTab: SettingsModalInitialTab;
     initialSubview: SettingsSubviewId | null;
     returnToIndex?: boolean;
+    initialAnchor?: SettingsModalState['initialAnchor'];
+    initialVisualizerSection?: VisualizerSettingsSection | null;
+    catalogPage?: string;
+    catalogCategory?: string;
+    catalogScopes?: readonly string[];
+    catalogFocusScope?: string;
+    catalogTitle?: string;
+    rearPage?: RearSettingsPage;
 };
 
 export type SettingsModalState = {
@@ -45,6 +53,12 @@ export type SettingsModalState = {
     returnToIndex?: boolean;
     subviewBackStack?: SettingsSubviewHistoryEntry[];
     rearPage?:RearSettingsPage;
+    catalogPage?: string;
+    catalogCategory?: string;
+    catalogScopes?: readonly string[];
+    catalogFocusScope?: string;
+    catalogTitle?: string;
+    catalogQuery?: string;
     origin?: { view: AppView; mode: PlayerViewMode; modeRevision:number; page: MinimalPlayerPage; detour: boolean };
 };
 
@@ -74,6 +88,9 @@ export type SettingsModalUiState = {
     closeSettings: () => void;
     openSettingsFromIndex: (section: SettingsSubviewId|'help') => void;
     pushSettingsSubview: (section: SettingsSubviewId) => void;
+    pushSettingsDestination: (destination: Partial<SettingsSubviewHistoryEntry>) => void;
+    openPlaybackCatalog: () => void;
+    setSettingsCatalogQuery: (query: string) => void;
     returnSettingsToIndex: () => void;
     openRearSettings:(page?:RearSettingsPage)=>void;
     handleSetAppLanguagePreference: (preference: AppLanguagePreference) => Promise<void>;
@@ -124,13 +141,22 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
     },
     openSettingsFromIndex: (section) => set({isSubSettingsViewOpen:true,settingsModalState:{isOpen:true,initialTab:section==='help'?'help':'options',initialSubview:section==='help'?null:section,
         initialVisualizerSection:null,initialAnchor:null,returnToIndex:true,subviewBackStack:[],origin:get().settingsModalState.isOpen?get().settingsModalState.origin:settingsOrigin()}}),
-    pushSettingsSubview: (section) => set(state => {
+    pushSettingsSubview: (section) => get().pushSettingsDestination({ initialSubview: section }),
+    pushSettingsDestination: (destination) => set(state => {
         const cur = state.settingsModalState;
         const nextStack: SettingsSubviewHistoryEntry[] = [
             ...(cur.subviewBackStack ?? []),
             {
                 initialTab: cur.initialTab ?? 'options',
                 initialSubview: cur.initialSubview ?? null,
+                initialAnchor: cur.initialAnchor,
+                initialVisualizerSection: cur.initialVisualizerSection,
+                catalogPage: cur.catalogPage,
+                catalogCategory: cur.catalogCategory,
+                catalogScopes: cur.catalogScopes,
+                catalogFocusScope: cur.catalogFocusScope,
+                catalogTitle: cur.catalogTitle,
+                rearPage: cur.rearPage,
                 returnToIndex: cur.returnToIndex,
             },
         ];
@@ -139,12 +165,14 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
             settingsModalState: {
                 isOpen: true,
                 initialTab: 'options',
-                initialSubview: section,
+                initialSubview: null,
                 initialVisualizerSection: null,
                 initialAnchor: null,
                 returnToIndex: true,
                 subviewBackStack: nextStack,
                 origin: cur.isOpen ? cur.origin : settingsOrigin(),
+                catalogQuery: cur.catalogQuery,
+                ...destination,
             },
         };
     }),
@@ -154,14 +182,20 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
         if (stack.length > 0) {
             const prev = stack[stack.length - 1];
             set({
-                isSubSettingsViewOpen: !(prev.initialTab === 'options' && prev.initialSubview === null),
+                isSubSettingsViewOpen: prev.initialTab !== 'options' || prev.initialSubview !== null || Boolean(prev.catalogPage || prev.catalogCategory || prev.rearPage),
                 settingsModalState: {
                     ...cur,
                     isOpen: true,
                     initialTab: prev.initialTab,
                     initialSubview: prev.initialSubview,
-                    initialVisualizerSection: null,
-                    initialAnchor: null,
+                    initialVisualizerSection: prev.initialVisualizerSection ?? null,
+                    initialAnchor: prev.initialAnchor ?? null,
+                    catalogPage: prev.catalogPage,
+                    catalogCategory: prev.catalogCategory,
+                    catalogScopes: prev.catalogScopes,
+                    catalogFocusScope: prev.catalogFocusScope,
+                    catalogTitle: prev.catalogTitle,
+                    rearPage: prev.rearPage,
                     returnToIndex: prev.returnToIndex,
                     subviewBackStack: stack.slice(0, -1),
                 },
@@ -170,7 +204,24 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
         }
         get().openSettings('options');
     },
-    openRearSettings:(rearPage='control')=>set({isSubSettingsViewOpen:true,settingsModalState:{isOpen:true,initialTab:'options',initialSubview:null,initialAnchor:null,initialVisualizerSection:null,returnToIndex:true,rearPage}}),
+    openPlaybackCatalog: () => set({isSubSettingsViewOpen:true,settingsModalState:{
+        isOpen:true,
+        initialTab:'options',
+        initialSubview:'playback',
+        catalogCategory:'playback-queue',
+        catalogScopes:['playbackStartup','playbackFade','queueSettings','transitionSettings','sleepTimerQuick','scrobbleSettings'],
+        catalogTitle:i18n.resolvedLanguage?.startsWith('zh') === false ? 'Playback & queue' : '播放与队列',
+        origin:settingsOrigin(),
+    }}),
+    setSettingsCatalogQuery: catalogQuery => set(state => ({settingsModalState:{...state.settingsModalState,catalogQuery}})),
+    openRearSettings:(rearPage='control')=>set(state=>{
+        const previous = state.settingsModalState;
+        const rearRoute = previous.isOpen && previous.rearPage ? previous : {origin: previous.origin};
+        return {isSubSettingsViewOpen:true,settingsModalState:{
+            ...rearRoute,isOpen:true,initialTab:'options',initialSubview:null,initialAnchor:null,
+            initialVisualizerSection:null,returnToIndex:true,rearPage,
+        }};
+    }),
     handleSetAppLanguagePreference: async (preference) => {
         await applyAppLanguagePreference(preference);
         set({ appLanguagePreference: preference });

@@ -5,11 +5,11 @@ import { getSongResourceCacheKey, getLegacySongResourceCacheKeys } from '../../.
 import type { SongResult } from '../../../src/types';
 import { lxBootstrap } from '../../../src/services/lxSource/bootstrap';
 import { lxUtility } from '../../../src/services/lxSource/utilities';
-import { chooseLxQuality, parseLxScript, validateCapabilities, validateRemoteUrl } from '../../../src/services/lxSource/contract';
+import { chooseLxQuality, lxQualityAttempts, parseLxScript, resolveLxWireQuality, validateCapabilities, validateRemoteUrl } from '../../../src/services/lxSource/contract';
 
 // test/unit/services/lxSource.test.ts
 describe('LX source protocol', () => {
-    it('isolates custom-source audio caches from original and other scripts', () => {
+    it('isolates custom-source audio caches from original, scripts, and extended qualities', () => {
         const song = {id:123, sourceRef:{kind:'online',providerId:'netease',mediaId:'123'}} as SongResult;
         useLxSourceStore.setState({extensionEnabled:true,activeId:null});
         const original = getSongResourceCacheKey('audio',song);
@@ -18,6 +18,12 @@ describe('LX source protocol', () => {
             const one = getSongResourceCacheKey('audio',song);
             expect(one).not.toBe(original);
             expect(getLegacySongResourceCacheKeys('audio',song)).toEqual([]);
+            const qFlac24 = getSongResourceCacheKey('audio',song,'flac24bit');
+            const qHires = getSongResourceCacheKey('audio',song,'hires');
+            const qAtmos = getSongResourceCacheKey('audio',song,'atmos');
+            const qAtmosPlus = getSongResourceCacheKey('audio',song,'atmos_plus');
+            const qMaster = getSongResourceCacheKey('audio',song,'master');
+            expect(new Set([qFlac24,qHires,qAtmos,qAtmosPlus,qMaster]).size).toBe(5);
             useLxSourceStore.setState({extensionEnabled:true,scripts:[{id:'two',name:'Fixture',code:'two',version:'1',author:'',homepage:'',description:'',capabilities:{}}],activeId:'two'});
             expect(getSongResourceCacheKey('audio',song)).not.toBe(one);
             expect(getSongResourceCacheKey('lyric',song)).not.toContain('lx_');
@@ -28,13 +34,50 @@ describe('LX source protocol', () => {
         expect(() => parseLxScript('const name="bad"')).toThrow();
         expect(() => parseLxScript('x'.repeat(1048577))).toThrow();
     });
-    it('only accepts declared URL capability and supported qualities', () => {
-        const caps = validateCapabilities({ wy: { type:'music', actions:['musicUrl'], qualitys:['flac','bad'] }, other: {} });
+    it('only accepts declared URL capability, extended parameters, and documented aliases', () => {
+        const caps = validateCapabilities({
+            wy: { type:'music', actions:['musicUrl'], qualitys:['flac','bad'] },
+            tx: { type:'music', actions:['musicUrl'], qualitys:['128k','320k','flac','flac24bit','hi-res','atmos','atmos_2','master'] },
+            other: {},
+        });
         expect(caps.wy.qualitys).toEqual(['flac']);
+        expect(caps.tx.qualitys).toEqual(['128k','320k','flac','flac24bit','hires','atmos','atmos_plus','master']);
+        expect(resolveLxWireQuality(caps.tx, 'hires')).toBe('hi-res');
+        expect(resolveLxWireQuality(caps.tx, 'atmos_plus')).toBe('atmos_2');
         expect(chooseLxQuality('hires', caps.wy.qualitys)).toBe('flac');
+        // Never conflate flac24bit and hires, and never upgrade atmos to atmos_plus
+        expect(lxQualityAttempts('hires', caps.tx.qualitys, true)).toEqual(['hires','flac24bit','flac','320k','128k']);
+        expect(lxQualityAttempts('master', caps.tx.qualitys, true)).toEqual(['master','hires','flac24bit','flac','320k','128k']);
+        expect(lxQualityAttempts('atmos', caps.tx.qualitys, true)).toEqual(['atmos','hires','flac24bit','flac','320k','128k']);
+        expect(lxQualityAttempts('atmos_plus', caps.tx.qualitys, true)).toEqual(['atmos_plus','atmos','hires','flac24bit','flac','320k','128k']);
+        expect(lxQualityAttempts('atmos_plus', caps.tx.qualitys, true, { skipSpatial: true })).toEqual(['hires','flac24bit','flac','320k','128k']);
+        expect(lxQualityAttempts('hires', ['128k','320k','flac','flac24bit'], false)).toEqual([]);
         expect(() => validateCapabilities({ wy: { actions:['pic'], qualitys:['128k'] } })).toThrow();
     });
-    it.each(['http://127.0.0.1/test','http://192.168.1.1/test','http://localhost/test','file:///etc','http://[::1]/','http://user:pass@example.com'])('rejects non-public destination %s', url => { expect(() => validateRemoteUrl(url)).toThrow(); });
+    it.each([
+        'http://127.0.0.1/test',
+        'http://192.168.1.1/test',
+        'http://100.64.0.1/test',
+        'http://198.18.0.1/test',
+        'http://192.0.2.1/test',
+        'http://localhost/test',
+        'https://api.internal/test.js',
+        'https://router.home.arpa/test.js',
+        'file:///etc',
+        'http://[::1]/',
+        'http://[fe80::1]/',
+        'http://[fc00::1]/',
+        'http://[2001:db8::1]/',
+        'http://[::ffff:127.0.0.1]/',
+        'http://user:pass@example.com',
+    ])('rejects non-public destination %s', url => { expect(() => validateRemoteUrl(url)).toThrow(); });
+    it.each([
+        'https://example.com/source.js',
+        'https://1.1.1.1/source.js',
+        'https://[2606:4700:4700::1111]/source.js',
+        'https://[2400:3200::1]/source.js',
+        'https://[::ffff:8.8.8.8]/source.js',
+    ])('accepts public IPv4/IPv6/domain destination %s', url => { expect(validateRemoteUrl(url)).toBeTruthy(); });
     it('supports buffer, MD5 and deterministic AES helpers', () => {
         expect(JSON.parse(lxUtility(JSON.stringify({ op:'md5', args:['abc'] }))).value).toBe('900150983cd24fb0d6963f7d28e17f72');
         expect(JSON.parse(lxUtility(JSON.stringify({ op:'buffer', args:['测试','utf8'] }))).value).toEqual(Array.from(new TextEncoder().encode('测试')));

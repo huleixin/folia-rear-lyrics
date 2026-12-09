@@ -33,6 +33,7 @@ import io.github.huleixin.tingyu.minimal.immersive.MeloXPlaybackUiState
 internal enum class MeloXNowPlayingPage { Artwork, Lyrics, Queue }
 internal val LocalImmersiveBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalImmersiveSafeTop = staticCompositionLocalOf { 0f }
+internal val LocalImmersiveSafeBottom = staticCompositionLocalOf { 0f }
 @Composable
 internal fun Modifier.meloXPlayerStatusBarsPadding(): Modifier {
     val density = LocalDensity.current
@@ -42,6 +43,14 @@ internal fun Modifier.meloXPlayerStatusBarsPadding(): Modifier {
 }
 internal fun Modifier.meloXPlayerNavigationBarsPadding() = navigationBarsPadding()
 internal fun Modifier.meloXPlayerDisplayCutoutPadding() = displayCutoutPadding()
+@Composable
+internal fun Modifier.meloXLandscapePlayerBodyPadding(twoPane: Boolean): Modifier {
+    if (twoPane) return padding(top = ImmersiveTopBarHeight)
+    // The chrome overlays the player. Split its height around the body to keep the same
+    // size budget while centering both the shared artwork and the controls in the safe area.
+    val barInset = ImmersiveTopBarHeight / 2
+    return padding(top = barInset, bottom = barInset + LocalImmersiveSafeBottom.current.dp)
+}
 internal fun Modifier.meloXIconDrawingScale() = this // Upstream drawing scale is 1f.
 internal fun meloXContentEnter() = fadeIn(tween(320, easing = FastOutSlowInEasing))
 internal fun meloXContentExit() = fadeOut(tween(240, easing = FastOutSlowInEasing))
@@ -91,34 +100,50 @@ internal fun ScenePageSelector(
     state: MeloXPlaybackUiState, page: MeloXNowPlayingPage,
     onPageSelected: (MeloXNowPlayingPage) -> Unit, compact: Boolean = false,
     useVectorGlyphs: Boolean = compact, modifier: Modifier = Modifier,
+    selectorHeight: Dp = 50.dp,
+    horizontalPadding: Dp = if (compact) MeloXCompactPageSelectorHPadding else 32.dp,
 ) {
-    Row(modifier.fillMaxWidth().height(if (compact) 42.dp else 50.dp)
-        .padding(horizontal = if (compact) MeloXCompactPageSelectorHPadding else 32.dp),
+    Row(modifier.fillMaxWidth().height(selectorHeight)
+        .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        ScenePageButton(SceneGlyphKind.Lyrics, page == MeloXNowPlayingPage.Lyrics, true, compact) { onPageSelected(MeloXNowPlayingPage.Lyrics) }
-        ScenePageButton(SceneGlyphKind.Stage, false, state.commands?.available == true, compact) { state.openStage() }
+        ScenePageButton(SceneGlyphKind.Lyrics, page == MeloXNowPlayingPage.Lyrics, true, compact, selectorHeight) { onPageSelected(MeloXNowPlayingPage.Lyrics) }
+        ScenePageButton(SceneGlyphKind.Stage, false, state.commands?.available == true, compact, selectorHeight) { state.openStage() }
         Box {
-            ScenePageButton(SceneGlyphKind.Queue, page == MeloXNowPlayingPage.Queue, true, compact) { onPageSelected(MeloXNowPlayingPage.Queue) }
+            ScenePageButton(SceneGlyphKind.Queue, page == MeloXNowPlayingPage.Queue, true, compact, selectorHeight) { onPageSelected(MeloXNowPlayingPage.Queue) }
 
         }
     }
 }
 
 @Composable
-private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun ScenePageButton(kind: SceneGlyphKind, selected: Boolean, enabled: Boolean, compact: Boolean, selectorHeight: Dp = 50.dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(if (pressed) .86f else 1f,
         spring(Spring.DampingRatioMediumBouncy, 650f), label = "scene-page-press")
+    val haptic = meloXHaptic()
+    if (kind == SceneGlyphKind.Stage) {
+        Row(Modifier.width(if (compact) 108.dp else 112.dp).height(selectorHeight)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .semantics { contentDescription = "歌词舞台" }
+            .clickable(enabled = enabled && LocalMeloXPlayerControlsEnabled.current, indication = null,
+                interactionSource = interaction) { meloXSelectionHaptic(haptic); onClick() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+            io.github.huleixin.tingyu.minimal.ui.LyricStageIcon(Color.White.copy(alpha = if (enabled) .95f else .35f), Modifier.size(28.dp))
+            Text("歌词舞台", color = Color.White.copy(alpha = if (enabled) .95f else .35f),
+                fontSize = if (compact) 13.sp else 14.sp, maxLines = 1, softWrap = false)
+        }
+        return
+    }
     val selectionScale by animateFloatAsState(if (selected) 1.04f else 1f,
         spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "scene-page-selected")
-    val buttonSize = if (compact) 40.dp else 48.dp
+    val buttonSize = minOf(if (compact) 40.dp else 48.dp, selectorHeight)
     val glyphSize = if (compact) 18.dp else 22.dp
     val discSize = buttonSize * .8f
     val context = LocalContext.current
     val density = LocalDensity.current
     val icon = when (kind) { SceneGlyphKind.Lyrics -> "message-square-quote"; SceneGlyphKind.Stage -> "monitor-play"; else -> "list-music" }
-    val haptic = meloXHaptic()
     val hole = remember(context, density, icon, glyphSize, discSize) {
         val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE; strokeWidth = 2f

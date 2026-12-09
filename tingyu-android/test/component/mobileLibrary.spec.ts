@@ -9,7 +9,7 @@ const openMobileHome = async (page: Page) => {
     await page.waitForFunction(() => !!window.__homeProbe?.ready());
     await page.evaluate(() => window.__homeProbe!.setSuite('mobile'));
     await expect(page.getByTestId('mobile-home')).toBeVisible();
-    await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-glass-engine', 'backdrop-refraction');
+    await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-soft-glass', 'active');
     await page.locator('.ml-home-scroll').evaluate(async (element) => {
         await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {})));
     });
@@ -205,8 +205,8 @@ test('separate glass player and navigation retain real pause and next transport 
     const bar = await player.boundingBox();
     const nav = await page.locator('.ml-footer nav').boundingBox();
     expect(nav!.y - (bar!.y + bar!.height)).toBeGreaterThanOrEqual(6);
-    await expect(player).toHaveAttribute('data-glass-engine', 'backdrop-refraction');
-    await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-glass-engine', 'backdrop-refraction');
+    await expect(player).toHaveAttribute('data-soft-glass', 'active');
+    await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-soft-glass', 'active');
     // The selected-tab highlight sits inside the outer lens, without a second backdrop capture.
     await expect(page.locator('.ml-footer nav [aria-current="page"]')).not.toHaveAttribute('data-glass-engine');
     expect(await player.evaluate((el) => getComputedStyle(el).backdropFilter)).toMatch(/^url\(/);
@@ -239,8 +239,8 @@ test('mobile home uses the three supplied recommendation artworks without changi
     expect(geometry.ratio).toBeGreaterThan(1.12);
     expect(geometry.ratio).toBeLessThan(1.22);
     expect(geometry.visibleWidth).toBeLessThan(geometry.viewport);
-    await expect(page.locator('.ml-mini')).toHaveAttribute('data-glass-engine', 'backdrop-refraction');
-    await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-glass-engine', 'backdrop-refraction');
+    await expect(page.locator('.ml-mini')).toHaveAttribute('data-soft-glass', 'active');
+    await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-soft-glass', 'active');
     await page.locator('.ml-feature-dots button').nth(2).click();
     await expect(page.locator('.ml-feature-dots button').nth(2)).toHaveAttribute('aria-current', 'true');
     await expect.poll(() => page.locator('.ml-feature-rail').evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);

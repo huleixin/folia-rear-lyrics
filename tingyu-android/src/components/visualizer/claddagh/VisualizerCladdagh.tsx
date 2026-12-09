@@ -6,7 +6,7 @@ import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useMotionValue, animate, useSpring, motion } from 'framer-motion';
 import { DEFAULT_CLADDAGH_TUNING } from '../../../types';
 import { buildLineGraphemeTimeline } from '../../../utils/lyrics/graphemeTiming';
-import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
+import { resolveThemeFontStack, resolveThemeFontWeight, resolveThemeTranslationFontStack } from '../../../utils/fontStacks';
 import { type VisualizerSharedProps } from '../definition';
 import { useVisualizerRuntime } from '../runtime';
 import { colorWithAlpha, mixColors } from '../colorMix';
@@ -35,11 +35,18 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
         hideTranslationSubtitle,
         showSubtitleTranslation,
         subtitleContentMode,
+        subtitleOverlayLayout,
         audioPower,
         audioBands,
         claddaghTuning = DEFAULT_CLADDAGH_TUNING,
         paused = false,
     } = props;
+
+    const positionX = claddaghTuning.positionX ?? 0;
+    const positionY = claddaghTuning.positionY ?? 0;
+    const showRingTranslation = claddaghTuning.showTranslation === true;
+    const translationFontStack = resolveThemeTranslationFontStack(subtitleTheme ?? theme);
+    const translationFontWeight = resolveThemeFontWeight(subtitleTheme ?? theme, 600);
 
     const centerNormalTiltDeg = 90 - claddaghTuning.ellipseTiltDeg;
 
@@ -273,8 +280,8 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
                             data-claddagh-axis
                             style={{
                                 position: 'absolute',
-                                left: rearAxis ? `${rearAxis.x}px` : '50%',
-                                top: rearAxis ? `${rearAxis.y}px` : '50%',
+                                left: rearAxis ? `${rearAxis.x}px` : `${50 + positionX}%`,
+                                top: rearAxis ? `${rearAxis.y}px` : `${50 + positionY}%`,
                                 width: rearAxis ? `${rearAxis.width}px` : '300px',
                                 height: '4px',
                                 transform: `translate(-50%, -50%) rotate(${centerNormalTiltDeg}deg) scale(1, 1)`,
@@ -285,7 +292,15 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
                     )}
                 </div>
 
-                <div style={{ width: '100%', height: '100%', position: 'relative', zIndex: 10 }}>
+                <div
+                    style={{
+                        width: '100%',
+                        height: '100%',
+                        position: 'relative',
+                        zIndex: 10,
+                        transform: !rearAxis && (positionX !== 0 || positionY !== 0) ? `translate(${positionX}%, ${positionY}%)` : undefined,
+                    }}
+                >
                     {showText && Rx > 0 && Ry > 0 && lineIndicesToRender.map(idx => (
                         <RingLine
                             key={idx}
@@ -308,6 +323,11 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
                             ellipseTiltDeg={claddaghTuning.ellipseTiltDeg}
                             textSpacingScale={activeTextSpacingScale}
                             letterSpacingOffset={claddaghTuning.letterSpacingOffset}
+                            translation={showRingTranslation ? lines[idx].translation : undefined}
+                            translationFontStack={translationFontStack}
+                            translationFontWeight={translationFontWeight}
+                            translationScale={claddaghTuning.translationScale ?? 1}
+                            translationLetterSpacingOffset={claddaghTuning.translationLetterSpacingOffset ?? 0}
                         />
                     ))}
                 </div>
@@ -330,6 +350,7 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
                     hideTranslationSubtitle={hideTranslationSubtitle}
                     showSubtitleTranslation={showSubtitleTranslation}
                     subtitleContentMode={subtitleContentMode}
+                    subtitleOverlayLayout={subtitleOverlayLayout}
                 />
             )}
         </VisualizerShell>

@@ -10,7 +10,12 @@ import { markProgrammaticPause, playbackFade, type PlaybackFadeSettleReason } fr
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { getPlaybackFailureMessage, isPlaybackFailureStatus } from '../services/playbackRecovery/playbackFailurePolicy';
 import type { OnlineRecoveryOptions, OnlineRecoveryResult, PlaybackFailure } from '../types/playbackFailure';
+import type { PlaybackNavigationOptions } from '../types/appPlayback';
+import type { SongResult } from '../types';
 import { isPlaybackSourceCommitted, waitForPlaybackReady } from '../services/playbackReady';
+import { isExternalRoute, pauseExternalPlayback, resumeExternalPlayback } from '../services/onlineMusic/externalPlayback';
+import { omni } from '../services/onlineMusic/omni';
+import { startExternalSong } from '../components/app/playback/start/externalSongStart';
 
 // src/hooks/usePlaybackTransportController.ts
 
@@ -44,6 +49,9 @@ type UsePlaybackTransportControllerParams = {
     pauseDuringTransition?: () => boolean;
     /** True while a blend is audible on the deck no control points at. Such a pause still needs the fade. */
     isTransitionAudible?: () => boolean;
+    /** Used to resume a restored external track whose companion player is not loaded yet. */
+    onPlaySong?: (song: SongResult, queue: SongResult[], isFm: boolean, options?: PlaybackNavigationOptions) => Promise<void>;
+    onPauseRequested?: () => void;
 };
 
 // Owns play and pause transport behavior across main playback and Stage lyric-only playback.
@@ -62,6 +70,8 @@ export function usePlaybackTransportController({
     syncStageLyricsClock,
     pauseDuringTransition,
     isTransitionAudible,
+    onPlaySong,
+    onPauseRequested,
 }: UsePlaybackTransportControllerParams) {
     // Read here rather than passed in: store fields, a module-level motion signal, or i18n.
     const { t } = useTranslation();
@@ -90,6 +100,16 @@ export function usePlaybackTransportController({
             syncStageLyricsClock(currentSyntheticTime, duration, PlayerState.PLAYING, stageLyricsClockRef.current.startTimeSec);
             currentTime.set(currentSyntheticTime);
             setPlayerState(PlayerState.PLAYING);
+            return;
+        }
+
+        if (isExternalRoute()) {
+            resumeExternalPlayback();
+            return;
+        }
+        const liveSong = usePlaybackStore.getState().currentSong;
+        if (liveSong && omni.canPlayExternally(liveSong) && onPlaySong) {
+            startExternalSong(onPlaySong);
             return;
         }
 
@@ -212,14 +232,16 @@ export function usePlaybackTransportController({
             // 这条 3 秒后消失的提示都会把它连同按钮一起盖掉。
             setStatusMsg(prev => (isPlaybackFailureStatus(prev) ? prev : { type: 'error', text }));
             setPlayerState(PlayerState.PAUSED);
-            throw error;
+            // The transport already surfaced the failure. UI/media callbacks do not await rejections.
+            return;
         }
-    }, [activePlaybackContext, audioContextRef, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, recoverOnlinePlaybackSource, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldRefreshCurrentOnlineAudioSource, stageActiveEntryKind, stageLyricsClockRef, syncOutputGain, syncStageLyricsClock, t]);
+    }, [activePlaybackContext, audioContextRef, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, onPlaySong, recoverOnlinePlaybackSource, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldRefreshCurrentOnlineAudioSource, stageActiveEntryKind, stageLyricsClockRef, syncOutputGain, syncStageLyricsClock, t]);
 
     const pausePlayback = useCallback(() => {
         if (isNowPlayingStageActive) {
             return;
         }
+        onPauseRequested?.();
         transportRevision.current++;
         wantsPlayback.current = false;
         pendingReady.current?.abort();
@@ -230,6 +252,11 @@ export function usePlaybackTransportController({
             syncStageLyricsClock(currentSyntheticTime, duration, PlayerState.PAUSED, stageLyricsClockRef.current.startTimeSec);
             currentTime.set(currentSyntheticTime);
             setPlayerState(PlayerState.PAUSED);
+            return;
+        }
+
+        if (isExternalRoute()) {
+            pauseExternalPlayback();
             return;
         }
 

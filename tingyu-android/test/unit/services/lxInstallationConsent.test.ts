@@ -27,3 +27,15 @@ it.each(['disable','close'] as const)('rejects a pending load after %s without e
     if(action==='disable')await store.getState().setExtensionEnabled(false);else store.getState().close();
     finish(script);await expect(task).rejects.toThrow();expect(check).not.toHaveBeenCalled();expect(store.getState().scripts).toEqual([]);expect(activate).not.toHaveBeenCalled();
 });
+it('reimports the selected script by ID even after rename, retaining its update address and preference',async()=>{
+    store.setState({scripts:[{...script,importUrl:'https://controlled.example/update.js',capabilities:{}}],activeId:'a'});
+    const task=installLxSource(async()=>({...script,id:'new-id',name:'Renamed',code:'new-code'}),false,{sourceKind:'file',replaceId:'a'});confirm();await task;
+    expect(store.getState().scripts).toHaveLength(1);
+    expect(store.getState().scripts[0]).toMatchObject({id:'a',name:'Renamed',importUrl:'https://controlled.example/update.js',previous:{code:'code'}});
+    expect(store.getState().activeId).toBe('a');expect(activate).not.toHaveBeenCalled();
+});
+it('keeps the old script when replacement validation fails',async()=>{
+    store.setState({scripts:[{...script,capabilities:{}}],activeId:'a'});check.mockRejectedValueOnce(Error('initialization failed'));
+    const task=installLxSource(async()=>({...script,id:'new-id',code:'bad-code'}),false,{sourceKind:'update',replaceId:'a'});confirm();
+    await expect(task).rejects.toThrow('initialization failed');expect(store.getState().scripts[0]).toMatchObject({id:'a',code:'code'});
+});

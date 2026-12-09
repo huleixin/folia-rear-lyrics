@@ -65,6 +65,8 @@ it('explicit native resync reads a full fresh snapshot and drops a pre-resume re
     });vi.stubGlobal('fetch',fetcher);
     const config=vi.fn(),stop=createRearLyricsTransport(()=>undefined,()=>undefined,false).subscribe({config,clock:vi.fn(),audio:vi.fn(),connected:vi.fn()});
     target.dispatchEvent(new Event('folia-rear-resync'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(config.mock.calls.map(c=>c[0].song?.id)).toEqual(['B']);
     resolveOld({ok:true,json:async()=>({revision:1,config:{theme:{},song:{id:'A',name:'A'}}})});
     await vi.advanceTimersByTimeAsync(10);
     expect(config.mock.calls.map(c=>c[0].song?.id)).toEqual(['B']);
@@ -110,4 +112,35 @@ it('retains native lyrics when a matching but empty web revision arrives after b
     expect(config.mock.lastCall?.[0].lyrics.lines[0].fullText).toBe('native current lyric');
     expect(fetcher.mock.calls.filter(call=>call[0].includes('/lyrics'))).toHaveLength(1);
     stop();expect(vi.getTimerCount()).toBe(0);
+});
+
+
+it('times out a suspended rear state request and resumes polling without waking the main document', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+    let blocked: AbortSignal | undefined;
+    const fetcher = vi.fn()
+        .mockImplementationOnce((_url: string, options: RequestInit) => new Promise((_resolve, reject) => {
+            blocked = options.signal!;
+            blocked.addEventListener('abort', () => reject(blocked!.reason), { once: true });
+        }))
+        .mockResolvedValue({ ok: true, json: async () => ({
+            revision: 4, config: { song: { id: 'next' }, theme: {} },
+        }) });
+    vi.stubGlobal('fetch', fetcher);
+    const config = vi.fn();
+    const stop = createRearLyricsTransport(() => undefined, () => undefined, false).subscribe({
+        config, clock: vi.fn(), audio: vi.fn(), connected: vi.fn(),
+    });
+    try {
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(blocked?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(251);
+        expect(blocked?.aborted).toBe(true);
+        expect(config.mock.lastCall?.[0].song?.id).toBe('next');
+    } finally {
+        stop();
+    }
+    expect(vi.getTimerCount()).toBe(0);
 });

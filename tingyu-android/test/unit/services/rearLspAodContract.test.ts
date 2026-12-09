@@ -12,7 +12,10 @@ it('retains identity gates and keeps inactive AOD bridge pixels invisible withou
     expect(bridge).toContain('shown=false');
     expect(bridge).toContain('stage.setVisibility(View.INVISIBLE)');
     expect(bridge).not.toContain('pauseRenderer()');
-    expect(source).toContain('main.removeCallbacks(transitionTimeout);main.removeCallbacks(drawTimeout)');
+    const close = source.slice(source.indexOf('    void close() {'), source.indexOf('stage = null;', source.indexOf('    void close() {')));
+    for (const callback of ['transitionTimeout', 'aodDeadline', 'drawTimeout']) {
+        expect(close).toContain(`main.removeCallbacks(${callback})`);
+    }
 });
 it('acquires only after native draw and records explicit presentation uncertainty without wake or brightness APIs',()=>{
     const source=read('RearHostView.java');

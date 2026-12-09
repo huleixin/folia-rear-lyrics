@@ -5,10 +5,13 @@ import { colorWithAlpha } from '../../colorMix';
 import { getMonetBackgroundCacheKey, resolveMonetBackgroundDataUrl, checkCanvasFilterSupport } from '../../monet/monetBackgroundPipeline';
 import { buildMonetDriftTrack } from './monetBackgroundDrift';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
+import type { MonetImageFraming } from '../../../../types';
+import { DEFAULT_MONET_IMAGE_FRAMING, monetImageOrientation, normalizeMonetImageFraming, panMonetImage, resolveMonetImageRect } from './monetImageFraming';
 
 // src/components/visualizer/backgrounds/monet/MonetBackgroundLayer.tsx
 // Shared shell-level Monet image background with debounced bitmap post-processing.
 interface MonetBackgroundLayerProps {
+    customFramingEnabled?: boolean;
     coverUrl?: string | null;
     monetBackgroundImage?: MonetBackgroundImage | null;
     theme: Theme;
@@ -69,7 +72,140 @@ const resolveSourceUrl = (
         : coverUrl ?? monetBackgroundImage?.url ?? null
 );
 
+type FramingDrag = { phase: 'move' | 'end' | 'cancel'; dx: number; dy: number };
+
+// Used by the stage and the static in-settings framing preview. Only the latter receives gestures.
+export const MonetCustomImageLayer = ({ image, theme, tuning, staticMode = false, paused = false, framing, onFramingChange, previewHost }: {
+    image: MonetBackgroundImage; theme: Theme; tuning: MonetBackgroundTuning; staticMode?: boolean; paused?: boolean;
+    framing?: MonetImageFraming; onFramingChange?: (next: MonetImageFraming) => void;
+    previewHost?: React.RefObject<HTMLDivElement | null>;
+}) => {
+    const container = useRef<HTMLDivElement>(null);
+    const drift = useRef<HTMLDivElement>(null);
+    const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
+    const draftRef = useRef<MonetImageFraming | null>(null);
+    const [draft, setDraft] = useState<MonetImageFraming | null>(null);
+    const [viewport, setViewport] = useState({ width: 0, height: 0 });
+    const [natural, setNatural] = useState({ width: 0, height: 0 });
+    const [ambient, setAmbient] = useState<string | null>(null);
+    const selected = framing ?? normalizeMonetImageFraming(tuning.customImageFraming?.[monetImageOrientation(viewport)] ?? DEFAULT_MONET_IMAGE_FRAMING);
+    const rect = resolveMonetImageRect(natural, viewport, draft ?? selected);
+    const options = { customAmbient: true, monetBackgroundImage: image, theme, tuning };
+    const cacheKey = getMonetBackgroundCacheKey(options);
+    const reduceMotion = useReducedMotionFor('monetBackground');
+    const strength = clamp(tuning.backgroundDriftStrength ?? 0, 0, 1);
+    const driftEnabled = tuning.backgroundDriftEnabled && !staticMode && strength > 0;
+    useMonetBackgroundDrift(drift, driftEnabled, strength, reduceMotion, paused);
+
+    useEffect(() => {
+        const node = container.current;
+        if (!node) return;
+        const read = () => {
+            const { clientWidth: width, clientHeight: height } = node;
+            setViewport(previous => previous.width === width && previous.height === height ? previous : { width, height });
+        };
+        read();
+        const resize = new ResizeObserver(read);
+        resize.observe(node);
+        return () => resize.disconnect();
+    }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void resolveMonetBackgroundDataUrl(options).then(url => { if (!cancelled) setAmbient(url); });
+        }, PIPELINE_DEBOUNCE_MS);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [cacheKey]);
+
+    const handleDrag = ({ phase, dx, dy }: FramingDrag) => {
+        if (!onFramingChange || !rect) return;
+        if (phase === 'move') {
+            const next = panMonetImage(draftRef.current ?? selected, rect.travelX, rect.travelY, dx, dy);
+            draftRef.current = next;
+            setDraft(next);
+        } else {
+            if (phase === 'end' && draftRef.current) onFramingChange(draftRef.current);
+            draftRef.current = null;
+            setDraft(null);
+        }
+    };
+    const latestDrag = useRef(handleDrag);
+    latestDrag.current = handleDrag;
+    useEffect(() => {
+        const host = previewHost?.current;
+        if (!host) return;
+        const receive = (event: Event) => latestDrag.current((event as CustomEvent<FramingDrag>).detail);
+        host.addEventListener('tingyu-preview-drag', receive);
+        return () => host.removeEventListener('tingyu-preview-drag', receive);
+    }, [previewHost]);
+
+    // Soften the transition only where the actual image edge meets the ambient fill.
+    const feather = (offset: number, length: number, viewportLength: number, axis: string) => {
+        if (offset <= 0.5 && offset + length >= viewportLength - 0.5) return null;
+        const edge = Math.min(20, length * 0.055);
+        const start = offset > 0.5 ? `transparent, black ${edge}px` : 'black';
+        const end = offset + length < viewportLength - 0.5 ? `black calc(100% - ${edge}px), transparent` : 'black';
+        return `linear-gradient(to ${axis}, ${start}, ${end})`;
+    };
+    const mask = rect ? [feather(rect.left, rect.width, viewport.width, 'right'),
+        feather(rect.top, rect.height, viewport.height, 'bottom')].filter(Boolean).join(', ') : '';
+    const cssBlur = ambient && checkCanvasFilterSupport() ? 0 : Math.max(18, tuning.backgroundBlurPx);
+    const overlay = clamp(tuning.backgroundOverlayOpacity, 0, 1);
+    const half = tuning.backgroundLayout === 'half-pane-gradient';
+    const bg = theme.backgroundColor;
+    const wash = tuning.backgroundWashColorMode === 'custom' ? tuning.backgroundWashCustomColor : theme.accentColor;
+    return (
+        <div ref={container} className="absolute inset-0 z-0 overflow-hidden"
+            style={{ backgroundColor: bg, touchAction: onFramingChange ? 'none' : undefined }}
+            onPointerDown={onFramingChange && (event => {
+                if (!event.isPrimary || event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            })}
+            onPointerMove={onFramingChange && (event => {
+                const start = pointer.current;
+                if (!start || start.id !== event.pointerId) return;
+                handleDrag({ phase: 'move', dx: event.clientX - start.x, dy: event.clientY - start.y });
+                pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            })}
+            onPointerUp={onFramingChange && (event => {
+                if (pointer.current?.id !== event.pointerId) return;
+                pointer.current = null;
+                handleDrag({ phase: 'end', dx: 0, dy: 0 });
+            })}
+            onLostPointerCapture={onFramingChange && (() => {
+                if (!pointer.current) return;
+                pointer.current = null;
+                handleDrag({ phase: 'cancel', dx: 0, dy: 0 });
+            })}>
+            <div ref={drift} className="absolute inset-0" style={{ willChange: driftEnabled ? 'transform' : undefined }}>
+                <div className="absolute bg-cover bg-center" style={{ inset: cssBlur ? -cssBlur * 2 : 0,
+                    backgroundImage: `url("${ambient ?? image.url}")`, filter: cssBlur ? `blur(${cssBlur}px)` : undefined }} />
+            </div>
+            <img aria-hidden="true" alt="" decoding="async" draggable={false} src={image.url}
+                onLoad={event => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+                className="pointer-events-none absolute max-w-none"
+                style={rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+                    maskImage: mask || undefined, maskComposite: 'intersect',
+                    filter: tuning.backgroundGrayscale > 0 || tuning.backgroundSaturation !== 1
+                        ? `grayscale(${tuning.backgroundGrayscale}) saturate(${tuning.backgroundSaturation})` : undefined }
+                    : { visibility: 'hidden', width: 0, height: 0 }} />
+            <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: `linear-gradient(90deg,
+                ${colorWithAlpha(bg, 0.14 + overlay * 0.28)}, ${colorWithAlpha(bg, 0.29 + overlay * 0.32)} ${half ? 28 : 44}%,
+                ${colorWithAlpha(bg, 0.72 + overlay * 0.18)}), ${colorWithAlpha(wash, tuning.backgroundWash * 0.26)}` }} />
+            {!staticMode && tuning.backgroundStreaksEnabled && (
+                <div aria-hidden className="pointer-events-none absolute inset-0" style={{
+                    background: `repeating-linear-gradient(90deg, transparent 0 7%, ${colorWithAlpha(bg, 0.12 + overlay * 0.08)} 7% calc(7% + 1px))`,
+                    maskImage: 'linear-gradient(transparent, black 35%, transparent 90%)',
+                }} />
+            )}
+        </div>
+    );
+};
+
 const MonetBackgroundLayer: React.FC<MonetBackgroundLayerProps> = ({
+    customFramingEnabled,
     coverUrl,
     monetBackgroundImage,
     theme,
@@ -78,6 +214,20 @@ const MonetBackgroundLayer: React.FC<MonetBackgroundLayerProps> = ({
     transparentBackground = false,
     staticMode = false,
     paused = false,
+}) => {
+    const sourceUrl = resolveSourceUrl(coverUrl, monetBackgroundImage, tuning);
+    if (transparentBackground) return null;
+    if (customFramingEnabled && monetBackgroundImage && sourceUrl === monetBackgroundImage.url) {
+        return <MonetCustomImageLayer key={monetBackgroundImage.url} image={monetBackgroundImage} tuning={tuning}
+            theme={theme} staticMode={staticMode} paused={paused} />;
+    }
+    return <MonetPosterBackground coverUrl={coverUrl} monetBackgroundImage={monetBackgroundImage}
+        theme={theme} isDaylight={isDaylight} tuning={tuning} staticMode={staticMode} paused={paused} />;
+};
+
+const MonetPosterBackground: React.FC<MonetBackgroundLayerProps> = ({
+    coverUrl, monetBackgroundImage, theme, isDaylight = false, tuning = DEFAULT_MONET_BACKGROUND_TUNING,
+    staticMode = false, paused = false,
 }) => {
     const [pipelineUrl, setPipelineUrl] = useState<string | null>(null);
     const sourceUrl = resolveSourceUrl(coverUrl, monetBackgroundImage, tuning);
@@ -104,7 +254,7 @@ const MonetBackgroundLayer: React.FC<MonetBackgroundLayerProps> = ({
         let cancelled = false;
         let timeoutId: number | undefined;
 
-        if (!sourceUrl || transparentBackground) {
+        if (!sourceUrl) {
             setPipelineUrl(null);
             return () => {
                 cancelled = true;
@@ -130,7 +280,7 @@ const MonetBackgroundLayer: React.FC<MonetBackgroundLayerProps> = ({
                 window.clearTimeout(timeoutId);
             }
         };
-    }, [backgroundCacheKey, sourceUrl, transparentBackground]);
+    }, [backgroundCacheKey, sourceUrl]);
 
     const driftRef = useRef<HTMLDivElement | null>(null);
     const driftStrength = clamp(tuning.backgroundDriftStrength ?? 0, 0, 1);
@@ -154,10 +304,6 @@ const MonetBackgroundLayer: React.FC<MonetBackgroundLayerProps> = ({
             transform: 'scale(1.1) translateZ(0)',
         };
     }, [blurValue]);
-
-    if (transparentBackground) {
-        return null;
-    }
 
     const resolvedBackgroundImage = pipelineUrl
         ? `url(${pipelineUrl})`

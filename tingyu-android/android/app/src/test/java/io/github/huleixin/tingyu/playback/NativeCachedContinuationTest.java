@@ -1,7 +1,6 @@
 package io.github.huleixin.tingyu.playback;
 
 import android.content.Context;
-import android.net.Uri;
 import android.os.Looper;
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -66,6 +65,7 @@ public class NativeCachedContinuationTest {
         player.setMediaItem(new MediaItem.Builder().setMediaId("song-0").setUri("https://cdn.example/current.flac").build());
         engineField("sourceId", "background-fixture"); engineField("songKey", "song-0");
         engineField("desiredPaused", false);
+        player.setPlayWhenReady(true);
     }
 
     @After public void tearDown() throws Exception {
@@ -81,24 +81,54 @@ public class NativeCachedContinuationTest {
         return new NativePlaylist.Track(key, "demo", key, "T", "A", "B", 100_000L, "", providerData);
     }
 
+    @Test public void changingNativeTrackDoesNotInheritExhaustedNetworkOrRefreshBudgets() throws Exception {
+        player.setPlayWhenReady(false);
+        engineField("networkRetries", 2);
+        engineField("urlRefreshRetries", 2);
+        engineField("urlRefreshInFlight", true);
+        player.setMediaItem(new MediaItem.Builder().setMediaId("song-1").setUri("https://cdn.example/next.flac")
+            .setTag(new com.getcapacitor.JSObject()).build());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(Integer.valueOf(0), org.robolectric.util.ReflectionHelpers.<Integer>getField(engine, "networkRetries"));
+        assertEquals(Integer.valueOf(0), org.robolectric.util.ReflectionHelpers.<Integer>getField(engine, "urlRefreshRetries"));
+        assertFalse(org.robolectric.util.ReflectionHelpers.<Boolean>getField(engine, "urlRefreshInFlight"));
+    }
+
     @Test public void committedCacheFileIsAdoptedByTheRealNativeEngine() throws Exception {
         NativePlaylist.Track first = track("song-0"), next = track("song-1");
         NativePlaylist.get().replace(Arrays.asList(first, next), NativePlaylist.Mode.SEQUENCE, false, 0L, "test");
         String key = AudioCacheStore.key(next, QualityPreference.get());
         assertFalse(key.isEmpty());
-        File file = new File(cache.dir, AudioCacheStore.hash(key) + ".audio");
-        Files.write(file.toPath(), new byte[16_384]);
+        String id = AudioCacheStore.hash(key);
+        File file = new File(cache.dir, id + ".audio");
+        byte[] audio = new byte[16_384];
+        try (EncryptedAudioFile.Writer writer = new EncryptedAudioFile.Writer(file, audio.length, id, EncryptedAudioFileTest.testKey())) {
+            writer.write(0, audio, 0, audio.length);
+            writer.finish();
+        }
         Files.writeString(new File(cache.dir, AudioCacheStore.hash(key) + ".json").toPath(),
-            new JSONObject().put("key", key).put("size", file.length()).toString());
+            new JSONObject().put("key", key).put("size", audio.length).toString());
         assertEquals(file, cache.lookup(key));
         assertEquals(-1L, engine.msSinceJsWindow());
         int before = continuation.takeoversForTest();
-        continuation.consider(engine, "background-tick");
+        player.setPlayWhenReady(false);
+        continuation.consider(engine, "paused-output");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, player.getMediaItemCount());
+        player.setPlayWhenReady(true);
+        java.util.List<String> browserCommands = new java.util.ArrayList<>();
+        engine.listen(state -> {
+            if (state.optString("type").equals("queue-request") || state.optString("type").equals("queue-wait"))
+                browserCommands.add(state.optString("type"));
+        });
+        NativeAudioEngine.logicalPlaylistChanged();
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(2, player.getMediaItemCount());
+        assertTrue("native cached successor must not request browser refill", browserCommands.isEmpty());
         MediaItem adopted = player.getMediaItemAt(1);
         assertEquals(next.songKey, adopted.mediaId);
-        assertEquals(Uri.fromFile(file), adopted.localConfiguration.uri);
+        assertEquals("127.0.0.1", adopted.localConfiguration.uri.getHost());
+        assertTrue(adopted.localConfiguration.uri.getPath().startsWith("/offline-audio/"));
         assertEquals(0, resolutions.get()); assertEquals(0, registrations.get());
         assertEquals(before + 1, continuation.takeoversForTest());
         continuation.consider(engine, "background-tick");

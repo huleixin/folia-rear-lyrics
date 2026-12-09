@@ -28,19 +28,19 @@ export async function readKugouPlaylistInClientOrder<T>(
         if (Number.isSafeInteger(total) && total > first.items.length) throw invalidPage();
         return sliceClientOrder(first.items.slice().reverse(), take, offset);
     }
-    if (first.items.length < KUGOU_PLAYLIST_PAGE_SIZE) {
-        if (total > first.items.length) throw invalidPage();
+    if (first.items.length < KUGOU_PLAYLIST_PAGE_SIZE && !(total > first.items.length)) {
         return sliceClientOrder(first.items.slice().reverse(), take, offset);
     }
     // A full page's count may describe only that page. Without a trustworthy total, reuse the complete
     // liked/mutation loader rather than pretending that this first page is the entire playlist.
-    if (!Number.isSafeInteger(total) || total <= KUGOU_PLAYLIST_PAGE_SIZE) {
+    if (!Number.isSafeInteger(total) || total <= first.items.length) {
         return sliceClientOrder(await loadAllInClientOrder(), take, offset);
     }
 
     // Pages are addressed by their own length: some deployments clamp `pagesize` below 100
     // even though the count still describes the whole playlist.
     const pageSize = first.items.length;
+    if (pageSize === 0) throw invalidPage();
     const end = Math.max(0, total - offset);
     const start = Math.max(0, end - take);
     if (end === 0) return { items: [], total, nextOffset: offset, hasMore: false };

@@ -30,7 +30,8 @@ export const MonetRailLine: React.FC<{
     renderStaticPassed?: boolean;
     rearPanel?: boolean;
     rearHeight?: number;
-}> = ({ entry, currentTime, theme, lyricFontPx, fontStack, translationFontStack, glowBufferPx, vGlowBufferPx, fontsEpoch, wordColorMatchers, audioPower, onLineSeek, canSeek = false, disableEntryMotion = false, renderStaticPassed = false, rearPanel = false, rearHeight = 0 }) => {
+    alignEnd?: boolean;
+}> = ({ entry, currentTime, theme, lyricFontPx, fontStack, translationFontStack, glowBufferPx, vGlowBufferPx, fontsEpoch, wordColorMatchers, audioPower, onLineSeek, canSeek = false, disableEntryMotion = false, renderStaticPassed = false, rearPanel = false, rearHeight = 0, alignEnd = false }) => {
     const initialOffset = (entry.offset >= 0 ? 1 : -1) * (rearPanel ? 8 : 34);
     const exitOffset = entry.status === 'passed' || entry.offset < 0 ? -38 : 38;
     // The active lyric must never be truncated, so its box is sized by its own wrapped
@@ -101,7 +102,7 @@ export const MonetRailLine: React.FC<{
                 left: `${glowBufferPx}px`,
                 right: `${glowBufferPx}px`,
                 height: entry.layout.visualHeightPx,
-                transformOrigin: 'left top',
+                transformOrigin: alignEnd ? 'right top' : 'left top',
                 zIndex: entry.tone.zIndex,
             }}
         >
@@ -141,6 +142,7 @@ export const MonetRailLine: React.FC<{
                     fontWeight: entry.tone.fontWeight,
                     lineHeight: `${entry.layout.lineHeightPx}px`,
                     letterSpacing: 0,
+                    textAlign: alignEnd ? 'right' : undefined,
                     ...textMaskStyle,
                     textShadow: entry.status === 'active'
                         ? `0 14px 34px ${colorWithAlpha(theme.backgroundColor, 0.22)}`
@@ -183,6 +185,7 @@ export const MonetRailLine: React.FC<{
                             paddingBottom: track.paddingBottomPx,
                             boxSizing: 'border-box',
                             color: colorWithAlpha(theme.primaryColor, trackIndex > 0 ? 0.68 * SECONDARY_TRACK_OPACITY : 0.68),
+                            textAlign: alignEnd ? 'right' : 'left',
                             fontFamily: translationFontStack,
                             fontSize: track.fontPx,
                             fontWeight: track.fontWeight,

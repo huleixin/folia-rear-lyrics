@@ -111,7 +111,7 @@ describe('lxNativeScriptSync', () => {
     });
 
     it('clears native code and backups while disabled, then restores the retained source', async () => {
-        useLxSourceStore.setState({extensionEnabled:true,riskAccepted:true,scripts:[script('a','源A','code-a'),script('b','源B','code-b')],activeId:'a',policy:{...useLxSourceStore.getState().policy,scriptFallback:true,scriptOrder:['b']}});
+        useLxSourceStore.setState({extensionEnabled:true,riskAccepted:true,scripts:[script('a','源A','code-a'),script('b','源B','code-b')],activeId:'a',policy:{...useLxSourceStore.getState().policy,scriptFallback:true,scriptOrder:['a','b']}});
         await syncLxScriptToNative();
         await useLxSourceStore.getState().setExtensionEnabled(false);await syncLxScriptToNative();
         expect(lastScript()).toMatchObject({code:'',fallbackScripts:[]});expect(useLxSourceStore.getState().activeId).toBe('a');

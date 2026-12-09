@@ -6,6 +6,7 @@ import { nebbiaStrokesPlugin } from './dev/nebbia/nebbiaStrokesPlugin.mjs';
 import { commandPinyinPlugin } from './dev/pinyin/commandPinyinPlugin.mjs';
 import { icuFoliaDataPlugin } from './dev/icuFolia/icuFoliaDataPlugin.mjs';
 import { visualizerFrameScopePlugin } from './dev/build/visualizerFrameScopePlugin.mjs';
+import { compatWebView95CssPlugin } from './dev/build/compatWebView95CssPlugin.mjs';
 import { normalizeBuildCommit, resolveBuildKind, resolveBuildRepo, resolveDevBuildKindOverride } from './dev/build/buildIdentity.mjs';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
@@ -221,6 +222,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       include: ['music-metadata'],
     },
     build: {
+      ...(isCapacitorBuild ? { target: ['es2020', 'chrome95'], cssTarget: 'chrome95' } : {}),
       rollupOptions: {
         input: {
           main: 'index.html',
@@ -231,6 +233,8 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
           // Rolldown ignores manualChunks once codeSplitting is set, so every manual split lives here.
           codeSplitting: {
             groups: [
+              // Keep React, ReactDOM and scheduler in a single shared chunk so Rolldown never duplicates ReactSharedInternals.
+              { name: 'react-vendor', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
               // three.js is a large dependency used only by the diorama 3D visualizer. Split it into its
               // own chunk so it doesn't bloat the main bundle past the PWA precache size limit (each file
               // must stay under workbox.maximumFileSizeToCacheInBytes to be cached for offline use).
@@ -272,7 +276,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       },
     },
     plugins: [
-      ...(isCapacitorBuild ? [visualizerFrameScopePlugin(__dirname)] : []),
+      ...(isCapacitorBuild ? [visualizerFrameScopePlugin(__dirname), compatWebView95CssPlugin()] : []),
       nebbiaStrokesPlugin(),
       devLyricProxyPlugin(),
       commandPinyinPlugin(),

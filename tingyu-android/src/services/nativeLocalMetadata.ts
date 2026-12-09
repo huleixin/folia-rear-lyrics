@@ -136,6 +136,8 @@ export const applyEmbeddedMetadataToSong = (
     if (Number.isFinite(metadata.sampleRate) && metadata.sampleRate! > 0) next.sampleRate = metadata.sampleRate;
     if (Number.isFinite(metadata.bitDepth) && metadata.bitDepth! > 0) next.bitDepth = metadata.bitDepth;
     if (metadata.codec) next.codec = metadata.codec;
+    if (metadata.container) next.container = metadata.container;
+    if (Number.isInteger(metadata.channels) && metadata.channels! > 0) next.channels = metadata.channels;
     if (typeof metadata.lossless === 'boolean') next.lossless = metadata.lossless;
     if (metadata.duration) next.duration = metadata.duration;
     next.embeddedMetadataVersion = EMBEDDED_METADATA_VERSION_NATIVE;
@@ -169,7 +171,7 @@ export const applyEmbeddedMetadataToSong = (
  * 单独抄一份是因为 nativeLocalMetadata 被 localMusicService 依赖，
  * 反向 import 会形成循环；两处对不上时看这个常量即可。
  */
-export const EMBEDDED_METADATA_VERSION_NATIVE = 7;
+export const EMBEDDED_METADATA_VERSION_NATIVE = 8;
 
 /**
  * base64 → 可当 BlobPart 用的字节。

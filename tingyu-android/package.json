@@ -8,8 +8,8 @@
     "email": "chthollyphile@users.noreply.github.com"
   },
   "private": true,
-  "version": "1.5.88",
-  "androidVersionCode": 304,
+  "version": "1.5.311",
+  "androidVersionCode": 527,
   "playbackTestRevision": 3,
   "motionTestRevision": 1,
   "license": "AGPL-3.0",
@@ -22,6 +22,7 @@
     "release:android": "npm run release:bump && npm run build:android:release",
     "release:cli": "node tools/release-cli.mjs",
     "release:status": "node tools/release-cli.mjs status",
+    "release:beta": "node tools/release-cli.mjs release-private-beta",
     "release:prepare": "node tools/release-cli.mjs prepare",
     "release:verify": "node tools/release-cli.mjs verify",
     "release:sync": "node tools/release-cli.mjs sync-manifests",
@@ -62,7 +63,8 @@
     "check:android-ui": "vitest run test/unit/architecture/androidPageOwnership.test.ts",
     "theme:generate": "node dev/build/generateInterfaceThemes.mjs",
     "theme:check": "node dev/build/generateInterfaceThemes.mjs --check",
-    "audit:motion": "node dev/build/auditLiquidMotion.mjs"
+    "audit:motion": "node dev/build/auditLiquidMotion.mjs",
+    "theme:rear": "node dev/build/buildThemePackage.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.4.2",

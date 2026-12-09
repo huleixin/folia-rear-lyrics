@@ -1,4 +1,4 @@
-import type { SubtitleContentMode, Theme, VisualizerMode } from '../types';
+import type { LyricRenderQuality, SubtitleContentMode, SubtitleOverlayLayout, Theme, VisualizerMode } from '../types';
 import type { VisualizerTuningBundle } from '../components/visualizer/tuningRegistry';
 import type { VisualizerBackgroundConfig } from '../components/visualizer/backgrounds/definition';
 // OBS 覆盖层不加载 mods（initModVisualizers 需要 Electron 桥接，web 上是 no-op），
@@ -7,6 +7,7 @@ import { DEFAULT_VISUALIZER_MODE, isBuiltinVisualizerMode } from '../types/visua
 import { decompressConfig } from './appearanceCodec';
 import type { ObsAiConfig } from '../services/gemini';
 import { getWebAiProvider } from '../services/runtimeConfig';
+import { parseSubtitleOverlayLayout } from './lyrics/subtitleOverlayLayout';
 
 // src/utils/obsWebAppearance.ts
 // Parse the OBS URL params (including the appearance cfg shortcode) into the appearance
@@ -48,6 +49,7 @@ export interface ObsWebAppearance {
   hideTranslationSubtitle?: boolean;
   showSubtitleTranslation?: boolean;
   subtitleContentMode?: SubtitleContentMode;
+  subtitleOverlayLayout?: SubtitleOverlayLayout;
   subtitleOverlayBackground?: boolean;
   subtitleUpcomingLyricsBlur?: boolean;
   subtitleOverlayOpacity?: number;
@@ -166,6 +168,7 @@ export function buildObsAppearanceFromShortcode(
     hideTranslationSubtitle: decoded?.hidePlayerTranslationSubtitle,
     showSubtitleTranslation: decoded?.showSubtitleTranslation,
     subtitleContentMode: decoded?.subtitleContentMode,
+    subtitleOverlayLayout: parseSubtitleOverlayLayout(decoded?.subtitleOverlayLayout) ?? undefined,
     subtitleOverlayBackground: decoded?.subtitleOverlayBackground,
     subtitleUpcomingLyricsBlur: decoded?.subtitleUpcomingLyricsBlur,
     subtitleOverlayOpacity: decoded?.subtitleOverlayOpacity,

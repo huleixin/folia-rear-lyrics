@@ -34,10 +34,12 @@ object LxRuntimeHost {
     )
 
     private val lock = Any()
+    private val startup = java.util.concurrent.Semaphore(1)
 
     @Volatile private var appContext: Context? = null
     @Volatile private var installed: Installed? = null
-    @Volatile private var engine: LxScriptEngine? = null
+    @Volatile private var engine: LxSandboxClient? = null
+    private var starting: LxSandboxClient? = null
     @Volatile private var lastError: String? = null
     @Volatile private var initFailedAt = 0L
     @Volatile private var requests = 0
@@ -86,6 +88,7 @@ object LxRuntimeHost {
 
     fun attach(context: Context) {
         appContext = context.applicationContext
+        LxEgress.attach(context)
         LxScriptChain.attach(context.applicationContext)
         synchronized(lock) {
             if (installed == null) installed = read()
@@ -104,7 +107,7 @@ object LxRuntimeHost {
             clear()
             return false
         }
-        if (code.length > 1_048_576) {
+        if (code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) {
             PlaybackDiagnostics.note("lx-install", JSONObject().put("result", "too-large"))
             return false
         }
@@ -116,11 +119,13 @@ object LxRuntimeHost {
                 // 换脚本：正在跑的引擎必须整个废掉，迟到的旧结果一律不要。
                 val stale = engine
                 engine = null
-                if (stale != null) runBlocking { stale.shutdown() }
+                stale?.shutdown()
+                starting?.shutdown()
+                starting = null
                 initFailedAt = 0L
             }
+            write(next)
         }
-        write(next)
         PlaybackDiagnostics.note("lx-install", JSONObject()
             .put("name", next.name.take(32))
             .put("version", next.version)
@@ -135,14 +140,17 @@ object LxRuntimeHost {
             installed = null
             lastError = null
             initFailedAt = 0L
-            if (stale != null) runBlocking { stale.shutdown() }
+            stale?.shutdown()
+            starting?.shutdown()
+            starting = null
+            appContext?.let { File(it.filesDir, DIR).resolve(FILE).delete() }
         }
-        appContext?.let { File(it.filesDir, DIR).resolve(FILE).delete() }
         PlaybackDiagnostics.note("lx-install", JSONObject().put("result", "cleared"))
     }
 
     /** 有没有装脚本（不管引擎有没有起来）。用于决定"要不要尝试"，而不是"能不能成功"。 */
     fun autoDowngrade(): Boolean = try { JSONObject(installed?.policy ?: "{}").optBoolean("autoDowngrade", true) } catch (_: Throwable) { true }
+    fun scriptId(): String = installed?.id.orEmpty()
     fun retries(): Int = try { JSONObject(installed?.policy ?: "{}").optInt("retries", 0).coerceIn(0, 1) } catch (_: Throwable) { 0 }
     fun preferredSource(): String = try { JSONObject(installed?.policy ?: "{}").optString("preferredSource", "").let { if (it == "null") "" else it } } catch (_: Throwable) { "" }
 
@@ -154,12 +162,21 @@ object LxRuntimeHost {
     fun lastInitError(): String? = lastError
 
     /** Validate a candidate without replacing or stopping the active source. */
-    fun validate(code: String, metadata: JSONObject): String {
-        if (code.toByteArray(Charsets.UTF_8).size > 1_048_576) return "音源脚本不能超过 1 MB"
-        val candidate=LxScriptEngine(hooks)
-        return try {runBlocking {candidate.start(code, JSONObject().apply { listOf("name","version","description","author","homepage").forEach { put(it, metadata.optString(it).take(160)) } })}; ""}
-        catch (failure: Throwable) {redact(failure.message ?: failure.javaClass.simpleName)}
-        finally {runBlocking {candidate.shutdown()}}
+    fun validate(context: Context, code: String, metadata: JSONObject, timeoutMs: Long): JSONObject {
+        fun failed(reason: String) = JSONObject().put("valid", false).put("reason", reason)
+        if (code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) return failed("音源脚本不能超过 5 MiB")
+        val candidate = LxSandboxClient(context, hooks)
+        val info = JSONObject().apply { listOf("name","version","description","author","homepage").forEach { put(it, metadata.optString(it).take(160)) } }
+        return try {
+            runBlocking { candidate.start(code, info, timeoutMs.coerceIn(1_000L, 60_000L)) }
+            JSONObject().put("valid", true).put("capabilities", candidate.capabilityDetails).put("updateAlert", candidate.updateAlert)
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            failed("初始化未完成（${timeoutMs.coerceIn(1_000L, 60_000L) / 1000} 秒），请检查音源网络或重试")
+        } catch (failure: Exception) {
+            failed(redact(failure.message ?: failure.javaClass.simpleName))
+        } finally {
+            candidate.shutdown()
+        }
     }
 
     /**
@@ -209,6 +226,13 @@ object LxRuntimeHost {
         return null
     }
 
+    fun wireQualityFor(providerId: String, canonical: String): String {
+        val source = LxPlatform.sourceFor(providerId) ?: return canonical
+        synchronized(lock) {
+            return LxPlatform.wireTypeFor(canonical, engine?.wireQualities?.get(source))
+        }
+    }
+
     /**
      * 后台取地址。调用方是续播编排器的工作线程，这里阻塞等待是刻意的：
      * 解析跑在引擎自己的守护线程上，不占 Media3 回调线程，也不占主线程。
@@ -229,7 +253,7 @@ object LxRuntimeHost {
         val outcome = try {
             runBlocking { withTimeout(remaining + 5_000) { live.request(payload, remaining) } }
         } catch (failure: Throwable) {
-            LxOutcome(false, null, failure.javaClass.simpleName)
+            LxOutcome(false, null, LxFailureInfo.safeDetail(failure.javaClass.simpleName+": "+failure.message))
         }
         if (installed !== script || engine !== live) return LxOutcome(false, null, "音源已更换，旧解析结果已丢弃")
         if (outcome.ok) successes++ else failures++
@@ -251,7 +275,9 @@ object LxRuntimeHost {
             engine = null
             // 下一次播放是全新的一次机会：别让上一次的失败冷却期挡住它。
             initFailedAt = 0L
-            if (live != null) runBlocking { live.shutdown() }
+            live?.shutdown()
+            starting?.shutdown()
+            starting = null
         }
         PlaybackDiagnostics.note("lx-release", JSONObject().put("requests", requests).put("ok", successes))
     }
@@ -280,14 +306,24 @@ object LxRuntimeHost {
 
     // ------------------------------------------------------------------ internals
 
-    private fun ensureEngine(script: Installed, deadlineNs: Long = Long.MAX_VALUE): LxScriptEngine? {
-        synchronized(lock) {
-            if (installed !== script) return null
-            val remaining=minOf(65_000L,(deadlineNs-System.nanoTime())/1_000_000L)
-            if(remaining<=0)return null
-            engine?.let { return it }
-            if (System.currentTimeMillis() - initFailedAt < INIT_COOLDOWN_MS) return null
-            val created = LxScriptEngine(hooks)
+    internal fun borrow(id: String, code: String): LxSandboxClient? {
+        val script = installed ?: return null
+        if (script.id != id || script.code != code) return null
+        return engine?.takeIf { it.started && installed === script }
+    }
+
+    private fun ensureEngine(script: Installed, deadlineNs: Long = Long.MAX_VALUE): LxSandboxClient? {
+        fun remaining() = minOf(65_000L, (deadlineNs - System.nanoTime()) / 1_000_000L)
+        val wait = remaining()
+        if (wait <= 0 || !startup.tryAcquire(wait, java.util.concurrent.TimeUnit.MILLISECONDS)) return null
+        try {
+            val created = synchronized(lock) {
+                if (installed !== script || remaining() <= 0) return null
+                engine?.takeIf { it.started }?.let { return it }
+                if (System.currentTimeMillis() - initFailedAt < INIT_COOLDOWN_MS) return null
+                val context = appContext ?: return null
+                LxSandboxClient(context, hooks).also { starting = it }
+            }
             val info = JSONObject()
                 .put("name", script.name)
                 .put("version", script.version)
@@ -295,17 +331,31 @@ object LxRuntimeHost {
                 .put("author", script.author)
                 .put("homepage", script.homepage)
             return try {
-                runBlocking { created.start(script.code, info, remaining) }
-                lastError = null
-                engine = created
-                created
-            } catch (failure: Throwable) {
-                lastError = redact(failure.message ?: failure.javaClass.simpleName).take(160)
-                initFailedAt = System.currentTimeMillis()
-                runBlocking { created.shutdown() }
-                PlaybackDiagnostics.note("lx-init-failed", JSONObject().put("reason", lastError))
+                runBlocking { created.start(script.code, info, remaining().coerceAtLeast(1)) }
+                synchronized(lock) {
+                    if (installed !== script || starting !== created || !created.started) {
+                        created.shutdown()
+                        return null
+                    }
+                    lastError = null
+                    engine = created
+                    created
+                }
+            } catch (failure: Exception) {
+                created.shutdown()
+                synchronized(lock) {
+                    if (installed === script && starting === created) {
+                        lastError = redact(failure.message ?: failure.javaClass.simpleName).take(160)
+                        initFailedAt = System.currentTimeMillis()
+                        PlaybackDiagnostics.note("lx-init-failed", JSONObject().put("reason", lastError))
+                    }
+                }
                 null
+            } finally {
+                synchronized(lock) { if (starting === created) starting = null }
             }
+        } finally {
+            startup.release()
         }
     }
 
@@ -336,7 +386,7 @@ object LxRuntimeHost {
             if (!file.exists()) return null
             val payload = JSONObject(file.readText())
             val code = payload.optString("code", "")
-            if (code.isBlank()) null else Installed(
+            if (code.isBlank() || code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) null else Installed(
                 payload.optString("id", ""),
                 payload.optString("name", ""),
                 payload.optString("version", ""),

@@ -117,6 +117,25 @@ describe('nativeMinimalQueue', () => {
         expect(h.onMoveSong).not.toHaveBeenCalled();
     });
 
+    it('removes the selected duplicate only while the same queue snapshot is current', () => {
+        const open = vi.fn<(track: never, remove: () => boolean) => void>();
+        const h = handlers({ onSongOperations: open });
+        registerNativeQueue(h);
+        const queue = [song('a', 'one'), song('a', 'duplicate')];
+        setQueue(queue);
+        const version = readNativeQueue('')!.v;
+        expect(runNativeQueueAction('songOperations', version * 1e4 + 1)).toBe(true);
+        expect(open.mock.calls[0][0]).toBe(queue[1]);
+        expect(open.mock.calls[0][1]()).toBe(true);
+        expect(h.onRemoveSong).toHaveBeenCalledWith(1);
+        h.onRemoveSong.mockClear();
+        setQueue([queue[1], queue[0]]);
+        expect(open.mock.calls[0][1]()).toBe(false);
+        expect(runNativeQueueAction('songOperations', version * 1e4 + 1)).toBe(false);
+        expect(h.onRemoveSong).not.toHaveBeenCalled();
+        expect(open).toHaveBeenCalledTimes(1);
+    });
+
     it('drops out-of-range and unknown actions instead of throwing', () => {
         registerNativeQueue(handlers());
         setQueue([song('a', 'one')]);

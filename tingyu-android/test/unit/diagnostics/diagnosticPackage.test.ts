@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     collectDiagnosticMetadata,
     collectDiagnosticPerformance,
+    exportDiagnosticPackage,
     formatFeedbackText,
     scrubReportForPackage,
 } from '../../../src/services/diagnostics/diagnosticPackage';
@@ -61,5 +62,38 @@ describe('diagnosticPackage', () => {
         expect(scrubbed).toContain('uinTail=redacted');
         expect(scrubbed).not.toContain('token=abc');
         expect(scrubbed).toContain('token=redacted');
+    });
+
+    it('passes non-empty metadata object and native build version fields to exportDiagnosticPackage', async () => {
+        const exportMock = vi.fn(async () => ({ name: 'tingyu-diagnostic-test.zip', bytes: 1024, entries: ['metadata.json'] }));
+        const origWindow = (globalThis as any).window;
+        (globalThis as any).window = {
+            ...(origWindow || {}),
+            Capacitor: {
+                Plugins: {
+                    FoliaNative: {
+                        diagnosticSession: async () => ({
+                            sessionId: 'sess-1',
+                            versionName: '1.5.166',
+                            versionCode: 382,
+                            buildId: '1.5.166@abc123',
+                        }),
+                        exportDiagnosticPackage: exportMock,
+                    },
+                },
+            },
+        };
+        try {
+            const out = await exportDiagnosticPackage({ category: 'playback', description: 'usb', includeDiagnostics: false, screenshots: [] }, 'T');
+            expect(out.status).toBe('shared');
+            expect(exportMock).toHaveBeenCalledTimes(1);
+            const payload = (exportMock.mock.calls as any[][])[0][0] as { metadata: Record<string, any> };
+            expect(typeof payload.metadata).toBe('object');
+            expect(payload.metadata.app?.versionCode).toBe(382);
+            expect(payload.metadata.app?.nativeVersionName).toBe('1.5.166');
+            expect(payload.metadata.app?.buildId).toBe('1.5.166@abc123');
+        } finally {
+            (globalThis as any).window = origWindow;
+        }
     });
 });

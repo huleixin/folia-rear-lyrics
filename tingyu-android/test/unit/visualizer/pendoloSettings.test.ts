@@ -44,4 +44,25 @@ describe('Pendolo settings', () => {
         expect(useVisualizerSettingsStore.getState().pendoloTuning.enableLineGlow).toBe(false);
         expect(JSON.parse(storage.getItem('pendolo_tuning') ?? '{}').enableLineGlow).toBe(false);
     });
+
+    it('updates and persists mirror, tilt, parallax, and hub view tuning', () => {
+        useVisualizerSettingsStore.getState().handleSetPendoloTuning({
+            mirrorLayout: true,
+            tiltDeg: 40,
+            tiltAxisDeg: -10,
+            parallaxDepth: 1.65,
+            hubView: true,
+            hubViewHeight: 1.8,
+            hubViewBack: 0.9,
+        });
+
+        const tuning = useVisualizerSettingsStore.getState().pendoloTuning;
+        expect(tuning.mirrorLayout).toBe(true);
+        expect(tuning.tiltDeg).toBe(40);
+        expect(tuning.tiltAxisDeg).toBe(-10);
+        expect(tuning.parallaxDepth).toBe(1.65);
+        expect(tuning.hubView).toBe(true);
+        expect(tuning.hubViewHeight).toBe(1.8);
+        expect(tuning.hubViewBack).toBe(0.9);
+    });
 });

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type React from 'react';
-import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type PlaybackContext, type ReplayGainMode, type SongResult } from '../types';
+import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type PlaybackContext, type ReplayGainInfo, type ReplayGainMode, type SongResult } from '../types';
+import type { PlaybackRoute } from '../types/hifi';
 import { createCoverUrlResolver } from '../components/app/playback/createCoverUrlResolver';
 import { describeLyricsShape, noteLyricsDiagnostic } from '../utils/lyricsDiagnostics';
 import { shufflePlayback } from '../services/shufflePlayback';
@@ -44,11 +45,14 @@ type PlaybackStoreState = {
     cachedCoverUrl: string | null;
     duration: number;
     playerState: PlayerState;
+    isLoadingToPlay: boolean;
     currentLineIndex: number;
     playQueue: SongResult[];
     activePlaybackContext: PlaybackContext;
     isFmMode: boolean;
+    playbackRoute: PlaybackRoute;
     replayGainMode: ReplayGainMode;
+    resolvedReplayGain: { songKey: string; info?: ReplayGainInfo } | null;
     lyricTimelineOffsetMs: number;
     /**
      * The picture frozen on the outgoing track for the length of a blend.
@@ -66,11 +70,15 @@ type PlaybackStoreState = {
     setCachedCoverUrl: SetState<string | null>;
     setDuration: SetState<number>;
     setPlayerState: SetState<PlayerState>;
+    startLoadingToPlay: () => void;
+    endLoadingToPlay: () => void;
     setCurrentLineIndex: SetState<number>;
     setPlayQueue: SetState<SongResult[]>;
     setActivePlaybackContext: SetState<PlaybackContext>;
     setIsFmMode: SetState<boolean>;
+    setPlaybackRoute: SetState<PlaybackRoute>;
     setReplayGainMode: SetState<ReplayGainMode>;
+    setResolvedReplayGain: (resolved: { songKey: string; info?: ReplayGainInfo } | null) => void;
     setLyricTimelineOffsetMs: SetState<number>;
     setTransitionDisplay: SetState<TransitionDisplay | null>;
 };
@@ -94,11 +102,14 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     cachedCoverUrl: null,
     duration: 0,
     playerState: PlayerState.IDLE,
+    isLoadingToPlay: false,
     currentLineIndex: -1,
     playQueue: [],
     activePlaybackContext: 'main',
     isFmMode: false,
+    playbackRoute: 'web',
     replayGainMode: readStoredReplayGainMode(),
+    resolvedReplayGain: null,
     lyricTimelineOffsetMs: 0,
     transitionDisplay: null,
 
@@ -121,7 +132,9 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     setActiveLocalLyricsSource: (next) => set({ activeLocalLyricsSource: resolve(next, get().activeLocalLyricsSource) }),
     setCachedCoverUrl: (next) => set({ cachedCoverUrl: resolve(next, get().cachedCoverUrl) }),
     setDuration: (next) => set({ duration: resolve(next, get().duration) }),
-    setPlayerState: (next) => set({ playerState: resolve(next, get().playerState) }),
+    setPlayerState: (next) => set({ playerState: resolve(next, get().playerState), isLoadingToPlay: false }),
+    startLoadingToPlay: () => set({ playerState: PlayerState.IDLE, isLoadingToPlay: true }),
+    endLoadingToPlay: () => set({ isLoadingToPlay: false }),
     setCurrentLineIndex: (next) => set({ currentLineIndex: resolve(next, get().currentLineIndex) }),
     setPlayQueue: (next) => {
         const queue = resolve(next, get().playQueue);
@@ -138,7 +151,9 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
         shufflePlayback.setSuspended(fm || get().activePlaybackContext === 'stage');
         set({ isFmMode: fm });
     },
+    setPlaybackRoute: (next) => set({ playbackRoute: resolve(next, get().playbackRoute) }),
     setReplayGainMode: (next) => set({ replayGainMode: resolve(next, get().replayGainMode) }),
+    setResolvedReplayGain: (resolved) => set({ resolvedReplayGain: resolved }),
     setLyricTimelineOffsetMs: (next) => set({ lyricTimelineOffsetMs: resolve(next, get().lyricTimelineOffsetMs) }),
     setTransitionDisplay: (next) => set({ transitionDisplay: resolve(next, get().transitionDisplay) }),
 }));
@@ -160,6 +175,7 @@ export const setCurrentLineIndex: SetState<number> = (next) => usePlaybackStore.
 export const setPlayQueue: SetState<SongResult[]> = (next) => usePlaybackStore.getState().setPlayQueue(next);
 export const setActivePlaybackContext: SetState<PlaybackContext> = (next) => usePlaybackStore.getState().setActivePlaybackContext(next);
 export const setIsFmMode: SetState<boolean> = (next) => usePlaybackStore.getState().setIsFmMode(next);
+export const setPlaybackRoute: SetState<PlaybackRoute> = (next) => usePlaybackStore.getState().setPlaybackRoute(next);
 export const setReplayGainMode: SetState<ReplayGainMode> = (next) => usePlaybackStore.getState().setReplayGainMode(next);
 export const setLyricTimelineOffsetMs: SetState<number> = (next) => usePlaybackStore.getState().setLyricTimelineOffsetMs(next);
 export const setTransitionDisplay: SetState<TransitionDisplay | null> = (next) => usePlaybackStore.getState().setTransitionDisplay(next);

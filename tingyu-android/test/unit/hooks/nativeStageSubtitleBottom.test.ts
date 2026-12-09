@@ -38,8 +38,13 @@ it('follows the control translation then stops four dp above the bottom safe are
 it('clears on rotation and unmount and removes its listener', async () => {
     await act(async () => root.render(h(Probe)));
     expect(nativeLandscapeSubtitleBottom.get()).toBe(122);
+    receive({ ...shown, width: 393, height: 852 });
+    // The bridge can update before the Chromium viewport changes. Wait for matching geometry.
+    expect(nativeLandscapeSubtitleBottom.get()).toBe(122);
     vi.stubGlobal('innerWidth', 393); vi.stubGlobal('innerHeight', 852);
     window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('resize'));
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     expect(nativeLandscapeSubtitleBottom.get()).toBe(-1);
     await act(async () => root.render(null));
     expect(bridge.remove).toHaveBeenCalledOnce();

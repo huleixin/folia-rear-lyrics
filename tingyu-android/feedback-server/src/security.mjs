@@ -18,6 +18,14 @@ export async function limitedJson(req,limit){if(!req.headers.get('Content-Type')
     const buf=new Uint8Array(n);let offset=0;for(const c of chunks){buf.set(c,offset);offset+=c.length;}try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buf));}catch{throw Error('invalid_json');}}finally{reader.releaseLock();}}
 export async function ipKey(req,env){return (await hmac((req.headers.get('CF-Connecting-IP')??'local')+'|'+Math.floor(Date.now()/86400000),env.FEEDBACK_READ_TOKEN)).slice(0,32);}
 export async function rate(env,key,limit,ttl){return !!await env.DB.prepare('INSERT INTO counters(key,value,expires_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET value=value+1 WHERE value < ? RETURNING value').bind(key,Date.now()+ttl,limit).first();}
+export async function edgeRate(env, scope, key, limit) {
+  const binding = limit === 60 ? env.EDGE_RATE_60 : limit === 90 ? env.EDGE_RATE_90 : env.EDGE_RATE_120;
+  if (binding) {
+    try { return (await binding.limit({ key: `${scope}:${key}` })).success; }
+    catch { /* Preserve admission control during a binding incident. */ }
+  }
+  return rate(env, `${scope}:${key}:${Math.floor(Date.now() / 60_000)}`, limit, 120_000);
+}
 export async function globalAdmission(env,kind,limit){return rate(env,'global:'+kind+':'+Math.floor(Date.now()/86400000),limit,172800000);}
 export async function challenge(req,env){if(env.UPLOADS_ENABLED!=='true'||(await env.DB.prepare("SELECT value FROM settings WHERE key='uploads_enabled'").first())?.value!=='true')return json({error:'uploads_paused'},503);
   if(!await globalAdmission(env,'challenge',2000)||!await rate(env,'challenge:'+await ipKey(req,env)+':'+Math.floor(Date.now()/3600000),120,7200000))return json({error:'rate_limit'},429);

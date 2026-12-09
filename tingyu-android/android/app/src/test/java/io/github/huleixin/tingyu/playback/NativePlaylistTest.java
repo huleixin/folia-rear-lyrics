@@ -181,4 +181,158 @@ public class NativePlaylistTest {
         assertTrue(snapshot.contains("\"size\":2"));
         assertNotNull(NativePlaylist.get().at(1));
     }
+
+    @Test public void manualPreviousSurvivesAutoAdvanceWithoutBrowserSync() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(8), NativePlaylist.Mode.SEQUENCE, false, 0, "test");
+        for (int i = 0; i < 7; i++) p.observeCurrent("song-" + i, true);
+        assertEquals("song-5", p.manualTarget("song-6", true).songKey);
+        assertEquals("song-4", p.manualTarget("song-5", true).songKey);
+        assertEquals("song-6", p.manualTarget("song-5", false).songKey);
+        assertNull(p.manualTarget("song-0", true));
+    }
+    @Test public void manualRepeatOneNavigationRetainsAdjacentTrackSemantics() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(3), NativePlaylist.Mode.REPEAT_ONE, false, 0, "test");
+        assertEquals("song-0", p.manualTarget("song-1", true).songKey);
+        assertEquals("song-2", p.manualTarget("song-1", false).songKey);
+        assertEquals(NativePlaylist.Outcome.REPEAT_CURRENT, p.advance("song-1").outcome);
+    }
+    @Test public void manualLoopBoundaryWrapsAndShuffleRetainsActualHistory() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(3), NativePlaylist.Mode.LOOP_ALL, true, 0, "test");
+        assertEquals("song-2", p.manualTarget("song-0", true).songKey);
+        p.replace(list(5), NativePlaylist.Mode.SHUFFLE, false, 0, "test");
+        p.observeCurrent("song-1", true); p.observeCurrent("song-4", true); p.observeCurrent("song-2", true);
+        assertEquals("song-4", p.manualTarget("song-2", true).songKey);
+        p.observeCurrent("song-4", false);
+        assertEquals("song-1", p.manualTarget("song-4", true).songKey);
+        assertEquals("song-2", p.manualTarget("song-4", false).songKey);
+    }
+    @Test public void previousDoesNotCommitAnUnrelatedForecastShuffleRound() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(5), NativePlaylist.Mode.SHUFFLE, true, 0, "test");
+        String forecast = p.advance("song-4").track.songKey;
+        p.observeCurrent(forecast, true);
+        p.observeCurrent("song-4", true);
+        String order = p.orderKeys().toString();
+        assertFalse(p.observeCurrent(forecast, false, true));
+        assertEquals(order, p.orderKeys().toString());
+    }
+
+    @Test public void shuffleAtBeginningNeverInventsPlayedSongsFromTheForecast() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(8), NativePlaylist.Mode.SHUFFLE, true, 0, "test");
+        p.observeCurrent("song-5", true);
+        assertNull("unplayed shuffled prefix is not previous history", p.manualTarget("song-5", true));
+    }
+
+    @Test public void fullLogicalQueueIsIndependentOfTheTwoItemPlaybackWindow() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(9), NativePlaylist.Mode.SEQUENCE, false, 0, "test");
+        String key = "song-0";
+        p.observeCurrent(key);
+        for (int i = 1; i <= 3; i++) { // background auto-advance, no browser
+            key = p.advance(key).track.songKey;
+            p.observeCurrent(key);
+        }
+        for (int i = 4; i <= 8; i++) {
+            key = p.manualTarget(key, false).songKey;
+            assertEquals("song-" + i, key); p.observeCurrent(key, false);
+        }
+        for (int i = 7; i >= 0; i--) {
+            key = p.manualTarget(key, true).songKey;
+            assertEquals("song-" + i, key); p.observeCurrent(key, false, true);
+        }
+        for (int i = 0; i < 8; i++) {
+            String next = p.manualTarget(key, false).songKey;
+            p.observeCurrent(next, false);
+            assertEquals(key, p.manualTarget(next, true).songKey);
+            p.observeCurrent(key, false, true);
+            key = p.manualTarget(key, false).songKey; p.observeCurrent(key, false);
+        }
+    }
+
+    @Test public void shuffleCursorDistinguishesRepeatedIdentitiesAndDelayedLastCommand() {
+        NativePlaylist p = NativePlaylist.get();
+        // Real listening history after two rounds; the same song can occur twice.
+        List<String> heard = java.util.Arrays.asList("song-0","song-3","song-1","song-3","song-2","song-5");
+        p.replace(list(8),NativePlaylist.Mode.SHUFFLE,true,0,"browser",track("2"),false,
+                "song-5",heard,5);
+        NativePlaylist.Position pos = null;
+        for (int i=4;i>=1;i--) {
+            pos=p.plan("song-5",pos,true); assertEquals(heard.get(i),pos.track.songKey);
+            assertEquals(i,pos.history);
+        }
+        // Only the final async resolution is audible; its occurrence, not just its ID, is committed.
+        p.observeCurrent(pos.track.songKey,false,true,pos);
+        assertEquals(1,p.snapshot().optInt("historyCursor"));
+        assertEquals("song-0",p.manualTarget("song-3",true).songKey);
+        assertEquals("song-1",p.manualTarget("song-3",false).songKey);
+        assertEquals("song-1",p.advance("song-3").track.songKey);
+        assertEquals("song-2",p.lookahead("song-3",3).songKey);
+        // Old foreground cursor cannot overwrite a now-established native history.
+        p.replace(list(8),NativePlaylist.Mode.SHUFFLE,true,0,"browser",track("2"),false,
+                "song-5",heard,5);
+        assertEquals(1,p.snapshot().optInt("historyCursor"));
+        assertTrue(p.staleSnapshot("song-5","song-3",list(8)));
+        assertFalse(p.staleSnapshot("song-3","song-3",list(8)));
+        for (int i=2;i<heard.size();i++) {
+            pos=p.plan(heard.get(i-1),null,false);
+            assertEquals(heard.get(i),pos.track.songKey);
+            p.observeCurrent(pos.track.songKey,false,false,pos); assertEquals(i,p.snapshot().optInt("historyCursor"));
+        }
+    }
+
+    @Test public void fastUnresolvedCommandsAdvanceThenReverseWithoutRecordingUnheardSongs() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(9),NativePlaylist.Mode.SHUFFLE,false,0,"browser");
+        p.observeCurrent("song-1");
+        NativePlaylist.Position b=p.plan("song-1",null,false);
+        NativePlaylist.Position c=p.plan("song-1",b,false);
+        NativePlaylist.Position d=p.plan("song-1",c,false);
+        assertEquals("song-4",d.track.songKey);
+        NativePlaylist.Position reverse=p.plan("song-1",d,true);
+        assertEquals("song-3",reverse.track.songKey);
+        p.observeCurrent("song-3",false,reverse.backwards,reverse);
+        assertEquals("song-1",p.manualTarget("song-3",true).songKey);
+        assertEquals(2,p.snapshot().optInt("historySize"));
+        assertEquals("song-4",p.manualTarget("song-3",false).songKey);
+        List<NativePlaylist.Track> edited=list(9); java.util.Collections.reverse(edited);
+        p.replace(edited,NativePlaylist.Mode.SHUFFLE,false,0,"browser");
+        assertFalse("late resolution cannot commit against a different logical order",p.valid(d));
+    }
+
+    @Test public void anchoredPreviousIsConsumedOnceAndNeverBecomesAPingPong() {
+        NativePlaylist p = NativePlaylist.get();
+        p.replace(list(8),NativePlaylist.Mode.SHUFFLE,true,0,"browser",track("1"),false,
+                "song-5",java.util.Collections.emptyList(),-1);
+        p.observeCurrent("song-5");
+        NativePlaylist.Position prev=p.plan("song-5",null,true);
+        assertEquals("song-1",prev.track.songKey);
+        p.observeCurrent("song-1",false,true,prev);
+        assertNull(p.manualTarget("song-1",true));
+        assertEquals("song-5",p.manualTarget("song-1",false).songKey);
+    }
+
+    @Test public void forwardToPreviouslyHeardSongIsANewVisitNotAnImplicitBack() {
+        NativePlaylist p=NativePlaylist.get();
+        p.replace(list(8),NativePlaylist.Mode.SHUFFLE,false,0,"test");
+        p.observeCurrent("song-3"); p.observeCurrent("song-2"); // a real skip or round boundary
+        String key="song-2";
+        for(int i=3;i<8;i++) {
+            NativePlaylist.Position pos=p.plan(key,null,false);
+            assertEquals("song-"+i,pos.track.songKey);
+            key=pos.track.songKey;
+            p.observeCurrent(key,false,false,pos);
+        }
+    }
+    @Test public void staleResultCannotCommitEvenWhenCurrentIdReturnsToSameTrack() {
+        NativePlaylist p=NativePlaylist.get();
+        p.replace(list(8),NativePlaylist.Mode.SHUFFLE,false,0,"test");
+        p.observeCurrent("song-2");
+        NativePlaylist.Position late=p.plan("song-2",null,false);
+        p.observeCurrent("song-5");p.observeCurrent("song-2");
+        assertFalse(p.valid(late));
+    }
 }

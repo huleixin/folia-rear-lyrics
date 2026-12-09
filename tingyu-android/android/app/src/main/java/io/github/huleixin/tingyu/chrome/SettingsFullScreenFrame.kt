@@ -1,6 +1,5 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -9,8 +8,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -18,34 +22,78 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // SettingsFullScreenFrame.kt: existing top-glass page chrome for native lyrics and support.
-@Composable internal fun SettingsFullScreenFrame(theme:TyPanelTheme,title:String,subtitle:String,onClose:()->Unit,content:@Composable ColumnScope.()->Unit){
-    BackHandler{onClose()}
+@Composable internal fun SettingsFullScreenFrame(
+    theme:TyPanelTheme,
+    title:String,
+    subtitle:String,
+    onClose:()->Unit,
+    splitPane:Boolean=false,
+    showBack:Boolean=!splitPane,
+    scrollResetKey:Any?=null,
+    predictiveBack:Boolean=true,
+    ownsBack:Boolean=true,
+    actions:@Composable RowScope.()->Unit={},
+    content:@Composable ColumnScope.()->Unit,
+){
+    SettingsBackHandler(enabled = ownsBack && (!splitPane || showBack) && !LocalWebOverlayActive.current, predictive = predictiveBack){onClose()}
     val colors=LocalInterfacePalette.current.settingsBackgrounds
     val density=LocalDensity.current
     val safe=LocalSettingsSafeInsets.current
-    val top=safe?.top?:WindowInsets.safeDrawing.getTop(density)/density.density
-    val bottom=safe?.bottom?:WindowInsets.safeDrawing.getBottom(density)/density.density
-    val glass=rememberTyTopGlassState(estimateHeaderBottomDp=top+96f)
-    Box(Modifier.fillMaxSize().testTag("native-settings-fullscreen").pointerInput(Unit){detectTapGestures(onTap={})}){
-        TyTopGlassContentLayer(glass,colors,null,null,Modifier.fillMaxSize()){
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()){
+    val top = safe?.top ?: (WindowInsets.safeDrawing.getTop(density) / density.density)
+    val hostBottom = with(density) { LocalNativePageBottomPx.current.toDp() }
+    val bottom = safe?.bottom ?: (WindowInsets.safeDrawing.getBottom(density) / density.density)
+    val bottomClearance = if (splitPane) maxOf(hostBottom, (bottom + if (LocalPadWindow.current.expanded) 96f else 36f).dp) else (bottom + 24).dp
+    val topBarPad = (top + if (splitPane && LocalPadWindow.current.shortWindow) 14 else 16).dp
+    val glass = rememberTyTopGlassState(estimateHeaderBottomDp = topBarPad.value + 76f)
+    val scroll = rememberScrollState()
+    val isScrolled by remember(scroll) { derivedStateOf { scroll.value > 0 } }
+    LaunchedEffect(scrollResetKey) { if (scrollResetKey != null) scroll.scrollTo(0) }
+    Box(Modifier.fillMaxSize().testTag(if(splitPane)"native-settings-split-frame" else "native-settings-fullscreen").let{if(splitPane)it else it.pointerInput(Unit){detectTapGestures(onTap={})}}){
+        TyTopGlassContentLayer(glass,colors,null,null,Modifier.fillMaxSize(),lightweight=true){
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).imePadding()){
                 Spacer(Modifier.height(glass.contentTop))
-                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.TopCenter){
-                    Column(Modifier.widthIn(max=1040.dp).fillMaxWidth().padding(horizontal=22.dp,vertical=12.dp),content=content)
+                val maxDetailWidth = if (splitPane) LocalPadWindow.current.settingsDetailMaxWidth.dp else 1040.dp
+                Box(Modifier.fillMaxWidth(),contentAlignment=if(splitPane)Alignment.TopStart else Alignment.TopCenter){
+                    Column(Modifier.widthIn(max=maxDetailWidth).fillMaxWidth().padding(horizontal=22.dp,vertical=12.dp),content=content)
                 }
-                Spacer(Modifier.height((bottom+24).dp))
+                Spacer(Modifier.height(bottomClearance))
             }
         }
-        TyTopGlassSurface(glass,colors)
+        TyTopGlassSurface(glass,colors,blurAllowed=isScrolled,lightweight=true)
         TyTopGlassForeground{
-            Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=(top+16).dp,bottom=16.dp)
-                .onGloballyPositioned{glass.reportHeader(it.positionInWindow().y,it.size.height)},verticalAlignment=Alignment.CenterVertically){
-                ChromeButton("返回",onClick=onClose){PageIcon("chevron-left",theme.text,Modifier.size(24.dp))}
-                Column(Modifier.weight(1f).padding(horizontal=10.dp)){
-                    Text(title,color=theme.text,fontSize=22.sp)
-                    if(subtitle.isNotBlank())Text(subtitle,color=theme.muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))
-                }
+            NativeSecondaryPageHeader(theme, title, subtitle, onClose, showBack, Modifier.padding(top = topBarPad),
+                onPositioned = { coords -> glass.reportHeader(coords.positionInWindow().y, coords.size.height) },
+                actions = actions)
+        }
+    }
+}
+
+
+@Composable
+internal fun NativeSecondaryPageHeader(
+    theme: TyPanelTheme,
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    showBack: Boolean = true,
+    modifier: Modifier = Modifier,
+    onPositioned: ((LayoutCoordinates) -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier.fillMaxWidth().padding(start = if (showBack) 16.dp else 22.dp, end = 22.dp, bottom = 16.dp)
+            .then(onPositioned?.let { Modifier.onGloballyPositioned(it) } ?: Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showBack) ChromeButton("返回", onClick = onBack) {
+            PageIcon("chevron-left", theme.text, Modifier.size(24.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = if (showBack) 10.dp else 0.dp, end = 10.dp)) {
+            Text(title, color = theme.text, fontSize = 22.sp)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = theme.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
             }
         }
+        actions()
     }
 }

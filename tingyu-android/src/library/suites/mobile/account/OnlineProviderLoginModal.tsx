@@ -1,9 +1,13 @@
 import { useLiquidReduced } from '../../../../components/shared/useLiquidReduced';
 import { TY_DURATION, TY_SPRING } from '../../../../components/shared/motionTokens';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, ClipboardCopy, Loader2, RotateCcw, ServerCog, X } from 'lucide-react';
 import { motion } from 'framer-motion';
 import QrLoginFailureHelp, { type QrLoginFailureHelpProps } from './QrLoginFailureHelp';
+import { OnlineProviderError, type OnlineProviderId, type ProviderLoginForm } from '../../../../types/onlineMusic';
+import type { LibraryLoginCompletion } from '../../../core/contracts/account';
+import { fnMusicBridgeStatus } from '../../../../services/onlineMusic/fnmusic/fnmusicTransport';
 
 // src/library/suites/mobile/account/OnlineProviderLoginModal.tsx
 // 扫码登录弹窗。平时是窄的单栏：二维码、状态行、重试 / 重启；登录失败后变成两栏，失败帮助（简单办法、自检、
@@ -44,17 +48,24 @@ type DiagnosticsEntryProps = {
     buildReport: () => Promise<string>;
 };
 
+type FormLoginProps = {
+    providerId: OnlineProviderId;
+    form: ProviderLoginForm;
+    onSubmitForm: (values: Record<string, string>) => Promise<LibraryLoginCompletion>;
+};
+
 type OnlineProviderLoginModalProps = {
     title: string;
     note: string;
     qrCodeImg: string;
     statusText: string;
-    state: 'idle' | 'loading' | 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error';
+    state: 'idle' | 'form' | 'loading' | 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error';
     retryLabel: string;
     closeLabel: string;
     /** 后端冷却中：重试按钮照常出现但不可点（状态行说明还要等多久），冷却结束后恢复。 */
     retryDisabled?: boolean;
     loginMethods?: LoginMethodsProps;
+    formLogin?: FormLoginProps;
     backendFailure?: BackendFailureProps;
     // 常驻诊断入口；不传就不显示。与 failureHelp 同时存在时由 failureHelp 承担复制，避免重复。
     diagnosticsEntry?: DiagnosticsEntryProps;
@@ -74,14 +85,56 @@ const OnlineProviderLoginModal = ({
     closeLabel,
     retryDisabled = false,
     loginMethods,
+    formLogin,
     backendFailure,
     diagnosticsEntry,
     failureHelp,
     onRetry,
     onClose,
 }: OnlineProviderLoginModalProps) => {
+    const { t } = useTranslation();
     const reduced = useLiquidReduced();
     const [diagCopyState, setDiagCopyState] = useState<'idle' | 'working' | 'copied' | 'failed'>('idle');
+    const [formValues, setFormValues] = useState<Record<string, string>>({});
+    const [formBusy, setFormBusy] = useState(false);
+    const [formErrorKey, setFormErrorKey] = useState<string | null>(null);
+    const mountedRef = useRef(true);
+    useEffect(() => () => { mountedRef.current = false; }, []);
+    useEffect(() => {
+        if (!formLogin || formLogin.providerId !== 'fnmusic') return;
+        let cancelled = false;
+        void fnMusicBridgeStatus().then(status => {
+            if (cancelled || !status) return;
+            setFormValues(prev => ({
+                base: prev.base || status.base || '',
+                username: prev.username || status.username || '',
+                password: prev.password || '',
+            }));
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [formLogin?.providerId]);
+
+    const handleFormSubmit = async () => {
+        if (!formLogin || formBusy) return;
+        const canSubmit = formLogin.form.fields.every(field => !field.required || Boolean((formValues[field.key] ?? '').trim()));
+        if (!canSubmit) return;
+        setFormBusy(true);
+        setFormErrorKey(null);
+        try {
+            const completion = await formLogin.onSubmitForm(formValues);
+            if (!mountedRef.current) return;
+            if (completion.outcome === 'refresh-failed') {
+                setFormErrorKey('login.formLoggedInRefreshFailed');
+            }
+        } catch (error) {
+            console.warn('[FormLogin] login failed:', error);
+            if (!mountedRef.current) return;
+            const code = error instanceof OnlineProviderError ? error.code : null;
+            setFormErrorKey(code ? formLogin.form.errorKeys?.[code] ?? 'login.formErrorUnknown' : 'login.formErrorUnknown');
+        } finally {
+            if (mountedRef.current) setFormBusy(false);
+        }
+    };
     const copyDiagnostics = async () => {
         if (!diagnosticsEntry) return;
         setDiagCopyState('working');
@@ -111,9 +164,15 @@ const OnlineProviderLoginModal = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0 : TY_DURATION.panelExit }}
-            className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl p-4"
+            className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl"
             data-folia-keyboard-window="true"
-            style={{ position: 'fixed', padding: 16 }}
+            style={{
+                position: 'fixed',
+                paddingTop: 'max(16px, var(--folia-main-inset-top, 0px))',
+                paddingBottom: 'max(16px, var(--folia-main-inset-bottom, 0px))',
+                paddingLeft: 'max(16px, var(--folia-main-inset-left, 0px))',
+                paddingRight: 'max(16px, var(--folia-main-inset-right, 0px))',
+            }}
             role="dialog"
             aria-modal="true"
             aria-label={title}
@@ -124,8 +183,12 @@ const OnlineProviderLoginModal = ({
                 exit={{ scale: 0.92, opacity: 0, y: 12 }}
                 transition={reduced ? { duration: 0 } : TY_SPRING.panel}
                 // 失败后加宽成两栏；矮窗口里放不下时在卡片内滚动，而不是被上下裁掉。
-                className={`bg-zinc-900/90 border border-white/10 p-8 rounded-3xl w-full max-h-full overflow-y-auto text-center relative shadow-2xl ${twoColumns ? 'max-w-3xl' : 'max-w-sm'}`}
-                style={{maxWidth:twoColumns?768:384,maxHeight:'calc(100dvh - 32px)',boxSizing:'border-box'}}
+                className={`bg-zinc-900/90 border border-white/10 p-6 sm:p-8 rounded-3xl w-full max-h-full overflow-y-auto text-center relative shadow-2xl ${twoColumns ? 'max-w-3xl' : 'max-w-sm'}`}
+                style={{
+                    maxWidth: twoColumns ? 768 : 384,
+                    maxHeight: 'calc(100dvh - max(32px, var(--folia-main-inset-top, 0px) + var(--folia-main-inset-bottom, 0px) + 16px))',
+                    boxSizing: 'border-box',
+                }}
             >
                 <button
                     type="button"
@@ -137,6 +200,54 @@ const OnlineProviderLoginModal = ({
                     <X size={16} />
                 </button>
                 <h3 className="text-lg font-bold mb-6" style={{ color: 'var(--text-primary)' }}>{title}</h3>
+                {state === 'form' && formLogin ? (
+                    <div className="w-full text-left">
+                        {formLogin.form.noteKey && (
+                            <p className="text-xs leading-relaxed opacity-70 mb-4" style={{ color: 'var(--text-secondary)' }}>
+                                {t(formLogin.form.noteKey)}
+                            </p>
+                        )}
+                        {formLogin.form.fields.map(field => (
+                            <label key={field.key} className="block mb-3 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                <span>{field.labelKey ? t(field.labelKey) : (field.label ?? field.key)}</span>
+                                <input
+                                    type={field.type === 'text' ? 'text' : field.type}
+                                    value={formValues[field.key] ?? ''}
+                                    onChange={e => setFormValues(prev => ({ ...prev, [field.key]: e.target.value }))}
+                                    placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder}
+                                    disabled={formBusy}
+                                    className="mt-1.5 w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 text-sm outline-none focus:border-cyan-400"
+                                    style={{ color: 'var(--text-primary)' }}
+                                />
+                            </label>
+                        ))}
+                        {formErrorKey && (
+                            <div className="mt-3 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-medium text-red-300">
+                                {t(formErrorKey)}
+                            </div>
+                        )}
+                        <div className="mt-5 flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                disabled={formBusy}
+                                className="px-4 py-2 rounded-full bg-white/10 text-xs font-semibold"
+                                style={{ color: 'var(--text-primary)' }}
+                            >
+                                {closeLabel}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => void handleFormSubmit()}
+                                disabled={formBusy || !formLogin.form.fields.every(f => !f.required || Boolean((formValues[f.key] ?? '').trim()))}
+                                className="px-5 py-2 rounded-full bg-cyan-600 text-xs font-semibold text-white disabled:opacity-45"
+                            >
+                                {formBusy ? t('home.loginMethodPending') : (formLogin.form.submitLabelKey ? t(formLogin.form.submitLabelKey) : t('login.submit'))}
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                <>
                 {loginMethods && (
                     <div className="mb-5">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] opacity-45 mb-1.5" style={{ color: 'var(--text-secondary)' }}>
@@ -253,6 +364,8 @@ const OnlineProviderLoginModal = ({
                     )}
                 </div>
                 <p className="text-[10px] opacity-30 mt-6" style={{ color: 'var(--text-secondary)' }}>{note}</p>
+                </>
+                )}
             </motion.div>
         </motion.div>
     );

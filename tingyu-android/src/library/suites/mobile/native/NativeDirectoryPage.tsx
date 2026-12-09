@@ -10,17 +10,25 @@ import { pageRowActions } from '../../../../utils/nativePageActions';
 import { useHomeSourceStore } from '../../../../stores/useHomeSourceStore';
 
 // src/library/suites/mobile/native/NativeDirectoryPage.tsx
-export default function NativeDirectoryPage({root,props,sources,onReady,onSources,cards,onOpen,sections=[],tailSections=[],onFilter,extraActions={},emptyMessage,route,heading,enableSort=false,headingTrailing='',headingTrailingLabel='',subpage}:NativeHomeProps&{
+export default function NativeDirectoryPage({root,props,sources,onReady,onSources,cards,onOpen,sections=[],tailSections=[],onFilter,filterQuery,extraActions={},emptyMessage,route,heading,enableSort=false,headingTrailing='',headingTrailingLabel='',subpage}:NativeHomeProps&{
     cards:LibraryHomeCard[];onOpen:(card:LibraryHomeCard,index:number)=>void;sections?:PageSection[];extraActions?:PageActions;emptyMessage:string;route:string;heading?:string;enableSort?:boolean;
-    tailSections?:PageSection[];onFilter?:(query:string)=>void;
+    tailSections?:PageSection[];onFilter?:(query:string)=>void;filterQuery?:string;
     subpage?:{model:NativePageModel;actions:PageActions};
     /** 本地资料库专用：标题右上角的「更多」入口（导入/刷新收纳在同一个工具面板里）。 */
     headingTrailing?:string;headingTrailingLabel?:string;
 }) {
-    const {t}=useTranslation();const [query,setQuery]=useState(''),[sort,setSort]=useState<DirectorySort>('source'),[offset,setOffset]=useState(0);
+    const {t}=useTranslation();const [ownQuery,setQuery]=useState(''),[sort,setSort]=useState<DirectorySort>('source');
+    const query=filterQuery??ownQuery;
+    const [window,setWindow]=useState({query,offset:0});
+    const offset=window.query===query?window.offset:0;
+    const setOffset=(offset:number)=>setWindow({query,offset});
     const localMode=useHomeSourceStore(state=>state.source)==='local';
     const rows=useMemo(()=>directoryRows(cards,query,sort),[cards,query,sort]);
-    const actions:PageActions={...extraActions,sources:onSources,filter:e=>{setQuery(e.text??'');onFilter?.(e.text??'');setOffset(0)},range:e=>setOffset(Math.max(0,Math.floor((e.value??0)/100)*100))};
+    const actions:PageActions={...extraActions,sources:onSources,filter:e=>{
+        const value=e.text??'';
+        if(filterQuery===undefined)setQuery(value);
+        onFilter?.(value);setWindow({query:value,offset:0});
+    },range:e=>setOffset(Math.max(0,Math.floor((e.value??0)/100)*100))};
     // Source selection belongs to the header. Only supported content categories remain here;
     // local/Navidrome keep their own sections and all existing import/connection actions.
     const tabs:PageSection|null=localMode||sources.tab==='navidrome'?null:{id:'sources',layout:'chips',items:directoryContentTabs(sources.tabs).map(tab=>{

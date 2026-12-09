@@ -70,6 +70,17 @@ export default function AndroidAppUpdateCard() {
                 setTelemetryEnabledState(Boolean(res?.enabled));
             }).catch(() => {});
         }
+        const handleRefresh = () => {
+            if (document.visibilityState !== 'hidden') {
+                void refreshStatus();
+            }
+        };
+        window.addEventListener('focus', handleRefresh);
+        document.addEventListener('visibilitychange', handleRefresh);
+        return () => {
+            window.removeEventListener('focus', handleRefresh);
+            document.removeEventListener('visibilitychange', handleRefresh);
+        };
     }, [refreshStatus]);
 
     const handleToggleTelemetry = async () => {
@@ -78,9 +89,9 @@ export default function AndroidAppUpdateCard() {
         const plugin = getFoliaPlugin();
         try {
             const res = await plugin?.setTelemetryEnabled?.({ enabled: nextVal });
-            if (res && typeof res.enabled === 'boolean') {
-                setTelemetryEnabledState(res.enabled);
-            }
+            const effective = res && typeof res.enabled === 'boolean' ? res.enabled : nextVal;
+            setTelemetryEnabledState(effective);
+            window.dispatchEvent(new CustomEvent('tingyu-telemetry-status-changed', { detail: { enabled: effective } }));
         } catch {
             setTelemetryEnabledState(!nextVal);
         }
@@ -152,7 +163,12 @@ export default function AndroidAppUpdateCard() {
             tapTrackerRef.current = { count: 0, lastAt: 0 };
             setTapHint('正在打开内测激活窗口…');
             tapHintTimerRef.current = window.setTimeout(() => setTapHint(''), 2200);
-            void getFoliaPlugin()?.openBetaActivationDialog?.();
+            void getFoliaPlugin()?.openBetaActivationDialog?.().then(() => {
+                // 原生内测激活弹窗关闭后刷新通道与授权状态，避免关于页仍滞留旧状态。
+                window.setTimeout(() => void refreshStatus(), 1500);
+                window.setTimeout(() => void refreshStatus(), 4000);
+                window.setTimeout(() => void refreshStatus(), 8000);
+            });
             return;
         }
         if (nextCount >= 5) {
@@ -261,6 +277,7 @@ export default function AndroidAppUpdateCard() {
             {/* 1. 当前听屿版本（普通用户仅显示正式稳定通道且隐藏切换入口；整卡使用 button 以确保原生 Compose 设置层可点击，连点7次触发隐藏内测激活弹窗） */}
             {betaAuthorized ? (
                 <div
+                    data-settings-anchor="helpCurrentVersion"
                     className="rounded-2xl p-4"
                     style={{
                         color: 'var(--text-primary)',
@@ -364,7 +381,7 @@ export default function AndroidAppUpdateCard() {
             ) : (
                 <button
                     type="button"
-                    data-testid="help-current-version-card"
+                    data-testid="help-current-version-card" data-settings-anchor="helpCurrentVersion"
                     onClick={handleVersionCardTap}
                     className="w-full rounded-2xl p-4 text-left"
                     style={{
@@ -381,7 +398,7 @@ export default function AndroidAppUpdateCard() {
             {/* 2. 检查更新 */}
             <button
                 type="button"
-                data-testid="help-check-update"
+                data-testid="help-check-update" data-settings-anchor="helpUpdates"
                 disabled={isChecking}
                 onClick={() => void handleCheckUpdate()}
                 className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors disabled:opacity-60"
@@ -407,7 +424,7 @@ export default function AndroidAppUpdateCard() {
             {/* 3. 版本更新日志（仅展示听屿自身真实发布记录） */}
             <button
                 type="button"
-                data-testid="help-android-release-notes"
+                data-testid="help-android-release-notes" data-settings-anchor="helpReleaseNotes"
                 onClick={() => void handleOpenReleaseHistory()}
                 className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors"
                 style={{
@@ -433,6 +450,7 @@ export default function AndroidAppUpdateCard() {
             <button
                 type="button"
                 data-testid="help-open-source-licenses"
+                data-settings-anchor="helpAttribution"
                 onClick={handleOpenLicenses}
                 className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition-colors"
                 style={{
@@ -456,7 +474,7 @@ export default function AndroidAppUpdateCard() {
 
             {/* 5. 匿名使用统计开关（默认开启，可随时关闭并立即停止上报，升级保留用户选择） */}
             <div
-                data-testid="help-anonymous-telemetry-card"
+                data-testid="help-anonymous-telemetry-card" data-settings-anchor="helpAnonymousTelemetry"
                 className="flex w-full items-center justify-between gap-4 rounded-2xl p-4"
                 style={{
                     color: 'var(--text-primary)',

@@ -171,7 +171,7 @@ const PlayerBottomBarSection: React.FC<PlayerBottomBarSectionProps> = ({
                             onPointerUp={handleOffsetPointerEnd}
                             onPointerCancel={handleOffsetPointerEnd}
                             onChange={handleOffsetChange}
-                            className={rangeInputClass}
+                            className={`ty-settings-range ${rangeInputClass}`}
                          data-settings-layout="column"/>
                         <span className="w-14 text-right font-mono text-xs opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"width":56,"font":12,"tone":"muted"}' data-settings-layout="wrap">
                             {Math.min(maxOffset, playerBottomBarOffset)}px

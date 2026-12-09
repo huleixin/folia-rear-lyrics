@@ -17,6 +17,10 @@ export type AudioEqualizerSettings = {
     preset: AudioEqualizerModeId;
     effects: AudioEffectSettings;
     customSlots: AudioEqualizerCustomSlot[];
+    /** 安全余量衰减（dB，<= 0），用于防止多频段提升或后级叠加削波 */
+    headroomDb?: number;
+    /** 原声/USB Bit-Perfect 硬件直通旁路标志 */
+    bypass?: boolean;
 };
 
 // src/utils/audioEqualizer.ts
@@ -194,12 +198,18 @@ export const resolveAudioEqualizerSettings = (value: unknown): AudioEqualizerSet
     // so re-picking it applies the full modern character deliberately.
     const effects = storedEffects;
 
+    const rawHeadroom = typeof candidate.headroomDb === 'number' && Number.isFinite(candidate.headroomDb)
+        ? Math.min(0, Math.max(-18, candidate.headroomDb))
+        : 0;
+
     return {
         enabled: candidate.enabled === true,
         gains,
         preset,
         effects,
         customSlots: resolveCustomSlots(candidate, gains, effects, preset),
+        ...(rawHeadroom < 0 ? { headroomDb: rawHeadroom } : {}),
+        ...(candidate.bypass === true ? { bypass: true } : {}),
     };
 };
 

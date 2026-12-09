@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LoaderCircle } from 'lucide-react';
+import { AudioLines, LoaderCircle } from 'lucide-react';
+import { playbackQualityDetails, usePlayingAudioFormat } from '../../../../services/playingAudioFormat';
+import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
+import { useAudioToolsStore } from '../../../../stores/useAudioToolsStore';
 import PlaybackModeIcon from '../../icons/PlaybackModeIcon';
 import PlayerControlIcon from '../../icons/PlayerControlIcon';
 import ProgressBar from '../../../ProgressBar';
@@ -33,6 +37,17 @@ type Controls = NonNullable<AppOverlaysModel['floatingControls']>;
 
 /** How long the mode name stays next to the transport after a switch. */
 const MODE_HINT_MS = 1500;
+
+function PlayingQuality({audioSrc}: {audioSrc?: string | null}) {
+    const song = usePlaybackStore(state => state.currentSong);
+    const preference = useAudioSettingsStore(state => state.audioQuality);
+    const label = usePlayingAudioFormat(state => playbackQualityDetails(song, audioSrc, preference, state).shortLabel);
+    return <div className="min-transport-quality">
+        {label && <button type="button" aria-label={`查看音质详情 · ${label}`} onClick={() => useAudioToolsStore.getState().show()}>
+            <AudioLines size={12} aria-hidden="true" />{label}
+        </button>}
+    </div>;
+}
 
 export default function MinimalTransport({ controls, active = true }: { controls: Controls; active?: boolean }) {
     const { t } = useTranslation();
@@ -87,6 +102,7 @@ export default function MinimalTransport({ controls, active = true }: { controls
                     ariaLabel={t('mobileStage.seek')}
                 />
             </div>
+            <PlayingQuality audioSrc={controls.audioSrc} />
             <div className="min-buttons">
                 <button
                     type="button"

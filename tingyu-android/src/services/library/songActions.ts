@@ -5,6 +5,16 @@ import { providerSearchScopeKey } from '../onlineMusic/providerResourceScope';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { getNavidromeConfig, navidromeApi } from '../navidromeService';
 import { getFavoriteLocalPlaylist, setLocalSongIdFavorite, addLocalSongIdsToPlaylist, createLocalPlaylistWithSongIds, resolveCanonicalLocalSongId } from '../localPlaylistService';
+import { useLibraryStore, setStarredNavidromeSongIds } from '../../stores/useLibraryStore';
+import {
+    beginOptimisticFavorite,
+    finishOptimisticFavorite,
+    getFavoriteTrackKey,
+    getOptimisticFavoriteOverride,
+    isLatestOptimisticFavorite,
+    runSerializedFavoriteMutation,
+} from './optimisticFavorites';
+import { resolveNavidromePlaybackCarrier } from '../../utils/appPlaybackGuards';
 import { LOCAL_MUSIC_UPDATED_EVENT } from '../localMusicService';
 import { getLocalSongs } from '../db';
 import { accountActionEpoch, captureAccountAction } from '../onlineMusic/accountActionScope';
@@ -28,29 +38,84 @@ export function assertSongAction(target: SongActionTarget): void {
     }
 }
 const notifyLocal = () => window.dispatchEvent(new Event(LOCAL_MUSIC_UPDATED_EVENT));
-export const canFavoriteSong = (song: SongResult) => getPlaybackSourceRef(song).kind === 'local' || omni.canLikeSong(song);
-const pendingFavorites = new Map<string, Promise<boolean>>();
-export function toggleFavoriteSong(song: SongResult): Promise<boolean> {
-    const key = providerSearchScopeKey([sourceId(song)]) + ':' + accountActionEpoch(sourceId(song)) + ':' + getPlaybackSongKey(song);
-    const pending = pendingFavorites.get(key);
-    if (pending) return pending;
-    const task = performToggleFavorite(song).finally(() => { if (pendingFavorites.get(key) === task) pendingFavorites.delete(key); });
-    pendingFavorites.set(key, task);
-    return task;
-}
-async function performToggleFavorite(song: SongResult): Promise<boolean> {
+export const canFavoriteSong = (song: SongResult) => {
+    const kind = getPlaybackSourceRef(song).kind;
+    return kind === 'local' || kind === 'navidrome' || omni.canLikeSong(song);
+};
+
+export function toggleFavoriteSong(
+    song: SongResult,
+    options?: { currentLiked?: boolean },
+): Promise<boolean> {
     const target = captureSongAction(song);
+    assertSongAction(target);
+    const source = getPlaybackSourceRef(song);
+    if (!canFavoriteSong(song)) {
+        return Promise.reject(new Error('This song does not support favorite actions'));
+    }
+    if (source.kind === 'navidrome' && !getNavidromeConfig()) {
+        return Promise.reject(new Error('Music server is unavailable'));
+    }
+    const favKey = getFavoriteTrackKey(song);
+    const override = getOptimisticFavoriteOverride(song);
+    let knownCurrent: boolean | undefined = options?.currentLiked ?? override;
+    if (knownCurrent === undefined) {
+        if (source.kind === 'navidrome') {
+            const songId = resolveNavidromePlaybackCarrier(song)?.navidromeData.id ?? String(source.mediaId);
+            knownCurrent = useLibraryStore.getState().starredNavidromeSongIds.has(songId);
+        } else if (source.kind === 'online') {
+            knownCurrent = omni.isSongLiked(song);
+        }
+    }
+    const optimisticLiked = knownCurrent !== undefined ? !knownCurrent : undefined;
+    const token = optimisticLiked !== undefined ? beginOptimisticFavorite(favKey, optimisticLiked) : 0;
+
+    return runSerializedFavoriteMutation(favKey, async () => {
+        try {
+            const liked = await performToggleFavorite(song, target, optimisticLiked);
+            if (token) finishOptimisticFavorite(favKey, token);
+            return liked;
+        } catch (error) {
+            if (token) finishOptimisticFavorite(favKey, token);
+            if (token && !isLatestOptimisticFavorite(favKey, token)) {
+                // Keep quiet only for state cleanup; caller still handles thrown error if needed.
+            }
+            throw error;
+        }
+    });
+}
+async function performToggleFavorite(
+    song: SongResult,
+    target: SongActionTarget = captureSongAction(song),
+    forcedLiked?: boolean,
+): Promise<boolean> {
     assertSongAction(target);
     const source = getPlaybackSourceRef(song);
     let liked: boolean;
     if (source.kind === 'local') {
         const favorites = await getFavoriteLocalPlaylist();
         const id = resolveCanonicalLocalSongId(String(source.mediaId), await getLocalSongs());
-        liked = !favorites.songIds.includes(id);
+        liked = forcedLiked !== undefined ? forcedLiked : !favorites.songIds.includes(id);
         if (!await setLocalSongIdFavorite(id, liked)) throw new Error('Local favorite was not saved');
         notifyLocal();
+    } else if (source.kind === 'navidrome') {
+        const config = getNavidromeConfig();
+        if (!config) throw new Error('Music server is unavailable');
+        const songId = resolveNavidromePlaybackCarrier(song)?.navidromeData.id ?? String(source.mediaId);
+        const currentStarred = useLibraryStore.getState().starredNavidromeSongIds.has(songId);
+        liked = forcedLiked !== undefined ? forcedLiked : !currentStarred;
+        const ok = liked ? await navidromeApi.star(config, songId) : await navidromeApi.unstar(config, songId);
+        if (!ok) throw new Error('Server favorite update failed');
+        assertSongAction(target);
+        setStarredNavidromeSongIds(prev => {
+            const next = new Set(prev);
+            if (liked) next.add(songId);
+            else next.delete(songId);
+            return next;
+        });
     } else {
-        liked = await omni.toggleSongLike(song);
+        liked = forcedLiked !== undefined ? forcedLiked : !omni.isSongLiked(song);
+        await omni.likeSong(song, liked);
         assertSongAction(target);
     }
     recordDiscoveryFeedback(song, liked ? 'like' : 'unlike');

@@ -16,7 +16,7 @@ vi.mock('react-i18next',async(importOriginal)=>({...await importOriginal<typeof 
 vi.mock('@/components/app/search/SearchLanding',()=>({loadSearchDiscovery:vi.fn()}));
 it('groups matching sources, plays the selected original carrier, and uses provider-scoped entity keys',async()=>{
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
-    const root=createRoot(document.createElement('div')),play=vi.fn(),openHit=vi.fn();
+    const root=createRoot(document.createElement('div')),play=vi.fn(),openHit=vi.fn(),chooseSources=vi.fn();
     const empty={items:[],status:'ready',hasMore:false,offset:0,error:null};
     const a={id:1,name:'Song',artists:[{id:1,name:'Singer'}],album:{id:1,name:'Album'},durationMs:200000,sourceRef:{kind:'online' as const,providerId:'netease',mediaId:'1'}},
         b={...a,id:2,sourceRef:{kind:'online' as const,providerId:'qq',mediaId:'2'}};
@@ -25,7 +25,7 @@ it('groups matching sources, plays the selected original carrier, and uses provi
         tabs:['overview','song','artist'],sources:['aggregate','netease','qq'],results:[a,b],searching:false,loadingMore:false,error:null,hasMore:false,needsSetup:false,
         artists:{...empty,items:artists},albums:empty,playlists:empty,suggestions:{items:[],status:'idle'},historyMatches:[],
         close:vi.fn(),change:vi.fn(),submit:vi.fn(),selectTab:vi.fn(),switchSource:vi.fn(),sourceLabel:(source:string)=>source,
-        loadMore:vi.fn(),loadExplore:vi.fn(),openHit,play,enqueue:vi.fn(),openArtist:vi.fn(),openAlbum:vi.fn()};
+        loadMore:vi.fn(),loadExplore:vi.fn(),openHit,play,openMenu:vi.fn(),chooseSources};
     function Probe(){useNativeSearchPage(props);return null}
     const previous=usePlaybackStore.getState();
     try{
@@ -36,14 +36,12 @@ it('groups matching sources, plays the selected original carrier, and uses provi
         expect(new Set(artistRows.map(row=>row.id)).size).toBe(2);
         actions[artistRows[1].action!]({});expect(openHit).toHaveBeenCalledWith('artist',artists[1]);
         const row=captured.sections.find(s=>s.id==='songs')!.items![0];
+        const searchKey=captured.key;
         await act(()=>actions[row.secondary!]({}));
-        const choices=captured.sections.find(s=>s.id==='sourceChoices')!.items!;
-        expect(captured.leading).toBe('back');
-        await act(()=>actions.back({}));
-        expect(captured.key).toBe('search:aggregate');
-        await act(()=>actions[row.secondary!]({}));
-        expect(choices.map(row=>row.id)).toEqual([getPlaybackSongKey(a),getPlaybackSongKey(b)]);
-        await act(()=>actions[choices[1].action!]({}));expect(play).toHaveBeenCalledExactlyOnceWith(b);
+        expect(chooseSources).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({sources:[a,b]}));
+        expect(captured.key).toBe(searchKey);
+        expect(captured.sections.find(s=>s.id==='songs')!.items).toHaveLength(1);
+        await act(()=>actions[row.action!]({}));expect(play).toHaveBeenCalledExactlyOnceWith(a);
         expect(captured.key).toBe('search:aggregate');
         await act(()=>usePlaybackStore.setState({currentSong:b,activePlaybackContext:'main',playerState:PlayerState.PLAYING}));
         expect(captured.sections.find(s=>s.id==='songs')!.activeKey).toBe(getPlaybackSongKey(a));

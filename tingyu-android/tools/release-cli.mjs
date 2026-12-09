@@ -6,7 +6,7 @@
 // 2. prepare / upload / verify 仅处理候选包与预发布附件，绝不将正式渠道 updateEnabled 置为 true。
 // 3. 正式推送策略必须经人工审核（approved_digest 绑定）并显式提供独立发布确认权限。
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createECDH, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import {
     existsSync,
     mkdirSync,
@@ -24,12 +24,17 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildStableFromSource, readStableBuildReceipt, checkPublicStableSource } from './stable-release-source.mjs';
+import { stableSourceLocation } from '../shared/stableReleaseSource.mjs';
 import {
     TINGYU_APP_ID,
     ALLOWED_CHANNELS,
     DEFAULT_OFFLINE_GRACE_HOURS,
     signUpdateManifest,
     verifyUpdateManifest,
+    verifyAnnouncementFeed,
+    validateRichTextDoc,
+    richTextToPlainText,
 } from '../shared/updateProtocol.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +48,16 @@ const CNB_RAW_BASE = 'https://cnb.cool/tingyu-2026/releases/-/git/raw/main';
 const GITHUB_REPO = 'huleixin/folia-rear-lyrics';
 const CONSOLE_API_BASE = 'https://feedback.20262000.xyz';
 const EXPECTED_CERT_SHA256 = 'a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d';
+
+/** A metadata-only check cannot authorize a private release; both protected nodes must match. */
+export function privateBetaVerificationReady(draft, target, now = Date.now()) {
+    const receipt = draft?.verification;
+    const age = now - Number(receipt?.verifiedAt);
+    return draft?.id === target.id && receipt?.sha256 === target.sha256 && receipt?.fullPrivateDownload === true
+        && age >= 0 && age <= 3600000
+        && ['primary', 'backup'].every(id => receipt.nodes?.[id]?.accessible === true
+            && receipt.nodes[id].rangeVerified === true && receipt.nodes[id].sha256 === target.sha256);
+}
 
 function parseArgs(argv) {
     const positional = [];
@@ -246,7 +261,7 @@ async function fullDownloadAndVerifyUrl(url, expectedSha256, expectedSizeBytes) 
     try {
         const res = await fetch(url, {
             headers: { 'User-Agent': 'Tingyu-ReleaseCLI-FullVerifier/1.0' },
-            redirect: 'follow',
+            redirect: new URL(url).pathname === '/api/beta/download' ? 'error' : 'follow',
         });
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (!res.ok) {
@@ -303,10 +318,14 @@ function pushStaticManifestsToCnbGit(manifestsByRelPath, commitMessage) {
         spawnSync('git', ['config', 'user.name', 'Tingyu Release Bot'], { cwd: tmpRepo });
         spawnSync('git', ['config', 'user.email', 'tingyu-release@noreply.cnb.cool'], { cwd: tmpRepo });
 
-        for (const [relPath, jsonString] of Object.entries(manifestsByRelPath)) {
+        for (const [relPath, content] of Object.entries(manifestsByRelPath)) {
             const target = path.join(tmpRepo, relPath);
             mkdirSync(path.dirname(target), { recursive: true });
-            writeFileSync(target, jsonString.endsWith('\n') ? jsonString : jsonString + '\n', 'utf8');
+            if (Buffer.isBuffer(content) || content instanceof Uint8Array) {
+                writeFileSync(target, content);
+            } else {
+                writeFileSync(target, content.endsWith('\n') ? content : content + '\n', 'utf8');
+            }
         }
 
         spawnSync('git', ['add', '.'], { cwd: tmpRepo });
@@ -328,11 +347,18 @@ function pushStaticManifestsToCnbGit(manifestsByRelPath, commitMessage) {
         }
         return { changed: true };
     } finally {
-        try { rmSync(tmpRepo, { recursive: true, force: true }); } catch { /* ignore */ }
+        try { if(path.dirname(path.resolve(tmpRepo))===path.resolve(tmpdir())&&path.basename(tmpRepo).startsWith('tingyu-cnb-sync-'))rmSync(tmpRepo, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 }
 
-async function cmdBuild() {
+async function cmdBuild(flags) {
+    if (flags.channel === 'stable') {
+        const output = await buildStableFromSource({
+            projectRoot: PROJECT_ROOT, workDir: WORK_DIR, ref: flags['source-ref'], inspectApk: inspectLocalApk,
+        });
+        console.log(JSON.stringify({ ok: true, stage: 'frozen_stable_build', ...output }, null, 2));
+        return;
+    }
     console.log('▶ 开始本地构建正式签名 APK（不修改版本号、不上传、不触发任何线上推送）...');
     const isWin = process.platform === 'win32';
     const build = isWin
@@ -359,17 +385,29 @@ async function cmdPrepare(flags) {
     const apkPath = flags.apk ? path.resolve(flags.apk) : defaultApkPath(pkg);
     const apk = inspectLocalApk(apkPath);
     const { gitCommit, commits } = collectRecentGitNotes();
+    const correspondingSource = channel === 'stable'
+        ? await readStableBuildReceipt(flags['source-receipt'], apk)
+        : null;
 
     const forceUpdate = flags['optional-update'] ? false : true;
     const minSupportedVersionCode = flags['min-supported']
         ? Number(flags['min-supported'])
         : (forceUpdate ? apk.versionCode : 1);
 
+    let richNotes = null;
+    if (flags['rich-notes-file']) {
+        richNotes = JSON.parse(readFileSync(path.resolve(String(flags['rich-notes-file'])), 'utf8'));
+        const rc = validateRichTextDoc(richNotes);
+        if (!rc.ok) throw new Error(`richNotes 校验失败: ${rc.error}`);
+    }
+
     const releaseNotes = flags['notes-file']
         ? readFileSync(path.resolve(String(flags['notes-file'])), 'utf8').trim()
         : flags.notes
             ? String(flags.notes)
-            : `听屿 v${apk.versionName} (${apk.versionCode}) 候选更新说明：\n${commits || '- 日常稳定性与体验优化'}`;
+            : richNotes
+                ? richTextToPlainText(richNotes)
+                : `听屿 v${apk.versionName} (${apk.versionCode}) 候选更新说明：\n${commits || '- 日常稳定性与体验优化'}`;
 
     const cnbTag = String(flags.tag || (channel === 'stable' ? `v${apk.versionName}` : `candidate-${apk.versionName}-${apk.versionCode}`));
     const downloadUrls = [];
@@ -403,12 +441,14 @@ async function cmdPrepare(flags) {
         apkCertSha256: apk.apkCertSha256,
         minSdk: apk.minSdk,
         supportedAbis: apk.supportedAbis,
-        gitCommit,
+        gitCommit: correspondingSource?.commit ?? gitCommit,
         cnbTag,
         releaseNotes,
+        ...(richNotes ? { richNotes } : {}),
         apkLocalPath: apk.apkPath,
         downloadUrls,
         preparedAt: new Date().toISOString(),
+        ...(correspondingSource ? { verification: { correspondingSource } } : {}),
     };
 
     mkdirSync(WORK_DIR, { recursive: true });
@@ -580,17 +620,38 @@ async function cmdUpload(flags) {
     }
 
     const tag = String(flags.tag || draft.cnbTag || `candidate-${draft.versionName}-${draft.versionCode}`);
+    let sourceNotes = '';
+    if (channel === 'stable') {
+        const apk = inspectLocalApk(apkPath);
+        const source = draft.verification?.correspondingSource;
+        const location = stableSourceLocation(draft.versionName);
+        if (apk.sha256 !== draft.sha256 || tag !== location.tag) {
+            throw new Error('正式候选 APK 哈希或标签与已准备的候选不一致');
+        }
+        const refs = spawnSync('git', ['ls-remote', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`], {
+            cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 25_000,
+        });
+        const tagRefs = new Map((refs.stdout || '').trim().split(/\r?\n/).map(line => line.split('\t').reverse()));
+        const tagCommit = tagRefs.get(`refs/tags/${tag}^{}`) || tagRefs.get(`refs/tags/${tag}`);
+        if (refs.status !== 0 || !tagCommit || tagCommit !== source?.commit) {
+            throw new Error('正式发布标签必须指向实际构建使用的提交');
+        }
+        const sourceUrl = await checkPublicStableSource(source, apk);
+        sourceNotes = `\n\n## 对应源码\n\n[下载 AGPL-3.0 对应源码归档](${sourceUrl})\n\n源码归档 SHA-256 \`${source.archiveSha256}\`\n`;
+    }
     const assetName = `tingyu-${draft.versionName}-release.apk`;
     const isFormalRelease = Boolean(flags['formal-release']);
     const releaseTitle = isFormalRelease
         ? `听屿 v${draft.versionName}`
         : `听屿 v${draft.versionName} (${channel === 'stable' ? '正式候选' : '测试通道'})`;
-    const cnbBody = flags['cnb-notes-file']
+    const cnbNotes = flags['cnb-notes-file']
         ? readFileSync(path.resolve(String(flags['cnb-notes-file'])), 'utf8').trim()
         : draft.releaseNotes;
-    const githubBody = flags['github-notes-file']
+    const githubNotes = flags['github-notes-file']
         ? readFileSync(path.resolve(String(flags['github-notes-file'])), 'utf8').trim()
-        : cnbBody;
+        : cnbNotes;
+    const cnbBody = cnbNotes + sourceNotes;
+    const githubBody = githubNotes + sourceNotes;
 
     let releaseObj = null;
     try {
@@ -765,15 +826,36 @@ async function cmdVerify(flags) {
 
     if (channel === 'private_beta') {
         const overview = await consoleRequest('/api/admin/beta/overview', { slot: 'read' });
-        const matched = (overview.apks || []).find(a => a.release_id === draft.id && a.sha256 === draft.sha256);
-        if (!matched) {
-            throw new Error(`私有内测 R2 存储中未找到匹配的 APK 记录: ${draft.id}`);
+        // Older consoles expose only the latest object's metadata, not an APK object list.
+        // A protected full download proves candidate existence and integrity independently of that view.
+        const matched = (overview.apks || []).find(a => a.release_id === draft.id && a.sha256 === draft.sha256)
+            || (overview.summary?.betaApkObject?.release_id === draft.id ? overview.summary.betaApkObject : null);
+        // Verify the actual protected download path before approval, using an existing authorized device.
+        const device = (overview.devices || []).find(d => d.role === 'developer' && d.status === 'active' && (!d.expiresAt || d.expiresAt > Date.now()));
+        if (!device) throw new Error('完整回验需要现有有效的个人内测设备，不会自动创建或更改设备授权');
+        const admin = readDpapiSlot('admin');
+        const payload = Buffer.from(JSON.stringify({ kind: 'beta_dl', deviceId: device.id, releaseId: draft.id, sha256: draft.sha256, exp: Date.now() + 900000 })).toString('base64');
+        const ticket = payload + '.' + createHmac('sha256', admin.token).update(payload).digest('hex');
+        const nodes = {};
+        for (const [id, origin] of [['primary', CONSOLE_API_BASE], ['backup', 'https://tingyu-feedback-api.2473297053.workers.dev']]) {
+            const url = `${origin}/api/beta/download?token=${encodeURIComponent(ticket)}`;
+            const result = await fullDownloadAndVerifyUrl(url, draft.sha256, draft.apkSizeBytes);
+            if (!result.accessible) throw new Error(`私有内测 ${id} 完整下载校验失败: ${result.detail}`);
+            const range = await fetch(url, { headers: { Range: 'bytes=0-0' }, redirect: 'error' });
+            const bytes = new Uint8Array(await range.arrayBuffer());
+            if (range.status !== 206 || bytes.length !== 1 || range.headers.get('content-range') !== `bytes 0-0/${draft.apkSizeBytes}`) {
+                throw new Error(`私有内测 ${id} 断点续传校验失败`);
+            }
+            nodes[id] = { ...result, rangeVerified: true };
         }
+        draft.verification = { sha256: draft.sha256, verifiedAt: Date.now(), fullPrivateDownload: true, nodes };
+        writeFileSync(draftPath, JSON.stringify(draft, null, 2) + '\n', 'utf8');
         console.log(JSON.stringify({
             ok: true,
             mode: 'private_beta_r2_verify',
             localApk: localCheck,
             r2Object: matched,
+            verification: draft.verification,
         }, null, 2));
         return;
     }
@@ -788,6 +870,9 @@ async function cmdVerify(flags) {
     }
 
     draft.verification = {
+        ...(draft.verification?.correspondingSource
+            ? { correspondingSource: draft.verification.correspondingSource }
+            : {}),
         verifiedAt: new Date().toISOString(),
         localApkOk: Boolean(localCheck),
         nodes,
@@ -943,6 +1028,277 @@ async function cmdSyncManifests(flags) {
     console.log(JSON.stringify({ ok: true, cnbPushed: pushRes.changed, syncedChannels }, null, 2));
 }
 
+async function verifyCnbAnnouncementFiles(files) {
+    const base = 'https://cnb.cool/' + CNB_REPO + '/-/git/raw/main/';
+    for (const [path, content] of Object.entries(files)) {
+        const expected = typeof content === 'string' ? Buffer.from(content.endsWith('\n') ? content : content + '\n') : content;
+        let matched = false;
+        for (let attempt = 0; attempt < 3 && !matched; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+            const url = new URL(path, base);
+            url.searchParams.set('verify', createHash('sha256').update(expected).digest('hex').slice(0, 16));
+            const response = await fetch(url, { signal: AbortSignal.timeout(15000) }).catch(() => null);
+            matched = response?.ok && Buffer.from(await response.arrayBuffer()).equals(expected);
+        }
+        if (!matched) throw new Error('CNB 文件回读与已推送内容不一致');
+    }
+}
+
+async function cmdSyncAnnouncements() {
+    const trusted = loadTrustedPublicKeys();
+    const bundle = await consoleRequest('/api/admin/announcements/cnb-bundle', { slot: 'admin' });
+    const filesToPush = {};
+    const syncedImageFilenames = [];
+
+    if (bundle.publicFeed) {
+        const check = await verifyAnnouncementFeed(bundle.publicFeed, trusted);
+        if (!check.ok) {
+            throw new Error(`拒绝同步公开公告 Feed：签名校验失败 (${check.error})`);
+        }
+        filesToPush['announcements/public.json'] = JSON.stringify(bundle.publicFeed, null, 2);
+    }
+
+    for (const img of bundle.images || []) {
+        const res = await fetch(img.fetchUrl);
+        if (!res.ok) throw new Error(`拉取公告图片失败 (${img.filename}): HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        const actualSha = createHash('sha256').update(buf).digest('hex');
+        if (actualSha !== img.sha256) {
+            throw new Error(`公告图片 SHA-256 不一致: ${img.filename}`);
+        }
+        filesToPush[img.cnbPath] = buf;
+        syncedImageFilenames.push(img.filename);
+    }
+
+    if (bundle.history?.stable) {
+        filesToPush['history/stable.json'] = JSON.stringify(bundle.history.stable, null, 2);
+    }
+    if (bundle.history?.testing) {
+        filesToPush['history/testing.json'] = JSON.stringify(bundle.history.testing, null, 2);
+    }
+
+    if (Object.keys(filesToPush).length === 0) {
+        console.log(JSON.stringify({ ok: true, synced: false, note: '无待同步公告或历史记录' }, null, 2));
+        return;
+    }
+
+    let pushRes;
+    try {
+        pushRes = pushStaticManifestsToCnbGit(
+            filesToPush,
+            `chore(announcements): sync public feed#rev${bundle.feedRevision || 0} & ${syncedImageFilenames.length} images`,
+        );
+        await verifyCnbAnnouncementFiles(Object.fromEntries(Object.entries(filesToPush).filter(([name]) => name.startsWith('announcements/'))));
+        if (bundle.feedRevision) await consoleRequest('/api/admin/announcements/sync-report', {
+            method: 'POST',
+            slot: 'admin',
+            body: { ok: true, feedRevision: bundle.feedRevision, syncedImageFilenames },
+        });
+    } catch (err) {
+        await consoleRequest('/api/admin/announcements/sync-report', {
+            method: 'POST',
+            slot: 'admin',
+            body: { ok: false, feedRevision: bundle.feedRevision },
+        }).catch(() => {});
+        throw err;
+    }
+
+    console.log(JSON.stringify({
+        ok: true,
+        cnbPushed: pushRes.changed,
+        feedRevision: bundle.feedRevision,
+        syncedImages: syncedImageFilenames,
+    }, null, 2));
+}
+
+function spkiBase64ToRawEcPublicKey(spkiB64) {
+    // P-256 SubjectPublicKeyInfo (DER) ends with the 65-byte uncompressed point (0x04 || X || Y)
+    const der = Buffer.from(spkiB64, 'base64');
+    if (der.length < 65 || der[der.length - 65] !== 0x04) {
+        throw new Error('invalid_p256_spki_key');
+    }
+    return der.subarray(der.length - 65);
+}
+
+function rawEcPublicKeyToSpkiBase64(rawPoint) {
+    // ASN.1 SPKI header for EC P-256 (prime256v1)
+    const header = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
+    return Buffer.concat([header, rawPoint]).toString('base64');
+}
+
+function encryptEnvelopeForDevice(deviceSpkiB64, plaintextObj) {
+    const recipientPubRaw = spkiBase64ToRawEcPublicKey(deviceSpkiB64);
+    const eph = createECDH('prime256v1');
+    eph.generateKeys();
+    const sharedSecret = eph.computeSecret(recipientPubRaw);
+    const aesKey = Buffer.from(hkdfSync('sha256', sharedSecret, Buffer.alloc(0), Buffer.from('tingyu-beta-vault-v1'), 32));
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', aesKey, iv);
+    const pt = Buffer.from(JSON.stringify(plaintextObj), 'utf8');
+    const ct = Buffer.concat([cipher.update(pt), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+        schemaVersion: 1,
+        alg: 'ECDH-P256-HKDF-SHA256-AES-256-GCM',
+        ephemeralPublicKeySpki: rawEcPublicKeyToSpkiBase64(eph.getPublicKey()),
+        ivB64: iv.toString('base64'),
+        ciphertextWithTagB64: Buffer.concat([ct, tag]).toString('base64'),
+    };
+}
+
+async function cmdSyncBetaVault(flags) {
+    const source = await consoleRequest('/api/admin/beta/vault-source', { slot: 'admin' });
+    const announcementsOnly = Boolean(flags['announcements-only']);
+    const envelopeDir = announcementsOnly ? 'beta-vault/announcement-envelopes/' : 'beta-vault/envelopes/';
+    const manifest = source.manifest;
+    let cnbMirror = null;
+
+    if (!announcementsOnly && manifest && manifest.updateEnabled && source.apkObject) {
+        const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
+        let localApkPath = flags.apk ? path.resolve(String(flags.apk)) : '';
+        if (!localApkPath && existsSync(draftPath)) {
+            const d = JSON.parse(readFileSync(draftPath, 'utf8'));
+            if (d.sha256 === manifest.sha256 && existsSync(d.apkLocalPath)) {
+                localApkPath = d.apkLocalPath;
+            }
+        }
+        if (!localApkPath || !existsSync(localApkPath)) {
+            throw new Error('同步私有内测加密仓需要当前已发布内测版本的本地 APK，以保留 CNB 下载节点');
+        }
+        if (localApkPath && existsSync(localApkPath)) {
+            const apkBytes = readFileSync(localApkPath);
+            const actualSha = createHash('sha256').update(apkBytes).digest('hex');
+            if (actualSha !== manifest.sha256) {
+                throw new Error(`本地内测 APK SHA256 (${actualSha}) 与线上策略 (${manifest.sha256}) 不一致`);
+            }
+            const assetKey = randomBytes(32);
+            const iv = randomBytes(16);
+            const cipher = createCipheriv('aes-256-ctr', assetKey, iv);
+            const encBytes = Buffer.concat([cipher.update(apkBytes), cipher.final()]);
+            const encName = 'private-beta-' + manifest.latestVersionCode + '-' + manifest.sha256.slice(0, 12)
+                + '-' + createHash('sha256').update(encBytes).digest('hex').slice(0, 12) + '.enc';
+            const vaultTag = 'beta-vault';
+            let releaseObj = null;
+            try {
+                releaseObj = runCnbJson(['releases', 'get-release-by-tag', '--repo', CNB_REPO, '--tag', vaultTag]);
+            } catch {
+                releaseObj = null;
+            }
+            if (!releaseObj?.id) {
+                const notesFile = path.join(WORK_DIR, 'beta-vault-notes.md');
+                mkdirSync(WORK_DIR, { recursive: true });
+                writeFileSync(notesFile, 'Encrypted private beta vault assets (authorized devices only).\n', 'utf8');
+                releaseObj = runCnbJson([
+                    'releases', 'post-release', '--repo', CNB_REPO,
+                    '--tag-name', vaultTag, '--target-commitish', 'main',
+                    '--name', 'Beta Vault', '--body-file', notesFile,
+                    '--prerelease', '--make-latest', 'false',
+                ]);
+            }
+            const uploadMeta = runCnbJson([
+                'releases', 'post-release-asset-upload-url', '--repo', CNB_REPO,
+                '--release-id', String(releaseObj.id), '--asset-name', encName,
+                '--size', String(encBytes.byteLength), '--overwrite',
+            ]);
+            const putRes = await fetch(uploadMeta.upload_url, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(encBytes.byteLength) },
+                body: encBytes,
+            });
+            if (!putRes.ok) throw new Error(`上传加密内测包至 CNB 失败: HTTP ${putRes.status}`);
+            if (uploadMeta.verify_url) {
+                const parsedVerify = new URL(uploadMeta.verify_url, 'https://api.cnb.cool');
+                const segMatch = /\/asset-upload-confirmation\/([^/]+)\/(.+)$/.exec(parsedVerify.pathname);
+                const tokenParam = parsedVerify.searchParams.get('upload_token') || parsedVerify.searchParams.get('token') || (segMatch ? decodeURIComponent(segMatch[1]) : '');
+                const assetPathParam = parsedVerify.searchParams.get('asset_path') || (segMatch ? decodeURIComponent(segMatch[2]) : '');
+                runCnbJson([
+                    'releases', 'post-release-asset-upload-confirmation', '--repo', CNB_REPO,
+                    '--release-id', String(releaseObj.id), '--upload-token', tokenParam, '--asset-path', assetPathParam,
+                ]);
+            }
+            const refreshed = runCnbJson(['releases', 'get-release-by-tag', '--repo', CNB_REPO, '--tag', vaultTag]);
+            const asset = (refreshed.assets || []).find(a => a.name === encName);
+            const encUrl = asset?.browser_download_url || `https://cnb.cool/${CNB_REPO}/-/releases/download/${vaultTag}/${encName}`;
+            cnbMirror = {
+                id: 'cnb-beta-primary',
+                label: 'CNB 国内加速',
+                url: encUrl,
+                priority: 1,
+                encoding: 'aes-256-ctr',
+                assetKeyB64: assetKey.toString('base64'),
+                ivB64: iv.toString('base64'),
+            };
+        }
+    }
+
+    const trusted = loadTrustedPublicKeys();
+    const filesToPush = {};
+    const cred = readDpapiSlot('admin');
+    for (const img of source.announcementImages || []) {
+        const response = await fetch(CONSOLE_API_BASE + '/api/admin/announcements/encrypted-images/' + encodeURIComponent(img.filename), {
+            headers: { Authorization: 'Bearer ' + cred.token }, redirect: 'error',
+        });
+        if (!response.ok) throw new Error('读取加密公告图片失败');
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (createHash('sha256').update(bytes).digest('hex') !== img.sha256) throw new Error('加密公告图片校验失败');
+        filesToPush[img.cnbPath] = bytes;
+    }
+    for (const dev of source.activeDevices || []) {
+        if (source.announcementFeedRevision && !dev.announcementsFeed) throw new Error('缺少设备专用公告签名');
+        if (dev.announcementsFeed) {
+            const verified = await verifyAnnouncementFeed(dev.announcementsFeed, trusted);
+            if (!verified.ok || dev.announcementsFeed.channel !== 'private_beta'
+                || dev.announcementsFeed.items.some(item => item.scope === 'specific_beta_devices'
+                    && (item.targetDeviceIds.length !== 1 || item.targetDeviceIds[0] !== dev.id))) {
+                throw new Error('拒绝同步未通过验签或包含其他设备定向内容的私有公告');
+            }
+        }
+        const devHash = createHash('sha256').update(dev.id).digest('hex');
+        const payload = {
+            status: 'active',
+            deviceId: dev.id,
+            role: dev.role,
+            note: dev.note,
+            expiresAtMs: dev.expiresAt || 0,
+            generatedAtMs: Date.now(),
+            ...(!announcementsOnly && { policy: dev.policy || manifest, cnbMirror }),
+            announcementsFeed: dev.announcementsFeed || null,
+        };
+        filesToPush[envelopeDir + devHash + '.json'] = JSON.stringify(encryptEnvelopeForDevice(dev.encPublicKeySpki, payload), null, 2);
+    }
+    for (const revId of source.revokedDeviceIds || []) {
+        const devHash = createHash('sha256').update(revId).digest('hex');
+        filesToPush[envelopeDir + devHash + '.json'] = JSON.stringify({ status: 'revoked', revokedAtMs: Date.now() }, null, 2);
+    }
+
+    let pushChanged = false;
+    const report = ok => source.announcementFeedRevision ? consoleRequest('/api/admin/announcements/sync-report', {
+        method: 'POST', slot: 'admin',
+        body: { ok, channel: 'private_beta', feedRevision: source.announcementFeedRevision },
+    }) : Promise.resolve();
+    try {
+        if (Object.keys(filesToPush).length > 0) {
+            const pushRes = pushStaticManifestsToCnbGit(filesToPush, announcementsOnly
+                ? 'chore(announcements): sync encrypted private beta announcements' : 'chore(beta-vault): sync encrypted private beta envelopes');
+            pushChanged = pushRes.changed;
+            await verifyCnbAnnouncementFiles(filesToPush);
+        }
+        if (source.devicesMissingEncryptionKey) throw new Error('部分已授权设备尚未注册加密公钥，无法完成私有公告的 CNB 同步');
+        await report(true);
+    } catch (err) {
+        await report(false).catch(() => {});
+        throw err;
+    }
+
+    console.log(JSON.stringify({
+        ok: true,
+        activeDeviceEnvelopes: (source.activeDevices || []).length,
+        revokedEnvelopes: (source.revokedDeviceIds || []).length,
+        cnbEncryptedApkUrl: cnbMirror?.url || null,
+        cnbPushed: pushChanged,
+    }, null, 2));
+}
+
 async function cmdApprove(flags) {
     if (!flags.confirm) {
         throw new Error('安全拦截：审核通过候选版本必须显式传入 --confirm 参数确认！');
@@ -996,7 +1352,7 @@ async function cmdUploadExtraAsset(flags) {
     const putRes = await fetch(uploadMeta.upload_url, {
         method: 'PUT',
         headers: {
-            'Content-Type': 'application/vnd.android.package-archive',
+            'Content-Type': assetName.endsWith('.zip')?'application/zip':'application/vnd.android.package-archive',
             'Content-Length': String(bytes.byteLength),
         },
         body: bytes,
@@ -1037,6 +1393,21 @@ async function cmdPublish(flags) {
     if (target.status !== 'approved' || !target.approved_digest) {
         throw new Error(`候选版本 ${id} 当前状态为 ${target.status}，请先在后台审核确认！`);
     }
+    if (target.channel === 'stable') {
+        const file = path.join(WORK_DIR, 'candidate-stable.json');
+        const candidate = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+        const source = candidate?.id === target.id ? candidate.verification?.correspondingSource : null;
+        await checkPublicStableSource(source, {
+            versionName: target.version_name, versionCode: target.version_code, sha256: target.sha256,
+        });
+    }
+    if (target.channel === 'private_beta') {
+        const file = path.join(WORK_DIR, 'candidate-private_beta.json');
+        const verified = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+        if (!privateBetaVerificationReady(verified, target)) {
+            throw new Error('私有内测发布前必须完成本候选的双节点完整下载及断点续传回验，请先运行 verify --channel private_beta');
+        }
+    }
     if (target.channel === 'testing') {
         const stableMatch = (list.items || []).find(r =>
             r.channel === 'stable' && r.status === 'published' &&
@@ -1058,7 +1429,10 @@ async function cmdPublish(flags) {
             stableCode: sRes?.latestVersionCode ?? null,
             testingRev: tRes?.policyRevision ?? null,
             testingCode: tRes?.latestVersionCode ?? null,
+            stableManifest: JSON.stringify(sRes),
+            testingManifest: JSON.stringify(tRes),
         };
+        if (!sRes || !tRes) throw new Error('无法读取正式/迁移通道的完整保护快照，已停止内测发布');
     }
 
     const pub = await consoleRequest(`/api/admin/releases/${id}/publish`, {
@@ -1078,7 +1452,8 @@ async function cmdPublish(flags) {
             fetch(`${CONSOLE_API_BASE}/api/public/update/testing`).then(r => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (sPost?.policyRevision !== prePublicSnapshot.stableRev || sPost?.latestVersionCode !== prePublicSnapshot.stableCode ||
-            tPost?.policyRevision !== prePublicSnapshot.testingRev || tPost?.latestVersionCode !== prePublicSnapshot.testingCode) {
+            tPost?.policyRevision !== prePublicSnapshot.testingRev || tPost?.latestVersionCode !== prePublicSnapshot.testingCode ||
+            JSON.stringify(sPost) !== prePublicSnapshot.stableManifest || JSON.stringify(tPost) !== prePublicSnapshot.testingManifest) {
             throw new Error('严重隔离告警：发布 private_beta 后检测到公开 stable/testing 策略发生意外变化！');
         }
     }
@@ -1136,6 +1511,62 @@ async function cmdStatus() {
     }, null, 2));
 }
 
+async function cmdReleasePrivateBeta(flags) {
+    if (flags['perf-baseline'] || flags['perf-current']) {
+        if (typeof flags['perf-baseline'] !== 'string' || typeof flags['perf-current'] !== 'string') {
+            throw new Error('性能门禁需要同时提供 --perf-baseline 和 --perf-current');
+        }
+        const pkg = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+        const apk = inspectLocalApk(flags.apk || defaultApkPath(pkg));
+        const report = JSON.parse(readFileSync(flags['perf-current'], 'utf8'));
+        if (Number(report.versionCode) !== apk.versionCode || report.version !== apk.versionName
+            || report.apkSha256?.toLowerCase() !== apk.sha256.toLowerCase()) {
+            throw new Error('性能报告的版本或 APK SHA-256 与内测 APK 不一致');
+        }
+        const selected = String(flags['perf-paths'] || '').split(',').filter(Boolean);
+        const check = spawnSync('python', ['dev/build/androidPerformanceBaseline.py','compare',
+            path.resolve(flags['perf-baseline']),path.resolve(flags['perf-current']),'--strict',
+            ...(selected.length ? ['--paths',...selected] : [])],{cwd:PROJECT_ROOT,stdio:'inherit'});
+        if (check.status !== 0) throw new Error('性能回归门禁未通过，请核对退化或未验证项');
+    }
+    const prepFlags = { ...flags, channel: 'private_beta', register: true };
+    await cmdPrepare(prepFlags);
+    const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
+    const draft = JSON.parse(readFileSync(draftPath, 'utf8'));
+    const id = draft?.id || draft?.candidate?.id;
+    const expectedCode = draft?.versionCode || draft?.candidate?.versionCode;
+    if (!id) throw new Error('未能读取 private_beta 候选 ID');
+
+    await cmdUpload({ ...flags, channel: 'private_beta' });
+    await cmdVerify({ ...flags, channel: 'private_beta' });
+    await cmdApprove({ ...flags, id, confirm: true });
+    await cmdPublish({ ...flags, id, confirm: true });
+
+    // 发布后强制端到端核验：线上 private_beta 策略已更新、stable 未变动、未授权访问仍被拒绝。
+    const [overview, unauthRes] = await Promise.all([
+        consoleRequest('/api/admin/overview', { slot: 'read' }),
+        fetch(`${CONSOLE_API_BASE}/api/beta/policy`, { method: 'POST', body: '{}' }),
+    ]);
+    const betaPolicy = (overview.policies || []).find(p => p.channel === 'private_beta');
+    if (!betaPolicy || betaPolicy.releaseId !== id || betaPolicy.latestVersionCode !== expectedCode || !betaPolicy.updateEnabled) {
+        throw new Error(`private_beta 线上策略未成功激活: ${JSON.stringify(betaPolicy || null)}`);
+    }
+    if (unauthRes.status !== 401 && unauthRes.status !== 403) {
+        throw new Error(`安全告警：未授权请求 /api/beta/policy 返回了异常状态 ${unauthRes.status}`);
+    }
+
+    console.log(JSON.stringify({
+        ok: true,
+        stage: 'private_beta_released_and_verified',
+        releaseId: id,
+        versionName: betaPolicy.latestVersionName,
+        versionCode: betaPolicy.latestVersionCode,
+        policyRevision: betaPolicy.policyRevision,
+        updateEnabled: betaPolicy.updateEnabled,
+        unauthBetaStatus: unauthRes.status,
+    }, null, 2));
+}
+
 async function cmdHistory(flags) {
     const ch = flags.channel ? `&channel=${encodeURIComponent(String(flags.channel))}` : '';
     const audits = await consoleRequest(`/api/admin/audit?limit=30${ch}`, { slot: 'read' });
@@ -1150,9 +1581,12 @@ function printHelp() {
 
 命令列表：
   build                          仅本地构建签名 Release APK（不升版本号、不上传、不改线上策略）
+  build --channel stable --source-ref <commit>  从冻结源码归档构建，生成对应源码 ZIP 与构建回执
+  prepare --channel stable --apk <apk> --source-receipt <json>  准备与同批源码绑定的正式候选
   prepare [--channel testing]    校验本地 APK 签名/包名/ABI/SHA256 并生成候选草稿（加 --register 写入后台待审池）
   upload  [--channel testing]    上传候选 APK 至 CNB 预发布附件（--prerelease，不触发正式更新）
   verify  [--channel testing]    从远程下载直链完整拉取二进制 APK 并校验字节长度与完整 SHA-256
+  release-private-beta           [仅限 private_beta] 一键完成准备→上传→双节点校验→审核→激活→线上策略核验
   init-cnb-manifests             初始化 CNB 仓库签名版 stable.json 与 channels/testing.json（默认 updateEnabled=false）
   sync-manifests [--channel ..]  将云端已验签策略镜像同步至 CNB 静态分支与本地仓库备份目录
   publish --id <id> --confirm    [需管理员确认] 发布已审核绑定的候选版本并同步多节点策略
@@ -1166,14 +1600,18 @@ function printHelp() {
 async function main() {
     const { command, flags } = parseArgs(process.argv.slice(2));
     switch (command) {
-        case 'build': await cmdBuild(); break;
+        case 'build': await cmdBuild(flags); break;
         case 'prepare': await cmdPrepare(flags); break;
         case 'upload': await cmdUpload(flags); break;
         case 'verify': await cmdVerify(flags); break;
         case 'init-cnb-manifests': await cmdInitCnbManifests(); break;
         case 'sync-manifests': await cmdSyncManifests(flags); break;
+        case 'sync-announcements': await cmdSyncAnnouncements(); break;
+        case 'sync-beta-vault': await cmdSyncBetaVault(flags); break;
         case 'approve': await cmdApprove(flags); break;
+        case 'release-private-beta': await cmdReleasePrivateBeta(flags); break;
         case 'upload-extra': await cmdUploadExtraAsset(flags); break;
+        case 'release-theme': await (await import('./releaseTheme.mjs')).publishTheme(flags); break;
         case 'publish': await cmdPublish(flags); break;
         case 'pause': await cmdPolicyAction('pause', flags); break;
         case 'unlock': await cmdPolicyAction('unlock', flags); break;
@@ -1187,6 +1625,8 @@ async function main() {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     main().catch(err => {
         console.error(`✖ [release-cli] ${err.message || err}`);
-        process.exit(1);
+        process.exitCode = 1;
     });
 }
+
+export {runCnbJson,cmdUploadExtraAsset,pushStaticManifestsToCnbGit,fullDownloadAndVerifyUrl,consoleRequest};

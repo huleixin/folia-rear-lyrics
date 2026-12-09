@@ -4,6 +4,7 @@ import { omni } from '@/services/onlineMusic/omni';
 import { matchesPlaybackRecording, playbackUrlIdentity, resolvePlaybackFallback } from '@/services/onlineMusic/playbackFallback';
 import { resolvedAudioCacheKey } from '@/services/onlineMusic/audioSourceBinding';
 import { useLxSourceStore } from '@/stores/useLxSourceStore';
+import { OnlineProviderError } from '@/types/onlineMusic';
 
 // test/unit/onlineMusic/playbackFallback.test.ts
 const song = (providerId = 'qq', extra: Partial<UnifiedSong> = {}): UnifiedSong => ({
@@ -24,6 +25,11 @@ describe('strict recording matching', () => {
     });
     it('ignores URL signing tokens', () => {
         expect(playbackUrlIdentity(source.url + '?old=1')).toBe(playbackUrlIdentity(source.url + '?new=1'));
+    });
+    it('rejects a different ISRC or a live release with the same bare title', () => {
+        const identity=(providerId:string,isrc:string)=>song(providerId,{sourceRef:{kind:'online',providerId,mediaId:'1',providerData:{isrc}}});
+        expect(matchesPlaybackRecording(identity('qq','CNA010012345'),identity('netease','CNA010012346'))).toBe(false);
+        expect(matchesPlaybackRecording(song(),song('netease',{album:{id:'live',name:'演唱会 Live'}}))).toBe(false);
     });
 });
 
@@ -50,6 +56,17 @@ describe('cross-platform resolution', () => {
         expect(await omni.getAudioSource(song(), 'high')).toBe(source);
         expect(omni.searchProviderSongs).not.toHaveBeenCalled();
     });
+    it('uses the other platform’s authorized resolver following an entitlement refusal', async () => {
+        const original=song('netease');
+        vi.mocked(omni.searchProviderSongs).mockResolvedValue({items:[song('qq')],hasMore:false,nextOffset:1});
+        const resolve=vi.spyOn(omni,'getPrimaryAudioSource')
+            .mockRejectedValueOnce(new OnlineProviderError('entitlement-required','当前账号无播放权益','netease'))
+            .mockResolvedValueOnce(source);
+        const result=await omni.getAudioSource(original,'high');
+        expect(result?.backupSource?.providerId).toBe('qq');
+        expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({sourceRef:expect.objectContaining({providerId:'qq'})}),'high',true,expect.any(Function),true);
+        expect(result?.relayAttempts?.[0].result).toMatch(/权益|权限/);
+    });
     it('skips the cooling-down primary while resolving a backup', async () => {
         const resolve = vi.spyOn(omni, 'getPrimaryAudioSource').mockResolvedValue(source);
         const result = await omni.getAudioSource(song(), 'high', { skipPrimary: true });
@@ -75,20 +92,37 @@ describe('cross-platform resolution', () => {
         let current = true;
         vi.mocked(omni.searchProviderSongs).mockImplementation(async () => { current = false; return { items: [song('netease')], hasMore: false, nextOffset: 1 }; });
         const resolve = vi.spyOn(omni, 'getPrimaryAudioSource');
-        await expect(resolvePlaybackFallback(song(), 'high', { isCurrent: () => current })).rejects.toMatchObject({ name: 'AbortError' });
+        await expect(resolvePlaybackFallback(song('qq', { id:'stale', sourceRef:{kind:'online',providerId:'qq',mediaId:'stale'} }), 'high', { isCurrent: () => current })).rejects.toMatchObject({ name: 'AbortError' });
         expect(resolve).not.toHaveBeenCalled();
     });
     it('bounds stalled catalog requests', async () => {
         vi.useFakeTimers();
         vi.mocked(omni.searchProviderSongs).mockImplementation(() => new Promise(() => {}));
-        const task = resolvePlaybackFallback(song(), 'high');
+        const task = resolvePlaybackFallback(song('qq', { id:'stalled', sourceRef:{kind:'online',providerId:'qq',mediaId:'stalled'} }), 'high');
         await vi.advanceTimersByTimeAsync(5001);
         expect(await task).toBeNull();
     });
     it('keeps an explicitly selected script in control', async () => {
-        useLxSourceStore.setState({extensionEnabled:true, activeId: 'selected-script' });
+        const prior=useLxSourceStore.getState();
+        useLxSourceStore.setState({extensionEnabled:true, activeId:'selected-script',policy:{...prior.policy,routing:'lx-first'},
+            scripts:[{id:'selected-script',name:'Fixture',code:'',author:'',description:'',version:'1',homepage:'',capabilities:{}}]});
         vi.spyOn(omni, 'getPrimaryAudioSource').mockRejectedValue(new Error('script failed'));
-        await expect(omni.getAudioSource(song(), 'high')).rejects.toThrow('script failed');
+        try{
+            await expect(omni.getAudioSource(song(), 'high')).rejects.toThrow('script failed');
+            expect(omni.searchProviderSongs).not.toHaveBeenCalled();
+        }finally{useLxSourceStore.setState(prior);}
+    });
+    it('tries owned playlist linked backup sources directly before catalog search', async () => {
+        vi.spyOn(omni, 'getProviderAvailability').mockReturnValue({ configured: true });
+        const backup = song('netease', { id: 'linked-99', sourceRef: { kind: 'online', providerId: 'netease', mediaId: 'linked-99' } });
+        const ownedSong = { ...song('qq'), ownedLinkedSources: [backup] };
+        const resolve = vi.spyOn(omni, 'getPrimaryAudioSource')
+            .mockRejectedValueOnce(new Error('unavailable'))
+            .mockResolvedValueOnce(source);
+        const result = await omni.getAudioSource(ownedSong, 'high');
         expect(omni.searchProviderSongs).not.toHaveBeenCalled();
+        expect(resolve).toHaveBeenLastCalledWith(backup, 'high', true, expect.any(Function), true);
+        expect(result?.backupSource).toEqual({ providerId: 'netease', mediaId: 'linked-99' });
+        expect(ownedSong.sourceRef).toMatchObject({ providerId: 'qq', mediaId: '123' });
     });
 });

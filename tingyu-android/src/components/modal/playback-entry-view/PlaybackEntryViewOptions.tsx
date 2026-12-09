@@ -31,12 +31,26 @@ export const PlaybackEntryViewOptions: React.FC<PlaybackEntryViewOptionsProps> =
     accentColor,
 }) => {
     const { t } = useTranslation();
-    const cards = useMemo<OnboardingChoiceCard<PlaybackEntryView>[]>(() => OPTIONS.map(({ value: optionValue, art, i18nKey }) => ({
-        value: optionValue,
-        art,
-        title: t(isAndroidNativeRuntime() && optionValue === 'player' ? 'mobileSettings.enterLyricsStage' : `playbackEntryView.${i18nKey}.title`),
-        description: t(`playbackEntryView.${i18nKey}.description`),
-    })), [t]);
+    const cards = useMemo<OnboardingChoiceCard<PlaybackEntryView>[]>(() => {
+        const isAndroid = isAndroidNativeRuntime();
+        return OPTIONS.map(({ value: optionValue, art, i18nKey }) => {
+            if (isAndroid) {
+                const mobileKey = optionValue === 'player' ? 'enterLyricsStage' : 'stayOnCurrentPage';
+                return {
+                    value: optionValue,
+                    art,
+                    title: t(`mobileSettings.${mobileKey}`),
+                    description: t(`mobileSettings.${mobileKey}Description`),
+                };
+            }
+            return {
+                value: optionValue,
+                art,
+                title: t(`playbackEntryView.${i18nKey}.title`),
+                description: t(`playbackEntryView.${i18nKey}.description`),
+            };
+        });
+    }, [t]);
 
     return (
         <OnboardingChoiceCards
@@ -46,6 +60,7 @@ export const PlaybackEntryViewOptions: React.FC<PlaybackEntryViewOptionsProps> =
             isDaylight={isDaylight}
             accentColor={accentColor}
             dataAttribute="data-playback-entry-view"
+            gridClassName="grid-cols-2"
         />
     );
 };

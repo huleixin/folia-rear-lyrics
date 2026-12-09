@@ -14,12 +14,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -172,13 +174,16 @@ internal class TyTopGlassState(val hazeState: HazeState, estimateHeaderBottomDp:
 @Composable
 internal fun rememberTyTopGlassState(estimateHeaderBottomDp: Float): TyTopGlassState {
     val density = LocalDensity.current
+    val lowEnd = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
     val hazeState = rememberHazeState()
     val state = remember(estimateHeaderBottomDp) { TyTopGlassState(hazeState, estimateHeaderBottomDp) }
     SideEffect {
         state.pxPerDp = density.density
         // 能力降级（Haze 官方判定）：没有 RenderEffect 模糊的版本关闭模糊，
         // 仅保留同形状的半透明底色玻璃 —— 无横带、无自研降级管线。
-        hazeState.blurEnabled = HazeDefaults.blurEnabled()
+        // Robolectric software Canvas lacks RenderScript Allocation surfaces; keep fallback clean in unit tests.
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        hazeState.blurEnabled = !isRobolectric && !lowEnd && HazeDefaults.blurEnabled()
     }
     return state
 }
@@ -196,15 +201,23 @@ internal fun BoxScope.TyTopGlassContentLayer(
     modifier: Modifier = Modifier,
     backgroundCutout: (() -> Path?)? = null,
     paintBackground: Boolean = true,
+    lightweight: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier
-            .onGloballyPositioned { coords ->
+        if (lightweight) {
+            modifier.onGloballyPositioned { coords ->
                 state.reportOrigin(coords.positionInWindow().y, coords.positionInWindow().x)
                 state.pageHeightPx = coords.size.height.toFloat()
             }
-            .hazeSource(state.hazeState)
+        } else {
+            modifier
+                .onGloballyPositioned { coords ->
+                    state.reportOrigin(coords.positionInWindow().y, coords.positionInWindow().x)
+                    state.pageHeightPx = coords.size.height.toFloat()
+                }
+                .hazeSource(state.hazeState)
+        }
     ) {
         // 与 NativePageView 背景同笔刷、同边界（内容层=页面根大小）→ 逐像素对齐。
         if(paintBackground) Box(Modifier.matchParentSize().drawBehind {
@@ -222,6 +235,7 @@ internal fun BoxScope.TyTopGlassContentLayer(
 
 /**
  * ③ 顶栏玻璃面（Haze effect）：blurRadius + 页面顶部同色半透明 tint + 底部衰减蒙版。
+ *    设置页可通过 lightweight = true 走静态半透明平滑渐隐底面，免去实时模糊与图层捕获开销。
  *    尺寸完全由组件内部决定（测量顶栏底边 + tail）；只画不接指针事件 ——
  *    标题/按钮在它之上，滑动穿透到列表，无点击穿透、无滚动范围改动。
  */
@@ -229,17 +243,46 @@ internal fun BoxScope.TyTopGlassContentLayer(
 internal fun BoxScope.TyTopGlassSurface(
     state: TyTopGlassState,
     colors: List<Color>,
+    blurAllowed: Boolean = true,
+    lightweight: Boolean = false,
 ) {
     val light = LocalInterfacePalette.current.light
     val pxPerDp = LocalDensity.current.density
     val background = colors.first().copy(alpha = 1f)
-    val tint = HazeTint(background.copy(alpha = if (light) TyTopGlass.TintAlphaLight else TyTopGlass.TintAlphaDark))
+    val tailPx = TyTopGlass.TailDp * pxPerDp
+    val bottomPx = state.headerBottomDp * pxPerDp
+    val effectiveLightweight = lightweight || io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
+    if (effectiveLightweight) {
+        val surfaceTint = background.copy(alpha = 1f)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height((state.headerBottomDp + TyTopGlass.TailDp).dp)
+                .drawWithCache {
+                    val total = size.height.coerceAtLeast(1f)
+                    val bodyEnd = ((total - tailPx).coerceAtLeast(0f) / total).coerceIn(0f, 1f)
+                    val stops = ArrayList<Pair<Float, Color>>(TyTopGlass.DecayPositions.size + 1)
+                    stops.add(0f to surfaceTint)
+                    stops.add(bodyEnd to surfaceTint)
+                    for (index in 1 until TyTopGlass.DecayPositions.size) {
+                        val pos = ((total - tailPx + TyTopGlass.DecayPositions[index] * tailPx) / total).coerceIn(0f, 1f)
+                        stops.add(pos to surfaceTint.copy(alpha = surfaceTint.alpha * TyTopGlass.DecayAlphas[index]))
+                    }
+                    val brush = Brush.verticalGradient(*stops.toTypedArray())
+                    onDrawBehind { drawRect(brush) }
+                }
+        )
+        return
+    }
+    val tint = remember(background, light) {
+        HazeTint(background.copy(alpha = if (light) TyTopGlass.TintAlphaLight else TyTopGlass.TintAlphaDark))
+    }
     Box(
         Modifier.fillMaxWidth()
             .height((state.headerBottomDp + TyTopGlass.TailDp).dp)
             .hazeEffect(state = state.hazeState) {
                 // 禁用时走 Haze 原生 fallback；半径归零仍会采到清晰原文，不能当作降级。
-                blurEnabled = state.hazeState.blurEnabled && BuildConfig.TOP_GLASS_BLUR
+                blurEnabled = state.hazeState.blurEnabled && BuildConfig.TOP_GLASS_BLUR && blurAllowed
                 blurRadius = TyTopGlass.BlurDp.dp
                 // Haze 1.6.10：background 在采样内容后方；tints 在模糊后、mask 前合成。
                 // Source 内有不透明页面底色，仅提高 background alpha 无法压低封面饱和度/残影。
@@ -248,10 +291,6 @@ internal fun BoxScope.TyTopGlassSurface(
                 // 显式指定，避免 Haze 对 fallback tint 自动增浓；同一 mask 同时衰减蒙层。
                 fallbackTint = tint
                 noiseFactor = 0f
-                // 底部过渡：主体全强度，tail 内按 smoothstep 采样衰减到 0（单面蒙版）。
-                // 这里读快照状态 —— 顶栏高度测量变化会让 Haze 失效重建 effect（不重建 HazeState）。
-                // 使用当前 Density，首帧 SideEffect 回填 pxPerDp 前也有完整蒙版。
-                val bottomPx = state.headerBottomDp * pxPerDp
                 mask = topGlassMaskBrush(bottomPx, TyTopGlass.TailDp * pxPerDp)
             }
     )

@@ -9,6 +9,7 @@ const MONET_BACKGROUND_HEIGHT = 1080;
 const monetBackgroundCache = new Map<string, Promise<string | null>>();
 
 interface BuildMonetBackgroundOptions {
+    customAmbient?: boolean;
     coverUrl?: string | null;
     monetBackgroundImage?: MonetBackgroundImage | null;
     theme: Theme;
@@ -52,7 +53,7 @@ const resolveSourceUrl = ({
 
 const loadImage = async (src: string): Promise<HTMLImageElement> => {
     const image = new Image();
-    if (src.startsWith('http://') || src.startsWith('https://')) {
+    if (!src.startsWith('blob:') && !src.startsWith('data:')) {
         image.crossOrigin = 'anonymous';
     }
     image.decoding = 'async';
@@ -241,11 +242,13 @@ const paintMonetOverlay = (
 };
 
 export const getMonetBackgroundCacheKey = ({
+    customAmbient,
     coverUrl,
     monetBackgroundImage,
     theme,
     tuning,
 }: BuildMonetBackgroundOptions) => JSON.stringify({
+    customAmbient: customAmbient || undefined,
     sourceUrl: resolveSourceUrl({ coverUrl, monetBackgroundImage, tuning }),
     uploadedId: tuning.backgroundSource === 'uploaded-global' ? monetBackgroundImage?.id ?? null : null,
     theme: {
@@ -314,6 +317,7 @@ export const checkCanvasFilterSupport = (): boolean => {
 };
 
 export const buildMonetBackgroundDataUrl = async ({
+    customAmbient,
     coverUrl,
     monetBackgroundImage,
     theme,
@@ -336,8 +340,9 @@ export const buildMonetBackgroundDataUrl = async ({
     }
     sameOrigin?.revoke();
     const canvas = document.createElement('canvas');
-    canvas.width = MONET_BACKGROUND_WIDTH;
-    canvas.height = MONET_BACKGROUND_HEIGHT;
+    const ambientScale = 768 / Math.max(image.naturalWidth, image.naturalHeight, 1);
+    canvas.width = customAmbient ? Math.max(1, Math.round(image.naturalWidth * ambientScale)) : MONET_BACKGROUND_WIDTH;
+    canvas.height = customAmbient ? Math.max(1, Math.round(image.naturalHeight * ambientScale)) : MONET_BACKGROUND_HEIGHT;
     const context = canvas.getContext('2d');
     if (!context) {
         return null;
@@ -347,14 +352,23 @@ export const buildMonetBackgroundDataUrl = async ({
     context.fillRect(0, 0, canvas.width, canvas.height);
 
     context.save();
-    if (checkCanvasFilterSupport()) {
-        context.filter = `blur(${clamp(tuning.backgroundBlurPx, 0, 60)}px)`;
+    if (customAmbient) {
+        // Keep the fill texture in the source aspect ratio. Only the fill gets edge overscan.
+        const blur = Math.max(0.5, Math.min(canvas.width, canvas.height) * Math.max(18, tuning.backgroundBlurPx) / 1080);
+        const padding = Math.ceil(blur * 3);
+        if (checkCanvasFilterSupport()) context.filter = `blur(${blur}px)`;
+        const scale = 1 + 2 * padding / Math.min(canvas.width, canvas.height);
+        context.drawImage(image, canvas.width * (1 - scale) / 2, canvas.height * (1 - scale) / 2,
+            canvas.width * scale, canvas.height * scale);
+    } else {
+        if (checkCanvasFilterSupport()) context.filter = `blur(${clamp(tuning.backgroundBlurPx, 0, 60)}px)`;
+        drawCoverCropped(context, image, canvas.width, canvas.height);
     }
-    drawCoverCropped(context, image, canvas.width, canvas.height);
     context.restore();
 
     applyBackgroundPostProcessing(context, canvas.width, canvas.height, theme, tuning);
-    paintMonetOverlay(context, canvas.width, canvas.height, theme, tuning);
+    paintMonetOverlay(context, canvas.width, canvas.height, theme,
+        customAmbient ? { ...tuning, backgroundStreaksEnabled: false } : tuning);
 
     return canvas.toDataURL('image/jpeg', 0.92);
 };
@@ -366,7 +380,25 @@ export const resolveMonetBackgroundDataUrl = (options: BuildMonetBackgroundOptio
         return cached;
     }
 
-    const next = buildMonetBackgroundDataUrl(options).catch(() => null);
+    const forget = () => {
+        if (monetBackgroundCache.get(cacheKey) === next) {
+            monetBackgroundCache.delete(cacheKey);
+        }
+    };
+    const next = buildMonetBackgroundDataUrl(options).then(
+        (url) => {
+            if (url === null) forget();
+            return url;
+        },
+        () => {
+            forget();
+            return null;
+        },
+    );
     monetBackgroundCache.set(cacheKey, next);
+    if (options.customAmbient) {
+        const ambientEntries = [...monetBackgroundCache.keys()].filter(key => key.startsWith('{"customAmbient":true,'));
+        if (ambientEntries.length > 8) monetBackgroundCache.delete(ambientEntries[0]);
+    }
     return next;
 };

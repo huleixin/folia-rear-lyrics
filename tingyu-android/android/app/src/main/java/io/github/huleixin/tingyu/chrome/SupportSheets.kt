@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaScannerConnection
@@ -15,20 +16,20 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -48,13 +49,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,13 +70,9 @@ import org.json.JSONObject
 import java.io.File
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/SupportSheets.kt
-// 「支持与交流」的两个原生底部弹窗。视觉令牌与 NativeSettingsPage.kt 一一对应，
-// 让弹窗读起来就是设置页的一部分；内容完全静态，不接入任何支付系统。
+// 「支持与交流」的两个原生页面（请作者喝杯咖啡 / 加入听屿交流群）。
+// 视觉令牌与 TyPanelTheme + InterfacePalette 一一对应，自动适配经典、冰川及深浅色、手机与平板。
 
-// 视觉统一（原生化专项·第 21 轮）：这里不再自带一套调色板与 ModalBottomSheet，
-// 改用 TyPanelTheme + TySheetFrame —— 与队列、工具页、二级操作面板同一份表面色、
-// 同一份圆角、同一份进出场。用户从设置点进"请作者喝杯咖啡"和点开任意 ⋯ 面板，
-// 看到的是同一个弹窗，不再有第三套弹窗方言。
 private val sheetTheme @Composable get() = TyPanelTheme.from(LocalInterfacePalette.current)
 
 internal data class SupportCopy(
@@ -193,65 +196,478 @@ internal fun parseSupportCopy(json: String?): SupportCopy {
     }
 }
 
-@Composable private fun SupportGroupSheet(copy: SupportCopy, onDismiss: () -> Unit) {
+@Composable
+internal fun SupportGroupSheet(
+    copy: SupportCopy,
+    onDismiss: () -> Unit,
+    overrideSnapshot: CommunityGroupsSnapshot? = null,
+    onJoinGroup: ((Context, CommunityGroupInfo) -> Boolean)? = null,
+) {
     val context = LocalContext.current
-    val groupId = SupportLinks.normalizeGroupId(SupportConfig.qqGroupId)
-    val configured = groupId.isNotEmpty()
-    fun copyGroupNumber() {
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        manager?.setPrimaryClip(ClipData.newPlainText(copy.groupLabel, groupId))
-        toast(context, copy.groupCopied)
-    }
+    val palette = LocalInterfacePalette.current
     val theme = sheetTheme
+    var groupsState by remember(overrideSnapshot) {
+        mutableStateOf(
+            if (overrideSnapshot != null) {
+                CommunityGroupsState(overrideSnapshot, CommunityGroupsSource.CACHE, 0L)
+            } else {
+                CommunityGroupsRepository.loadCachedOrDefault(context)
+            },
+        )
+    }
+    var fallbackDialogGroup by remember { mutableStateOf<CommunityGroupInfo?>(null) }
+
+    LaunchedEffect(overrideSnapshot) {
+        if (overrideSnapshot == null) {
+            groupsState = CommunityGroupsRepository.refreshIfNeeded(context)
+        }
+    }
+
+    fun copyGroupNumber(group: CommunityGroupInfo, showToast: Boolean = true) {
+        val number = SupportLinks.normalizeGroupId(group.groupNumber)
+        if (number.isEmpty()) return
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        manager?.setPrimaryClip(ClipData.newPlainText(group.name.ifBlank { copy.groupLabel }, number))
+        if (showToast) toast(context, "${group.name} 群号已复制，可在 QQ 中搜索加入")
+    }
+
+    fun handleJoin(group: CommunityGroupInfo) {
+        if (group.status == CommunityGroupStatus.FULL) return
+        val launcher = onJoinGroup ?: ::openQqGroup
+        val qqPresent = onJoinGroup != null || isQqAppInstalled(context)
+        if (!qqPresent) {
+            copyGroupNumber(group, showToast = false)
+            fallbackDialogGroup = group
+            return
+        }
+        val opened = launcher(context, group)
+        if (!opened) {
+            copyGroupNumber(group, showToast = false)
+            fallbackDialogGroup = group
+        }
+    }
+
+    val snapshot = groupsState.snapshot
+    val visibleGroups = snapshot.groups
+    val firstAvailableGroup = remember(visibleGroups) {
+        visibleGroups.firstOrNull { it.status != CommunityGroupStatus.FULL }
+    }
+
     SettingsFullScreenFrame(theme, copy.communityTitle, "", onDismiss) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(999.dp)).background(theme.card), contentAlignment = Alignment.Center) {
                 PageIcon("messages-square", theme.text, Modifier.size(22.dp))
             }
             Spacer(Modifier.height(10.dp))
-            Text(copy.communityDescription, color = theme.muted, fontSize = 12.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
+            Text(
+                copy.communityDescription,
+                color = theme.muted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
+            )
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(theme.card)
-                .border(1.dp, theme.line, RoundedCornerShape(14.dp)).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(34.dp).clip(RoundedCornerShape(999.dp)).background(theme.card), contentAlignment = Alignment.Center) {
-                    PageIcon("messages-square", theme.text, Modifier.size(21.dp))
+
+            if (visibleGroups.isEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(theme.card)
+                        .border(1.dp, theme.line, RoundedCornerShape(14.dp))
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(999.dp)).background(palette.subtle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PageIcon("messages-square", theme.muted, Modifier.size(19.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(copy.groupLabel, color = theme.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(copy.groupMissing, color = theme.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(copy.groupLabel, color = theme.text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
-                    Text(if (configured) groupId else copy.groupMissing, color = if (configured) theme.accent else theme.muted,
-                        fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (configured) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 2.dp))
+            } else {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val columns = if (maxWidth >= 600.dp && visibleGroups.size > 1) 2 else 1
+                    val rows = visibleGroups.chunked(columns)
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        rows.forEach { rowItems ->
+                            Row(
+                                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                rowItems.forEach { group ->
+                                    CommunityGroupCard(
+                                        group = group,
+                                        otherAvailableGroup = firstAvailableGroup?.takeIf { it.id != group.id },
+                                        copy = copy,
+                                        theme = theme,
+                                        palette = palette,
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        onJoin = { handleJoin(group) },
+                                        onCopy = { copyGroupNumber(group, showToast = true) },
+                                    )
+                                }
+                                if (columns == 2 && rowItems.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (configured) theme.accent.copy(alpha = 0.16f) else theme.card)
-                .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                .clickable(enabled = configured) {
-                    if (!openQqGroup(context)) { copyGroupNumber(); toast(context, copy.joinFallback) }
-                }, contentAlignment = Alignment.Center) {
-                Text(copy.joinGroup, color = if (configured) theme.accent else theme.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp))
-                .background(theme.card).border(1.dp, theme.line, RoundedCornerShape(12.dp))
-                .clickable(enabled = configured) { copyGroupNumber() }, contentAlignment = Alignment.Center) {
-                Text(copy.copyGroup, color = if (configured) theme.text else theme.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+
+            Spacer(Modifier.height(14.dp))
+            Text(
+                snapshot.footerHint.ifBlank { SupportConfig.defaultCommunityFooterHint },
+                color = theme.muted,
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            )
+        }
+    }
+
+    val dlgGroup = fallbackDialogGroup
+    if (dlgGroup != null) {
+        val plan = remember(dlgGroup) { SupportLinks.resolveJoinPlan(dlgGroup) }
+        Dialog(onDismissRequest = { fallbackDialogGroup = null }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(TyPanelDims.DialogRadius.dp))
+                    .background(theme.surface)
+                    .border(1.dp, theme.line, RoundedCornerShape(TyPanelDims.DialogRadius.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "未检测到 QQ 或跳转失败",
+                    color = theme.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "已自动为您复制「${dlgGroup.name}」群号 ${plan.normalizedNumber}。您也可以使用浏览器打开加群页面，或在 QQ 中直接搜索群号加入。",
+                    color = theme.muted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                if (plan.browserUrl != null) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(theme.accent.copy(alpha = if (palette.light) 0.14f else 0.20f))
+                            .border(1.dp, theme.accent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                val browserOk = openUrlInBrowser(context, plan.browserUrl)
+                                if (!browserOk) {
+                                    copyGroupNumber(dlgGroup, showToast = false)
+                                    toast(context, copy.joinFallback)
+                                }
+                                fallbackDialogGroup = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "使用浏览器打开",
+                            color = theme.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(theme.card)
+                            .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                            .clickable {
+                                copyGroupNumber(dlgGroup, showToast = true)
+                                fallbackDialogGroup = null
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(copy.copyGroup, color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.subtle)
+                            .clickable { fallbackDialogGroup = null }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("关闭", color = theme.muted, fontSize = 13.5.sp, maxLines = 1)
+                    }
+                }
             }
         }
     }
 }
 
-/** 先走邀请链接，再走群资料卡协议；都不行时返回 false，由调用方回退到复制群号。 */
-private fun openQqGroup(context: Context): Boolean {
-    val invite = SupportConfig.qqGroupInvite
-    if (invite.isNotBlank()) try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(invite)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true
-    } catch (_: Exception) {}
-    val uri = SupportLinks.groupJoinUri(SupportConfig.qqGroupId) ?: return false
+@Composable
+private fun CommunityGroupCard(
+    group: CommunityGroupInfo,
+    otherAvailableGroup: CommunityGroupInfo?,
+    copy: SupportCopy,
+    theme: TyPanelTheme,
+    palette: InterfacePalette,
+    modifier: Modifier = Modifier,
+    onJoin: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val isRecommended = group.status == CommunityGroupStatus.RECOMMENDED
+    val isNearlyFull = group.status == CommunityGroupStatus.NEARLY_FULL
+    val isFull = group.status == CommunityGroupStatus.FULL
+    val normalizedNumber = remember(group.groupNumber) { SupportLinks.normalizeGroupId(group.groupNumber) }
+    val joinEnabled = normalizedNumber.isNotEmpty() && !isFull
+
+    val cardBg = when {
+        isRecommended -> lerp(theme.card, theme.accent, if (palette.light) 0.06f else 0.11f)
+        isFull -> theme.card.copy(alpha = (theme.card.alpha * 0.88f).coerceIn(0.05f, 1f))
+        else -> theme.card
+    }
+    val cardBorderColor = when {
+        isRecommended -> theme.accent.copy(alpha = if (palette.light) 0.36f else 0.42f)
+        else -> theme.line
+    }
+    val badgeBg = when {
+        isRecommended -> theme.accent.copy(alpha = if (palette.light) 0.12f else 0.18f)
+        isNearlyFull -> palette.sleepError.copy(alpha = if (palette.light) 0.10f else 0.15f)
+        else -> palette.subtle
+    }
+    val badgeBorder = when {
+        isRecommended -> theme.accent.copy(alpha = 0.28f)
+        isNearlyFull -> palette.sleepError.copy(alpha = 0.24f)
+        else -> theme.line
+    }
+    val badgeTextColor = when {
+        isRecommended -> theme.accent
+        isNearlyFull -> lerp(palette.sleepError, theme.text, 0.28f)
+        else -> theme.muted
+    }
+
+    Column(
+        modifier = modifier
+            .testTag("community-group-card-${group.id}")
+            .clip(RoundedCornerShape(14.dp))
+            .background(cardBg)
+            .border(if (isRecommended) 1.2.dp else 1.dp, cardBorderColor, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (isRecommended) theme.accent.copy(alpha = 0.12f) else palette.subtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                PageIcon("messages-square", if (isRecommended) theme.accent else theme.text, Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    group.name,
+                    color = if (isFull) theme.muted else theme.text,
+                    fontSize = 14.5.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "群号：$normalizedNumber",
+                    color = if (isFull) theme.muted else theme.accent,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(badgeBg)
+                    .border(0.8.dp, badgeBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    group.status.label,
+                    color = badgeTextColor,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (group.description.isNotBlank()) {
+            Text(
+                group.description,
+                color = theme.muted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (isFull) {
+            Text(
+                if (otherAvailableGroup != null) {
+                    "该群已满员，推荐加入「${otherAvailableGroup.name}」"
+                } else {
+                    "当前交流群已满员，请选择其他可用交流群或先复制群号"
+                },
+                color = theme.muted,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
+
+        Spacer(Modifier.weight(1f, fill = false))
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val joinBg = if (joinEnabled) {
+                theme.accent.copy(alpha = if (isRecommended) 0.18f else 0.13f)
+            } else {
+                palette.subtle
+            }
+            val joinBorder = if (joinEnabled) {
+                theme.accent.copy(alpha = if (isRecommended) 0.50f else 0.36f)
+            } else {
+                theme.line
+            }
+            Box(
+                Modifier
+                    .weight(1.25f)
+                    .heightIn(min = 42.dp)
+                    .testTag("community-join-${group.id}")
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(joinBg)
+                    .border(1.dp, joinBorder, RoundedCornerShape(11.dp))
+                    .clickable(enabled = joinEnabled) { onJoin() }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (isFull) "已满员" else copy.joinGroup,
+                    color = if (joinEnabled) theme.accent else theme.muted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 42.dp)
+                    .testTag("community-copy-${group.id}")
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(theme.card)
+                    .border(1.dp, theme.line, RoundedCornerShape(11.dp))
+                    .clickable(enabled = normalizedNumber.isNotEmpty()) { onCopy() }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    copy.copyGroup,
+                    color = if (normalizedNumber.isNotEmpty()) theme.text else theme.muted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun isQqAppInstalled(context: Context): Boolean {
+    val pm = context.packageManager
+    val qqPackages = listOf("com.tencent.mobileqq", "com.tencent.tim")
+    return qqPackages.any { pkg ->
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, 0)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
+/** 先走完整加群链接，再走 QQ 群资料卡协议；失败时返回 false，由调用方触发浏览器/复制兜底。 */
+internal fun openQqGroup(context: Context, group: CommunityGroupInfo): Boolean {
+    val plan = SupportLinks.resolveJoinPlan(group)
+    if (plan.inviteUrl.isNotBlank()) {
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(plan.inviteUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            return true
+        } catch (_: Exception) {}
+    }
+    val uri = plan.qqProtocolUri ?: return false
     return try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    } catch (_: Exception) { false }
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+internal fun openUrlInBrowser(context: Context, url: String): Boolean {
+    val trimmed = url.trim()
+    if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return false
+    return try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        true
+    } catch (_: Exception) {
+        false
+    }
 }
 
 /** 原始像素解码（不随密度缩放），保证扫得出来。 */

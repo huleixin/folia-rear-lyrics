@@ -48,6 +48,22 @@ export interface LyricBackgroundVocal {
 // Modes that lay translation out inside their own lyric layout (Monet, Pendolo, Lattice, Still) fall back to translation only.
 export type SubtitleContentMode = 'translation' | 'romanization' | 'both' | 'none';
 
+// One row of the shared bottom subtitle overlay: the line on screen, the line after it, or the line on screen's translation / romanization.
+export type SubtitleOverlayRowSource = 'current' | 'next' | 'translation' | 'romanization';
+export type SubtitleOverlayFollowRow = Exclude<SubtitleOverlayRowSource, 'current'>;
+// The shared bottom subtitle overlay's rows, top to bottom, joined with '+'.
+// The first row is the current line, its translation or its romanization (so a stack can leave the original text out);
+// each row after it is the next line, the translation or the romanization.
+export type SubtitleOverlayFirstRow = Exclude<SubtitleOverlayRowSource, 'next'>;
+export type SubtitleOverlayRowsLayout =
+  | SubtitleOverlayFirstRow
+  | `${SubtitleOverlayFirstRow}+${SubtitleOverlayFollowRow}`
+  | `${SubtitleOverlayFirstRow}+${SubtitleOverlayFollowRow}+${SubtitleOverlayFollowRow}`;
+// A line the rows have nothing for (a translation row on a song without one) previews the coming lyrics instead.
+// The '|only' ending turns that off: the overlay then shows its rows and nothing else.
+// Stored and carried as this string.
+export type SubtitleOverlayLayout = SubtitleOverlayRowsLayout | `${SubtitleOverlayRowsLayout}|only`;
+
 export interface LyricAgent {
   id: string;
   name?: string;
@@ -468,6 +484,16 @@ export interface CladdaghTuning {
   ellipseTiltDeg: number;
   showAxisLine: boolean;
   letterSpacingOffset: number;
+  /** 圆环中心的左右位置（#1124）：相对画面宽度的百分比，0 是正中，正值往右。 */
+  positionX?: number;
+  /** 圆环中心的上下位置（#1124）：相对画面高度的百分比，0 是正中，正值往下。 */
+  positionY?: number;
+  /** 在每句主歌词下方沿圆环显示翻译（#1124）。 */
+  showTranslation?: boolean;
+  /** 翻译字号相对默认（主歌词的一半）的倍率。 */
+  translationScale?: number;
+  /** 翻译字符间距（px），同 letterSpacingOffset 的算法。 */
+  translationLetterSpacingOffset?: number;
 }
 
 export const DEFAULT_CLADDAGH_TUNING: CladdaghTuning = {
@@ -476,6 +502,11 @@ export const DEFAULT_CLADDAGH_TUNING: CladdaghTuning = {
   ellipseTiltDeg: 45,
   showAxisLine: true,
   letterSpacingOffset: 0,
+  positionX: 0,
+  positionY: 0,
+  showTranslation: false,
+  translationScale: 1,
+  translationLetterSpacingOffset: 0,
 };
 
 export type CappellaEmojiPackSource = 'builtin' | 'custom';
@@ -518,6 +549,20 @@ export interface PendoloTuning {
   showCenterGradient?: boolean;
   showCoverOnWatchFace?: boolean;
   enableLineGlow?: boolean;
+  /** 歌词左右镜像（#1124）：表盘移到右边、歌词弧线在左；wheelCenterX 改从右边缘量。 */
+  mirrorLayout?: boolean;
+  /** 表盘倾斜（度，正值时倾斜轴上方往屏幕里退）：表盘平面带透视地转出屏幕，0 是平放。 */
+  tiltDeg?: number;
+  /** 倾斜轴的方向（度）：0 是水平轴（前后俯仰），±90 是竖直轴（左右偏转）。 */
+  tiltAxisDeg?: number;
+  /** 分层视差强度：倾斜时齿轮、摆轮、歌词按各自高度浮在表盘上方，0 是全在一个平面上。 */
+  parallaxDepth?: number;
+  /** 轮心视角：相机在轮心后上方、顺着刻度针看向焦点句，代替倾斜；只在 WebGL 下生效。 */
+  hubView?: boolean;
+  /** 轮心视角的相机高度（轮盘半径的倍数）：低时贴着表盘平视，高时接近俯视。 */
+  hubViewHeight?: number;
+  /** 轮心视角的相机从轮心沿刻度针反方向后退多远（轮盘半径的倍数），0 是正在轮心上方。 */
+  hubViewBack?: number;
 }
 
 export const DEFAULT_PENDOLO_TUNING: PendoloTuning = {
@@ -531,6 +576,13 @@ export const DEFAULT_PENDOLO_TUNING: PendoloTuning = {
   showCenterGradient: true,
   showCoverOnWatchFace: false,
   enableLineGlow: false,
+  mirrorLayout: false,
+  tiltDeg: 0,
+  tiltAxisDeg: 0,
+  parallaxDepth: 1,
+  hubView: false,
+  hubViewHeight: 1.4,
+  hubViewBack: 1.2,
 };
 
 export type SonnetOuterFrameMode = 'none' | 'frame' | 'full';
@@ -919,7 +971,9 @@ export type NomandBackgroundEffect = 'dithering' | 'fluted-glass' | 'paper-textu
 export type LatentBackgroundDisplayMode = 'dithering' | 'mesh' | 'both';
 export type LatentBackgroundColorSource = 'cover-theme' | 'cover-only';
 export type MonetAudioStyle = 'bar' | 'line';
-export type MonetPortraitSource = 'cover' | 'custom';
+export type MonetPortraitSource = 'cover' | 'custom' | 'none';
+export const MONET_CHROME_VISIBILITIES = ['auto', 'always', 'hidden'] as const;
+export type MonetChromeVisibility = (typeof MONET_CHROME_VISIBILITIES)[number];
 export type BuiltinVisualizerBackgroundMode = 'common' | 'monet' | 'nomand' | 'latent' | 'url' | 'sora';
 export type VisualizerBackgroundMode = BuiltinVisualizerBackgroundMode | (string & {});
 
@@ -929,7 +983,17 @@ export interface UrlBackgroundItem {
   note: string;
 }
 
+export type MonetImageOrientation = 'portrait' | 'landscape';
+export interface MonetImageFraming {
+  fit: 'contain' | 'cover';
+  zoom: number;
+  x: number;
+  y: number;
+}
+export type MonetImageFramings = Record<MonetImageOrientation, MonetImageFraming>;
+
 export interface MonetBackgroundTuning {
+  customImageFraming?: MonetImageFramings;
   backgroundSource: MonetBackgroundSource;
   backgroundLayout: MonetBackgroundLayout;
   backgroundBlurPx: number;
@@ -999,6 +1063,7 @@ export interface SoraBackgroundTuning {
 export interface MonetTuning {
   keywordColoringEnabled: boolean;
   showDescription: boolean;
+  descriptionVisibility?: MonetChromeVisibility;
   showAudioVisualization: boolean;
   audioStyle: MonetAudioStyle;
   fontScale: number;
@@ -1006,6 +1071,11 @@ export interface MonetTuning {
   portraitOffsetX?: number;
   portraitStyle?: 'square' | 'rectangular';
   showPortraitDragHanger?: boolean;
+  portraitHangerVisibility?: MonetChromeVisibility;
+  /** 歌词左右镜像（#1124）：肖像移到左边、歌词和标题放到右边靠右排。 */
+  mirrorLayout?: boolean;
+  /** 底部胶囊里的自定义描述（#1124）；留空显示主题自带描述。 */
+  customDescription?: string;
 }
 
 export const DEFAULT_MONET_BACKGROUND_TUNING: MonetBackgroundTuning = {
@@ -1074,6 +1144,7 @@ export const DEFAULT_SORA_BACKGROUND_TUNING: SoraBackgroundTuning = {
 export const DEFAULT_MONET_TUNING: MonetTuning = {
   keywordColoringEnabled: true,
   showDescription: true,
+  descriptionVisibility: 'auto',
   showAudioVisualization: true,
   audioStyle: 'bar',
   fontScale: 1.2,
@@ -1081,6 +1152,9 @@ export const DEFAULT_MONET_TUNING: MonetTuning = {
   portraitOffsetX: 0,
   portraitStyle: 'square',
   showPortraitDragHanger: true,
+  portraitHangerVisibility: 'auto',
+  mirrorLayout: false,
+  customDescription: '',
 };
 
 export interface StoredCappellaEmojiImage {
@@ -1153,6 +1227,8 @@ export interface StatusMessage {
   cancelLabel?: string;
   onCancel?: () => void;
   persistent?: boolean;
+  /** Protects timed skip countdowns from being cleared by ordinary non-sticky status updates. */
+  sticky?: boolean;
 }
 
 // Netease / Search API Types
@@ -1239,6 +1315,8 @@ export interface SongResult {
   sourceRef?: PlaybackSourceRef;
   /** Platform-declared catalog specifications; distinct from the stream actually being played. */
   catalogAudioSpecs?: readonly CatalogAudioSpec[];
+  /** Local file-header metadata used only for this file's playback. */
+  fileAudioFormat?: import('./types/nativeAudio').AudioTrackFormat;
   /** Catalog access requirement, not the current account's entitlement or availability. */
   catalogAccess?: 'vip' | 'paid';
   /** Identity of the concrete bytes selected for playback; used to reject stale derived media. */
@@ -1291,6 +1369,11 @@ export interface LocalSong {
   fileHandle?: FileSystemFileHandle; // For re-accessing the file (not persisted, stored in memory)
   nativeAudioUrl?: string; // Android MediaStore-backed stream URL
   nativeAudioRef?: string; // Android-side audio handle; the stream URL is rebuilt per launch
+  sourceUri?: string; // Original SAF/MediaStore document, independent from the imported playback copy
+  sourcePath?: string; // Original volume + path, preserving filename case
+  identityAliases?: string[]; // Proven file locators or complete SHA-256 content hashes
+  removedAt?: number; // Recoverable library removal; the source and user associations are retained
+  excludedFolderPaths?: string[]; // Folder rules are independent from individual removals
   duration: number; // milliseconds
   fileSize: number; // bytes
   fileLastModified?: number; // milliseconds since epoch
@@ -1301,6 +1384,8 @@ export interface LocalSong {
   sampleRate?: number;
   bitDepth?: number;
   codec?: string;
+  container?: string;
+  channels?: number;
   lossless?: boolean;
   addedAt: number; // timestamp
 
@@ -1309,6 +1394,7 @@ export interface LocalSong {
   titleOrigin: import('./types/localLibrary').LocalSongTitleOrigin;
   importedMetadata: import('./types/localLibrary').LocalSongImportedMetadata;
   onlineMetadata?: import('./types/localLibrary').LocalSongOnlineMetadata;
+  albumContextKey?: string; // Derived on every write (sanitizeLocalSongForStorage); indexed folder + imported album key for import grouping
   trackNumber?: number;
   discNumber?: number;
   embeddedMetadataVersion?: number;
@@ -1351,6 +1437,11 @@ export interface LocalSong {
   embeddedLyricsContent?: string;
   hasEmbeddedTranslationLyrics?: boolean;
   embeddedTranslationLyricsContent?: string;
+
+  // Auto-scan visibility & provenance (non-destructive filtering keeps playlists/history intact)
+  importOrigin?: 'auto' | 'manual';
+  scanHidden?: boolean;
+  scanHiddenReasons?: string[];
 }
 
 export interface LocalLibrarySnapshotFile {

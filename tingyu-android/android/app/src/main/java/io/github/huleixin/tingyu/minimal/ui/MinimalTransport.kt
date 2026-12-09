@@ -84,6 +84,8 @@ fun MinimalTransport(
     onNext: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
     onMoreAnchor: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    onOpenQuality: () -> Unit = { commands.openAudioQuality() },
+    compact: Boolean = false,
 ) {
     val live = commands.available && !controls.disabled
     Column(modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
@@ -95,6 +97,7 @@ fun MinimalTransport(
             enabled = live && playback.track.durationMs > 0L,
             playing = playback.playing,
             onSeek = { seconds -> commands.seekTo(seconds) },
+            compact = compact,
         )
         TransportButtons(
             playing = playback.playing,
@@ -104,6 +107,7 @@ fun MinimalTransport(
             commands = commands,
             onPrevious = onPrevious,
             onNext = onNext,
+            compact = compact,
         )
         MinimalPlayerTools(
             controls = controls,
@@ -118,6 +122,8 @@ fun MinimalTransport(
             onOpenMore = onOpenMore,
             onMoreAnchor = onMoreAnchor,
             moreMenu = moreMenu,
+            onOpenQuality = onOpenQuality,
+            compact = compact,
         )
     }
 }
@@ -131,6 +137,7 @@ private fun SeekRow(
     enabled: Boolean,
     playing: Boolean,
     onSeek: (Double) -> Unit,
+    compact: Boolean,
 ) {
     val duration = playback.track.durationMs / 1000.0
     var dragged by remember(playback.track.key) { mutableStateOf<Double?>(null) }
@@ -148,7 +155,7 @@ private fun SeekRow(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(if (compact) 24.dp else 26.dp)
                 .semantics {
                     contentDescription = "播放进度"
                     progressBarRangeInfo = ProgressBarRangeInfo(
@@ -230,10 +237,11 @@ private fun SeekRow(
         }
         // CSS：track 26 + gap 2 + time 14 —— 中心距 25dp。少了这个间距，时间会贴着轨道，
         // 整个传输条比参考矮一截，上方内容就会跟着往下沉。
-        Spacer(Modifier.height(5.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Spacer(Modifier.height(if (compact) 2.dp else 5.dp))
+        Box(Modifier.fillMaxWidth().height(if (compact) 18.dp else 26.dp)) {
             Text(
                 text = timeText(elapsedSeconds),
+                modifier = Modifier.align(Alignment.CenterStart),
                 color = ink.muted,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
@@ -241,6 +249,7 @@ private fun SeekRow(
             )
             Text(
                 text = timeText(durationSeconds),
+                modifier = Modifier.align(Alignment.CenterEnd),
                 color = ink.muted,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
@@ -259,10 +268,11 @@ private fun TransportButtons(
     commands: MinimalPlayerCommands,
     onPrevious: (() -> Boolean)?,
     onNext: (() -> Boolean)?,
+    compact: Boolean,
 ) {
-    Box(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+    Box(Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 14.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(56.dp),
+            Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
         ) {

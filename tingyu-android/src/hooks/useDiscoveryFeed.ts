@@ -5,13 +5,16 @@ import {
     useDiscoverySettingsStore,
     computeVisibleDiscoverySources,
     resolveEffectiveDiscoverySource,
+    type DiscoverySettings,
 } from '../stores/useDiscoverySettingsStore';
-import { discoverySources, readDiscovery, type DiscoveryResult } from '../services/discovery/service';
+import { discoveryDay, discoveryOwner, discoverySources, isDiscoveryProviderExcluded, readDiscovery } from '../services/discovery/service';
+import { discoveryFeedSnapshots } from '../services/discovery/feedSnapshot';
 
-export function useDiscoveryFeed(active: boolean) {
+export function useDiscoveryFeed(active: boolean, settingsOverride?: DiscoverySettings) {
     const accounts = useOnlineProviderAccountStore(state => state.accounts);
     const registry = useSyncExternalStore(omni.subscribeProviders, omni.getProviderRegistryVersion);
-    const settings = useDiscoverySettingsStore();
+    const storeSettings = useDiscoverySettingsStore();
+    const settings = settingsOverride ?? storeSettings;
     const sources = useMemo(() => discoverySources(), [accounts, registry]);
     const allSourceTabs = useMemo(
         () => [...sources, { providerId: 'local', displayName: '本地音乐' }],
@@ -44,68 +47,81 @@ export function useDiscoveryFeed(active: boolean) {
         [selected],
     );
 
-    const [state, setState] = useState<{ owner: string; results: DiscoveryResult[]; busy: boolean }>({
-        owner: '',
-        results: [],
-        busy: true,
-    });
-    const [refresh, setRefresh] = useState(0);
     const songsVisible = ['roam', 'shortcuts', 'radars', 'songs'].some(module => !settings.hidden.includes(module as 'songs'));
     const collectionsVisible = !settings.hidden.includes('collections');
-
+    const [day, setDay] = useState(discoveryDay);
     useEffect(() => {
         if (!active) return;
-        const controller = new AbortController();
-        setState(previous => ({ owner, results: previous.owner === owner ? previous.results : [], busy: true }));
-        void (async () => {
+        const updateDay = () => setDay(discoveryDay());
+        updateDay();
+        const midnight = new Date();
+        midnight.setHours(24, 0, 0, 100);
+        const timer = setTimeout(updateDay, Math.max(0, midnight.getTime() - Date.now()));
+        document.addEventListener('visibilitychange', updateDay);
+        return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', updateDay); };
+    }, [active, day]);
+    const isMixed = effectiveSource === 'all';
+    const selectedOwners = useMemo(() => selected.map(source => discoveryOwner(source.providerId)), [selected]);
+    const key = JSON.stringify([effectiveSource, day, songsVisible, collectionsVisible, [...selectedOwners].sort()]);
+    const snapshot = useMemo(() => discoveryFeedSnapshots.get(key), [key]);
+    const state = useSyncExternalStore(snapshot.subscribe, snapshot.get, snapshot.get);
+    const current = () => selected.every((source, index) => discoveryOwner(source.providerId) === selectedOwners[index]);
+
+    const load = (force = false) => snapshot.load(async (publish, refresh) => {
+        const readOptions = isMixed ? { requireAuthenticated: true } : undefined;
+        let mixedSongCount = 0;
+        const fetchedKinds = new Map<string, 'daily' | 'fm' | 'charts'>();
+        if (songsVisible) {
             for (const source of selected) {
-                if (controller.signal.aborted) break;
-                if (!songsVisible) continue;
+                if (!current()) return;
                 const capability = omni.getRecommendationCapabilities(source.providerId);
-                const kind = capability.daily ? 'daily' : 'fm';
+                const kind = capability.daily ? 'daily' : capability.charts ? 'charts' : 'fm';
                 if (!capability[kind]) continue;
-                const result = await readDiscovery(source.providerId, kind, controller.signal);
-                if (!controller.signal.aborted) {
-                    setState(previous => ({
-                        owner,
-                        busy: true,
-                        results: [...previous.results.filter(item => item.providerId !== source.providerId || item.kind !== kind), result],
-                    }));
+                fetchedKinds.set(source.providerId, kind);
+                if (isMixed && isDiscoveryProviderExcluded(source.providerId, accounts)) {
+                    publish({ providerId: source.providerId, kind, songs: [], collections: [], status: 'login' });
+                    continue;
                 }
+                const result = publish(await readDiscovery(source.providerId, kind, undefined, kind !== 'daily' && refresh, readOptions));
+                if (result.status === 'ready') mixedSongCount += result.songs.length;
             }
-            if (collectionsVisible) {
-                for (const source of selected) {
-                    if (controller.signal.aborted) break;
-                    const result = await readDiscovery(source.providerId, 'collections', controller.signal);
-                    if (!controller.signal.aborted) {
-                        setState(previous => ({
-                            owner,
-                            busy: true,
-                            results: [...previous.results.filter(item => item.providerId !== source.providerId || item.kind !== 'collections'), result],
-                        }));
-                    }
-                }
+        }
+        if (songsVisible && isMixed && mixedSongCount < 12) {
+            for (const source of selected) {
+                if (!current()) return;
+                if (source.status !== 'authenticated') continue;
+                const capability = omni.getRecommendationCapabilities(source.providerId);
+                if (!capability.fm || fetchedKinds.get(source.providerId) === 'fm') continue;
+                publish(await readDiscovery(source.providerId, 'fm', undefined, refresh, readOptions));
             }
-        })().catch(() => {}).finally(() => {
-            if (!controller.signal.aborted) setState(previous => ({ ...previous, busy: false }));
-        });
-        return () => controller.abort();
-        // Only source/account identity, never liked IDs, sourceOrder, or playback progress.
-    }, [owner, active, refresh, songsVisible, collectionsVisible]);
+        }
+        if (collectionsVisible) {
+            for (const source of selected) {
+                if (!current()) return;
+                if (!omni.getRecommendationCapabilities(source.providerId).collections) continue;
+                if (isMixed && isDiscoveryProviderExcluded(source.providerId, accounts)) continue;
+                publish(await readDiscovery(source.providerId, 'collections', undefined, refresh, readOptions));
+            }
+        }
+    }, current, force);
+
+    useEffect(() => {
+        if (active) void load();
+        // The snapshot identifies source/account/module scope; playback does not invalidate it.
+    }, [snapshot, active]);
 
     const orderedResults = useMemo(() => {
-        if (state.owner !== owner) return [];
         const rank = new Map(visibleSources.map((s, idx) => [s.providerId, idx]));
         return [...state.results].sort((a, b) => (rank.get(a.providerId) ?? 999) - (rank.get(b.providerId) ?? 999));
-    }, [state.owner, state.results, owner, visibleSources]);
+    }, [state.results, visibleSources]);
 
     return {
         sources,
         visibleSources,
         visibleSourceTabs,
         results: orderedResults,
-        busy: effectiveSource === 'local' ? false : (state.owner !== owner || state.busy),
-        retry: () => setRefresh(value => value + 1),
+        busy: effectiveSource !== 'local' && state.busy,
+        retry: () => { void load(true); },
         owner,
     };
 }

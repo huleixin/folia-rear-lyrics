@@ -81,6 +81,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
         hideTranslationSubtitle = false,
         showSubtitleTranslation = true,
         subtitleContentMode,
+        subtitleOverlayLayout,
     } = props;
     const { t } = useTranslation();
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -567,6 +568,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 showSubtitleTranslation={showSubtitleTranslation}
                 subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
             />
         </VisualizerShell>
     );

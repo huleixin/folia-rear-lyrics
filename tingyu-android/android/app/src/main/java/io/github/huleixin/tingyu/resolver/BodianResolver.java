@@ -248,7 +248,7 @@ public final class BodianResolver implements SourceResolver {
                 }
             } else {
                 lastReason = right.error;
-                if (right.authRequired) continue;   // 换低档不会解决权限问题
+                if (right.authRequired) return SourceResolution.authRequired(right.error);
             }
             // 2) audioUrl（bodian.js:470-475）
             Attempt audio = call("/api/play/music/v2/audioUrl",
@@ -259,7 +259,7 @@ public final class BodianResolver implements SourceResolver {
                 lastReason = "bodian audioUrl returned no url at " + br;
             } else {
                 lastReason = audio.error;
-                if (right.authRequired) break;
+                if (audio.authRequired) return SourceResolution.authRequired(audio.error);
             }
         }
         return SourceResolution.failure(lastReason);

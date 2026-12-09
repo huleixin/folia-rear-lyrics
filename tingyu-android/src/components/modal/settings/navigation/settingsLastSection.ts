@@ -44,6 +44,9 @@ export const sectionForSettingsSubview = (subview: SettingsSubviewId | null | un
     if (subview === 'globalLyricOffset' || subview === 'lyricFilter') {
         return 'playback';
     }
+    if (subview === 'localMusicScan') {
+        return 'storage';
+    }
     const isSection = SETTINGS_NAV_GROUP_SPECS.some(group => group.sections.some(section => section.id === subview));
     return isSection ? (subview as SettingsSectionId) : null;
 };

@@ -133,8 +133,9 @@ describe('kugouProvider', () => {
                 albumId: 9,
             },
         });
-        expect(song.artists[0]).toMatchObject({ id: 'kugou-artist-0', name: '歌手' });
-        expect(song.artists[0].catalogRef).toBeUndefined();
+        expect(song.artists[0]).toMatchObject({
+            id: 7, name: '歌手', catalogRef: { providerId: 'kugou', kind: 'artist', id: 7 },
+        });
         expect(song.album.catalogRef).toEqual({ providerId: 'kugou', kind: 'album', id: 9 });
     });
 
@@ -656,6 +657,21 @@ describe('kugouProvider', () => {
         const metadataSong = () => normalizeKugouSong({
             FileHash: 'hash', SongName: 'Song', AlbumID: 164446399, album_audio_id: 500617606,
         });
+
+        it.each([['jyeffect', 'viper_clear'], ['sky', 'viper_atmos']] as const)(
+            'keeps the KuGou %s wire code and reports a returned FLAC as a different tier', async (quality, wire) => {
+                requestMock.mockResolvedValue({ data: { play_url: 'https://stream.example.test/sq.flac', level: 'lossless' } });
+                const source = await kugouProvider.playback!.getAudioSource(metadataSong(), quality, true);
+                expect(requestMock).toHaveBeenCalledExactlyOnceWith('song_url', expect.objectContaining({
+                    quality: wire, exactQuality: '1',
+                }));
+                expect(legacyPlayInfoMock).not.toHaveBeenCalled();
+                expect(source).toMatchObject({
+                    requestedQuality: quality, requestedQualityCode: wire, reportedQuality: 'lossless',
+                    qualityFallbackReason: 'different-tier',
+                });
+            },
+        );
 
         it('records every empty attempt and stays not-playable', async () => {
             requestMock.mockResolvedValue({ status: 3, errcode: 0 });

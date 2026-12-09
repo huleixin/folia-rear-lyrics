@@ -4,10 +4,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -28,7 +31,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -54,7 +57,10 @@ import kotlin.math.abs
     onExpandDragStart: (() -> Unit)? = null,
     onExpandDrag: (Float) -> Unit = {},
     onExpandDragEnd: (Float, Boolean) -> Unit = { _, _ -> },
-    onCoverBounds: (Rect)->Unit = {}, action: (String,Double)->Unit) {
+    onCoverBounds: (androidx.compose.ui.geometry.Rect)->Unit = {},
+    dockStyle: String = ChromeDockStyle.ISLAND,
+    embedded: Boolean = false,
+    action: (String,Double)->Unit) {
     val latestExpandStart by rememberUpdatedState(onExpandDragStart)
     val latestExpandDrag by rememberUpdatedState(onExpandDrag)
     val latestExpandEnd by rememberUpdatedState(onExpandDragEnd)
@@ -73,20 +79,43 @@ import kotlin.math.abs
                 })
         }
     }
-    val playbackFlow=remember(minimal){minimal?.state?.map{it.playback}?.distinctUntilChanged()}
-    val playback=playbackFlow?.collectAsState(initial=minimal!!.state.value.playback)?.value
-    val currentPlayback=playback?.takeIf{it.track.key==s.trackKey&&s.trackKey.isNotBlank()&&it.source!=MinimalClockSource.NONE}
-    val transportTimeline=currentPlayback?.let{ChromeTimeline(it.anchorPositionMs/1000.0,it.track.durationMs/1000.0,it.playing,it.anchorElapsedMs,it)}?:timeline
-    val playing=currentPlayback?.playing?:s.playing
+    val playbackFlow = remember(minimal, s.trackKey) {
+        minimal?.state?.map { it.playback.forMiniTransport(s.trackKey) }?.distinctUntilChanged()
+    }
+    // Keep native clock-anchor reads inside the controls that draw progress.
+    val playback = playbackFlow?.collectAsState(initial = minimal?.state?.value?.playback?.forMiniTransport(s.trackKey))
     val ink=chromeColor(s.ink);val accent=chromeColor(s.accent)
-    val cover=pageImage(s.cover)
-    // 与底栏同一份材质规范（vibrancy → blur → lens + 光学高光/内阴影），只在表面不透明度上
-    // 按内容密度加厚一档（MiniFill）：歌名/歌手/播放键要压住模糊背景，但折射与高光逻辑一致。
-    BoxWithConstraints(modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),ChromeGlassPresets.MiniFill)) {
+    val coverPx=with(androidx.compose.ui.platform.LocalDensity.current){56.dp.roundToPx()}
+    val lowTier=io.github.huleixin.tingyu.LocalPerformanceTier.current==io.github.huleixin.tingyu.DevicePerformanceTier.LOW
+    val cover=pageImage(s.cover,maxSizePx=coverPx,allowRgb565=lowTier)
+    val palette=LocalInterfacePalette.current
+    // 手机播放器行复用共享归屿底栏的磨砂面，平板播放器有独立面板。
+    val guiyuPadShape=RoundedCornerShape(18.dp)
+    val surfaceTouchBlocker=remember{MutableInteractionSource()}
+    val rootModifier=if(embedded){
+        modifier.testTag("guiyu-mini").clipToBounds()
+    }else if(dockStyle==ChromeDockStyle.GUIYU){
+        modifier.testTag("pad-guiyu-mini")
+    }else modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),ChromeGlassPresets.MiniFill)
+    BoxWithConstraints(rootModifier) {
+    if(!embedded&&dockStyle==ChromeDockStyle.GUIYU){
+        Box(
+            Modifier.fillMaxSize()
+                .guiyuFrosted(backdrop,s.light,guiyuPadShape)
+                .clickable(interactionSource=surfaceTouchBlocker,indication=null){}
+        )
+    }
     val spacing=miniPlayerSpacing(maxWidth.value)
-    val pad=LocalPadWindow.current.expanded
+    val pad=if(embedded)false else LocalPadWindow.current.expanded
     val padSeekWidth=(maxWidth*.34f).coerceIn(200.dp,420.dp)
-    Row(Modifier.fillMaxSize().padding(horizontal=6.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxSize().padding(
+            start=if(embedded)2.dp else 6.dp,
+            end=if(embedded)2.dp else 6.dp,
+            bottom=if(embedded)0.dp else 3.dp
+        ),
+        verticalAlignment=Alignment.CenterVertically
+    ) {
         val scope=rememberCoroutineScope();val offset=remember{Animatable(0f)}
         var dx by remember{mutableFloatStateOf(0f)};var width by remember{mutableFloatStateOf(1f)}
         val latestAction by rememberUpdatedState(action)
@@ -107,39 +136,84 @@ import kotlin.math.abs
             }
         }
         Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp)).then(expandGesture).then(drag)) {
-            if(abs(offset.value)>8f)Text(s.label(if(offset.value<0)"next" else "previous",if(offset.value<0)"下一首" else "上一首"),color=if(s.light)ink else ink.copy(alpha=.7f),fontSize=12.sp,maxLines=1,
+            val showSwipeHint by remember(offset) { derivedStateOf { abs(offset.value) > 8f } }
+            val swipeNext by remember(offset) { derivedStateOf { offset.value < 0f } }
+            if(showSwipeHint)Text(s.label(if(swipeNext)"next" else "previous",if(swipeNext)"下一首" else "上一首"),color=if(s.light)ink else ink.copy(alpha=.7f),fontSize=12.sp,maxLines=1,
                 modifier=Modifier.align(Alignment.Center).graphicsLayer{translationX=offset.value+(if(offset.value<0)width else -width)})
             Row(Modifier.fillMaxSize().graphicsLayer{translationX=offset.value}.chromeClickable(role=Role.Button,corner=18.dp){action("openStage",0.0)},verticalAlignment=Alignment.CenterVertically) {
                 // 左内边距原本加在裁剪容器（18.dp 圆角）之外，封面在这一层里从 x=0 起画，
                 // 左上角正好落进圆角被裁掉 —— 看起来就是「封面偏左、缺一角」。
                 // 只给封面本体让出 10.dp，不动整条的高度/宽度、玻璃效果、按钮与圆角；
                 // padding 放在 size 之前，34.dp 的封面尺寸与 10.dp 圆角保持不变。
-                Box(Modifier.padding(start=10.dp).size(if(pad)48.dp else 34.dp).onGloballyPositioned { onCoverBounds(it.boundsInRoot()) }.clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha=.2f)),contentAlignment=Alignment.Center) {
+                Box(Modifier.padding(start=if(embedded)2.dp else 10.dp).size(if(embedded)42.dp else if(pad)48.dp else 34.dp).onGloballyPositioned { onCoverBounds(it.boundsInRoot()) }.clip(RoundedCornerShape(if(embedded)12.dp else MiniPlayerCoverRadiusDp.dp)).background(accent.copy(alpha=.2f)),contentAlignment=Alignment.Center) {
                     ChromeGlyph("music",if(s.light)ink else ink.copy(alpha=.7f))
                     if(s.cover.isNotBlank())AsyncImage(model=cover,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                 }
-                Spacer(Modifier.width(spacing.gap.dp))
+                Spacer(Modifier.width(if(embedded)10.dp else spacing.gap.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(s.title,color=ink,fontSize=13.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(s.title,color=ink,fontSize=if(embedded)14.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=1,
+                            overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        val source = s.label("source", "")
+                        if (source.isNotBlank()) Text(source, color=ink.copy(alpha=.72f),fontSize=9.sp,maxLines=1,
+                            overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(start=5.dp).widthIn(max=76.dp)
+                                .chromeClickable(role=Role.Button,corner=6.dp){action("quality",0.0)}.padding(horizontal=3.dp))
+                    }
                     MiniPlayerSubtitle(
                         s = s,
                         timeline = timeline,
                         minimal = minimal,
                         color = if(s.light)LocalInterfacePalette.current.muted else ink.copy(alpha=.65f),
+                        fontSize = if(embedded)11 else 10,
                     )
                 }
             }
         }
         if(pad)ChromeButton("喜欢 / 取消喜欢",enabled=!s.disabled,size=46.dp,onClick={action("padLike",0.0)}){PageIcon("heart",ink,Modifier.size(23.dp))}
         if(pad)ChromeButton("上一首",enabled=!s.disabled&&s.canPrevious,size=46.dp,onClick={action("previous",0.0)}){ChromeGlyph("previous",ink,Modifier.size(23.dp))}
-        ChromeButton(s.label(if(playing)"pause" else "play",if(playing)"暂停" else "播放"),enabled=!s.disabled,size=42.dp,reduced=s.reducedMotion,onClick={action("toggle",0.0)}) {
-            ChromeProgressRing(transportTimeline,Modifier.size(34.dp),ink);ChromeGlyph(if(playing)"pause" else "play",ink,Modifier.size(19.dp))
-        }
+        MiniPlayButton(s, playback, timeline, embedded, ink, action)
         if(pad)ChromeButton("下一首",enabled=!s.disabled&&s.canNext,size=46.dp,onClick={action("next",0.0)}){ChromeGlyph("next",ink,Modifier.size(23.dp))}
-        ChromeButton(s.label("queue","播放队列"),size=spacing.queue.dp,reduced=s.reducedMotion,onClick={action("queue",0.0)}) {ChromeGlyph("queue",ink,Modifier.size(24.dp))}
-        if(pad)Box(Modifier.width(padSeekWidth).padding(horizontal=18.dp)){ChromeSeek(s,transportTimeline,accent,ink,action)}
+        ChromeButton(s.label("queue","播放队列"),size=if(embedded)40.dp else spacing.queue.dp,reduced=s.reducedMotion,onClick={action("queue",0.0)}) {ChromeGlyph("queue",ink,Modifier.size(if(embedded)20.dp else 24.dp))}
+        if(pad)Box(Modifier.width(padSeekWidth).padding(horizontal=18.dp)){
+            MiniPadSeek(s, playback, timeline, accent, ink, action)
+        }
     }
     }
+}
+
+private fun MinimalPlayback.forMiniTransport(trackKey: String): MinimalPlayback? = takeIf {
+    trackKey.isNotBlank() && track.key == trackKey && source != MinimalClockSource.NONE
+}
+
+private fun MinimalPlayback.miniTransportTimeline() = ChromeTimeline(
+    anchorPositionMs / 1000.0, track.durationMs / 1000.0, playing, anchorElapsedMs, this,
+)
+
+@Composable
+private fun MiniPlayButton(
+    surface: ChromeSurface, playback: State<MinimalPlayback?>?, timeline: ChromeTimeline?,
+    embedded: Boolean, ink: Color, action: (String, Double) -> Unit,
+) {
+    val nativePlaying by remember(playback, surface.trackKey) {
+        derivedStateOf { playback?.value?.forMiniTransport(surface.trackKey)?.playing }
+    }
+    val playing = nativePlaying ?: surface.playing
+    val glyph = if (playing) "pause" else "play"
+    ChromeButton(surface.label(glyph, if (playing) "暂停" else "播放"), enabled = !surface.disabled,
+        size = if (embedded) 40.dp else 42.dp, reduced = surface.reducedMotion, onClick = { action("toggle", 0.0) }) {
+        if (!embedded) ChromeProgressRing(playback?.value?.forMiniTransport(surface.trackKey)?.miniTransportTimeline() ?: timeline,
+            Modifier.size(34.dp), ink)
+        ChromeGlyph(glyph, ink, Modifier.size(if (embedded) 20.dp else 19.dp))
+    }
+}
+
+@Composable
+private fun MiniPadSeek(
+    surface: ChromeSurface, playback: State<MinimalPlayback?>?, timeline: ChromeTimeline?,
+    accent: Color, ink: Color, action: (String, Double) -> Unit,
+) {
+    val current = playback?.value?.forMiniTransport(surface.trackKey)
+    ChromeSeek(surface, current?.miniTransportTimeline() ?: timeline, accent, ink, action)
 }
 
 internal data class MiniLyricProjection(
@@ -172,15 +246,24 @@ internal fun miniLyricScrollOffsetPx(
  * 迷你播放条第二行：有实时歌词时显示当前唱到的那句歌词（长句按演唱进度平滑横向滚动），
  * 前奏、加载中或无歌词时回退显示歌手名，切歌立即复位。
  */
+/** Anchors, seeks and new lyrics restart the effect; static text only needs the next line boundary. */
+internal fun nextMiniLyricWakeMs(lyrics: MinimalLyrics, currentSec: Double, rate: Float): Long? {
+    if (!currentSec.isFinite() || !rate.isFinite() || rate <= 0f) return null
+    val idx = lyrics.activeIndex(currentSec)
+    val nextStart = lyrics.lines.getOrNull(idx + 1)?.startSec ?: return null
+    return kotlin.math.ceil((nextStart - currentSec) * 1000.0 / rate).toLong().coerceAtLeast(1L)
+}
+
 @Composable
 private fun MiniPlayerSubtitle(
     s: ChromeSurface,
     timeline: ChromeTimeline?,
     minimal: MinimalPlayerRuntime?,
     color: Color,
+    fontSize: Int,
 ) {
     if (minimal == null) {
-        Text(s.artist, color = color, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.artist, color = color, fontSize = fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
     val projectionFlow = remember(minimal) { minimal.state.miniLyricProjections() }
@@ -190,27 +273,39 @@ private fun MiniPlayerSubtitle(
     val lyrics = projection.lyrics
     val playback = projection.playback
     val hasReadyLyrics = s.trackKey.isNotEmpty() && lyrics.songKey == s.trackKey && lyrics.ready
-    val rendering = LocalChromeRendering.current && !s.reducedMotion && !LocalLiquidReduced.current
-    val clockActive = hasReadyLyrics && rendering && (s.playing || playback.playing)
+    val motionAllowed = !s.reducedMotion && !LocalLiquidReduced.current
+    val usesPlayback = playback.track.key == s.trackKey && playback.source != MinimalClockSource.NONE
+    val clock = if (usesPlayback) playback else timeline?.playback
+    val advancing = clock?.let { it.playing && !it.buffering } ?: (timeline?.playing == true)
+    val clockActive = hasReadyLyrics && LocalChromeRendering.current && advancing
     val now = remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    var marqueeActive by remember(s.trackKey) { mutableStateOf(false) }
+    fun resolveSec(elapsedMs: Long): Double = when {
+        usesPlayback -> playback.lyricSecAt(elapsedMs)
+        timeline != null -> timeline.at(elapsedMs)
+        else -> 0.0
+    }
     LaunchedEffect(
         clockActive,
+        marqueeActive && motionAllowed,
         s.trackKey,
-        playback.anchorElapsedMs,
-        playback.anchorPositionMs,
+        lyrics,
+        clock,
         timeline,
     ) {
         now.longValue = android.os.SystemClock.elapsedRealtime()
-        if (clockActive) {
+        if (!clockActive) return@LaunchedEffect
+        if (marqueeActive && motionAllowed) {
             while (true) {
                 withFrameNanos { now.longValue = android.os.SystemClock.elapsedRealtime() }
             }
+        } else {
+            while (true) {
+                val delayMs = nextMiniLyricWakeMs(lyrics, resolveSec(now.longValue), clock?.playbackRate ?: 1f) ?: break
+                kotlinx.coroutines.delay(delayMs)
+                now.longValue = android.os.SystemClock.elapsedRealtime()
+            }
         }
-    }
-    fun resolveSec(elapsedMs: Long): Double = when {
-        playback.track.key == s.trackKey && playback.source != MinimalClockSource.NONE -> playback.lyricSecAt(elapsedMs)
-        timeline != null -> timeline.at(elapsedMs)
-        else -> 0.0
     }
     val activeLineIndex by remember(hasReadyLyrics, lyrics, playback, timeline, s.trackKey) {
         derivedStateOf {
@@ -224,10 +319,10 @@ private fun MiniPlayerSubtitle(
 
     var lastLineIndex by remember(s.trackKey) { mutableIntStateOf(activeLineIndex) }
     val lineProgress = remember(s.trackKey) { Animatable(1f) }
-    LaunchedEffect(s.trackKey, activeLineIndex, s.reducedMotion) {
+    LaunchedEffect(s.trackKey, activeLineIndex, motionAllowed) {
         if (activeLineIndex != lastLineIndex) {
             lastLineIndex = activeLineIndex
-            if (!s.reducedMotion) {
+            if (motionAllowed) {
                 lineProgress.snapTo(0f)
                 lineProgress.animateTo(1f, tween(180))
             } else {
@@ -239,7 +334,8 @@ private fun MiniPlayerSubtitle(
     var containerWidthPx by remember { mutableIntStateOf(0) }
     var textWidthPx by remember(s.trackKey, activeLineIndex, displayText) { mutableIntStateOf(0) }
     val currentLine = activeLine
-    val overflows = currentLine != null && lyricText.isNotEmpty() && textWidthPx > containerWidthPx && containerWidthPx > 0
+    val overflows = motionAllowed && currentLine != null && lyricText.isNotEmpty() && textWidthPx > containerWidthPx && containerWidthPx > 0
+    SideEffect { if (marqueeActive != overflows) marqueeActive = overflows }
 
     Box(
         Modifier
@@ -296,7 +392,7 @@ private fun MiniPlayerSubtitle(
             Text(
                 text = displayText,
                 color = color,
-                fontSize = 10.sp,
+                fontSize = fontSize.sp,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -304,7 +400,7 @@ private fun MiniPlayerSubtitle(
                 modifier = Modifier
                     .wrapContentWidth(unbounded = true, align = Alignment.Start)
                     .graphicsLayer {
-                        val scrollPx = if (textWidthPx > containerWidthPx && containerWidthPx > 0) {
+                        val scrollPx = if (overflows) {
                             miniLyricScrollOffsetPx(
                                 textWidthPx,
                                 containerWidthPx,
@@ -320,7 +416,7 @@ private fun MiniPlayerSubtitle(
             Text(
                 text = displayText,
                 color = color,
-                fontSize = 10.sp,
+                fontSize = fontSize.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier

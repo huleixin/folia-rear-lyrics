@@ -50,7 +50,11 @@ public final class QqResolver implements SourceResolver {
 
     /** 与 `QQ_QUALITY_FALLBACKS` 同构：拿不到就退回下一档，而不是直接判失败。 */
     private static final String[] QUALITY_CHAIN = { "M500", "M800", "F000" };
-    private static final String[] BACKEND_CHAIN = { "128", "320", "flac" };
+    static String[] backendQualityChain(String quality) {
+        if ("standard".equals(quality)) return new String[] { "128" };
+        if ("high".equals(quality)) return new String[] { "320", "128" };
+        return new String[] { "flac", "320", "128" };
+    }
 
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -167,18 +171,16 @@ public final class QqResolver implements SourceResolver {
 
     /** 前台 `QQ_QUALITY_CANDIDATE_TEMPLATES` 的原生镜像（顺序一致：hires→aac）。 */
     static final String[][] FILE_TEMPLATES = {
+        { "AI00", ".flac" }, { "Q000", ".flac" }, { "Q001", ".flac" }, { "D004", ".mp4" }, { "D00A", ".mp4" },
         { "RS01", ".flac" }, { "F000", ".flac" }, { "M800", ".mp3" }, { "M500", ".mp3" }, { "C400", ".m4a" },
     };
 
     /** 用户音质偏好 → 从哪一档开始降级（与前台 `qualityCandidatesFrom` 的 slice(start) 同规则）。 */
     static int templateStart(String quality) {
-        if ("standard".equals(quality)) return 3; // M500
-        if ("lossless".equals(quality)) return 1; // F000
-        if ("hires".equals(quality)) return 0;    // RS01
-        // high / 未知 / 空：从前台实测行为取值 —— 用户的音质设置解析出来是 exhigh(320k)，
-        // 请求里只有 M800/M500/C400。旧版无视这个参数、永远从 RS01 开降，是"原生挑了
-        // FLAC 而前台用 MP3"差异的根源。
-        return 2; // M800
+        for (int i = 0; i < FILE_TEMPLATES.length; i++) {
+            if (qualityTokenForPrefix(FILE_TEMPLATES[i][0]).equals(quality)) return i;
+        }
+        return 7; // M800
     }
 
     /**
@@ -191,8 +193,10 @@ public final class QqResolver implements SourceResolver {
         if (mediaMid != null && !mediaMid.isEmpty()) ids.add(mediaMid);
         if (songmid != null && !songmid.isEmpty() && !ids.contains(songmid)) ids.add(songmid);
         java.util.ArrayList<String> names = new java.util.ArrayList<>();
-        for (int t = templateStart(quality); t < FILE_TEMPLATES.length; t++) {
+        int start = templateStart(quality);
+        for (int t = start; t < FILE_TEMPLATES.length; t++) {
             String[] tpl = FILE_TEMPLATES[t];
+            if (t < 5 && !qualityTokenForPrefix(tpl[0]).equals(quality)) continue;
             for (String id : ids) names.add(tpl[0] + id + tpl[1]);
         }
         return names.toArray(new String[0]);
@@ -212,8 +216,12 @@ public final class QqResolver implements SourceResolver {
     /** 同上，但音质降级链按用户偏好排序。 */
     public static String buildAuthedMusicuBody(String songmid, String mediaMid, String guid,
                                                String uin, String musicKey, String quality) {
+        return buildAuthedMusicuBody(songmid, guid, uin, musicKey, authedFilenameCandidates(mediaMid, songmid, quality));
+    }
+
+    private static String buildAuthedMusicuBody(String songmid, String guid, String uin, String musicKey,
+                                               String[] filenames) {
         try {
-            String[] filenames = authedFilenameCandidates(mediaMid, songmid, quality);
             org.json.JSONArray songmids = new org.json.JSONArray();
             org.json.JSONArray types = new org.json.JSONArray();
             org.json.JSONArray files = new org.json.JSONArray();
@@ -247,11 +255,10 @@ public final class QqResolver implements SourceResolver {
     }
 
     /**
-     * 扫描登录态响应的全部 midurlinfo 行，取第一个非空 purl。
-     * 与前台 `rows.find(item => item.purl)` 同规则；filename 用于回读音质档。
+     * 按请求的文件名顺序选择可用 purl，允许服务端改变响应行的顺序。
      * 返回 [url, filename]；取不到时 url 为空串。纯函数。
      */
-    static String[] parseAuthedMusicu(String body) {
+    static String[] parseAuthedMusicu(String body, String... requestedFiles) {
         if (body == null || body.isEmpty()) return new String[] { "", "" };
         try {
             org.json.JSONObject root = new org.json.JSONObject(body);
@@ -268,13 +275,23 @@ public final class QqResolver implements SourceResolver {
                 if (!first.isEmpty()) sip = first.endsWith("/") ? first : first + "/";
             }
             if (sip.isEmpty()) sip = DEFAULT_SIP;
+            java.util.List<String> order = java.util.Arrays.asList(requestedFiles);
+            String[] selected = { "", "" };
+            int best = order.size() + 1;
             for (int i = 0; i < infos.length(); i++) {
                 org.json.JSONObject info = infos.optJSONObject(i);
                 if (info == null) continue;
                 String purl = info.optString("purl", "");
-                if (!purl.isEmpty()) return new String[] { sip + purl, info.optString("filename", "") };
+                if (purl.isEmpty()) continue;
+                String file = info.optString("filename", "");
+                int index = order.indexOf(file);
+                int rank = index < 0 ? order.size() : index;
+                if (rank < best) {
+                    best = rank;
+                    selected = new String[] { sip + purl, file };
+                }
             }
-            return new String[] { "", "" };
+            return selected;
         } catch (Exception error) {
             return new String[] { "", "" };
         }
@@ -282,9 +299,17 @@ public final class QqResolver implements SourceResolver {
 
     /** 登录态通道：一次请求带全部 filename 候选，返回可播放地址或失败原因。 */
     private SourceResolution viaAuthedMusicu(String songmid, String mediaMid, String quality) {
+        return viaAuthedMusicu(songmid, mediaMid, quality, false);
+    }
+
+    private SourceResolution viaAuthedMusicu(String songmid, String mediaMid, String quality, boolean exact) {
         String uin = uinFromCookie(loginCookie);
         String musicKey = musicKeyFromCookie(loginCookie);
-        String payload = buildAuthedMusicuBody(songmid, mediaMid, randomGuid(), uin, musicKey, quality);
+        String[] files = authedFilenameCandidates(mediaMid, songmid, quality);
+        if (exact) {
+            files = java.util.Arrays.stream(files).filter(file -> qualityTokenForPrefix(file.substring(0, 4)).equals(quality)).toArray(String[]::new);
+        }
+        String payload = buildAuthedMusicuBody(songmid, randomGuid(), uin, musicKey, files);
         if (payload.isEmpty()) return SourceResolution.failure("failed to build authed musicu body");
         Request request = new Request.Builder()
             .url(MUSICU_URL)
@@ -296,18 +321,46 @@ public final class QqResolver implements SourceResolver {
             .build();
         try (Response response = CLIENT.newCall(request).execute()) {
             int status = response.code();
-            if (status == 401 || status == 403) {
-                return SourceResolution.failure("authed musicu rejected the session (HTTP " + status + ")");
-            }
+            if (status == 401) return SourceResolution.authRequired("qq sign-in required (HTTP 401)");
+            if (status == 403) return SourceResolution.failure("qq musicu forbidden (HTTP 403)");
             if (status < 200 || status >= 300) return SourceResolution.failure("authed musicu HTTP " + status);
             String body = response.body() == null ? "" : response.body().string();
-            String[] parsed = parseAuthedMusicu(body);
-            if (!isPlayable(parsed[0])) {
-                return SourceResolution.failure("authed musicu returned no purl (login may be expired)");
+            String[] parsed = parseAuthedMusicu(body, files);
+            if (!isPlayable(parsed[0]) || (exact && !java.util.Arrays.asList(files).contains(parsed[1]))) {
+                return SourceResolution.failure(exact ? exactTierFailure(body, files) : missingAuthedAddressReason(body));
             }
-            return SourceResolution.okDirect(parsed[0], parsed[1], System.currentTimeMillis());
+            String prefix = parsed[1].length() >= 4 ? parsed[1].substring(0, 4) : "";
+            return SourceResolution.okDirect(parsed[0], prefix.isEmpty() ? "" : qualityTokenForPrefix(prefix), System.currentTimeMillis());
         } catch (IOException error) {
             return SourceResolution.failure("authed musicu unreachable: " + error.getClass().getSimpleName());
+        }
+    }
+
+    private static String exactTierFailure(String body, String[] files) {
+        try {
+            org.json.JSONArray rows = new org.json.JSONObject(body).getJSONObject("req_0")
+                .getJSONObject("data").getJSONArray("midurlinfo");
+            for (int i = 0; i < rows.length(); i++) {
+                org.json.JSONObject row = rows.optJSONObject(i);
+                if (row == null || !java.util.Arrays.asList(files).contains(row.optString("filename"))) continue;
+                String message = row.optString("msg", row.optString("tips", row.optString("errmsg", row.optString("message"))));
+                if (message.matches("(?is).*登录.{0,8}(过期|失效).*") || message.matches("(?is).*session.{0,8}expired.*")) return "session-expired";
+                if (message.matches("(?s).*(当前账号|你的账号|您的账号).{0,16}(无|没有|不具备).{0,10}(音质|权限).*")
+                    || message.matches("(?s).*(当前|该)音质.{0,16}(未开通|无权|权限不足).*")) return "entitlement";
+            }
+        } catch (org.json.JSONException ignored) {}
+        return "unconfirmed";
+    }
+
+    /** Empty playback addresses do not prove session expiry; retain only numeric upstream evidence. */
+    static String missingAuthedAddressReason(String body) {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(body);
+            org.json.JSONObject request = root.optJSONObject("req_0");
+            return "qq playback address missing; upstream code=" + root.optInt("code", -1)
+                + ", request code=" + (request == null ? -1 : request.optInt("code", -1));
+        } catch (Exception ignored) {
+            return "qq playback address missing; invalid response";
         }
     }
 
@@ -497,18 +550,35 @@ public final class QqResolver implements SourceResolver {
             return SourceResolution.failure("QQ track carries no songmid");
         }
         String mediaMid = mediaMidFrom(track);
+        quality = switch (quality == null ? "" : quality) {
+            case "flac24bit", "jyeffect" -> "hires";
+            case "atmos", "dolby" -> "dolby";
+            case "atmos_plus", "sky", "vivid" -> "atmos_master";
+            default -> quality;
+        };
 
+        boolean advanced = templateStart(quality) < 6;
+        SourceResolution preferred = advanced && hasLoginContext() ? viaAuthedMusicu(songmid, mediaMid, quality, true) : null;
+        if (preferred != null && preferred.ok()) return preferred;
+        String fallback = !advanced ? "" : preferred == null || preferred.authRequired ? "session-required"
+            : switch (preferred.reason) {
+                case "entitlement", "unconfirmed", "session-expired" -> preferred.reason;
+                default -> "request-failed";
+            };
+        if (preferred != null) {
+            SourceResolution lower = viaAuthedMusicu(songmid, mediaMid, "hires".equals(quality) ? "lossless" : "hires");
+            if (lower.ok()) return lower.withReason(fallback);
+        }
         if (isUsableBackendBase(backendBase)) {
-            String[] chain = "standard".equals(quality) ? new String[] { BACKEND_CHAIN[0] } : BACKEND_CHAIN;
-            for (String apiQuality : chain) {
+            for (String apiQuality : backendQualityChain(quality)) {
                 SourceResolution resolved = viaBackend(songmid, mediaMid, apiQuality);
-                if (resolved.ok()) return resolved;
+                if (resolved.ok()) return resolved.withReason(fallback);
             }
         }
         // 登录态 web 形态：与前台 handleQQSongUrl 成功链路同构。有 uin + 播放票据才走；
         // 取不到会如实说"登录可能过期"，绝不回落到注定空的匿名通道假装成功。
         if (hasLoginContext()) {
-            return viaAuthedMusicu(songmid, mediaMid, quality);
+            return preferred == null ? viaAuthedMusicu(songmid, mediaMid, quality) : preferred;
         }
         // 匿名直连通道默认关闭：实测 purl 恒空 / result=104003，开了只能制造"解析过了"的假象。
         if (!allowAnonymous) {
@@ -524,7 +594,7 @@ public final class QqResolver implements SourceResolver {
                 String url = requestMusicu(songmid, prefix);
                 if (isPlayable(url)) {
                     noteMusicuHit();
-                    return SourceResolution.okDirect(url, resolvedQuality(prefix), System.currentTimeMillis());
+                    return SourceResolution.okDirect(url, resolvedQuality(prefix), System.currentTimeMillis()).withReason(fallback);
                 }
             } catch (IOException error) {
                 lastReason = "musicu unreachable: " + error.getClass().getSimpleName();
@@ -625,6 +695,7 @@ public final class QqResolver implements SourceResolver {
 
     /** 当前音质档的下一低档；已经是最低档（C400）或认不出时返回空串。纯函数。 */
     public static String nextLowerPrefix(String prefix) {
+        if ("AI00".equals(prefix) || "Q000".equals(prefix) || "Q001".equals(prefix) || "D004".equals(prefix) || "D00A".equals(prefix)) return "RS01";
         for (int i = 0; i < FILE_TEMPLATES.length - 1; i++) {
             if (FILE_TEMPLATES[i][0].equals(prefix)) return FILE_TEMPLATES[i + 1][0];
         }
@@ -633,6 +704,10 @@ public final class QqResolver implements SourceResolver {
 
     /** 把 filename 前缀映射回 resolve(track, quality) 的 quality 值。纯函数。 */
     public static String qualityTokenForPrefix(String prefix) {
+        if ("AI00".equals(prefix)) return "master";
+        if ("Q000".equals(prefix)) return "qq_premium";
+        if ("Q001".equals(prefix)) return "atmos_master";
+        if ("D004".equals(prefix) || "D00A".equals(prefix)) return "dolby";
         if ("RS01".equals(prefix)) return "hires";
         if ("F000".equals(prefix)) return "lossless";
         if ("M500".equals(prefix)) return "standard";

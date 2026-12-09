@@ -147,6 +147,14 @@ export const removeCacheEntriesByPrefix = async (prefixes: string[]): Promise<vo
   await removeCacheEntries(await getCacheKeysByPrefix(prefixes));
 };
 
+export async function removeLegacyAndroidAudioCache(): Promise<void> {
+  await appDatabase.transaction('rw', CACHE_TABLE_NAMES, async () => {
+    for (const name of CACHE_TABLE_NAMES) {
+      await getTable(name).where('key').startsWith('audio_').delete();
+    }
+  });
+}
+
 export const removeCacheEntry = async (key: string): Promise<void> => {
   await getTable(getCacheTableName(key)).delete(key);
 };
@@ -201,10 +209,47 @@ export const getBrowserCacheUsage = async (): Promise<number> => {
   return entries.flat().reduce((total, entry) => total + getEntrySize(entry), 0);
 };
 
-export const getBrowserCacheUsageByCategory = async () => {
+type UsageScan = {
+  task: ReturnType<typeof readBrowserCacheUsageByCategory>;
+  controller: AbortController;
+  readers: number;
+};
+let usageInFlight: UsageScan | undefined;
+
+export async function getBrowserCacheUsageByCategory(signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (!usageInFlight) {
+    const controller = new AbortController();
+    const task = readBrowserCacheUsageByCategory(controller.signal).finally(() => {
+      if (usageInFlight?.task === task) usageInFlight = undefined;
+    });
+    usageInFlight = { task, controller, readers: 0 };
+  }
+  const scan = usageInFlight;
+  scan.readers++;
+  function release() {
+    if (--scan.readers !== 0) return;
+    if (usageInFlight === scan) usageInFlight = undefined;
+    scan.controller.abort();
+  }
+  if (!signal) return scan.task.finally(release);
+  return new Promise<Awaited<UsageScan['task']>>((resolve, reject) => {
+    const abort = () => {
+      release();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    scan.task.then(resolve, reject).finally(() => {
+      signal.removeEventListener('abort', abort);
+      if (!signal.aborted) release();
+    });
+  });
+}
+
+async function readBrowserCacheUsageByCategory(signal: AbortSignal) {
   const usage = { playlist: 0, lyrics: 0, cover: 0, media: 0, analysis: 0, mediaCount: 0 };
-  const entries = (await Promise.all(CACHE_TABLE_NAMES.map(name => getTable(name).toArray()))).flat();
-  entries.forEach(entry => {
+  function collect(entry: StoredCacheEntry) {
+    if (!CACHE_CATEGORIES.some(category => matchesCategory(entry.key, category)) && !USER_CACHE_KEYS.has(entry.key)) return;
     const size = getEntrySize(entry);
     if (matchesCategory(entry.key, 'playlist') || USER_CACHE_KEYS.has(entry.key)) usage.playlist += size;
     else if (matchesCategory(entry.key, 'lyrics')) usage.lyrics += size;
@@ -214,9 +259,24 @@ export const getBrowserCacheUsageByCategory = async () => {
       usage.media += size;
       if (entry.key.startsWith('audio_')) usage.mediaCount += 1;
     }
-  });
+  }
+  for (const name of CACHE_TABLE_NAMES) {
+    const table = getTable(name);
+    let after: string | undefined;
+    for (;;) {
+      signal.throwIfAborted();
+      const range = after === undefined ? table.orderBy(':id') : table.where(':id').above(after);
+      const entries = await range.limit(32).toArray();
+      signal.throwIfAborted();
+      for (const entry of entries) collect(entry);
+      if (entries.length < 32) break;
+      after = entries[entries.length - 1].key;
+    }
+  }
   return usage;
-};
+}
+
+const CACHE_CATEGORIES: readonly CacheCategory[] = ['playlist','lyrics','cover','media','analysis'];
 
 export const clearBrowserCacheByCategory = async (category: CacheCategory): Promise<void> => {
   await appDatabase.transaction('rw', CACHE_TABLE_NAMES, async () => {
@@ -226,4 +286,5 @@ export const clearBrowserCacheByCategory = async (category: CacheCategory): Prom
       await table.bulkDelete(keys);
     }));
   });
+  usageInFlight = undefined;
 };

@@ -2,11 +2,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { AdaptiveStageQuality } from '../../../src/utils/adaptiveStageQuality';
 import { normalizeStageRenderSettings, readStageRenderSettings, STAGE_QUALITY_STORAGE_KEY, stageModeQuality } from '../../../src/utils/stageQualitySettings';
-import { getStageAntialias, getStageRenderScale, setStageAdaptiveScale, setStageRenderSettings } from '../../../src/utils/stageQualityRuntime';
+import { getStageAntialias, getStageRenderScale, setDevicePerformanceTier, setStageAdaptiveScale, setStageRenderSettings } from '../../../src/utils/stageQualityRuntime';
 import { compressConfig, decompressConfig } from '../../../src/utils/appearanceCodec';
 
 // Exercise user-visible policy boundaries: old settings, imports, manual overrides and real cadence.
-afterEach(() => { document.documentElement.removeAttribute('data-folia-surface'); setStageRenderSettings(normalizeStageRenderSettings(null)); });
+afterEach(() => { document.documentElement.removeAttribute('data-folia-surface'); setDevicePerformanceTier(null); setStageRenderSettings(normalizeStageRenderSettings(null)); });
 describe('stage quality compatibility', () => {
     it('keeps the persisted key and restores the listener choice', () => {
         expect(STAGE_QUALITY_STORAGE_KEY).toBe('stage_render_quality');
@@ -32,6 +32,15 @@ describe('stage quality compatibility', () => {
         document.documentElement.dataset.foliaSurface = 'rear-lyrics-panel';
         expect(getStageRenderScale('sonnet')).toBe(1);
         expect(getStageAntialias('sonnet', true)).toBe(true);
+    });
+    it('applies lightweight stage defaults on low performance tier without breaking manual presets', () => {
+        setStageRenderSettings(normalizeStageRenderSettings({ preset: 'auto' }));
+        setDevicePerformanceTier('low');
+        expect(getStageRenderScale('tempera')).toBe(0.75);
+        expect(getStageAntialias('tempera', true)).toBe(false);
+        setStageRenderSettings(normalizeStageRenderSettings({ preset: 'high' }));
+        expect(getStageRenderScale('tempera')).toBe(1.5);
+        expect(getStageAntialias('tempera', false)).toBe(true);
     });
 });
 describe('sustained frame feedback', () => {

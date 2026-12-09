@@ -14,7 +14,7 @@ class StageSubtitleLayoutTest {
                 assertEquals(rect.top-4f,height-layout.getDouble("shownBottom").toFloat(),.01f)
                 assertEquals(safe+4f,layout.getDouble("hiddenBottom").toFloat(),.01f)
                 assertEquals(shown,layout.getBoolean("shown"))
-                assertEquals(240,layout.getInt("durationMs"))
+                assertEquals(200,layout.getInt("durationMs"))
             }
             assertEquals(0,stageSubtitleLayout(width,height,safe,rect,true,true).getInt("durationMs"))
         }

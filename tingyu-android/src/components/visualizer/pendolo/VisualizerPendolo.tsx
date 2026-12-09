@@ -11,7 +11,16 @@ import VisualizerShell from '../VisualizerShell';
 import PendoloClockworkCanvas from './PendoloClockworkCanvas';
 import { resolveThemeFontStack, resolveThemeFontWeight, resolveThemeTranslationFontStack } from '../../../utils/fontStacks';
 import { resolveSubtitleContentMode } from '../../../utils/lyrics/alternateText';
-import { calculatePendoloWheelLayout, type PendoloLineItem } from './pendoloGeometry';
+import { calculatePendoloWheelLayout, resolvePendoloWheelCenterX, type PendoloLineItem } from './pendoloGeometry';
+import {
+    buildPendoloDialProjection,
+    buildPendoloHubViewProjection,
+    buildPendoloLayerProjection,
+    buildPendoloTiltProjection,
+    resolvePendoloPlaneCssTransform,
+    resolvePendoloSpaceCssTransform,
+} from './pendoloDialProjection';
+import { PENDOLO_BALANCE_ICON_HEIGHT, PENDOLO_LYRIC_LAYER_HEIGHT } from './pendoloParallax';
 import PendoloLyricBody from './PendoloLyricBody';
 import { getRearSafeInset } from '../../../utils/visualizerSurface';
 import { resolvePendoloRearLayout, measurePendoloRearLine } from './pendoloRearLayout';
@@ -19,7 +28,7 @@ import { buildPendoloTextLayout } from './pendoloTextLayout';
 import { buildPendoloSubtitleFontSpec, resolvePendoloSubtitleTracks, sumPendoloSubtitleTrackHeights } from './pendoloSubtitleTracks';
 import { resolvePendoloChorusPresentation, resolvePendoloMotionProfile } from './pendoloMotionProfile';
 import { resolvePendoloFallbackAnchorIndex } from './pendoloTimeline';
-import PendoloRotatingLine from './PendoloRotatingLine';
+import PendoloRotatingLine, { type PendoloStandUp } from './PendoloRotatingLine';
 
 const PENDOLO_SCROLL_IDLE_RESET_MS = 2500;
 const PENDOLO_SCROLL_STEP_PX = 90;
@@ -39,6 +48,14 @@ const clampScrollSteps = (steps: number) => {
     if (Math.abs(steps) > 5) return steps > 0 ? 5 : -5;
     return steps;
 };
+
+const PENDOLO_STAND_SIDE_LINE_ALPHA_MIN = 0.18;
+const PENDOLO_STAND_SIDE_LINE_FULL_DISTANCE = 4;
+const resolvePendoloStandSideLineAlpha = (distance: number) => Math.min(
+    1,
+    PENDOLO_STAND_SIDE_LINE_ALPHA_MIN
+        + ((1 - PENDOLO_STAND_SIDE_LINE_ALPHA_MIN) * (Math.max(1, distance) - 1)) / (PENDOLO_STAND_SIDE_LINE_FULL_DISTANCE - 1),
+);
 
 // src/components/visualizer/pendolo/VisualizerPendolo.tsx
 
@@ -345,8 +362,14 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
         const safe = getRearSafeInset();
         return safe ? resolvePendoloRearLayout(viewportSize.width, viewportSize.height, safe, pendoloTuning) : null;
     }, [viewportSize, pendoloTuning]);
-    const wheelTuning = rearLayout?.tuning ?? pendoloTuning;
-    const centerX = viewportSize.width * wheelTuning.wheelCenterX;
+    const wheelTuning = useMemo(() => (
+        rearLayout ? { ...rearLayout.tuning, mirrorLayout: false } : pendoloTuning
+    ), [pendoloTuning, rearLayout]);
+    const mirrored = !rearLayout && wheelTuning.mirrorLayout === true;
+    const sideSign = mirrored ? -1 : 1;
+    const centerX = rearLayout
+        ? viewportSize.width * wheelTuning.wheelCenterX
+        : resolvePendoloWheelCenterX(viewportSize.width, wheelTuning);
     const centerY = viewportSize.height * wheelTuning.wheelCenterY;
     const baseRadius = Math.min(viewportSize.width, viewportSize.height) * wheelTuning.arcRadius;
     const lyricRadiusOffset = Math.min(viewportSize.width, viewportSize.height) * 0.06;
@@ -355,7 +378,38 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
     const maxItemX = centerX + baseRadius;
     const availableTextWidth = rearLayout?.textWidth ?? Math.max(
         140,
-        Math.min(viewportSize.width * 0.46, viewportSize.width - maxItemX - 48),
+        Math.min(viewportSize.width * 0.46, mirrored ? centerX - baseRadius - 48 : viewportSize.width - maxItemX - 48),
+    );
+
+    const [clockworkWebgl, setClockworkWebgl] = useState(true);
+    const requestedTiltDeg = rearLayout ? 0 : (pendoloTuning.tiltDeg ?? 0);
+    const tiltDeg = clockworkWebgl ? requestedTiltDeg : 0;
+    const tiltAxisDeg = pendoloTuning.tiltAxisDeg ?? 0;
+    const requestedHubView = !rearLayout && pendoloTuning.hubView === true;
+    const hubView = clockworkWebgl && requestedHubView;
+    const hubCameraHeightPx = baseRadius * Math.max(
+        pendoloTuning.hubViewHeight ?? DEFAULT_PENDOLO_TUNING.hubViewHeight ?? 1.4,
+        PENDOLO_BALANCE_ICON_HEIGHT * (pendoloTuning.parallaxDepth ?? 1) + 0.15,
+    );
+    const hubCameraBackPx = baseRadius * (pendoloTuning.hubViewBack ?? 1.2);
+    const tiltProjection = useMemo(
+        () => (hubView
+            ? buildPendoloHubViewProjection(
+                hubCameraHeightPx,
+                hubCameraBackPx,
+                lyricRingRadius,
+                sideSign,
+                centerX,
+                centerY,
+                viewportSize.width,
+                viewportSize.height,
+            )
+            : buildPendoloTiltProjection(tiltDeg, tiltAxisDeg, viewportSize.width, viewportSize.height)),
+        [centerX, centerY, hubCameraBackPx, hubCameraHeightPx, hubView, lyricRingRadius, sideSign, tiltAxisDeg, tiltDeg, viewportSize.height, viewportSize.width],
+    );
+    const dialProjection = useMemo(
+        () => buildPendoloDialProjection(tiltProjection, mirrored),
+        [mirrored, tiltProjection],
     );
 
     // Escapement angular shift calculation
@@ -368,7 +422,9 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
         tickSpring,
         value => -(value - targetLineIndex) * angleStepRad * (180 / Math.PI),
     );
-    const textRotationCorrectionDeg = useTransform(wheelRotationDeg, value => -value * 0.65);
+    const railRotationDeg = useTransform(wheelRotationDeg, value => value * sideSign);
+    const textRotationCorrectionDeg = useTransform(railRotationDeg, value => -value * 0.65);
+    const standUpRotationDeg = useTransform(railRotationDeg, value => sideSign * 90 - value);
     const gearRotationAngleRad = useTransform(tickSpring, value => value * angleStepRad);
 
     // Pendolo lays subtitles out inside its own clockwork layout, not the shared bottom subtitle. 'both' stacks
@@ -443,8 +499,27 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [balanceIconName, lucideIconRevision],
     );
-    const balanceGearX = centerX + baseRadius * 0.2;
+    const balanceGearX = centerX + sideSign * baseRadius * 0.2;
     const balanceGearY = centerY - baseRadius * 0.75;
+    const parallaxScalePx = tiltProjection.flat ? 0 : (pendoloTuning.parallaxDepth ?? 1) * baseRadius;
+    const resolveLayerStyle = (heightRatio: number, zIndex: number, standUp = false): React.CSSProperties | undefined => {
+        if (tiltProjection.flat) return undefined;
+        const layer = buildPendoloLayerProjection(tiltProjection, heightRatio * parallaxScalePx);
+        return {
+            transform: standUp ? resolvePendoloSpaceCssTransform(layer) : resolvePendoloPlaneCssTransform(layer),
+            transformOrigin: `${centerX}px ${centerY}px`,
+            transformStyle: standUp ? 'preserve-3d' : undefined,
+            zIndex,
+        };
+    };
+    const iconLayerStyle = resolveLayerStyle(PENDOLO_BALANCE_ICON_HEIGHT, 1);
+    const standLyrics = hubView;
+    const standUpTiltDeg = (-Math.atan2(lyricRingRadius + hubCameraBackPx, hubCameraHeightPx) * 180) / Math.PI;
+    const lyricStandUp = useMemo<PendoloStandUp | undefined>(
+        () => (standLyrics ? { rotationDeg: standUpRotationDeg, tiltDeg: standUpTiltDeg } : undefined),
+        [standLyrics, standUpRotationDeg, standUpTiltDeg],
+    );
+    const lyricLayerStyle = resolveLayerStyle(PENDOLO_LYRIC_LAYER_HEIGHT, 2, standLyrics);
 
     const renderLine = (item: PendoloLineItem) => {
         const isFocal = item.isActive;
@@ -472,7 +547,7 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
                 textRotationCorrectionDeg={textRotationCorrectionDeg}
                 fontFamily={fontFamily} fontWeight={fontWeight} fontPx={fontPx}
                 maxTextWidth={maxTextWidth} subtitleFontFamily={subtitleFontFamily}
-                subtitleTracks={subtitleTracks} />
+                subtitleTracks={subtitleTracks} mirrored={mirrored} standLyrics={standLyrics} />
         );
         if (anchored) return (
             <div key={item.line.id ?? `pendolo-line-${item.index}`}
@@ -486,11 +561,16 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
         return (
             <PendoloRotatingLine
                 key={item.line.id ?? `pendolo-line-${item.index}`}
-                wheelRotationDeg={wheelRotationDeg}
+                wheelRotationDeg={railRotationDeg}
+                mirrored={mirrored}
+                railWidth={viewportSize.width}
                 baseAngleDeg={item.angleDeg}
-                baseOpacity={item.alpha}
+                baseOpacity={standLyrics && !isFocal
+                    ? item.alpha * resolvePendoloStandSideLineAlpha(item.distanceFromActive)
+                    : item.alpha}
                 left={item.x}
                 top={item.y}
+                standUp={lyricStandUp}
                 fontFamily={fontFamily}
                 fontWeight={fontWeight}
                 canSeek={Boolean(onLyricLineSeek)}
@@ -533,7 +613,13 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
                     enableLineGlow={pendoloTuning.enableLineGlow ?? false}
                     paused={props.paused}
                     motionProfile={motionProfile}
+                    mirrored={mirrored}
+                    projection={dialProjection}
+                    parallaxScalePx={parallaxScalePx}
+                    depthStencil={(requestedTiltDeg !== 0 || requestedHubView) && (pendoloTuning.parallaxDepth ?? 1) > 0}
+                    onBackendChange={setClockworkWebgl}
                 />
+                <div className="absolute inset-0 pointer-events-none" style={iconLayerStyle}>
                 {pendoloTuning.showGearDecor !== 'none' && (
                     <div
                         className="absolute pointer-events-none"
@@ -552,7 +638,9 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
                         />
                     </div>
                 )}
+                </div>
 
+                <div className="absolute inset-0 pointer-events-none" style={lyricLayerStyle}>
                 {/* Lyric Wheel Arc Items */}
                 {showText && (
                     <motion.div
@@ -562,14 +650,16 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
                             zIndex: 2,
                             // Rear taps belong to the auto-hiding playback controls, not this full-panel rail.
                             pointerEvents: rearLayout ? 'none' : 'auto',
-                            rotate: wheelRotationDeg,
+                            rotate: railRotationDeg,
                             transformOrigin: `${centerX}px ${centerY}px`,
                             WebkitTransform: 'translateZ(0)',
+                            transformStyle: standLyrics ? 'preserve-3d' : undefined,
                         }}
                     >
                         {lineItems.filter(item => !rearLayout || !item.isActive).map(renderLine)}
                     </motion.div>
                 )}
+                </div>
                 {showText && rearLayout && lineItems.filter(item => item.isActive).map(renderLine)}
             </div>
         </VisualizerShell>

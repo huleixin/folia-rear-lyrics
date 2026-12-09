@@ -18,7 +18,7 @@ function scan(directory) {
 }
 for (const directory of ['src/components/modal', 'src/components/visualizer', 'src/components/shared']) scan(directory);
 files.push('src/components/panelTab/ThemeQuickEditor.tsx');
-const names = new Set(['Layers', 'CircleCheck', 'LocateFixed', 'MessageSquareQuote', 'ListMusic', 'Calendar', 'Radio', 'Heart', 'ChartNoAxesColumn', 'GripVertical', 'RefreshCw', 'Compass', 'FolderCog', 'Monitor', 'Car', 'ArrowUpDown', 'LayoutGrid', 'List', 'Captions', 'Search', 'SlidersHorizontal', 'Settings', 'Blocks', 'Plug', 'FileText', 'History', 'ShieldCheck', 'Clock', 'Smartphone', 'ChevronUp', 'ChevronDown', 'ChevronRight']);
+const names = new Set(['Layers', 'Shuffle', 'CircleCheck', 'LocateFixed', 'MessageSquareQuote', 'ListMusic', 'ListPlus', 'ListChecks', 'ListFilter', 'FolderPlus', 'ChevronsUpDown', 'Pencil', 'Download', 'Upload', 'Copy', 'Trash2', 'Check', 'Plus', 'EllipsisVertical', 'CheckCircle2', 'AlertCircle', 'AlertTriangle', 'Image', 'Calendar', 'Radio', 'Heart', 'ChartNoAxesColumn', 'GripVertical', 'RefreshCw', 'Compass', 'FolderCog', 'Monitor', 'Car', 'ArrowUpDown', 'LayoutGrid', 'List', 'Captions', 'Search', 'SlidersHorizontal', 'Settings', 'Blocks', 'Plug', 'FileText', 'History', 'ShieldCheck', 'Clock', 'Smartphone', 'ChevronUp', 'ChevronDown', 'ChevronRight']);
 for (const file of files) {
     const ast = parse(fs.readFileSync(path.join(root, file), 'utf8'), { sourceType: 'module', plugins: ['typescript', 'jsx'] });
     for (const item of ast.program.body) if (item.type === 'ImportDeclaration' && item.source.value === 'lucide-react') {
@@ -42,6 +42,54 @@ for (const name of [...names].sort()) {
     const geom = data.node.map(([kind, attributes]) => [kind, Object.fromEntries(Object.entries(attributes).filter(([key]) => key !== 'key'))]);
     definitions[data.name] = geom;
     if (kebab !== data.name) definitions[kebab] = geom;
+}
+// Expand compact SVG arc flags (e.g. `a1.5 1.5 0 00-2.474` or `a.5.5 0 01.471.666`) so
+// AndroidX `PathParser.createPathFromPathData` never throws `Error in parsing`.
+function normalizeSvgPathForAndroid(d) {
+    return String(d).replace(/([Aa])([^AaMmLlHhVvCcSsQqTtZz]*)/g, (_match, cmd, rawArgs) => {
+        const tokens = [];
+        let i = 0;
+        const n = rawArgs.length;
+        const skipSep = () => { while (i < n && /[\s,]/.test(rawArgs[i])) i++; };
+        const readNumber = () => {
+            skipSep();
+            const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(rawArgs.slice(i));
+            if (!m) return null;
+            i += m[0].length;
+            return m[0];
+        };
+        const readFlag = () => {
+            skipSep();
+            if (i < n && (rawArgs[i] === '0' || rawArgs[i] === '1')) {
+                return rawArgs[i++];
+            }
+            return null;
+        };
+        while (i < n) {
+            skipSep();
+            if (i >= n) break;
+            const rx = readNumber();
+            const ry = readNumber();
+            const rot = readNumber();
+            const large = readFlag();
+            const sweep = readFlag();
+            const x = readNumber();
+            const y = readNumber();
+            if (!rx || !ry || !rot || !large || !sweep || !x || !y) {
+                return `${cmd}${rawArgs}`;
+            }
+            tokens.push(rx, ry, rot, large, sweep, x, y);
+        }
+        return tokens.length ? `${cmd}${tokens.join(' ')}` : `${cmd}${rawArgs}`;
+    });
+}
+
+for (const geom of Object.values(definitions)) {
+    for (const node of geom) {
+        if (node[0] === 'path' && node[1]?.d) {
+            node[1].d = normalizeSvgPathForAndroid(node[1].d);
+        }
+    }
 }
 fs.writeFileSync(target, `${JSON.stringify(definitions)}\n`);
 console.log(`Exported ${Object.keys(definitions).length} native Lucide definitions`);

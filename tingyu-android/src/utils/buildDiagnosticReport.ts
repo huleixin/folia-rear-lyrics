@@ -10,7 +10,14 @@ import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { usePlaybackEngineTestStore } from '../stores/usePlaybackEngineTestStore';
 import { readCrashDiagnostics, readDiagnosticsHeartbeats, readNativePlaybackFailureTrace } from './crashDiagnostics';
 import { readPlaybackContinuitySnapshot } from './mediaDiagnostics';
-import { readFrameTimingSnapshot, runCpuProbe } from './frameTimingDiagnostics';
+import { readFrameTimingSnapshot, readFpsHistory, runCpuProbe } from './frameTimingDiagnostics';
+import { getGlobalVisualizerFrameRate } from './frameRateLimiter';
+import {
+    readAndroidDisplayFrameRateInfo,
+    readAndroidDisplayFrameRateJournal,
+    readLastDisplayFrameRateRequest,
+    sampleAndroidDisplayFrameRate,
+} from '../services/androidDisplayFrameRate';
 import { readLastAiThemeAttempt, readAiThemeAttempts, readFailedAiThemeAttempts } from './aiThemeDiagnostics';
 import { isAiConfigured, readAiSettings } from '../services/aiSettings';
 import { isNeutralAudioEffects } from './audioEffects';
@@ -35,6 +42,7 @@ import {
 
 import { formatTimeRadarDiagnosticLines } from '../services/discovery/ranking';
 import { formatQishuiRecoveryDiagnosticLines } from '../hooks/useQishuiLibrary';
+import { readAppleMusicDiagnosticLines } from '../services/onlineMusic/appleMusic/appleMusicDiagnostics';
 // 设置 → 帮助 → 复制诊断数据。给用户原样贴进 issue 用，所以字段固定为英文并包在代码块里。
 // 只包含可以公开的内容：版本、运行环境、请求形态与条数，不含 cookie、token、账号。
 
@@ -222,6 +230,83 @@ export const resolveStutterAttribution = (input: StutterAttributionInput): strin
     return 'clean';
 };
 
+/** 把逐秒的刷新率压成「每 10 秒一个 min/max」，再从序列里找回落点，报告才读得下来。 */
+const summarizeDisplayHistory = (journal: Array<{ ageMs: number; hz: number }>): string[] => {
+    if (journal.length === 0) return ['  history: (no samples yet)'];
+    const ordered = journal.slice().sort((a, b) => b.ageMs - a.ageMs);
+    const values = ordered.map(point => point.hz);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+    const spanSeconds = Math.max(0, Math.round((ordered[0]!.ageMs - ordered[ordered.length - 1]!.ageMs) / 1000));
+    const bucketMs = 10_000;
+    const buckets = new Map<number, { min: number; max: number }>();
+    for (const point of ordered) {
+        const bucket = Math.floor(point.ageMs / bucketMs);
+        const current = buckets.get(bucket);
+        buckets.set(bucket, current
+            ? { min: Math.min(current.min, point.hz), max: Math.max(current.max, point.hz) }
+            : { min: point.hz, max: point.hz });
+    }
+    const lines = [
+        `  history: span=${spanSeconds}s points=${ordered.length} min=${min.toFixed(1)}Hz max=${max.toFixed(1)}Hz avg=${avg.toFixed(1)}Hz`,
+        `  history buckets (10s each, min/max, oldest→newest): ${[...buckets.entries()]
+            .sort((a, b) => b[0] - a[0])
+            .map(([, bucket]) => `${bucket.min.toFixed(0)}/${bucket.max.toFixed(0)}`)
+            .join(' ') || '(none)'}`,
+    ];
+    // 回落点：前面至少三秒都在高刷，然后落到 70Hz 以下 —— 就是「不动就掉到 60」的那一刻。
+    for (let index = 3; index < ordered.length; index += 1) {
+        const before = ordered.slice(index - 3, index).every(point => point.hz >= 90);
+        if (!before || ordered[index]!.hz > 70) continue;
+        let end = index;
+        while (end + 1 < ordered.length && ordered[end + 1]!.hz <= 70) end += 1;
+        lines.push(`  history drop: at -${(ordered[index]!.ageMs / 1000).toFixed(0)}s `
+            + `(from ${ordered[index - 1]!.hz.toFixed(0)}Hz to ${ordered[index]!.hz.toFixed(0)}Hz, `
+            + `stayed ${((ordered[end]!.ageMs - ordered[index]!.ageMs) / 1000).toFixed(0)}s)`);
+        break;
+    }
+    return lines;
+};
+
+const readDisplayFrameRateLines = async (): Promise<string[]> => {
+    const setting = readLocalStorageValue('visualizer_frame_rate');
+    const limiter = getGlobalVisualizerFrameRate();
+    const info = await readAndroidDisplayFrameRateInfo();
+    const sample = await sampleAndroidDisplayFrameRate(2000);
+    const journal = await readAndroidDisplayFrameRateJournal();
+    const request = readLastDisplayFrameRateRequest();
+    const hz = (value: number | undefined) => (typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}Hz` : 'n/a');
+    return [
+        `  setting: ${setting} limiter: ${limiter}`,
+        info
+            ? `  system: refresh=${hz(info.refreshRate)} mode=${info.modeWidth ?? '?'}x${info.modeHeight ?? '?'}@${hz(info.modeRefreshRate)}`
+                + ` window=${hz(info.preferredRefreshRate)} min=${hz(info.preferredMinRefreshRate)} max=${hz(info.preferredMaxRefreshRate)}`
+                + ` view-requested=${hz(info.requestedFrameRate)}`
+                + ` screenOn=${info.screenOn === true ? 'yes' : 'no'}`
+            : '  system: (native display info unavailable)',
+        info?.supportedModes?.length
+            ? `  supported modes: ${info.supportedModes.join(', ')}`
+            : '  supported modes: n/a',
+        sample && sample.samples.length
+            ? `  sampled ${((sample.samples.length - 1) / 10).toFixed(1)}s: min=${hz(Math.min(...sample.samples))}`
+                + ` max=${hz(Math.max(...sample.samples))}`
+                + ` avg=${hz(sample.samples.reduce((sum, value) => sum + value, 0) / sample.samples.length)}`
+                + ` points=${sample.samples.length} values=${sample.samples.map(value => value.toFixed(0)).join(',')}`
+            : '  sampled: (unavailable)',
+        request
+            ? `  request: requested=${request.fps}Hz ok=${request.ok ? 'yes' : 'no'}`
+                + `${request.viewReadback === undefined ? '' : ` view-readback=${request.viewReadback.toFixed(1)}Hz`}`
+                + `${request.windowPreferred === undefined ? '' : ` window=${request.windowPreferred.toFixed(1)}Hz`}`
+                + `${request.windowMin === undefined ? '' : ` min=${request.windowMin.toFixed(1)}Hz`}`
+                + `${request.windowMax === undefined ? '' : ` max=${request.windowMax.toFixed(1)}Hz`}`
+                + `${request.windowModeId === undefined ? '' : ` mode-id=${request.windowModeId}`}`
+                + `${request.error ? ` error=${request.error}` : ''} at=${request.at}`
+            : '  request: (none sent this session)',
+        ...(journal ? summarizeDisplayHistory(journal) : ['  history: (unavailable)']),
+    ];
+};
+
 /**
  * 帧间隔分位数说明界面掉不掉帧，longtask 说明是不是我们自己的脚本占住主线程，
  * 核数 / 内存 / 处理器探针说明设备本身够不够用。三条凑在一起才能分清
@@ -266,9 +351,11 @@ const readFrameTimingLines = (): string[] => {
             + ` recent-window=${stats.count}`,
         `  device: cores=${frames.cores ?? 'n/a'}`
             + ` memory=${frames.memoryGb === null ? 'n/a' : `${frames.memoryGb}GB`} class=${frames.deviceClass}`,
-        `  display: refresh=${frames.refreshHz === null ? 'n/a' : `${frames.refreshHz}Hz`}`
+        `  display: refresh=${frames.refreshHz === null ? 'n/a' : `${frames.refreshHz}Hz (estimated from frame intervals)`}`
             + ` viewport=${typeof window === 'undefined' ? '' : `${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`}`,
         `  fps: recent-second=${fps(frames.recentSecondFps)} worst-second=${fps(frames.worstSecondFps)}`,
+        // 逐秒时间线：和 display frame rate 的 history 摆在一起，才看得出「屏幕 120、页面 60」。
+        `  fps history (1s buckets, oldest→newest): ${readFpsHistory().map(value => value.toFixed(0)).join(',') || '(none)'}`,
         `  frame time: p50=${percent(stats.p50Ms)} p90=${percent(stats.p90Ms)} p95=${percent(stats.p95Ms)}`
             + ` p99=${percent(stats.p99Ms)} max=${percent(stats.maxMs)}`,
         // 「日常播放不卡、一移动就掉帧」：移动中的帧单独一行，直接和上面的整体分位数对比。
@@ -350,7 +437,7 @@ const readRearScreenLines = async (): Promise<string[]> => {
     const capacitor = (window as unknown as {
         Capacitor?: {
             isNativePlatform?: () => boolean;
-            Plugins?: { FoliaNative?: { getRearLyricsStatus?: () => Promise<{ diagnostics?: string; message?: string; enabled?: boolean; cameraSuspended?: boolean; faultLog?: string; faultCount?: number; lastWake?: string }> } };
+            Plugins?: { FoliaNative?: { getRearLyricsStatus?: () => Promise<{ diagnostics?: string; message?: string; enabled?: boolean; cameraSuspended?: boolean; faultLog?: string; faultCount?: number; lastWake?: string; backendMode?: string; themeState?: string; themeBuildId?: string; themeRendererBuildId?: string; themeExpectedBuildId?: string; themePackageVersion?: string; themeProtocolVersion?: number; themeAuthority?: string; themeLastCallerUid?: number; themeLastCallerPackage?: string; themeLastRoute?: string; themeProviderResult?: string; themeProviderQueries?: number; themeProviderFailures?: number; themeLyricVersion?: string; themeLyricBytes?: number; themePositionMs?: number; themeAnchorElapsedMs?: number }> } };
         };
     }).Capacitor;
     if (!capacitor?.isNativePlatform?.()) return ['  (not an android runtime)'];
@@ -365,6 +452,14 @@ const readRearScreenLines = async (): Promise<string[]> => {
         // 「背屏故障诊断」：锁屏前后 0/5/60 秒的状态快照。判读一次「背屏不亮」需要同时看到
         // 面板真实状态（off / doze / on）、窗口三重身份（存在 / 附着 / 可见）与租约失效原因，
         // 这三类信息只在快照里共存。
+        if (status?.backendMode === 'theme') {
+            lines.unshift('  active backend: theme/MAML (' + (status.themeState ?? 'unknown') + ')');
+            lines.unshift('  theme identity: package=' + (status.themePackageVersion ?? '?') + ' build=' + (status.themeBuildId || '(not yet acknowledged)') + ' expected=' + (status.themeExpectedBuildId ?? '?') + ' renderer=' + (status.themeRendererBuildId || '(not yet acknowledged)') + ' protocol=' + (status.themeProtocolVersion ?? '?'));
+            lines.unshift('  provider: ' + (status.themeAuthority ?? '?') + ' caller=' + (status.themeLastCallerPackage ?? '?') + ' uid=' + (status.themeLastCallerUid ?? '?') + ' route=' + (status.themeLastRoute ?? '?') + ' result=' + (status.themeProviderResult ?? '?') + ' queries=' + (status.themeProviderQueries ?? 0) + ' failures=' + (status.themeProviderFailures ?? 0));
+            lines.unshift('  playback projection: lyricVersion=' + (status.themeLyricVersion ?? '?') + ' lyricBytes=' + (status.themeLyricBytes ?? 0) + ' positionMs=' + (status.themePositionMs ?? 0) + ' anchorElapsedMs=' + (status.themeAnchorElapsedMs ?? 0));
+        } else {
+            lines.unshift('  active backend: ' + (status?.backendMode ?? 'unknown') + '; following controller/host diagnostics are not a MAML theme acknowledgement');
+        }
         const faultCount = Number(status?.faultCount ?? 0);
         const faultLog = String(status?.faultLog ?? '').trim();
         lines.push(`  fault samples: ${faultCount}`);
@@ -651,6 +746,20 @@ type NativeTrailEvent = {
 
 type NativeTrailBundle = {
     resourceCache?: Record<string, unknown>;
+    engineState?: Record<string, unknown>;
+    usbAudio?: Record<string, unknown>;
+    usbEvents?: Array<{
+        atMs?: number;
+        category?: string;
+        level?: string;
+        message?: string;
+        fields?: Record<string, unknown>;
+        simulated?: boolean;
+    }>;
+    systemStatus?: string;
+    processStatus?: string;
+    audioStatus?: string;
+    compatibleFocus?: string;
     critical: NativeTrailEvent[];
     routine: NativeTrailEvent[];
     lifecycle: Record<string, unknown> | null;
@@ -689,6 +798,13 @@ const readNativeTrailBundle = async (): Promise<NativeTrailBundle> => {
         );
         return {
             resourceCache: result?.resourceCache && typeof result.resourceCache === 'object' ? result.resourceCache : undefined,
+            engineState: result?.engineState && typeof result.engineState === 'object' ? result.engineState : undefined,
+            usbAudio: result?.usbAudio && typeof result.usbAudio === 'object' ? result.usbAudio : undefined,
+            usbEvents: Array.isArray(result?.usbEvents) ? result.usbEvents : undefined,
+            systemStatus: typeof result?.systemStatus === 'string' ? result.systemStatus : undefined,
+            processStatus: typeof result?.processStatus === 'string' ? result.processStatus : undefined,
+            audioStatus: typeof result?.audioStatus === 'string' ? result.audioStatus : undefined,
+            compatibleFocus: typeof result?.compatibleFocus === 'string' ? result.compatibleFocus : undefined,
             critical: read(result?.critical),
             routine: read(result?.routine),
             lifecycle: result?.lifecycle && typeof result.lifecycle === 'object' ? result.lifecycle : null,
@@ -721,6 +837,10 @@ const readNativePlaybackTrailLines = (bundle: NativeTrailBundle): string[] => {
     if (bundle.error) return [`  error ${bundle.error}`];
     const lines: string[] = [];
     lines.push(`  process epoch: ${bundle.epoch} (a new epoch means the process restarted)`);
+    if (bundle.engineState) lines.push(`  engine state: selected=${String(bundle.engineState.selectedEngine ?? '-')} actual=${String(bundle.engineState.actualEngine ?? '-')} strictMedia3=${String(bundle.engineState.strictMedia3 ?? false)} engineExists=${String(bundle.engineState.engineExists ?? false)} reason=${String(bundle.engineState.reason ?? '-')}`);
+    if (bundle.systemStatus) lines.push(`  service os state: ${bundle.systemStatus}`);
+    if (bundle.processStatus) lines.push(`  process os state: ${bundle.processStatus}`);
+    if (bundle.audioStatus) lines.push(`  audio os state: ${bundle.audioStatus} compatibleFocus=${bundle.compatibleFocus ?? 'none'}`);
     if (bundle.critical.length === 0 && bundle.routine.length === 0) {
         lines.push('  (empty)');
         return lines;
@@ -728,6 +848,17 @@ const readNativePlaybackTrailLines = (bundle: NativeTrailBundle): string[] => {
     lines.push(`  critical (${bundle.critical.length}, last 60):`);
     if (bundle.critical.length === 0) lines.push('    (none)');
     else for (const event of bundle.critical.slice(-60)) lines.push(`  ${formatTrailEvent(event)}`);
+    const previewSkipEvents = bundle.critical.filter(event => {
+        if (event.type !== 'continuation-auto-skip' && event.type !== 'continuation-blocked') return false;
+        const reason = String(event.data?.reason ?? '');
+        return reason.includes('preview-only');
+    });
+    if (previewSkipEvents.length > 0) {
+        const lastPreview = previewSkipEvents[previewSkipEvents.length - 1]!;
+        lines.push(
+            `  upstream source notice (non-USB): count=${previewSkipEvents.length} last=${clock(lastPreview.at)} provider=${String(lastPreview.data?.provider ?? '-')} reason=${String(lastPreview.data?.reason ?? '-')}`,
+        );
+    }
     lines.push(`  routine (${bundle.routine.length}, last 12, coalesced):`);
     if (bundle.routine.length === 0) lines.push('    (none)');
     else for (const event of bundle.routine.slice(-12)) lines.push(`  ${formatTrailEvent(event)}`);
@@ -1006,8 +1137,14 @@ const readBackgroundContinuityLines = async (): Promise<string[]> => {
     }
     try {
         const lyrics = plugins.FoliaColorOsLyrics;
-        const status = typeof lyrics?.status === 'function' ? await lyrics.status({}) : null;
-        lines.push(`  session lyric: state=${status?.state ?? 'unknown'}${status?.detail ? ` ${status.detail}` : ''}`);
+        const [status, support] = await Promise.all([
+            typeof lyrics?.status === 'function' ? lyrics.status({}) : Promise.resolve(null),
+            typeof lyrics?.isSupported === 'function' ? lyrics.isSupported() : Promise.resolve(null),
+        ]);
+        const romStr = support
+            ? `nativeColorOs=${String(Boolean(support.nativeColorOs))} major=${support.colorOsMajor ?? 0} userEnabled=${String(support.enabled !== false)} rom=${support.detail ?? 'unknown'}`
+            : 'support=unavailable';
+        lines.push(`  session lyric: state=${status?.state ?? 'unknown'} (${romStr})${status?.detail ? ` ${status.detail}` : ''}`);
         // 端到端同步账本：三端各拿着哪一版 + 唯一归因。这一行就能判断
         // 「没取到 / 没发布 / 没交付 / 渲染停了 / 时钟不对 / 系统未消费」，
         // 不必再翻几十条逐事件的日志。
@@ -1055,20 +1192,81 @@ const readStartupFrameTraceLines = async (): Promise<string[]> => {
     }
 };
 
+const formatUsbLedgerEvent = (event: { atMs?: number; category?: string; level?: string; message?: string; fields?: Record<string, unknown> }): string => {
+    const ts = typeof event.atMs === 'number' && event.atMs > 0 ? clock(event.atMs) : '--:--:--';
+    const fields = event.fields && typeof event.fields === 'object'
+        ? Object.entries(event.fields).map(([k, v]) => `${k}=${String(v)}`).join(' ')
+        : '';
+    return `    ${ts} [${event.level ?? 'INFO'}/${event.category ?? 'usb'}] ${event.message ?? ''}${fields ? ` (${fields})` : ''}`;
+};
+
+const readUsbAudioLines = (bundle: NativeTrailBundle): string[] => {
+    const u = bundle.usbAudio;
+    const lines: string[] = [];
+    if (!u) {
+        lines.push('  snapshot: (unavailable)');
+    } else {
+        const dec = (u.decodedFormat && typeof u.decodedFormat === 'object' ? u.decodedFormat : {}) as Record<string, unknown>;
+        const sinkIn = (u.sinkInputFormat && typeof u.sinkInputFormat === 'object' ? u.sinkInputFormat : null) as Record<string, unknown> | null;
+        const stats = (u.pipelineStats && typeof u.pipelineStats === 'object' ? u.pipelineStats : null) as Record<string, unknown> | null;
+        const sinkPart = sinkIn && Number(sinkIn.sampleRateHz ?? 0) > 0
+            ? ` sinkIn=${String(sinkIn.sampleRateHz ?? 0)}Hz/${String(sinkIn.bitDepth ?? 0)}bit/${String(sinkIn.channels ?? 0)}ch/enc=${String(sinkIn.pcmEncoding ?? 0)}`
+            : '';
+        lines.push(
+            `  mode=${String(u.outputMode ?? '-')} processing=${String(u.processingMode ?? '-')} route=${String(u.effectiveRouteId ?? '-')} (${String(u.effectiveRouteLabel ?? '')})`,
+            `  exclusiveState=${String(u.exclusiveSessionState ?? '-')} configured=${String(Boolean(u.exclusiveConfigured))} requested=${String(Boolean(u.exclusiveSessionRequested))}`,
+            `  device=${String(u.deviceName ?? '-')} vidPid=${String(u.vidPidHex ?? '-')} uac=${String(u.uacVersionLabel ?? '-')} sync=${String(u.syncTypeLabel ?? '-')}`,
+            `  connected=${String(Boolean(u.deviceConnected))} systemUsb=${String(Boolean(u.systemUsbConnected))} perm=${String(Boolean(u.hasUsbPermission))} claimed=${String(Boolean(u.interfaceClaimed))} autoRate=${String(Boolean(u.autoMatchSampleRate))}`,
+            `  policies: attach=${String(u.attachPolicy ?? '-')} detach=${String(u.detachPolicy ?? '-')} fallback=${String(u.fallbackPolicy ?? '-')}`,
+            `  decoded=${String(dec.sampleRateHz ?? 0)}Hz/${String(dec.bitDepth ?? 0)}bit/${String(dec.channels ?? 0)}ch/enc=${String(dec.pcmEncoding ?? 0)}${sinkPart} -> output=${String(u.finalOutputSampleRateHz ?? 0)}Hz/${String(u.finalOutputBitDepth ?? 0)}bit/${String(u.finalOutputChannels ?? 0)}ch`,
+            `  gates: bitPerfect=${String(Boolean(u.bitPerfectActive))} systemMixer=${String(Boolean(u.systemMixerActive))} dsp=${String(Boolean(u.dspActive))} resampling=${String(Boolean(u.resamplingActive))} swGain=${String(Boolean(u.softwareGainActive))} automix=${String(Boolean(u.automixActive))} compat=${String(Boolean(u.compatibleChannelActive))}`,
+            `  verdict: ${String(u.bitPerfectReason ?? '-')}`,
+        );
+        if (u.lastUsbFailureCode) {
+            lines.push(`  lastUsbFailure: code=${String(u.lastUsbFailureCode)} detail=${String(u.lastUsbFailureDetail ?? '')}`);
+        }
+        if (u.fallbackReason) {
+            lines.push(`  fallbackReason: ${String(u.fallbackReason)}`);
+        }
+        if (stats) {
+            lines.push(
+                `  streamStats: urbsSubmitted=${String(stats.urbsSubmitted ?? 0)} reapErrors=${String(stats.reapErrors ?? 0)} underruns=${String(stats.underrunCount ?? 0)} bufferedBytes=${String(stats.bufferedBytes ?? 0)}/${String(stats.bufferCapacityBytes ?? 0)} queueRanDry=${String(stats.queueRanDryCount ?? 0)} badPackets=${String(stats.badPacketCount ?? 0)}`,
+            );
+        }
+    }
+    const events = bundle.usbEvents ?? [];
+    lines.push(`  usbEvents (${events.length}, last 40):`);
+    if (events.length === 0) {
+        lines.push('    (none)');
+    } else {
+        for (const ev of events.slice(-40)) {
+            lines.push(formatUsbLedgerEvent(ev));
+        }
+    }
+    return lines;
+};
+
 export const buildDiagnosticReport = async (): Promise<string> => {
     await sampleFrameTimingWindow();
     const appVersion = typeof __APP_VERSION__ === 'undefined' ? 'unknown' : __APP_VERSION__;
     const heartbeats = await readDiagnosticsHeartbeats();
     const nativeTrail = await readNativeTrailBundle();
-    const capacitor = (window as unknown as { Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean } }).Capacitor;
+    const capacitor = (window as unknown as { Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean; Plugins?: Record<string, any> } }).Capacitor;
+    const foliaNative = capacitor?.Plugins?.FoliaNative;
+    const nativeDiag = typeof foliaNative?.diagnosticSession === 'function'
+        ? await foliaNative.diagnosticSession().catch(() => null)
+        : null;
+    const nativeVersionNote = nativeDiag
+        ? ` (native=${String(nativeDiag.versionName ?? '?')} code=${String(nativeDiag.versionCode ?? '?')} buildId=${String(nativeDiag.buildId ?? '?')})`
+        : '';
     const lines: string[] = [
         '### Folia diagnostics',
         ...(await navigationDiagnosticLines()),
         '',
         '```text',
         `generated: ${new Date().toISOString()}`,
-        `app: ${appVersion}`,
-        `playback engine: selected=${usePlaybackEngineTestStore.getState().selected} actual=${usePlaybackEngineTestStore.getState().actual} reason=${usePlaybackEngineTestStore.getState().reason}`,
+        `app: ${appVersion}${nativeVersionNote}`,
+        `playback engine: selected=${usePlaybackEngineTestStore.getState().selected} actual=${usePlaybackEngineTestStore.getState().actual} strictMedia3=${usePlaybackEngineTestStore.getState().strictMedia3} reason=${usePlaybackEngineTestStore.getState().reason}`,
         `platform: ${capacitor?.getPlatform?.() ?? 'web'}${capacitor?.isNativePlatform?.() ? ' (native)' : ''}`,
         `user agent: ${typeof navigator === 'undefined' ? '' : navigator.userAgent}`,
         `viewport: ${typeof window === 'undefined' ? '' : `${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`}`,
@@ -1115,6 +1313,9 @@ export const buildDiagnosticReport = async (): Promise<string> => {
         'native playback trail (persisted across process death):',
         ...readNativePlaybackTrailLines(nativeTrail),
         '',
+        'usb audio output & driver ledger:',
+        ...readUsbAudioLines(nativeTrail),
+        '',
         // 后台 JS 是否仍在工作：四个互相独立的信号，并列不下结论。
         'js liveness (four independent signals, no verdict):',
         ...readJsLivenessLines(nativeTrail),
@@ -1149,6 +1350,10 @@ export const buildDiagnosticReport = async (): Promise<string> => {
         '',
         'visualizer backgrounds:',
         ...readVisualizerBackgroundLines(),
+        '',
+        // 刷新率现场：设置档位、系统当前值、屏幕档位、申请值与两秒采样，先分清是谁把帧降下来的。
+        'display frame rate:',
+        ...(await readDisplayFrameRateLines()),
         '',
         // 卡顿分流：帧耗时 + 长任务 + 处理器探针，用来区分我们的渲染开销和设备性能。
         'frame timing:',
@@ -1262,6 +1467,10 @@ export const buildDiagnosticReport = async (): Promise<string> => {
     lines.push(...getLxDiagnosticLines());
     lines.push(...formatTimeRadarDiagnosticLines());
     lines.push(...formatQishuiRecoveryDiagnosticLines());
+    lines.push('', 'apple music:', ...(await Promise.race([
+        readAppleMusicDiagnosticLines(),
+        new Promise<string[]>(resolve => setTimeout(() => resolve(['  (timed out)']), 8000)),
+    ])));
     lines.push('```');
     return lines.join('\n');
 };

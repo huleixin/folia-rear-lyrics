@@ -1,4 +1,4 @@
-import type { MediaId } from '../../../types/onlineMusic';
+import type { MediaId, OmniProviderId, PersonalFmRequestOptions } from '../../../types/onlineMusic';
 import type { LibraryCollectionDescriptor } from '../contracts/collection';
 import type { CollectionResource } from '../contracts/resource';
 import { collectionKey, isCloudDriveCollection } from '../model/collectionIdentity';
@@ -16,22 +16,26 @@ import { createStaticCollectionResource } from './staticCollectionResource';
 const onlineDeps: OnlineCollectionResourceDeps = {
     getCollectionTracks: (collection, page) => omni.getCollectionTracks(collection, page),
     getCollectionDetail: collection => omni.getCollectionDetail(collection),
-    getPersonalFm: () => omni.getPersonalFm(),
+    getPersonalFm: (collection, options?: PersonalFmRequestOptions) => (
+        collection?.providerId
+            ? omni.getProviderPersonalFm(collection.providerId as OmniProviderId, options)
+            : omni.getPersonalFm(options)
+    ),
     getDailySongs: () => omni.getDailySongs(),
     readCache: readOnlineTracksCache,
     writeCache: writeOnlineTracksCache,
 };
 
 /**
- * 资源的身份：集合身份之外，再区分数据的作用域。云盘属于某个账号；Navidrome 的同一个 id
- * 换了服务器或账号就不是同一份数据。普通在线集合不加账号：用户信息晚到时不该让资源重建一次。
+ * 资源的身份：集合身份之外，再区分数据的作用域。云盘属于某个账号；私人 FM / 场景电台按账号隔离；
+ * Navidrome 的同一个 id 换了服务器或账号就不是同一份数据。普通在线集合不加账号：用户信息晚到时不该让资源重建一次。
  */
 export const resolveCollectionResourceKey = (
     descriptor: LibraryCollectionDescriptor,
     currentUserId?: MediaId | null,
 ): string => {
     const base = collectionKey(descriptor);
-    if (descriptor.source === 'online' && isCloudDriveCollection(descriptor)) {
+    if (descriptor.source === 'online' && (isCloudDriveCollection(descriptor) || descriptor.type === 'radio')) {
         return `${base}|u:${currentUserId ?? 'anonymous'}`;
     }
     if (descriptor.source === 'navidrome') {

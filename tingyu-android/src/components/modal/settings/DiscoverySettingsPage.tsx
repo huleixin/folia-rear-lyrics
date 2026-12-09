@@ -5,10 +5,14 @@ import { useNativeSettingsDocument } from '../../../hooks/useNativeSettingsDocum
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useDiscoverySettingsStore } from '../../../stores/useDiscoverySettingsStore';
 import { useOnlineProviderAccountStore } from '../../../stores/useOnlineProviderAccountStore';
+import { providerSearchScopeKey } from '../../../services/onlineMusic/providerResourceScope';
+import { chromeNative } from '../../../services/nativeChrome';
+import { isAndroidNativeRuntime } from '../../../utils/platform';
 import { discoverySources } from '../../../services/discovery/service';
 import { clearDiscoveryPreferences } from '../../../services/discovery/preferences';
 import { omni } from '../../../services/onlineMusic/omni';
 import { runTopModalBack } from '../../../services/modalBackStack';
+import { handleSettingsPaneBack } from './settingsSplitNavigation';
 import OperationPanel from '../../shared/OperationPanel';
 import {
     discoverySettingsModel,
@@ -26,7 +30,7 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
     useSyncExternalStore(omni.subscribeProviders, omni.getProviderRegistryVersion);
     const fromIndex = useSettingsModalStore(s => s.settingsModalState.returnToIndex);
     const [confirm, setConfirm] = useState<string | null>(null);
-    const back = () => fromIndex ? useSettingsModalStore.getState().returnSettingsToIndex() : onClose();
+    const back = () => handleSettingsPaneBack(fromIndex, onClose);
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (event.key === 'Escape' && !event.defaultPrevented) {
@@ -56,16 +60,27 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
         },
     ];
     const knownSourceIds = currentSources.map(s => s.providerId);
+    const sourceOrderOnly = useSettingsModalStore(s => s.settingsModalState.catalogScopes?.includes('sourceOrder') === true);
+    const fullFlow = discoverySettingsModel(settings, currentSources);
+    const flow = sourceOrderOnly ? {...fullFlow, title:'音乐来源排序', nodes:fullFlow.nodes.filter(node => ['sourceOrder','resetSourceOrder'].includes(node.id))} : fullFlow;
 
     useNativeSettingsDocument(
         root,
         true,
         'discovery',
-        '推荐设置',
-        discoverySettingsModel(settings, currentSources),
+        flow.title,
+        flow,
         (id, event) => {
             if (['clear', 'resetLayout', 'resetParameters', 'resetSourceOrder'].includes(id)) {
                 setConfirm(id);
+                return;
+            }
+            if (id === 'discoveryCovers') {
+                const scope = providerSearchScopeKey(['netease', 'qq', 'kugou', 'qishui', 'bodian'], accounts);
+                if (isAndroidNativeRuntime()) {
+                    void chromeNative.setDiscoveryCoverScope?.({ scope }).catch(() => {});
+                    void chromeNative.openDiscoveryCovers?.().catch(() => {});
+                }
                 return;
             }
             if (id === 'openAccounts') {

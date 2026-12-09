@@ -143,10 +143,12 @@ export const createLocalDirectoryActions = (port: LibraryDirectoryBatchPort): Li
                 }, options);
             }
             return run({ action: 'remove' }, async () => {
-                for (const path of resolveFolderRemovalPaths(context, port.getLocalSongs())) {
-                    await port.deleteFolderSongs(path);
-                }
-                await port.deleteSongsByIds(context.trackIds);
+                const songs = port.getLocalSongs();
+                const paths = resolveFolderRemovalPaths(context, songs);
+                const covered = new Set(songs.filter(song => paths.some(path => song.folderName === path || song.folderName?.startsWith(path + '/'))).map(song => song.id));
+                for (const path of paths) await port.deleteFolderSongs(path);
+                const individual = context.trackIds.filter(id => !covered.has(id));
+                if (individual.length) await port.deleteSongsByIds(individual);
                 await port.refreshLibrary();
             }, options);
         },

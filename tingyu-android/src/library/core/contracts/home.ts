@@ -48,6 +48,7 @@ export interface LibraryHomeData {
     onPlaySong: (song: SongResult, playlistCtx?: SongResult[], isFmCall?: boolean) => void;
     onBackToPlayer: () => void;
     onCloseSearch?: () => void;
+    onNavigateHome?: () => void;
     /**
      * fb3：暂停 / 继续正在播放的那首（与播放条、空格同一个开关）。资料库里「正在播放的那张卡」上的播放键用它，
      * 而不是再「立即播放」一次。身份稳定。
@@ -91,7 +92,7 @@ export interface LibraryHomeData {
     onOpenSettings?: (initialTab?: 'help' | 'options') => void;
     onOpenLattice?: () => void;
     navidromeEnabled?: boolean;
-    onPlayAll?: (songs: SongResult[]) => void;
+    onPlayAll?: (songs: SongResult[], options?: { shuffle?: boolean }) => void;
     onAddAllToQueue?: (songs: SongResult[], options?: { suppressToast?: boolean }) => number | void;
     onAddSongToQueue?: (song: SongResult) => void;
     onStatusMessage?: (message: StatusMessage) => void;

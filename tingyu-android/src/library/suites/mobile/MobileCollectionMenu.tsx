@@ -1,4 +1,14 @@
-import { cacheAudioPlaylist } from '../../../services/audioPlaylistCache';
+import { cacheAudioPlaylist, cacheAudioTrack } from '../../../services/audioPlaylistCache';
+import { canFavoriteSong, toggleFavoriteSong } from '../../../services/library/songActions';
+import {
+    resolveOptimisticFavorite,
+    useOptimisticFavoriteStore,
+} from '../../../services/library/optimisticFavorites';
+import { useLibraryStore } from '../../../stores/useLibraryStore';
+import { resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
+import { omni } from '../../../services/onlineMusic/omni';
+import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
+import { removeFromHomeRecent } from '../../core/services/removeFromHomeRecent';
 import { isCapacitorAndroid } from '../../../platform/runtime';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import React, { useEffect, useRef, useState } from 'react';
@@ -9,7 +19,9 @@ import type { LibraryMutationResult } from '../../core/contracts/mutations';
 import { resolveTrackAlbumLink, resolveTrackArtistLinks } from '../../core/model/trackLinks';
 import { canResolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
 import { playlistSongIdOf } from '../../../utils/localPlaylistView';
-import { openAddToPlaylistForSong } from '../../../stores/useAddToPlaylistStore';
+import { musicSourceLabel, songSourceLabel } from '../../../services/onlineMusic/songSourcePresentation';
+import { assertOwnedPlaybackScope, linkOwnedPlaylistMatch, moveOwnedPlaylistEntry, prepareOwnedPlaylistTracks, removeOwnedPlaylistEntries, useOwnedPlaylistSettings, type OwnedPlaybackSong } from '../../../services/ownedPlaylistService';
+import { openAddToPlaylistForSong, useAddToPlaylistStore } from '../../../stores/useAddToPlaylistStore';
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { LOCAL_MUSIC_UPDATED_EVENT } from '../../../services/localMusicService';
 import {
@@ -20,6 +32,9 @@ import {
 } from '../../../services/localPlaylistService';
 import type { useMobileCollection } from './useMobileCollection';
 import OperationPanel, { type PanelActionPayload } from '../../../components/shared/OperationPanel';
+import SongMetadataMatchPanel from '../../../components/shared/SongMetadataMatchPanel';
+import { songActionBlocks, songPanelHeader } from '../../../components/shared/songOperationMenu';
+import { playlistPanelHeader } from '../../../components/shared/playlistOperationMenu';
 import {
     buildCollectionSourcePanel,
     type MobileMenuCommands,
@@ -49,6 +64,7 @@ export default function MobileCollectionMenu({
     target,
     onClose,
     onOpenManage,
+    onOwnedAction,
 }: {
     props: LibraryCollectionSurfaceProps;
     model: Model;
@@ -56,8 +72,10 @@ export default function MobileCollectionMenu({
     onClose: () => void;
     /** 本地歌单集合的「添加 / 管理歌曲」入口（面板由集合页挂载）。 */
     onOpenManage?: () => void;
+    onOwnedAction?: (action: 'manage' | 'track' | 'copy') => void;
 }) {
     const { t } = useTranslation();
+    const ownedEnabled = useOwnedPlaylistSettings(state => state.enabled);
     const [prompt, setPrompt] = useState<{
         label: string;
         initial: string;
@@ -68,9 +86,14 @@ export default function MobileCollectionMenu({
     const promptSerial = useRef(0);
     const [promptKey, setPromptKey] = useState(0);
     const [busy, setBusy] = useState(false);
+    const busyRef = useRef(false);
+    const [matching, setMatching] = useState(false);
     const [error, setError] = useState('');
     const mutations = props.mutations;
     const caps = model.mutations.capabilities;
+    const ownedId = ownedEnabled && props.collection.source === 'online'
+        ? props.collection.ownedPlaylistId : undefined;
+    const ownedEntryId = target !== 'collection' && ownedId ? (target.song as Partial<OwnedPlaybackSong>).ownedEntryId : undefined;
     // 阶段二：本地歌的收藏状态与歌内位置能力。
     const localSongId = target !== 'collection'
         ? ((target.song as { localRef?: { songId?: string } }).localRef?.songId ?? null)
@@ -104,10 +127,17 @@ export default function MobileCollectionMenu({
     };
     // 歌单内手动调序：仅本地歌单 + 默认顺序。直接写存储顺序（songIds），换排序方式不会动它。
     const canMoveInPlaylist = target !== 'collection'
-        && model.playlistSort.supported
+        && (ownedEntryId ? !model.sourceFilter : props.collection.source === 'local' && model.playlistSort.supported)
         && model.playlistSort.field === 'default';
-    const moveInPlaylist = async (delta: number) => {
+    const moveInPlaylist = async (delta: -1 | 1) => {
         if (target === 'collection') return;
+        if (ownedId && ownedEntryId) {
+            await run(async () => {
+                await moveOwnedPlaylistEntry(ownedId, ownedEntryId, delta);
+                return { ok: true };
+            });
+            return;
+        }
         const playlistId = (props.collection as { playlistId?: string }).playlistId;
         if (!playlistId) return;
         const ids = model.view.displayTracks.map(track => playlistSongIdOf(track));
@@ -132,7 +162,8 @@ export default function MobileCollectionMenu({
         && Boolean((props.collection as { playlistId?: string }).playlistId)
         && !(props.collection as { isVirtual?: boolean }).isVirtual;
     const run = async (action: () => Promise<LibraryMutationResult>, done?: () => void) => {
-        if (busy) return;
+        if (busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setError('');
         try {
@@ -144,6 +175,7 @@ export default function MobileCollectionMenu({
         } catch {
             setError(t('mobileLibrary.actionFailed'));
         } finally {
+            busyRef.current = false;
             setBusy(false);
         }
     };
@@ -187,11 +219,33 @@ export default function MobileCollectionMenu({
             id: 'enqueue', label: t('mobileLibrary.enqueue'), icon: 'plus',
         }];
         handlers.enqueue = () => { model.actions.enqueueScope(); onClose(); };
+        if (ownedEnabled && tracks.length && !(props.collection.source === 'online' && props.collection.ownedPlaylistId)) {
+            primary.push({ id: 'add-owned-batch', label: '添加全部到我的歌单', icon: 'list-plus' });
+            handlers['add-owned-batch'] = () => { onClose(); useAddToPlaylistStore.getState().openBatch(tracks); };
+        }
+        if (ownedEnabled && props.collection.source === 'online' && props.collection.ownedPlaylistId) {
+            primary.push({ id: 'manage-owned', label: '管理我的歌单', icon: 'list-music' });
+            handlers['manage-owned'] = () => onOwnedAction?.('manage');
+        }
+        if (ownedEnabled && props.collection.source === 'online' && props.collection.type === 'playlist'
+            && omni.supportsPlaylistImport(props.collection.providerId, true)) {
+            primary.push({ id: 'copy-owned', label: '复制为我的歌单', icon: 'copy' });
+            handlers['copy-owned'] = () => onOwnedAction?.('copy');
+        }
+        if ((props.collection.type === 'discovery' || model.sourceOptions.length > 1) && model.sourceOptions.length) {
+            blocks.push({ id: 'source-filter', kind: 'select', label: '音乐来源筛选', value: model.sourceFilter,
+                options: [{ value: '', label: '全部来源' }, ...model.sourceOptions.map(value => ({ value, label: musicSourceLabel(value) }))] });
+            handlers['source-filter'] = payload => { model.setSourceFilter(payload?.text ?? ''); onClose(); };
+        }
         if(isCapacitorAndroid()&&props.collection.source==='online'&&props.collection.type==='playlist'){
             primary.push({id:'cachePlaylist',label:t('audioCache.playlist'),icon:'download',disabled:!model.snapshot?.tracks.length});
             handlers.cachePlaylist=()=>{void cacheAudioPlaylist(props.collection,model.snapshot?.tracks??[]);onClose();};
             primary.push({id:'cacheProgress',label:t('audioCache.progressAction'),icon:'list'});
             handlers.cacheProgress=()=>{onClose();useSettingsModalStore.getState().openSettings('options','storage');};
+        }
+        if (model.actions.capabilities.reload?.supported) {
+            primary.push({ id: 'refresh', label: '刷新列表', icon: 'refresh-cw', disabled: !model.actions.capabilities.reload.enabled });
+            handlers.refresh = () => { model.actions.reload(); onClose(); };
         }
         if (isLocalPlaylistCollection && onOpenManage) {
             handlers.manageSongs = () => { onOpenManage(); };
@@ -238,7 +292,50 @@ export default function MobileCollectionMenu({
         const items: NativePanelActionRow[] = [];
         handlers.enqueue = () => { model.actions.enqueueTrack(target.song); onClose(); };
         items.push({ id: 'enqueue', label: t('mobileLibrary.enqueue'), icon: 'plus' });
-        if (localSongId) {
+        if (!localSongId && canFavoriteSong(target.song)) {
+            const source = getPlaybackSourceRef(target.song);
+            const optimisticOverrides = useOptimisticFavoriteStore.getState().overrides;
+            const starredNavidrome = useLibraryStore.getState().starredNavidromeSongIds;
+            const baseOnlineLiked = source.kind === 'navidrome'
+                ? starredNavidrome.has(resolveNavidromePlaybackCarrier(target.song)?.navidromeData.id ?? String(source.mediaId))
+                : omni.isSongLiked(target.song);
+            const onlineLiked = resolveOptimisticFavorite(target.song, baseOnlineLiked, optimisticOverrides);
+            handlers.favoriteTrack = () => {
+                onClose();
+                const expectedNext = !onlineLiked;
+                let task: Promise<boolean>;
+                try {
+                    task = toggleFavoriteSong(target.song, { currentLiked: onlineLiked });
+                } catch (error) {
+                    console.warn('[SongActions] Favorite update failed', error);
+                    setStatusMessage({ type: 'error', text: '收藏状态未能更新，请检查对应平台的登录状态和网络' });
+                    return;
+                }
+                setStatusMessage({ type: 'success', text: expectedNext ? '已收藏歌曲' : '已取消收藏' });
+                void task.catch(error => {
+                    console.warn('[SongActions] Favorite update failed', error);
+                    setStatusMessage({ type: 'error', text: '收藏状态未能更新，请检查对应平台的登录状态和网络' });
+                });
+            };
+            items.push({
+                id: 'favoriteTrack',
+                icon: 'heart',
+                label: t(onlineLiked ? 'mobileLibrary.unlikeSong' : 'mobileLibrary.likeSong'),
+                selected: onlineLiked,
+            });
+        }
+        if (isCapacitorAndroid() && getPlaybackSourceRef(target.song).kind === 'online') {
+            handlers.cacheTrack = () => {
+                void cacheAudioTrack(target.song);
+                onClose();
+            };
+            items.push({ id: 'cacheTrack', label: '缓存到本地', icon: 'download' });
+        }
+        if (ownedEnabled && props.collection.source === 'online' && props.collection.ownedPlaylistId) {
+            handlers['owned-track'] = () => onOwnedAction?.('track');
+            items.push({ id: 'owned-track', label: '音乐来源与歌单顺序', icon: 'list-music' });
+        }
+        if (localSongId || ownedEnabled) {
             handlers.addToPlaylistSheet = () => { openAddToPlaylistForSong(target.song); onClose(); };
             items.push({ id: 'addToPlaylistSheet', label: t('localMusic.addToPlaylist'), icon: 'music2' });
         }
@@ -253,9 +350,9 @@ export default function MobileCollectionMenu({
         if (canMoveInPlaylist) {
             handlers.moveUp = () => void moveInPlaylist(-1);
             handlers.moveDown = () => void moveInPlaylist(1);
-            items.push({ id: 'moveUp', label: t('mobileLibrary.moveUp'), disabled: target.index === 0 });
+            items.push({ id: 'moveUp', label: t('mobileLibrary.moveUp'), icon: 'arrow-up', disabled: target.index === 0 });
             items.push({
-                id: 'moveDown', label: t('mobileLibrary.moveDown'),
+                id: 'moveDown', label: t('mobileLibrary.moveDown'), icon: 'arrow-down',
                 disabled: target.index >= model.view.displayTracks.length - 1,
             });
         }
@@ -268,19 +365,36 @@ export default function MobileCollectionMenu({
             handlers[id] = () => { props.onOpenArtist(link.targetId!, { ...link.artist }, target.song); onClose(); };
             items.push({ id, label: `${t('mobileLibrary.openArtist')} · ${link.artist.name}`, icon: 'user-round' });
         });
-        if (caps.matchSong.supported) {
+        if (localSongId && caps.matchSong.supported) {
             handlers.matchSong = () => void run(() => mutations!.matchSong(target.song));
             items.push({ id: 'matchSong', label: t('mobileLibrary.matchSong'), disabled: !caps.matchSong.enabled, icon: 'sparkles' });
+        } else if (ownedId && ownedEntryId && getPlaybackSourceRef(target.song).kind === 'online') {
+            handlers.matchSong = () => setMatching(true);
+            items.push({ id: 'matchSong', label: t('mobileLibrary.matchSong'), icon: 'sparkles' });
         }
-        if (caps.removeEntry.supported) {
+        if (props.collection.source === 'online' && props.collection.homeRecent && props.resource?.kind === 'static') {
+            handlers.removeRecent = () => void run(async () => {
+                await removeFromHomeRecent(target.song);
+                const key = getPlaybackSongKey(target.song);
+                await props.resource!.removeTracks(track => getPlaybackSongKey(track) === key);
+                return { ok: true };
+            });
+            items.push({ id: 'removeRecent', label: '移除播放记录', icon: 'trash2', tone: 'danger' });
+        } else if (ownedId && ownedEntryId) {
+            handlers.removeEntry = () => ask('从当前歌单移除', '', true, async () => {
+                const removed = await removeOwnedPlaylistEntries(ownedId, new Set([ownedEntryId]));
+                return removed ? { ok: true } : { ok: false, reason: 'stale', message: '歌曲已从歌单移除' };
+            });
+            items.push({ id: 'removeEntry', label: '从当前歌单移除', icon: 'trash2', tone: 'danger' });
+        } else if (caps.removeEntry.supported) {
             handlers.removeEntry = () => ask(t('mobileLibrary.removeTrack'), '', true, () =>
                 mutations!.removeEntry({ track: target.song, entryKey: target.entryKey }));
             items.push({
-                id: 'removeEntry', label: t('mobileLibrary.removeTrack'), tone: 'danger', icon: 'trash2',
+                id: 'removeEntry', label: props.collection.type === 'playlist' ? '从当前歌单移除' : t('mobileLibrary.removeTrack'), tone: 'danger', icon: 'trash2',
                 disabled: !caps.removeEntry.enabled || model.mutations.pendingEntryKeys.includes(target.entryKey),
             });
         }
-        blocks.push({ kind: 'actions', id: 'track-actions', items });
+        blocks.push(...songActionBlocks(items));
 
         // 加入歌单：选中即执行（与旧实现的 select onChange 一致）
         if (caps.addToPlaylist.supported) {
@@ -304,12 +418,32 @@ export default function MobileCollectionMenu({
         }
     }
 
+    const collectionDetail = model.snapshot?.detail;
+    const collectionHeader: Partial<NativePanelModel> = target === 'collection' && props.collection.source === 'online' && props.collection.type === 'playlist'
+        ? playlistPanelHeader({ name: props.collection.name, cover: collectionDetail?.coverUrl || props.collection.coverUrl,
+            count: collectionDetail?.trackCount ?? props.collection.trackCount,
+            source: omni.getProviderLabel(props.collection.providerId) }) : {};
     const panel: NativePanelModel = {
-        title: prompt?.label || (target === 'collection' ? t('mobileLibrary.playlistActions') : target.song.name),
+        ...collectionHeader,
+        ...(target !== 'collection' && !prompt ? songPanelHeader(target.song, songSourceLabel(target.song, 1)) : {}),
+        title: prompt?.label || (target === 'collection' ? collectionHeader.title || t('mobileLibrary.playlistActions') : target.song.name),
         blocks,
         busy,
         error,
     };
+
+    if (matching && target !== 'collection' && ownedId && ownedEntryId) {
+        const song = target.song;
+        return <SongMetadataMatchPanel song={song} platform={songSourceLabel(song, 1)} onClose={onClose}
+            onConfirm={async (candidate, assertCurrent) => {
+                await assertOwnedPlaybackScope(song);
+                const [original, match] = await prepareOwnedPlaylistTracks([song, candidate]);
+                await assertOwnedPlaybackScope(song);
+                assertCurrent();
+                const added = await linkOwnedPlaylistMatch(ownedId, ownedEntryId, original, match);
+                setStatusMessage({ type: 'success', text: added ? '已关联备用来源' : '已有此音乐来源' });
+            }} />;
+    }
 
     return (
         <OperationPanel

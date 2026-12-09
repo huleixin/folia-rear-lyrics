@@ -15,6 +15,7 @@ import type {
     SongResult,
     StageSource,
     SubtitleContentMode,
+    SubtitleOverlayLayout,
     Theme,
     UrlBackgroundItem,
     VisualizerBackgroundMode,
@@ -39,6 +40,9 @@ export interface ObsBrowserSourceStatus {
 export interface ObsBrowserSourceConfig {
     /** Provider-aware identity for native rear handoff; raw song.id is not globally unique. */
     visualAssetsReady?:boolean;
+    rearQualityLimited?: boolean;
+    rearQuality?:import('../utils/stagePowerPolicy').RearQuality;
+    rearPerformanceTier?:import('../services/rearLyricsControl').DevicePerformanceTier;
     rearTapControls?:boolean;
     playbackSongKey?: string;
     playbackSessionId?: string;
@@ -99,6 +103,7 @@ export interface ObsBrowserSourceConfig {
     hideTranslationSubtitle: boolean;
     showSubtitleTranslation?: boolean;
     subtitleContentMode?: SubtitleContentMode;
+    subtitleOverlayLayout?: SubtitleOverlayLayout;
     seed: string | number;
     cappellaCustomEmojiImages?: CappellaEmojiImage[];
     cappellaCustomAvatarImages?: CappellaAvatarImage[];

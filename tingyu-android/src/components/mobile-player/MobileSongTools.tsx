@@ -10,6 +10,7 @@ import { canResolveSongCatalogRef } from '../../services/onlineMusic/catalogRefs
 import { openSettings } from '../../stores/useSettingsModalStore';
 import { useMobileToolsText } from './useMobileToolsText';
 import { resolveLikeAvailability } from '../../utils/playerLikeAvailability';
+import { isExternalRoute } from '../../services/onlineMusic/externalPlayback';
 
 // src/components/mobile-player/MobileSongTools.tsx
 export default function MobileSongTools({playback:p,library:lib,account}:UnifiedPanelProps) {
@@ -28,7 +29,7 @@ export default function MobileSongTools({playback:p,library:lib,account}:Unified
             <button className="ty-icon" aria-label={text.next} disabled={p.playbackControlsDisabled} onClick={p.onNextTrack}><PlayerControlIcon kind="next"/></button>
             <button className="ty-icon" aria-label={text.like} aria-pressed={p.isLiked} disabled={like.disabled} onClick={p.onLike}><Heart fill={p.isLiked?'currentColor':'none'}/></button>
         </div><label className="ty-volume">{text.volume}<input aria-label={text.volume} type="range" min="0" max="1" step="0.01" value={p.volume} onChange={e=>p.onVolumeChange(Number(e.target.value))}/></label>
-        <label className="ty-select">{text.gain}<select value={p.replayGainMode} onChange={e=>p.onChangeReplayGainMode(e.target.value as typeof p.replayGainMode)}><option value="off">{text.off}</option><option value="track">{text.track}</option><option value="album">{text.albumGain}</option></select></label></section>
+        <label className="ty-select">{text.gain}<select value={p.replayGainMode} disabled={isExternalRoute()} onChange={e=>p.onChangeReplayGainMode(e.target.value as typeof p.replayGainMode)}><option value="off">{text.off}</option><option value="track">{text.track}</option><option value="album">{text.albumGain}</option></select></label>{isExternalRoute() && <small className="block mt-1 opacity-70">由平台播放器独立播放，不应用 ReplayGain</small>}</section>
         <section className="ty-card ty-actions">
             <button className="ty-action" disabled={!local&&!navi&&!canResolveSongCatalogRef(song as UnifiedSong,'album',song.album)} onClick={()=>run(album)}><Disc3 size={20}/>{text.album}</button>
             <button className="ty-action" disabled={!local&&!navi&&!song.artists?.[0]} onClick={()=>run(artist)}><UserRound size={20}/>{text.artist}</button>

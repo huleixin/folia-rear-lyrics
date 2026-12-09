@@ -18,6 +18,14 @@ sourceSets {
         kotlin {
             srcDirs = ['src/main/kotlin', '../../android/app/src/main/java/io/github/huleixin/tingyu/lx']
             exclude 'LxRuntimeHost.kt'
+            exclude 'LxScriptChain.kt'
+            exclude 'LxSandboxClient.kt', 'LxSandboxService.kt', 'LxSandboxWire.kt'
+            exclude 'LxForegroundSessions.kt'
+        }
+        java {
+            srcDir '../../android/app/src/main/java'
+            include 'io/github/huleixin/tingyu/lx/LxLimits.java'
+            include 'io/github/huleixin/tingyu/NativeTextDocument.java'
         }
     }
 }
@@ -65,4 +73,10 @@ tasks.register('compatibility', JavaExec) {
     group = 'verification'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'io.github.huleixin.tingyu.probe.LxCompatibilityKt'
+}
+
+tasks.register('importProbe', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'io.github.huleixin.tingyu.probe.LxImportProbeKt'
 }

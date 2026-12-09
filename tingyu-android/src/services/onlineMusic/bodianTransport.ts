@@ -1,11 +1,12 @@
 import { OnlineProviderError } from '../../types/onlineMusic';
-import type { BodianOperation, BodianParams, BodianResult } from 'bodian-music-api';
+import type { BodianOperation as BaseBodianOperation, BodianParams, BodianResult } from 'bodian-music-api';
 import { isFoliaExtensionBridgeAvailable, requestFoliaExtension } from '../foliaExtensionBridge';
 import { toBodianProviderError } from './bodianErrors';
 
 // src/services/onlineMusic/bodianTransport.ts
 
-export type { BodianOperation, BodianParams } from 'bodian-music-api';
+export type BodianOperation = BaseBodianOperation | 'bang_list' | 'bang_tracks';
+export type { BodianParams } from 'bodian-music-api';
 export type BodianBridgeResult = BodianResult;
 
 const isAndroidNativeRuntime = (): boolean => (

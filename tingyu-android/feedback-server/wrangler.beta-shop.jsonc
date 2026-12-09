@@ -1,0 +1,22 @@
+{
+  "name": "tingyu-beta-shop",
+  "account_id": "36f0ec10e244e0b2fdc5efbc64d3f163",
+  "main": "src/betaShopWorker.mjs",
+  "compatibility_date": "2026-11-14",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tingyu-beta-shop-db",
+      "database_id": "7e534994-eaac-4392-8485-ee80fc7cd695",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "TINGYU_BETA_SHOP": "true",
+    "UPLOADS_ENABLED": "false",
+    "AI_TUNER_ENABLED": "false"
+  },
+  "observability": { "enabled": false }
+}

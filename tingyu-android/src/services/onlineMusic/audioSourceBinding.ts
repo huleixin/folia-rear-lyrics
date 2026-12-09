@@ -10,7 +10,7 @@ import { toPlayableAudioUrl } from '../../utils/appPlaybackHelpers';
 const bindings = new Map<string, string | null>();
 const identity = (song: SongResult, url: string) => `${getPlaybackSongKey(song)}\0${url}`;
 /** Bind bytes to the source/quality that resolved them, even if selection changes mid-download. */
-export function captureAudioSourceBinding(song: SongResult, quality: AudioQualityPreference) {
+export function captureAudioSourceBinding(song: SongResult, quality: AudioQualityPreference, exactQuality?: boolean) {
     const revision = useLxSourceStore.getState().revision;
     const key = getSongResourceCacheKey('audio', song, quality);
     return async (source: OmniAudioSource | null) => {
@@ -18,10 +18,10 @@ export function captureAudioSourceBinding(song: SongResult, quality: AudioQualit
         const url = toPlayableAudioUrl(source?.url);
         if (url) {
             // A backup must never be persisted as the original platform's recording/quality.
-            bindings.set(identity(song, url), source?.backupSource ? null : key);
+            bindings.set(identity(song, url), exactQuality || source?.backupSource || source?.qualityFallbackReason ? null : key);
             while (bindings.size > 256) bindings.delete(bindings.keys().next().value!);
         }
-        await bindPersistentAudio(song,quality,source);
+        if (!exactQuality) await bindPersistentAudio(song,quality,source);
         if(useLxSourceStore.getState().revision!==revision)throw new DOMException('Audio source changed','AbortError');
         return source;
     };

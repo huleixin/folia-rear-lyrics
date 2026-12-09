@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -16,8 +18,16 @@ import androidx.compose.ui.unit.sp
 
 
 @Composable
-internal fun MeloXUnsynchronizedLyrics(lines: List<LyricLine>, modifier: Modifier = Modifier) {
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 28.dp, vertical = 32.dp)) {
+internal fun MeloXUnsynchronizedLyrics(
+    lines: List<LyricLine>,
+    modifier: Modifier = Modifier,
+    headerInset: Dp = 0.dp,
+    footerInset: Dp = 0.dp,
+) {
+    LazyColumn(
+        modifier.fillMaxSize().padding(top = headerInset, bottom = footerInset).clipToBounds(),
+        contentPadding = PaddingValues(horizontal = 28.dp, vertical = if (headerInset > 0.dp) 8.dp else 32.dp),
+    ) {
         item {
             Text("歌词暂无时间轴 · 可手动滚动", color = Color.White.copy(alpha = .55f),
                 fontSize = 14.sp, modifier = Modifier.padding(bottom = 24.dp))

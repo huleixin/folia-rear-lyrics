@@ -4,9 +4,16 @@ import { attachNativeAudioElement, isNativeAudioElement, nativeAudioSpectrum, se
 import type { NativeAudioState } from '@/types/nativeAudio';
 import * as cacheSource from '@/services/nativeAudioCache';
 import {setNativeAudioCommandsBlocked} from '@/services/nativeAudioElement';
+import { usePlayingAudioFormat } from '@/services/playingAudioFormat';
 
 // test/unit/services/nativeAudioElement.test.ts
 afterEach(()=>vi.useRealTimers());
+it('does not retain a playback intent when Play has no source',async()=>{
+    const f=await fixture();f.adapter.setSource('','');await f.flush();
+    await expect(f.element.play()).rejects.toMatchObject({name:'NotSupportedError'});
+    expect(f.adapter.snapshot().requestedPlaying).toBe(false);
+    await f.adapter.dispose();
+});
 it('a failed cache prepare retires the last acknowledged native lease rather than an unaccepted new id',async()=>{
     const f=await fixture(),accepted=f.commands.find(c=>c.action==='prepare')!.id;
     const spy=vi.spyOn(cacheSource,'prepareNativeAudioSource').mockRejectedValueOnce(Error('cache unavailable'));
@@ -19,6 +26,45 @@ it('a cache source never accepted by native does not invent a failing detach lea
 });
 it('blocking new commands never blocks acknowledged retirement of the old output',async()=>{
     const f=await fixture();setNativeAudioCommandsBlocked(true);try{await f.adapter.dispose();expect(f.commands.at(-1)?.action).toBe('detach');}finally{setNativeAudioCommandsBlocked(false);}
+});
+it('restores selected formats from native snapshots and discards the previous source of the same song', async () => {
+    const f = await fixture();
+    const songKey = 'original-platform:song-1';
+    const first = f.commands.at(-1)!;
+    const spec = { sourceId: first.id, songKey, confirmed: true, mime: 'audio/mpeg', bitrate: 320000 };
+    const selected = () => usePlayingAudioFormat.getState().native?.source?.format;
+    try {
+        f.state({ type: 'snapshot', songKey, audioSpec: spec });
+        expect(selected()).toMatchObject({ mime: 'audio/mpeg', bitrate: 320000 });
+        f.adapter.setSource('https://music.example/fallback', songKey, { playbackAttempt: 2 });
+        await f.flush();
+        f.state({ type: 'audio-spec', id: first.id, songKey, audioSpec: spec });
+        expect(selected()).toBeUndefined();
+        const second = f.commands.at(-1)!;
+        f.state({ type: 'audio-spec', songKey, audioSpec: { ...spec, sourceId: second.id, mime: 'audio/flac', bitrate: 900000 } });
+        expect(selected()).toMatchObject({ mime: 'audio/flac' });
+        f.state({ type: 'snapshot', songKey, audioSpec: null });
+        expect(selected()).toBeUndefined();
+    } finally {
+        await f.adapter.dispose();
+    }
+});
+it('lets the native queue finish a drained handoff without starting browser autoplay', async () => {
+    const f = await fixture(), ended = vi.fn(), waiting = vi.fn(), pause = vi.fn();
+    f.element.addEventListener('ended', ended);
+    f.element.addEventListener('waiting', waiting);
+    f.element.addEventListener('pause', pause);
+    try {
+        f.state({ playing: true, paused: false });
+        f.state({ status: 4, paused: false, awaitingNext: true });
+        expect(waiting).toHaveBeenCalledOnce();
+        expect(f.element.ended).toBe(false);
+        f.state({ status: 4, paused: false, continuationUnavailable: true });
+        expect(ended).not.toHaveBeenCalled();
+        expect(pause).toHaveBeenCalledOnce();
+        f.state({ status: 4 });
+        expect(ended).toHaveBeenCalledOnce();
+    } finally { await f.adapter.dispose(); }
 });
 it('reconciles a native auto-transition once without ending, seeking or restarting the old track',async()=>{
     const f=await fixture(),transition=vi.fn(),ended=vi.fn();
@@ -33,6 +79,17 @@ it('reconciles a native auto-transition once without ending, seeking or restarti
         expect(f.commands.at(-1)).toMatchObject({action:'prepare',adopt:true,songKey:'qq:2'});
         expect(f.commands.slice(before).some(c=>['seek','pause','detach'].includes(c.action))).toBe(false);
     }finally{window.removeEventListener('tingyu-native-queue-track',transition);await f.adapter.dispose()}
+});
+it('delivers every native skip including a quick return to the still-bound element, never a stale packet',async()=>{
+    const f=await fixture(),seen:Array<[string,number]>=[];
+    const hear=(event:Event)=>{const state=(event as CustomEvent<NativeAudioState>).detail;seen.push([state.songKey!,state.position]);};
+    window.addEventListener('tingyu-native-queue-track',hear);
+    try{
+        const a='original-platform:song-1',b='qq:2',c='qq:3';
+        const pulse=(songKey:string,rev:number,position:number)=>f.state({type:'snapshot',songKey,uri:'https://music.example/'+songKey,eventRevision:rev,position,playing:true,paused:false});
+        pulse(b,1,0);pulse(a,2,4);pulse(a,3,5);pulse(b,1,1);pulse(c,4,2);pulse(a,5,9);
+        expect(seen).toEqual([[b,0],[a,4],[c,2],[a,9]]);
+    }finally{window.removeEventListener('tingyu-native-queue-track',hear);await f.adapter.dispose();}
 });
 async function fixture(rejectDetach=false){
     const element=document.createElement('audio'),remove=vi.fn(async()=>{}),commands:Record<string,any>[]=[];

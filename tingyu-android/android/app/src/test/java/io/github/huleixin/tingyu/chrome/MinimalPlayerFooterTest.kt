@@ -2,6 +2,8 @@ package io.github.huleixin.tingyu.chrome
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
@@ -52,7 +54,7 @@ class MinimalPlayerFooterTest {
     private val events = mutableListOf<String>()
     private var sleepAnchor: Rect? = null
     private val toolLabels = listOf(
-        "播放模式：列表循环", "定时关闭", "当前音质：FLAC，选择音质", "播放队列", "更多",
+        "播放模式：列表循环", "定时关闭", "当前音质：FLAC，音质与音效", "播放队列", "更多",
     )
 
     private fun start(live: Boolean = true) {
@@ -83,6 +85,59 @@ class MinimalPlayerFooterTest {
 
     private fun bounds(label: String): Rect =
         compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    fun mergedQualityEntryOpensDetailsAndTracksActualFormatWithoutMovingTransport() {
+        controls.value = controls.value.copy(quality = "FLAC")
+        start()
+        val seek = bounds("播放进度")
+        val play = bounds("播放")
+        compose.onAllNodesWithText("FLAC").assertCountEquals(1)
+        val chip = bounds("当前音质：FLAC，音质与音效")
+        assertTrue(chip.top >= play.bottom)
+        assertTrue(chip.height >= 48f)
+        compose.onNodeWithText("FLAC").performClick()
+        assertEquals(listOf("nativeTools:quality"), events)
+        for (label in listOf("MP3", "Hi-Res", "FLAC")) {
+            compose.runOnIdle { controls.value = controls.value.copy(quality = label, qualityLabelOverride = "$label · 48 kHz · 24 bit", qualityLevel = "standard", qualityMode = "master") }
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodesWithText(label).assertCountEquals(1)
+            compose.onNodeWithContentDescription("当前音质：$label，音质与音效").assertIsEnabled()
+            assertEquals(seek, bounds("播放进度"))
+            assertEquals(play, bounds("播放"))
+        }
+    }
+
+    @Test
+    fun footerOnlyRecomposesAtPresenceBoundaries() {
+        val progress = mutableFloatStateOf(0f)
+        val rawValues = mutableListOf<Float>()
+        val phases = mutableListOf<FooterPresencePhase>()
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                RawFooterProbe(progress, rawValues)
+                FooterPhaseProbe(progress, phases)
+            }
+        }
+        for (step in 1..60) {
+            compose.runOnIdle { progress.floatValue = step / 60f }
+            compose.waitForIdle()
+        }
+        assertEquals(61, rawValues.size)
+        assertEquals(listOf(FooterPresencePhase.HIDDEN, FooterPresencePhase.MOVING, FooterPresencePhase.SETTLED), phases)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun RawFooterProbe(progress: androidx.compose.runtime.State<Float>, commits: MutableList<Float>) {
+        val value = progress.value
+        SideEffect { commits.add(value) }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun FooterPhaseProbe(progress: androidx.compose.runtime.State<Float>, commits: MutableList<FooterPresencePhase>) {
+        val phase = rememberFooterPresencePhase(progress).value
+        SideEffect { commits.add(phase) }
+    }
 
     @Test
     fun artistNameAndWholeRowBothReachTheExistingArtistActionOnce() {
@@ -121,7 +176,8 @@ class MinimalPlayerFooterTest {
         compose.onNodeWithContentDescription("播放").assertIsNotEnabled()
         compose.onNodeWithContentDescription("播放队列").assertIsNotEnabled()
         compose.onNodeWithContentDescription("定时关闭").assertIsEnabled().performClick()
-        assertEquals(listOf("nativeSleep"), events)
+        compose.onNodeWithContentDescription(toolLabels[2]).assertIsEnabled().performClick()
+        assertEquals(listOf("nativeSleep", "nativeTools:quality"), events)
     }
 
     @Test
@@ -137,6 +193,6 @@ class MinimalPlayerFooterTest {
             controls.value = controls.value.copy(qualityLevel = "hq", qualityMode = "master")
         }
         compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithContentDescription("当前音质：HQ，选择音质").assertIsEnabled()
+        compose.onNodeWithContentDescription("当前音质：HQ，音质与音效").assertIsEnabled()
     }
 }

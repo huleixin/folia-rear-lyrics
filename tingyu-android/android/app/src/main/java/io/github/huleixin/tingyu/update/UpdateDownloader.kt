@@ -2,6 +2,7 @@ package io.github.huleixin.tingyu.update
 
 import android.content.Context
 import android.os.StatFs
+import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -9,8 +10,13 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.CipherInputStream
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.coroutineContext
 
 // android/app/src/main/java/io/github/huleixin/tingyu/update/UpdateDownloader.kt
@@ -85,7 +91,12 @@ class UpdateDownloader(
 
         for (mirror in orderedMirrors) {
             coroutineContext.ensureActive()
-            val attempt = downloadFromSingleMirror(manifest, mirror, partFile, finalFile, onProgress)
+            val mirrorPartFile = if (mirror.encoding == "aes-256-ctr") {
+                File(partFile.parentFile, "${partFile.name}.enc")
+            } else {
+                partFile
+            }
+            val attempt = downloadFromSingleMirror(manifest, mirror, mirrorPartFile, finalFile, onProgress)
             if (attempt is DownloadResult.Success) {
                 return@withContext attempt
             } else if (attempt is DownloadResult.Failed) {
@@ -207,7 +218,31 @@ class UpdateDownloader(
                 }
 
                 if (finalFile.exists()) runCatching { finalFile.delete() }
-                if (!partFile.renameTo(finalFile)) {
+                if (mirror.encoding == "aes-256-ctr") {
+                    val keyBytes = Base64.decode(mirror.assetKeyB64, Base64.NO_WRAP)
+                    val ivBytes = Base64.decode(mirror.ivB64, Base64.NO_WRAP)
+                    if (keyBytes.size != 32 || ivBytes.size != 16) {
+                        runCatching { partFile.delete() }
+                        return DownloadResult.Failed("invalid_cipher_params", "加密内测包解密参数无效。")
+                    }
+                    val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
+                    FileInputStream(partFile).use { fis ->
+                        CipherInputStream(fis, cipher).use { cis ->
+                            FileOutputStream(finalFile).use { fos ->
+                                val decBuf = ByteArray(32 * 1024)
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val n = cis.read(decBuf)
+                                    if (n < 0) break
+                                    if (n > 0) fos.write(decBuf, 0, n)
+                                }
+                                fos.flush()
+                            }
+                        }
+                    }
+                    runCatching { partFile.delete() }
+                } else if (!partFile.renameTo(finalFile)) {
                     partFile.copyTo(finalFile, overwrite = true)
                     runCatching { partFile.delete() }
                 }

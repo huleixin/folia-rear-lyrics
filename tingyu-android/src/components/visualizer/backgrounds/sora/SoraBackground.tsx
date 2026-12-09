@@ -14,6 +14,7 @@ interface SoraBackgroundProps {
   paused?: boolean;
 }
 
+import { rearBackgroundScale } from '../../../../utils/stageQualityRuntime';
 const PARTICLE_COUNT = 150;
 
 const VERTEX_SHADER = `
@@ -160,7 +161,8 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
       }
       lastTimestamp = pausedRef.current ? null : now;
 
-      twgl.resizeCanvasToDisplaySize(canvas);
+      const scale = rearBackgroundScale('background');
+      twgl.resizeCanvasToDisplaySize(canvas, scale);
       gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
 
       // Clear background
@@ -183,7 +185,7 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
       twgl.setBuffersAndAttributes(gl, programInfo, bufferInfo);
       twgl.setUniforms(programInfo, uniforms);
       
-      twgl.drawBufferInfo(gl, bufferInfo, gl.POINTS);
+      twgl.drawBufferInfo(gl, bufferInfo, gl.POINTS, Math.round(PARTICLE_COUNT * scale));
 
       if (!pausedRef.current) invalidate();
     };

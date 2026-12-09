@@ -1,0 +1,4 @@
+dist/
+upstream/
+.vite-all-cache/
+generated/

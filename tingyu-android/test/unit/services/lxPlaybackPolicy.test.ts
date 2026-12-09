@@ -6,12 +6,12 @@ import type {SongResult} from '@/types';
 
 // test/unit/services/lxPlaybackPolicy.test.ts
 const fixture=vi.hoisted(()=>({request:vi.fn(),match:vi.fn(),stop:vi.fn(),ready:vi.fn()}));
-vi.mock('@/services/lxSource/client',()=>({LxRuntime:class{isClosed=false;ready=fixture.ready();request=fixture.request;stop=fixture.stop;}}));
+vi.mock('@/services/lxSource/client',()=>({createLxPlaybackRuntime:()=>({isClosed:false,ready:fixture.ready(),request:fixture.request,stop:fixture.stop})}));
 vi.mock('@/services/lxSource/catalogMatch',()=>({matchLxCatalogSong:fixture.match}));
 vi.mock('@/services/lxSource/media',()=>({prepareLxAudio:async(url:string)=>url}));
 const old=useLxSourceStore.getState();
 const song={id:'qq-original',name:'Fixture',artists:[{id:1,name:'Artist'}],album:{id:1,name:'Album'},durationMs:120000,sourceRef:{kind:'online',providerId:'qq',mediaId:'qq-mid'}} as SongResult;
-beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();fixture.ready.mockReset().mockResolvedValue({tx:{name:'QQ',qualitys:['128k','320k','flac','flac24bit']},kw:{name:'Kuwo',qualitys:['128k']}});useLxSourceStore.setState({extensionEnabled:true,scripts:[{id:'p',name:'p',code:'',version:'1',description:'',author:'',homepage:'',capabilities:{}}],activeId:'p',revision:useLxSourceStore.getState().revision+1,policy:{...DEFAULT_LX_POLICY,autoSwitch:false}});fixture.match.mockResolvedValue(song);});
+beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();fixture.request.mockReset();fixture.ready.mockReset().mockResolvedValue({tx:{name:'QQ',qualitys:['128k','320k','flac','flac24bit']},kw:{name:'Kuwo',qualitys:['128k']}});useLxSourceStore.setState({extensionEnabled:true,scripts:[{id:'p',name:'p',code:'',version:'1',description:'',author:'',homepage:'',capabilities:{}}],activeId:'p',revision:useLxSourceStore.getState().revision+1,policy:{...DEFAULT_LX_POLICY,autoSwitch:false}});fixture.match.mockResolvedValue(song);});
 afterEach(()=>{useLxSourceStore.setState(old);vi.clearAllTimers();vi.useRealTimers();});
 it('tries lower declared qualities after FLAC failures and reports negotiated quality as unverified',async()=>{
     fixture.request.mockImplementation(async data=>{if(data.info.type.startsWith('flac'))throw Error('fixture codec failure');return 'https://audio.example/fixture.mp3';});
@@ -43,9 +43,10 @@ it('only tries enabled backup scripts and records the script actually used',asyn
     fixture.request.mockRejectedValue(Error('temporary'));
     await expect(resolveLxSource(song,'standard')).rejects.toThrow('temporary');expect(fixture.request).toHaveBeenCalledTimes(1);
     useLxSourceStore.getState().setPolicy({scriptFallback:true,scriptOrder:['b']});
-    fixture.request.mockReset().mockRejectedValueOnce(Error('temporary')).mockResolvedValueOnce('https://audio.example/backup.mp3');
+    fixture.request.mockReset().mockResolvedValueOnce('https://audio.example/backup.mp3');
     expect(await resolveLxSource(song,'standard')).toMatchObject({provenance:{scriptId:'b'}});
-    expect(fixture.request).toHaveBeenCalledTimes(2);
+    expect(fixture.request).toHaveBeenCalledTimes(1);
+    expect(useLxSourceStore.getState().activeId).toBe('b');
 });
 it('shares the 12 request budget across qualities, retries and multiple scripts',async()=>{
     const active=useLxSourceStore.getState().scripts[0];
@@ -73,6 +74,54 @@ it('shares the overall deadline across hung initializers',async()=>{
     const pending=expect(resolveLxSource(song,'standard')).rejects.toThrow('音源初始化超时');
     await vi.advanceTimersByTimeAsync(65000);
     await pending;
-    expect(fixture.ready).toHaveBeenCalledTimes(5);
+    expect(fixture.ready).toHaveBeenCalledTimes(3);
+    expect(fixture.request).not.toHaveBeenCalled();
+});
+
+it('tries the fifth eligible script after fast technical failures without changing permanent preference',async()=>{
+    const active=useLxSourceStore.getState().scripts[0];
+    const ids=['p','late-b','late-c','late-d','late-e'];
+    useLxSourceStore.setState({scripts:ids.map(id=>({...active,id,code:id})),activeId:'p',policy:{...DEFAULT_LX_POLICY,autoSwitch:false,scriptFallback:true,scriptOrder:ids}});
+    fixture.request.mockRejectedValueOnce(Error('egress blocked')).mockRejectedValueOnce(Error('DNS failure'))
+        .mockRejectedValueOnce(Error('connection failed')).mockRejectedValueOnce(Error('server failed'))
+        .mockResolvedValueOnce('https://audio.example/authorized-fixture.mp3');
+    expect(await resolveLxSource(song,'standard')).toMatchObject({provenance:{scriptId:'late-e'}});
+    expect(fixture.request).toHaveBeenCalledTimes(5);
+    expect(useLxSourceStore.getState().policy.scriptOrder).toEqual(ids);
+    expect(useLxSourceStore.getState().activeId).toBe('p');
+});
+it('requests extended LX wire parameters when declared and refuses silent downgrade on legacy scripts when autoDowngrade is off',async()=>{
+    const active=useLxSourceStore.getState().scripts[0];
+    useLxSourceStore.setState({
+        extensionEnabled:true,
+        scripts:[{...active,id:'ext-8',code:'ext-8'}],
+        activeId:'ext-8',
+        revision:useLxSourceStore.getState().revision+1,
+        policy:{...DEFAULT_LX_POLICY,autoSwitch:false},
+    });
+    fixture.ready.mockResolvedValue({
+        tx:{name:'QQ扩展',qualitys:['128k','320k','flac','flac24bit','hires','atmos','atmos_plus','master'],wireQualities:{hires:'hi-res',atmos_plus:'atmos_2'}},
+        kw:{name:'Kuwo旧版',qualitys:['128k','320k','flac','flac24bit']},
+    });
+    fixture.request.mockResolvedValue('https://audio.example/master.flac');
+    const masterResult=await resolveLxSource(song,'master');
+    expect(fixture.request.mock.calls[0][0]).toMatchObject({source:'tx',info:{type:'master'}});
+    expect(masterResult).toMatchObject({quality:'master',reportedQuality:'master',qualityVerified:false});
+
+    fixture.request.mockReset().mockResolvedValue('https://audio.example/atmos2.m4a');
+    const atmosPlusResult=await resolveLxSource(song,'atmos_plus');
+    expect(fixture.request.mock.calls[0][0]).toMatchObject({source:'tx',info:{type:'atmos_2'}});
+    expect(atmosPlusResult).toMatchObject({quality:'atmos_plus',reportedQuality:'atmos_plus',qualityVerified:false});
+
+    fixture.request.mockReset().mockResolvedValue('https://audio.example/hires.flac');
+    const hiresResult=await resolveLxSource(song,'hires');
+    expect(fixture.request.mock.calls[0][0]).toMatchObject({source:'tx',info:{type:'hi-res'}});
+    expect(hiresResult).toMatchObject({quality:'hires',reportedQuality:'hires',qualityVerified:false});
+
+    const kwSong={...song,sourceRef:{kind:'online',providerId:'lx-kw',mediaId:'kw-1'}} as SongResult;
+    useLxSourceStore.setState({extensionEnabled:true,policy:{...DEFAULT_LX_POLICY,autoSwitch:false,autoDowngrade:false}});
+    fixture.match.mockResolvedValueOnce(kwSong);
+    fixture.request.mockReset();
+    await expect(resolveLxSource(kwSong,'master')).rejects.toThrow('自动降级');
     expect(fixture.request).not.toHaveBeenCalled();
 });

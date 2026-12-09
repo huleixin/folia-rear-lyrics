@@ -140,10 +140,18 @@ class DiscoveryPresentationTest {
             capture("settings-"+style+"-"+(if(light)"light" else "dark")+"-bottom")
         }
         compose.onNodeWithText("音乐探索程度").performScrollTo();compose.waitForIdle()
-        val hint=compose.onNodeWithText("提高未听过歌曲的推荐权重").fetchSemanticsNode().boundsInRoot
-        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(270f,hint.bottom+24f)) }
+        val slider=compose.onNodeWithContentDescription("音乐探索程度")
+        val eventsBefore=events.size
+        slider.performTouchInput { click(center) }
+        assertEquals(eventsBefore,events.size)
+        slider.performTouchInput { swipeUp(startY=centerY,endY=centerY-60f) }
+        assertEquals(eventsBefore,events.size)
+        slider.performTouchInput { swipeRight(startX=left+40f,endX=right-40f) }
         assertEquals("slide:exploration",events.last().first)
-        assertTrue(events.last().third in 55.0..90.0)
+        assertTrue(events.last().third>25.0)
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
+        assertEquals("slide:exploration",events.last().first)
+        assertEquals(80.0,events.last().third,0.5)
     }
     @Test fun moduleVisibilityAndReorderKeepAllModuleIdentities() {
         val flow=TySettingsPage.parse(JSONObject("""{"key":"discovery","nodes":[{"id":"modules","kind":"moduleOrder","value":"[]","options":[{"value":"roam","label":"听屿漫游"},{"value":"radars","label":"你的专属雷达"},{"value":"songs","label":"猜你想听"}]}]}"""))

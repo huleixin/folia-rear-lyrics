@@ -1,5 +1,6 @@
 import React from 'react';
 import { DEFAULT_MONET_BACKGROUND_TUNING } from '../../../../types';
+import { getOriginalCoverUrl } from '../../../../utils/coverUrl';
 import { MonetBackgroundSettingsCard } from './MonetBackgroundSettingsCard';
 import MonetBackgroundLayer from './MonetBackgroundLayer';
 import { defineVisualizerBackground } from '../definition';
@@ -13,9 +14,10 @@ export default defineVisualizerBackground({
     order: 20,
     labelKey: 'options.visualizerBackgroundModeMonet',
     labelFallback: 'Monet',
-    render: ({ config, coverUrl, theme, isDaylight, staticMode, paused }) => (
+    render: ({ config, coverUrl, theme, isDaylight, staticMode, paused, monetImageFramingEnabled }) => (
         <MonetBackgroundLayer
-            coverUrl={coverUrl}
+            customFramingEnabled={monetImageFramingEnabled}
+            coverUrl={coverUrl ? getOriginalCoverUrl(coverUrl) : coverUrl}
             monetBackgroundImage={config?.customImage}
             theme={theme}
             isDaylight={isDaylight}
@@ -35,8 +37,10 @@ export default defineVisualizerBackground({
         rangeInputClass,
         onSliderPointerDown,
         onSliderCommit,
+        monetImageFramingEnabled,
     }) => (
         <MonetBackgroundSettingsCard
+            customFramingEnabled={monetImageFramingEnabled}
             t={t}
             isDaylight={isDaylight}
             theme={theme}

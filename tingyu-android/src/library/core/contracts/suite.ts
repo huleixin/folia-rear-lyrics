@@ -63,6 +63,7 @@ export type LibraryActionId =
     | 'play'
     | 'enqueue'
     | 'play-scope'
+    | 'shuffle-scope'
     | 'enqueue-scope'
     | 'filter'
     | 'sort'
@@ -137,6 +138,7 @@ export type LibraryArtistActionId =
     | 'play'
     | 'enqueue'
     | 'play-scope'
+    | 'shuffle-scope'
     | 'enqueue-scope'
     | 'filter'
     | 'reload'
@@ -373,6 +375,8 @@ export type LibrarySuiteStageProps = {
     onLibraryHome?: () => void;
     /** Close any active search overlay through the host's history-aware navigation. */
     onCloseSearch?: () => void;
+    /** Return to the home view root through the host's history-aware navigation. */
+    onNavigateHome?: () => void;
     /** Open search through the host so collection state and browser history move together. */
     onSearchCommitted?: LibraryHomeData['onSearchCommitted'];
     onNextTrack?: () => void;

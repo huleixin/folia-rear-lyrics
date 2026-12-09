@@ -36,3 +36,17 @@ it('cancels pause drain on quick resume and recovers Play racing an in-flight su
     a.pause();await vi.advanceTimersByTimeAsync(600);a.play();finish();await Promise.resolve();
     expect(ctx.resume).toHaveBeenCalledOnce();dispose();
 });
+it('resumes an unexpectedly suspended AudioContext on statechange or foreground return while playing',async()=>{
+    const a=deck(),listeners=new Map<string,Set<()=>void>>();
+    const ctx={state:'running',suspend:vi.fn(async()=>{ctx.state='suspended';}),resume:vi.fn(async()=>{ctx.state='running';}),
+        addEventListener:(e:string,fn:()=>void)=>{if(!listeners.has(e))listeners.set(e,new Set());listeners.get(e)!.add(fn);},
+        removeEventListener:(e:string,fn:()=>void)=>{listeners.get(e)?.delete(fn);}};
+    const dispose=bindPlaybackContextIdle(ctx as unknown as AudioContext,[a.media]);
+    a.play();ctx.state='suspended';
+    listeners.get('statechange')?.forEach(fn=>fn());
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    ctx.state='suspended';
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+    dispose();
+});

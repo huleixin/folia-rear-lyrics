@@ -7,7 +7,7 @@ import type {
     ProviderUser,
 } from '../../types/onlineMusic';
 import { getOriginalCoverUrl } from '../../utils/coverUrl';
-import { qqCatalogAudioFields } from './catalogAudioSpecs';
+import { normalizeCatalogFileSize, qqCatalogAudioFields } from './catalogAudioSpecs';
 
 // src/services/onlineMusic/qqNormalize.ts
 
@@ -103,6 +103,12 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
     // plain string instead of an object, so read that form too.
     const albumText = typeof item.album === 'string' ? text(item.album) : '';
     const file = record(item.file);
+    const hiresFileSize = normalizeCatalogFileSize(item.file !== undefined
+        ? file.size_hires
+        : providerData.hiresFileSize ?? providerData.file?.size_hires);
+    const dolbyFileSize = normalizeCatalogFileSize(item.file !== undefined
+        ? file.size_dolby
+        : providerData.dolbyFileSize ?? providerData.file?.size_dolby);
 
     // songmid is the stable playback identity; the numeric song id is only a lyric/detail request parameter.
     const songMid = text(pick(item, 'qqMid', 'mid', 'songmid') ?? sourceRef?.mediaId ?? pick(providerData, 'songMid'));
@@ -163,6 +169,8 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
                 ['songMid', songMid],
                 ['albumMid', albumMid],
                 ['mediaMid', mediaMid],
+                ['hiresFileSize', hiresFileSize],
+                ['dolbyFileSize', dolbyFileSize],
             ]),
         },
     };
@@ -322,7 +330,12 @@ export const normalizeQqCollection = (raw: unknown, type = 'playlist'): Provider
     // 账号里的目录号（实测收藏的他人歌单是 `dirId: 36`），所以不能拿 dirId 判断。自建条目来自
     // GetPlaylistByUin，带 `dirName` / `songNum`；收藏条目是另一套字段（`name` / `songnum` / `orderTime` /
     // `dirType`）。缓存回灌时沿用已经判过的结果。
-    const owned = pick(item, 'dirName') !== undefined ? true : pick(existing, 'owned');
+    const subscribedFlag = pick(item, 'subscribed');
+    const owned = subscribedFlag === true
+        ? false
+        : pick(item, 'dirName') !== undefined
+            ? true
+            : pick(existing, 'owned');
     const rawId = pick(item, 'id');
     const dissid = pick(item, 'dissid')
         ?? pick(existing, 'dissid')

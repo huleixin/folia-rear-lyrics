@@ -33,6 +33,7 @@ export type HomeModelDeps = {
     playSong: HomeSurfaceProps['onPlaySong'];
     navigateToPlayer: HomeSurfaceProps['onBackToPlayer'];
     onCloseSearch?: HomeSurfaceProps['onCloseSearch'];
+    onNavigateHome?: HomeSurfaceProps['onNavigateHome'];
     navigateToLattice: NonNullable<HomeSurfaceProps['onOpenLattice']>;
     /** fb3：暂停 / 继续（应用的 togglePlay；useHomeModel 给它稳定身份）。 */
     togglePlayback: NonNullable<HomeSurfaceProps['onTogglePlayback']>;
@@ -64,7 +65,7 @@ export type HomeModelDeps = {
     stageSource?: StageSource | null;
     openStagePlayer: () => Promise<void>;
     theme: HomeSurfaceProps['theme'];
-    playAll: (songs: SongResult[]) => void;
+    playAll: (songs: SongResult[], options?: { shuffle?: boolean }) => void;
     addAllToQueue: (songs: SongResult[], options?: { suppressToast?: boolean }) => number | void;
     addSongToQueue: (song: SongResult) => void;
     onStatusMessage?: HomeSurfaceProps['onStatusMessage'];
@@ -83,6 +84,7 @@ export const buildHomeModel = ({
     playSong,
     navigateToPlayer,
     onCloseSearch,
+    onNavigateHome,
     navigateToLattice,
     togglePlayback,
     nextTrack,
@@ -134,6 +136,7 @@ export const buildHomeModel = ({
             onPlaySong: playSong,
             onBackToPlayer: navigateToPlayer,
             onCloseSearch,
+            onNavigateHome,
             onOpenLattice: navigateToLattice,
             onTogglePlayback: togglePlayback,
             onNextTrack: nextTrack,

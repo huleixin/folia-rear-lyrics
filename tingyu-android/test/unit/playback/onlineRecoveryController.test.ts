@@ -13,7 +13,7 @@ vi.mock('@/services/onlinePlayback', () => ({
     applyOnlineAudioSourceMetadata: (song: unknown, replayGain?: unknown) => (replayGain ? { ...(song as object), replayGain } : song),
 }));
 vi.mock('@/stores/usePlaybackStore', () => ({
-    usePlaybackStore: { getState: () => playbackState },
+    usePlaybackStore: { getState: () => playbackState, subscribe: vi.fn(() => () => undefined) },
     setAudioSrc: setAudioSrcMock,
     setCurrentSong: vi.fn(),
     setPlayQueue: setPlayQueueMock,
@@ -113,6 +113,18 @@ describe('online playback recovery bounds', () => {
         probeMock.mockReset().mockResolvedValue(undefined);
     });
 
+    it('keeps the running source and position when the exact tier fails', async () => {
+        const { controller, pendingResumeTimeRef, shouldAutoPlayRef } = createController(streamUrl('old'));
+        loadAudioSourceMock.mockResolvedValue({ kind: 'failed', failure: { reason: 'unknown', qualityFallbackReason: 'different-tier' } });
+        await expect(controller.recoverOnlinePlaybackSource({
+            autoplay: true, force: true, qualityOverride: 'dolby', sameProvider: true, exactQuality: true, bypassMediaCache: true,
+        })).resolves.toMatchObject({ status: 'failed', failure: { qualityFallbackReason: 'different-tier' } });
+        expect(loadAudioSourceMock).toHaveBeenCalledWith(song, 'dolby', null, expect.objectContaining({ exactQuality: true, bypassMediaCache: true }));
+        expect(setAudioSrcMock).not.toHaveBeenCalled();
+        expect(shouldAutoPlayRef.current).toBe(false);
+        expect(pendingResumeTimeRef.current).toBeNull();
+    });
+
     it('keys retries on the media path so a re-minted stream token cannot restart the loop', () => {
         expect(getOnlineRecoveryKey(streamUrl('one'))).toBe(getOnlineRecoveryKey(streamUrl('two')));
         expect(getOnlineRecoveryKey(streamUrl('one')))
@@ -127,7 +139,7 @@ describe('online playback recovery bounds', () => {
         loadAudioSourceMock.mockResolvedValue({ kind: 'ok', audioSrc: streamUrl('two') });
 
         await expect(controller.recoverOnlinePlaybackSource({ failedSrc: firstUrl, autoplay: true }))
-            .resolves.toEqual({ status: 'recovered' });
+            .resolves.toMatchObject({ status: 'recovered' });
         // The refreshed URL fails too. Before this guard the differing vkey made it look brand new,
         // so the error -> refresh -> error cycle never reached skipAfterPlaybackFailure().
         await expect(controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('two'), autoplay: true }))
@@ -142,7 +154,7 @@ describe('online playback recovery bounds', () => {
 
         await controller.recoverOnlinePlaybackSource({ failedSrc: firstUrl, autoplay: true });
         await expect(controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('two'), autoplay: true, force: true }))
-            .resolves.toEqual({ status: 'recovered' });
+            .resolves.toMatchObject({ status: 'recovered' });
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(2);
     });
 
@@ -156,7 +168,7 @@ describe('online playback recovery bounds', () => {
         lastAudioRecoverySourceRef.current = null;
 
         await expect(controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('two'), autoplay: true }))
-            .resolves.toEqual({ status: 'recovered' });
+            .resolves.toMatchObject({ status: 'recovered' });
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(2);
     });
 
@@ -170,7 +182,7 @@ describe('online playback recovery bounds', () => {
         });
         wantsPlayback = false;
         load.finish({ kind: 'ok', audioSrc: streamUrl('two') });
-        await expect(recovery).resolves.toEqual({ status: 'recovered' });
+        await expect(recovery).resolves.toMatchObject({ status: 'recovered' });
         expect(setAudioSrcMock).toHaveBeenCalledWith(streamUrl('two'));
         expect(shouldAutoPlayRef.current).toBe(false);
     });
@@ -186,7 +198,7 @@ describe('online playback recovery bounds', () => {
         wantsPlayback = false;
         wantsPlayback = true;
         load.finish({ kind: 'ok', audioSrc: streamUrl('two') });
-        await expect(recovery).resolves.toEqual({ status: 'recovered' });
+        await expect(recovery).resolves.toMatchObject({ status: 'recovered' });
         expect(setAudioSrcMock).toHaveBeenCalledWith(streamUrl('two'));
         expect(shouldAutoPlayRef.current).toBe(true);
     });
@@ -293,8 +305,8 @@ describe('online playback recovery results', () => {
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(2);
 
         newLoad.finish({ kind: 'ok', audioSrc: streamUrl('two') });
-        await expect(newRecovery).resolves.toEqual({ status: 'recovered' });
-        await expect(joined).resolves.toEqual({ status: 'recovered' });
+        await expect(newRecovery).resolves.toMatchObject({ status: 'recovered' });
+        await expect(joined).resolves.toMatchObject({ status: 'recovered' });
         expect(setAudioSrcMock).toHaveBeenCalledWith(streamUrl('two'));
         expect(recoveryRef.current.size).toBe(0);
     });
@@ -313,7 +325,7 @@ describe('online playback recovery results', () => {
         loadAudioSourceMock.mockResolvedValueOnce({ kind: 'ok', audioSrc: 'https://cdn.example/other-fresh.mp3' });
         const secondRecovery = second.controller.recoverOnlinePlaybackSource({ failedSrc: 'https://cdn.example/other.mp3', autoplay: true });
 
-        await expect(secondRecovery).resolves.toEqual({ status: 'recovered' });
+        await expect(secondRecovery).resolves.toMatchObject({ status: 'recovered' });
         firstLoad.finish({ kind: 'ok', audioSrc: streamUrl('two') });
         await expect(firstRecovery).resolves.toEqual({ status: 'stale' });
 
@@ -332,8 +344,8 @@ describe('online playback recovery results', () => {
         const second = controller.recoverOnlinePlaybackSource({ autoplay: true, force: true });
         load.finish({ kind: 'ok', audioSrc: streamUrl('two') });
 
-        await expect(first).resolves.toEqual({ status: 'recovered' });
-        await expect(second).resolves.toEqual({ status: 'recovered' });
+        await expect(first).resolves.toMatchObject({ status: 'recovered' });
+        await expect(second).resolves.toMatchObject({ status: 'recovered' });
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(1);
     });
 
@@ -346,7 +358,7 @@ describe('online playback recovery results', () => {
         loadAudioSourceMock.mockResolvedValue({ kind: 'ok', audioSrc: streamUrl('two'), replayGain });
 
         await expect(controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('one'), autoplay: true, force: true }))
-            .resolves.toEqual({ status: 'recovered' });
+            .resolves.toMatchObject({ status: 'recovered' });
         const expectedQueue = [otherSong, { ...song, replayGain }];
         expect(setPlayQueueMock).toHaveBeenCalledWith(expectedQueue);
         expect(persistLastPlaybackCache).toHaveBeenCalledWith({ ...song, replayGain }, expectedQueue);

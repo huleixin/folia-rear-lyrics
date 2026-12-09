@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -97,7 +98,12 @@ class SettingsSemanticPageTest {
                 "options":[{"value":"lrc","label":".lrc"},{"value":"ttml","label":".ttml"},{"value":"ass","label":".ass"}]}]""")
             NativePageView(page(f), Modifier.width(393.dp).height(700.dp)) { id, text, _ -> assertEquals("act:formats", id); result = text }
         }
-        compose.onNodeWithContentDescription("下移 .lrc").performClick(); compose.waitForIdle()
+        compose.onNodeWithText("格式优先级").performClick()
+        val moveDown = compose.onNodeWithContentDescription("拖动排序：.lrc").fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions].single { it.label == "下移" }
+        compose.runOnIdle { assertTrue(moveDown.action()) }
+        assertEquals("", result)
+        compose.onNodeWithText("完成").performClick(); compose.waitForIdle()
         assertEquals("[\"ttml\",\"lrc\",\"ass\"]", result)
     }
 }

@@ -3,6 +3,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { useNativePageImages, isWebManagedArtwork } from '@/hooks/useNativePageImages';
+import { setDevicePerformanceTier } from '@/utils/stageQualityRuntime';
 
 // test/unit/hooks/nativePageImages.test.ts
 const cache=vi.hoisted(()=>({ready:new Map<string,string>(),resolve:{} as Record<string,(value:string)=>void>}));
@@ -64,4 +65,20 @@ it('封面批次失败后，就绪事件只对失败项补一轮并自动更新�
         await act(async()=>{await vi.advanceTimersByTimeAsync(5000)});
         expect(Object.keys(cache.resolve).length).toBe(pending);
     }finally{await act(()=>root.unmount());vi.useRealTimers()}
+});
+
+it.each([['low',1],['balanced',2],['high',4]] as const)('bounds artwork decoding for tier %s',async(tier,slots)=>{
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
+    setDevicePerformanceTier(tier);
+    const root=createRoot(document.createElement('div'));
+    const items=Array.from({length:5},(_,i)=>({id:String(i),title:String(i),image:`blob:${tier}-${i}`}));
+    const input={key:'home',title:'推荐',sections:[{id:'covers',layout:'cards' as const,items}]};
+    function Probe(){useNativePageImages(input,true);return null}
+    try {
+        await act(()=>root.render(h(Probe)));
+        expect(items.filter(item=>cache.resolve[item.image])).toHaveLength(slots);
+    } finally {
+        await act(()=>root.unmount());
+        setDevicePerformanceTier(null);
+    }
 });

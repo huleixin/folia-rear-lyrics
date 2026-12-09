@@ -1,59 +1,58 @@
-/* src/components/app/overlays/mobile-stage/mobileStageMenu.css — loaded by the menu itself. */
+/* Main-display anchored menu; the sheet and the stage carry their own materials. */
 .mps-menu {
+    --stage-menu-surface-base: #edf0eb;
+    --stage-menu-text: #192722;
+    --stage-menu-muted: #50615a;
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    width: 190px;
+    box-sizing: border-box;
+    width: max(252px, 16rem);
+    max-width: calc(100vw - max(16px, var(--folia-main-inset-left, 0px)) - max(16px, var(--folia-main-inset-right, 0px)));
+    max-height: calc(100dvh - 76px - var(--folia-main-inset-top, 0px) - max(12px, var(--folia-main-inset-bottom, 0px)));
+    overflow: auto;
+    overscroll-behavior: contain;
     padding: 6px;
-    background: var(--mps-glass);
-    backdrop-filter: blur(24px);
-    border: 1px solid var(--mps-border);
+    background: var(--stage-menu-surface-base);
+    background: color-mix(in srgb, var(--stage-menu-surface-base) 84%, var(--stage-menu-backdrop, var(--stage-menu-surface-base)));
+    border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     border-radius: 17px;
-    box-shadow: 0 12px 32px #0004;
+    box-shadow: 0 8px 22px #0003;
+    pointer-events: auto;
+    z-index: 10;
 }
-.mps-menu button {
+/* The stage can be dark even when the app's keyboard windows use a light theme. */
+:root .mps-menu[data-folia-keyboard-window] { color: var(--stage-menu-text); }
+.mps-menu[data-stage-tone='light'] {
+    --stage-menu-surface-base: color-mix(in srgb, var(--if-background, #edf0eb) 24%, #edf0eb);
+}
+.mps-menu[data-stage-tone='dark'] {
+    --stage-menu-surface-base: #252d2a;
+    --stage-menu-text: #f5f6f2;
+    --stage-menu-muted: #bdc9c2;
+}
+html[data-interface-appearance='dark'] .mps-menu[data-stage-tone='dark'] {
+    --stage-menu-surface-base: color-mix(in srgb, var(--if-background, #252d2a) 24%, #252d2a);
+}
+.mps-menu button[role='menuitem'] {
     display: flex;
-    gap: 8px;
+    gap: 10px;
     align-items: center;
-    text-align: left;
+    text-align: start;
     width: 100%;
-    min-height: 47px;
-    padding: 10px 8px;
-    font-size: 14px;
-    border-radius: 11px;
+    min-height: 46px;
+    padding: 8px 10px;
+    font-size: .875rem;
+    border-radius: 10px;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
 }
-.mps-menu button:hover {
-    background: var(--mps-track);
-}
-.mps-menu-label { flex: 1; min-width: 0; }
-.mps-menu-value { font-size: 12px; opacity: 0.65; white-space: nowrap; }
+.mps-menu button:is(:hover,:active) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.mps-menu button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.mps-menu-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mps-menu-divider { height: 1px; margin: 3px 8px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.mps-menu-value { max-width: 38%; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; color: var(--stage-menu-muted); white-space: nowrap; }
 .mps-menu button > svg { flex: none; }
-
-.mps-menu { max-width: calc(100vw - 32px); max-height: calc(100dvh - 140px); overflow-y: auto; color: var(--mps-ink); pointer-events: auto; z-index: 10; }
-.mps-menu button { color: inherit; background: transparent; border: 0; cursor: pointer; }
-.mps-menu button:focus-visible { outline: 2px solid var(--mps-accent); outline-offset: -2px; }
-.mps-menu button:hover { background: var(--mps-track); }
-
-/* 第 15 轮：开合动画与 Compose 极简菜单同一节奏。
-   打开 160ms：轻微下移（-8px → 0）+ 透明度 0→1 + 缩放 0.97→1；
-   关闭 120ms：反向淡出。条目按压反馈与 Compose 侧同一语言（淡墨底）。 */
-.mps-menu {
-    animation: mps-menu-in 160ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-    transform-origin: top right;
-}
-.mps-menu--closing {
-    animation: mps-menu-out 120ms cubic-bezier(0.42, 0, 0.74, 0.3) both;
-    pointer-events: none;
-}
-.mps-menu button:active { background: var(--mps-track); }
-@keyframes mps-menu-in {
-    from { opacity: 0; transform: translateY(-8px) scale(0.97); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes mps-menu-out {
-    from { opacity: 1; transform: translateY(0) scale(1); }
-    to { opacity: 0; transform: translateY(-8px) scale(0.97); }
-}
-@media (prefers-reduced-motion: reduce) {
-    .mps-menu, .mps-menu--closing { animation: none; }
-}
+.mps-menu--closing { pointer-events: none; }

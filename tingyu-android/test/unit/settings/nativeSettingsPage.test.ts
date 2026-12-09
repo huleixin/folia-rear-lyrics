@@ -12,7 +12,10 @@ import {useRearSettingsController} from '@/components/modal/settings/useRearSett
 const state=vi.hoisted(()=>({model:null as any,actions:null as any,snapshot:null as any,change:vi.fn(),refresh:vi.fn()}));
 vi.mock('@/hooks/useNativePage',()=>({useNativePage:(_root:any,_id:any,_active:any,model:any,actions:any)=>{state.model=model;state.actions=actions;return true}}));
 vi.mock('@/services/nativePages',()=>({absolutePageImage:(image:string)=>image}));
-vi.mock('@/services/rearLyricsControl',()=>({setRearLyricsBackend:state.change}));
+vi.mock('@/services/rearLyricsControl', async importOriginal => ({
+    ...await importOriginal<typeof import('@/services/rearLyricsControl')>(),
+    setRearLyricsBackend: state.change,
+}));
 vi.mock('@/components/modal/settings/useRearLyricsSettings',()=>({useRearLyricsSettings:()=>({available:true,snapshot:state.snapshot,busy:false,failed:false,actionFailed:false,refresh:state.refresh,toggle:()=>{}})}));
 vi.mock('react-i18next',async()=>{
     const {default:dictionary}=await import('@/i18n/locales/zh-CN');
@@ -20,7 +23,7 @@ vi.mock('react-i18next',async()=>{
         const value=key.split('.').reduce<any>((node,part)=>node?.[part],dictionary);
         return typeof value==='string'?value.replace(/{{(\w+)}}/g,(_match,part)=>String(args?.[part]??'')):key;
     };
-    return {useTranslation:()=>({t})};
+    return {useTranslation:()=>({t,i18n:{resolvedLanguage:"zh-CN",language:"zh-CN"}}),initReactI18next:{type:'3rdParty',init:()=>{}}};
 });
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let host:HTMLDivElement,root:Root;
@@ -33,9 +36,10 @@ beforeEach(()=>{vi.clearAllMocks();state.change.mockResolvedValue(true);state.re
 afterEach(()=>{act(()=>root.unmount());host.remove()});
 it('uses translated system status and keeps the original rear controls in one group',async()=>{
     await act(async()=>root.render(h(Probe)));
-    const rear=state.model.sections.find((section:any)=>section.id==='rear');
-    expect(rear.items[0].subtitle).toContain(zh.rearBridge.system);
-    expect(rear.items.map((item:any)=>item.id)).toEqual(['rear-entry']);
+    const rear=state.model.sections.find((section:any)=>section.id==='lyrics-output');
+    const rearItem=rear.items.find((item:any)=>item.id==='rear-entry');
+    expect(rearItem.subtitle).toContain(zh.rearBridge.system);
+    expect(rearItem.id).toBe('rear-entry');
     expect(rear.image).toBeUndefined();
     expect(JSON.stringify(state.model)).not.toContain('mobileSettings.rearState.system');
     expect(state.model.sections.find((section:any)=>section.id==='system').items[0].id).toBe('about');

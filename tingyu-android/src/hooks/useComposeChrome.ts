@@ -22,6 +22,14 @@ const nextChromeRevision = (id: string): number => {
     return next;
 };
 
+function hasMatchingChromeElement(nodes: NodeList, selector: string): boolean {
+    for (let i = 0; i < nodes.length; i++) {
+        const value = nodes[i];
+        if (value instanceof Element && (value.matches(selector) || value.querySelector(selector) !== null)) return true;
+    }
+    return false;
+}
+
 // src/hooks/useComposeChrome.ts
 // Event-driven metadata/layout; a live clock is anchored every 2s and on discontinuous seeks.
 // hold：可选的发布闸门（2026-11-06 启动专项）。重建后恢复未完成时迷你条会发布
@@ -71,7 +79,8 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
             const style=nativeFooter?{opacity:'1',visibility:'visible',display:'block'}:getComputedStyle(node);
             const enabled=current.active&&isMainStageActive()&&!hasBlockingChromeWindow()&&(nativeFooter||!node.closest('[inert]')&&node.getAttribute('aria-hidden')!=='true'
                 &&style.visibility!=='hidden'&&style.display!=='none'&&Number(style.opacity)>.01&&rect.width>0&&rect.height>0);
-            const safeBottom=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--folia-main-inset-bottom'))||0;
+            const inlineSafeBottom=document.documentElement.style.getPropertyValue('--folia-main-inset-bottom');
+            const safeBottom=parseFloat(inlineSafeBottom||getComputedStyle(document.documentElement).getPropertyValue('--folia-main-inset-bottom'))||0;
             const packet={id,session,generation,enabled,left:rect.left,top:rect.top,width:rect.width,height:rect.height,alpha:Number(style.opacity),viewportWidth:innerWidth,safeBottom,data:current.data};
             if(!sameNativeEnvelope(last,packet)){
                 last=packet;const sentRevision=revision=nextChromeRevision(id);
@@ -113,7 +122,7 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
         const overlaySelector='[data-folia-keyboard-window="true"]';
         const relevant=(record:MutationRecord)=>record.type==='attributes'
             ?record.attributeName==='data-folia-keyboard-window'||record.target instanceof Element&&(record.target===node||record.target.contains(node))
-            :[...record.addedNodes,...record.removedNodes].some(value=>value instanceof Element&&(value.matches(overlaySelector)||value.querySelector(overlaySelector)));
+            :(hasMatchingChromeElement(record.addedNodes,overlaySelector)||hasMatchingChromeElement(record.removedNodes,overlaySelector));
         const syncVisibility=()=>{cancelAnimationFrame(frame);frame=0;void measure();};
         const onTransition=(event:Event)=>{if(event.target instanceof Element&&(event.target===node||event.target.contains(node)))schedule();};
         const teardownSetup=()=>{resize?.disconnect();mutations?.disconnect();unsubscribeActivity?.();unsubscribeClock?.();};
@@ -134,7 +143,7 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
                     schedule();return;
                 }
                 if(event.action==='interactionStart'){held=true;chromeWindowInteraction('start');return;}
-                navigationMark('chrome-business-start',undefined,event.nativeGestureId);chromeWindowInteraction('start');try{dispatchChromeAction(latest.current.actions,event.action,event.value);}finally{chromeWindowInteraction('end');}
+                navigationMark('chrome-business-start',undefined,event.nativeGestureId);chromeWindowInteraction('start',true);try{dispatchChromeAction(latest.current.actions,event.action,event.value);}finally{chromeWindowInteraction('end');}
             });
             if(disposed){void listener?.remove();return;}
             navigationMark('chrome-listener-ready');

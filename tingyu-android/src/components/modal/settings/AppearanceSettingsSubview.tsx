@@ -1,6 +1,7 @@
 import {useRearStageAppearanceStore} from '../../../stores/useRearStageAppearanceStore';
 import { snapshotDesktopLyricsStyle, restoreDesktopLyricsStyle } from '../../../services/nativeLyrics';
 import InterfaceAppearanceSetting from './InterfaceAppearanceSetting';
+import DockStyleSetting from './DockStyleSetting';
 import MobileRandomVisualizerSettings from './MobileRandomVisualizerSettings';
 import { isAndroidNativeRuntime } from '../../../utils/platform';
 import React, { useState } from 'react';
@@ -21,11 +22,11 @@ import { importFoliumParams, snapshotFoliumParams } from '../../../mods/folium/p
 import { ACTIVATE_CUSTOM_THEME_KEY, buildImportPlan, THEME_DARK_KEY, THEME_LIGHT_KEY, type ImportPlan } from '../../../utils/appearanceImportPlan';
 import { isFontFamilyAvailable } from '../../../utils/fontAvailability';
 import ImportConfirmDialog from './ImportConfirmDialog';
-import AndroidImmersiveSetting from './AndroidImmersiveSetting';
 import MobilePlayerDisplaySetting from './MobilePlayerDisplaySetting';
 import { snapshotPlayerStyle, restorePlayerStyle } from '../../../stores/usePlayerStyleStore';
 import AiProviderSettings from './AiProviderSettings';
 import { extractCfgFromInput } from '../../../utils/obsUrl';
+import { parseSubtitleOverlayLayout } from '../../../utils/lyrics/subtitleOverlayLayout';
 import { buildCurrentObsUrl } from '../../../services/obs/currentObsUrl';
 import { ObsCopyUrlButton } from '../../shared/ObsCopyUrlButton';
 import { resolveWebObsTarget, selectWebObsSource } from '../../../services/obs/webObsTarget';
@@ -189,6 +190,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         hidePlayerTranslationSubtitle: state.hidePlayerTranslationSubtitle,
         showSubtitleTranslation: state.showSubtitleTranslation,
         subtitleContentMode: state.subtitleContentMode,
+        subtitleOverlayLayout: state.subtitleOverlayLayout,
         subtitleOverlayBackground: state.subtitleOverlayBackground,
         subtitleUpcomingLyricsBlur: state.subtitleUpcomingLyricsBlur,
         showHarmonySubtitle: state.showHarmonySubtitle,
@@ -206,6 +208,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         handleToggleHidePlayerTranslationSubtitle: state.handleToggleHidePlayerTranslationSubtitle,
         handleToggleShowSubtitleTranslation: state.handleToggleShowSubtitleTranslation,
         handleSetSubtitleContentMode: state.handleSetSubtitleContentMode,
+        handleSetSubtitleOverlayLayout: state.handleSetSubtitleOverlayLayout,
         handleToggleSubtitleOverlayBackground: state.handleToggleSubtitleOverlayBackground,
         handleToggleSubtitleUpcomingLyricsBlur: state.handleToggleSubtitleUpcomingLyricsBlur,
         handleSetSubtitleOverlayOpacity: state.handleSetSubtitleOverlayOpacity,
@@ -454,6 +457,12 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                     || config.subtitleContentMode === 'none')) {
                 storeTypographySettings.handleSetSubtitleContentMode(config.subtitleContentMode);
             }
+            const parsedSubtitleOverlayLayout = has('subtitleOverlayLayout')
+                ? parseSubtitleOverlayLayout(config.subtitleOverlayLayout)
+                : null;
+            if (parsedSubtitleOverlayLayout) {
+                storeTypographySettings.handleSetSubtitleOverlayLayout(parsedSubtitleOverlayLayout);
+            }
             if (has('subtitleOverlayBackground')) {
                 storeTypographySettings.handleToggleSubtitleOverlayBackground(Boolean(config.subtitleOverlayBackground));
             }
@@ -647,8 +656,8 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
 
     return (
         <div className="space-y-6" data-settings-style='{"gap":24}' data-settings-layout="column">
-            <InterfaceAppearanceSetting />
-            <AndroidImmersiveSetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} compact />
+            <div data-settings-anchor="interfaceAppearance"><InterfaceAppearanceSetting /></div>
+            <div data-settings-anchor="dockStyle"><DockStyleSetting /></div>
             <MobilePlayerDisplaySetting isDaylight={isDaylight} settingsCardClass={settingsCardClass} theme={theme} />
             <MobileRandomVisualizerSettings />
             {/* Section 1: Lyrics Animation & Player View */}
@@ -755,20 +764,29 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
             <SettingsAnchor anchorId="themePresets" label={t('options.themePresets')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={Palette} label={t('options.themePresets')} />
                 <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
-                    <div className="flex items-center justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
-                        <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text","grow":true}' data-settings-layout="column">
-                            {t('options.themePresets')}
+                    <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
+                        <div className="flex items-center justify-between gap-3" data-settings-style='{"align":"between","gap":12}' data-settings-layout="row">
+                            <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text","grow":true}' data-settings-layout="column">
+                                {t('options.themePresets')}
+                            </div>
+                            {!isAndroidNativeRuntime() && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenThemePark}
+                                    className={`shrink-0 w-9 h-9 rounded-full border transition-colors flex items-center justify-center ${utilityGhostButtonClass}`}
+                                    style={{ color: 'var(--text-primary)' }}
+                                    title={t('options.openThemePark')}
+                                    aria-label={t('options.openThemePark')}
+                                 data-settings-style='{"align":"center","center":true,"width":36,"height":36,"radius":64,"border":true,"tone":"text"}' data-settings-layout="row">
+                                    <Palette size={16} />
+                                </button>
+                            )}
                         </div>
-                        <button
-                            type="button"
-                            onClick={onOpenThemePark}
-                            className={`shrink-0 w-9 h-9 rounded-full border transition-colors flex items-center justify-center ${utilityGhostButtonClass}`}
-                            style={{ color: 'var(--text-primary)' }}
-                            title={t('options.openThemePark')}
-                            aria-label={t('options.openThemePark')}
-                         data-settings-style='{"align":"center","center":true,"width":36,"height":36,"radius":64,"border":true,"tone":"text"}' data-settings-layout="row">
-                            <Palette size={16} />
-                        </button>
+                        {isAndroidNativeRuntime() && (
+                            <div className="text-xs opacity-50" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
+                                {t('mobileSettings.stageThemePresetsNote')}
+                            </div>
+                        )}
                     </div>
                     <div className="grid grid-cols-2 gap-3" data-settings-style='{"columns":2,"gap":12}' data-settings-layout="grid">
                         <button
@@ -781,7 +799,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                                     ? (isDaylight ? `${accentOutlineColor}12` : `${accentOutlineColor}18`)
                                     : (isDaylight ? 'rgba(24, 24, 27, 0.035)' : 'rgba(9, 9, 11, 0.5)'),
                             }}
-                         data-settings-style='{"align":"center","gap":8,"radius":8,"border":true,"padding":[12,12,12,12]}' data-settings-layout="column">
+                         data-settings-style='{"align":"center","gap":8,"radius":8,"border":true,"tone":"choice","padding":[12,12,12,12]}' data-settings-layout="column">
                             <div className="w-6 h-6 rounded-full shadow-sm" style={{ background: `linear-gradient(135deg, ${themeParkInitialTheme.light.backgroundColor}, ${themeParkInitialTheme.dark.backgroundColor})`, borderColor: isDaylight ? 'rgba(24,24,27,0.08)' : 'rgba(255,255,255,0.15)' }}  data-settings-style='{"width":24,"height":24,"radius":64}' data-settings-layout="column" data-settings-swatch={`linear-gradient(135deg, ${themeParkInitialTheme.light.backgroundColor}, ${themeParkInitialTheme.dark.backgroundColor})`}/>
                             <span className="text-xs font-semibold" style={{ color: isDaylight ? '#27272a' : '#e4e4e7' }} data-settings-style='{"font":12,"weight":600}' data-settings-layout="wrap">{t('options.themePresetsDefault') || 'Default'}</span>
                         </button>
@@ -796,7 +814,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                                     ? (isDaylight ? `${accentOutlineColor}12` : `${accentOutlineColor}18`)
                                     : (isDaylight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.08)'),
                             }}
-                         data-settings-style='{"align":"center","gap":8,"radius":8,"border":true,"padding":[12,12,12,12]}' data-settings-layout="column">
+                         data-settings-style='{"align":"center","gap":8,"radius":8,"border":true,"tone":"choice","padding":[12,12,12,12]}' data-settings-layout="column">
                             <div className="w-6 h-6 rounded-full" style={{ background: hasCustomTheme ? `linear-gradient(135deg, ${themeParkInitialTheme.light.accentColor}, ${themeParkInitialTheme.dark.accentColor})` : 'rgba(114,119,134,0.4)' }}  data-settings-style='{"width":24,"height":24,"radius":64}' data-settings-layout="column" data-settings-swatch={hasCustomTheme ? `linear-gradient(135deg, ${themeParkInitialTheme.light.accentColor}, ${themeParkInitialTheme.dark.accentColor})` : 'rgba(114,119,134,0.4)'}/>
                             <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":12,"weight":600,"tone":"text"}' data-settings-layout="wrap">{t('options.customTheme') || 'Custom'}</span>
                         </button>
@@ -830,7 +848,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                                                 ? (isDaylight ? `${accentOutlineColor}12` : `${accentOutlineColor}18`)
                                                 : (isDaylight ? 'rgba(24, 24, 27, 0.035)' : 'rgba(9, 9, 11, 0.5)'),
                                         }}
-                                     data-settings-style='{"radius":8,"border":true,"font":12,"weight":600,"padding":[12,8,12,8],"tone":"text"}' data-settings-layout="row">
+                                     data-settings-style='{"radius":8,"border":true,"tone":"choice","font":12,"weight":600,"padding":[12,8,12,8]}' data-settings-layout="row">
                                         {t(source === 'cover' ? 'options.themeGenerationSourceCover' : 'options.themeGenerationSourceAi')}
                                     </button>
                                 );
@@ -1033,7 +1051,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                             {t('options.importExportTitle')}
                         </div>
                         <div className="text-xs opacity-50 max-w-[400px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
-                            {t('options.importExportDesc')}
+                            {t(isAndroidNativeRuntime() ? 'mobileSettings.stageImportExportDesc' : 'options.importExportDesc')}
                         </div>
                     </div>
 
@@ -1045,10 +1063,11 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                             {aiTheme && (
                                 <button
                                     type="button"
+                                    aria-pressed={exportThemeType === 'ai'}
                                     onClick={() => pickExportThemeType('ai')}
                                     className="px-2.5 py-1.5 rounded-lg text-xs border transition-all flex items-center gap-1.5"
                                     style={getAccentOptionStyle(exportThemeType === 'ai')}
-                                 data-settings-style='{"align":"center","radius":8,"font":12,"border":true,"gap":6,"padding":[10,6,10,6]}' data-settings-layout="row">
+                                 data-settings-style='{"align":"center","radius":8,"font":12,"border":true,"tone":"choice","gap":6,"padding":[10,6,10,6]}' data-settings-layout="row">
                                     <Palette size={12} className="opacity-70" />
                                     <span data-settings-layout="wrap">{t('options.exportAiTheme')}: {aiTheme.light.name || 'AI'}</span>
                                 </button>
@@ -1056,20 +1075,22 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                             {customTheme && (
                                 <button
                                     type="button"
+                                    aria-pressed={exportThemeType === 'custom'}
                                     onClick={() => pickExportThemeType('custom')}
                                     className="px-2.5 py-1.5 rounded-lg text-xs border transition-all flex items-center gap-1.5"
                                     style={getAccentOptionStyle(exportThemeType === 'custom')}
-                                 data-settings-style='{"align":"center","radius":8,"font":12,"border":true,"gap":6,"padding":[10,6,10,6]}' data-settings-layout="row">
+                                 data-settings-style='{"align":"center","radius":8,"font":12,"border":true,"tone":"choice","gap":6,"padding":[10,6,10,6]}' data-settings-layout="row">
                                     <Palette size={12} className="opacity-70" />
                                     <span data-settings-layout="wrap">{t('options.exportCustomTheme')}: {customTheme.light.name || 'Custom'}</span>
                                 </button>
                             )}
                             <button
                                 type="button"
+                                aria-pressed={exportThemeType === 'none'}
                                 onClick={() => pickExportThemeType('none')}
                                 className="px-2.5 py-1.5 rounded-lg text-xs border transition-all flex items-center gap-1.5"
                                 style={getAccentOptionStyle(exportThemeType === 'none')}
-                             data-settings-style='{"align":"center","radius":8,"font":12,"border":true,"gap":6,"padding":[10,6,10,6]}' data-settings-layout="row">
+                             data-settings-style='{"align":"center","radius":8,"font":12,"border":true,"tone":"choice","gap":6,"padding":[10,6,10,6]}' data-settings-layout="row">
                                 <Settings2 size={12} className="opacity-70" />
                                 <span data-settings-layout="wrap">{t('options.exportNoTheme')}</span>
                             </button>

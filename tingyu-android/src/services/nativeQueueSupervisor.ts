@@ -1,3 +1,5 @@
+import { ensureDiscoveryRoamingNext, isDiscoveryRoamingActive } from './discovery/roaming';
+import { ensurePersonalFmNextTracks } from './onlineMusic/personalFmSession';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
@@ -31,6 +33,7 @@ let localSongs: LocalSong[] = [];
 let inflight: Promise<void> | null = null;
 let lastRunAt = 0;
 let installed = false;
+let browserFallbackAnchor = '';
 
 /**
  * Window ids are persisted so a WebView reload cannot hand the native player a *lower*
@@ -84,32 +87,51 @@ export const replenishNativeQueue = async (reason: string, songKey: string): Pro
         // Resolving from a foreign anchor would corrupt the order; the next transition retries.
         return;
     }
+    const roaming = isDiscoveryRoamingActive();
+    const dynamic = roaming || store.isFmMode;
+    const loop = roaming || (store.isFmMode && settings.loopMode === 'all') ? 'off' : settings.loopMode;
+    const anchorIndex = store.playQueue.findIndex(candidate => getPlaybackSongKey(candidate) === anchor);
     const controller = new AbortController();
     inflight = (async () => {
         try {
-            if (settings.loopMode === 'one' || hasBeforePlayHook()) {
+            if (loop === 'one' || hasBeforePlayHook()) {
                 // Native repeat-one owns the boundary; extension hooks must be able to cancel.
                 await setNativeAudioQueue(element, [], {
                     anchor, continues: false, verdict: 'finished', generation: nextNativeQueueGeneration(),
                 });
                 return;
             }
+            if (dynamic && anchorIndex === store.playQueue.length - 1) {
+                if (roaming) await ensureDiscoveryRoamingNext();
+                else await ensurePersonalFmNextTracks({
+                    isFmMode: true, currentSong: store.currentSong, playQueue: store.playQueue,
+                    setPlayQueue: store.setPlayQueue, getLiveState: usePlaybackStore.getState,
+                }, store.playQueue[anchorIndex]).catch(() => []);
+            }
+            const live = usePlaybackStore.getState();
+            const isValid = () => !controller.signal.aborted && (target?.() ?? null) === element
+                && usePlaybackStore.getState().activePlaybackContext === 'main'
+                && usePlaybackStore.getState().playQueue === live.playQueue
+                && isDiscoveryRoamingActive() === roaming && usePlaybackStore.getState().isFmMode === store.isFmMode;
+            if (!isValid() || !live.playQueue.some(song => getPlaybackSongKey(song) === anchor)) return;
             const window = await resolveNativeQueueWindow({
                 songKey: anchor,
-                queue: store.playQueue,
+                queue: live.playQueue,
                 localSongs,
                 quality: settings.audioQuality,
-                loop: settings.loopMode,
-                shuffleActive: shufflePlayback.active(),
+                loop,
+                shuffleActive: !dynamic && shufflePlayback.active(),
                 signal: controller.signal,
-                isCurrent: () => !controller.signal.aborted && (target?.() ?? null) === element,
+                isCurrent: isValid,
+                maxResolved: 1,
             });
-            if (controller.signal.aborted || (target?.() ?? null) !== element) return;
+            if (!isValid()) return;
             await setNativeAudioQueue(element, window.tracks, {
                 anchor,
                 continues: window.continues,
                 verdict: window.verdict,
                 generation: nextNativeQueueGeneration(),
+                browserFallback: true,
             });
             // Lyrics for the tracks just handed over: cache reads only, so a background
             // auto-advance can publish the right timeline without waking React.
@@ -127,14 +149,17 @@ export const replenishNativeQueue = async (reason: string, songKey: string): Pro
 
 const onNativeSignal = (event: Event): void => {
     const state = (event as CustomEvent<NativeAudioState | undefined>).detail;
-    void replenishNativeQueue('native-signal', state?.songKey ?? '');
+    browserFallbackAnchor = state?.songKey ?? '';
+    if (browserFallbackAnchor) void replenishNativeQueue('native-signal', browserFallbackAnchor);
 };
 
 const onForeground = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     // Returning to the foreground is exactly when a drained window must be refilled: the user
     // is looking, and the previous attempts may have happened while the renderer was frozen.
-    void replenishNativeQueue('foreground', '');
+    const current = usePlaybackStore.getState().currentSong;
+    if (browserFallbackAnchor && current && getPlaybackSongKey(current) === browserFallbackAnchor)
+        void replenishNativeQueue('foreground', browserFallbackAnchor);
 };
 
 /** Install once; the listener survives every render because it holds no React state. */

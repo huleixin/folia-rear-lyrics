@@ -13,6 +13,19 @@ import org.junit.Test
 // 视觉与性能契约见 chrome/TopGlassBar.kt 文件头；双端参数由
 // test/unit/ui/designTokenParity.test.ts 门禁锁定。
 class TopGlassMathTest {
+    @Test fun settingsPaddedHeaderMatchesTheFirstFrameEstimate() {
+        for (density in listOf(1f,2.75f,3.25f)) {
+            val top=32f+24f
+            val estimate=top+40f+16f
+            val state=TyTopGlassState(HazeState(initialBlurEnabled=false),estimate)
+            val before=state.contentTop.value
+            state.pxPerDp=density
+            state.pageHeightPx=852f*density
+            state.reportOrigin(0f)
+            state.reportHeader(0f,(estimate*density).toInt())
+            assertEquals(before,state.contentTop.value,1f/density)
+        }
+    }
 
     @Test
     fun `衰减曲线是端点零斜率的 smoothstep`() {

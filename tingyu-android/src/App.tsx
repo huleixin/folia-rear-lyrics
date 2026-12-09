@@ -1,15 +1,16 @@
-import {useMediaQuery} from './hooks/useMediaQuery';
+import { useDiscoveryRoaming } from './services/discovery/roaming';
 import { consumeRecoveryPresentation } from './services/androidSessionRecovery';
 import { usePlaybackSessionPersistence } from './hooks/usePlaybackSessionPersistence';
 import { usePlaybackDeck } from './hooks/usePlaybackDeck';
 import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { useMobileListeningHistory } from './hooks/useMobileListeningHistory';
-import { AnimatePresence, motion, useMotionValueEvent } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from 'lucide-react';
 import { loadCachedOrFetchCover } from './services/coverCache';
 import VisualizerRenderer from './components/visualizer/VisualizerRenderer';
 import CommandPalette from './components/command-palette/CommandPalette';
+import SongOperationsHost, { openSongOperations } from './components/app/SongOperationsHost';
 import AddToPlaylistHost from './components/app/AddToPlaylistHost';
 import { useCommandPalette } from './components/command-palette/useCommandPalette';
 import { useCommandPaletteContext } from './hooks/useCommandPaletteContext';
@@ -23,6 +24,7 @@ import AudioToolsHost from './components/audio-tools/AudioToolsHost';
 import { useAudioQualitySwitch } from './hooks/useAudioQualitySwitch';
 import { useSettingsDialogModel } from './components/app/dialogs/useSettingsDialogModel';
 import AppOverlays from './components/app/overlays/AppOverlays';
+import { TrackEndCountdownHost } from './components/app/overlays/now-playing-toast/TrackEndCountdownHost';
 import AutomixModelReminder from './components/modal/AutomixModelReminder';
 // Lazy so animejs (~38KB gz) stays out of the bootstrap chunk: this overlay only ever draws when the
 // animation switch is on AND the mode is automix, both off by default, so it is mounted only then.
@@ -42,6 +44,7 @@ import { buildDebugSnapshot } from './components/app/presentation/buildDebugSnap
 import { buildHomeSurfacePresentation } from './components/app/presentation/buildHomeSurfacePresentation';
 import { useMainStageActive } from './hooks/useStageActivity';
 import { shouldMountPlayerVisualizer } from './components/app/presentation/playerVisualizerMount';
+import { useLyricStageStartup } from './hooks/useLyricStageStartup';
 import { resolveWallHandoffPresentation } from './components/app/presentation/wallHandoffPresentation';
 import { useWallHandoffDirector } from './components/app/presentation/wallHandoffDirector';
 import WallToolsDockHost from './components/wall/WallToolsDock';
@@ -54,6 +57,7 @@ import { useLyricWordSegmentation } from './hooks/useLyricWordSegmentation';
 import { useIcuFoliaSegmentation } from './hooks/useIcuFoliaSegmentation';
 import { createOnlineRecoveryController } from './components/app/playback/createOnlineRecoveryController';
 import { handleOnlineMediaFailure } from './components/app/playback/handleOnlineMediaFailure';
+import { loadOnlineSongLyrics } from './services/onlinePlayback';
 import { persistPlaybackCache } from './components/app/playback/persistPlaybackCache';
 import { useAppOverlaysModel } from './components/app/overlays/useAppOverlaysModel';
 import { resolveNextUpTrack } from './components/app/overlays/now-playing-toast/resolveNextUpTrack';
@@ -85,6 +89,11 @@ import { useKugouLibrary } from './hooks/useKugouLibrary';
 import { useQqLibrary } from './hooks/useQqLibrary';
 import { useBodianLibrary } from './hooks/useBodianLibrary';
 import { useQishuiLibrary } from './hooks/useQishuiLibrary';
+import { useFnMusicLibrary } from './hooks/useFnMusicLibrary';
+import { useAppleMusicLibrary } from './hooks/useAppleMusicLibrary';
+import { useExternalPlaybackBridge } from './components/app/playback/bridges/useExternalPlaybackBridge';
+import { useExternalAutomixGate } from './components/app/playback/externalPlaybackGate';
+import { isExternalRoute, previewExternalPlaybackVolume, seekExternalPlayback } from './services/onlineMusic/externalPlayback';
 import { useLibraryAccountController } from './library/app/useLibraryAccountController';
 import { createLibraryAccountSwitchCleanupPort } from './library/app/createLibraryAccountPort';
 import { useAppWallToolsHost } from './components/app/wall-tools/useAppWallToolsHost';
@@ -132,6 +141,7 @@ import { resolveCommandPaletteSearchSource, resolveSearchSource, useSearchNaviga
 import { useOnlineProviderAccountStore } from './stores/useOnlineProviderAccountStore';
 import { useShallow } from 'zustand/react/shallow';
 import { clampMediaVolume, toSafeRemoteUrl } from './utils/appPlaybackHelpers';
+import { shownLoopMode } from './utils/loopMode';
 import { getSizedCoverUrl } from './utils/coverUrl';
 import { prewarmCoverImage } from './utils/coverPrewarm';
 import { resolvePlaybackNeighbors } from './utils/playbackNeighbors';
@@ -198,8 +208,6 @@ const DEV_DEBUG_SHORTCUT_LABEL = 'Alt+Shift+D';
 const ONLINE_AUDIO_URL_TTL_MS = 1200 * 1000;
 const ONLINE_AUDIO_URL_REFRESH_BUFFER_MS = 60 * 1000;
 const LOCAL_TAIL_DECODE_ERROR_TOLERANCE_SEC = 3;
-/** How many seconds before a track ends the now playing card previews the queue's next track. */
-const NEXT_UP_LEAD_SEC = 5;
 
 export default function App() {
     useEffect(installGraphicsDiagnostics,[]);
@@ -546,7 +554,8 @@ export default function App() {
     // control below keeps editing the per-song value alone.
     const effectiveLyricTimelineOffsetMs = lyricTimelineOffsetMs + globalLyricTimelineOffsetMs;
 
-    const effectiveLoopMode: StageLoopMode = loopMode;
+    const discoveryRoaming = useDiscoveryRoaming(state => state.active);
+    const effectiveLoopMode: StageLoopMode = discoveryRoaming ? 'off' : shownLoopMode(loopMode, isFmMode);
 
     const getTargetPlaybackVolume = useCallback(() => (isMuted ? 0 : volume), [isMuted, volume]);
 
@@ -602,6 +611,7 @@ export default function App() {
             const nextVolume = pendingVolumePreviewRef.current;
             if (nextVolume !== null) {
                 syncOutputGain(nextVolume, 0.015);
+                previewExternalPlaybackVolume(nextVolume);
             }
         });
     }, [syncOutputGain]);
@@ -626,7 +636,39 @@ export default function App() {
         playQueue,
         onlineAudioUrlTtlMs: ONLINE_AUDIO_URL_TTL_MS,
         onlineAudioUrlRefreshBufferMs: ONLINE_AUDIO_URL_REFRESH_BUFFER_MS,
-    }), [audioQuality, audioSrc, audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, currentSong, currentSongRef, lastAudioRecoverySourceRef, onlinePlaybackRecoveryRef, pendingResumeTimeRef, persistLastPlaybackCache, playQueue, playbackGenerationRef, setAudioSrc, setCurrentSong, setPlayQueue, shouldAutoPlay]);
+        onPositionApplied: seconds => {
+            currentTime.set(seconds);
+        },
+        onSourceSwitched: ({ song, playbackCandidate, resetReason }) => {
+            const state = usePlaybackStore.getState();
+            if (
+                playbackCandidate
+                && !song.album?.coverUrl
+                && !state.cachedCoverUrl
+                && playbackCandidate.album?.coverUrl
+            ) {
+                setCachedCoverUrl(playbackCandidate.album.coverUrl);
+            }
+            const hasUsableLyrics = Boolean(state.lyrics?.lines?.length);
+            if (playbackCandidate && (resetReason !== null || !hasUsableLyrics)) {
+                const songKey = getPlaybackSongKey(song);
+                const generation = playbackGenerationRef.current;
+                const isCurrent = () => currentSongRef.current === songKey && playbackGenerationRef.current === generation;
+                void loadOnlineSongLyrics(playbackCandidate, null, undefined, {
+                    isCurrent,
+                    onLyrics: nextLyrics => {
+                        if (isCurrent() && nextLyrics?.lines?.length) {
+                            setLyricsStable(nextLyrics);
+                        }
+                    },
+                    onPureMusicChange: () => {},
+                    onStateChange: () => {},
+                    onAutoMatchStart: () => {},
+                    onDone: () => {},
+                }).catch(() => {});
+            }
+        },
+    }), [audioQuality, audioSrc, audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, currentSong, currentSongRef, currentTime, lastAudioRecoverySourceRef, onlinePlaybackRecoveryRef, pendingResumeTimeRef, persistLastPlaybackCache, playQueue, playbackGenerationRef, setAudioSrc, setCachedCoverUrl, setLyricsStable, shouldAutoPlay]);
 
     useAudioQualitySwitch(recoverOnlinePlaybackSource);
 
@@ -787,20 +829,26 @@ export default function App() {
     } = useQqLibrary();
     const { refresh: refreshBodianLibrary, logout: logoutBodianLibrary } = useBodianLibrary();
     const { refresh: refreshQishuiLibrary, logout: logoutQishuiLibrary } = useQishuiLibrary();
+    const { refresh: refreshFnMusicLibrary, logout: logoutFnMusicLibrary } = useFnMusicLibrary();
+    const { refresh: refreshAppleMusicLibrary, logout: logoutAppleMusicLibrary } = useAppleMusicLibrary();
     const onlineProviderRefreshers = useMemo<Partial<Record<OnlineProviderId, () => Promise<unknown>>>>(() => ({
         netease: refreshUserData,
         kugou: refreshKugouLibrary,
         qq: refreshQqLibrary,
         bodian: refreshBodianLibrary,
         qishui: refreshQishuiLibrary,
-    }), [refreshKugouLibrary, refreshQqLibrary, refreshBodianLibrary, refreshQishuiLibrary, refreshUserData]);
+        fnmusic: refreshFnMusicLibrary,
+        appleMusic: refreshAppleMusicLibrary,
+    }), [refreshAppleMusicLibrary, refreshBodianLibrary, refreshFnMusicLibrary, refreshKugouLibrary, refreshQqLibrary, refreshQishuiLibrary, refreshUserData]);
     const onlineProviderLogouts = useMemo<Partial<Record<OnlineProviderId, () => Promise<void>>>>(() => ({
         netease: handleLogout,
         kugou: logoutKugouLibrary,
         qq: logoutQqLibrary,
         bodian: logoutBodianLibrary,
         qishui: logoutQishuiLibrary,
-    }), [handleLogout, logoutKugouLibrary, logoutQqLibrary, logoutBodianLibrary, logoutQishuiLibrary]);
+        fnmusic: logoutFnMusicLibrary,
+        appleMusic: logoutAppleMusicLibrary,
+    }), [handleLogout, logoutAppleMusicLibrary, logoutBodianLibrary, logoutFnMusicLibrary, logoutKugouLibrary, logoutQqLibrary, logoutQishuiLibrary]);
 
     // 在线账户 controller（Library v2 · A4）：扫码登录、选平台、切换确认与登出都在 core，App 只交出 per-provider 的
     // 刷新与登出，以及确认切换后的播放清理端口。端口读的三样（audio / automix 句柄、歌词写入）都是稳定引用，建一次。
@@ -1085,6 +1133,7 @@ export default function App() {
         handleNextTrack,
         handlePrevTrack,
         skipAfterPlaybackFailure,
+        cancelAutomaticContinuation,
         handleStageExternalPlayRequest,
         shuffleQueue,
         clearQueue,
@@ -1167,6 +1216,7 @@ export default function App() {
         updateCacheSize,
         loadLocalSongs,
         loadLocalPlaylists,
+        onRefreshLocalSongs,
         localMusicUpdatedEvent: LOCAL_MUSIC_UPDATED_EVENT,
         blobUrlRef,
         volumePreviewFrameRef,
@@ -1187,13 +1237,15 @@ export default function App() {
         return getLocalSongArrayBuffer((local ?? song) as unknown as LocalSong);
     }, [localSongs]);
 
+    const externalAutomixBlocked = useExternalAutomixGate();
+
     const automix = useAutomixDecks({
         audioRef,
         audioContextRef,
         currentSongKeyRef: currentSongRef,
         coverUrl,
         loopMode: effectiveLoopMode,
-        isEnabled: automixEnabled && !isNowPlayingStageActive,
+        isEnabled: automixEnabled && !isNowPlayingStageActive && !externalAutomixBlocked,
         transition: transitionSettings,
         onAdvanceTrack: () => {
             // Same advance the end of a track would trigger, only early enough for the outgoing
@@ -1347,18 +1399,6 @@ export default function App() {
         isStageActive: isNowPlayingStageActive,
     }) : null), [isShowingTail, displaySong, playQueue, effectiveLoopMode, isFmMode, isNowPlayingStageActive]);
 
-    /** True while the card previews the next track (plain track-end countdown, not the blend). */
-    const [countdownActive, setCountdownActive] = useState(false);
-    useMotionValueEvent(currentTime, 'change', (time) => {
-        const shouldPreview = stageTrackPillOnScreen
-            && nextUpTrack !== null
-            && Number.isFinite(displayDuration)
-            && displayDuration > 0
-            && displayDuration - time > 0
-            && displayDuration - time <= NEXT_UP_LEAD_SEC;
-        setCountdownActive(prev => (prev === shouldPreview ? prev : shouldPreview));
-    });
-
     /**
      * The track the card shows while announcing a switch.
      * During a blend the arriving track comes from the queue successor of the displayed
@@ -1377,7 +1417,8 @@ export default function App() {
             coverUrl: toSafeRemoteUrl(getSongCoverUrl(stageNextUpTrack)) ?? null,
         };
     }, [stageTrackPillMode, stageNextUpTrack]);
-    const stageIsNextUp = stageNextUp !== null && (isShowingTail || countdownActive);
+    // A blend's preview. The plain track-end countdown is kept by TrackEndCountdownHost and added in AppOverlays.
+    const stageIsNextUp = stageNextUp !== null && isShowingTail;
 
 
     // The duration normally arrives on `loadedmetadata`, which fires when an element is given a
@@ -1478,7 +1519,38 @@ export default function App() {
         syncStageLyricsClock,
         pauseDuringTransition: handlePauseDuringTransition,
         isTransitionAudible: automix.isTransitionAudible,
+        onPlaySong: playSong,
+        onPauseRequested: cancelAutomaticContinuation,
     });
+    useEffect(() => {
+        const onNativeContinuationExhausted = (event: Event) => {
+            const detail = (event as CustomEvent<{ skippedCount?: number; reason?: string; providerId?: string }>).detail;
+            const skippedCount = detail?.skippedCount ?? 0;
+            const provider = detail?.providerId;
+            const reason = detail?.reason ?? '';
+            const needsLogin = reason.includes('sign-in required');
+            const signedIn = provider && useOnlineProviderAccountStore.getState().accounts[provider]?.user;
+            const reasonKey = needsLogin ? (signedIn ? 'status.loginExpired' : 'status.songLoginRequired')
+                : /membership|vip.required/i.test(reason) ? 'status.songMembershipRequired'
+                : /region/i.test(reason) ? 'status.songRegionRestricted'
+                : /rights|copyright|forbidden/i.test(reason) ? 'status.songEntitlementRequired'
+                : /timeout|unreachable|network/i.test(reason) ? 'status.songNetworkFailed'
+                : /preview.only/i.test(reason) ? 'status.songPreviewOnly' : null;
+            setPlayerState(PlayerState.IDLE);
+            setStatusMsg({
+                type: 'error',
+                text: provider && reasonKey
+                    ? omni.getProviderLabel(provider) + ' · ' + t(reasonKey)
+                    : skippedCount > 0
+                        ? t('status.continuationExhaustedSkipped', { count: skippedCount })
+                        : t('status.continuationExhaustedNone'),
+            });
+            if (provider && needsLogin) void omni.recoverPlaybackSession(provider);
+        };
+        window.addEventListener('tingyu-native-continuation-exhausted', onNativeContinuationExhausted);
+        return () => window.removeEventListener('tingyu-native-continuation-exhausted', onNativeContinuationExhausted);
+    }, [setPlayerState, setStatusMsg, t]);
+    useExternalPlaybackBridge({ handleNextTrack, skipAfterPlaybackFailure });
     useNavidromeScrobbleReporter({
         audioRef,
         currentSong,
@@ -1490,6 +1562,12 @@ export default function App() {
         activeDeck: automix.activeDeck,
     });
 
+    const mediaSessionPrevTrack = useCallback(() => {
+        handlePrevTrack({ shouldNavigateToPlayer: false });
+    }, [handlePrevTrack]);
+    const mediaSessionNextTrack = useCallback(() => (
+        handleNextTrack({ shouldNavigateToPlayer: false })
+    ), [handleNextTrack]);
     const {
         mediaSessionPlayRef,
         mediaSessionPauseRef,
@@ -1497,7 +1575,12 @@ export default function App() {
         mediaSessionNextRef,
         taskbarHasTrackRef,
         taskbarPlayerStateRef,
-    } = useTransportCommandRefs({ resumePlayback, pausePlayback, handlePrevTrack, handleNextTrack });
+    } = useTransportCommandRefs({
+        resumePlayback,
+        pausePlayback,
+        handlePrevTrack: mediaSessionPrevTrack,
+        handleNextTrack: mediaSessionNextTrack,
+    });
 
     useMediaSessionBridge({
         audioRef,
@@ -1571,7 +1654,7 @@ export default function App() {
         lyricTimelineOffsetMs: effectiveLyricTimelineOffsetMs,
         onRemoteExportCommand: handleExportCommand,
         onExternalPlayRequest: handleStageExternalPlayRequest,
-        onRemoteCycleLoopMode: handleToggleLoopMode,
+        onRemoteCycleLoopMode: () => handleToggleLoopMode(isFmMode),
         onRemoteTransitionSeek: seekDuringTransition,
         publishTrackTransition: automixEnabled,
         isTrackTransitionAudible: automix.isTransitionAudible,
@@ -1634,8 +1717,8 @@ export default function App() {
         play: resumePlayback,
         pause: pausePlayback,
         toggle: () => togglePlay(),
-        next: () => { void handleNextTrack(); },
-        previous: () => { void handlePrevTrack(); },
+        next: () => { void handleNextTrack({ shouldNavigateToPlayer: false }); },
+        previous: () => { void handlePrevTrack({ shouldNavigateToPlayer: false }); },
         seek: position => {
             if (seekDuringTransitionRef.current(position)) return;
             if (audioRef.current) { audioRef.current.currentTime = position; currentTime.set(position); }
@@ -1722,6 +1805,8 @@ export default function App() {
         duration,
         activeAudio: audioRef.current,
         songKey: currentSong ? getPlaybackSongKey(currentSong) : undefined,
+        playbackRoute: usePlaybackStore(state => state.playbackRoute),
+        hasExternalSong: Boolean(currentSong && omni.canPlayExternally(currentSong)),
     });
     // 播放页空闲时连指针一起隐藏。复用控制栏的自动隐藏时钟（3 秒无鼠标移动），不新开计时器：
     // 只有「自动隐藏」模式下才成立，`always-hidden` 是常驻隐藏、没有唤回时机，不参与。
@@ -2113,6 +2198,11 @@ export default function App() {
         return true;
     };
     const seekMainAudio = useCallback((time: number) => {
+        if (isExternalRoute()) {
+            seekExternalPlayback(time);
+            void publishStagePlayerPlaybackUpdate();
+            return;
+        }
         // A seek is a statement that playback should go on, same as it is on a paused track. If a
         // pause is still fading out, take it back (the audio never stopped) so the pending pause
         // cannot land after the seek.
@@ -2126,12 +2216,13 @@ export default function App() {
         if (audioRef.current) {
             audioRef.current.currentTime = time;
             if (audioRef.current.paused) {
-                void audioRef.current.play();
-                setPlayerState(PlayerState.PLAYING);
+                // A source can still be resolving when a stage seek arrives.
+                // Use the same readiness, intent and decoder error handling as Play.
+                void resumePlayback().catch(() => undefined);
             }
             void publishStagePlayerPlaybackUpdate();
         }
-    }, [publishStagePlayerPlaybackUpdate]);
+    }, [publishStagePlayerPlaybackUpdate, resumePlayback]);
 
     const handleMonetLyricLineSeek = useCallback((lyricTimeSec: number) => {
         if (isNowPlayingControlDisabled) {
@@ -2261,6 +2352,7 @@ export default function App() {
         playSong,
         navigateToPlayer,
         onCloseSearch: closeSearchView,
+        onNavigateHome: navigateToHome,
         navigateToLattice,
         togglePlayback: togglePlay,
         nextTrack: () => { void handleNextTrack({ shouldNavigateToPlayer: false }); },
@@ -2401,6 +2493,7 @@ export default function App() {
         get playQueue() { return nativeQueueHandlersRef.current.playQueue; },
         onPlaySong: (song, queue) => nativeQueueHandlersRef.current.onPlaySong(song, queue),
         onRemoveSong: index => nativeQueueHandlersRef.current.onRemoveSong(index),
+        onSongOperations: (song, remove) => { openSongOperations(song, useAppViewStore.getState().view === 'player' ? 'player' : 'home', remove); },
         onMoveSongToNext: index => nativeQueueHandlersRef.current.onMoveSongToNext(index),
         onMoveSongToEnd: index => nativeQueueHandlersRef.current.onMoveSongToEnd(index),
         onMoveSong: (from, to) => nativeQueueHandlersRef.current.onMoveSong?.(from, to),
@@ -2428,7 +2521,7 @@ export default function App() {
     const stableNativeToolsHandlers = useMemo<NativeToolsHandlers>(() => ({
         seek: seconds => nativeSeekRef.current(seconds),
         like: () => nativeLikeRef.current(),
-        switchQuality: (quality: 'standard' | 'high' | 'lossless' | 'hires') => {
+        switchQuality: quality => {
             useAudioToolsStore.getState().switchQuality(quality);
         },
         lyrics: {
@@ -2460,6 +2553,7 @@ export default function App() {
     const playerViewMode = usePlayerViewModeStore(state => state.mode);
     const playerViewDetour = usePlayerViewModeStore(state => state.detour);
     const playerStageTransition = usePlayerViewModeStore(state => state.stageTransition);
+    const playerStagePreparing = usePlayerViewModeStore(state => state.preparingStage);
     const minimalStageActive = playerViewMode === 'minimal' && !playerViewDetour;
 
     // 进入舞台先让控制栏可见：原版规则是"出现 → 3 秒自动隐藏 → 点空白唤出"。
@@ -2583,8 +2677,7 @@ export default function App() {
     const wallHandoffSession = useWallHandoffStore(state => state.session);
     const wallHandoff = resolveWallHandoffPresentation(wallHandoffSession);
 
-    const padControlsWindow=useMediaQuery('(min-width:840px)');
-    const keepNativeControlsMounted=PREHIDE_COMPOSE_CHROME&&padControlsWindow&&isSettingsModalOpen;
+    const keepNativeControlsMounted=PREHIDE_COMPOSE_CHROME&&isSettingsModalOpen;
     const { shouldKeepHomeMounted, shouldShowHomeSurface, shouldRevealHomeSurface } = buildHomeSurfacePresentation({
         keepNativeControlsMounted,
         currentView,
@@ -2608,6 +2701,7 @@ export default function App() {
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const mainStageActive = useMainStageActive();
     const nativeStagePresentation = useNativeStagePresentation(currentView === 'player' && (!PREHIDE_COMPOSE_CHROME || !isSettingsModalOpen), mainStageActive, visualizerRendererModel);
+    const stageStartup = useLyricStageStartup(visualizerRendererModel.mode);
     // The minimal stage replaces the visualizer on the player surface: leaving the renderer unmounted
     // is what keeps the mode cheap — its GPU scenes and shaders are not merely hidden, they are gone.
     // Everything else about the pipeline (deck, clock, lyrics, MediaSession) is untouched.
@@ -2630,6 +2724,7 @@ export default function App() {
     // the progress bar, the duration, the queue, or the player state.
     const renderAudioDeck = (deck: AutomixDeckId, register: (element: HTMLAudioElement | null) => void) => (
         <audio
+            data-main-playback-deck={deck}
             key={deck}
             ref={register}
             src={playbackDeck.suppressBrowserSource?undefined:automix.deckSrc(deck)}
@@ -2704,6 +2799,7 @@ export default function App() {
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
                 if (!e.currentTarget.ended) {
+                    cancelAutomaticContinuation();
                     setPlayerState(PlayerState.PAUSED);
                 }
             }}
@@ -2902,6 +2998,7 @@ export default function App() {
                         audioElement, failedSrc, song: currentSong, recoverOnlinePlaybackSource, skipAfterPlaybackFailure,
                         playbackGeneration: playbackGenerationRef.current,
                         autoplay: (!audioElement.paused && !audioElement.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                        setStatusMsg,
                     });
                     return;
                 }
@@ -2984,13 +3081,13 @@ export default function App() {
                 className={`absolute inset-0 z-0${shouldHidePlayerCursor ? ' cursor-auto-hidden' : ''}`}
                 data-testid="player-visual-surface"
                 data-stage-detour={playerViewDetour || stageHeldForExit || undefined}
-                data-stage-motion={playerStageTransition === 'idle' ? undefined : playerStageTransition}
+                data-stage-motion={playerStagePreparing || playerStageTransition === 'idle' ? undefined : playerStageTransition}
                 data-library-backdrop-blur={blursVisualizerBackdrop || undefined}
                 style={{...visualizerBackdropStyle(blursVisualizerBackdrop),...(PREHIDE_COMPOSE_CHROME && currentView !== 'player' ? {visibility:'hidden',pointerEvents:'none'} : {})}}
                 onClick={handleContainerClick}
             >
                 <PlayerBottomBarLayoutContext.Provider value={currentView === 'player'}>
-                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : visualizerRendererModel)} />}
+                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : visualizerRendererModel)} {...stageStartup} />}
                 </PlayerBottomBarLayoutContext.Provider>
             </div>
 
@@ -3042,6 +3139,7 @@ export default function App() {
 
             {/* Mounted here rather than inside the panel that used to own it: the picker answers a
                 question about the current song, and a shortcut has to reach it with the panel shut. */}
+            <SongOperationsHost onEnqueue={addOnlineSongToQueue} onOpen={navigateToCollection} />
             <AddToPlaylistHost
                 isDaylight={isDaylight}
                 localPlaylists={localPlaylists}
@@ -3090,6 +3188,7 @@ export default function App() {
             />
             <UserGuideModal theme={theme} />
             <PlaybackEntryViewPrompt theme={theme} />
+            <TrackEndCountdownHost enabled={stageTrackPillOnScreen && nextUpTrack !== null} duration={displayDuration} />
 
         </AppShell>
     );

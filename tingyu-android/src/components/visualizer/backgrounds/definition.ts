@@ -81,6 +81,7 @@ export interface VisualizerBackgroundActions {
 }
 
 export interface VisualizerBackgroundRenderProps {
+    monetImageFramingEnabled?: boolean;
     config?: VisualizerBackgroundConfig;
     theme: Theme;
     isDaylight: boolean;
@@ -93,6 +94,7 @@ export interface VisualizerBackgroundRenderProps {
 }
 
 export interface VisualizerBackgroundSettingsProps {
+    monetImageFramingEnabled?: boolean;
     config?: VisualizerBackgroundConfig;
     actions?: VisualizerBackgroundActions;
     t: (key: string) => string;

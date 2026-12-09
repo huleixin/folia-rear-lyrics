@@ -1,8 +1,8 @@
 # Project Skills
 
 云端日志排查：用户要求检查云端日志、最近 Bug、播放失败、闪退或验证修复时，先遵循
-[docs/CLOUD-FEEDBACK-WORKFLOW.md](docs/CLOUD-FEEDBACK-WORKFLOW.md)。默认运行
-python tools/feedback.py pull --hours 24 和 summary，只读凭据由本机系统安全存储提供。
+[docs/CLOUD-FEEDBACK-WORKFLOW.md](docs/CLOUD-FEEDBACK-WORKFLOW.md)。默认先运行 `python tools/feedback.py handoff`，再运行 `python tools/feedback.py pull-new`，随后根据本轮新证据和既存待办复核交接。
+只读凭据由本机系统安全存储提供。手动 `pull --id/--version/--issue/--hours` 独立于增量进度。
 反馈 API 优先使用 https://feedback.20262000.xyz；固定备用入口为
 https://tingyu-feedback-api.2473297053.workers.dev，两者使用同一个 Worker、D1 和私有 R2。
 工具仅在只读网络请求失败时尝试一次备用入口；不跟随重定向，不自动重放管理写入。
@@ -13,6 +13,14 @@ https://tingyu-feedback-api.2473297053.workers.dev，两者使用同一个 Worke
 反馈上传失败参见 [docs/FEEDBACK-STABILITY-P0-20261114.md](docs/FEEDBACK-STABILITY-P0-20261114.md)。
 先读取复制的安全错误详情；需要且已授权时用 tools/feedback_tail.py 有界脱敏追踪。
 1.5.44-feedback-test.1是独立预发布，不得自动升为正式版或更新稳定渠道。
+
+反馈接力使用受保护的本机索引和源码路径认领。先检查 HEAD、未提交内容和所有未解除认领；
+新会话由记录的所有者接续，其他 AI 通过交接接管，先核对工作区。手机版所有常规开发、Bug 修复、构建及发布统一在 `D:\tingyu\source\tingyu-repo\tingyu-android` 主工作区进行，严禁擅自新建 worktree；确需并行隔离时须先获开发者明确授权，合并前核对代码归属及测试。
+LX（洛雪）专属导入、脚本、解析、兼容和播放问题仅收集归组，永久排除自动修复。非 LX 独立证据支持的公共根因可另行建组。
+首次基线以 1.5.105 的最后一条真实服务端记录为锚，跨版本回补。常规同步成功提交后才更新复合检查点。
+按优先级及证据挑 3～5 项或更少，保留原有播放器转场、跟手手势、底部导航、歌词舞台、Media3 与 Compose/WebView 归属。
+问题认领、验证和轮次记录只修改私有索引，禁止写生产反馈状态、部署 Worker、修改 D1 或发布 APK。
+
 
 软件内更新与开发者管理中心：当涉及版本打包、CNB 分发、候选版本准备、更新策略、紧急解除强制更新、下载节点巡检、官方下载次数同步、轻量化匿名运营统计或开发者管理中心维护时，先阅读
 [docs/DEVELOPER-CONSOLE-ARCHITECTURE.md](docs/DEVELOPER-CONSOLE-ARCHITECTURE.md)、
@@ -117,9 +125,60 @@ skill 只负责地图和编译器都推不出来的东西：口头术语到名�
 
 ## 三通道永久隔离铁律（`stable` / `testing` / `private_beta`）
 
+### private_beta 个人内测交付规则（2026-12-01 起永久执行）
+
+个人内测执行：源码排查 → 根因分析 → 最小必要修复 → 编译 → 相关自动化测试 → 必要运行抽样 → 提升版本号 → 原签名 Release APK → 上传并激活 private_beta → 用户真机验收。
+
+编译及相关必要测试通过、APK 正式签名正确、可安装启动，且无已知严重数据损坏、安装失败、启动崩溃等阻断风险后，应完成已获授权的个人内测交付。模拟器无法复现、录屏不可靠，或动画/流畅度/兼容性及真机体验无法完整验证时，明确标记「待用户真机验证」并继续构建、发布；不得因缺少动画视觉证据长期阻塞或以无内测包结束任务。允许交付待验证修复，但不得宣称已彻底修复。
+
+不要求全量模拟器遍历、反复录屏、逐帧分析、穷举页面或重复无关测试。此门槛仅适用于 private_beta，不降低 stable 严格验收标准，不扩大发布授权；必须使用原签名，不改 stable/testing 策略，不公开内测 APK。
+
+### stable 已完成真机验收后的发布流程
+
+用户已完成真机验收并明确要求发布指定正式版本时，直接进入发布流程，复用符合要求的原签名 APK。仅核对版本、包名、签名、安装启动与升级兼容性、构建对应源码和 Git 标签、更新文案与策略、线上下载和更新完整性；已有证据可复用。不重复模拟器功能测试、页面遍历、截图或视觉验收。构建产物与用户验收版本存在实质性代码差异时，仅检查受影响部分。保留正式发布审核及渠道隔离。
+
 任何 AI 会话、发布脚本（`tools/release-cli.mjs`）或服务端接口（`feedback-server/`）均必须严格遵守以下不可突破的三通道隔离规则：
 
 1. **`stable`（正式稳定通道）**：仅发布经本人明确确认的正式稳定版本，使用公开 CNB/GitHub 下载节点；严禁暴露 `/api/beta/download` 私有下载凭据，严禁因内测版本通过自动发布至 `stable`。
 2. **`testing`（旧版迁移通道）**：永久退出真实内测版本分发，仅用于承接 `<= v1.5.83` 等旧版测试通道用户迁移至已正式发布的 `stable` 版本。禁止向 `testing` 上传或发布任何尚未正式发布的内测版本，禁止引用 `private_beta` 策略或 R2 私有下载地址；禁止直接删除旧 `testing` 接口。
 3. **`private_beta`（私有内测通道）**：仅面向通过邀请码授权的开发者及受邀设备，使用独立的 D1 策略、版本历史及受保护 R2 下载票据（`/api/beta/download`）。发布 `private_beta` 时严禁修改 `stable` 与 `testing` 策略，严禁同步至任何公开 CNB/GitHub 节点或静态清单。
 4. **发布脚本与服务端强约束**：`release-cli.mjs` 与 `feedback-server/src/releases.mjs` 已内置跨通道校验与前后一致性断言；未经授权的跨通道操作必须直接拒绝并中止。
+
+---
+
+## 全局 UI 品质与公共组件规范（强约束）
+
+后续任何新增页面、弹窗或控件调整，必须**先读并严格遵守同一套规范**：[docs/ui-system/TINGYU_DESIGN_SYSTEM.md](docs/ui-system/TINGYU_DESIGN_SYSTEM.md)、[docs/ui-system/UI_DEVELOPMENT_RULES.md](docs/ui-system/UI_DEVELOPMENT_RULES.md) 与 [docs/ANDROID-PAGE-OWNERSHIP.md](docs/ANDROID-PAGE-OWNERSHIP.md)，严禁局部页面自行发明新视觉风格。
+
+1. **主题与语义色彩强制兼容**：
+   - Compose 侧一律从 `InterfacePalette` / `TyPanelTheme` / `settingsFlowTheme()` 获取颜色；主按钮底色使用 `palette.button`，前景使用 `palette.onAccent`（危险动作使用 `theme.danger` + `Color.White`）。
+   - Web 侧一律使用 `tingyuTokens.css`（`--ty-*`）与 `interfaceSemantic.css`（`--if-*`）。
+   - 必须同时兼容经典、冰川、深浅色、自定义主题及 AI 配色，**严禁在公共组件或业务页面硬编码单一主题颜色**（如写死灰白按钮或固定 `sky-500`）。
+2. **视觉层级与字重收敛**：
+   - 层级梯次：一级页标题 Bold（`27–32sp`）、二级顶栏标题 Bold（`22sp`）、板块标题 Bold（`18sp`）、设置分组头 `13sp SemiBold`（`palette.settingsGroup`）、歌曲名与设置项主标题 `14.5–15sp SemiBold`、副标题与提示说明 `12sp`（`PageMuted` / `theme.muted`）。
+   - **禁止新增 `550`/`650` 非标准字重**及低于 `12sp` 的主次说明文本；主功能/确认按钮必须使用高对比实心语义填充，禁止用半透细边框胶囊替代主确认按钮或用带右箭头的 `SettingsAction` 充当表单提交按钮。
+3. **图标尺寸与克制配色**：
+   - Compose 统一使用 `PageIcon`（`2f` 描边），Web 统一使用 `lucide-react`：顶栏返回与导航操作 `22dp`（触控区 `≥44dp`）、列表前导图标 `19dp`、列表尾部 chevron 与展开指示 `16dp`。
+   - 仅允许对分组索引、热搜标记、当前激活态与危险操作克制使用单主题强调色/危险色，**禁止彩虹式多色图标或过度高饱和点缀**。
+4. **容器精简与圆角/边框统一**：
+   - 卡片圆角统一 `16dp`（弹窗 `20dp`、`DialogButton`/`TyPrimaryButton` `12–13dp`、筛选胶囊 `999dp`）；拒绝多层嵌套卡片与重复 `1dp` 网格框，分组容器与布局卡片默认使用轻量底色和组内细分隔线。输入焦点、浮层轮廓和分隔线使用各自的语义色。
+5. **公共组件强制复用与保留边界**：
+   - 设置二级页必须复用 `SettingsFlowPage` + `TySettings`（`SettingsGroup`/`SettingsItem`/`SettingsSwitch`/`SettingsSelect`/`SettingsSlider`/`SettingsInput`/`SettingsAction`/`SettingsDialog`）；动作列表/确认/输入浮层统一经 `OperationPanel` → `TyPanel` 渲染；目录与歌曲列表复用 `NativePageRow` / `MediaDetailTrack`；Web 弹层复用 `ThemedDialog` / `ConfirmDialog` / `TextInputDialog`。
+   - **禁止改动**推荐/资料库/搜索/设置的页面布局与信息架构，禁止改变播放器、歌词舞台、浮岛、归屿底栏的特色设计与动画，并必须同步验证手机与平板双端适配。
+
+## 设置页与公共状态的精修约束
+
+- 设置行和快捷入口使用无背景的统一尺寸普通图标，不再为每个图标重复包裹机械圆形底。设置分组通过标题、留白、细分隔线和轻量容器建立层级。
+- 设置列表项的主标题、副标题、图标、尾部指示和触控间距统一复用现有公共规范。设置分组容器可使用 12dp 轻量圆角。分组内部优先用列表行、留白和轻量分隔线，常态省略外描边。
+- 平台和分类筛选共用 `NativePageColors` 的 `choiceSurface` / `choiceInk` 与 `NativePageDesign.FilterPillHeight`。设置选项复用同一填充和文字语义，并用勾选标识。未选中、禁用和按压状态各自保留。不得通过全局加粗或统一提高饱和度制造层级。
+- 普通功能图标优先复用 PageIcon 与既有图标映射，统一尺寸、描边和文字间距。导航、播放、品牌和特色功能图标可保留合理差异。
+- 所有新增页面优先复用既有主题、排版、搜索框、设置行、列表、按钮、弹窗和图标。新增交互先扩展现有组件。自定义主题与 AI 配色从统一主题引擎映射。
+- 修改前确认实际路由与绘制组件。Android 原生页用冰川浅色关键场景前后截图验收，并抽样验证深色、经典、自定义主题和独立平板布局。
+
+---
+
+## 跨 AI 共享专项 Skills 与总入口引用
+
+- 仓库级唯一总规范入口位于 [`../AGENTS.md`](../AGENTS.md)（同时覆盖 `CLAUDE.md`、`GEMINI.md`）。
+- 八大项目级通用专项 Skills（性能、UI、架构、歌词背屏、反馈、构建发布、交接、车机）统一位于 [`../.agents/skills/`](../.agents/skills/)（Claude Code 映射位于 [`../.claude/skills/`](../.claude/skills/)）；本目录下的 `skills/`（13 个细粒度前端/代码地图/归属/发布技能）继续保留并与八大专项协同触发。
+- 跨 AI 工程文档与最新交接位于 [`../docs/development/`](../docs/development/)。

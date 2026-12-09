@@ -24,7 +24,7 @@ export class UnifiedLibrary {
     constructor(private reader: LibraryReader, private timeoutMs = 15_000) {}
 
     async page(providerId: string, resource: LibraryResource, options: {
-        offset?: number; limit?: number; signal?: AbortSignal;
+        offset?: number; limit?: number; signal?: AbortSignal; refresh?: boolean;
     } = {}): Promise<LibraryPageState> {
         const offset = Math.max(0, Math.floor(options.offset || 0));
         const limit = Math.min(100, Math.max(1, Math.floor(options.limit || 50)));
@@ -48,7 +48,7 @@ export class UnifiedLibrary {
                 const result = await this.reader.read(providerId, scope.userId!, resource, limit, offset);
                 if (!current()) throw cancelled();
                 return result;
-            }, controller.signal);
+            }, controller.signal, options.refresh);
             if (!current() || options.signal?.aborted) throw cancelled();
             const seen = new Set<string>();
             const items = page.items.filter(item => {

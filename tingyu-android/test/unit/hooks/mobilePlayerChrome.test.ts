@@ -34,7 +34,7 @@ function Probe({ enabled, player = true }: { enabled: boolean; player?: boolean 
 }
 const hidden = () => host.querySelector('output')!.getAttribute('data-hidden');
 
-describe('one owner for Android mobile player visibility', () => {
+describe('legacy desktop reveal policy and mobile owner resolution', () => {
     it('keeps mobile controls visible with the switch off despite the saved classic auto-hide setting', () => {
         act(() => root.render(h(Probe, { enabled: false })));
         act(() => vi.advanceTimersByTime(9000));

@@ -1,5 +1,3 @@
-import { appendUniqueByKey } from '../model/collectionPaging';
-
 // src/library/core/services/onlineCollectionSync.ts
 // Background paging for large online collections (GridView fills the rest after the first page).
 // (Moved from components/folia-grid: the paging loop is collection IO, not grid presentation.)
@@ -29,7 +27,7 @@ export type CollectionSyncOptions<T> = {
     getKey: (item: T) => string;
     /** Checked after every await; a newer sync or an unmount makes the old one stop quietly. */
     isCancelled: () => boolean;
-    onPage: (items: T[], offset: number, hasMore: boolean) => void;
+    onPage: (items: T[], offset: number, hasMore: boolean, total?: number) => void;
     wait?: (ms: number) => Promise<void>;
     retryDelaysMs?: readonly number[];
 };
@@ -37,13 +35,10 @@ export type CollectionSyncOptions<T> = {
 /** 打开时先取的那一页；够首屏铺满，又不至于让大歌单的首次请求太慢。 */
 export const ONLINE_COLLECTION_FIRST_PAGE_SIZE = 150;
 /** 后台补页每次取的条数。 */
-export const ONLINE_COLLECTION_BACKGROUND_PAGE_SIZE = 1000;
+export const ONLINE_COLLECTION_BACKGROUND_PAGE_SIZE = 300;
 
 export const COLLECTION_SYNC_PAGE_INTERVAL_MS = 100;
 export const COLLECTION_SYNC_RETRY_DELAYS_MS = [500, 1500, 4000] as const;
-// 只在拿不到 total 时兜底；拿得到 total 时 offset 严格递增，本身就会收敛。
-const MAX_PAGES = 1000;
-
 const defaultWait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 class SyncCancelled extends Error {}
@@ -73,12 +68,22 @@ export const syncRemainingCollectionPages = async <T>(
     options: CollectionSyncOptions<T>,
 ): Promise<CollectionSyncResult<T>> => {
     const wait = options.wait ?? defaultWait;
-    const { total } = options;
-    let items = options.initialItems;
+    let total = options.total;
+    const items: T[] = [];
+    const seen = new Set<string>();
+    const append = (batch: T[]) => {
+        for (const item of batch) {
+            const key = options.getKey(item);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            items.push(item);
+        }
+    };
+    append(options.initialItems);
     let offset = options.startOffset;
+    const interrupted = (message: string): CollectionSyncResult<T> => ({ status: 'failed', items, offset, error: new Error(message) });
 
-    for (let pageIndex = 0; pageIndex < MAX_PAGES; pageIndex++) {
-        if (total !== undefined && offset >= total) break;
+    for (;;) {
 
         await wait(COLLECTION_SYNC_PAGE_INTERVAL_MS);
         if (options.isCancelled()) return { status: 'cancelled', items, offset };
@@ -93,18 +98,21 @@ export const syncRemainingCollectionPages = async <T>(
             return { status: 'failed', items, offset, error };
         }
         if (options.isCancelled()) return { status: 'cancelled', items, offset };
-        if (page.items.length === 0) break;
-
+        if (Number.isSafeInteger(page.total) && page.total! >= 0) total = page.total;
+        if (!Number.isSafeInteger(page.nextOffset) || page.nextOffset < offset ||
+            (page.nextOffset === offset && (page.hasMore || page.items.length > 0))) {
+            return interrupted(`歌单分页游标未前进（${offset}）`);
+        }
         const previousLength = items.length;
-        const previousOffset = offset;
-        items = appendUniqueByKey(items, page.items, options.getKey);
-        offset = Math.max(offset, page.nextOffset);
-        options.onPage(items, offset, page.hasMore);
-
-        if (!page.hasMore || offset <= previousOffset) break;
-        // 没有 total 时，一整页都是旧条目通常说明上游忽略了 offset，继续翻只会原地打转。
-        if (total === undefined && items.length === previousLength) break;
+        append(page.items);
+        if (page.hasMore && total === undefined && items.length === previousLength) {
+            return interrupted(`平台重复返回相同歌单内容（${offset}）`);
+        }
+        offset = page.nextOffset;
+        const short = !page.hasMore && total !== undefined && offset < total;
+        if (items.length !== previousLength || page.hasMore) options.onPage(items.slice(), offset, page.hasMore || short, total);
+        if (options.isCancelled()) return { status: 'cancelled', items, offset };
+        if (short) return interrupted(`平台标注 ${total} 首，当前只读取到第 ${offset} 首`);
+        if (!page.hasMore) return { status: 'complete', items, offset };
     }
-
-    return { status: 'complete', items, offset };
 };

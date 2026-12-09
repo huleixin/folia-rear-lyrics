@@ -174,6 +174,12 @@ export function validateUpdateManifestStructure(manifest) {
     if (typeof manifest.releaseNotes !== 'string') {
         return { ok: false, error: 'invalid_release_notes' };
     }
+    if (manifest.richNotes !== undefined && manifest.richNotes !== null) {
+        const richCheck = validateRichTextDoc(manifest.richNotes);
+        if (!richCheck.ok) {
+            return { ok: false, error: `invalid_rich_notes:${richCheck.error}` };
+        }
+    }
     if (!Number.isInteger(manifest.publishedAtEpochMs) || manifest.publishedAtEpochMs <= 0) {
         return { ok: false, error: 'invalid_published_at' };
     }
@@ -357,4 +363,161 @@ export function evaluateClientUpdateDecision({
         return { mode: 'optional_update', reason: 'newer_version_available' };
     }
     return { mode: 'none', reason: 'up_to_date' };
+}
+
+export const ALLOWED_RICH_TEXT_COLORS = new Set(['default', 'accent', 'muted', 'danger', 'success', 'warn']);
+export const ALLOWED_ANNOUNCEMENT_KINDS = ['notice', 'donation', 'feature', 'maintenance'];
+export const ALLOWED_ANNOUNCEMENT_SCOPES = ['all', 'stable', 'private_beta', 'version_range', 'specific_beta_devices'];
+export const ALLOWED_ANNOUNCEMENT_FREQ_CAPS = ['once_per_device', 'once_per_day', 'center_only'];
+export const ALLOWED_BUTTON_ACTIONS = ['close', 'open_donate', 'open_qr', 'open_url', 'open_center', 'open_route'];
+
+function validateRichRuns(runs) {
+    if (!Array.isArray(runs) || runs.length > 64) return { ok: false, error: 'invalid_runs' };
+    for (const run of runs) {
+        if (!run || typeof run !== 'object') return { ok: false, error: 'invalid_run_item' };
+        if (typeof run.text !== 'string' || run.text.length > 4000) return { ok: false, error: 'invalid_run_text' };
+        if (run.color !== undefined && run.color !== '' && !ALLOWED_RICH_TEXT_COLORS.has(run.color) && !/^#[0-9a-fA-F]{6}$/.test(run.color)) {
+            return { ok: false, error: 'invalid_run_color' };
+        }
+        if (run.link !== undefined && run.link !== '') {
+            if (typeof run.link !== 'string' || !run.link.startsWith('https://') || run.link.length > 512) {
+                return { ok: false, error: 'invalid_run_link' };
+            }
+        }
+    }
+    return { ok: true };
+}
+
+/**
+ * 校验结构化富文本文档（零 HTML/JS，仅允许受控排版块）。
+ */
+export function validateRichTextDoc(doc) {
+    if (!doc || typeof doc !== 'object') return { ok: false, error: 'invalid_rich_doc' };
+    if (doc.schemaVersion !== 1) return { ok: false, error: 'invalid_rich_schema_version' };
+    if (!Array.isArray(doc.blocks) || doc.blocks.length > 80) return { ok: false, error: 'invalid_rich_blocks' };
+    for (const block of doc.blocks) {
+        if (!block || typeof block !== 'object') return { ok: false, error: 'invalid_rich_block' };
+        switch (block.type) {
+            case 'heading': {
+                if (block.level !== 1 && block.level !== 2) return { ok: false, error: 'invalid_heading_level' };
+                const rc = validateRichRuns(block.runs);
+                if (!rc.ok) return rc;
+                break;
+            }
+            case 'paragraph': {
+                const rc = validateRichRuns(block.runs);
+                if (!rc.ok) return rc;
+                break;
+            }
+            case 'callout': {
+                if (block.tone && !['info', 'accent', 'warn'].includes(block.tone)) {
+                    return { ok: false, error: 'invalid_callout_tone' };
+                }
+                const rc = validateRichRuns(block.runs);
+                if (!rc.ok) return rc;
+                break;
+            }
+            case 'list': {
+                if (!Array.isArray(block.items) || block.items.length > 40) return { ok: false, error: 'invalid_list_items' };
+                for (const item of block.items) {
+                    const rc = validateRichRuns(item);
+                    if (!rc.ok) return rc;
+                }
+                break;
+            }
+            case 'divider':
+                break;
+            case 'image': {
+                if (typeof block.cnbUrl !== 'string' || (!block.cnbUrl.startsWith('https://') && block.cnbUrl !== '')) {
+                    return { ok: false, error: 'invalid_image_cnb_url' };
+                }
+                if (typeof block.cfUrl !== 'string' || (!block.cfUrl.startsWith('https://') && block.cfUrl !== '')) {
+                    return { ok: false, error: 'invalid_image_cf_url' };
+                }
+                if (!block.cnbUrl && !block.cfUrl) return { ok: false, error: 'missing_image_urls' };
+                if (block.sha256 && !/^[a-f0-9]{64}$/.test(block.sha256)) return { ok: false, error: 'invalid_image_sha256' };
+                break;
+            }
+            default:
+                return { ok: false, error: 'unsupported_rich_block_type' };
+        }
+    }
+    return { ok: true };
+}
+
+/**
+ * 将结构化富文本文档安全降级为纯文本（用于兼容旧版客户端 releaseNotes 字段）。
+ */
+export function richTextToPlainText(doc) {
+    if (!doc || !Array.isArray(doc.blocks)) return '';
+    const lines = [];
+    for (const block of doc.blocks) {
+        if (!block) continue;
+        if (block.type === 'heading' || block.type === 'paragraph' || block.type === 'callout') {
+            const text = (block.runs || []).map(r => r?.text || '').join('').trim();
+            if (text) lines.push(text);
+        } else if (block.type === 'list') {
+            (block.items || []).forEach((item, idx) => {
+                const text = (item || []).map(r => r?.text || '').join('').trim();
+                if (text) lines.push(block.ordered ? `${idx + 1}. ${text}` : `• ${text}`);
+            });
+        } else if (block.type === 'divider') {
+            lines.push('---');
+        } else if (block.type === 'image' && block.caption) {
+            lines.push(`[图片: ${String(block.caption).trim()}]`);
+        }
+    }
+    return lines.join('\n\n').trim();
+}
+
+export function validateAnnouncementFeedStructure(feed) {
+    if (!feed || typeof feed !== 'object') return { ok: false, error: 'invalid_feed_object' };
+    if (feed.schemaVersion !== 1) return { ok: false, error: 'unsupported_feed_schema' };
+    if (feed.appId !== TINGYU_APP_ID) return { ok: false, error: 'app_id_mismatch' };
+    if (feed.channel !== 'public' && feed.channel !== 'private_beta') return { ok: false, error: 'invalid_feed_channel' };
+    if (!Number.isInteger(feed.feedRevision) || feed.feedRevision < 1) return { ok: false, error: 'invalid_feed_revision' };
+    if (!Number.isInteger(feed.publishedAtEpochMs) || feed.publishedAtEpochMs <= 0) return { ok: false, error: 'invalid_feed_published_at' };
+    if (!Number.isInteger(feed.expiresAtEpochMs) || feed.expiresAtEpochMs <= feed.publishedAtEpochMs) return { ok: false, error: 'invalid_feed_expires_at' };
+    if (!Array.isArray(feed.items)) return { ok: false, error: 'invalid_feed_items' };
+    for (const item of feed.items) {
+        if (!item || typeof item.id !== 'string' || !item.id.trim()) return { ok: false, error: 'invalid_announcement_id' };
+        if (typeof item.title !== 'string' || !item.title.trim()) return { ok: false, error: 'invalid_announcement_title' };
+        const rc = validateRichTextDoc(item.richContent);
+        if (!rc.ok) return { ok: false, error: `invalid_announcement_rich_content:${rc.error}` };
+    }
+    if (feed.signatureAlgorithm !== UPDATE_SIGNATURE_ALGORITHM) return { ok: false, error: 'unsupported_signature_algorithm' };
+    if (typeof feed.keyId !== 'string' || !feed.keyId.trim()) return { ok: false, error: 'missing_key_id' };
+    if (typeof feed.signature !== 'string' || feed.signature.length < 64) return { ok: false, error: 'missing_signature' };
+    return { ok: true };
+}
+
+export async function signAnnouncementFeed(unsignedFeed, privateKeyJwk, keyId) {
+    const draft = { ...unsignedFeed, signatureAlgorithm: UPDATE_SIGNATURE_ALGORITHM, keyId };
+    delete draft.signature;
+    const canonical = canonicalizeManifestForSigning(draft);
+    const key = await crypto.subtle.importKey('jwk', privateKeyJwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const p1363Sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(canonical));
+    const signedFeed = { ...draft, signature: bytesToBase64(p1363ToDer(new Uint8Array(p1363Sig))) };
+    const check = validateAnnouncementFeedStructure(signedFeed);
+    if (!check.ok) throw new Error(`announcement_feed_validation_failed:${check.error}`);
+    return signedFeed;
+}
+
+export async function verifyAnnouncementFeed(feed, trustedSpkiByKeyId) {
+    const structCheck = validateAnnouncementFeedStructure(feed);
+    if (!structCheck.ok) return structCheck;
+    const spkiBase64 = trustedSpkiByKeyId?.[feed.keyId];
+    if (!spkiBase64) return { ok: false, error: 'untrusted_key_id' };
+    try {
+        const key = await crypto.subtle.importKey('spki', base64ToBytes(spkiBase64), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+        const valid = await crypto.subtle.verify(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            key,
+            derToP1363(base64ToBytes(feed.signature)),
+            new TextEncoder().encode(canonicalizeManifestForSigning(feed)),
+        );
+        return valid ? { ok: true } : { ok: false, error: 'invalid_signature' };
+    } catch {
+        return { ok: false, error: 'signature_verification_error' };
+    }
 }

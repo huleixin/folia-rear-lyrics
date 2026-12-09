@@ -56,7 +56,7 @@ const VisualizerMachi: React.FC<VisualizerMachiProps> = (props) => {
         songAlbum,
         isPlayerChromeHidden = false,
         hideTranslationSubtitle = false,
-        subtitleContentMode, showSubtitleTranslation,
+        subtitleContentMode, subtitleOverlayLayout, showSubtitleTranslation,
         subtitleTheme,
         subtitleFontScale,
         subtitleOverlayOpacity,
@@ -243,6 +243,7 @@ const VisualizerMachi: React.FC<VisualizerMachiProps> = (props) => {
                 isPlayerChromeHidden={isPlayerChromeHidden}
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
                 showSubtitleTranslation={showSubtitleTranslation}
             />
         </VisualizerShell>

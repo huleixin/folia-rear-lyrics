@@ -1,4 +1,4 @@
-import StartupDiagnosticsControl from './StartupDiagnosticsControl';
+import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
 import AndroidAppUpdateCard from './AndroidAppUpdateCard';
 import {useFeedbackNavigation} from '../../services/feedback/navigation';
 import React, { useState } from 'react';
@@ -174,13 +174,31 @@ const SettingsHelpActions: React.FC<SettingsHelpActionsProps> = ({
     );
 
     // Android keeps update check, release history, open-source licenses, and feedback unified in the About page.
-    if (isAndroidNativeRuntime()) return <div className="space-y-3" data-settings-style='{"gap":10}' data-settings-layout="column"><AndroidAppUpdateCard />{feedbackCard}{feedbackLayer}</div>;
+    if (isAndroidNativeRuntime()) return <div className="space-y-3" data-settings-style='{"gap":10}' data-settings-layout="column">
+        <AndroidAppUpdateCard />
+        <div data-settings-anchor="helpDiagnostics" data-settings-layout="column" data-settings-style='{"gap":10}'>
+            {feedbackCard}
+        </div>
+        <button type="button" data-settings-anchor="performanceEntry" data-settings-layout="row"
+            data-settings-style='{"align":"center","gap":12,"radius":16,"padding":[16,14,16,14],"tone":"text","fill":true}'
+            onClick={() => useSettingsModalStore.getState().pushSettingsDestination({
+                initialTab:'options', initialSubview:'general', catalogPage:undefined, catalogCategory:undefined,
+                catalogScopes:['performanceDiagnostics'], catalogFocusScope:'performanceDiagnostics', catalogTitle:'性能诊断',
+            })}>
+            <Activity size={19} aria-hidden="true" />
+            <span data-settings-layout="column" data-settings-style='{"grow":true}'>
+                <span data-settings-style='{"font":14,"weight":600}'>全局性能诊断</span>
+                <span data-settings-style='{"font":12,"tone":"muted"}'>检测卡顿、渲染性能与页面响应</span>
+            </span>
+            <ChevronRight size={17} aria-hidden="true" />
+        </button>
+        {feedbackLayer}
+    </div>;
 
     return (
         <>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-settings-style='{"columns":1,"gap":12}' data-settings-layout="grid">
             <div className="sm:col-span-2" data-settings-layout="column">{feedbackCard}</div>
-            <StartupDiagnosticsControl/>
             {releaseNotes}
             <button
                 type="button"

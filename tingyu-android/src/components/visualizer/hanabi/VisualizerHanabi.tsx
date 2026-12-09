@@ -47,6 +47,7 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning?: Hanabi
         hideTranslationSubtitle = false,
         showSubtitleTranslation = true,
         subtitleContentMode,
+        subtitleOverlayLayout,
         subtitleTheme,
         subtitleFontScale,
         subtitleOverlayOpacity,
@@ -206,6 +207,7 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning?: Hanabi
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 showSubtitleTranslation={showSubtitleTranslation}
                 subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
             />
         </VisualizerShell>
     );

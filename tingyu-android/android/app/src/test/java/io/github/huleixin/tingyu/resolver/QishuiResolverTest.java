@@ -27,6 +27,16 @@ import org.junit.Test;
  * （host v95-…365yg.com）—— 这正是 url_player_info 兜底路径必须存在的原因。
  */
 public class QishuiResolverTest {
+    @Test public void readsMirroredDeviceIdentityAndRejectsExpiredSessionWithoutBrowser() throws Exception {
+        JSONObject current = new JSONObject(QishuiResolver.playbackSession(
+            "{\"ticket\":\"test-current\",\"expiresAt\":200}", "test-device", "{\"ticket\":\"old\"}", 100));
+        assertEquals("test-current", current.optString("ticket"));
+        assertEquals("test-device", current.optString("deviceId"));
+        JSONObject expired = new JSONObject(QishuiResolver.playbackSession(
+            "{\"ticket\":\"expired\",\"expiresAt\":80}", "test-device", "{\"ticket\":\"old\"}", 100));
+        assertFalse(expired.has("ticket"));
+        assertEquals("test-device", expired.optString("deviceId"));
+    }
 
     @Test
     public void commonParamsCarryTheCarSdkIdentity() {
@@ -192,5 +202,45 @@ public class QishuiResolverTest {
         SourceResolution result = resolver.resolve(bad, "high");
         assertEquals(SourceResolution.Status.FAILURE, result.status);
         assertTrue(result.reason.contains("no valid media id"));
+    }
+
+    @Test
+    public void protectedFullModelDoesNotMaskUrlPlayerInfoFallback() throws Exception {
+        JSONObject player = new JSONObject()
+            .put("full", new JSONObject()
+                .put("video_model_info", new JSONObject()
+                    .put("url_player_info", "https://vod-luna.douyin.com/?Action=GetPlayInfo")
+                    .put("video_model", new JSONObject()
+                        .put("video_list", new org.json.JSONArray()
+                            .put(new JSONObject()
+                                .put("main_url", "https://v95-test.365yg.com/encrypted.mp4")
+                                .put("video_meta", new JSONObject().put("quality", "lossless").put("bitrate", 892230))
+                                .put("encrypt_info", new JSONObject().put("encrypt", true).put("spade_a", "abc"))))
+                        .toString())));
+        assertTrue(QishuiResolver.protectedFullAudio(player));
+        assertTrue(QishuiResolver.candidatesFromVideoModel(player, "full").isEmpty());
+        assertEquals("https://vod-luna.douyin.com/?Action=GetPlayInfo", QishuiResolver.urlPlayerInfoUrl(player, "full"));
+    }
+
+    @Test
+    public void searchFallbackExtractsMatchingMediaIdPlayerInfo() throws Exception {
+        String searchBody = "{\"data\":{\"result_groups\":[{\"data\":["
+            + "{\"entity\":{\"track\":{\"base_info\":{\"id\":\"111\",\"name\":\"Wrong\"}}}},"
+            + "{\"entity\":{\"track\":{\"base_info\":{\"id\":\"6849420749619382274\",\"name\":\"医生\"},"
+            + "\"player_info\":{\"full\":{\"video_model_info\":{\"url_player_info\":\"https://vod-luna.douyin.com/?Action=GetPlayInfo\"}}}}}}"
+            + "]}]}}";
+        JSONObject found = QishuiResolver.searchPlayerInfoOf(searchBody, "6849420749619382274");
+        assertNotNull(found);
+        assertEquals("https://vod-luna.douyin.com/?Action=GetPlayInfo",
+            QishuiResolver.urlPlayerInfoUrl(found, "full"));
+        assertNull(QishuiResolver.searchPlayerInfoOf(searchBody, "999999"));
+    }
+
+    @Test
+    public void describeIndicatesClientTokenGatewayEvenWhenSignedIn() {
+        QishuiResolver anon = new QishuiResolver("");
+        QishuiResolver signedIn = new QishuiResolver("{\"ticket\":\"t1\",\"guardKey\":\"k1\",\"userId\":\"u1\"}");
+        assertEquals("qishui{client-token}", anon.describe());
+        assertEquals("qishui{signed-in-client-token}", signedIn.describe());
     }
 }

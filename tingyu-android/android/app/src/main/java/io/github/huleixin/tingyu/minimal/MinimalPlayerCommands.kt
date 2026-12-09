@@ -98,6 +98,8 @@ interface MinimalPlayerCommands {
     fun collapse(): Boolean
 
     /** 喜欢 / 取消喜欢当前曲。 */
+    fun songOperations(trackKey: String): Boolean = false
+    fun addToPlaylist(trackKey: String): Boolean = false
     fun like(): Boolean
 
     /** 顺访完整歌词舞台（仍由 WebView 渲染）。 */
@@ -113,6 +115,7 @@ interface MinimalPlayerCommands {
     fun requestQueue(): Boolean
     fun closeQueue(): Boolean
     fun queuePlay(index: Int): Boolean
+    fun queueSongOperations(index: Int, version: Long): Boolean = false
     fun queueRemove(index: Int): Boolean
     fun queueMoveNext(index: Int): Boolean
     fun queueMoveEnd(index: Int): Boolean
@@ -164,6 +167,10 @@ class BridgeMinimalCommands(
     override fun cycleMode(): Boolean = send(MinimalActions.LOOP, 0.0)
     override fun openQueue(): Boolean = send(MinimalActions.QUEUE, 0.0)
     override fun collapse(): Boolean = send(MinimalActions.COLLAPSE, 0.0)
+    override fun songOperations(trackKey: String): Boolean =
+        trackKey.isNotBlank() && send("songOperations:$trackKey", 0.0)
+    override fun addToPlaylist(trackKey: String): Boolean =
+        trackKey.isNotBlank() && send("addToPlaylist:$trackKey", 0.0)
     override fun like(): Boolean = send(MinimalActions.LIKE, 0.0)
     override fun openStage(): Boolean = send(MinimalActions.OPEN_STAGE, 0.0)
     override fun openAudioQuality(): Boolean = send(MinimalActions.AUDIO_QUALITY, 0.0)
@@ -173,6 +180,8 @@ class BridgeMinimalCommands(
     override fun requestQueue(): Boolean = send(MinimalActions.QUEUE_OPEN, 0.0)
     override fun closeQueue(): Boolean = send(MinimalActions.QUEUE_CLOSE, 0.0)
     override fun queuePlay(index: Int): Boolean = send(MinimalActions.QUEUE_PLAY, index.toDouble())
+    override fun queueSongOperations(index: Int, version: Long): Boolean =
+        index in 0..9999 && send("queueSongOperations", version * 1e4 + index)
     override fun queueRemove(index: Int): Boolean = send(MinimalActions.QUEUE_REMOVE, index.toDouble())
     override fun queueMoveNext(index: Int): Boolean = send(MinimalActions.QUEUE_NEXT, index.toDouble())
     override fun queueMoveEnd(index: Int): Boolean = send(MinimalActions.QUEUE_END, index.toDouble())

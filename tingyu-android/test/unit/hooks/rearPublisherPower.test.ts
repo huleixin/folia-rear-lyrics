@@ -12,13 +12,13 @@ import { useRearRuntimeStore } from '@/stores/useRearRuntimeStore';
 // Count actual bridge calls and verify pause/re-enable/cleanup without altering rear clock semantics.
 const native=vi.hoisted(()=>({ getRearLyricsStatus:vi.fn(), getRearLyricsRuntimeState:vi.fn(), publishRearLyricsSnapshot:vi.fn() }));
 vi.mock('@/services/appDatabase',()=>({appDatabase:{appearance_profiles:{get:async()=>undefined}}}));
-vi.mock('@capacitor/core',()=>({Capacitor:{getPlatform:()=> 'android'}}));
+vi.mock('@capacitor/core',()=>({Capacitor:{getPlatform:()=> 'android',isNativePlatform:()=>true},registerPlugin:()=>({})}));
 vi.mock('@/platform/foliaNative',()=>({getFoliaNative:()=>native}));
 vi.mock('@/services/rearLyricsFont',()=>({resolveRearUploadedFont:vi.fn().mockResolvedValue(null)}));
 vi.mock('@/stores/useTypographySettingsStore',()=>({useTypographySettingsStore:(select:(state:unknown)=>unknown)=>select({lyricsCustomFont:null})}));
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 let root:Root,host:HTMLDivElement, enabled:boolean, sleeping:boolean, returnedToSystem:boolean;
-let state:PlayerState, time:number;
+let state:PlayerState, time:number,backend:string;
 const config={activePlaybackContext:'main',stageSource:null,song:{id:'real-track',name:'real-track'},songArtist:'artist'} as unknown as ObsBrowserSourceConfig;
 const audio=()=>({audioPower:0,bands:{bass:0,lowMid:0,mid:0,vocal:0,treble:0},spectrum:[],sentAtMs:Date.now()}) as ObsBrowserSourceAudio;
 const clock=()=>({currentTime:time,duration:100,playerState:state,playbackRate:1,sentAtMs:Date.now(),lyricOffsetMs:0}) as ObsBrowserSourceClock;
@@ -26,8 +26,8 @@ const read=()=>({currentTime:time,playbackRate:1,advancing:state===PlayerState.P
 function Harness({revision=0}:{revision?:number}) { useRearLyricsPublisher(revision?{...config}:config,clock,audio,read);return null; }
 beforeEach(()=>{
     useRearStageAppearanceStore.setState({ready:true,mode:'follow',profile:null});
-    vi.useFakeTimers();vi.clearAllMocks();enabled=false;sleeping=false;returnedToSystem=false;state=PlayerState.PLAYING;time=10;
-    native.getRearLyricsRuntimeState.mockImplementation(async()=>({enabled,sleeping,returnedToSystem}));native.getRearLyricsStatus.mockResolvedValue({enabled:false});
+    vi.useFakeTimers();vi.clearAllMocks();enabled=false;sleeping=false;returnedToSystem=false;backend="shizuku";state=PlayerState.PLAYING;time=10;
+    native.getRearLyricsRuntimeState.mockImplementation(async()=>({enabled,sleeping,returnedToSystem,backendMode:backend}));native.getRearLyricsStatus.mockResolvedValue({enabled:false});
     native.publishRearLyricsSnapshot.mockResolvedValue(undefined);
     host=document.createElement('div');document.body.appendChild(host);root=createRoot(host);
 });
@@ -89,4 +89,10 @@ it('does not sample or send audio during rear sleep and resumes from the current
     sleeping=false;await act(async()=>vi.advanceTimersByTimeAsync(1000));
     expect(native.publishRearLyricsSnapshot.mock.calls.length).toBeGreaterThan(asleep);
     expect(native.publishRearLyricsSnapshot.mock.lastCall?.[0].clock.currentTime).toBe(60);
+});
+
+it('theme mode sparsely publishes while asleep so new appearance is available on wake',async()=>{
+ enabled=true;sleeping=true;backend='theme';await act(async()=>root.render(h(Harness)));await act(async()=>vi.advanceTimersByTimeAsync(4100));
+ expect(native.publishRearLyricsSnapshot.mock.calls.length).toBeLessThanOrEqual(4);expect(native.publishRearLyricsSnapshot.mock.calls.length).toBeGreaterThan(0);
+ await act(async()=>root.render(h(Harness,{revision:1})));await act(async()=>vi.advanceTimersByTimeAsync(0));expect(native.publishRearLyricsSnapshot.mock.lastCall?.[0]).toHaveProperty('config');
 });

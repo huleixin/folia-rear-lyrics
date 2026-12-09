@@ -67,6 +67,14 @@ const { syncNativePlaylist, syncNativePlaylistMode, resetNativePlaylistSyncForTe
 );
 
 describe('nativePlaylistSync', () => {
+    it('retries an identical foreground queue after native discarded its earlier stale anchor',async()=>{
+        const queue=[song('a'),song('b'),song('c')];
+        const request={song:queue[1],queue,loop:'all' as const,shuffle:false,quality:'high' as const};
+        setNativePlaylist.mockImplementationOnce(async payload=>({generation:1,size:payload.tracks.length,stale:true}));
+        await syncNativePlaylist(request);await syncNativePlaylist(request);
+        expect(setNativePlaylist).toHaveBeenCalledTimes(2);
+        expect(lastPlaylist()).toMatchObject({currentKey:'online:qq:b'});
+    });
     it('keeps matching IDs on different providers distinct in the native queue', async () => {
         const queue = [song('same', 'qq'), song('same', 'netease')];
         await syncNativePlaylist({ song: queue[0], queue, loop: 'all', shuffle: false, quality: 'high' });
@@ -82,6 +90,7 @@ describe('nativePlaylistSync', () => {
             const keys=lastPlaylist().tracks.map(item=>item.songKey);
             expect(keys).toEqual(shufflePlayback.recoveryOrder());expect(new Set(keys).size).toBe(10);
             expect(keys.indexOf(getPlaybackSongKey(current))).toBe(7);
+            expect(lastPlaylist()).toMatchObject({currentKey:getPlaybackSongKey(current),historyKeys:keys.slice(0,8),historyCursor:7});
         }finally{shufflePlayback.setEnabled(false)}
     });
     beforeEach(() => {
@@ -91,6 +100,29 @@ describe('nativePlaylistSync', () => {
         playlistCalls.length = 0;
         modeCalls.length = 0;
         resetNativePlaylistSyncForTest();
+    });
+
+    it('keeps the entire sequential order when starting in the middle of a looping queue', async () => {
+        const queue = [song('a'), song('b'), song('c')];
+        await syncNativePlaylist({ song: queue[1], queue, loop: 'all', shuffle: false, quality: 'high' });
+        expect(lastPlaylist().tracks.map(item => item.songKey)).toEqual(['online:qq:a', 'online:qq:b', 'online:qq:c']);
+        expect(lastPlaylist().mode).toBe('all');
+    });
+
+    it('resyncs Android local handles as library data loads without giving online songs local resources', async () => {
+        const localId = 'android-media-42';
+        const local = { ...Object(song(localId)), sourceRef: { kind: 'local', mediaId: localId } };
+        const queue = [local, song(localId)];
+        const options = { song: local, queue, loop: 'off', shuffle: false, quality: 'high' } as const;
+        await syncNativePlaylist(options);
+        expect(lastPlaylist().tracks[0].providerData).not.toHaveProperty('localAudioRef');
+        await syncNativePlaylist({ ...options, localSongs: [{ id: localId, nativeAudioRef: '42' }] as never });
+        expect(setNativePlaylist).toHaveBeenCalledTimes(2);
+        expect(lastPlaylist().tracks[0]).toMatchObject({
+            songKey: `local:${localId}`, mediaId: localId, providerId: 'local',
+            providerData: { localAudioRef: '42' },
+        });
+        expect(lastPlaylist().tracks[1].providerData).not.toHaveProperty('localAudioRef');
     });
 
     it('hands the current track plus its successors, in order', async () => {
@@ -103,7 +135,7 @@ describe('nativePlaylistSync', () => {
             .toEqual(['online:qq:a', 'online:qq:b', 'online:qq:c']);
         expect(payload.mode).toBe('off');
         expect(payload.tracks[0].providerId).toBe('qq');
-        expect(payload.tracks[0].providerData).toEqual({ mediaMid: 'mm-a', fallbackArtists: ['artist'],audioCacheRoute:getAudioCacheRoute(),audioCacheKeys:Object.fromEntries((['standard','high','lossless','hires'] as const).map(q=>[q,getPersistentAudioKey(queue[0],q)])) });
+        expect(payload.tracks[0].providerData).toEqual({ mediaMid: 'mm-a', fallbackArtists: ['artist'], replayGain: 1, audioCacheRoute:getAudioCacheRoute(),audioCacheKeys:Object.fromEntries((['standard','high','lossless','hires'] as const).map(q=>[q,getPersistentAudioKey(queue[0],q)])) });
         // 契约是**毫秒**。这首歌 200 秒 → 200000ms。老测试断言 200（秒），正是因为它在
         // 保护错误的契约，真机上才一路绿灯地把卡片时长发成 200ms。
         expect(payload.tracks[0].durationMs).toBe(200_000);

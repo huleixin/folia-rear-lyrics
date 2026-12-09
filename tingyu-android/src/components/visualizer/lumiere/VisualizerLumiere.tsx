@@ -43,6 +43,7 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
         hideTranslationSubtitle = false,
         showSubtitleTranslation = true,
         subtitleContentMode,
+        subtitleOverlayLayout,
         subtitleTheme,
         subtitleFontScale,
         subtitleOverlayOpacity,
@@ -220,6 +221,7 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
                     hideTranslationSubtitle={hideTranslationSubtitle}
                     showSubtitleTranslation={showSubtitleTranslation}
                     subtitleContentMode={subtitleContentMode}
+                    subtitleOverlayLayout={subtitleOverlayLayout}
                 />
             </div>
         </VisualizerShell>

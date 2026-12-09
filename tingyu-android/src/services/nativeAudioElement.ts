@@ -1,19 +1,14 @@
 import {bindOutputIdentity} from './playbackOutputIdentity';
 import { notePlaybackTest,playbackTestUriInfo } from './playbackTestLog';
 import { prepareNativeAudioSource, type NativeAudioSource } from './nativeAudioCache';
-import type { NativeAudioOptions, NativeAudioPort, NativeAudioState, NativeAudioSpec, NativeQueueTrack, NativeQueueWindow } from '../types/nativeAudio';
+import type { NativeAudioOptions, NativeAudioPort, NativeAudioState, NativeQueueTrack, NativeQueueWindow } from '../types/nativeAudio';
+import { claimNativeFormat, receiveNativeFormat, registerNativePlaybackSource, releaseNativeFormat } from './playingAudioFormat';
+import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
 // src/services/nativeAudioElement.ts
 // Preserve the existing DOM media-event contract while Media3 owns fetching/decoding/output.
 
-/**
- * 当前播放音轨的最新规格快照（Media3 所选音轨的源 Format）。
- *
- * 模块级单例：`useNativeMinimalPlayer` 的 buildFrame 每秒发布一帧，读这个存储即可，
- * 音质标签在规格变化后 ≤1 个发布节拍内更新。`null` = 兼容播放通道或规格不可得——
- * 兼容通道无法读取完整规格，调用方必须如实回退到 URL 容器判断，不许套用 Media3 数据。
- */
-export const nativeAudioSpecStore:{value:NativeAudioSpec|null}={value:null};
 let blocked=false;
 /** Latches out stale queued commands while the transport changes hands; only an explicit switch calls this. */
 export function setNativeAudioCommandsBlocked(value:boolean){blocked=value;}
@@ -32,34 +27,43 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
     let source='',track='',id='',sequence=0,lastIntent=0,position=0,duration=0,buffered=0,anchor=performance.now(),sourceAttempt:unknown;
     let paused=true,playing=false,ended=false,ready=0,volume=element.volume,muted=element.muted,disposed=false,metadata=false;
     let requestedPlaying=false,ownedId='',uncertainId='',ownedSequence=0,uncertainSequence=0;
-    let lastEventRevision=-1,engineSession='',trackGeneration=-1;
+    let lastEventRevision=-1,engineSession='',trackGeneration=-1,formatUri:string|undefined;
     const retiredSessions:string[]=[];
     let rate=1;
-    let lastSample=-Infinity,seekTarget:number|null=null,seekUntil=0,announcedTrack='';
+    let lastSample=-Infinity,seekTarget:number|null=null,seekUntil=0,announcedTrack='',refreshAnnouncement=false;
     let error:(MediaError & {nativeCode?:number})|null=null,options:NativeAudioOptions={fade:true,analysis:false,loop:false};
     let pending:{resolve:()=>void;reject:(error:unknown)=>void;timer:ReturnType<typeof setTimeout>}|null=null;
+    let notifiedContinuationExhausted=false;
     const event=(name:string)=>{if(!disposed)element.dispatchEvent(new Event(name));};
     const time=()=>Math.max(0,Math.min(duration||Infinity,position+(playing&&!paused?(performance.now()-anchor)/1000*rate:0)));
     const rejectPending=(reason:unknown)=>{if(pending){clearTimeout(pending.timer);pending.reject(reason);pending=null;}};
     const onState=(value:NativeAudioState)=>{
+        if(value.type==='dolby-capabilities-changed'){
+            if(!disposed&&value.dolby)window.dispatchEvent(new CustomEvent('tingyu-dolby-capabilities',{detail:value.dolby}));
+            return;
+        }
         if(blocked||disposed||value.id!==id||(!value.external&&!value.endedBySleep&&value.type!=='decoder-offer'&&value.sequence<lastIntent))return;
         if(value.engineSessionId && value.engineSessionId!==engineSession){
             if(retiredSessions.includes(value.engineSessionId))return;
             if(engineSession)retiredSessions.push(engineSession);
             if(retiredSessions.length>4)retiredSessions.shift();
             engineSession=value.engineSessionId;lastEventRevision=-1;lastSample=-Infinity;
+            receiveNativeFormat(id, track, source, undefined, null);formatUri=undefined;
         }
         if(value.eventRevision!==undefined){
             if(value.eventRevision<=lastEventRevision)return;
             lastEventRevision=value.eventRevision;
         }
         if(value.songKey===track&&value.trackGeneration!==undefined)trackGeneration=value.trackGeneration;
-        // 音轨规格快照：只接受**当前这首**的（换歌瞬间旧规格必须作废，不允许残留）。
-        if(value.audioSpec){
-            nativeAudioSpecStore.value=value.songKey===track?value.audioSpec:null;
-        } else if(value.songKey&&value.songKey!==track){
-            // 换到了另一首歌且这条帧没有新规格：上一首的规格立即作废。
-            nativeAudioSpecStore.value=null;
+        const reportsFormat = value.type==='audio-spec'||value.type==='state'||value.type==='snapshot'||value.type==='session-reuse'||value.type==='queue-transition'||value.type==='load';
+        if (reportsFormat || value.errorCode || value.endedBySleep || (value.uri && formatUri !== value.uri)) {
+            formatUri = value.uri || formatUri;
+            const spec = value.songKey===track&&!value.errorCode&&!value.endedBySleep?value.audioSpec??null:null;
+            receiveNativeFormat(id, track, source, formatUri, spec);
+            const song=usePlaybackStore.getState().currentSong;
+            if(value.playing&&value.playbackSource&&value.songKey===track&&song&&getPlaybackSongKey(song)===track){
+                registerNativePlaybackSource(song,source,value.playbackSource,formatUri);
+            }
         }
         if(value.type==='decoder-offer'&&!value.endedBySleep){
             // Only native can confirm that a queued fault still belongs to the audible track.
@@ -83,10 +87,24 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         }
         // Media3 may advance several prepared items while JS is asleep. Reconcile the
         // current native item without replaying or rewinding it when the UI catches up.
-        if(value.songKey&&value.songKey!==track&&value.uri){
-            if(announcedTrack!==value.songKey){announcedTrack=value.songKey;window.dispatchEvent(new CustomEvent('tingyu-native-queue-track',{detail:value}));}
-            return;
-        }        if(value.type!=='clock'&&!value.spectrum)notePlaybackTest('native-state',{type:value.type,status:value.status,playing:value.playing,paused:value.paused,position:value.position,error:value.message??''});
+        if(value.songKey&&value.uri){
+            const changed=value.songKey!==(announcedTrack||track);
+            // B -> A can finish before React rebinds the element from A to B. Compare to
+            // the last delivered key, not only the element key; the return must cancel B.
+            if(changed||(refreshAnnouncement&&value.songKey!==track)){
+                announcedTrack=value.songKey;
+                refreshAnnouncement=false;
+                window.dispatchEvent(new CustomEvent('tingyu-native-queue-track',{detail:value}));
+            }
+            if(value.songKey!==track)return;
+            // The song can still match after a whole shuffle cycle while JS slept.
+            // Refresh just the history; do not reload its lyrics, cover or progress.
+            if(value.historyKeys&&value.type==='snapshot'){
+                window.dispatchEvent(new CustomEvent('tingyu-native-queue-history',{detail:value}));
+            }
+            refreshAnnouncement=false;
+        }
+        if(value.type!=='clock'&&!value.spectrum)notePlaybackTest('native-state',{type:value.type,status:value.status,playing:value.playing,paused:value.paused,position:value.position,error:value.message??''});
         if(value.spectrum){bands.spectrum.set(value.spectrum.length<=1024?value.spectrum:value.spectrum.slice(0,1024));return;}
         // 纯规格帧（onTracksChanged 触发）：规格已在上面入库，不再走媒体元素状态机。
         if(value.type==='audio-spec')return;
@@ -123,7 +141,27 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         }
         if(value.status===3){ready=4;if(!metadata){metadata=true;event('loadedmetadata');event('loadeddata');event('canplay');}}
         if(value.type==='seeked'){event('seeked');event('timeupdate');}
-        if(value.status===4){const finished=!ended;ended=true;paused=true;playing=false;if(finished)event('ended');return;}
+        if(value.status===4){
+            if(value.awaitingNext||value.continuationUnavailable){
+                // Native still owns this boundary. The normal ended handler would start a second JS advance.
+                ended=false;playing=false;
+                if(value.continuationUnavailable){
+                    if(!paused){paused=true;event('pause');}
+                    if(!notifiedContinuationExhausted){
+                        notifiedContinuationExhausted=true;
+                        window.dispatchEvent(new CustomEvent('tingyu-native-continuation-exhausted',{detail:{
+                            skippedCount:value.continuationSkippedCount??0,
+                            reason:value.continuationSkipReason??'',
+                            providerId:value.continuationProvider??'',
+                        }}));
+                    }
+                }
+                else if(!value.paused){notifiedContinuationExhausted=false;paused=false;if(wasPlaying)event('waiting');}
+                return;
+            }
+            const finished=!ended;ended=true;paused=true;playing=false;if(finished)event('ended');return;
+        }
+        if(value.playing&&!value.paused)notifiedContinuationExhausted=false;
         if(value.sequence>=lastIntent||value.external){
             if(value.external)requestedPlaying=!value.paused;
             const previous=paused;paused=value.paused;
@@ -178,7 +216,8 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         continues:queueWindow?.continues??true,
         // Native only ends a session on an explicit `finished`; `unknown` keeps it waiting.
         verdict:queueWindow?.verdict??(queueWindow?.continues===false?'finished':'continues'),
-        generation:queueWindow?.generation??0,invalidateResolved:queueWindow?.invalidateResolved===true})});
+        generation:queueWindow?.generation??0,invalidateResolved:queueWindow?.invalidateResolved===true,
+        ...(queueWindow?.browserFallback ? { browserFallback: true } : {})})});
     /**
      * Becoming visible again is a new delivery epoch for track announcements.
      *
@@ -186,11 +225,11 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
      * transition, but it used to suppress them for the whole session: a transition announced to a
      * renderer that was frozen or killed in that instant could never be announced again, so the
      * UI (and every lyric published from it) stayed on the previous song until the next boundary.
-     * Clearing the marker makes the snapshot taken on resume re-announce the real current track.
+     * A new delivery epoch re-announces without forgetting which key was delivered before sleep.
      */
     const refresh=()=>{
         if(document.visibilityState!=='visible'||!id)return;
-        announcedTrack='';
+        refreshAnnouncement=true;
         void send('snapshot').catch(()=>{});
     };
     document.addEventListener('visibilitychange',refresh);
@@ -210,8 +249,8 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         lastIntent=sequence+1;if(id)void send('pause').catch(()=>{});if(!wasPaused)event('pause');
     }});
     set('play',{value:()=>{
-        requestedPlaying=true;
         if(!source)return Promise.reject(new DOMException('No playback source','NotSupportedError'));
+        requestedPlaying=true;
         if(playing&&!paused)return Promise.resolve();
         rejectPending(abort());error=null;paused=false;ended=false;lastIntent=sequence+1;event('play');
         const playId=id,playIntent=lastIntent;
@@ -230,21 +269,24 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             if(uri===source&&key===track&&sourceAttempt===sourceMetadata.playbackAttempt)return;
             sourceAttempt=sourceMetadata.playbackAttempt;
             if(!uri&&id)void send('detach').catch(()=>{});
+            releaseNativeFormat(id);
             rejectPending(abort());source=uri;track=key;id=uri?crypto.randomUUID():'';sequence=0;lastIntent=0;lastEventRevision=-1;
-            requestedPlaying=false;
+            formatUri=undefined;trackGeneration=-1;announcedTrack='';refreshAnnouncement=false;
+            if(id)claimNativeFormat(id);
+            requestedPlaying=false;notifiedContinuationExhausted=false;
             position=0;duration=0;buffered=0;lastSample=-Infinity;seekTarget=null;anchor=performance.now();paused=true;playing=false;ended=false;error=null;ready=1;metadata=false;bands.spectrum.fill(0);
             event('loadstart');if(!uri)return;
             const preparing=id;
             const {playbackAttempt:_attempt,...nativeMetadata}=sourceMetadata;
             const allowSimultaneous = typeof localStorage !== 'undefined' && localStorage.getItem('folia_allow_simultaneous_playback') === 'true';
             void send('prepare',{...nativeMetadata,uri,songKey:key,adopt:adoptions.delete(key),volume:muted?0:volume,allowSimultaneous,...options}).catch(reason=>{
-                if(disposed||preparing!==id)return;error=Object.assign({code:4,message:String(reason)} as MediaError,{nativeCacheFailure:(reason as {nativeCacheFailure?:boolean})?.nativeCacheFailure});rejectPending(reason);event('error');
+                if(disposed||preparing!==id)return;releaseNativeFormat(id);error=Object.assign({code:4,message:String(reason)} as MediaError,{nativeCacheFailure:(reason as {nativeCacheFailure?:boolean})?.nativeCacheFailure});rejectPending(reason);event('error');
             });
         },
         configure(next:NativeAudioOptions){options=next;if(id)void send('configure',next).catch(()=>{});},
         snapshot:()=>({position:time(),paused,source,track,volume,muted,requestedPlaying}),
         dispose(){
-            if(disposed)return Promise.resolve();disposed=true;rejectPending(abort());elements.delete(element);bindOutputIdentity(element);document.removeEventListener('visibilitychange',refresh);
+            if(disposed)return Promise.resolve();disposed=true;releaseNativeFormat(id);rejectPending(abort());elements.delete(element);bindOutputIdentity(element);document.removeEventListener('visibilitychange',refresh);
             for(const [name,descriptor] of original){if(descriptor)Object.defineProperty(element,name,descriptor);else delete (element as unknown as Record<string,unknown>)[name];}
             element.volume=volume;element.muted=muted;
             const stop=(id||ownedId||uncertainId)?send('detach'):work.catch(()=>{});

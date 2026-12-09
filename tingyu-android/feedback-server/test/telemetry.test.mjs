@@ -243,7 +243,12 @@ test('telemetry endpoints enforce admin authorization and quota circuit breaker'
 
   // 触发 88% 每日写入预算熔断后，心跳自动降级为 accepted: false, throttleMode: paused_quota_guard，且暂停期间保持严格 0 次额外 D1 写入
   const today = toCnDay();
-  f.sql.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('telemetry_daily_write_budget', '1000')").run();
+  const changed = await f.call('/api/admin/telemetry/config', {
+    method: 'PATCH',
+    headers: { ...admin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dailyWriteBudget: 1000 }),
+  });
+  assert.equal(changed.status, 200);
   f.sql.prepare('INSERT OR REPLACE INTO metrics(key, value) VALUES(?, 950)').run(`telemetry_writes:${today}`);
   const countersBefore = f.sql.prepare('SELECT count(*) AS c FROM counters').get().c;
 

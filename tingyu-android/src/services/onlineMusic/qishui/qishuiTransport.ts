@@ -1,5 +1,5 @@
 import { OnlineProviderError } from '../../../types/onlineMusic';
-import type { ProviderErrorCode } from '../../../types/onlineMusic';
+import type { OnlineProviderErrorDetails, ProviderErrorCode } from '../../../types/onlineMusic';
 import { isFoliaExtensionBridgeConfigured, requestFoliaExtension } from '../../foliaExtensionBridge';
 import { IS_ANDROID_WEBVIEW } from '../../../utils/platform';
 import type { QishuiOperation, QishuiParams, QishuiBridgeResult } from './qishuiProtocol';
@@ -11,7 +11,7 @@ export type { QishuiOperation, QishuiParams, QishuiBridgeResult } from './qishui
 export const QISHUI_NEEDS_DESKTOP = 'Qishui requires the desktop app';
 export const QISHUI_BRIDGE_FAILED = 'Qishui desktop request failed';
 export const QISHUI_ANDROID_FAILED = 'Qishui Android bridge request failed';
-const STAGES = ['access-code', 'ticket', 'account'] as const;
+const STAGES = ['qr-code', 'access-code', 'ticket', 'account'] as const;
 export type QishuiLoginStage = typeof STAGES[number];
 // The last failure of a sign-in operation (login_*), for the sign-in diagnostics. Other requests made
 // while signing in (lyrics, radio, covers) are not the sign-in's, and are not kept here.
@@ -19,8 +19,15 @@ let lastFailure: { stage: QishuiLoginStage | null; code: ProviderErrorCode; upst
 export const getQishuiLastFailure = () => lastFailure;
 const isLoginOperation = (operation: QishuiOperation) => operation.startsWith('login_');
 export class QishuiRequestError extends OnlineProviderError {
-    constructor(code: ProviderErrorCode, message: string, public readonly stage: QishuiLoginStage | null, public readonly upstreamCode?: string) {
-        super(code, message, 'qishui');
+    constructor(
+        code: ProviderErrorCode,
+        message: string,
+        public readonly stage: QishuiLoginStage | null,
+        public readonly upstreamCode?: string,
+        httpStatus?: number,
+        details?: OnlineProviderErrorDetails,
+    ) {
+        super(code, message, 'qishui', undefined, httpStatus, undefined, details);
     }
 }
 // 桌面走 Electron 主进程桥；安卓没有 Electron，走内置原生桥（nativeBridge/api/qishui.js）。
@@ -54,9 +61,21 @@ export async function requestQishui<T = unknown>(operation: QishuiOperation, par
     }
     if (!result.ok) {
         const stage = STAGES.find(stage => stage === result.error.stage) ?? null;
+        const rawStage = typeof result.error.stage === 'string' && result.error.stage ? result.error.stage : undefined;
         const upstreamCode = typeof result.error.upstreamCode === 'string' && /^\d{1,12}$/.test(result.error.upstreamCode) ? result.error.upstreamCode : undefined;
         if (isLoginOperation(operation)) lastFailure = { stage, code: result.error.code, upstreamCode };
-        throw new QishuiRequestError(result.error.code, result.error.message, stage, upstreamCode);
+        const httpStatus = typeof result.error.httpStatus === 'number' ? result.error.httpStatus : undefined;
+        const qualityReason = result.error.qualityFallbackReason;
+        const details: OnlineProviderErrorDetails | undefined = (rawStage || upstreamCode || qualityReason || result.error.likelyCause || result.error.signInMayHelp !== undefined)
+            ? {
+                ...(rawStage ? { stage: rawStage } : {}),
+                ...(upstreamCode ? { upstreamCode } : {}),
+                ...(qualityReason ? { qualityFallbackReason: qualityReason } : {}),
+                ...(result.error.likelyCause ? { likelyCause: result.error.likelyCause } : {}),
+                ...(typeof result.error.signInMayHelp === 'boolean' ? { signInMayHelp: result.error.signInMayHelp } : {}),
+            }
+            : undefined;
+        throw new QishuiRequestError(result.error.code, result.error.message, stage, upstreamCode, httpStatus, details);
     }
     return result.data as T;
 }

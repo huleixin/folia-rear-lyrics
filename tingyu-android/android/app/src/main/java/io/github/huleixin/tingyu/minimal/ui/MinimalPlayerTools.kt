@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +57,8 @@ internal fun MinimalPlayerTools(
     onOpenMore: () -> Unit,
     moreMenu: @Composable () -> Unit,
     onMoreAnchor: ((Rect) -> Unit)? = null,
+    onOpenQuality: () -> Unit = { commands.openAudioQuality() },
+    compact: Boolean = false,
 ) {
     var hint by remember { mutableStateOf<String?>(null) }
     var lastMode by remember { mutableStateOf(controls.mode) }
@@ -67,7 +70,7 @@ internal fun MinimalPlayerTools(
             hint = null
         }
     }
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    Box(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -83,11 +86,19 @@ internal fun MinimalPlayerTools(
                     SleepAlarm(if (sleepActive) mintActive(light) else ink.ink, Modifier.size(22.dp))
                 }
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 val quality = currentQualityLabel(controls)
-                TransportButton("当前音质：$quality，选择音质", live, ink, 48.dp, { commands.openAudioQuality() },
+                val qualityFontSize = if (maxWidth < 68.dp) 11.5.sp else 12.5.sp
+                // 音质面板由原生宿主打开，和原音质标签一样不受播放桥帧新鲜度限制。
+                TransportButton("当前音质：$quality，音质与音效", true, ink, 48.dp, onOpenQuality,
                     modifier = Modifier.fillMaxWidth()) {
-                    PlayerControlIcon("audioBars", ink.ink, Modifier.size(22.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                        PlayerControlIcon("audioBars", ink.ink, Modifier.size(18.dp))
+                        Text(quality, color = ink.ink, fontSize = qualityFontSize,
+                            fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    }
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -117,17 +128,18 @@ internal fun MinimalPlayerTools(
 }
 
 /** 只读真实流信息，偏好档位 qualityMode 不能冒充当前播放音质。 */
-internal fun currentQualityLabel(controls: MinimalControls): String = when (QualityLevel.fromWire(controls.qualityLevel)) {
+internal fun currentQualityLabel(controls: MinimalControls): String = controls.quality.ifBlank { controls.qualityLabelOverride.ifBlank { when (QualityLevel.fromWire(controls.qualityLevel)) {
     QualityLevel.STANDARD -> "标准"
     QualityLevel.HQ -> "HQ"
-    QualityLevel.FLAC -> controls.qualityLabelOverride.ifBlank { "FLAC" }
+    QualityLevel.FLAC -> "FLAC"
     QualityLevel.HIRES -> "Hi-Res"
     QualityLevel.MASTER -> "臻品母带"
     QualityLevel.SPATIAL -> "空间音频"
-    null -> controls.quality.ifBlank { "音质" }
-}
+    null -> "音质"
+} } }
 
 private fun modeLabel(mode: String): String = when (mode) {
+    "heart" -> "心动模式"
     "all" -> "列表循环"
     "one" -> "单曲循环"
     "shuffle" -> "随机播放"

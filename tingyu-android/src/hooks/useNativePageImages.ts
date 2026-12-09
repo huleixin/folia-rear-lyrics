@@ -5,6 +5,7 @@ import type { NativeSettingsFlow } from '../types/nativeSettingsDocument';
 import { useStableNativeData } from './useStableNativeData';
 import { NATIVE_FIRST } from '../services/nativePages';
 import { nativeCoverThumbnail, peekNativeCoverThumbnail } from '../services/nativeCoverThumbnail';
+import { getDevicePerformanceTier } from '../utils/stageQualityRuntime';
 // src/hooks/useNativePageImages.ts
 const flowImages=(flow:NativeSettingsFlow|undefined):string[]=>flow
     ?[...flow.nodes.filter(node=>node.kind==='image').map(node=>node.value??''),...flowImages(flow.modal)]:[];
@@ -26,19 +27,22 @@ export function useNativePageImages(model:NativePageModel|null,active:boolean):N
     useEffect(()=>{
         if(!NATIVE_FIRST||!active)return;
         const list=urls;if(!list.length)return;
+        if(list.every(url=>Boolean(peekNativeCoverThumbnail(url))))return;
         navigationMark('native-thumbnail-batch-start');const started=performance.timeOrigin+performance.now();
         let alive=true,timer=0;const resolved:Record<string,string>={};
         const failed=new Set<string>();
         const publish=()=>{timer=0;if(alive)setImages({...resolved})};
-        // 单批处理：并发 4，按模型顺序（即可见顺序）推进；失败项记入 failed，不发布空串。
+        // Work follows model order. The shared device tier limits speculative list decoding.
         const process=(batch:string[]):Promise<void>=>{
             let index=0;
-            const worker=async()=>{while(alive&&index<batch.length){const url=batch[index++];const value=await nativeCoverThumbnail(url);
+            const tier=getDevicePerformanceTier();
+            const slots=tier==='low'?1:tier==='balanced'?2:4;
+            const worker=async()=>{while(alive&&index<batch.length){const url=batch[index++];const value=peekNativeCoverThumbnail(url)||await nativeCoverThumbnail(url);
                 if(value)resolved[url]=value;else failed.add(url);
                 // Coalesce arrivals without making a fast cover wait for every slow cover in the page.
                 if(alive&&!timer)timer=window.setTimeout(publish,48);
             }};
-            return Promise.all(Array.from({length:Math.min(4,batch.length)},worker)).then(()=>{});
+            return Promise.all(Array.from({length:Math.min(slots,batch.length)},worker)).then(()=>{});
         };
         void process(list).then(()=>{navigationMark('native-thumbnail-batch-end',started);clearTimeout(timer);publish()});
         // 封面失败自动恢复（2026-11-06 首页封面专项）：冷启动 Service Worker 未认领页面或

@@ -118,7 +118,7 @@ describe('local music cover import', () => {
         vi.mocked(getDirHandles).mockResolvedValue({});
         vi.mocked(getFromCache).mockResolvedValue([]);
         vi.mocked(saveDirHandles).mockResolvedValue(undefined);
-        vi.mocked(saveLocalSongs).mockResolvedValue(undefined);
+        vi.mocked(saveLocalSongs).mockImplementation(async songs => songs);
         vi.mocked(saveLocalLibrarySnapshot).mockResolvedValue(undefined);
         vi.mocked(prepareLocalCoverBlob).mockResolvedValue(null);
 
@@ -393,6 +393,7 @@ describe('local music cover import', () => {
                 notifyFirstHydrationSave();
                 await firstHydrationSaveBlocked;
             }
+            return songs;
         });
 
         await importFolder();

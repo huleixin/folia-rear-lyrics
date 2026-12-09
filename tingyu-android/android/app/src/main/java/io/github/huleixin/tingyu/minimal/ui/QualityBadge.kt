@@ -2,6 +2,7 @@ package io.github.huleixin.tingyu.minimal.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,6 +66,27 @@ enum class QualityLevel { STANDARD, HQ, FLAC, HIRES, MASTER, SPATIAL;
             "high" -> HQ
             else -> null
         }
+    }
+}
+
+/** One translucent treatment for the live audio source, blended over the player's current artwork palette. */
+@Composable
+internal fun PlayerAudioQualityChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ink: Color = Color.White) {
+    if (label.isBlank()) return
+    val shape = remember { RoundedCornerShape(8.dp) }
+    val frost = remember(ink) { Brush.verticalGradient(listOf(ink.copy(alpha = .20f), ink.copy(alpha = .09f))) }
+    Row(
+        modifier.height(26.dp)
+            .background(frost, shape)
+            .border(1.dp, ink.copy(alpha = .23f), shape)
+            .clickable(role = Role.Button, onClickLabel = "查看音质详情", onClick = onClick)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QualityBadgeGlyph(QualityGlyph.BARS, ink.copy(alpha = .83f), Modifier.size(11.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -152,7 +176,7 @@ fun MinimalQualityBadge(
         QualityBadgeSize.MICRO -> visual.microLabel
     }
     // 文案覆盖只用于无损层级（真实格式替换 "FLAC · 无损"），其余层级一律用规范文案。
-    val label = if (level == QualityLevel.FLAC && !labelOverride.isNullOrBlank()) labelOverride else specLabel
+    val label = labelOverride?.takeIf { it.isNotBlank() } ?: specLabel
     Row(
         modifier
             .height(size.heightDp.dp)
@@ -185,25 +209,24 @@ fun MinimalQualityBadge(
 @Composable
 internal fun MinimalCatalogBadge(spec: String, label: String, modifier: Modifier = Modifier) {
     val palette = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current
-    val tint = when (spec) {
-        "jyeffect", "sky", "dolby", "dts" -> visualOf(QualityLevel.SPATIAL).iconColor
-        "vip", "paid" -> visualOf(QualityLevel.FLAC).iconColor
-        else -> visualOf(QualityLevel.fromCatalogSpec(spec) ?: QualityLevel.HQ).iconColor
+    val role = when (spec) {
+        "jyeffect", "sky", "dolby", "dts" -> io.github.huleixin.tingyu.chrome.PageFunctionColor.AUDIO
+        "vip", "paid" -> io.github.huleixin.tingyu.chrome.PageFunctionColor.UTILITY
+        else -> io.github.huleixin.tingyu.chrome.PageFunctionColor.PLAYBACK
     }
+    val paint = palette.ordinary.function(role)
     // List chips stay light and compact; the larger playing badge remains the primary visual.
-    val ink = androidx.compose.ui.graphics.lerp(tint, palette.muted, if (palette.light) 0.44f else 0.28f)
-    val shape = RoundedCornerShape(2.dp)
+    val shape = RoundedCornerShape(4.dp)
     Text(
         text = label,
-        color = ink,
+        color = paint.ink,
         fontSize = 9.sp,
         lineHeight = 11.sp,
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         softWrap = false,
         modifier = modifier
-            .background(ink.copy(alpha = 0.045f), shape)
-            .border(0.5.dp, ink.copy(alpha = 0.25f), shape)
+            .background(paint.surface, shape)
             .padding(horizontal = 3.dp, vertical = 0.5.dp),
     )
 }

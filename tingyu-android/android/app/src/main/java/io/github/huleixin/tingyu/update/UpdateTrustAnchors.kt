@@ -1,6 +1,8 @@
 package io.github.huleixin.tingyu.update
 
 import io.github.huleixin.tingyu.BuildConfig
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 // android/app/src/main/java/io/github/huleixin/tingyu/update/UpdateTrustAnchors.kt
 // 听屿客户端内置可信配置验证公钥、正式包签名指纹与多节点渠道配置。严禁内置任何私钥或写入凭据。
@@ -139,8 +141,55 @@ object UpdateTrustAnchors {
             return listOf("$base/api/public/releases/history?channel=$channel")
         }
         return listOf(
+            "https://cnb.cool/tingyu-2026/releases/-/git/raw/main/history/$channel.json",
             "https://feedback.20262000.xyz/api/public/releases/history?channel=$channel",
             "https://tingyu-feedback-api.2473297053.workers.dev/api/public/releases/history?channel=$channel",
+        )
+    }
+
+    const val CNB_RAW_BASE = "https://cnb.cool/tingyu-2026/releases/-/git/raw/main"
+
+    fun betaVaultEnvelopeUrl(deviceId: String, announcementsOnly: Boolean = false): String {
+        val directory = if (announcementsOnly) "announcement-envelopes" else "envelopes"
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(deviceId.toByteArray(StandardCharsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return "$CNB_RAW_BASE/beta-vault/$directory/$hex.json"
+    }
+
+    fun publicAnnouncementEndpoints(): List<UpdateEndpointNode> {
+        if (BuildConfig.DEBUG && BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.isNotBlank()) {
+            val base = BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.trimEnd('/')
+            return listOf(
+                UpdateEndpointNode("local-test-ann", "本地测试节点", "$base/api/public/announcements", 1),
+            )
+        }
+        return listOf(
+            UpdateEndpointNode("cnb-primary", "CNB 国内加速", "$CNB_RAW_BASE/announcements/public.json", 1),
+            UpdateEndpointNode("cf-primary", "Cloudflare 备用节点", "https://feedback.20262000.xyz/api/public/announcements", 2),
+            UpdateEndpointNode("cf-backup", "Cloudflare 备用节点", "https://tingyu-feedback-api.2473297053.workers.dev/api/public/announcements", 3),
+        )
+    }
+
+    fun announcementMetricUrls(): List<String> {
+        if (BuildConfig.DEBUG && BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.isNotBlank()) {
+            val base = BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.trimEnd('/')
+            return listOf("$base/api/public/announcements/metrics")
+        }
+        return listOf(
+            "https://feedback.20262000.xyz/api/public/announcements/metrics",
+            "https://tingyu-feedback-api.2473297053.workers.dev/api/public/announcements/metrics",
+        )
+    }
+
+    fun communityGroupUrls(): List<String> {
+        if (BuildConfig.DEBUG && BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.isNotBlank()) {
+            val base = BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.trimEnd('/')
+            return listOf("$base/api/public/community-groups")
+        }
+        return listOf(
+            "https://feedback.20262000.xyz/api/public/community-groups",
+            "https://tingyu-feedback-api.2473297053.workers.dev/api/public/community-groups",
         )
     }
 }

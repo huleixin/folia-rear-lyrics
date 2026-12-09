@@ -7,6 +7,7 @@ import {
 } from '../../shared/updateProtocol.mjs';
 import { json, hash, equal, random, limitedJson, rate, ipKey, signed, verified } from './security.mjs';
 import { appendAuditLog, getSigningCredentials } from './releases.mjs';
+import { scopedBetaAnnouncementFeed, privateAnnouncementCnbImages, scopePrivateReleaseNotes } from './announcements.mjs';
 
 // feedback-server/src/beta.mjs
 // 听屿私有内测权限体系服务端：
@@ -72,14 +73,14 @@ async function verifyDevicePopSignature(spkiBase64, signatureBase64, payloadStri
     }
 }
 
-async function authenticateBetaDevice(req, env, path, rawBodyText) {
+export async function authenticateBetaDevice(req, env, path, rawBodyText, installIdField = 'installId') {
     let body;
     try {
         body = rawBodyText ? JSON.parse(rawBodyText) : {};
     } catch {
         return { ok: false, status: 400, error: 'invalid_json' };
     }
-    const installId = String(body.installId || '').trim();
+    const installId = String(body[installIdField] || '').trim();
     const deviceToken = String(req.headers.get('X-Beta-Token') || body.deviceToken || '').trim();
     const timestamp = Number(req.headers.get('X-Beta-Timestamp') || body.timestamp || 0);
     const nonce = String(req.headers.get('X-Beta-Nonce') || body.nonce || '').trim();
@@ -135,12 +136,20 @@ async function authenticateBetaDevice(req, env, path, rawBodyText) {
     const nextChannel = ['stable', 'private_beta'].includes(body.activeChannel)
         ? body.activeChannel
         : device.active_channel;
+    const rawEncKey = typeof body.encPublicKeySpki === 'string' ? body.encPublicKeySpki.trim() : '';
+    let nextEncKey = device.enc_public_key_spki || '';
+    if (rawEncKey) {
+        try {
+            await crypto.subtle.importKey('spki', base64ToBytes(rawEncKey), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+            nextEncKey = rawEncKey;
+        } catch { /* ignore invalid optional encPublicKeySpki */ }
+    }
 
     await env.DB.prepare(
-        `UPDATE beta_devices SET last_verified_at=?, app_version_name=?, app_version_code=?, active_channel=? WHERE id=?`,
-    ).bind(now, nextAppVer, nextAppCode, nextChannel, device.id).run();
+        `UPDATE beta_devices SET last_verified_at=?, app_version_name=?, app_version_code=?, active_channel=?, enc_public_key_spki=? WHERE id=?`,
+    ).bind(now, nextAppVer, nextAppCode, nextChannel, nextEncKey, device.id).run();
 
-    return { ok: true, device: { ...device, last_verified_at: now, app_version_name: nextAppVer, app_version_code: nextAppCode, active_channel: nextChannel }, body, now };
+    return { ok: true, device: { ...device, last_verified_at: now, app_version_name: nextAppVer, app_version_code: nextAppCode, active_channel: nextChannel, enc_public_key_spki: nextEncKey }, body, now };
 }
 
 /** POST /api/beta/redeem — 一次性邀请码兑换并绑定客户端 Keystore 公钥 */
@@ -211,18 +220,26 @@ export async function redeemBetaInvite(req, env) {
     const androidVersion = cleanText(body.androidVersion || '', 24);
     const appVersionName = cleanText(body.appVersionName || '', 32);
     const appVersionCode = Number.isInteger(body.appVersionCode) ? body.appVersionCode : 0;
+    let encPublicKeySpki = '';
+    if (typeof body.encPublicKeySpki === 'string' && body.encPublicKeySpki.trim()) {
+        try {
+            await crypto.subtle.importKey('spki', base64ToBytes(body.encPublicKeySpki.trim()), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+            encPublicKeySpki = body.encPublicKeySpki.trim();
+        } catch { /* ignore */ }
+    }
 
     await env.DB.prepare(
         `INSERT INTO beta_devices(
-            id, install_id_hash, token_hash, public_key_spki, role, note,
+            id, install_id_hash, token_hash, public_key_spki, enc_public_key_spki, role, note,
             device_model, android_version, app_version_name, app_version_code,
             active_channel, status, activated_at, last_verified_at, expires_at,
             revoked_at, revoke_reason, invite_id
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,'private_beta','active',?,?,?,0,'',?)
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,'private_beta','active',?,?,?,0,'',?)
         ON CONFLICT(install_id_hash) DO UPDATE SET
             id = excluded.id,
             token_hash = excluded.token_hash,
             public_key_spki = excluded.public_key_spki,
+            enc_public_key_spki = CASE WHEN excluded.enc_public_key_spki != '' THEN excluded.enc_public_key_spki ELSE beta_devices.enc_public_key_spki END,
             role = excluded.role,
             note = CASE WHEN excluded.note != '' THEN excluded.note ELSE beta_devices.note END,
             device_model = excluded.device_model,
@@ -242,6 +259,7 @@ export async function redeemBetaInvite(req, env) {
         installHash,
         tokenHash,
         publicKeySpki,
+        encPublicKeySpki,
         consumed.role,
         consumed.note || '',
         deviceModel,
@@ -382,7 +400,8 @@ export async function getPrivateBetaPolicy(req, env, reqUrl) {
         });
     }
 
-    const { signature: _oldSig, ...unsigned } = baseManifest;
+    const scopedManifest = await scopePrivateReleaseNotes(env, baseManifest, auth.device.id);
+    const { signature: _oldSig, ...unsigned } = scopedManifest;
     const refreshed = await signUpdateManifest(
         {
             ...unsigned,
@@ -730,13 +749,19 @@ export async function uploadPrivateBetaApk(req, env, releaseId, role) {
 
     const now = Date.now();
     await env.DB.prepare(
-        `INSERT OR REPLACE INTO beta_apk_objects(release_id, r2_key, sha256, size_bytes, version_name, version_code, uploaded_at)
-         VALUES(?,?,?,?,?,?,?)`,
-    ).bind(releaseId, r2Key, actualSha256, buf.byteLength, release.version_name, release.version_code, now).run();
+        `INSERT OR REPLACE INTO beta_apk_objects(release_id, r2_key, sha256, size_bytes, version_name, version_code, uploaded_at, protected_for_promote)
+         VALUES(?,?,?,?,?,?,?,COALESCE((SELECT protected_for_promote FROM beta_apk_objects WHERE release_id=?), 0))`,
+    ).bind(releaseId, r2Key, actualSha256, buf.byteLength, release.version_name, release.version_code, now, releaseId).run();
 
-    // 保留最近 2 个内测 APK 对象，自动清理历史旧内测包以节省 R2 免费空间
+    // 保留最近 2 个未受保护的内测 APK 对象，同时严格保护待转正（protected_for_promote=1 或存在进行中转正任务）的安装包不被误删
     const oldObjs = (await env.DB.prepare(
-        'SELECT release_id, r2_key FROM beta_apk_objects ORDER BY uploaded_at DESC LIMIT 20 OFFSET 2',
+        `SELECT release_id, r2_key FROM beta_apk_objects
+         WHERE protected_for_promote = 0
+           AND release_id NOT IN (
+               SELECT source_release_id FROM promote_jobs
+               WHERE status IN ('queued','verifying_apk','uploading_cnb','uploading_github','verifying_nodes','publishing_policy','syncing_static')
+           )
+         ORDER BY uploaded_at DESC LIMIT 20 OFFSET 2`,
     ).all()).results;
     for (const old of oldObjs) {
         if (old.release_id === releaseId) continue;
@@ -745,4 +770,61 @@ export async function uploadPrivateBetaApk(req, env, releaseId, role) {
     }
 
     return json({ ok: true, releaseId, r2Key, sha256: actualSha256, sizeBytes: buf.byteLength });
+}
+
+/** POST /api/beta/announcements — 获取私有内测设备可见的已签名运营公告 Feed */
+export async function getPrivateBetaAnnouncements(req, env) {
+    const rawText = await req.text();
+    if (rawText.length > 8192) return json({ error: 'body_too_large' }, 413);
+    const auth = await authenticateBetaDevice(req, env, '/api/beta/announcements', rawText);
+    if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+
+    const feed = await scopedBetaAnnouncementFeed(env, auth.device.id);
+    return json({ ok: true, deviceId: auth.device.id, feed }, 200, { 'Cache-Control': 'private, no-store' });
+}
+
+/** GET /api/admin/beta/vault-source — 为 CNB 私有内测加密仓库同步提供设备公钥、签名策略及内测公告 */
+export async function getBetaVaultSource(env) {
+    const now = Date.now();
+    const devices = (await env.DB.prepare(
+        `SELECT id, role, note, status, expires_at, enc_public_key_spki
+         FROM beta_devices
+         ORDER BY activated_at DESC LIMIT 200`,
+    ).all()).results;
+    const policyRow = await env.DB.prepare('SELECT signed_manifest_json FROM update_policies WHERE channel=?').bind('private_beta').first();
+    const feedRow = await env.DB.prepare('SELECT signed_feed_json FROM announcement_feed_state WHERE channel=?').bind('private_beta').first();
+    const betaManifest = policyRow?.signed_manifest_json ? JSON.parse(policyRow.signed_manifest_json) : null;
+    const apkObj = betaManifest?.releaseId
+        ? await env.DB.prepare('SELECT release_id, r2_key, sha256, size_bytes FROM beta_apk_objects WHERE release_id=?').bind(betaManifest.releaseId).first()
+        : null;
+
+    const baseFeed = feedRow?.signed_feed_json ? JSON.parse(feedRow.signed_feed_json) : null;
+    const activeDevices = await Promise.all(devices
+        .filter(d => d.status === 'active' && (d.expires_at === 0 || d.expires_at > now) && d.enc_public_key_spki)
+        .map(async d => ({
+            id: d.id, role: d.role, note: d.note || '', expiresAt: d.expires_at || 0,
+            encPublicKeySpki: d.enc_public_key_spki,
+            announcementsFeed: await scopedBetaAnnouncementFeed(env, d.id, baseFeed),
+            policy: await scopedBetaVaultPolicy(env, betaManifest, d.id),
+        })));
+
+    return json({
+        generatedAtMs: now,
+        activeDevices,
+        devicesMissingEncryptionKey: devices.filter(d => d.status === 'active' &&
+            (d.expires_at === 0 || d.expires_at > now) && !d.enc_public_key_spki).length,
+        announcementFeedRevision: baseFeed?.feedRevision || 0,
+        announcementImages: await privateAnnouncementCnbImages(env, baseFeed, betaManifest),
+        revokedDeviceIds: devices.filter(d => d.status !== 'active' || (d.expires_at > 0 && d.expires_at <= now)).map(d => d.id),
+        manifest: betaManifest,
+        apkObject: apkObj || null,
+    });
+}
+
+async function scopedBetaVaultPolicy(env, manifest, deviceId) {
+    const scoped = await scopePrivateReleaseNotes(env, manifest, deviceId);
+    if (scoped === manifest) return undefined;
+    const signing = getSigningCredentials(env);
+    if (!signing) throw Error('signing_key_not_configured');
+    return signUpdateManifest(scoped, signing.privateKeyJwk, signing.keyId);
 }

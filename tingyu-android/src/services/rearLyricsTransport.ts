@@ -18,6 +18,7 @@ export const REAR_TRACE_PATH = '/__folia_rear/trace';
  * this point the native track snapshot owns the timeline instead of extrapolating the old one.
  */
 export const NATIVE_STALE_MS = 2500;
+const REAR_STATE_REQUEST_TIMEOUT_MS = 3000;
 const NATIVE_LYRIC_RETRIES = 8;
 const NATIVE_LYRIC_RETRY_MS = 1500;
 // 快重试耗尽后的慢速恢复：真机 2026-10-31 里歌词在切歌 12 秒后才补到背屏（锁屏链路慢），
@@ -58,7 +59,7 @@ type NativeLyricResult = { state?: string; lines?: LyricData['lines']; isWordByW
 export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock) => void, onConfig: (config: ObsBrowserSourceConfig) => void, loadFont = true,
     options: { onSnapshot?: (snapshot: RearStateSnapshot) => void; receiveSnapshots?: RearSnapshotReceiver } = {}): LyricsSurfaceTransport {
     return { subscribe(events) {
-        let closed = false, sleeping = false, polling = false, timer = 0, revision = -1, fontId = '', connected = false;
+        let closed = false, sleeping = false, timer = 0, revision = -1, fontId = '', connected = false;
         let ownedFont: FontFace | null = null;
         let lastClock: ObsBrowserSourceClock | null = null, lastAudioAt: number | undefined;
         let lastSnapshotKey = '',pollGeneration=0;
@@ -89,7 +90,14 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
         /** 已经处理过的歌词指纹；变化即「这首歌的歌词内容变了」，必须重读一次。 */
         let lyricFingerprint = '';
         const inactive = () => sleeping || (typeof document !== 'undefined' && document.hidden && !isRearPreparing());
-        const abort = new AbortController();
+        let stateRequest: { controller: AbortController; deadline: number } | null = null;
+        const cancelStateRequest = () => {
+            if (!stateRequest) return;
+            const request = stateRequest;
+            stateRequest = null;
+            clearTimeout(request.deadline);
+            request.controller.abort();
+        };
         const synchronizer = createRearClockSynchronizer();
         let receiveCleanup: (() => void) | undefined, pending: RearStateSnapshot | null = null, consuming = false;
         // One file on the native side holds Media3's current song, the native lyric result and
@@ -314,7 +322,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
                     recovering=false;
                     if(track && lyricLines===0 && !lyricLoading && !lyricRetry && lyricAttempt<NATIVE_LYRIC_MAX_ATTEMPTS)void loadNativeLyrics(track,lyricAttempt);
                 }
-                if (!isRearAod() && snapshot.audio && (snapshot.audio.sentAtMs === undefined || snapshot.audio.sentAtMs !== lastAudioAt)) {
+                if (snapshot.audio && (snapshot.audio.sentAtMs === undefined || snapshot.audio.sentAtMs !== lastAudioAt)) {
                     lastAudioAt = snapshot.audio.sentAtMs; events.audio(snapshot.audio);
                 }
         };
@@ -346,13 +354,16 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
                 rendered.songKey, rendered.epoch);
         };
         const poll = async () => {
-            if (closed || inactive() || polling) return;
-            polling = true;const turn=pollGeneration;
+            if (closed || inactive() || stateRequest) return;
+            const controller = new AbortController();
+            const request = { controller, deadline: window.setTimeout(() => controller.abort(), REAR_STATE_REQUEST_TIMEOUT_MS) };
+            stateRequest = request;
+            const turn = pollGeneration;
             try {
-                const response = await fetch(`${REAR_STATE_PATH}?revision=${revision}`, { cache: 'no-store', signal: abort.signal });
+                const response = await fetch(`${REAR_STATE_PATH}?revision=${revision}`, { cache: 'no-store', signal: controller.signal });
                 if (!response.ok) throw new Error(`Rear state ${response.status}`);
                 const snapshot: RearStateSnapshot = await response.json();
-                if (closed || inactive() || turn!==pollGeneration) return;
+                if (closed || inactive() || turn !== pollGeneration || controller.signal.aborted) return;
                 // The native endpoint can return the same packet many times while paused. Do not
                 // copy it into the iframe, allocate spectra or notify React again without a change.
                 // The native track is part of the key: it is the one field that still moves while
@@ -363,12 +374,24 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
                     snapshot.track?.lyric,snapshot.owner?.engine,snapshot.owner?.outputSessionId,snapshot.owner?.epoch,snapshot.owner?.eventRevision]);
                 const clockExpired = Boolean(snapshot.track?.epoch && snapshot.clock && Date.now() - snapshot.clock.sentAtMs > NATIVE_STALE_MS && nativeAppliedEpoch !== snapshot.track.epoch);
                 if (key !== lastSnapshotKey || clockExpired) {
-                    options.onSnapshot?.(snapshot); await accept(snapshot); lastSnapshotKey = key;
+                    options.onSnapshot?.(snapshot);
+                    await accept(snapshot);
+                    if (stateRequest !== request || controller.signal.aborted) return;
+                    lastSnapshotKey = key;
                 }
                 sendAppliedBeat();
                 if (!inactive()) setConnected(true);
-            } catch { setConnected(false); }
-            finally { polling = false; if (!closed && !inactive()) timer = window.setTimeout(() => void poll(), turn!==pollGeneration?0:isRearAod()?1000:lastClock?.playerState === PlayerState.PLAYING ? 100 : 250); }
+            } catch {
+                if (stateRequest === request) setConnected(false);
+            } finally {
+                clearTimeout(request.deadline);
+                if (stateRequest === request) {
+                    stateRequest = null;
+                    if (!closed && !inactive()) {
+                        timer = window.setTimeout(() => void poll(), isRearAod() ? 1000 : lastClock?.playerState === PlayerState.PLAYING ? 100 : 250);
+                    }
+                }
+            }
         };
         const start = () => {
             if (closed || inactive()) return;
@@ -377,7 +400,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
         };
         const refresh = () => {
             pollGeneration++;recovering=true;
-            clearTimeout(timer);lastSnapshotKey='';
+            clearTimeout(timer); cancelStateRequest(); lastSnapshotKey='';
             // Validate a fresh owner before restarting any interrupted lyric read.
             lyricAbort?.abort();lyricRequest++;lyricLoading=false;clearTimeout(lyricRetry);lyricRetry=0;
             receiveCleanup?.();receiveCleanup=undefined;pending=null;
@@ -385,7 +408,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
         };
         const resync=()=>{revision=-1;refresh();};
         window.addEventListener('folia-rear-resync',resync);
-        const semanticRefresh=()=>{clearTimeout(timer);if(!options.receiveSnapshots&&!polling&&!inactive())void poll();};
+        const semanticRefresh=()=>{clearTimeout(timer);if(!options.receiveSnapshots&&!stateRequest&&!inactive())void poll();};
         window.addEventListener('folia-rear-refresh',semanticRefresh);
         const power = (event: Event) => {
             sleeping = (event as CustomEvent<{ sleeping: boolean }>).detail?.sleeping === true;
@@ -396,6 +419,6 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
         window.addEventListener('folia-rear-power', power);
         if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refresh);
         start();
-        return () => { closed = true; lyricAbort?.abort();lyricRequest++; receiveCleanup?.(); abort.abort(); clearTimeout(timer); clearTimeout(lyricRetry); window.removeEventListener('folia-rear-refresh',semanticRefresh);window.removeEventListener('folia-rear-power', power); window.removeEventListener('folia-rear-resync',resync); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refresh); if (ownedFont) document.fonts.delete(ownedFont); };
+        return () => { closed = true; lyricAbort?.abort();lyricRequest++; receiveCleanup?.(); cancelStateRequest(); clearTimeout(timer); clearTimeout(lyricRetry); window.removeEventListener('folia-rear-refresh',semanticRefresh);window.removeEventListener('folia-rear-power', power); window.removeEventListener('folia-rear-resync',resync); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refresh); if (ownedFont) document.fonts.delete(ownedFont); };
     } };
 }

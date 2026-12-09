@@ -1,5 +1,6 @@
 import { PlayerState, type SongResult, type StatusMessage } from '../../../types';
 import type { SkipPromptMessageKey } from '../../../types/appPlayback';
+import type { OnlineProviderId } from '../../../types/onlineMusic';
 import type { PlaybackFailure, PlaybackFailureContext } from '../../../types/playbackFailure';
 import type { StatusSetter } from '../../../stores/useStatusMessageStore';
 import { buildPlaybackFailureStatus, resolvePlaybackFailurePolicy } from '../../../services/playbackRecovery/playbackFailurePolicy';
@@ -36,6 +37,9 @@ export interface PlaybackFailurePresenterDeps {
     getAutoSkipUnplayable: () => boolean;
     /** 报告一次用户看得到的失败（hostExtensionHooks.notifyPlaybackFailed）；在界面状态写完之后调用。 */
     notifyFailure: (notice: PlaybackFailedNotice) => void;
+    /** 需登录错误时提供登录入口与音源显示名；不传时保持原有仅“跳过 / 取消”的行为。 */
+    openLogin?: (providerId: OnlineProviderId) => void;
+    getProviderLabel?: (providerId: OnlineProviderId) => string | undefined;
 }
 
 /** 按策略表展示一次失败：倒计时跳歌、停播提示或带按钮的持久消息。陈旧请求直接忽略。 */
@@ -71,6 +75,25 @@ export const presentPlaybackFailure = (input: PlaybackFailurePresentation, deps:
             skip: wrap(skip),
             dismiss: () => deps.setStatusMsg(null),
         });
+        if (
+            (failure.reason === 'not-signed-in' || failure.reason === 'session-expired')
+            && failure.providerId
+            && deps.openLogin
+        ) {
+            const loginProviderId = failure.providerId;
+            const providerTitle = deps.getProviderLabel?.(loginProviderId);
+            const loginAction = wrap(() => deps.openLogin?.(loginProviderId));
+            const skipAction = wrap(skip);
+            built = {
+                type: 'error',
+                text: providerTitle ? `${providerTitle}：${built.text}` : built.text,
+                persistent: true,
+                actionLabel: deps.t('status.goToLogin'),
+                onAction: loginAction,
+                cancelLabel: skipAction ? deps.t('status.skipUnavailableAction') : deps.t('status.cancel'),
+                onCancel: skipAction ?? (() => deps.setStatusMsg(null)),
+            };
+        }
         deps.setStatusMsg(built);
     };
 

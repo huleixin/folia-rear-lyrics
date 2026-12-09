@@ -41,6 +41,16 @@ export function bindSemanticPreview(element: HTMLElement, id: string, actions: P
             if (target && element.contains(target)) target.click();
         } catch { /* Ignore stale taps after leaving a preview. */ }
     };
+    if (element.dataset.previewDrag === 'true') {
+        actions[`preview-drag:${id}`] = event => {
+            if (!element.isConnected || element.dataset.nativePreviewVisible !== 'true') return;
+            try {
+                const detail = JSON.parse(event.text ?? '{}');
+                if (!['move', 'end', 'cancel'].includes(detail.phase) || ![detail.dx, detail.dy].every(Number.isFinite)) return;
+                element.dispatchEvent(new CustomEvent('tingyu-preview-drag', { detail }));
+            } catch { /* Ignore malformed gesture packets. */ }
+        };
+    }
 }
 
 export function clearSemanticPreviews() {

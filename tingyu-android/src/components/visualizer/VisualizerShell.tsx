@@ -43,6 +43,7 @@ interface VisualizerShellProps {
     sharedProps?: VisualizerShellSharedProps;
     visualizerOpacity?: number;
     renderBackground?: boolean;
+    monetImageFramingEnabled?: boolean;
     children: React.ReactNode;
     className?: string;
 }
@@ -63,6 +64,7 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     sharedProps,
     visualizerOpacity = 1,
     renderBackground = true,
+    monetImageFramingEnabled,
     children,
     className = '',
 }, ref) => {
@@ -199,7 +201,8 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
             )}
 
             {renderBackground && (
-                <VisualizerBackgroundRenderer
+                <div data-stage-background style={{position:"absolute",inset:0,pointerEvents:"none"}}><VisualizerBackgroundRenderer
+                    monetImageFramingEnabled={monetImageFramingEnabled}
                     config={sharedProps?.background}
                     theme={theme}
                     isDaylight={resolvedIsDaylight}
@@ -209,7 +212,7 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
                     seed={sharedProps?.seed}
                     staticMode={resolvedStaticMode || resolvedBackgroundStaticMode}
                     paused={resolvedPaused}
-                />
+                /></div>
             )}
 
             {/* The built-in video layer follows the same rule as stage layers and stays out of the OBS

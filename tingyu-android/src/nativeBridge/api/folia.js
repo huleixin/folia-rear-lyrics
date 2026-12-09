@@ -1,6 +1,7 @@
 import { eapiRequest } from './eapi.js';
 import { weapiRequest } from './weapi.js';
 import { noteLibraryStep, describePayload } from './libraryTrace.js';
+import { createNeteasePlaylistReader } from './neteasePlaylistPaging.js';
 import {
   getNeteaseCookie,
   hasNeteaseLogin,
@@ -29,7 +30,8 @@ import {
   handleQQLyric,
   handleQQUserPlaylists,
   handleQQPlaylistTracks,
-  qqSongDetail,
+  handleQQPlaylistPage,
+  qqSongDetailTrack,
   qqMusicRequest,
   qqGetJSON,
   buildQQAuthComm,
@@ -65,12 +67,13 @@ import {
   handleKGLoginQrCreate,
   handleKGLoginQrKey,
   handleKGLyric,
-  handleKGPlaylistTracks,
+  handleKGPlaylistTrackPage,
   handleKGSearch,
   handleKGSongUrl,
   handleKGUserPlaylists,
   searchKGLyricCandidates,
   downloadKGLyricByCandidate,
+  fetchKGKrmAudio,
   kgPostAndroidSigned,
   upgradeKGYouthDayVip,
   handleKGEverydayRecommend,
@@ -83,6 +86,9 @@ import {
   handleKGPlaylistTracksDel,
   handleKGPlaylistTracksNew,
   handleKGUserCloud,
+  fetchKGRankList,
+  fetchKGRankInfo,
+  fetchKGRankSongs,
 } from './kugou.js';
 import { handleBodianRequest } from './bodian.js';
 import { handleQishuiRequest } from './qishui.js';
@@ -190,48 +196,92 @@ function qqProfile(status) {
 }
 
 function qqPlaylistRow(item) {
+  const subscribed = !!item?.subscribed;
   return {
     tid: item?.id,
     dirId: Number(item?.dirid || item?.dirId || 0) || undefined,
-    dirName: item?.name || '',
+    ...(subscribed ? {} : { dirName: item?.name || '' }),
     name: item?.name || '',
-    songNum: Number(item?.trackCount || 0),
+    ...(subscribed ? {} : { songNum: Number(item?.trackCount || 0) }),
     songnum: Number(item?.trackCount || 0),
     bigpicUrl: item?.cover || '',
     picUrl: item?.cover || '',
     dirShow: 1,
-    subscribed: !!item?.subscribed,
+    subscribed,
   };
 }
 
-function kgCollectionRow(item) {
+/**
+ * 桥里的收藏行 → 音源看到的 KuGouMusicApi 行。
+ *
+ * 专辑行必须带 `album_id` / `musiclib_id` / `album_name`，并带 `source: 2`：
+ * 听屿 kugouProvider.ts 的 getKugouUserCollectionType 就是按这几个字段把收藏专辑
+ * 分到「专辑」而不是「歌单」的。以前这里只回歌单字段，专辑被当成歌单，书库「专辑」永远是空的。
+ */
+export function kgCollectionRow(item) {
   const data = item?.providerData || {};
-  return {
-    listid: data.listId || item?.id,
-    list_id: data.listId || item?.id,
-    global_collection_id: data.globalCollectionId || item?.id,
-    specialid: data.specialId,
+  const isAlbum = item?.type === 'album';
+  const cover = item?.coverUrl || item?.cover || '';
+  /** @type {Record<string, any>} */
+  const row = {
     name: item?.name || '',
     listname: item?.name || '',
     song_count: item?.trackCount,
     count: item?.trackCount,
-    img: item?.coverUrl || '',
-    cover: item?.coverUrl || '',
-    type: item?.type === 'album' ? 1 : 0,
-    source: item?.type === 'album' ? 2 : 1,
-    is_pri: item?.isOwned ? 0 : 1,
-    create_userid: data.creatorUserId,
-    list_create_userid: data.creatorUserId,
+    img: cover,
+    cover,
+    type: isAlbum || item?.subscribed ? 1 : 0,
+    source: isAlbum ? 2 : 1,
+    is_pri: (item?.isOwned ?? item?.ownedByMe) ? 0 : 1,
+    create_userid: data.creatorUserId || item?.ownerId,
+    list_create_userid: data.creatorUserId || item?.ownerId,
     list_create_listid: data.creatorListId,
     list_create_gid: data.creatorGid,
   };
+  if (isAlbum) {
+    const albumId = item?.albumId || item?.id;
+    row.album_id = albumId;
+    row.musiclib_id = albumId;
+    row.album_name = item?.name || '';
+    if (Array.isArray(item?.artists) && item.artists.length) row.artists = item.artists;
+    if (item?.creator) row.author_name = item.creator;
+  } else {
+    row.listid = data.listId || item?.listId || item?.id;
+    row.list_id = row.listid;
+    row.global_collection_id = data.globalCollectionId || item?.globalCollectionId || item?.id;
+    row.specialid = data.specialId || item?.specialId;
+    if (item?.isFavorite) row.is_favorite = 1;
+  }
+  return row;
 }
 
-function mergeOperationParams(input, url) {
+/**
+ * 一条桥请求的参数：query + `input.params` + POST 正文。
+ *
+ * androidBridgeFetch 把写入请求的正文 `JSON.stringify` 后放在 `input.body`（字符串），不是对象；
+ * 以前这里只认 `typeof body === 'object'`，QQ 的写入就全都拿到空参数 —— 红心（user_song_like）、
+ * 歌单增删（user_playlist_tracks）、歌单/专辑收藏（user_playlist_subscribe、user_album_subscribe）
+ * 一律回 `UNSUPPORTED`，界面提示「不支持对这首歌这样操作」。字符串正文要按 JSON 解开。
+ * 其他平台的写入把参数放在 query 或 `params` 里，不经过这一处。
+ */
+function operationBody(input) {
+  const body = input?.body;
+  if (typeof body === 'string') {
+    try {
+      const parsed = JSON.parse(body);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+}
+
+export function mergeOperationParams(input, url) {
   return {
     ...Object.fromEntries(url.searchParams.entries()),
     ...(input?.params || {}),
-    ...(input?.body && typeof input.body === 'object' ? input.body : {}),
+    ...operationBody(input),
   };
 }
 
@@ -350,26 +400,27 @@ async function handleSongUrlV1(url, cookie) {
   const level = String(firstValue(url.searchParams.get('level'), 'exhigh'));
   if (!ids.length) return { code: 200, data: [] };
   const data = await Promise.all(ids.map(async (id) => {
-    const result = await handleSongUrl(id, cookie, level);
-    const format = String(result?.format || (/^(lossless|hires|jymaster)$/.test(String(result?.level || level)) ? 'flac' : 'mp3'));
+    const result = await handleSongUrl(id, cookie, level, url.searchParams.get('exactQuality') === '1');
+    const format = String(result?.format || '');
     return {
       id,
       url: result?.url || null,
       br: result?.br || 0,
       size: 0,
       md5: null,
-      code: result?.url ? 200 : 404,
+      code: result?.url ? 200 : result?.lastCode || 404,
       expi: 1200,
       type: format,
       gain: 0,
       peak: 0,
-      fee: 0,
+      fee: result?.fee || 0,
       uf: null,
       payed: 0,
       flag: 0,
       canExtend: false,
       freeTrialInfo: result?.trial ? { start: 0, end: 0 } : null,
-      level: result?.level || level,
+      level: result?.level || null,
+      qualityFallbackReason: result?.qualityFallbackReason || null,
       encodeType: format,
       channelLayout: null,
       freeTrialPrivilege: result?.restriction ? { resConsumable: false, userConsumable: false } : null,
@@ -381,7 +432,7 @@ async function handleSongUrlV1(url, cookie) {
       time: 0,
     };
   }));
-  return { code: 200, data };
+  return { code: 200, data, qualityChainComplete: true };
 }
 
 async function handleLyricNew(url, cookie) {
@@ -440,15 +491,20 @@ async function handlePlaylistDetail(url, cookie) {
   return { ...body, code: Number(body.code) || 200 };
 }
 
+const neteasePlaylistPages = createNeteasePlaylistReader({
+  async fetchIndex(id, cookie) {
+    const body = await eapiJson('/api/v6/playlist/detail', { id, n: 1, s: 0 }, cookie);
+    return { code: Number(body?.code ?? 200), playlist: body?.playlist ?? body?.data?.playlist };
+  },
+  fetchDetails(ids, cookie) {
+    return eapiJson('/api/v3/song/detail', { c: JSON.stringify(ids.map(id => ({ id: Number(id) }))) }, cookie);
+  },
+});
+
 async function handlePlaylistTrackAll(url, cookie) {
-  const detail = await handlePlaylistDetail(url, cookie);
-  const playlist = detail?.playlist || {};
-  return {
-    code: Number(detail.code) || 200,
-    songs: Array.isArray(playlist.tracks) ? playlist.tracks : [],
-    privileges: Array.isArray(playlist.privileges) ? playlist.privileges : [],
-    playlist,
-  };
+  const id = firstValue(url.searchParams.get('id'), url.searchParams.get('pid'));
+  if (!id) return { code: 400 };
+  return neteasePlaylistPages.readPage(id, cookie, url.searchParams.get('limit'), url.searchParams.get('offset'));
 }
 
 async function handleArtistDetail(url, cookie) {
@@ -526,7 +582,9 @@ async function handleLikedList(url, cookie) {
 async function handleLike(url, body, cookie) {
   const id = firstValue(url.searchParams.get('id'), body.id);
   const like = String(firstValue(url.searchParams.get('like'), body.like, 'true')) !== 'false';
-  return await handleSongLike(id, like, cookie);
+  const result = await handleSongLike(id, like, cookie);
+  if (!result.error) neteasePlaylistPages.invalidate();
+  return result;
 }
 
 async function handleLikeCheck(url, cookie) {
@@ -578,7 +636,9 @@ async function handlePlaylistTracks(url, body, cookie) {
   const op = String(firstValue(url.searchParams.get('op'), body.op, 'add'));
   const pid = firstValue(url.searchParams.get('pid'), body.pid);
   const tracks = firstValue(url.searchParams.get('tracks'), body.tracks);
-  return await eapiJson('/api/playlist/tracks', { op, pid, tracks }, cookie);
+  const result = await eapiJson('/api/playlist/tracks', { op, pid, tracks }, cookie);
+  neteasePlaylistPages.invalidate();
+  return result;
 }
 
 async function handleSubscribe(url, body, cookie, path) {
@@ -587,8 +647,18 @@ async function handleSubscribe(url, body, cookie, path) {
   return await eapiJson(path, { id, t }, cookie);
 }
 
+const QQ_PATH_OPERATIONS = new Map([
+  ['getMusicPlay', 'music_play'],
+  ['getSongListDetail', 'song_list_detail'],
+  ['getSongInfo', 'song_info'],
+  ['getAlbumInfo', 'album_info'],
+  ['getSingerAlbum', 'artist_albums'],
+  ['getSingerHotsong', 'artist_songs'],
+]);
+
 async function handleFoliaQqRequest(input, url) {
-  const operation = String(input.operation || url.pathname);
+  const segments = pathSegments(url);
+  const operation = QQ_PATH_OPERATIONS.get(segments[0]) || String(input.operation || url.pathname).replace(/-/g, '_');
   const params = mergeOperationParams(input, url);
   if (operation === 'toplist_list' || operation === 'toplist_detail') {
     const detail = operation === 'toplist_detail';
@@ -604,7 +674,6 @@ async function handleFoliaQqRequest(input, url) {
     // Preserve both business status levels; HTTP success alone is not a valid chart.
     return { code: Number(json?.code) === 0 ? json?.req_0?.code : json?.code, data: json?.req_0?.data };
   }
-  const segments = pathSegments(url);
   const cookie = await getQQCookie();
   const cookieObject = parseCookieString(cookie || '');
   noteLibraryStep('qq', 'request', {
@@ -781,6 +850,7 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       firstValue(params.mediaId, params.media_mid),
       firstValue(params.quality, '320'),
       cookie,
+      String(params.exactQuality) === '1',
     );
     return {
       code: 200,
@@ -788,6 +858,13 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
         playUrl: {
           [songmid]: {
             url: result?.url || '',
+            level: result?.level || null,
+            quality: result?.quality || '',
+            requestedQualityCode: result?.requestedQualityCode || '',
+            qqCode: result && 'qqCode' in result ? result.qqCode : undefined,
+            qualityVerified: result?.qualityVerified === true,
+            qualityFallbackReason: result?.qualityFallbackReason || null,
+            restriction: result?.restriction,
             error: result?.error || '',
             message: result?.message || '',
           },
@@ -798,7 +875,7 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
   }
   if (operation === 'song_info') {
     const songmid = firstValue(params.songmid, segments[1], segments[0]);
-    const track = await qqSongDetail(songmid, params, cookie);
+    const track = await qqSongDetailTrack(songmid, cookie);
     return {
       code: 0,
       response: {
@@ -809,6 +886,14 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
   }
   if (operation === 'song_list_detail') {
     const disstid = firstValue(params.disstid, segments[segments.length - 1]);
+    if (params.offset != null || params.limit != null) {
+      const offset = Math.max(0, numberValue(params.offset, 0));
+      const limit = Math.min(100, Math.max(1, numberValue(params.limit, 100)));
+      const page = await handleQQPlaylistPage(disstid, cookie, { hostUin: params.hostUin, limit, offset });
+      return { code: 0, response: { code: 0, cdlist: [{ disstid, dissname: page.meta.name,
+        logo: page.meta.cover, songlist: page.songs, total_song_num: page.total,
+        next_offset: page.nextOffset, has_more: page.more }] } };
+    }
     const result = await handleQQPlaylistTracks(disstid, cookie, {
       dirid: params.dirid,
       hostUin: params.hostUin,
@@ -881,19 +966,20 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       const block = json?.req_0 || {};
       const data = block.data || {};
       const songs = data.songlist || data.songList || [];
-      const total = numberValue(data.total_song_num, data.total, data.song_num, songs.length);
+      const knownTotal = data.total_song_num ?? data.total;
+      const total = knownTotal == null ? undefined : Number(knownTotal);
       noteLibraryStep('qq', 'liked:path2', {
         code: Number(block.code) || 0,
         songCount: Array.isArray(songs) ? songs.length : 0,
         total,
         keys: describePayload(data),
       });
-      if (Array.isArray(songs) && songs.length) {
+      if (Number(block.code) === 0 && Array.isArray(songs) && (songs.length || (Number.isSafeInteger(total) && offset >= total))) {
         return {
           code: Number(block.code) || 0,
           songs,
           total,
-          more: Boolean(data.hasmore) || offset + songs.length < total,
+          more: Boolean(data.hasmore) || (total === undefined ? songs.length >= limit : offset + songs.length < total),
         };
       }
     } catch (error) {
@@ -957,7 +1043,8 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       }, cookie);
       const block = json?.req_0 || {};
       const data = block.data || {};
-      const songs = data.songlist || data.songList || data.list || [];
+      const songs = data.songlist || data.songList || data.list;
+      if (Number(block.code) !== 0 || !Array.isArray(songs)) throw new Error('QQ liked-song page is unavailable');
       noteLibraryStep('qq', 'liked:path3', {
         code: Number(block.code) || 0,
         subcode: block.subcode,
@@ -968,26 +1055,30 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       return {
         code: Number(block.code) || 0,
         songs: Array.isArray(songs) ? songs : [],
-        total: numberValue(data.total, data.total_song_num, data.totalSongNum, songs.length),
-        more: Array.isArray(songs) && songs.length >= limit,
+        total: data.total ?? data.total_song_num ?? data.totalSongNum,
+        more: songs.length >= limit,
       };
     } catch (error) {
       noteLibraryStep('qq', 'liked:path3:error', {
         message: error && error.message ? error.message : String(error),
       });
-      return { code: 0, songs: [], total: 0, more: false };
+      throw error;
     }
   }
   if (operation === 'user_playlist_detail') {
-    const result = await handleQQPlaylistTracks(firstValue(params.tid, params.id), cookie, {
+    const offset = Math.max(0, numberValue(params.offset, 0));
+    const limit = Math.min(100, Math.max(1, numberValue(params.limit, 100)));
+    const result = await handleQQPlaylistPage(firstValue(params.tid, params.id), cookie, {
       dirid: params.dirid,
       hostUin: params.hostUin,
+      offset, limit,
     });
     return {
       code: 0,
       songs: result?.songs || [],
-      total: result?.songs?.length || 0,
-      more: false,
+      total: result.total,
+      nextOffset: result.nextOffset,
+      more: result.more,
     };
   }
   if (operation === 'user_albums') {
@@ -1100,6 +1191,22 @@ async function handleFoliaKugouRequest(input, url) {
   if (operation === 'register_dev') {
     return { status: 1, error_code: 0, data: { dfid: params.dfid || '' } };
   }
+  if (operation === 'rank_list') {
+    const result = await fetchKGRankList();
+    return { status: 1, error_code: 0, data: result };
+  }
+  if (operation === 'rank_info') {
+    const info = await fetchKGRankInfo(firstValue(params.rankid, params.id));
+    return { status: 1, error_code: 0, data: info };
+  }
+  if (operation === 'rank_song') {
+    const result = await fetchKGRankSongs(
+      firstValue(params.rankid, params.id),
+      numberValue(params.page, 1),
+      numberValue(params.pagesize, params.limit, 50),
+    );
+    return { status: 1, error_code: 0, data: result };
+  }
   if (operation === 'login_qr_key') return await handleKGLoginQrKey();
   if (operation === 'login_qr_create') {
     return await handleKGLoginQrCreate(firstValue(params.key, params.qrcode));
@@ -1139,7 +1246,11 @@ async function handleFoliaKugouRequest(input, url) {
     );
     return { status: 1, error_code: 0, data: { lists: songs, total: songs.length } };
   }
-  if (operation === 'audio' || operation === 'krm_audio') {
+  if (operation === 'krm_audio') {
+    const id = firstValue(params.album_audio_id, params.albumAudioId, params.mixsongid, params.MixSongID, params.mix_song_id, params.id);
+    return await fetchKGKrmAudio(cookie, id, params.fields) || { status: 1, error_code: 0, data: [] };
+  }
+  if (operation === 'audio') {
     const hash = String(firstValue(params.hash, params.id)).toLowerCase();
     const info = await handleKGSongUrl(hash, params.album_id, params.album_audio_id, 'standard', cookie, {});
     return {
@@ -1164,6 +1275,7 @@ async function handleFoliaKugouRequest(input, url) {
         hash320: params.hash320 || params.hash_320,
         hashSq: params.hashSq || params.hash_sq || params.sqhash,
       },
+      String(params.exactQuality) === '1',
     );
     return {
       status: 1,
@@ -1171,7 +1283,7 @@ async function handleFoliaKugouRequest(input, url) {
       data: {
         play_url: result?.url || '',
         url: result?.url || '',
-        level: result?.level || 'standard',
+        level: result?.level || (String(params.exactQuality) === '1' ? undefined : 'standard'),
         volume: 0,
       },
       ...result,
@@ -1208,21 +1320,24 @@ async function handleFoliaKugouRequest(input, url) {
     };
   }
   if (operation === 'playlist_track_all') {
-    const result = await handleKGPlaylistTracks(
+    const page = Math.max(1, numberValue(params.page, 1));
+    const pageSize = Math.min(100, Math.max(1, numberValue(params.pagesize, 100)));
+    const result = await handleKGPlaylistTrackPage(
       firstValue(params.id, params.global_collection_id),
       cookie,
-      params.globalCollectionId,
+      page, pageSize,
     );
-    const songs = result?.songs || result?.tracks || [];
+    const songs = result.tracks;
     return {
       status: 1,
       error_code: 0,
-      data: { songs, info: songs, total: songs.length, count: songs.length },
+      data: { songs, info: songs, total: result.total, has_more: result.total === undefined || (page - 1) * pageSize + result.received < result.total },
     };
   }
   if (operation === 'playlist_detail') {
-    const result = await handleKGPlaylistTracks(firstValue(params.ids, params.id), cookie);
-    const playlist = result?.playlist || {};
+    const id = firstValue(params.ids, params.id);
+    const page = await handleKGPlaylistTrackPage(id, cookie, 1, 100);
+    const playlist = { id, name: '', trackCount: page.total, cover: page.cover };
     const row = {
       listid: playlist.id,
       list_id: playlist.id,

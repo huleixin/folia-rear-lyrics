@@ -18,7 +18,7 @@ function getWorker(){if(worker)return worker;worker=new Worker(new URL('./feedba
 export function cloudCall<T>(action:string,input:unknown={},update?:(u:Update)=>void):Promise<T>{return new Promise((resolve,reject)=>{const id=++sequence;calls.set(id,{resolve,reject,update});try{getWorker().postMessage({id,action,input});}catch{calls.delete(id);reject(Error('worker_unavailable'));}});}
 export async function prepareCloudFeedback(draft:{category:string;description:string;steps:string;includeDiagnostics:boolean}):Promise<CloudPreview>{
   const env=await collectDiagnosticEnvironment();
-  const plugin=nativeDiagnosticsPlugin() as ReturnType<typeof nativeDiagnosticsPlugin>&{cloudDiagnosticSnapshot?:()=>Promise<{events?:string;crashes?:string}>};
+  const plugin=nativeDiagnosticsPlugin() as ReturnType<typeof nativeDiagnosticsPlugin>&{cloudDiagnosticSnapshot?:()=>Promise<{events?:string;crashes?:string;usbExclusive?:Record<string,unknown>}>};
   const [crashes,native,trace]=draft.includeDiagnostics?await Promise.all([plugin?.cloudDiagnosticSnapshot?Promise.resolve([]):readCrashDiagnostics().catch(()=>[]),plugin?.cloudDiagnosticSnapshot?.().catch(()=>({events:'',crashes:'[]'})),readNativePlaybackFailureTrace().catch(()=>[])]):[[],null,[]];
   const performance:Record<string,number>={};
   if(draft.includeDiagnostics){try{const s=readFrameTimingSnapshot();performance.frameCount=s.frameCount;performance.jankCount=s.sessionJankCount;}catch{}}
@@ -27,6 +27,7 @@ export async function prepareCloudFeedback(draft:{category:string;description:st
       commit:env.buildId?.split('@')[1]?.replace(/-dirty$/,'')??'',buildDirty:env.buildId?.endsWith('-dirty')===true,model:env.model??'',manufacturer:env.manufacturer??'',os:env.release??'',sdk:env.sdk??0,
       webview:env.webview??'',width:screen.width,height:screen.height,pad:Math.min(screen.width,screen.height)>=600},
     frontendEvents:draft.includeDiagnostics?diagnosticEventsJsonl():'',
-    events:trace.map(e=>({t:e.at,m:'media3',l:/error|fail|stall|buffer/i.test(e.type)?'error':'info',e:e.type,f:e.data})),
-    nativeEvents:native?.events??'',nativeCrashes:native?.crashes??'[]',crashes,performance});
+    events:trace.map(e=>({t:e.at,m:e.type==='background-playback-summary'?'playback':'media3',
+      l:/error|fail|stall|buffer/i.test(e.type)?'error':'info',e:e.type,f:e.data})),
+    nativeEvents:native?.events??'',nativeCrashes:native?.crashes??'[]',usbExclusive:native&&'usbExclusive' in native?native.usbExclusive:undefined,crashes,performance});
 }

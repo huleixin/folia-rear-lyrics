@@ -1,4 +1,5 @@
 import { useMainStageActive } from './useStageActivity';
+import { playerNeedsFrameClock, usePlayerFrameDemand } from './usePlayerFrameDemand';
 import { isMainStageActive } from '../utils/stageActivity';
 import { isAndroidNativeRuntime } from '../utils/platform';
 import { useRearRuntimeStore } from '../stores/useRearRuntimeStore';
@@ -7,8 +8,8 @@ import type { MutableRefObject, RefObject } from 'react';
 import { PlayerState } from '../types';
 import type { ReplayGainInfo, ReplayGainMode, SongResult, StatusMessage } from '../types';
 import type { LocalSong } from '../types';
-import { resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
-import { calculateReplayGain } from '../utils/replayGain';
+import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { calculateReplayGain, resolveSongReplayGainInfo } from '../utils/replayGain';
 import { buildPlaybackGraph, type PlaybackGraph } from '../services/playbackGraph';
 import { cachePlayedTrackAssets } from '../services/playedTrackCache';
 import { registerPlaybackFadeGraph } from '../services/playbackFade';
@@ -24,13 +25,14 @@ import { noteAudioContext } from '../utils/mediaDiagnostics';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { bindPlaybackContextIdle, needsProcessedPlayback } from '../services/playbackPower';
 import { isNativeAudioElement } from '../services/nativeAudioElement';
+import { setPlaybackAudioContextReader } from '../services/compatibleSleepOutput';
 
 // src/hooks/usePlaybackAudioBridge.ts
 
 const needsPlaybackAnalysis = () => {
     const rear = useRearRuntimeStore.getState();
     return !isAndroidNativeRuntime() || (usePlaybackStore.getState().playerState === PlayerState.PLAYING
-        && ((isMainStageActive() && useAppViewStore.getState().view === 'player') || (rear.enabled && !rear.sleeping)));
+        && ((isMainStageActive() && playerNeedsFrameClock()) || (rear.enabled && !rear.sleeping)));
 };
 
 type UsePlaybackAudioBridgeParams = {
@@ -91,7 +93,7 @@ export function usePlaybackAudioBridge({
     const graphRef = useRef<PlaybackGraph | null>(null);
     const idleCleanup = useRef<(() => void) | null>(null);
     const mainStageActive = useMainStageActive();
-    const view = useAppViewStore(state => state.view);
+    const frameDemand = usePlayerFrameDemand();
     const playing = usePlaybackStore(state => state.playerState) === PlayerState.PLAYING;
     const rearAwake = useRearRuntimeStore(state => state.enabled && !state.sleeping);
 
@@ -103,28 +105,12 @@ export function usePlaybackAudioBridge({
     const applyReplayGain = useCallback(() => {
         if (!currentSong || !gainNodeRef.current || !audioContextRef.current) return;
 
-        let replayGainInfo: ReplayGainInfo | undefined;
         const localSongId = (currentSong as SongResult & { localRef?: { songId: string } }).localRef?.songId;
         const localData = localSongId ? localSongs.find(song => song.id === localSongId) : undefined;
-        if ((currentSong as SongResult & { isLocal?: boolean }).isLocal && localData) {
-            replayGainInfo = {
-                trackGain: typeof localData.replayGainTrackGain === 'number'
-                    ? localData.replayGainTrackGain
-                    : localData.replayGain,
-                trackPeak: localData.replayGainTrackPeak,
-                albumGain: localData.replayGainAlbumGain,
-                albumPeak: localData.replayGainAlbumPeak,
-            };
-        }
-
-        const navidromeSong = resolveNavidromePlaybackCarrier(currentSong);
-        const navidromeReplayGain = navidromeSong?.navidromeData.replayGain;
-        if (navidromeReplayGain) {
-            replayGainInfo = navidromeReplayGain;
-        }
-
-        if (currentSong.sourceRef?.kind === 'online') {
-            replayGainInfo = currentSong.replayGain;
+        const replayGainInfo = resolveSongReplayGainInfo(currentSong, localData);
+        const songKey = getPlaybackSongKey(currentSong);
+        if (songKey) {
+            usePlaybackStore.getState().setResolvedReplayGain({ songKey, info: replayGainInfo });
         }
 
         const calculation = calculateReplayGain(replayGainInfo, replayGainMode);
@@ -166,6 +152,7 @@ export function usePlaybackAudioBridge({
             // Android WebView the interactive default can underrun under load and produce clicks.
             const ctx = new AudioContextClass({ latencyHint: 'playback' });
             audioContextRef.current = ctx;
+            setPlaybackAudioContextReader(() => audioContextRef.current?.state ?? 'none');
             noteAudioContext(ctx, 'playback');
 
             const analyser = ctx.createAnalyser();
@@ -199,7 +186,7 @@ export function usePlaybackAudioBridge({
     }, [analyserRef, applyReplayGain, audioContextRef, audioEqualizerSettings, audioRef, connectDecks, gainNodeRef, getAudioElements, getTargetPlaybackVolume, syncOutputGain, automixEnabled, replayGainMode, fadeEnabled]);
 
     // A listener can enable effects or open either stage during plain-element playback.
-    useEffect(() => { if (playing) setupAudioAnalyzer(); }, [playing, view, rearAwake, mainStageActive, setupAudioAnalyzer]);
+    useEffect(() => { if (playing) setupAudioAnalyzer(); }, [playing, frameDemand, rearAwake, mainStageActive, setupAudioAnalyzer]);
 
     /**
      * Writes a fully-played track's audio and cover into the media cache.
@@ -253,16 +240,22 @@ export function usePlaybackAudioBridge({
             return;
         }
         graphRef.current.equalizer.apply(audioEqualizerSettings);
-        graphRef.current.effectChain.apply(audioEqualizerSettings.effects, audioEqualizerSettings.enabled);
+        graphRef.current.effectChain.apply(audioEqualizerSettings.effects, audioEqualizerSettings.enabled && !audioEqualizerSettings.bypass);
+        graphRef.current.applySafetyHeadroom(
+            audioEqualizerSettings.headroomDb ?? 0,
+            !audioEqualizerSettings.enabled || Boolean(audioEqualizerSettings.bypass),
+            audioEqualizerSettings,
+        );
     }, [audioContextRef, audioEqualizerSettings]);
 
     useEffect(() => {
         const update = () => graphRef.current?.setAnalysisEnabled(needsPlaybackAnalysis());
         update(); document.addEventListener('visibilitychange', update);
         return () => document.removeEventListener('visibilitychange', update);
-    }, [view, rearAwake, playing, mainStageActive]);
+    }, [frameDemand, rearAwake, playing, mainStageActive]);
 
     useEffect(() => () => {
+        setPlaybackAudioContextReader(null);
         idleCleanup.current?.(); idleCleanup.current = null;
         registerPlaybackFadeGraph(null);
         graphRef.current?.dispose();
@@ -338,10 +331,12 @@ export function usePlaybackAudioBridge({
                 }
 
                 syncOutputGain(getTargetPlaybackVolume(), 0);
-                const playPromise = audioRef.current.play();
+                const playingElement = audioRef.current;
+                const playPromise = playingElement.play();
                 if (playPromise !== undefined) {
                     playPromise
                         .then(() => {
+                            if (audioRef.current !== playingElement || playingElement.getAttribute('src') !== audioSrc) return;
                             setPlayerState(PlayerState.PLAYING);
                             setupAudioAnalyzer();
                             // Playback has really started. The transport hands a refreshed source (its TTL
@@ -351,6 +346,7 @@ export function usePlaybackAudioBridge({
                             setStatusMsg(prev => (isPlaybackFailureStatus(prev) ? null : prev));
                         })
                         .catch(error => {
+                            if (audioRef.current !== playingElement || playingElement.getAttribute('src') !== audioSrc) return;
                             if (audioRef.current && !audioRef.current.paused && !audioRef.current.ended) {
                                 setPlayerState(PlayerState.PLAYING);
                                 return;
@@ -370,7 +366,10 @@ export function usePlaybackAudioBridge({
                             if (error.name === 'NotAllowedError') {
                                 setStatusMsg({ type: 'info', text: t('status.clickToPlay') });
                                 setPlayerState(PlayerState.PAUSED);
+                                return;
                             }
+                            setPlayerState(PlayerState.PAUSED);
+                            setStatusMsg(previous => isPlaybackFailureStatus(previous) ? previous : { type: 'error', text: t('status.playbackError') });
                         });
                 }
             }

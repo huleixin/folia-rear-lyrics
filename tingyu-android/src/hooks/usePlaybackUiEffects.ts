@@ -58,6 +58,7 @@ type UsePlaybackUiEffectsOptions = {
     updateCacheSize: () => void;
     loadLocalSongs: () => void | Promise<void>;
     loadLocalPlaylists: () => Promise<void>;
+    onRefreshLocalSongs?: () => Promise<void>;
     localMusicUpdatedEvent: string;
     blobUrlRef: React.RefObject<string | null>;
     volumePreviewFrameRef: React.RefObject<number | null>;
@@ -69,6 +70,7 @@ export const usePlaybackUiEffects = ({
     updateCacheSize,
     loadLocalSongs,
     loadLocalPlaylists,
+    onRefreshLocalSongs,
     localMusicUpdatedEvent,
     blobUrlRef,
     volumePreviewFrameRef,
@@ -79,13 +81,17 @@ export const usePlaybackUiEffects = ({
 
     useEffect(() => {
         const handleLocalMusicUpdated = () => {
+            if (onRefreshLocalSongs) {
+                void onRefreshLocalSongs();
+                return;
+            }
             void loadLocalSongs();
             void loadLocalPlaylists();
         };
 
         window.addEventListener(localMusicUpdatedEvent, handleLocalMusicUpdated);
         return () => window.removeEventListener(localMusicUpdatedEvent, handleLocalMusicUpdated);
-    }, [loadLocalPlaylists, loadLocalSongs, localMusicUpdatedEvent]);
+    }, [loadLocalPlaylists, loadLocalSongs, localMusicUpdatedEvent, onRefreshLocalSongs]);
 
     // 封面补全落库、冷启动恢复、切歌三条时机都要把最新 assetId 追到播放器快照上。
     // 不能只靠 store 的「currentSong 引用变化」：若恢复在挂载前已完成、或恢复写回的是

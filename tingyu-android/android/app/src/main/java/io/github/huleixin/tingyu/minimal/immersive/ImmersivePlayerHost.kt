@@ -1,7 +1,7 @@
 package io.github.huleixin.tingyu.minimal.immersive
 
 import io.github.huleixin.tingyu.minimal.PlayerPanelState
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.*
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -52,6 +51,8 @@ internal fun ImmersivePlayerHost(
     preview: Boolean = false,
     initialPage: MeloXNowPlayingPage = MeloXNowPlayingPage.Artwork,
     safeTop: Float = 0f,
+    queueCommands: MinimalPlayerCommands = commands,
+    safeBottom: Float = 0f,
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     ApplyImmersiveRenderPolicy(preview)
@@ -62,7 +63,7 @@ internal fun ImmersivePlayerHost(
     }
     val loading = snapshot.lyrics.status == MinimalLyricsStatus.LOADING || snapshot.lyrics.status == MinimalLyricsStatus.STALE
     val state = MeloXPlaybackUiState(playback, document, loading,
-        artwork.bitmap, { commands.seekTo(it / 1000.0) }, snapshot.controls, commands, queue, commands, volume)
+        artwork.bitmap, { commands.seekTo(it / 1000.0) }, snapshot.controls, commands, queue, queueCommands, volume)
     var page by remember(resetToken) { mutableStateOf(initialPage) }
     var sourcePage by remember(resetToken) { mutableStateOf(page) }
     fun select(target: MeloXNowPlayingPage) {
@@ -73,9 +74,9 @@ internal fun ImmersivePlayerHost(
         page = next
     }
     LaunchedEffect(page) { if (!preview) onPageChanged(if (page == MeloXNowPlayingPage.Lyrics) 1 else 0) }
-    DisposableEffect(page) {
-        if (!preview && page == MeloXNowPlayingPage.Queue) commands.requestQueue()
-        onDispose { if (!preview && page == MeloXNowPlayingPage.Queue) commands.closeQueue() }
+    DisposableEffect(page, queueCommands) {
+        if (!preview && page == MeloXNowPlayingPage.Queue) queueCommands.requestQueue()
+        onDispose { if (!preview && page == MeloXNowPlayingPage.Queue) queueCommands.closeQueue() }
     }
     val owner = LocalLifecycleOwner.current
     var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -105,7 +106,6 @@ internal fun ImmersivePlayerHost(
     val backdrop = rememberLayerBackdrop()
     val anchor = LocalPlayerArtworkAnchor.current
     val outer = LocalImmersiveMorph.current
-    val expanded = remember(outer) { { outer?.fraction() ?: 1f } }
     val shellTransitioning = remember(outer) { derivedStateOf { outer?.active() == true } }
     SideEffect { if (!preview) MeloXUiMotionRuntime.shellTransition = shellTransitioning.value }
     val closing = remember(outer) { derivedStateOf { outer?.exit?.active == true } }
@@ -120,7 +120,10 @@ internal fun ImmersivePlayerHost(
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val pane = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
-        CompositionLocalProvider(LocalMeloXPaneSize provides pane, LocalImmersiveBackdrop provides backdrop, LocalImmersiveSafeTop provides safeTop) {
+        CompositionLocalProvider(
+            LocalMeloXPaneSize provides pane, LocalImmersiveBackdrop provides backdrop,
+            LocalImmersiveSafeTop provides safeTop, LocalImmersiveSafeBottom provides safeBottom,
+        ) {
             val window = rememberMeloXWindowInfo()
             var orientation by remember { mutableStateOf(window.isLandscape) }
             LaunchedEffect(window.isLandscape, closing.value) {
@@ -136,7 +139,7 @@ internal fun ImmersivePlayerHost(
             }
             // Mini and full-screen gestures catch the same timeline at its current position.
             // Lyrics/queue offer only unconsumed downward motion until the shell owns the drag.
-            val dragRange = pane.height * .86f
+            val dragRange = outer?.panel?.top?.takeIf { it > 0f } ?: pane.height * .86f
             val scope = rememberCoroutineScope()
             val localPanel = remember { PlayerPanelState(scope) }
             val panel = outer?.interactive ?: localPanel
@@ -186,21 +189,17 @@ internal fun ImmersivePlayerHost(
                     }
                 }
             }
-            // Shell, scene and shared artwork retain separate transforms; the host redraws
-            // the complete underlay while the player is travelling.
-            SharedTransitionLayout(Modifier.fillMaxSize()
+            // Keep scene artwork and any internal shared elements inside the same clip.
+            SharedTransitionLayout(Modifier.fillMaxSize().immersivePlayerContainer(outer)
+                .graphicsLayer { alpha = outer?.shellAlpha() ?: 1f }
                 .then(if (!window.isLandscape) Modifier.nestedScroll(scroll) else Modifier)
                 .then(if (page == MeloXNowPlayingPage.Artwork && !window.isLandscape) grabber else Modifier)) {
                 val shared = this
-                // Retained drawing survives interaction shutdown during exit.
-                val drawing = !preview && foreground && (active || closing.value)
                 val miniSurface = ChromeGlassPresets.active().surface(LocalInterfacePalette.current.light, ChromeGlassPresets.MiniFill)
                 var paletteReady by remember { mutableStateOf(false) }
                 val paletteVisibility by animateFloatAsState(if (paletteReady) 1f else 0f, tween(if (outer?.reduced == true) 0 else 220), label = "immersive-palette-ready")
-                CompositionLocalProvider(LocalMinimalCoverOverlay provides shared) {
-                    Box(Modifier.fillMaxSize().immersivePlayerContainer(outer)
-                        .graphicsLayer { alpha = outer?.shellAlpha() ?: 1f }
-                        .background(miniSurface)) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().background(miniSurface)) {
                         Box(Modifier.fillMaxSize().graphicsLayer {
                             alpha = (outer?.materialFraction() ?: 1f) * paletteVisibility
                         }.layerBackdrop(backdrop)) {
@@ -221,12 +220,12 @@ internal fun ImmersivePlayerHost(
                             }
                         }
                     }
-                    SharedArtworkDestination(state, page, { select(MeloXNowPlayingPage.Lyrics) }, expanded,
+                    SharedArtworkDestination(state, page, { select(MeloXNowPlayingPage.Lyrics) },
                         gesturesEnabled = foreground && active && !shellTransitioning.value,
                         orientTransition = orient, columnCenterProgress = { center.value },
-                        closingIntent = closing.value,
-                        movingArtwork = Modifier.onGloballyPositioned { anchor.artwork(it) }
-                            .immersiveMovingCover(anchor, drawing))
+                        playerMotion = outer,
+                        movingArtwork = Modifier.immersiveMovingCover(anchor, outer),
+                        onArtworkPositioned = anchor::artwork)
                 }
             }
         }

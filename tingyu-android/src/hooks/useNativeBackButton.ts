@@ -5,10 +5,10 @@ import { runTopModalBack } from '../services/modalBackStack';
 type NativeBackPlugin = {
     addListener: (
         eventName: string,
-        listener: (event?: { eventId?: number }) => void,
+        listener: (event?: { eventId?: number; overlayOnly?: boolean }) => void,
     ) => Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
     exitApp: () => Promise<unknown>;
-    setBackHandlerState?: (state: { handledInWeb: boolean; revision: number }) => Promise<unknown>;
+    setBackHandlerState?: (state: { handledInWeb: boolean; overlayInWeb: boolean; revision: number }) => Promise<unknown>;
     moveTaskToBack?: () => Promise<unknown>;
     recordRuntimeDiagnostic?: (payload: {
         source: string;
@@ -79,11 +79,14 @@ export const applyNativeBackPress = (
  * Escape. Dialogs and nested settings views close themselves there; when no layer consumes the
  * event the app moves to the background instead of exiting, so playback keeps running.
  */
-export const dispatchNativeBack = (navigateBack?: () => boolean): boolean => {
+export const dispatchNativeBack = (navigateBack?: () => boolean, overlayOnly = false): boolean => {
     // 最上层的模态弹窗优先消费返回：它自己就是"这一层页面的返回目标"。
     // 不先问它的话，合成的 Escape 会被底层设置页的 keydown 处理器抢走（68599/68600）。
     if (runTopModalBack()) return true;
     const blocking = hasNativeBackOverlay();
+    // Native already assigned this commit to a Web overlay. If it closed before
+    // the bridge delivered Back, do not send Escape to the underlying stage.
+    if (overlayOnly && !blocking) return true;
     const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
     // Dispatch from the DOM so document-capture dialogs also receive the event.
     const target = document.activeElement?.isConnected ? document.activeElement : document.body;
@@ -108,7 +111,7 @@ export const useNativeBackButton = (navigateBack?: () => boolean, canNavigateBac
         const registered = plugin.addListener('backButton', event => {
             if (disposed) return;
             if(event?.eventId){if(event.eventId<=lastEventId)return;lastEventId=event.eventId;}
-            const handled = dispatchNativeBack(() => navigateRef.current?.() ?? false);
+            const handled = dispatchNativeBack(() => navigateRef.current?.() ?? false, event?.overlayOnly);
             applyNativeBackPress(plugin, handled);
         });
 

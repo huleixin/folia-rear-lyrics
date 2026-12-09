@@ -52,7 +52,7 @@ export const getPlaybackSourceRef = (song: SongResult): PlaybackSourceRef => {
     if (isLocalPlaybackSong(song)) return { kind: 'local', mediaId: song.localRef.songId };
     if (isNavidromePlaybackSong(song)) {
         const carrier = resolveNavidromePlaybackCarrier(song);
-        return { kind: 'navidrome', mediaId: String(carrier?.navidromeData.id || song.id) };
+        return { kind: 'navidrome', mediaId: String(carrier?.navidromeData?.id || song.id) };
     }
     const isLegacyCloudSong = song.sourceType === 'cloud' || song.t === 1 || song.t === 2;
     const providerId: OnlineProviderId = (song as any).providerId || 'netease';
@@ -93,6 +93,14 @@ export const getPlaybackSongKey = (song: SongResult): string => {
         return `online:${sourceRef.providerId}:${sourceRef.mediaId}`;
     }
     return `${sourceRef.kind}:${sourceRef.mediaId}`;
+};
+
+// A local row and a restored queue entry can expose the stable ID through different references.
+export const getTrackLocatorSongKey = (song: SongResult): string => {
+    if (song.sourceRef && song.sourceRef.kind !== 'local') return getPlaybackSongKey(song);
+    const localId = isLocalPlaybackSong(song) ? song.localRef?.songId : undefined;
+    const stableId = localId || song.sourceRef?.mediaId;
+    return stableId ? `local:${stableId}` : isLocalPlaybackSong(song) ? '' : getPlaybackSongKey(song);
 };
 
 export const isSamePlaybackSong = (

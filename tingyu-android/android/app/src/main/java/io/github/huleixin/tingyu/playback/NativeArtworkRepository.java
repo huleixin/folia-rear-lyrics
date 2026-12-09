@@ -323,6 +323,19 @@ public final class NativeArtworkRepository {
         return new File(dir, NativeLyricsRepository.sha1(url.isEmpty() ? songKey : ResourceCachePolicy.artworkIdentity(url)) + ".img");
     }
 
+    /** Releases in-memory decoded artwork bitmaps under OS memory pressure without initializing lazily. */
+    public static void trimMemoryIfPresent(int level) {
+        NativeArtworkRepository repo = instance;
+        if (repo == null) return;
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+            || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            repo.memory.evictAll();
+        } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            repo.memory.trimToSize(MEMORY_BYTES / 2);
+        }
+    }
+
     /**
      * 只是为了避免在多个文件里重复写「整文件读入」的 try/catch。
      *

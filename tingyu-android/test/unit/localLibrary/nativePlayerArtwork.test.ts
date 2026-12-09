@@ -13,7 +13,7 @@ import {
     subscribeNativePlayerArtwork,
 } from '../../../src/services/nativeCoverThumbnail';
 
-const DATA_URL = 'data:image/jpeg;base64,AAAA';
+const DATA_URL = 'data:image/jpeg;base64,Y292ZXI=';
 
 describe('播放器封面统一解析入口', () => {
     beforeEach(() => {
@@ -22,9 +22,12 @@ describe('播放器封面统一解析入口', () => {
             configurable: true,
             value: () => ({ drawImage: () => {} }),
         });
-        Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
+        vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(()=>{
+            throw new Error('JPEG encoding must use toBlob when supported');
+        });
+        Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
             configurable: true,
-            value: () => DATA_URL,
+            value: (callback:BlobCallback) => callback(new Blob(['cover'],{type:'image/jpeg'})),
         });
         vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close: () => {} })));
         vi.stubGlobal('fetch', vi.fn(async () => ({ blob: async () => new Blob(['cover']) })));

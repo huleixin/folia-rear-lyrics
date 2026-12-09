@@ -1,5 +1,11 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
+
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativeFooterLayout.kt
 // Footer placement is route state, never a measured pose of an invisible HTML animation.
 // `detail` = 集合详情（非歌手）按页面层级判定：隐藏一级导航、迷你条上提；宽屏（≥840dp）保留侧边导航。
@@ -18,7 +24,31 @@ internal data class NativeFooterRoute(val route:String="home",val detail:Boolean
             NativeFooterRoute(route,detail,pageTarget.startsWith("collection:artist:")) else this
 }
 
+internal enum class FooterPresencePhase { HIDDEN, MOVING, SETTLED }
+
+/** Only boundary changes invalidate the footer composition. Layer transforms read the actual motion value. */
+@Composable
+internal fun rememberFooterPresencePhase(presence: State<Float>): State<FooterPresencePhase> =
+    remember(presence) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val value = presence.value
+            when {
+                value <= .001f -> FooterPresencePhase.HIDDEN
+                value >= .999f -> FooterPresencePhase.SETTLED
+                else -> FooterPresencePhase.MOVING
+            }
+        }
+    }
+
 internal object NativeFooterLayout {
+    /** A browsing sheet paints over the existing dock. Full-screen WebView content owns the footer area. */
+    fun webOverlayBlocksFooter(route: String, webOverlay: Boolean, webSheetOverlay: Boolean): Boolean =
+        webOverlay && (route == "stage" || !webSheetOverlay)
+
+    // A handoff ends when its real footer catches up or the next route hides it.
+    fun handoffPending(target: Boolean, phase: FooterPresencePhase): Boolean =
+        target && phase != FooterPresencePhase.SETTLED
+
     fun bottomBar(id:String,width:Float)=id!="nav"||width<840f
     // IME covers bottom controls, but a Pad's vertical navigation remains usable above it.
     fun imeHides(id:String,width:Float,imeVisible:Boolean):Boolean =
@@ -34,7 +64,27 @@ internal object NativeFooterLayout {
     fun miniPresenceAlpha(route:String,presence:Float,settingsFromStage:Boolean):Float =
         if(route=="settings"&&settingsFromStage)0f else presence
 
+    // The full stage owns the controls until the exit has handed them back.
+    fun miniMountAllowed(route: String, fullStage: Boolean, exiting: Boolean,
+        entryMiniVisible: Boolean, exitMiniVisible: Boolean): Boolean =
+        route != "stage" || !fullStage || entryMiniVisible || (exiting && exitMiniVisible)
+
     fun settingsRoot(route:String,pageTarget:String,requested:Boolean=true):Boolean = requested&&route=="settings"&&pageTarget=="settings:index"
+
+    /** A cold settings tab switch holds the presented tab's chrome until resolvePage wins. */
+    fun pendingSettingsTab(shownKey:String?,destination:String,settingsIndexRequested:Boolean):Int? {
+        val shownTab = when (shownKey?.let(NativeMotionPolicy::pageRouteKey)) {
+            "home" -> 0
+            "library" -> 1
+            "search" -> 2
+            "settings:index" -> 3
+            else -> return null
+        }
+        return shownTab.takeIf {
+            (destination == "settings" && settingsIndexRequested && it != 3) ||
+                (destination in setOf("home", "search") && it == 3)
+        }
+    }
 
     /**
      * 维护跨二级页与播放器的真实一级导航归属（0=推荐, 1=资料库, 2=搜索, 3=设置）：
@@ -106,11 +156,11 @@ internal object NativeFooterLayout {
             "home"->true
             "collection"->!detail||width>=840f
             "search"->true
-            "settings"->settingsRoot
+            "settings"->settingsRoot||width>=840f
             else->false
         }
         // 设置页不显示迷你条；歌单详情反而保留它。
-        else->route in setOf("home","collection","search")||width>=840f&&route=="settings"&&settingsRoot
+        else->route in setOf("home","collection","search")||width>=840f&&route=="settings"
     }
     }
     fun rect(id:String,width:Float,height:Float,top:Float,bottom:Float,detail:Boolean):ChromeRect {

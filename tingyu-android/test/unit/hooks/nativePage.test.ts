@@ -3,6 +3,7 @@ import { act, createElement as h, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useNativePage } from '@/hooks/useNativePage';
+import { useAppViewStore } from '@/stores/useAppViewStore';
 
 // test/unit/hooks/nativePage.test.ts
 const bridge=vi.hoisted(()=>({update:vi.fn(),remove:vi.fn(),callback:null as null|((event:any)=>void),supported:true}));
@@ -15,9 +16,9 @@ vi.mock('@/utils/stageActivity',()=>({isMainStageActive:()=>true,subscribeMainSt
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let root:Root,host:HTMLDivElement;
 const click=vi.fn();
-function Probe({active=true,pageKey='home:test'}:{active?:boolean;pageKey?:string}){
+function Probe({active=true,pageKey='home:test',id='home'}:{active?:boolean;pageKey?:string;id?:'home'|'search'}){
     const ref=useRef<HTMLDivElement>(null);
-    const native=useNativePage(ref,'home',active,{key:pageKey,title:'推荐',sections:[]},{open:click});
+    const native=useNativePage(ref,id,active,{key:pageKey,title:'推荐',sections:[]},{open:click});
     return h('div',{ref},native?'native-owned':'legacy');
 }
 function Adapter({element}:{element:React.RefObject<HTMLElement|null>}){
@@ -94,6 +95,57 @@ it('republishes the same document when the native route token changes',async()=>
     expect(bridge.update.mock.calls.length).toBe(before+1);
     expect(bridge.update.mock.calls.at(-1)![0].navigation).toBe('route:new');
     delete document.documentElement.dataset.nativeNavigation;
+});
+it('coalesces route and DOM geometry invalidations into one measurement', async () => {
+    await act(async () => root.render(h(Probe)));
+    const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    measure.mockClear();
+    bridge.update.mockClear();
+    await act(async () => {
+        document.documentElement.dataset.nativeNavigation = 'route:coalesced';
+        document.dispatchEvent(new Event('tingyu-native-navigation'));
+        host.setAttribute('inert', '');
+        await Promise.resolve();
+        host.removeAttribute('inert');
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(bridge.update).toHaveBeenCalledTimes(1);
+    expect(bridge.update.mock.calls[0][0]).toMatchObject({ enabled: true, navigation: 'route:coalesced' });
+    delete document.documentElement.dataset.nativeNavigation;
+});
+it('keeps one search bridge over 20 player visits and does no covered layouts or page sends',async()=>{
+    const view=useAppViewStore.getState().view;
+    const measure=vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    async function route(next:'home'|'player',token:string){
+        await act(async()=>{
+            useAppViewStore.setState({view:next});
+            document.documentElement.dataset.nativeNavigation=token;
+            document.dispatchEvent(new Event('tingyu-native-navigation'));
+            await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+        });
+    }
+    try{
+        useAppViewStore.setState({view:'home'});
+        await act(async()=>root.render(h(Probe,{id:'search',pageKey:'search:qq'})));
+        const session=bridge.update.mock.calls[0][0].session;
+        const baselineMeasures=measure.mock.calls.length;
+        for(let i=0;i<20;i++){
+            const calls=bridge.update.mock.calls.length;
+            const layouts=measure.mock.calls.length;
+            await route('player',`stage:${i}`);
+            expect(measure).toHaveBeenCalledTimes(layouts);
+            expect(bridge.update).toHaveBeenCalledTimes(calls);
+            await route('home',`search:${i}`);
+            expect(bridge.update.mock.calls.at(-1)?.[0]).toMatchObject({session,navigation:`search:${i}`});
+        }
+        expect(measure).toHaveBeenCalledTimes(baselineMeasures+20);
+        expect(bridge.update).toHaveBeenCalledTimes(21);
+        expect(bridge.remove).not.toHaveBeenCalled();
+    }finally{
+        useAppViewStore.setState({view});
+        delete document.documentElement.dataset.nativeNavigation;
+    }
 });
 it('recovers a retained snapshot from a retired session without executing its action',async()=>{
     await act(async()=>root.render(h(Probe)));const refresh=vi.fn();

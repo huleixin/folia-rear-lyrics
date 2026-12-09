@@ -12,6 +12,7 @@ final class CompatibleSleepOutput implements SleepTimerOutput.Port {
     private final WeakReference<WebView> web;
     String songKey="";
     boolean playing;
+    long lastBridgeUpdateAt;
     long revision=-1;
     private long pendingTicket;
     private Consumer<Boolean> pending;
@@ -20,7 +21,11 @@ final class CompatibleSleepOutput implements SleepTimerOutput.Port {
     public boolean ready(){return !songKey.isEmpty()&&web.get()!=null;}
     public boolean playing(){return playing;}
     public void barrier(boolean enabled){send("barrier",0,enabled,null);}
-    public void pause(long ticket,Consumer<Boolean> acknowledged){pendingTicket=ticket;pending=acknowledged;send("pause",ticket,true,ok->{if(!ok)acknowledge(ticket,false);});}
+    public void pause(long ticket,Consumer<Boolean> acknowledged){
+        BackgroundPlaybackDiagnostics.noteTransport("compatible-sleep-timer", "pause");
+        pendingTicket=ticket;pending=acknowledged;send("pause",ticket,true,ok->{if(!ok)acknowledge(ticket,false);});
+    }
+    void probe(Consumer<JSONObject> result) { CompatiblePlaybackProbe.request(web.get(), lease, result); }
     void acknowledge(long ticket,boolean paused){if(ticket==pendingTicket&&pending!=null){Consumer<Boolean> done=pending;pending=null;done.accept(paused);}}
     private void send(String action,long ticket,boolean enabled,Consumer<Boolean> done){
         WebView target=web.get();if(target==null){if(done!=null)done.accept(false);return;}

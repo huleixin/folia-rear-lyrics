@@ -1,5 +1,8 @@
 import { useMemo } from 'react';
-import { resolvePlayerChromeHidden, useAndroidMobilePlayerStage, useVisibleLyricStage } from '../../../hooks/useAndroidMobilePlayerStage';
+import { resolvePlayerChromeHidden, useAndroidMobilePlayerStage } from '../../../hooks/useAndroidMobilePlayerStage';
+import { useStageControlVisibility } from '../../../hooks/useStageControlVisibility';
+import { usePlayerViewModeStore, isStageSurface } from '../../../stores/usePlayerViewModeStore';
+import { PlayerState } from '../../../types';
 import { currentTime, lyricCurrentTime } from '../../../stores/motionSignals';
 import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { useAppChromeStore } from '../../../stores/useAppChromeStore';
@@ -44,7 +47,10 @@ export const useAppOverlaysModel = (deps: AppOverlaysDeps): AppOverlaysModel => 
     const activeLibrarySuiteId = useActiveLibrarySuiteId();
     const shuffleEnabled = useAudioSettingsStore(state => state.shuffleEnabled);
     const isAndroidMobileStage = useAndroidMobilePlayerStage();
-    const visibleLyricStage = useVisibleLyricStage();
+    const stageSurface = usePlayerViewModeStore(s => isStageSurface(s.mode, s.detour) && s.stageTransition !== 'to-minimal');
+    const panelOpen = useAppViewStore(s => s.isPanelOpen);
+    const livePlayerState = usePlaybackStore(s => s.playerState);
+    const pendingSongKey = usePlaybackStore(s => s.pendingSongKey);
     const isPlayerChromeHidden = useAppChromeStore(state => state.isPlayerChromeHidden);
     const immersiveModeEnabled = useAndroidLayoutSettingsStore(state => state.immersiveModeEnabled);
     const autoHidePlayerChrome = usePlayerChromeSettingsStore(state => state.autoHidePlayerChrome);
@@ -94,29 +100,39 @@ export const useAppOverlaysModel = (deps: AppOverlaysDeps): AppOverlaysModel => 
         playQueue.length,
     ]);
 
-    // 全沉浸的触摸唤回节奏：进入播放界面收起，触摸屏幕后显示，静止 3 秒再收起。
-    // 原有自动隐藏开着时由它自行接管唤回，本钩子只负责“进入先收起”。
+    // Desktop keeps its existing reveal policy; Android stage has one five-second owner.
     const settingsOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const onSystemBarsVisible = useSettingsSystemBarsVisibility(settingsOpen);
     useImmersiveChromeReveal({
+        suspended: isAndroidMobileStage,
         immersiveEnabled: immersiveModeEnabled,
-        isPlayerView: isAndroidMobileStage ? visibleLyricStage : currentView === 'player',
+        isPlayerView: currentView === 'player',
         // The compact Android stage owns its reveal timer so header and transport hide together,
         // regardless of the desktop player's auto-hide preference.
         autoHidePlayerChrome: isAndroidMobileStage ? false : autoHidePlayerChrome,
         startHidden: !isAndroidMobileStage,
         onSystemBarsVisible,
     });
+    useStageControlVisibility({
+        enabled: isAndroidMobileStage, active: isAndroidMobileStage && stageSurface,
+        smart: immersiveModeEnabled, playing: livePlayerState === PlayerState.PLAYING,
+        paused: livePlayerState === PlayerState.PAUSED,
+        preparing: !!deps.playbackPreparing || !!pendingSongKey || (livePlayerState === PlayerState.IDLE && !!audioSrc),
+        blocked: settingsOpen || panelOpen, onSystemBarsVisible,
+    });
 
     // 全沉浸模式只在播放视图生效：强制收起控制条、命令面板按钮与右侧齿轮/面板按钮。
     // 歌单、歌曲浏览等界面保持原样，不会因为全沉浸而少掉浏览控件。
     const immersivePlayerChromeHidden = immersiveModeEnabled
-        && (isAndroidMobileStage ? visibleLyricStage : currentView === 'player')
+        && (isAndroidMobileStage ? stageSurface : currentView === 'player')
         && immersiveChromeHidden;
     const effectivePlayerChromeHidden = resolvePlayerChromeHidden(isAndroidMobileStage, isPlayerChromeHidden, immersivePlayerChromeHidden);
 
     return useMemo(() => buildAppOverlaysModel({
         ...deps,
+        // Android stage has exactly two visibility modes; the desktop's legacy permanent-hide
+        // preference cannot remove its only transport controls.
+        shouldHidePlayerProgressBar: isAndroidMobileStage && stageSurface ? false : deps.shouldHidePlayerProgressBar,
         currentView,
         isSearchOpen,
         isDaylight,
@@ -174,6 +190,8 @@ export const useAppOverlaysModel = (deps: AppOverlaysDeps): AppOverlaysModel => 
         immersiveChromeHidden,
         effectivePlayerChromeHidden,
         immersivePlayerChromeHidden,
+        isAndroidMobileStage,
+        stageSurface,
         playQueue,
         isFmMode,
         displayCoverUrl,

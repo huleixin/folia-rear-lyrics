@@ -771,6 +771,10 @@ declare global {
 
   interface Window {
     electron?: {
+      fnmusicRequest?: (
+        operation: string,
+        params?: import('./services/onlineMusic/fnmusic/fnmusicTransport').FnMusicBridgeParams,
+      ) => Promise<import('./services/onlineMusic/fnmusic/fnmusicTransport').FnMusicBridgeResult>;
       qishuiRequest?: (operation: import('./services/onlineMusic/qishui/qishuiProtocol').QishuiOperation, params: import('./services/onlineMusic/qishui/qishuiProtocol').QishuiParams) => Promise<import('./services/onlineMusic/qishui/qishuiProtocol').QishuiBridgeResult>;
             webUtils?: {
         /** Resolves the OS path of a dropped File (File.path was removed in modern Electron). */
@@ -1013,6 +1017,10 @@ declare global {
         onExportProgress: (callback: (progress: ModExportProgress) => void) => () => void;
         onModLog: (callback: (entry: ModLogEntry) => void) => () => void;
       };
+      appleMusicRequest?: (
+        operation: import('./services/onlineMusic/appleMusic/appleMusicTransport').AppleMusicOperation,
+        params?: import('./services/onlineMusic/appleMusic/appleMusicTransport').AppleMusicParams,
+      ) => Promise<import('./services/onlineMusic/appleMusic/appleMusicTransport').AppleMusicBridgeResult>;
     };
   }
 }

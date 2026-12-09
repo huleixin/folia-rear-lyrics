@@ -3,19 +3,36 @@
 const covers=new Map<string,Promise<string>>();
 const ready=new Map<string,string>();
 export const peekNativeCoverThumbnail=(url:string)=>ready.get(url);
+function encodeArtwork(source:CanvasImageSource, size:number, quality:number):Promise<string> {
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=size;
+    const context=canvas.getContext('2d');
+    if(!context)return Promise.resolve('');
+    context.drawImage(source,0,0,size,size);
+    // Blob encoding lets Chromium move the JPEG work off the JS task.
+    if(typeof canvas.toBlob!=='function')return Promise.resolve(canvas.toDataURL('image/jpeg',quality));
+    return new Promise(resolve=>{
+        canvas.toBlob(blob=>{
+            if(!blob){resolve('');return;}
+            const reader=new FileReader();
+            reader.onload=()=>resolve(typeof reader.result==='string'?reader.result:'');
+            reader.onerror=reader.onabort=()=>resolve('');
+            reader.readAsDataURL(blob);
+        },'image/jpeg',quality);
+    });
+}
 export function nativeCoverThumbnail(url:string):Promise<string> {
+    const cached=ready.get(url);if(cached)return Promise.resolve(cached);
     const existing=covers.get(url);if(existing)return existing;
     const task=fetch(url).then(r=>r.blob()).then(async blob=>{
         const image=await createImageBitmap(blob,{resizeWidth:96,resizeHeight:96,resizeQuality:'medium'});
-        try{
-            const canvas=document.createElement('canvas');canvas.width=96;canvas.height=96;
-            const context=canvas.getContext('2d');if(!context)return '';
-            context.drawImage(image,0,0,96,96);const result=canvas.toDataURL('image/jpeg',.72);
-            ready.set(url,result);while(ready.size>128)ready.delete(ready.keys().next().value!);
-            return result;
-        }finally{image.close()}
-    }).catch(()=>{covers.delete(url);return ''});
-    if(covers.size>=128)covers.delete(covers.keys().next().value!);
+        let encoded:Promise<string>;
+        try{encoded=encodeArtwork(image,96,.72)}finally{image.close()}
+        const result=await encoded;
+        if(!result)return '';
+        ready.set(url,result);while(ready.size>128)ready.delete(ready.keys().next().value!);
+        return result;
+    }).catch(()=> '').finally(()=>{if(covers.get(url)===task)covers.delete(url)});
     covers.set(url,task);return task;
 }
 
@@ -59,14 +76,6 @@ export const subscribeNativePlayerArtwork=(listener:(url:string)=>void):(()=>voi
     return()=>{playerListeners.delete(listener)};
 };
 
-const drawToDataUrl=(source:CanvasImageSource):string=>{
-    const canvas=document.createElement('canvas');
-    canvas.width=PLAYER_ARTWORK_SIZE;canvas.height=PLAYER_ARTWORK_SIZE;
-    const context=canvas.getContext('2d');if(!context)return '';
-    context.drawImage(source,0,0,PLAYER_ARTWORK_SIZE,PLAYER_ARTWORK_SIZE);
-    return canvas.toDataURL('image/jpeg',PLAYER_ARTWORK_QUALITY);
-};
-
 /** 异步把 WebView 封面转成原生可读的 data:。失败返回空串，调用方保留原地址。 */
 export const prewarmNativePlayerArtwork=(url:string):Promise<string>=>{
     const cached=playerReady.get(url);if(cached)return Promise.resolve(cached);
@@ -81,7 +90,9 @@ export const prewarmNativePlayerArtwork=(url:string):Promise<string>=>{
             const bitmap=await createImageBitmap(blob,{
                 resizeWidth:PLAYER_ARTWORK_SIZE,resizeHeight:PLAYER_ARTWORK_SIZE,resizeQuality:'medium',
             });
-            try{result=drawToDataUrl(bitmap)}finally{bitmap.close()}
+            let encoded:Promise<string>;
+            try{encoded=encodeArtwork(bitmap,PLAYER_ARTWORK_SIZE,PLAYER_ARTWORK_QUALITY)}finally{bitmap.close()}
+            result=await encoded;
         }catch{
             // 少数 WebView 没有 createImageBitmap：退回 <img> 解码，仍是同源 blob，canvas 不会被污染。
             const objectUrl=URL.createObjectURL(blob);
@@ -90,7 +101,7 @@ export const prewarmNativePlayerArtwork=(url:string):Promise<string>=>{
                 await new Promise<void>((resolve,reject)=>{
                     image.onload=()=>resolve();image.onerror=()=>reject(new Error('cover-decode-failed'));
                 });
-                result=drawToDataUrl(image);
+                result=await encodeArtwork(image,PLAYER_ARTWORK_SIZE,PLAYER_ARTWORK_QUALITY);
             }finally{URL.revokeObjectURL(objectUrl)}
         }
         if(!result)return '';

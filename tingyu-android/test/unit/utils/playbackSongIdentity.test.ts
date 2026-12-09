@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SongResult } from '@/types';
 import {
     getPlaybackSongKey,
+    getTrackLocatorSongKey,
     hasMixedPlaybackSources,
     isSamePlaybackSong,
     replacePlaybackSongInQueue,
@@ -65,6 +66,17 @@ describe('playback song identity', () => {
         expect(getPlaybackSongKey(localSong('local-stable', -123))).toBe('local:local-stable');
         expect(getPlaybackSongKey(navidromeSong('navi-stable', -123))).toBe('navidrome:navi-stable');
         expect(getPlaybackSongKey(kugouSong('ABCDEF'))).toBe('online:kugou:ABCDEF');
+    });
+
+    it('matches local locator representations by stable ID without crossing sources or matching a name', () => {
+        const local = localSong('338', -123, 'Same name');
+        const sourceOnly = { ...local, localRef: undefined, isLocal: undefined } as SongResult;
+        const legacy = { ...local, sourceRef: undefined, id: -456 };
+        const mismatchedGeneratedRef = { ...local, sourceRef: { kind: 'local', mediaId: '-123' } } as SongResult;
+        expect([local, sourceOnly, legacy, mismatchedGeneratedRef].map(getTrackLocatorSongKey)).toEqual(Array(4).fill('local:338'));
+        expect(getTrackLocatorSongKey(localSong('999', -123, local.name))).toBe('local:999');
+        expect(getTrackLocatorSongKey(neteaseSong(338, local.name))).toBe('online:netease:338');
+        expect(getTrackLocatorSongKey({ ...sourceOnly, sourceRef: undefined, isLocal: true } as SongResult)).toBe('');
     });
 
     it('replaces the loaded song without discarding other queue sources', () => {

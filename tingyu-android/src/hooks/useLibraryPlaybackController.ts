@@ -41,6 +41,8 @@ import { getProviderCacheKey } from '../services/onlineMusic/providerStorage';
 import { getNavidromeConfig, navidromeApi } from '../services/navidromeService';
 import { notifyPlaybackFailed } from '../services/hostExtensionHooks';
 import { PlayerState } from '../types';
+import { appDatabase } from '../services/appDatabase';
+import { createLocalPlaybackReconciler } from '../utils/localPlaybackReconciliation';
 import type { LyricData, LocalPlaylist, LocalSong, OnlineLyricsState, QueueAddBehavior, SongResult, StatusMessage } from '../types';
 import type { AudioQualityPreference, MediaId, ProviderCollection } from '../types/onlineMusic';
 import type { LibraryPlayOptions, PlaybackSnapshot } from '../types/appPlayback';
@@ -58,6 +60,8 @@ import { buildLocalSongLyricMatchContext, shouldRefreshLocalSongLyricsFromMetada
 import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
 import { markLocalLibraryHydrated } from '../services/localLibraryHydration';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
+import { filterVisibleLocalSongs, isLocalSongVisibleInLibrary } from '../services/localMusicScanFilter';
+import { useLocalMusicScanSettingsStore } from '../stores/useLocalMusicScanSettingsStore';
 import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
 import { setActiveLocalLyricsSource, setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setPlayQueue, setPlayerState } from '../stores/usePlaybackStore';
 import { useStableActionSurface } from './useStableCallbacks';
@@ -65,6 +69,15 @@ import { useTranslation } from 'react-i18next';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useLibraryStore } from '../stores/useLibraryStore';
+import {
+    beginOptimisticFavorite,
+    finishOptimisticFavorite,
+    getFavoriteTrackKey,
+    isLatestOptimisticFavorite,
+    resolveOptimisticFavorite,
+    runSerializedFavoriteMutation,
+} from '../services/library/optimisticFavorites';
+import { resolveSongLiked } from '../utils/resolveSongLiked';
 import { setIsPanelOpen } from '../stores/useAppViewStore';
 import { currentTime } from '../stores/motionSignals';
 import { resolveLocalSongLyrics } from '../utils/lyrics/localSongLyrics';
@@ -217,7 +230,8 @@ export function useLibraryPlaybackController({
     const loadLocalSongs = useCallback(async () => {
         try {
             const songs = await getLocalSongs();
-            setLocalSongs(songs);
+            setLocalSongs(filterVisibleLocalSongs(songs));
+            void useLocalMusicScanSettingsStore.getState().initialize();
         } catch (error) {
             console.error('Failed to load local songs:', error);
         } finally {
@@ -235,12 +249,24 @@ export function useLibraryPlaybackController({
         const recordsById = new Map(records.map(record => [record.id, record]));
         setLocalSongs(previous => {
             let changed = false;
-            const next = previous.map(song => {
+            const next: LocalSong[] = [];
+            for (const song of previous) {
                 const record = recordsById.get(song.id);
-                if (!record || isSameLocalSongRecord(record, song)) return song;
-                changed = true;
-                return record;
-            });
+                if (!record) {
+                    next.push(song);
+                    continue;
+                }
+                if (!isLocalSongVisibleInLibrary(record)) {
+                    changed = true;
+                    continue;
+                }
+                if (!isSameLocalSongRecord(record, song)) {
+                    changed = true;
+                    next.push(record);
+                } else {
+                    next.push(song);
+                }
+            }
             return changed ? next : previous;
         });
     }, []);
@@ -260,20 +286,32 @@ export function useLibraryPlaybackController({
             getLocalLibraryCatalogSnapshot(),
             loadLocalPlaylists(),
         ]);
-        setLocalSongs(songs);
-        const songsById = new Map(songs.map(song => [song.id, song]));
-        const rebuild = (snapshot: SongResult): SongResult | null => {
-            if (!isLocalPlaybackSong(snapshot)) return snapshot;
-            const localSong = songsById.get(snapshot.localRef.songId);
-            return localSong ? buildLocalQueue([localSong], undefined, catalog)[0] || null : null;
-        };
+        // Only expose scan-visible songs in the library view, while keeping scanHidden songs
+        // in songsById so active playback and the current queue are never interrupted.
+        setLocalSongs(filterVisibleLocalSongs(songs));
+        const redirects = await appDatabase.local_song_redirects.toArray();
+        const { rebuild, record: resolveRecord, queue: rebuildQueue } = createLocalPlaybackReconciler(songs, redirects, catalog);
         const playingBefore = usePlaybackStore.getState().currentSong;
         setCurrentSong(previous => previous ? rebuild(previous) : null);
-        setPlayQueue(previous => previous.map(rebuild).filter((song): song is SongResult => Boolean(song)));
+        setPlayQueue(rebuildQueue);
+        if (isLocalPlaybackSong(playingBefore) && !rebuild(playingBefore)) {
+            libraryPlayRequestIdRef.current += 1;
+            playbackGenerationRef.current += 1;
+            shouldAutoPlayRef.current = false;
+            currentSongRef.current = null;
+            document.querySelectorAll<HTMLAudioElement>('audio[data-main-playback-deck]').forEach(audio => audio.pause());
+            setAudioSrc(null);
+            setPlayerState(PlayerState.PAUSED);
+            setLyrics(null);
+            setActiveLocalLyricsSource(null);
+            setCurrentLineIndex(-1);
+            void persistLastPlaybackCache(null, usePlaybackStore.getState().playQueue);
+            return;
+        }
 
         // 正在播放的这首被标成 / 取消纯音乐（窗口、资料库或命令面板）时，就地换歌词，不重新播放。
         if (!isLocalPlaybackSong(playingBefore)) return;
-        const record = songsById.get(playingBefore.localRef.songId);
+        const record = resolveRecord(playingBefore);
         const rebuilt = rebuild(playingBefore);
         if (!record || !rebuilt || Boolean(rebuilt.isPureMusic) === Boolean(playingBefore.isPureMusic)) return;
         const resolvedLyrics = await resolveLocalSongLyrics(record, useLyricSettingsStore.getState().localLyricsPriority);
@@ -285,7 +323,7 @@ export function useLibraryPlaybackController({
         setLyrics(resolvedLyrics.lyrics);
         setActiveLocalLyricsSource(resolvedLyrics.source);
         setCurrentLineIndex(-1);
-    }, [loadLocalPlaylists, setCurrentSong, setLyrics, setPlayQueue]);
+    }, [loadLocalPlaylists, setCurrentSong, setLyrics, setPlayQueue, setAudioSrc, setPlayerState, setActiveLocalLyricsSource, setCurrentLineIndex, shouldAutoPlayRef, currentSongRef, playbackGenerationRef, persistLastPlaybackCache]);
 
     const getFavoriteLocalPlaylist = useMemo(
         () => localPlaylists.find(playlist => playlist.isFavorite) ?? null,
@@ -621,6 +659,13 @@ export function useLibraryPlaybackController({
     const onPlayLocalSong = useCallback(async (localSong: LocalSong, queue: LocalSong[] = [], options: LibraryPlayOptions = {}) => {
         const requestId = ++libraryPlayRequestIdRef.current;
         const isCurrent = () => libraryPlayRequestIdRef.current === requestId && options.isCurrent?.() !== false;
+        const latest = await getLocalSong(localSong.id);
+        if (!isCurrent()) return;
+        if (!latest || latest.removedAt || latest.excludedFolderPaths?.length) {
+            setStatusMsg({ type: 'info', text: '该歌曲已移除，请先在本地资料库管理中恢复' });
+            return;
+        }
+        localSong = latest;
         interruptStagePlaybackForMainTransition();
 
         const blobUrl = await getAudioFromLocalSong(localSong);
@@ -653,6 +698,9 @@ export function useLibraryPlaybackController({
             retireBlobUrl(null);
         }
 
+        const [beforePlay, queueRecords, queueRedirects] = await Promise.all([getLocalSong(localSong.id), getLocalSongs(), appDatabase.local_song_redirects.toArray()]);
+        const queueReconciler = createLocalPlaybackReconciler(queueRecords, queueRedirects, initialMeta.catalog);
+        if (!isCurrent() || !beforePlay || beforePlay.removedAt || beforePlay.excludedFolderPaths?.length) { retireBlobUrl(blobUrl); return; }
         shouldAutoPlayRef.current = true;
         currentSongRef.current = initialSongKey;
         setLyrics(initialMeta.lyrics);
@@ -674,11 +722,11 @@ export function useLibraryPlaybackController({
 
         setIsLyricsLoading(true);
 
-        const finalQueue = options.unifiedQueue
+        const finalQueue = queueReconciler.queue(options.unifiedQueue
             ? replacePlaybackSongInQueue(options.unifiedQueue, initialMeta.unifiedSong)
             : queue.length > 0
                 ? buildLocalQueue(queue, initialMeta.unifiedSong, initialMeta.catalog)
-                : [initialMeta.unifiedSong];
+                : [initialMeta.unifiedSong]);
         setPlayQueue(finalQueue);
         void persistLastPlaybackCache(initialMeta.unifiedSong, finalQueue);
 
@@ -927,7 +975,7 @@ export function useLibraryPlaybackController({
             }
 
             if (!coverUrl) {
-                coverUrl = getProviderSongMetadata(navidromeSong).coverUrl || navidromeApi.getCoverArtUrl(config, navidromeId);
+                coverUrl = getProviderSongMetadata(navidromeSong).coverUrl || navidromeApi.getCoverArtUrl(config, navidromeId, 600);
             }
 
             const serverSong = await serverSongPromise;
@@ -1524,17 +1572,32 @@ export function useLibraryPlaybackController({
             return;
         }
 
+        const currentLiked = resolveSongLiked(currentSong, {
+            isLocalSongLiked,
+            starredNavidromeSongIds,
+            likedSongIds,
+        });
+        const nextLiked = !currentLiked;
+        const favKey = getFavoriteTrackKey(currentSong);
+
         const localSong = resolveLocalSongRecord(currentSong);
         if (isLocalPlaybackSong(currentSong) && localSong) {
-            const nextLiked = !isLocalSongLiked(currentSong);
-            try {
-                await setLocalSongFavorite(localSong, nextLiked);
-                await loadLocalPlaylists();
-                setStatusMsg({ type: 'success', text: nextLiked ? t('status.liked') : (t('status.unliked') || '') });
-            } catch (error) {
-                console.error('Failed to update local favorite playlist', error);
-                setStatusMsg({ type: 'error', text: t('status.likeFailed') });
-            }
+            const token = beginOptimisticFavorite(favKey, nextLiked);
+            setStatusMsg({ type: 'success', text: nextLiked ? t('status.liked') : (t('status.unliked') || '') });
+            await runSerializedFavoriteMutation(favKey, async () => {
+                try {
+                    await setLocalSongFavorite(localSong, nextLiked);
+                    await loadLocalPlaylists();
+                    finishOptimisticFavorite(favKey, token);
+                } catch (error) {
+                    console.error('Failed to update local favorite playlist', error);
+                    const isLatest = isLatestOptimisticFavorite(favKey, token);
+                    finishOptimisticFavorite(favKey, token);
+                    if (isLatest) {
+                        setStatusMsg({ type: 'error', text: t('status.likeFailed') });
+                    }
+                }
+            });
             return;
         }
 
@@ -1549,31 +1612,42 @@ export function useLibraryPlaybackController({
             }
 
             const songId = navidromeSong.navidromeData.id;
-            const nextStarred = !starredNavidromeSongIds.has(songId);
+            const token = beginOptimisticFavorite(favKey, nextLiked);
+            setStatusMsg({
+                type: 'success',
+                text: nextLiked ? t('status.liked') : (t('status.unliked') || ''),
+            });
 
-            try {
-                const success = nextStarred
-                    ? await navidromeApi.star(config, songId)
-                    : await navidromeApi.unstar(config, songId);
+            await runSerializedFavoriteMutation(favKey, async () => {
+                try {
+                    const success = nextLiked
+                        ? await navidromeApi.star(config, songId)
+                        : await navidromeApi.unstar(config, songId);
 
-                if (success) {
-                    setStarredNavidromeSongIds(prev => {
-                        const next = new Set(prev);
-                        if (nextStarred) next.add(songId);
-                        else next.delete(songId);
-                        return next;
-                    });
-                    setStatusMsg({
-                        type: 'success',
-                        text: nextStarred ? t('status.liked') : (t('status.unliked') || ''),
-                    });
-                } else {
-                    setStatusMsg({ type: 'error', text: t('status.likeFailed') || '' });
+                    if (success) {
+                        setStarredNavidromeSongIds(prev => {
+                            const next = new Set(prev);
+                            if (nextLiked) next.add(songId);
+                            else next.delete(songId);
+                            return next;
+                        });
+                        finishOptimisticFavorite(favKey, token);
+                    } else {
+                        const isLatest = isLatestOptimisticFavorite(favKey, token);
+                        finishOptimisticFavorite(favKey, token);
+                        if (isLatest) {
+                            setStatusMsg({ type: 'error', text: t('status.likeFailed') || '' });
+                        }
+                    }
+                } catch (error) {
+                    console.error('[Navidrome Favorite] Failed to toggle favorite:', error);
+                    const isLatest = isLatestOptimisticFavorite(favKey, token);
+                    finishOptimisticFavorite(favKey, token);
+                    if (isLatest) {
+                        setStatusMsg({ type: 'error', text: t('status.likeFailed') || '' });
+                    }
                 }
-            } catch (error) {
-                console.error('[Navidrome Favorite] Failed to toggle favorite:', error);
-                setStatusMsg({ type: 'error', text: t('status.likeFailed') || '' });
-            }
+            });
             return;
         }
 
@@ -1590,29 +1664,39 @@ export function useLibraryPlaybackController({
             });
             return;
         }
-        try {
-            const nextLiked = await omni.toggleSongLike(currentSong, likedSongIds);
-            if (sourceRef.providerId === 'netease') {
-                setLikedSongIds(prev => {
-                    const next = new Set(prev);
-                    for (const id of next) {
-                        if (String(id) === String(sourceRef.mediaId)) next.delete(id);
-                    }
-                    if (nextLiked) next.add(sourceRef.mediaId);
-                    return next;
-                });
+
+        const token = beginOptimisticFavorite(favKey, nextLiked);
+        setStatusMsg({ type: 'success', text: nextLiked ? t('status.liked') : t('status.unliked') || 'Removed from Liked' });
+
+        await runSerializedFavoriteMutation(favKey, async () => {
+            try {
+                await omni.likeSong(currentSong, nextLiked);
+                if (sourceRef.providerId === 'netease') {
+                    setLikedSongIds(prev => {
+                        const next = new Set(prev);
+                        for (const id of next) {
+                            if (String(id) === String(sourceRef.mediaId)) next.delete(id);
+                        }
+                        if (nextLiked) next.add(sourceRef.mediaId);
+                        return next;
+                    });
+                }
+                finishOptimisticFavorite(favKey, token);
+            } catch (error) {
+                console.error('Like failed', error);
+                const isLatest = isLatestOptimisticFavorite(favKey, token);
+                finishOptimisticFavorite(favKey, token);
+                if (isLatest) {
+                    // 只显示「收藏失败」时用户和排查都看不出原因（provider 被上游业务码拒收就是一例），
+                    // 把 provider 给的说明接在后面 —— 它不含凭据，只有失败原因。
+                    const detail = error instanceof Error && error.message ? error.message : '';
+                    setStatusMsg({
+                        type: 'error',
+                        text: detail ? `${t('status.likeFailed')} (${detail})` : t('status.likeFailed'),
+                    });
+                }
             }
-            setStatusMsg({ type: 'success', text: nextLiked ? t('status.liked') : t('status.unliked') || 'Removed from Liked' });
-        } catch (error) {
-            console.error('Like failed', error);
-            // 只显示「收藏失败」时用户和排查都看不出原因（provider 被上游业务码拒收就是一例），
-            // 把 provider 给的说明接在后面 —— 它不含凭据，只有失败原因。
-            const detail = error instanceof Error && error.message ? error.message : '';
-            setStatusMsg({
-                type: 'error',
-                text: detail ? `${t('status.likeFailed')} (${detail})` : t('status.likeFailed'),
-            });
-        }
+        });
     }, [
         currentSong,
         isLocalSongLiked,

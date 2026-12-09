@@ -91,4 +91,39 @@ class InterfaceThemeRenderTest {
             file.parentFile!!.mkdirs();file.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
         }
     }
+
+    @Test fun primaryActionButtonsFollowPaletteContrastAcrossClassicGlacierAndCustomThemes() {
+        var palette by mutableStateOf(InterfacePalette(false, "classic"))
+        val flow = TySettingsPage.parse(
+            JSONObject(
+                """{"key":"polish","nodes":[{"id":"cta","kind":"action","title":"立即应用","action":"apply"}],"layout":{"id":"page","kind":"column","style":{"gap":12},"children":[{"id":"btn","kind":"control","ref":"cta","style":{"tone":"primary","radius":12,"height":44,"center":true}}]}}"""
+            )
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalInterfacePalette provides palette, LocalTextStyle provides TextStyle(color = palette.ink)) {
+                Box(Modifier.width(300.dp).background(palette.sheet).padding(16.dp)) {
+                    TySettingsContent(flow, settingsFlowTheme()) { _, _, _ -> }
+                }
+            }
+        }
+        val custom = CustomInterfaceTheme(ThemeSeed("#9575BC"))
+        for (target in listOf(
+            InterfacePalette(false, "classic"),
+            InterfacePalette(true, "classic"),
+            InterfacePalette(false, "glacier"),
+            InterfacePalette(true, "glacier"),
+            custom.palette(false),
+            custom.palette(true),
+        )) {
+            compose.runOnIdle { palette = target }
+            compose.waitForIdle()
+            val btnBounds = compose.onNodeWithTag("settings-layout:btn", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+            val bitmap = compose.runOnIdle {
+                val view = compose.activity.window.decorView
+                android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888).also { view.draw(android.graphics.Canvas(it)) }
+            }
+            assertEquals(target.button.toArgb(), bitmap.getPixel(btnBounds.left.toInt() + 4, btnBounds.center.y.toInt()))
+            bitmap.recycle()
+        }
+    }
 }

@@ -24,6 +24,12 @@ export interface PendoloClockworkFrameInput extends PendoloClockworkLayout {
     showCenterGradient: boolean;
     showCover: boolean;
     coverImage: CanvasImageSource | null;
+    projection?: Float32Array | null;
+    projectionPerspective?: boolean;
+    mirrored?: boolean;
+    parallaxScalePx?: number;
+    parallaxLift?: [number, number, number];
+    parallaxInvFocal?: number;
 }
 
 export interface PendoloClockworkPalette {
@@ -142,12 +148,15 @@ export const resolvePendoloClockworkBox = (
     viewportWidth: number,
     viewportHeight: number,
     hasCenterGradient: boolean,
+    mirrored = false,
+    tilted = false,
 ): PendoloClockworkBox => {
+    if (tilted) return { left: 0, top: 0, width: Math.max(0, viewportWidth), height: Math.max(0, viewportHeight) };
     const reach = resolveClockworkReach(baseRadius, hasCenterGradient);
-    const rightReach = Math.max(reach, lyricRingRadius + 16);
-    const left = Math.max(0, Math.floor(centerX - reach));
+    const sideReach = Math.max(reach, lyricRingRadius + 16);
+    const left = Math.max(0, Math.floor(centerX - (mirrored ? sideReach : reach)));
     const top = Math.max(0, Math.floor(centerY - reach));
-    const right = Math.min(viewportWidth, Math.ceil(centerX + rightReach));
+    const right = Math.min(viewportWidth, Math.ceil(centerX + (mirrored ? reach : sideReach)));
     const bottom = Math.min(viewportHeight, Math.ceil(centerY + reach));
 
     return {

@@ -5,6 +5,7 @@ import { handleQQSongComments } from './qq.js';
 import { noteQrLoginStep, resetQrLoginTrace } from './qrLoginTrace.js';
 import { buildQrDataUrl } from './qrImage.js';
 import { noteLibraryStep } from './libraryTrace.js';
+import { createNeteasePlaylistReader } from './neteasePlaylistPaging.js';
 
 const HOME_FEATURED_REVIEW_FALLBACKS = [
   { provider: 'netease', source: 'netease', type: 'song', id: 190137, name: '七月上', artist: 'Jam' },
@@ -272,15 +273,23 @@ function normalizeLoginInfo(profile, account, body) {
 
 const NETEASE_QUALITY = [
   { level: 'jymaster', br: 999000, label: '超清母带', svip: true, encodeType: 'flac' },
-  { level: 'hires', br: 1999000, label: '高清臻音', svip: true, encodeType: 'flac' },
+  { level: 'dolby', br: 999000, label: '杜比全景声', svip: true, encodeType: 'flac' },
+  { level: 'vivid', br: 999000, label: '臻音全景声', svip: true, encodeType: 'mp3' },
+  { level: 'sky', br: 999000, label: '沉浸环绕声', svip: true, encodeType: 'flac', immerseType: 'c51' },
+  { level: 'jyeffect', br: 999000, label: '高清臻音', svip: true, encodeType: 'flac' },
+  { level: 'hires', br: 1999000, label: 'Hi-Res', svip: true, encodeType: 'flac' },
   { level: 'lossless', br: 999000, label: '无损', svip: false, encodeType: 'flac' },
   { level: 'exhigh', br: 320000, label: '极高', svip: false, encodeType: 'mp3' },
   { level: 'standard', br: 128000, label: '标准', svip: false, encodeType: 'mp3' },
 ];
 
 function normalizeQualityPreference(value) {
-  value = String(value || '').toLowerCase();
+  value = String(value || '').toLowerCase().trim();
   if (value === 'jymaster' || value === 'master' || value === 'svip') return 'jymaster';
+  if (value === 'dolby') return 'dolby';
+  if (value === 'vivid') return 'vivid';
+  if (value === 'sky') return 'sky';
+  if (value === 'jyeffect') return 'jyeffect';
   if (value === 'hires' || value === 'hi-res' || value === 'highres' || value === 'highest') return 'hires';
   if (value === 'lossless' || value === 'flac' || value === 'sq') return 'lossless';
   if (value === 'exhigh' || value === 'high' || value === '320k' || value === 'hq') return 'exhigh';
@@ -289,14 +298,16 @@ function normalizeQualityPreference(value) {
 }
 
 function qualityCandidates(pref) {
-  const order = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
-  const idx = order.indexOf(normalizeQualityPreference(pref));
+  const normalized = normalizeQualityPreference(pref);
+  const linearOrder = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
+  if (['dolby', 'vivid', 'sky', 'jyeffect'].includes(normalized)) {
+    const special = NETEASE_QUALITY.find((q) => q.level === normalized);
+    const fallback = NETEASE_QUALITY.filter((q) => ['hires', 'lossless', 'exhigh', 'standard'].includes(q.level));
+    return special ? [special, ...fallback] : fallback;
+  }
+  const idx = linearOrder.indexOf(normalized);
   const start = idx >= 0 ? idx : 1;
-  return NETEASE_QUALITY.filter((q) => order.indexOf(q.level) >= start);
-}
-
-function hasNeteaseSvip(info) {
-  return !!(info && info.isSvip);
+  return linearOrder.slice(start).map((level) => NETEASE_QUALITY.find((q) => q.level === level)).filter(Boolean);
 }
 
 function extractAccountPayload(body) {
@@ -533,17 +544,16 @@ export async function handleSearch(keywords, limit, cookie, offset) {
   return mapped;
 }
 
-export async function handleSongUrl(id, cookie, qualityPreference) {
+export async function handleSongUrl(id, cookie, qualityPreference, exactQuality = false) {
   cookie = await ensureNeteaseCookieHeader(cookie);
-  const loginInfo = await getLoginInfo(cookie);
-  const svipReady = hasNeteaseSvip(loginInfo);
-  const vipReady = !!(loginInfo.isVip || loginInfo.isSvip);
-  const qualities = qualityCandidates(qualityPreference).filter((q) => !q.svip || svipReady);
+  // Account profile fields can be stale or incomplete. The playback response is the permission check.
+  const qualities = exactQuality ? qualityCandidates(qualityPreference).slice(0, 1) : qualityCandidates(qualityPreference);
   // A preview clip is only the last resort: NetEase can answer a high level with freeTrialInfo
   // and still hand out a full URL for a lower level, so keep asking after a trial result.
   let trialFallback = null;
   let lastData = null;
   let lastError = null;
+  let fallbackReason;
   const songId = String(id || '').trim();
   if (!songId) {
     return { url: null, trial: false, playable: false, requestedQuality: normalizeQualityPreference(qualityPreference), reason: 'missing_id' };
@@ -554,10 +564,15 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
       try {
         // Asking for flac while requesting a 320k mp3 level is what pushes NetEase into returning
         // a 30-second trial even though the account can stream that level in full.
-        const v1 = await api('/api/song/enhance/player/url/v1', { ids: `[${songId}]`, level: q.level, encodeType: q.encodeType }, cookie);
+        const payload = { ids: `[${songId}]`, level: q.level, encodeType: q.encodeType };
+        if (q.immerseType) payload.immerseType = q.immerseType;
+        const v1 = await api('/api/song/enhance/player/url/v1', payload, cookie);
         d = v1.data && v1.data[0];
       } catch (err) {
         lastError = err;
+        fallbackReason ||= 'request-failed';
+        // This legacy endpoint only negotiates a bitrate. Use it at lossy tiers.
+        if (q.encodeType === 'flac') continue;
         const legacy = await api('/api/song/enhance/player/url', { ids: `[${songId}]`, br: q.br }, cookie);
         d = legacy.data && legacy.data[0];
       }
@@ -569,43 +584,37 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
           url,
           trial: false,
           playable: true,
-          level: q.level,
-          quality: q.label,
-          format: d.type || 'mp3',
+          level: d.level || null,
+          format: d.type || '',
           br: d.br,
           requestedQuality: normalizeQualityPreference(qualityPreference),
-          loggedIn: loginInfo.loggedIn,
-          vipType: loginInfo.vipType || 0,
-          vipLevel: loginInfo.vipLevel || 'none',
-          isVip: !!loginInfo.isVip,
-          isSvip: !!loginInfo.isSvip,
-          vipLabel: loginInfo.vipLabel || '无VIP',
+          qualityFallbackReason: fallbackReason,
         };
       }
+      if (Number(d?.code) === -110 && d?.level === q.level && !freeTrial) fallbackReason = 'entitlement';
       if (url && freeTrial && !trialFallback) {
         trialFallback = {
           url,
           trial: true,
           playable: true,
-          level: q.level,
-          quality: q.label,
-          format: d.type || 'mp3',
+          level: d.level || null,
+          format: d.type || '',
           br: d.br,
           requestedQuality: normalizeQualityPreference(qualityPreference),
-          restriction: classifyNeteasePlaybackRestriction(d, loginInfo),
-          loggedIn: loginInfo.loggedIn,
-          vipType: loginInfo.vipType || 0,
-          vipLevel: loginInfo.vipLevel || 'none',
-          isVip: !!loginInfo.isVip,
-          isSvip: !!loginInfo.isSvip,
-          vipLabel: loginInfo.vipLabel || '无VIP',
+          trialData: d,
         };
       }
     } catch (err) {
       lastError = err;
+      fallbackReason ||= 'request-failed';
     }
   }
-  if (trialFallback) return trialFallback;
+  const loginInfo = await getLoginInfo(cookie);
+  const vipReady = !!(loginInfo.isVip || loginInfo.isSvip);
+  if (trialFallback) {
+    const { trialData, ...preview } = trialFallback;
+    return { ...preview, restriction: classifyNeteasePlaybackRestriction(trialData, loginInfo) };
+  }
   const restriction = classifyNeteasePlaybackRestriction(lastData, loginInfo);
   return {
     url: null,
@@ -615,6 +624,7 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
     message: restriction.message,
     restriction,
     lastCode: lastData && lastData.code,
+    qualityFallbackReason: fallbackReason,
     fee: lastData && lastData.fee,
     error: lastError && lastError.message,
     requestedQuality: normalizeQualityPreference(qualityPreference),
@@ -741,35 +751,41 @@ export async function handleUserPlaylists(cookie, limit) {
   return { loggedIn: true, userId: info.userId, nickname: info.nickname || '', avatar: info.avatar || '', playlists: list };
 }
 
-export async function handlePlaylistTracks(id, cookie) {
+const neteasePlaylistPages = createNeteasePlaylistReader({
+  async fetchIndex(id, cookie) {
+    const params = { id, n: 1, s: 0 };
+    const primary = await api('/api/v6/playlist/detail', params, cookie).catch(() => null);
+    const primaryPlaylist = primary?.playlist ?? primary?.data?.playlist;
+    if (primaryPlaylist) return { code: Number(primary?.code ?? 200), playlist: primaryPlaylist };
+    const body = await api('/api/v3/playlist/detail', params, cookie);
+    return { code: Number(body?.code ?? 200), playlist: body?.playlist ?? body?.data?.playlist };
+  },
+  fetchDetails(ids, cookie) {
+    return api('/api/v3/song/detail', { c: JSON.stringify(ids.map(id => ({ id: Number(id) }))) }, cookie);
+  },
+});
+
+export async function handlePlaylistTracks(id, cookie, limit, offset) {
   cookie = await ensureNeteaseCookieHeader(cookie);
-  let body = {};
-  let rawTracks = [];
-  let pl = {};
-  try {
-    body = await api('/api/v6/playlist/detail', { id, n: 1000, s: 8 }, cookie);
-    pl = body.playlist || (body.data && body.data.playlist) || {};
-    rawTracks = pl.tracks || body.tracks || (body.data && body.data.tracks) || [];
-  } catch (_) {}
-  if (!rawTracks.length) {
-    try {
-      const all = await api('/api/v3/playlist/detail', { id, n: 1000, s: 8 }, cookie);
-      pl = all.playlist || (all.data && all.data.playlist) || pl;
-      rawTracks = pl.tracks || all.tracks || (all.data && all.data.tracks) || rawTracks;
-    } catch (_) {}
-  }
-  const tracks = (Array.isArray(rawTracks) ? rawTracks : []).map(mapSongRecord).filter((s) => s.id);
+  const page = await neteasePlaylistPages.readPage(id, cookie, limit ?? Infinity, offset);
+  if (page.code !== 200) return page;
+  const tracks = page.songs.map(mapSongRecord).filter(song => song.id);
+  const pl = page.playlist;
   const meta = {
     id: pl.id || id,
     name: pl.name || '',
     cover: pl.coverImgUrl || pl.cover || '',
-    trackCount: pl.trackCount || tracks.length,
+    trackCount: page.total,
   };
   return {
     ...meta,
+    code: 200,
     playlist: meta,
     tracks,
     songs: tracks,
+    total: page.total,
+    nextOffset: page.nextOffset,
+    hasMore: page.hasMore,
   };
 }
 

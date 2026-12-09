@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
@@ -41,6 +42,7 @@ public final class RearLyricsActivity extends Activity {
     private int rendererRecoveries;
     private FrameLayout root;
     private WebView renderer;
+    private ShizukuRearWindowBrightness brightness;
     private DisplayManager displayManager;
     private final OnBackInvokedCallback backCallback = this::revealProgress;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
@@ -55,6 +57,8 @@ public final class RearLyricsActivity extends Activity {
         session = getIntent().getStringExtra(EXTRA_SESSION);
         if (!isCurrentSession(session)) { finish(); return; }
         shownActivity = this;
+        brightness = new ShizukuRearWindowBrightness(getWindow(), ui, ShizukuRearDisplaySettings.prefs(this),
+            this::brightnessEligible);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -144,14 +148,43 @@ public final class RearLyricsActivity extends Activity {
         renderer.loadUrl("https://rear.folia.local/rear-lyrics.html");
     }
 
+    private boolean aodDelivered;
+    private long powerSequence;
+    private int rearDisplayState() {
+        Display display = getWindow().getDecorView().getDisplay();
+        return display == null ? Display.STATE_UNKNOWN : display.getState();
+    }
     private boolean shouldRunRenderer() {
-        Display display=getWindow().getDecorView().getDisplay();
+        int state = rearDisplayState();
+        boolean visibleDoze = RearDisplayPolicy.visibleDoze(visible, contentReady,
+            renderer != null && renderer.isShown() && renderer.getWindowVisibility() == View.VISIBLE, state);
         return !destroyed && !isFinishing() && !exitRequested && RearDisplayPolicy.targetDisplay(currentDisplayId(), requestedDisplay)
             && RearDisplayPolicy.render(isCurrentSession(session),RearLyricsCoordinator.get(this).canPresent(),
-                yieldingToCamera,RearLyricsCoordinator.get(this).isSleeping(),display==null?Display.STATE_UNKNOWN:display.getState());
+                yieldingToCamera,RearLyricsCoordinator.get(this).isSleeping(),visibleDoze ? Display.STATE_ON : state);
+    }
+    private boolean brightnessEligible() {
+        RearLyricsCoordinator coordinator = RearLyricsCoordinator.get(this);
+        return rearDisplayState() == Display.STATE_ON && !LspRearBridge.selected(this) && visible && contentReady && !yieldingToCamera
+            && coordinator.shizukuPresentationAvailable() && coordinator.isPlaying() && shouldRunRenderer();
+    }
+
+    static void syncShizukuBrightness() {
+        RearLyricsActivity activity = shownActivity;
+        if (activity != null && activity.brightness != null) activity.brightness.sync();
+    }
+
+    static String shizukuBrightnessDetail() {
+        RearLyricsActivity activity = shownActivity;
+        return activity == null || activity.brightness == null ? "no independent window" : activity.brightness.detail();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (brightness != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) brightness.touch();
+        return super.dispatchTouchEvent(event);
     }
     /** Per-view pause only: pauseTimers would also freeze the compatibility audio WebView. */
     private void syncRendererState(String reason, boolean forceResync) {
+        if (brightness != null) brightness.sync();
         // Pausing Chromium does not erase its last frame. Hide before any early return.
         boolean target = RearDisplayPolicy.targetDisplay(currentDisplayId(), requestedDisplay);
         if (root != null) root.setVisibility(target && !yieldingToCamera && !exitRequested ? View.VISIBLE : View.INVISIBLE);
@@ -173,6 +206,13 @@ public final class RearLyricsActivity extends Activity {
         }
         boolean resumed=rendererPaused;
         if(resumed){renderer.onResume();rendererPaused=false;}
+        boolean aod = rearDisplayState() == Display.STATE_DOZE;
+        if (contentReady && aod != aodDelivered) {
+            aodDelivered = aod;
+            String mode = aod ? "AOD" : "NORMAL";
+            renderer.evaluateJavascript("window.dispatchEvent(new CustomEvent('folia-rear-mode',{detail:{mode:'"
+                + mode + "',sequence:" + (++powerSequence) + "}}))", null);
+        }
         if(contentReady && (resumed||forceResync) && SystemClock.elapsedRealtime()-lastResyncAt>=350) {
             lastResyncAt=SystemClock.elapsedRealtime();
             renderer.evaluateJavascript("window.dispatchEvent(new CustomEvent('folia-rear-resync',{detail:{reason:"+org.json.JSONObject.quote(reason)+"}}))",null);
@@ -181,6 +221,8 @@ public final class RearLyricsActivity extends Activity {
         if(resumed)renderer.evaluateJavascript("window.dispatchEvent(new CustomEvent('folia-rear-power',{detail:{sleeping:false}}))",null);
     }
     private void disposeRenderer() {
+        aodDelivered = false;
+        if (brightness != null) brightness.reset();
         WebView old=renderer; renderer=null; contentReady=false; drewFrame=false;
         if(old==null)return;
         root.removeView(old);old.stopLoading();old.setWebChromeClient(null);old.setWebViewClient(new android.webkit.WebViewClient());old.destroy();
@@ -275,11 +317,12 @@ public final class RearLyricsActivity extends Activity {
         super.onResume();syncRendererState("activity-resume",true);updateViewport();
     }
     @Override protected void onStop() {
+        if (brightness != null) brightness.reset();
         visible = false; reportWindow();
         record("stop", "display=" + currentDisplayId());
         // Main-screen locking may briefly stop the rear Activity too. The keeper restores only
         // its rear task; do not freeze its independent clock during that transition.
-        if (!RearLyricsCoordinator.get(this).wanted()) syncRendererState("activity-stop",false);
+        if (rearDisplayState() != Display.STATE_ON || !RearLyricsCoordinator.get(this).wanted()) syncRendererState("activity-stop",false);
         RearLyricsCoordinator.get(this).windowChanged();
         super.onStop();
     }
@@ -289,7 +332,7 @@ public final class RearLyricsActivity extends Activity {
         if (!isCurrentSession(nextSession)) return;
         boolean changed=!RearDisplayPolicy.matching(session,nextSession);
         setIntent(intent); session = nextSession; drewFrame = false;
-        if(changed){exitRequested=false;rendererRecoveries=0;lastResyncAt=-1000;}
+        if(changed){exitRequested=false;rendererRecoveries=0;lastResyncAt=-1000;if(brightness!=null)brightness.reset();}
         syncRendererState("new-intent",true);updateViewport(); reportWindow(); record("new-intent", "display=" + currentDisplayId());
     }
     @Override public void onConfigurationChanged(Configuration configuration) {
@@ -299,6 +342,7 @@ public final class RearLyricsActivity extends Activity {
     }
     @Override protected void onDestroy() {
         destroyed=true;
+        if (brightness != null) brightness.dispose();
         if(rendererRecovery!=null)ui.removeCallbacks(rendererRecovery);
         if (displayManager != null) displayManager.unregisterDisplayListener(displayListener);
         if (Build.VERSION.SDK_INT >= 33 && backRegistered) getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);

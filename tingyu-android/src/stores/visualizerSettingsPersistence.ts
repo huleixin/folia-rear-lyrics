@@ -1,10 +1,12 @@
 import { normalizeMachiTuning } from '../components/visualizer/machi/machiTuning';
 import type { MachiTuning } from '../components/visualizer/machi/types';
+import { normalizeMetaphorTuning } from '../components/visualizer/metaphor/metaphorTuning';
+import type { MetaphorTuning } from '../components/visualizer/metaphor/types';
 import { normalizeNebbiaTuning } from '../components/visualizer/nebbia/nebbiaTuning';
 import type { NebbiaTuning } from '../components/visualizer/nebbia/types';
 import { normalizeHanabiTuning } from '../components/visualizer/hanabi/hanabiTuning';
 import { DEFAULT_HANABI_TUNING, type HanabiTuning } from '../components/visualizer/hanabi/types';
-import { DEFAULT_CADENZA_TUNING, DEFAULT_CAPPELLA_TUNING, DEFAULT_CLADDAGH_TUNING, DEFAULT_CLASSIC_TUNING, DEFAULT_DIORAMA_TUNING, DEFAULT_FUME_TUNING, DEFAULT_LATENT_BACKGROUND_TUNING, DEFAULT_LUMIERE_TUNING, DEFAULT_MONET_BACKGROUND_TUNING, DEFAULT_MONET_TUNING, DEFAULT_NOMAND_BACKGROUND_TUNING, DEFAULT_PARTITA_TUNING, DEFAULT_PENDOLO_TUNING, DEFAULT_SONNET_TUNING, DEFAULT_SORA_BACKGROUND_TUNING, DEFAULT_TEMPERA_LAYER_IMAGE, DEFAULT_TEMPERA_TUNING, DEFAULT_TILT_TUNING, DIORAMA_PARTICLE_DENSITY_MAX, DIORAMA_PARTICLE_DENSITY_MIN, DIORAMA_PARTICLE_GLOW_INTENSITY_MAX, DIORAMA_PARTICLE_GLOW_INTENSITY_MIN, DIORAMA_PARTICLE_SIZE_MAX, DIORAMA_PARTICLE_SIZE_MIN, TEMPERA_MAX_LAYER_IMAGES, type CadenzaTuning, type CappellaAvatarSource, type CappellaTuning, type ClassicTuning, type CladdaghTuning, type DioramaTuning, type FumeTuning, type LatentBackgroundColorSource, type LatentBackgroundDisplayMode, type LatentBackgroundTuning, type LumiereTuning, type MonetBackgroundLayout, type MonetBackgroundSource, type MonetBackgroundTuning, type MonetBackgroundWashColorMode, type MonetPortraitSource, type MonetTuning, type NomandBackgroundDitheringType, type NomandBackgroundEffect, type NomandBackgroundSource, type NomandBackgroundTuning, type PartitaTuning, type PendoloTuning, type SonnetTuning, type SoraBackgroundTuning, type TemperaLayerImage, type TemperaTuning, type TiltTuning, type UrlBackgroundItem, type VisualizerBackgroundMode, type VisualizerFrameRate, type VisualizerMode } from '../types';
+import { DEFAULT_CADENZA_TUNING, DEFAULT_CAPPELLA_TUNING, DEFAULT_CLADDAGH_TUNING, DEFAULT_CLASSIC_TUNING, DEFAULT_DIORAMA_TUNING, DEFAULT_FUME_TUNING, DEFAULT_LATENT_BACKGROUND_TUNING, DEFAULT_LUMIERE_TUNING, DEFAULT_MONET_BACKGROUND_TUNING, DEFAULT_MONET_TUNING, DEFAULT_NOMAND_BACKGROUND_TUNING, DEFAULT_PARTITA_TUNING, DEFAULT_PENDOLO_TUNING, DEFAULT_SONNET_TUNING, DEFAULT_SORA_BACKGROUND_TUNING, DEFAULT_TEMPERA_LAYER_IMAGE, DEFAULT_TEMPERA_TUNING, DEFAULT_TILT_TUNING, DIORAMA_PARTICLE_DENSITY_MAX, DIORAMA_PARTICLE_DENSITY_MIN, DIORAMA_PARTICLE_GLOW_INTENSITY_MAX, DIORAMA_PARTICLE_GLOW_INTENSITY_MIN, DIORAMA_PARTICLE_SIZE_MAX, DIORAMA_PARTICLE_SIZE_MIN, MONET_CHROME_VISIBILITIES, TEMPERA_MAX_LAYER_IMAGES, type CadenzaTuning, type CappellaAvatarSource, type CappellaTuning, type ClassicTuning, type CladdaghTuning, type DioramaTuning, type FumeTuning, type LatentBackgroundColorSource, type LatentBackgroundDisplayMode, type LatentBackgroundTuning, type LumiereTuning, type MonetBackgroundLayout, type MonetBackgroundSource, type MonetBackgroundTuning, type MonetBackgroundWashColorMode, type MonetChromeVisibility, type MonetPortraitSource, type MonetTuning, type NomandBackgroundDitheringType, type NomandBackgroundEffect, type NomandBackgroundSource, type NomandBackgroundTuning, type PartitaTuning, type PendoloTuning, type SonnetTuning, type SoraBackgroundTuning, type TemperaLayerImage, type TemperaTuning, type TiltTuning, type UrlBackgroundItem, type VisualizerBackgroundMode, type VisualizerFrameRate, type VisualizerMode } from '../types';
 import {
     resolveTemperaTuningDefaults,
     temperaPostProcessCompressionDefault,
@@ -26,6 +28,7 @@ import { resolveDioramaMoteCircumference, resolveDioramaMoteRadial } from '../co
 import { parseVisualizerFrameRate, VISUALIZER_FRAME_RATE_STORAGE_KEY } from '../utils/frameRateLimiter';
 import { sanitizeUrlBackgroundList } from '../utils/urlBackground';
 import { normalizeLumiereTuning } from '../utils/lumiereTuning';
+import { normalizeMonetImageFramings } from '../components/visualizer/backgrounds/monet/monetImageFraming';
 
 export const VISUALIZER_OPACITY_STORAGE_KEY = 'visualizer_opacity';
 
@@ -269,6 +272,18 @@ export const clampCladdaghLetterSpacingOffset = (val: any, fallback: number = DE
     return Number.isFinite(parsed) ? Math.min(20, Math.max(-5, parsed)) : fallback;
 };
 
+export const CLADDAGH_POSITION_LIMIT_PERCENT = 40;
+
+export const clampCladdaghPosition = (val: any, fallback: number = 0): number => {
+    const parsed = typeof val === 'number' ? val : parseFloat(val);
+    return Number.isFinite(parsed) ? Math.min(CLADDAGH_POSITION_LIMIT_PERCENT, Math.max(-CLADDAGH_POSITION_LIMIT_PERCENT, parsed)) : fallback;
+};
+
+export const clampCladdaghTranslationScale = (val: any, fallback: number = DEFAULT_CLADDAGH_TUNING.translationScale ?? 1): number => {
+    const parsed = typeof val === 'number' ? val : parseFloat(val);
+    return Number.isFinite(parsed) ? Math.min(2, Math.max(0.5, parsed)) : fallback;
+};
+
 export const readStoredCladdaghTuning = (): CladdaghTuning => {
     if (typeof window === 'undefined') {
         return DEFAULT_CLADDAGH_TUNING;
@@ -285,6 +300,11 @@ export const readStoredCladdaghTuning = (): CladdaghTuning => {
             ellipseTiltDeg: clampCladdaghEllipseTiltDeg(parsed.ellipseTiltDeg, DEFAULT_CLADDAGH_TUNING.ellipseTiltDeg),
             showAxisLine: typeof parsed.showAxisLine === 'boolean' ? parsed.showAxisLine : DEFAULT_CLADDAGH_TUNING.showAxisLine,
             letterSpacingOffset: clampCladdaghLetterSpacingOffset(parsed.letterSpacingOffset, DEFAULT_CLADDAGH_TUNING.letterSpacingOffset),
+            positionX: clampCladdaghPosition(parsed.positionX, DEFAULT_CLADDAGH_TUNING.positionX ?? 0),
+            positionY: clampCladdaghPosition(parsed.positionY, DEFAULT_CLADDAGH_TUNING.positionY ?? 0),
+            showTranslation: typeof parsed.showTranslation === 'boolean' ? parsed.showTranslation : (DEFAULT_CLADDAGH_TUNING.showTranslation ?? false),
+            translationScale: clampCladdaghTranslationScale(parsed.translationScale, DEFAULT_CLADDAGH_TUNING.translationScale ?? 1),
+            translationLetterSpacingOffset: clampCladdaghLetterSpacingOffset(parsed.translationLetterSpacingOffset, DEFAULT_CLADDAGH_TUNING.translationLetterSpacingOffset ?? 0),
         };
     } catch {
         return DEFAULT_CLADDAGH_TUNING;
@@ -324,6 +344,17 @@ export const readStoredPendoloTuning = (): PendoloTuning => {
             enableLineGlow: typeof parsed.enableLineGlow === 'boolean'
                 ? parsed.enableLineGlow
                 : DEFAULT_PENDOLO_TUNING.enableLineGlow,
+            mirrorLayout: typeof parsed.mirrorLayout === 'boolean'
+                ? parsed.mirrorLayout
+                : DEFAULT_PENDOLO_TUNING.mirrorLayout,
+            tiltDeg: resolvePendoloNumber(parsed.tiltDeg, DEFAULT_PENDOLO_TUNING.tiltDeg ?? 0, -70, 70),
+            tiltAxisDeg: resolvePendoloNumber(parsed.tiltAxisDeg, DEFAULT_PENDOLO_TUNING.tiltAxisDeg ?? 0, -90, 90),
+            parallaxDepth: resolvePendoloNumber(parsed.parallaxDepth, DEFAULT_PENDOLO_TUNING.parallaxDepth ?? 1, 0, 2),
+            hubView: typeof parsed.hubView === 'boolean'
+                ? parsed.hubView
+                : DEFAULT_PENDOLO_TUNING.hubView,
+            hubViewHeight: resolvePendoloNumber(parsed.hubViewHeight, DEFAULT_PENDOLO_TUNING.hubViewHeight ?? 1.4, 0.5, 3.0),
+            hubViewBack: resolvePendoloNumber(parsed.hubViewBack, DEFAULT_PENDOLO_TUNING.hubViewBack ?? 1.2, 0, 3.0),
         };
     } catch {
         return DEFAULT_PENDOLO_TUNING;
@@ -715,7 +746,27 @@ export const normalizeHexColor = (value: unknown, fallback: string) => {
 };
 
 export const resolveMonetPortraitSource = (value: MonetPortraitSource | undefined): MonetPortraitSource => (
-    value === 'custom' ? 'custom' : DEFAULT_MONET_TUNING.portraitSource
+    value === 'custom' || value === 'none' ? value : DEFAULT_MONET_TUNING.portraitSource
+);
+
+const isMonetChromeVisibility = (value: unknown): value is MonetChromeVisibility => (
+    MONET_CHROME_VISIBILITIES.includes(value as MonetChromeVisibility)
+);
+
+export const resolveMonetChromeVisibility = (
+    visibility: unknown,
+    shown: unknown,
+    fallback: MonetChromeVisibility = 'auto',
+): MonetChromeVisibility => {
+    if (shown === false) return 'hidden';
+    if (isMonetChromeVisibility(visibility)) return visibility;
+    if (shown === true && fallback === 'hidden') return 'auto';
+    return fallback;
+};
+
+export const MONET_CUSTOM_DESCRIPTION_MAX_LENGTH = 120;
+const resolveMonetCustomDescription = (value: unknown): string => (
+    typeof value === 'string' ? value.slice(0, MONET_CUSTOM_DESCRIPTION_MAX_LENGTH) : ''
 );
 
 export const readStoredVisualizerBackgroundMode = (): VisualizerBackgroundMode | null => {
@@ -794,6 +845,7 @@ export const resolveStoredMonetBackgroundTuning = (parsed: StoredMonetBackground
         DEFAULT_MONET_BACKGROUND_TUNING.backgroundDriftStrength,
     ),
     backgroundStreaksEnabled: parsed.backgroundStreaksEnabled ?? DEFAULT_MONET_BACKGROUND_TUNING.backgroundStreaksEnabled,
+    ...(parsed.customImageFraming != null && { customImageFraming: normalizeMonetImageFramings(parsed.customImageFraming) }),
 });
 
 export const resolveNomandBackgroundSource = (value: NomandBackgroundSource | undefined): NomandBackgroundSource => (
@@ -994,22 +1046,30 @@ export const readStoredSoraBackgroundTuning = (): SoraBackgroundTuning => {
 };
 
 export type StoredMonetTuningInput = Partial<MonetTuning> & StoredMonetBackgroundTuningInput;
-export const resolveStoredMonetTuning = (parsed: StoredMonetTuningInput): MonetTuning => ({
-    keywordColoringEnabled: parsed.keywordColoringEnabled ?? DEFAULT_MONET_TUNING.keywordColoringEnabled,
-    showDescription: parsed.showDescription ?? DEFAULT_MONET_TUNING.showDescription,
-    showAudioVisualization: parsed.showAudioVisualization ?? DEFAULT_MONET_TUNING.showAudioVisualization,
-    audioStyle: parsed.audioStyle === 'line' ? 'line' : DEFAULT_MONET_TUNING.audioStyle,
-    fontScale: clampMonetFontScale(
-        parsed.fontScale ?? DEFAULT_MONET_TUNING.fontScale,
-        DEFAULT_MONET_TUNING.fontScale,
-    ),
-    portraitSource: resolveMonetPortraitSource(parsed.portraitSource),
-    portraitOffsetX: typeof parsed.portraitOffsetX === 'number'
-        ? Math.min(0, Math.max(-150, parsed.portraitOffsetX))
-        : (DEFAULT_MONET_TUNING.portraitOffsetX ?? 0),
-    portraitStyle: parsed.portraitStyle === 'rectangular' ? 'rectangular' : DEFAULT_MONET_TUNING.portraitStyle,
-    showPortraitDragHanger: parsed.showPortraitDragHanger ?? DEFAULT_MONET_TUNING.showPortraitDragHanger,
-});
+export const resolveStoredMonetTuning = (parsed: StoredMonetTuningInput): MonetTuning => {
+    const descriptionVisibility = resolveMonetChromeVisibility(parsed.descriptionVisibility, parsed.showDescription);
+    const portraitHangerVisibility = resolveMonetChromeVisibility(parsed.portraitHangerVisibility, parsed.showPortraitDragHanger);
+    return {
+        keywordColoringEnabled: parsed.keywordColoringEnabled ?? DEFAULT_MONET_TUNING.keywordColoringEnabled,
+        showDescription: descriptionVisibility !== 'hidden',
+        descriptionVisibility,
+        showAudioVisualization: parsed.showAudioVisualization ?? DEFAULT_MONET_TUNING.showAudioVisualization,
+        audioStyle: parsed.audioStyle === 'line' ? 'line' : DEFAULT_MONET_TUNING.audioStyle,
+        fontScale: clampMonetFontScale(
+            parsed.fontScale ?? DEFAULT_MONET_TUNING.fontScale,
+            DEFAULT_MONET_TUNING.fontScale,
+        ),
+        portraitSource: resolveMonetPortraitSource(parsed.portraitSource),
+        portraitOffsetX: typeof parsed.portraitOffsetX === 'number'
+            ? Math.min(0, Math.max(-150, parsed.portraitOffsetX))
+            : (DEFAULT_MONET_TUNING.portraitOffsetX ?? 0),
+        portraitStyle: parsed.portraitStyle === 'rectangular' ? 'rectangular' : DEFAULT_MONET_TUNING.portraitStyle,
+        showPortraitDragHanger: portraitHangerVisibility !== 'hidden',
+        portraitHangerVisibility,
+        mirrorLayout: typeof parsed.mirrorLayout === 'boolean' ? parsed.mirrorLayout : (DEFAULT_MONET_TUNING.mirrorLayout ?? false),
+        customDescription: resolveMonetCustomDescription(parsed.customDescription),
+    };
+};
 export const readStoredMonetBackgroundTuning = (): MonetBackgroundTuning => {
     if (typeof window === 'undefined') {
         return DEFAULT_MONET_BACKGROUND_TUNING;
@@ -1057,4 +1117,9 @@ export const readStoredNebbiaTuning = (): NebbiaTuning => {
 export const readStoredMachiTuning = (): MachiTuning => {
     try { return normalizeMachiTuning(JSON.parse(localStorage.getItem('machi_tuning') ?? 'null')); }
     catch { return normalizeMachiTuning(null); }
+};
+
+export const readStoredMetaphorTuning = (): MetaphorTuning => {
+    try { return normalizeMetaphorTuning(JSON.parse(localStorage.getItem('metaphor_tuning') ?? 'null')); }
+    catch { return normalizeMetaphorTuning(null); }
 };

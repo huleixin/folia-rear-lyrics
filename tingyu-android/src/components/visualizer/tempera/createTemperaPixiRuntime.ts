@@ -1,5 +1,5 @@
 import { getStageAntialias } from '../../../utils/stageQualityRuntime';
-import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
+import { resolveSceneResolution } from '../../../utils/stageRenderBudget';
 import type { RearRect } from '../../../utils/rearCameraSafeArea';
 import { resolveSonnetRearReadingArea } from '../sonnet/sonnetRearReadingArea';
 import { getRearSafeInset, resolveVisualizerDimension } from '../../../utils/visualizerSurface';
@@ -10,7 +10,6 @@ import {
     setPixiDisplayTreeVisibility,
     unloadPixiDisplayTree,
 } from '../pixiDisplayResources';
-import { snapResolutionToTexturePool } from '../pixiTextureBudget';
 import type { TemperaProgram } from './types';
 import { findTemperaParagraphIndexAtTime } from './temperaProgram';
 import {
@@ -154,7 +153,7 @@ export class TemperaPixiRuntime {
         const app = new pixi.Application();
         const width = resolveVisualizerDimension(options.host.clientWidth, 320);
         const height = resolveVisualizerDimension(options.host.clientHeight, 240);
-        const resolution = snapResolutionToTexturePool(width, height, resolveStageRenderRatio(options.tuning.textureResolution, options.tuning.textureResolution, 'tempera'));
+        const resolution = resolveSceneResolution(width, height, options.tuning.textureResolution, 'tempera');
         await app.init({
             width,
             height,
@@ -213,7 +212,7 @@ export class TemperaPixiRuntime {
     private resolveRenderResolution(tuning: TemperaTuning) {
         const width = this.lastWidth || resolveVisualizerDimension(this.options.host.clientWidth, 320);
         const height = this.lastHeight || resolveVisualizerDimension(this.options.host.clientHeight, 240);
-        return snapResolutionToTexturePool(width, height, resolveStageRenderRatio(tuning.textureResolution, tuning.textureResolution, 'tempera'));
+        return resolveSceneResolution(width, height, tuning.textureResolution, 'tempera');
     }
 
     /** Resize only the backing target; preserve lyric program and GPU scene caches. */

@@ -1,7 +1,9 @@
 import type { NebbiaTuning } from './nebbia/types';
 import type { MachiTuning } from './machi/types';
+import type { MetaphorTuning } from './metaphor/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CaptionsOff, Focus, Monitor, PanelTop, RotateCcw, type LucideIcon } from 'lucide-react';
+import SafeRangeInput from '../shared/SafeRangeInput';
 import {
     type CappellaAvatarImage,
     type CappellaEmojiImage,
@@ -18,10 +20,26 @@ import {
     type TemperaTuning,
     type Theme,
     type SubtitleContentMode,
+    type SubtitleOverlayFollowRow,
+    type SubtitleOverlayLayout,
     type TiltTuning,
     type DioramaTuning,
     type VisualizerMode,
 } from '../../types';
+import {
+    DEFAULT_SUBTITLE_OVERLAY_LAYOUT,
+    getSubtitleOverlayRowCount,
+    getSubtitleOverlayRows,
+    SUBTITLE_OVERLAY_FOLLOW_ROWS,
+    SUBTITLE_OVERLAY_SINGLE_ROWS,
+    subtitleOverlayLayoutFromContentMode,
+    subtitleOverlayPreviewsUpcoming,
+    withSubtitleOverlayRow,
+    withSubtitleOverlayRowCount,
+    withSubtitleOverlayUpcomingPreview,
+    type SubtitleOverlayRowCount,
+    type SubtitleOverlaySingleRow,
+} from '../../utils/lyrics/subtitleOverlayLayout';
 import { colorWithAlpha } from './colorMix';
 import FontFallbackStackControl from './FontFallbackStackControl';
 import { VISUALIZER_REGISTRY, getVisualizerModeLabel, type VisualizerRegistryEntry } from './registry';
@@ -118,8 +136,10 @@ interface VisPlaygroundSettingsPanelProps {
     onTemperaTuningChange?: (patch: Partial<TemperaTuning>) => void;
     nebbiaTuning?: NebbiaTuning;
     machiTuning?: MachiTuning;
+    metaphorTuning?: MetaphorTuning;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
+    onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
     lumiereTuning?: LumiereTuning;
     onLumiereTuningChange?: (patch: Partial<LumiereTuning>) => void;
     cappellaTuning: CappellaTuning;
@@ -148,6 +168,8 @@ interface VisPlaygroundSettingsPanelProps {
     onToggleShowSubtitleTranslation?: (shown: boolean) => void;
     subtitleContentMode: SubtitleContentMode;
     onSubtitleContentModeChange?: (mode: SubtitleContentMode) => void;
+    subtitleOverlayLayout?: SubtitleOverlayLayout;
+    onSubtitleOverlayLayoutChange?: (layout: SubtitleOverlayLayout) => void;
     subtitleOverlayOpacity: number;
     onSubtitleOverlayOpacityChange?: (opacity: number) => void;
     subtitleOverlayBackground: boolean;
@@ -399,8 +421,10 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         onTemperaTuningChange,
         nebbiaTuning,
         machiTuning,
+        metaphorTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
+        onMetaphorTuningChange,
         lumiereTuning,
         onLumiereTuningChange,
         monetPortraitImage,
@@ -412,6 +436,8 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         onToggleShowSubtitleTranslation,
         subtitleContentMode,
         onSubtitleContentModeChange,
+        subtitleOverlayLayout,
+        onSubtitleOverlayLayoutChange,
         subtitleOverlayOpacity,
         onSubtitleOverlayOpacityChange,
         subtitleOverlayBackground,
@@ -557,17 +583,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                         {Math.round(fontScale * 100)}%
                                     </span>
                                 </div>
-                                <input
-                                    type="range"
-                                    min="0.85"
-                                    max="1.4"
-                                    step="0.05"
+                                <SafeRangeInput
+                                    aria-label={t('options.fontSize')}
+                                    min={0.85}
+                                    max={1.4}
+                                    step={0.05}
                                     value={fontScale}
-                                    onChange={(event) => onFontScaleChange(parseFloat(event.target.value))}
+                                    valueText={`${Math.round(fontScale * 100)}%`}
+                                    onValueChange={onFontScaleChange}
                                     onPointerDown={onSliderPointerDown}
-                                    onPointerUp={onSliderCommit}
+                                    onCommit={onSliderCommit}
                                     className={rangeInputClass}
-                                 data-settings-layout="column"/>
+                                    data-settings-layout="column"
+                                />
                             </div>
                         </fieldset>
 
@@ -612,23 +640,21 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                             {fontWeightSliderValue}
                                         </span>
                                     </div>
-                                    <input
+                                    <SafeRangeInput
                                         aria-label={t('options.fontWeight')}
-                                        type="range"
-                                        min="100"
-                                        max="900"
-                                        step="10"
+                                        min={100}
+                                        max={900}
+                                        step={10}
                                         value={fontWeightSliderValue}
-                                        onChange={(event) => {
-                                            const next = parseInt(event.target.value, 10);
+                                        onValueChange={(next) => {
                                             setFontWeightSliderValue(next);
                                             onFontWeightChange(next);
                                         }}
                                         onPointerDown={onSliderPointerDown}
-                                        onPointerUp={onSliderCommit}
-                                        onPointerCancel={onSliderCommit}
+                                        onCommit={onSliderCommit}
                                         className={rangeInputClass}
-                                     data-settings-layout="column"/>
+                                        data-settings-layout="column"
+                                    />
                                 </div>
                             </div>
                         )}
@@ -640,17 +666,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                     {Math.round(visualizerOpacity * 100)}%
                                 </span>
                             </div>
-                            <input
-                                type="range"
-                                min="0.2"
-                                max="1"
-                                step="0.05"
+                            <SafeRangeInput
+                                aria-label={t('options.visualizerOpacity')}
+                                min={0.2}
+                                max={1}
+                                step={0.05}
                                 value={visualizerOpacity}
-                                onChange={(event) => onVisualizerOpacityChange?.(parseFloat(event.target.value))}
+                                valueText={`${Math.round(visualizerOpacity * 100)}%`}
+                                onValueChange={next => onVisualizerOpacityChange?.(next)}
                                 onPointerDown={onSliderPointerDown}
-                                onPointerUp={onSliderCommit}
+                                onCommit={onSliderCommit}
                                 className={rangeInputClass}
-                             data-settings-layout="column"/>
+                                data-settings-layout="column"
+                            />
                         </div>
                     </div>
                 )}
@@ -694,6 +722,7 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                         </div>
 
                         {backgroundEntry.renderSettingsPanel?.({
+                            monetImageFramingEnabled: visualizerMode === 'monet',
                             config: backgroundConfig,
                             actions: backgroundActions,
                             t,
@@ -779,8 +808,10 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                             onTemperaTuningChange,
                             nebbiaTuning,
                             machiTuning,
+                            metaphorTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
+        onMetaphorTuningChange,
         lumiereTuning,
                             onLumiereTuningChange,
                             monetPortraitImage,
@@ -844,6 +875,75 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                             theme={theme}
                         />
 
+                        {(() => {
+                            const activeOverlayLayout = subtitleOverlayLayout ?? subtitleOverlayLayoutFromContentMode(subtitleContentMode ?? DEFAULT_SUBTITLE_OVERLAY_LAYOUT);
+                            const rowCount = getSubtitleOverlayRowCount(activeOverlayLayout);
+                            const overlayRows = getSubtitleOverlayRows(activeOverlayLayout);
+                            const rowCountOptions: PresetOption<SubtitleOverlayRowCount>[] = [
+                                { label: t('options.subtitleOverlayRowsOne'), value: 1 },
+                                { label: t('options.subtitleOverlayRowsTwo'), value: 2 },
+                                { label: t('options.subtitleOverlayRowsThree'), value: 3 },
+                            ];
+                            const sourceLabels: Record<SubtitleOverlaySingleRow | SubtitleOverlayFollowRow, string> = {
+                                current: t('options.subtitleOverlaySourceCurrent'),
+                                next: t('options.subtitleOverlaySourceNext'),
+                                translation: t('options.subtitleContentTranslation'),
+                                romanization: t('options.subtitleContentRomanization'),
+                            };
+                            const firstRowOptions = SUBTITLE_OVERLAY_SINGLE_ROWS.map(value => ({ label: sourceLabels[value], value }));
+                            const followRowOptions = SUBTITLE_OVERLAY_FOLLOW_ROWS.map(value => ({ label: sourceLabels[value], value }));
+                            return (
+                                <>
+                                    <PresetGroup
+                                        label={t('options.subtitleOverlayRows')}
+                                        value={rowCount}
+                                        options={rowCountOptions}
+                                        onChange={next => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRowCount(activeOverlayLayout, next))}
+                                        isDaylight={isDaylight}
+                                        theme={theme}
+                                    />
+                                    <PresetGroup
+                                        label={t('options.subtitleOverlayRow1')}
+                                        value={overlayRows[0] as SubtitleOverlaySingleRow}
+                                        options={firstRowOptions}
+                                        onChange={source => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRow(activeOverlayLayout, 0, source))}
+                                        isDaylight={isDaylight}
+                                        theme={theme}
+                                    />
+                                    {rowCount >= 2 && (
+                                        <PresetGroup
+                                            label={t('options.subtitleOverlayRow2')}
+                                            value={(overlayRows[1] ?? 'next') as SubtitleOverlayFollowRow}
+                                            options={followRowOptions}
+                                            onChange={source => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRow(activeOverlayLayout, 1, source))}
+                                            isDaylight={isDaylight}
+                                            theme={theme}
+                                        />
+                                    )}
+                                    {rowCount === 3 && (
+                                        <PresetGroup
+                                            label={t('options.subtitleOverlayRow3')}
+                                            value={(overlayRows[2] ?? 'next') as SubtitleOverlayFollowRow}
+                                            options={followRowOptions}
+                                            onChange={source => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayRow(activeOverlayLayout, 2, source))}
+                                            isDaylight={isDaylight}
+                                            theme={theme}
+                                        />
+                                    )}
+                                    {overlayRows[0] !== 'current' && (
+                                        <ToggleRow
+                                            label={t('options.subtitleOverlayUpcomingFallback')}
+                                            description={t('options.subtitleOverlayUpcomingFallbackDesc')}
+                                            checked={subtitleOverlayPreviewsUpcoming(activeOverlayLayout)}
+                                            onChange={next => onSubtitleOverlayLayoutChange?.(withSubtitleOverlayUpcomingPreview(activeOverlayLayout, next))}
+                                            theme={theme}
+                                            icon={Focus}
+                                        />
+                                    )}
+                                </>
+                            );
+                        })()}
+
                         <ToggleRow
                             label={t('options.subtitleOverlayBackground')}
                             description={t('options.subtitleOverlayBackgroundDesc')}
@@ -877,18 +977,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                     {Math.round(subtitleFontScale * 100)}%
                                 </span>
                             </div>
-                            <input
+                            <SafeRangeInput
                                 aria-label={t('options.subtitleFontScale')}
-                                type="range"
-                                min="0.85"
-                                max="1.4"
-                                step="0.05"
+                                min={0.85}
+                                max={1.4}
+                                step={0.05}
                                 value={subtitleFontScale}
-                                onChange={(event) => onSubtitleFontScaleChange(parseFloat(event.target.value))}
+                                valueText={`${Math.round(subtitleFontScale * 100)}%`}
+                                onValueChange={onSubtitleFontScaleChange}
                                 onPointerDown={onSliderPointerDown}
-                                onPointerUp={onSliderCommit}
+                                onCommit={onSliderCommit}
                                 className={rangeInputClass}
-                             data-settings-layout="column"/>
+                                data-settings-layout="column"
+                            />
                         </div>
 
                         {!subtitleFontInheritsLyrics && (
@@ -935,23 +1036,21 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                                     {subtitleFontWeightSliderValue}
                                                 </span>
                                             </div>
-                                            <input
+                                            <SafeRangeInput
                                                 aria-label={t('options.subtitleFontWeight')}
-                                                type="range"
-                                                min="100"
-                                                max="900"
-                                                step="10"
+                                                min={100}
+                                                max={900}
+                                                step={10}
                                                 value={subtitleFontWeightSliderValue}
-                                                onChange={(event) => {
-                                                    const next = parseInt(event.target.value, 10);
+                                                onValueChange={(next) => {
                                                     setSubtitleFontWeightSliderValue(next);
                                                     onSubtitleFontWeightChange?.(next);
                                                 }}
                                                 onPointerDown={onSliderPointerDown}
-                                                onPointerUp={onSliderCommit}
-                                                onPointerCancel={onSliderCommit}
+                                                onCommit={onSliderCommit}
                                                 className={rangeInputClass}
-                                             data-settings-layout="column"/>
+                                                data-settings-layout="column"
+                                            />
                                         </div>
                                     </div>
                                 )}
@@ -965,17 +1064,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                     {Math.round(subtitleOverlayOpacity * 100)}%
                                 </span>
                             </div>
-                            <input
-                                type="range"
-                                min="0.2"
-                                max="1"
-                                step="0.05"
+                            <SafeRangeInput
+                                aria-label={t('options.subtitleOverlayOpacity')}
+                                min={0.2}
+                                max={1}
+                                step={0.05}
                                 value={subtitleOverlayOpacity}
-                                onChange={(event) => onSubtitleOverlayOpacityChange?.(parseFloat(event.target.value))}
+                                valueText={`${Math.round(subtitleOverlayOpacity * 100)}%`}
+                                onValueChange={next => onSubtitleOverlayOpacityChange?.(next)}
                                 onPointerDown={onSliderPointerDown}
-                                onPointerUp={onSliderCommit}
+                                onCommit={onSliderCommit}
                                 className={rangeInputClass}
-                             data-settings-layout="column"/>
+                                data-settings-layout="column"
+                            />
                         </div>
                     </div>
                 )}

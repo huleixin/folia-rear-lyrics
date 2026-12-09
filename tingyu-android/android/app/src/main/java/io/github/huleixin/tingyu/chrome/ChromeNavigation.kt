@@ -35,8 +35,21 @@ import kotlin.math.abs
 // Adapted from LiquidBottomTabs/LiquidBottomTab, Kyant0/AndroidLiquidGlass, Apache-2.0.
 // Copyright (c) Kyant0. Tingyu adaptation keeps four original slots, all dimensions and
 // glass material parameters. Tab taps and drag commit once; external routes never emit taps.
-@Composable fun ChromeNavigation(s: ChromeSurface, backdrop: Backdrop, modifier: Modifier, action: (String, Double) -> Unit) {
-    if(LocalPadWindow.current.expanded){PadNavigation(s,backdrop,modifier,action);return}
+private val CHROME_NAV_ICONS = arrayOf("recommend", "library", "search", "settings")
+private val CHROME_NAV_LABELS = arrayOf("推荐", "资料库", "搜索", "设置")
+
+@Composable fun ChromeNavigation(
+    s: ChromeSurface,
+    backdrop: Backdrop,
+    modifier: Modifier,
+    dockStyle: String = ChromeDockStyle.ISLAND,
+    navigationEnabled: Boolean = true,
+    safeBottom: androidx.compose.ui.unit.Dp = 0.dp,
+    action: (String, Double) -> Unit,
+) {
+    if(LocalPadWindow.current.expanded){PadNavigation(s,backdrop,modifier,dockStyle=dockStyle,action=action);return}
+    // 平板继续使用现有 PadNavigation 左侧栏，只按 dockStyle 切换浮岛/归屿视觉样式；不把手机底栏布局硬套到平板。
+    if(dockStyle == ChromeDockStyle.GUIYU){GuiyuNavigation(s,modifier,navigationEnabled,safeBottom,action);return}
     val ink = chromeColor(s.ink); val accent = chromeColor(s.accent)
     val palette=LocalInterfacePalette.current
     val spec = ChromeGlassPresets.active()
@@ -45,6 +58,7 @@ import kotlin.math.abs
     val motion = remember { LiquidNavMotion(scope, s.selected) }
     val latest by rememberUpdatedState(s)
     val latestAction by rememberUpdatedState(action)
+    val canInteract = navigationEnabled && !s.disabled
     val highlight = remember { LiquidNavHighlight() }
     // Export the existing bar instead of drawing a second invisible copy of its blur/lens.
     val tabsBackdrop = rememberLayerBackdrop()
@@ -59,12 +73,12 @@ import kotlin.math.abs
         BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
         val density = LocalDensity.current
         val extent = with(density) { (if (s.vertical) maxHeight else maxWidth).toPx() } / 4f
-        val touch = Modifier.liquidNavGestures(motion, s.vertical, extent, s.disabled, s.reducedMotion,
+        val touch = Modifier.liquidNavGestures(motion, s.vertical, extent, !canInteract, s.reducedMotion,
             selected = { latest.selected }, action = { name, value -> latestAction(name, value) })
         val items: @Composable () -> Unit = {
             repeat(4) { index ->
                 val context = LocalContext.current; val px = with(density) { 23.dp.roundToPx() }
-                val name = listOf("recommend", "library", "search", "settings")[index]
+                val name = CHROME_NAV_ICONS[index]
                 // Rasterize once per theme/size. Color and press scale are read at draw time.
                 val bitmap = remember(index, s.light, px) { (GlassNavIcons.load(context, name, false, s.light, px) as BitmapDrawable).bitmap.asImageBitmap() }
                 val muted = if (s.light) LocalInterfacePalette.current.muted else ink.copy(alpha = .82f)
@@ -73,7 +87,7 @@ import kotlin.math.abs
                 fun weight() = if (latest.selected < 0) 0f else (1f - abs(motion.value - index)).coerceIn(0f, 1f)
                 Column(Modifier.then(if (s.vertical) Modifier.fillMaxWidth().height(maxHeight / 4) else Modifier.width(maxWidth / 4).fillMaxHeight())
                     .semantics { selected = active }
-                    .clickable(interactionSource = source, indication = null, enabled = !s.disabled, role = Role.Tab) {
+                    .clickable(interactionSource = source, indication = null, enabled = canInteract, role = Role.Tab) {
                         motion.select(index, latest.reducedMotion); latestAction("navigate", index.toDouble())
                     }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Canvas(Modifier.size(23.dp).graphicsLayer {
@@ -85,7 +99,7 @@ import kotlin.math.abs
                         drawImage(bitmap, colorFilter = palette.navigationPaint(accent,w))
                     }
                     Spacer(Modifier.height(2.dp))
-                    BasicText(s.label("nav$index", listOf("推荐", "资料库", "搜索", "设置")[index]),
+                    BasicText(s.label("nav$index", CHROME_NAV_LABELS[index]),
                         style = LocalTextStyle.current.copy(fontSize = 10.sp), color = { lerp(muted, accent, weight()) },
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

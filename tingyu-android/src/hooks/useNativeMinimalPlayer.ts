@@ -1,20 +1,22 @@
+import { endDiscoveryRoaming, isDiscoveryRoamingActive, useDiscoveryRoaming } from '../services/discovery/roaming';
+import { openSongOperationsForTrackKey } from '../components/app/SongOperationsHost';
+import { openAddToPlaylistForTrackKey } from '../stores/useAddToPlaylistStore';
 import { openNativeMinimalArtist } from '../services/nativeMinimalArtist';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppOverlaysModel } from '../components/app/overlays/buildAppOverlaysModel';
 import { PlayerState } from '../types';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { isMainStageActive, subscribeMainStageActivity } from '../utils/stageActivity';
 import { resolvePlaybackMode } from '../utils/playbackMode';
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
-import { openSettings, useSettingsModalStore } from '../stores/useSettingsModalStore';
+import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import i18n from '../i18n/config';
 import { flushNativeShellRoute, scheduleNativeShellRoute } from '../services/nativeShellCommit';
-import { resolveQualityBadges } from '../components/app/overlays/minimal-stage/minimalQuality';
-import { resolvePlayingQualityLevel } from '../components/app/overlays/minimal-stage/qualityBadgeSpecs';
-import { getCatalogBadges } from '../utils/catalogAudioLabels';
-import { nativeAudioSpecStore } from '../services/nativeAudioElement';
+import { confirmedPlaybackSource, playbackQualityDetails, playbackSourceLabel, usePlayingAudioFormat } from '../services/playingAudioFormat';
+import { omni } from '../services/onlineMusic/omni';
 import {
     isWebManagedArtworkUrl,
     prewarmNativePlayerArtwork,
@@ -36,6 +38,10 @@ import {
     type MinimalPlayerFrame,
 } from '../services/nativeMinimalPlayer';
 import { logSkipTx, noteNativeRequestId } from '../services/skipTxLog';
+import {
+    resolveOptimisticFavorite,
+    useOptimisticFavoriteStore,
+} from '../services/library/optimisticFavorites';
 
 // src/hooks/useNativeMinimalPlayer.ts
 // Hands the minimal player surface to Compose, but only after native proves it can render it.
@@ -144,6 +150,7 @@ export function useNativeMinimalPlayer({
             built.lyricAccent,
         ].map(toHex) as [string, string, string, string, string, string];
     }, [coverColors, light]);
+    const heart = useDiscoveryRoaming(state => state.active);
     const paletteRef = useRef(palette);
     paletteRef.current = palette;
 
@@ -155,8 +162,19 @@ export function useNativeMinimalPlayer({
     const publishedTrackKey = useRef('');
     const publishRef = useRef<() => void>(() => undefined);
 
+    useEffect(() => usePlayingAudioFormat.subscribe((next, previous) => {
+        const url = latest.current.controls?.audioSrc;
+        if (next.native !== previous.native || (url && (next.cached.get(url) !== previous.cached.get(url)
+            || next.resolutions.get(url) !== previous.resolutions.get(url)))) publishRef.current();
+    }), []);
+
     useEffect(() => usePlayerViewModeStore.subscribe((state, previous) => {
-        if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition) publishRef.current();
+        if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition || state.stageReady !== previous.stageReady) publishRef.current();
+    }), []);
+
+    // Push immediate frame to Compose minimal/lyrics view as soon as optimistic favorite flips (< 16ms).
+    useEffect(() => useOptimisticFavoriteStore.subscribe(() => {
+        publishRef.current();
     }), []);
 
     // 本地封面是 WebView 专用地址：把它异步转成原生可读的 data:，解析完成后重推一帧，
@@ -176,18 +194,9 @@ export function useNativeMinimalPlayer({
             ? getPlaybackSongKey(song.track)
             : currentControls.trackNavigation?.currentTrackKey ?? '';
         const position = currentControls.currentTime?.get?.() ?? 0;
-        const badges = resolveQualityBadges(song?.track?.catalogAudioSpecs, currentControls.audioSrc);
-        const quality = badges
-            .map(badge => (badge.id === 'spec' ? i18n.t(`catalogAudioSpecs.${badge.value}`) : badge.value))
-            .join(' · ');
-        // 音质等级：Media3 所选音轨的源 Format 优先（真实编码/采样率/位深/码率），
-        // URL 扩展名只是兼容通道兜底；目录声明永远不升级播放页。
-        const playingQuality = resolvePlayingQualityLevel(
-            song?.track?.catalogAudioSpecs,
-            currentControls.audioSrc,
-            nativeAudioSpecStore.value,
-        );
-        const qualityLevel = playingQuality?.level ?? '';
+        const playingQuality = playbackQualityDetails(song?.track, currentControls.audioSrc, useAudioSettingsStore.getState().audioQuality);
+        const quality = playingQuality.shortLabel;
+        const qualityLevel = playingQuality.level ?? '';
         const likeContext = currentControls.slotContext;
         return {
             session,
@@ -209,14 +218,13 @@ export function useNativeMinimalPlayer({
             preparing: !!currentControls.preparing,
             // `resolvePlaybackMode` says 'order' for plain sequential play; native's vocabulary for
             // the same state is 'off'. One mapping, in one direction.
-            mode: toNativeMode(resolvePlaybackMode(currentControls.shuffleEnabled, currentControls.loopMode)),
+            mode: isDiscoveryRoamingActive() ? 'heart' : toNativeMode(resolvePlaybackMode(currentControls.shuffleEnabled, currentControls.loopMode)),
             quality,
-            qualityGold: badges.some(badge => badge.tone === 'gold'),
+            qualityGold: false,
             qualityLevel,
-            qualityLabelOverride: playingQuality?.labelOverride ?? '',
-            catalogVersions: getCatalogBadges(song?.track ?? {}, i18n.t)
-                .filter(badge => badge.id === 'dolby' || badge.id === 'dts' || badge.id === 'jyeffect' || badge.id === 'sky')
-                .map(badge => badge.label).join(','),
+            qualityLabelOverride: quality ? playingQuality.actual : '',
+            sourceLabel: playbackSourceLabel(confirmedPlaybackSource(song?.track,currentControls.audioSrc),id=>omni.getProviderLabel(id)),
+            catalogVersions: '',
             qualityMode: QUALITY_LABELS[useAudioSettingsStore.getState().audioQuality],
             effectsOn: useAudioSettingsStore.getState().audioEqualizerSettings.enabled,
             // 和 palette 用同一个 light：页面主题只有一个来源。
@@ -226,10 +234,10 @@ export function useNativeMinimalPlayer({
             // 原生会拿「浅色配色 + 深色主题」去画，`softenAmbience` 的明度区间倒过来，
             // 组合阶段直接抛 IllegalArgumentException 把进程带走（1.3.182 启动闪退）。
             light: !!currentControls.isDaylight,
-            liked: !!likeContext?.isLiked,
+            liked: resolveOptimisticFavorite(song?.track, !!likeContext?.isLiked),
             likeDisabled: !likeContext || !!likeContext.likeDisabled,
             detour: usePlayerViewModeStore.getState().detour || webOverlayOpen(),
-            stageMotionDetour: usePlayerViewModeStore.getState().detour,
+            stageMotionDetour: usePlayerViewModeStore.getState().detour && usePlayerViewModeStore.getState().stageReady,
             stageMotionToken: usePlayerViewModeStore.getState().stageTransitionId,
             // 渲染来源诊断角标：开关在控制台 `__tingyuMinimalSource()`。真机验收后随模块一起删。
             diag: minimalSourceBadgeEnabled(),
@@ -251,6 +259,8 @@ export function useNativeMinimalPlayer({
         }
         let disposed = false;
         let timer = 0;
+        let listenerReady = false;
+        let publication = 0;
         let listener: { remove: () => Promise<void> } | undefined;
         let failures = 0;
         const session = beginMinimalPlayerSession();
@@ -258,18 +268,17 @@ export function useNativeMinimalPlayer({
         ownershipLog('session', `新会话 ${session.slice(0, 8)}（尝试握手 Compose）`);
 
         const publish = async () => {
-            if (disposed || !sessionRef.current) return;
+            if (disposed || !listenerReady || !isMainStageActive()) return;
             const frame = buildFrame(sessionRef.current);
             if (!frame) {
                 // 控制还没就绪（进场竞速）时发不了帧；不计数，不算失败。
                 return;
             }
-            // Nothing is on screen while the app is backgrounded; keep the last frame instead of
-            // spending a bridge call per second on a page nobody can see.
-            if (typeof document !== 'undefined' && document.hidden && !frame.playing) return;
+            const request = ++publication;
             const accepted = await publishMinimalPlayerFrame(frame);
-            if (disposed) return;
+            if (disposed || request !== publication) return;
             if (accepted) {
+                if (frame.stageMotionDetour && frame.stageMotionToken !== undefined) usePlayerViewModeStore.getState().stageTransitionPublished(frame.stageMotionToken);
                 if (!ownsRef.current) {
                     ownsRef.current = true;
                     setComposeMinimalOwnership(true);
@@ -322,6 +331,14 @@ export function useNativeMinimalPlayer({
         publishRef.current = () => { void publish(); };
 
         const onAction = (action: string, value: number) => {
+            if (action.startsWith('songOperations:')) {
+                openSongOperationsForTrackKey(action.slice('songOperations:'.length));
+                return;
+            }
+            if (action.startsWith('addToPlaylist:')) {
+                openAddToPlaylistForTrackKey(action.slice('addToPlaylist:'.length));
+                return;
+            }
             if(action==='stageMotionFinished'){
                 if(Number.isSafeInteger(value) && value>=0)usePlayerViewModeStore.getState().acknowledgeStageTransition(value%2===1,Math.floor(value/2)); return;
             }
@@ -350,7 +367,7 @@ export function useNativeMinimalPlayer({
                 previous: () => currentControls.trackNavigation?.onPrev(),
                 next: () => currentControls.trackNavigation?.onNext(),
                 seek: seconds => currentControls.onSeek(seconds),
-                toggleLoop: currentControls.onToggleLoop,
+                toggleLoop: () => isDiscoveryRoamingActive() ? endDiscoveryRoaming() : currentControls.onToggleLoop(),
                 collapse: () => currentChrome?.onBack(),
                 like: () => latest.current.controls?.slotContext?.onLike?.(),
                 // 五项全部复用 `MobileStageMenu` 里的**同一个** store 方法，不新建面板。
@@ -361,7 +378,7 @@ export function useNativeMinimalPlayer({
                     view.setPanelTab('onlineLyrics');
                     view.setIsPanelOpen(true);
                 },
-                openPlaybackSettings: () => openSettings('options', 'playback'),
+                openPlaybackSettings: () => useSettingsModalStore.getState().openPlaybackCatalog(),
                 // 顺访舞台：交给 store 的既有语义（detour），退出由舞台自己 closeStage。
                 openStage: () => usePlayerViewModeStore.getState().openStage(),
             });
@@ -371,6 +388,17 @@ export function useNativeMinimalPlayer({
             publishRef.current();
         };
 
+        const refreshActivity = () => {
+            if (!listenerReady || disposed) return;
+            if (!isMainStageActive()) {
+                ++publication;
+                window.clearInterval(timer);
+                timer = 0;
+                return;
+            }
+            void publish();
+            if (!timer) timer = window.setInterval(() => { void publish(); }, PUBLISH_INTERVAL_MS);
+        };
         void canUseComposeChrome().then(async supported => {
             if (disposed || !supported) {
                 if (!disposed) ownershipLog('unavailable', 'Compose 桥不可用（宿主未开 / probe 失败）→ 一直停在 WebView 极简页');
@@ -382,17 +410,16 @@ export function useNativeMinimalPlayer({
                 listener = undefined;
                 return;
             }
-            void publish();
-            timer = window.setInterval(() => { void publish(); }, PUBLISH_INTERVAL_MS);
+            listenerReady = true;
+            refreshActivity();
         }).catch(() => { ownershipLog('unavailable', 'probe 抛错 → 停在 WebView 极简页'); });
 
-        const onVisibility = () => { if (typeof document !== 'undefined' && !document.hidden) void publish(); };
-        document.addEventListener('visibilitychange', onVisibility);
+        const unsubscribeStageActivity = subscribeMainStageActivity(refreshActivity);
 
         return () => {
             disposed = true;
             window.clearInterval(timer);
-            document.removeEventListener('visibilitychange', onVisibility);
+            unsubscribeStageActivity();
             void listener?.remove();
             // Tell native to stop drawing before `owns` flips: the WebView page is about to come
             // back, and a full-window native layer must not sit on top of it.
@@ -426,7 +453,9 @@ export function useNativeMinimalPlayer({
     const identity = [
         current.chrome?.song?.track ? getPlaybackSongKey(current.chrome.song.track) : '',
         current.controls?.playerState ?? '',
+        current.controls?.preparing ? 'prep' : '',
         current.controls?.loopMode ?? '',
+        heart ? 'heart' : '',
         current.controls?.shuffleEnabled ? 's' : '',
         current.controls?.trackNavigation?.canPrev ? 'p' : '',
         current.controls?.trackNavigation?.canNext ? 'n' : '',

@@ -185,6 +185,6 @@ public class ContinuationProxyParityTest {
         }
         assertTrue(engine.adopted.isEmpty());
         assertEquals(before, continuation.takeoversForTest());
-        assertEquals(1, continuation.snapshot().optInt("budgetBlocked"));
+        assertEquals(PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS, continuation.snapshot().optInt("budgetBlocked"));
     }
 }

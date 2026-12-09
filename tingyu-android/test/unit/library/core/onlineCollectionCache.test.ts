@@ -77,7 +77,7 @@ describe('online tracks cache entries', () => {
         const collection = { providerId: 'netease', type: 'playlist', id: 9 } as const;
         await writeOnlineTracksCache(resolveOnlineTracksCacheKey(collection), [track('a')], 123);
         expect(store.get('online_provider_netease_playlist_tracks_9'))
-            .toEqual({ tracks: [track('a')], snapshotTime: 123, schemaVersion: ONLINE_TRACKS_CACHE_SCHEMA_VERSION, nextOffset: 1, hasMore: false, total: undefined });
+            .toEqual({ tracks: [track('a')], snapshotTime: 123, schemaVersion: ONLINE_TRACKS_CACHE_SCHEMA_VERSION, nextOffset: 1, hasMore: false, total: undefined, neteasePagingRevision: 1 });
         expect(isOnlineTracksCacheValid(await readOnlineTracksCache(collection), 123)).toBe(true);
     });
 
@@ -85,6 +85,7 @@ describe('online tracks cache entries', () => {
         store.set('playlist_tracks_9', { tracks: [track('old')], snapshotTime: 1, schemaVersion: 5 });
         const entry = await readOnlineTracksCache({ providerId: 'netease', type: 'playlist', id: 9 });
         expect(entry.tracks).toEqual([track('old')]);
+        expect(isOnlineTracksCacheValid(entry, 1)).toBe(false);
         expect(store.has('online_provider_netease_playlist_tracks_9')).toBe(true);
     });
 

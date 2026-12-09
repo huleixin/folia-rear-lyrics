@@ -4,8 +4,11 @@ import {
     ALLOWED_CHANNELS,
     DEFAULT_OFFLINE_GRACE_HOURS,
     signUpdateManifest,
+    validateRichTextDoc,
+    richTextToPlainText,
 } from '../../shared/updateProtocol.mjs';
-import { json, hash, equal, limitedJson, rate, ipKey } from './security.mjs';
+import { json, hash, equal, limitedJson, edgeRate, ipKey } from './security.mjs';
+import { stableSourceLocation, stableSourceMatchesApk, stableSourceIsListed } from '../../shared/stableReleaseSource.mjs';
 
 // feedback-server/src/releases.mjs
 // 统一开发者管理中心：版本候选管理、下载节点核验、受控策略签名发布、紧急解除强制更新、防篡改哈希链审计及反馈联动。
@@ -33,6 +36,7 @@ export async function computeApprovalDigest({
     minSupportedVersionCode,
     forceUpdate,
     releaseNotes,
+    source,
 }) {
     const raw = JSON.stringify([
         String(id),
@@ -43,7 +47,9 @@ export async function computeApprovalDigest({
         Boolean(forceUpdate),
         String(releaseNotes).trim(),
     ]);
-    return hash(raw);
+    return hash(channel === 'stable' && source
+        ? JSON.stringify([raw, source.commit, source.archiveSha256, source.archiveSizeBytes])
+        : raw);
 }
 
 export async function appendAuditLog(env, {
@@ -104,7 +110,7 @@ export function getSigningCredentials(env) {
     }
 }
 
-async function verifyHighPrivilegeAuth(req, env, body) {
+export async function verifyHighPrivilegeAuth(req, env, body) {
     const signing = getSigningCredentials(env);
     if (!signing) {
         return { ok: false, status: 503, error: 'publish_signing_not_configured' };
@@ -200,8 +206,7 @@ export async function publicUpdatePolicy(req, env, channel) {
     if (!ALLOWED_CHANNELS.includes(channel)) {
         return json({ error: 'invalid_channel' }, 404);
     }
-    const rlKey = 'pubupd:' + (await ipKey(req, env)) + ':' + Math.floor(Date.now() / 60_000);
-    if (!(await rate(env, rlKey, 90, 120_000))) {
+    if (!(await edgeRate(env, 'pubupd', await ipKey(req, env), 90))) {
         return json({ error: 'rate_limit' }, 429);
     }
     const row = await env.DB.prepare(
@@ -228,12 +233,11 @@ export async function publicReleaseHistory(req, env, url) {
     if (!ALLOWED_CHANNELS.includes(channel)) {
         return json({ error: 'invalid_channel' }, 404);
     }
-    const rlKey = 'pubhist:' + (await ipKey(req, env)) + ':' + Math.floor(Date.now() / 60_000);
-    if (!(await rate(env, rlKey, 90, 120_000))) {
+    if (!(await edgeRate(env, 'pubhist', await ipKey(req, env), 90))) {
         return json({ error: 'rate_limit' }, 429);
     }
     const rows = (await env.DB.prepare(
-        `SELECT id, channel, version_name, version_code, git_commit, release_notes, force_update, published_at
+        `SELECT id, channel, version_name, version_code, git_commit, release_notes, rich_notes_json, force_update, published_at
          FROM releases
          WHERE channel=? AND status='published'
          ORDER BY version_code DESC, published_at DESC
@@ -249,6 +253,7 @@ export async function publicReleaseHistory(req, env, url) {
             versionCode: r.version_code,
             gitCommit: r.git_commit || '',
             releaseNotes: r.release_notes || '',
+            richNotes: parseJsonSafe(r.rich_notes_json, null),
             forceUpdate: Boolean(r.force_update),
             publishedAtEpochMs: r.published_at || 0,
             publishedAt: r.published_at ? new Date(r.published_at).toISOString() : '',
@@ -269,6 +274,7 @@ function formatReleaseRow(row) {
         download_urls: parseJsonSafe(row.download_urls_json, []),
         fixed_issues: parseJsonSafe(row.fixed_issues_json, []),
         verification: parseJsonSafe(row.verification_json, {}),
+        rich_notes: parseJsonSafe(row.rich_notes_json, null),
     };
 }
 
@@ -695,7 +701,13 @@ export async function upsertCandidateRelease(req, env, role) {
     }
 
     const now = Date.now();
-    const releaseNotes = scrubText(String(data.releaseNotes || '')).slice(0, 8000);
+    let richNotesJson = '';
+    if (data.richNotes && typeof data.richNotes === 'object') {
+        const rc = validateRichTextDoc(data.richNotes);
+        if (!rc.ok) return json({ error: `invalid_rich_notes:${rc.error}` }, 400);
+        richNotesJson = JSON.stringify(data.richNotes);
+    }
+    const releaseNotes = scrubText(String(data.releaseNotes || (data.richNotes ? richTextToPlainText(data.richNotes) : '') || '')).slice(0, 8000);
     const gitCommit = String(data.gitCommit || '').replace(/[^a-f0-9]/gi, '').slice(0, 40);
     const cnbTag = String(data.cnbTag || '').slice(0, 96);
     const cnbReleaseId = String(data.cnbReleaseId || '').slice(0, 64);
@@ -708,10 +720,10 @@ export async function upsertCandidateRelease(req, env, role) {
         `INSERT INTO releases(
             id, channel, status, version_name, version_code, min_supported_version_code,
             force_update, apk_size_bytes, sha256, apk_cert_sha256, min_sdk, abis_json,
-            git_commit, release_notes, download_urls_json, cnb_tag, cnb_release_id,
+            git_commit, release_notes, rich_notes_json, download_urls_json, cnb_tag, cnb_release_id,
             fixed_issues_json, verification_json, approved_digest, approved_at, published_at,
             created_at, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',0,0,?,?)
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',0,0,?,?)
         ON CONFLICT(id) DO UPDATE SET
             status=excluded.status,
             min_supported_version_code=excluded.min_supported_version_code,
@@ -723,6 +735,7 @@ export async function upsertCandidateRelease(req, env, role) {
             abis_json=excluded.abis_json,
             git_commit=excluded.git_commit,
             release_notes=excluded.release_notes,
+            rich_notes_json=CASE WHEN excluded.rich_notes_json != '' THEN excluded.rich_notes_json ELSE releases.rich_notes_json END,
             download_urls_json=excluded.download_urls_json,
             cnb_tag=excluded.cnb_tag,
             cnb_release_id=excluded.cnb_release_id,
@@ -746,6 +759,7 @@ export async function upsertCandidateRelease(req, env, role) {
         JSON.stringify(abis),
         gitCommit,
         releaseNotes,
+        richNotesJson,
         JSON.stringify(downloadUrls),
         cnbTag,
         cnbReleaseId,
@@ -802,11 +816,21 @@ export async function updateReleaseReview(req, env, id, role) {
     if (!existing) return json({ error: 'release_not_found' }, 404);
     if (existing.status === 'published') return json({ error: 'published_release_immutable' }, 409);
 
-    const data = await limitedJson(req, 32768);
+    const data = await limitedJson(req, 65536);
     const now = Date.now();
+    let nextRichNotesJson = existing.rich_notes_json || '';
+    if (data.richNotes !== undefined) {
+        if (data.richNotes === null) {
+            nextRichNotesJson = '';
+        } else {
+            const rc = validateRichTextDoc(data.richNotes);
+            if (!rc.ok) return json({ error: `invalid_rich_notes:${rc.error}` }, 400);
+            nextRichNotesJson = JSON.stringify(data.richNotes);
+        }
+    }
     const nextNotes = data.releaseNotes !== undefined
         ? scrubText(String(data.releaseNotes)).slice(0, 8000)
-        : existing.release_notes;
+        : (data.richNotes ? richTextToPlainText(data.richNotes).slice(0, 8000) : existing.release_notes);
     const nextForce = data.forceUpdate !== undefined ? Boolean(data.forceUpdate) : Boolean(existing.force_update);
     const nextMinCode = data.minSupportedVersionCode !== undefined
         ? Number(data.minSupportedVersionCode)
@@ -834,6 +858,12 @@ export async function updateReleaseReview(req, env, id, role) {
         if (!urls.length) {
             return json({ error: 'cannot_approve_without_download_urls' }, 400);
         }
+        const source = parseJsonSafe(existing.verification_json, {}).correspondingSource;
+        if (existing.channel === 'stable' && (source?.commit !== existing.git_commit || !stableSourceMatchesApk(source, {
+            versionName: existing.version_name, versionCode: existing.version_code, sha256: existing.sha256,
+        }))) {
+            return json({ error: 'stable_corresponding_source_required' }, 400);
+        }
         nextStatus = 'approved';
         approvedDigest = await computeApprovalDigest({
             id: existing.id,
@@ -843,6 +873,7 @@ export async function updateReleaseReview(req, env, id, role) {
             minSupportedVersionCode: nextMinCode,
             forceUpdate: nextForce,
             releaseNotes: nextNotes,
+            source,
         });
         approvedAt = now;
     } else {
@@ -852,12 +883,13 @@ export async function updateReleaseReview(req, env, id, role) {
 
     await env.DB.prepare(
         `UPDATE releases SET
-            status=?, release_notes=?, force_update=?, min_supported_version_code=?,
+            status=?, release_notes=?, rich_notes_json=?, force_update=?, min_supported_version_code=?,
             download_urls_json=?, approved_digest=?, approved_at=?, updated_at=?
          WHERE id=?`,
     ).bind(
         nextStatus,
         nextNotes,
+        nextRichNotesJson,
         nextForce ? 1 : 0,
         nextMinCode,
         nextUrls,
@@ -948,6 +980,13 @@ export async function publishApprovedRelease(req, env, id, role) {
     if (release.status !== 'approved' || !release.approved_digest) {
         return json({ error: 'candidate_not_approved' }, 409);
     }
+    const correspondingSource = parseJsonSafe(release.verification_json, {}).correspondingSource;
+    if (release.channel === 'stable' && (correspondingSource?.commit !== release.git_commit ||
+        !stableSourceMatchesApk(correspondingSource, {
+            versionName: release.version_name, versionCode: release.version_code, sha256: release.sha256,
+        }))) {
+        return json({ error: 'stable_corresponding_source_required' }, 400);
+    }
 
     // 校验管理员确认绑定的摘要与当前候选完全一致（任何参数修改都会导致摘要失配，要求重新审核）
     const currentDigest = await computeApprovalDigest({
@@ -958,6 +997,7 @@ export async function publishApprovedRelease(req, env, id, role) {
         minSupportedVersionCode: release.min_supported_version_code,
         forceUpdate: Boolean(release.force_update),
         releaseNotes: release.release_notes,
+        source: correspondingSource,
     });
     if (currentDigest !== release.approved_digest || (body.expectedDigest && body.expectedDigest !== currentDigest)) {
         return json({ error: 'approval_digest_mismatch_reapproval_required' }, 409);
@@ -981,6 +1021,15 @@ export async function publishApprovedRelease(req, env, id, role) {
     } else if (release.channel === 'stable') {
         if (downloadUrls.some(u => String(u?.url || '').includes('/api/beta/download'))) {
             return json({ error: 'stable_cannot_use_private_beta_urls' }, 403);
+        }
+        try {
+            const { releaseApi } = stableSourceLocation(release.version_name);
+            const sourceRelease = await fetch(releaseApi, { headers: { 'User-Agent': 'Tingyu-release' }, signal: AbortSignal.timeout(10_000) });
+            if (!sourceRelease.ok || !stableSourceIsListed(await sourceRelease.json(), correspondingSource)) {
+                return json({ error: 'stable_corresponding_source_unavailable' }, 409);
+            }
+        } catch {
+            return json({ error: 'stable_corresponding_source_probe_failed' }, 502);
         }
     }
     let reachableCount = 0;
@@ -1073,6 +1122,7 @@ export async function publishApprovedRelease(req, env, id, role) {
         releaseId: release.id,
         gitCommit: release.git_commit,
         releaseNotes: release.release_notes,
+        ...(parseJsonSafe(release.rich_notes_json, null) ? { richNotes: parseJsonSafe(release.rich_notes_json, null) } : {}),
         publishedAt: new Date(now).toISOString(),
         publishedAtEpochMs: now,
         policyExpiresAt: new Date(expiresAtMs).toISOString(),

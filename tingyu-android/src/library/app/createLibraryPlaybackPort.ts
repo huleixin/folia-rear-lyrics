@@ -20,13 +20,23 @@ type PlaybackSurface = Pick<
     | 'localSongs'
 >;
 
+const isRadioQueueCollection = (collection?: LibraryCollectionDescriptor | null): boolean => (
+    collection?.source === 'online'
+    && collection.type === 'radio'
+    && (collection.id === 'personal_fm' || String(collection.id).startsWith('scene-'))
+);
+
 export const createLibraryPlaybackPort = (surface: PlaybackSurface, collection?: LibraryCollectionDescriptor | null): LibraryPlaybackPort => ({
-    playTrack: (track, queue) => collection?.source === 'online' && collection.type === 'radio' && collection.id === 'personal_fm'
+    playTrack: (track, queue) => isRadioQueueCollection(collection)
         ? surface.onPlaySong(track, queue, true) : surface.onPlaySong(track, queue),
-    playAll: tracks => {
-        if (collection?.source === 'online' && collection.type === 'radio' && collection.id === 'personal_fm') {
+    playAll: (tracks, options) => {
+        if (isRadioQueueCollection(collection)) {
             if (tracks.length) surface.onPlaySong(tracks[0], tracks, true);
-        } else surface.onPlayAll?.(tracks);
+        } else if (options) {
+            surface.onPlayAll?.(tracks, options);
+        } else {
+            surface.onPlayAll?.(tracks);
+        }
     },
     // 单曲入队按来源分流：本地歌交给本地队列，Navidrome 歌交出它的播放载体，其余走在线入队。
     enqueueTrack: (track: SongResult) => {

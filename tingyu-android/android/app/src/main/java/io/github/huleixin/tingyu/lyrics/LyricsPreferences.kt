@@ -28,24 +28,78 @@ data class DesktopLyricsStyle(
     }
 }
 
+/** Per-device car adapter memory. Device ids are opaque hashes; names are only a display hint. */
+data class CarDeviceProfile(
+    val id: String = "",
+    val name: String = "",
+    val typeOverride: String = TYPE_AUTO,
+    val protocol: String = PROTOCOL_INHERIT,
+    val offsetMs: Int? = null,
+    val content: String? = null,
+) {
+    fun json() = JSONObject().put("id", id).put("name", name.take(80)).put("type", typeOverride)
+        .put("protocol", protocol).put("offsetMs", offsetMs ?: JSONObject.NULL).put("content", content ?: JSONObject.NULL)
+
+    companion object {
+        const val TYPE_AUTO = "auto"
+        const val TYPE_CAR = "car"
+        const val TYPE_HEADSET = "headset"
+        const val TYPE_SPEAKER = "speaker"
+        const val TYPE_UNKNOWN = "unknown"
+        const val PROTOCOL_INHERIT = "inherit"
+
+        private val types = setOf(TYPE_AUTO, TYPE_CAR, TYPE_HEADSET, TYPE_SPEAKER, TYPE_UNKNOWN)
+        private val protocols = setOf(PROTOCOL_INHERIT, "avrcp", "vivo_ucar")
+
+        fun from(value: JSONObject): CarDeviceProfile {
+            val offset = if (value.has("offsetMs") && !value.isNull("offsetMs")) value.optInt("offsetMs", 0).coerceIn(-3000, 3000) else null
+            return CarDeviceProfile(
+                id = value.optString("id", "").take(80),
+                name = value.optString("name", "").take(80),
+                typeOverride = value.optString("type", TYPE_AUTO).takeIf { it in types } ?: TYPE_AUTO,
+                protocol = value.optString("protocol", PROTOCOL_INHERIT).takeIf { it in protocols } ?: PROTOCOL_INHERIT,
+                offsetMs = offset,
+                content = value.optString("content", "").takeIf { it in setOf("original", "translation", "paired") },
+            )
+        }
+    }
+}
+
 data class LyricsPreferencesState(
     val desktop: Boolean = false, val locked: Boolean = false, val hideInApp: Boolean = true,
     val x: Float = .5f, val y: Float = .25f, val style: DesktopLyricsStyle = DesktopLyricsStyle(),
     val bluetooth: Boolean = false, val device: String = "",
     val btMode:String="title",val btContent:String="original",val btIntervalMs:Int=1500,val btMaxChars:Int=180,
+    val carMode: String = "auto", val carOffsetMs: Int = 0,
+    val carProfiles: List<CarDeviceProfile> = emptyList(),
+    val colorOsLyrics: Boolean = true,
 ) {
+    /** The historical "bluetooth" key is the single source of truth for the car lyrics switch. */
+    val carEnabled: Boolean get() = bluetooth
+
     fun json() = JSONObject().put("desktop", desktop).put("locked", locked).put("hideInApp", hideInApp)
         .put("x", x).put("y", y).put("style", style.json()).put("bluetooth", bluetooth).put("device", device)
         .put("btMode",btMode).put("btContent",btContent).put("btIntervalMs",btIntervalMs).put("btMaxChars",btMaxChars)
+        .put("carMode", carMode).put("carOffsetMs", carOffsetMs)
+        .put("carProfiles", org.json.JSONArray().also { array -> carProfiles.take(16).forEach { array.put(it.json()) } })
+        .put("colorOsLyrics", colorOsLyrics)
     companion object {
         fun from(value: JSONObject): LyricsPreferencesState {
             fun coordinate(key: String, default: Float) = value.optDouble(key, default.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else default }
+            val profiles = value.optJSONArray("carProfiles")?.let { array ->
+                (0 until array.length().coerceAtMost(16)).mapNotNull { index ->
+                    array.optJSONObject(index)?.let(CarDeviceProfile::from)?.takeIf { it.id.isNotEmpty() }
+                }.distinctBy { it.id }
+            } ?: emptyList()
             return LyricsPreferencesState(value.optBoolean("desktop"), value.optBoolean("locked"), value.optBoolean("hideInApp", true),
                 coordinate("x", .5f), coordinate("y", .25f), DesktopLyricsStyle.from(value.optJSONObject("style") ?: JSONObject()),
                 value.optBoolean("bluetooth"), value.optString("device", "").take(80),
                 value.optString("btMode","title").takeIf{it in setOf("title","title_song","artist","album","two_lines")}?:"title",
                 value.optString("btContent","original").takeIf{it in setOf("original","translation","paired")}?:"original",
-                value.optInt("btIntervalMs",1500).coerceIn(1500,5000),value.optInt("btMaxChars",180).coerceIn(32,180))
+                value.optInt("btIntervalMs",1500).coerceIn(1500,5000),value.optInt("btMaxChars",180).coerceIn(32,180),
+                value.optString("carMode", "auto").takeIf { it in setOf("auto", "avrcp", "vivo_ucar") } ?: "auto",
+                value.optInt("carOffsetMs", 0).coerceIn(-3000, 3000), profiles,
+                value.optBoolean("colorOsLyrics", true))
         }
     }
 }

@@ -15,6 +15,7 @@ const IMMERSIVE_AUTO_HIDE_DELAY_MS = 3000;
 const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'touchstart', 'keydown', 'wheel'] as const;
 
 type UseImmersiveChromeRevealOptions = {
+    suspended?: boolean;
     /** 全沉浸偏好已打开 */
     immersiveEnabled: boolean;
     /** 当前处于播放界面 */
@@ -28,6 +29,7 @@ type UseImmersiveChromeRevealOptions = {
 };
 
 export const useImmersiveChromeReveal = ({
+    suspended = false,
     immersiveEnabled,
     isPlayerView,
     autoHidePlayerChrome,
@@ -39,6 +41,7 @@ export const useImmersiveChromeReveal = ({
     const ownsRevealRef = useRef(false);
 
     useEffect(() => {
+        if (suspended) return;
         const clearTimer = () => {
             if (timerRef.current !== null) {
                 window.clearTimeout(timerRef.current);
@@ -97,7 +100,7 @@ export const useImmersiveChromeReveal = ({
                 window.removeEventListener(eventName, reveal);
             });
         };
-    }, [autoHidePlayerChrome, immersiveEnabled, isPlayerView, onSystemBarsVisible, setHidden, startHidden]);
+    }, [suspended, autoHidePlayerChrome, immersiveEnabled, isPlayerView, onSystemBarsVisible, setHidden, startHidden]);
 };
 
 export default useImmersiveChromeReveal;

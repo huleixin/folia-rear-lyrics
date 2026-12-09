@@ -1,18 +1,186 @@
-import { useState } from 'react';
-import { navigationDiagnosticsEnabled, setNavigationDiagnostics } from '../../services/navigationTiming';
-import { isAndroidNativeRuntime } from '../../utils/platform';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { setNavigationDiagnostics, updatePerformanceRecording, webPerformanceSnapshot } from '../../services/navigationTiming';
+import { registeredPerformanceSurfaces } from '../../services/performanceSurfaces';
+import { exportDiagnosticReport } from '../../services/exportDiagnosticReport';
+import { SETTINGS_ANCHOR_DEFINITIONS } from './settings/navigation/settingsAnchorModel';
 
-// src/components/modal/StartupDiagnosticsControl.tsx
+type Snapshot = Awaited<ReturnType<typeof updatePerformanceRecording>>;
+const card = '{"gap":10,"padding":[14,14,14,14],"radius":16,"fill":true}';
+const buttonStyle = '{"align":"center","padding":[12,14,12,14],"radius":12,"tone":"text","fill":true}';
+const names: Record<string,string> = {
+    home:'推荐',library:'资料库',search:'搜索','collection-playlist':'歌单','collection-album':'专辑',
+    'collection-artist':'歌手','collection-chart':'排行榜','collection-local':'本地音乐','collection-other':'集合详情',
+    'player-minimal':'极简播放器','player-stage':'歌词舞台','mini-player':'迷你播放器','player-queue':'播放队列',
+    'player-tools':'播放器工具','native-panel':'原生操作面板','web-panel':'网页操作面板','web-overlay':'网页弹窗',
+    'settings-index':'设置首页','settings-section-general':'通用设置','settings-section-appearance':'外观设置',
+    'settings-section-playback':'播放设置','settings-anchor-playbackstartup':'播放启动',
+    'settings-section-audio':'音质与音效','settings-section-graphics':'显示与性能','settings-section-membership':'权益',
+    'settings-section-help':'帮助','settings-section-lyrics':'歌词','settings-section-integration':'系统集成',
+    'settings-section-onlinesources':'在线音源','settings-section-sources':'音乐来源','settings-section-lxsources':'洛雪音源',
+    'settings-section-search':'搜索设置','settings-section-discovery':'发现设置','settings-section-localmusicscan':'本地音乐扫描',
+    'settings-section-personalization':'个性化','settings-section-feedback':'问题反馈','settings-section-privacy':'隐私',
+    'settings-section-data':'数据管理','settings-section-storage':'存储设置',
+    'settings-anchor-androidoffline':'离线缓存','settings-rear':'背屏设置','settings-web-preview':'设置实时预览',
+    'performance-center':'性能诊断','platform-accounts':'音乐平台账号','platform-accounts-qr':'扫码登录',
+    'device-performance-check':'设备性能检测','settings-catalog-about-updates':'关于与更新',
+    'settings-catalog-storage-sync':'存储与同步','settings-catalog-audio':'音质与音效',
+    'settings-catalog-playback-queue':'播放与队列','settings-catalog-lyrics-stage':'歌词与舞台',
+    'settings-lyric-animation':'舞台样式与字体',
+    'settings-catalog-appearance-interaction':'外观与交互','settings-catalog-sources-library':'音源与资料库',
+    'settings-catalog-system-support':'系统与支持','settings-catalog-search':'设置搜索',
+    'settings-other':'其他设置', launch:'启动', web:'网页', unattributed:'归属待确认', other:'归属待确认',
+};
+const rendererLabels: Record<string,string> = {
+    'compose-bridge':'Compose · 网页供数',compose:'Compose',webview:'WebView',mixed:'混合渲染',
+};
+const issueLabels: Record<string,string> = {
+    'slow-window-frame':'窗口慢帧','main-looper-lag':'Android 主线程延迟','webview-renderer-gone':'WebView 渲染进程退出',
+    'trim-memory':'系统内存回收提醒','page-packet-parse':'页面模型解析','panel-packet-parse':'面板模型解析',
+};
+const anchorLabels = Object.fromEntries(Object.entries(SETTINGS_ANCHOR_DEFINITIONS)
+    .map(([key,value])=>['settings-anchor-'+key.toLowerCase(),value.labelKey]));
+const ms = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) + ' ms' : '暂无样本';
+
 export default function StartupDiagnosticsControl() {
-    const [enabled,setEnabled]=useState(navigationDiagnosticsEnabled),[busy,setBusy]=useState(false),[error,setError]=useState('');
-    if(!isAndroidNativeRuntime())return null;
-    const toggle=async()=>{setBusy(true);setError('');try{await setNavigationDiagnostics(!enabled);setEnabled(!enabled)}catch{setError('诊断设置失败，请重试')}finally{setBusy(false)}};
-    return <div className="sm:col-span-2 rounded-2xl border border-current/15 p-4" style={{color:'var(--text-primary)'}}>
-        <button type="button" role="switch" aria-checked={enabled} disabled={busy} onClick={()=>void toggle()}
-            className="flex min-h-12 w-full items-center justify-between gap-3 text-left">
-            <span>导航与设置诊断（60 秒）</span><span>{busy?'保存中':enabled?'已开启':'已关闭'}</span>
-        </button>
-        <p className="text-xs leading-6" style={{color:'var(--text-secondary)'}}>开启后可立即复现设置点击和返回问题，持续采样 60 秒。如需排查冷启动，可从系统强行停止听屿，再重新打开并立即操作。随后回到此页点击“导出诊断数据”，分享日志即可，无需连接电脑。关闭后停止采样。</p>
-        {error&&<p role="alert">{error}</p>}
+    const { i18n } = useTranslation();
+    const [snapshot,setSnapshot] = useState<Snapshot>();
+    const [busy,setBusy] = useState(false);
+    const [error,setError] = useState('');
+    const [confirm,setConfirm] = useState<'replace'|'clear'>();
+    const [detail,setDetail] = useState<'coverage'|'issues'|'report'>();
+    const version = useRef(0);
+    const web = webPerformanceSnapshot();
+    const label = (id:string) => names[id] ?? (anchorLabels[id] ? i18n.getFixedT('zh-CN')(anchorLabels[id]) : '归属待确认');
+    useEffect(() => {
+        let mounted = true;
+        let pending = false;
+        const refresh = async () => {
+            if (pending || busy || document.hidden) return;
+            pending = true;
+            const expected = version.current;
+            try {
+                const value = await updatePerformanceRecording();
+                if (mounted && expected === version.current) { setSnapshot(value); setError(''); }
+            } catch {
+                if (mounted && expected === version.current) setError('采样服务暂不可用，请返回后重试。');
+            } finally { pending = false; }
+        };
+        void refresh();
+        const timer = snapshot?.recording ? window.setInterval(refresh,4000) : undefined;
+        return () => { mounted = false; window.clearInterval(timer); };
+    }, [busy,snapshot?.recording]);
+    const run = async (action:()=>Promise<Snapshot>) => {
+        if (busy) return;
+        version.current++;
+        setBusy(true); setError('');
+        try { setSnapshot(await action()); }
+        catch { setError('操作未完成，请重试。'); }
+        finally { setBusy(false); }
+    };
+    const start = () => run(async () => {
+        await setNavigationDiagnostics(true);
+        return updatePerformanceRecording('start');
+    });
+    const button = (title:string, action:()=>void, disabled=false) => (
+        <button type="button" disabled={disabled||busy} data-settings-layout="row" data-settings-style={buttonStyle} onClick={action}>{title}</button>
+    );
+    const text = (value:string) => <p data-settings-layout="wrap" data-settings-style='{"tone":"muted","font":12}'>{value}</p>;
+    const section = (title:string, content:React.ReactNode) => <section data-settings-layout="column" data-settings-style={card}>
+        <h3 data-settings-style='{"font":18,"weight":700,"tone":"text"}'>{title}</h3>{content}
+    </section>;
+    const value = (title:string, contents:string) => <div data-settings-layout="column" data-settings-style='{"grow":true,"gap":4}'>
+        {text(title)}<p data-settings-style='{"font":16,"weight":600,"tone":"text"}'>{contents}</p>
+    </div>;
+    const frames = snapshot?.frames;
+    const device = snapshot?.device;
+    const current = snapshot?.performance;
+    const data = Boolean(snapshot?.frameWindowStartedAt);
+    const elapsed = data ? Math.max(0,((snapshot?.recording ? snapshot.nativeNow : snapshot?.recordingStoppedAt ?? snapshot?.nativeNow) ?? 0)-(snapshot?.frameWindowStartedAt ?? 0)) : 0;
+    const stop = () => run(async () => {
+        await updatePerformanceRecording('stop');
+        await setNavigationDiagnostics(false);
+        return updatePerformanceRecording();
+    });
+    const events = (current?.events ?? []).filter(event=>Object.hasOwn(issueLabels,event.kind));
+    const longestJs = Math.max(0,...Object.values(web.longTasksBySurface).map(item=>item.maxMs));
+    const issues = new Map<string,{surface:string;kind:string;count:number;max:number}>();
+    for (const e of events) {
+        const key = e.surface+' '+e.kind;
+        const old = issues.get(key);
+        issues.set(key,{surface:e.surface,kind:issueLabels[e.kind],count:(old?.count??0)+1,
+            max:e.kind === 'trim-memory' || e.kind === 'webview-renderer-gone' ? -1 : Math.max(old?.max??0,e.durationMs)});
+    }
+    for (const [surface,group] of Object.entries(web.longTasksBySurface)) {
+        issues.set(surface+' longtask',{surface,kind:'WebView 主线程长任务',count:group.count,max:group.maxMs});
+    }
+    const groups = [...issues.values()].sort((a,b)=>b.max-a.max||b.count-a.count);
+    const report = () => run(async () => {
+        const result = await updatePerformanceRecording();
+        const { performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount } = result;
+        await exportDiagnosticReport(JSON.stringify({ schemaVersion:4,
+            registered:[...registeredPerformanceSurfaces].map(id=>({id,name:label(id)})),
+            performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount,
+            webView:webPerformanceSnapshot(),
+        },null,2),'性能诊断');
+        return result;
+    });
+    const toggle = (key:typeof detail) => setDetail(detail===key ? undefined : key);
+    const confirmation = (mode:'replace'|'clear') => confirm === mode && section(
+        mode==='replace'?'替换已有记录？':'清空本次记录？',<>
+            {text('此操作会删除当前记录。需要保留时，请先导出。')}
+            {button('取消',()=>setConfirm(undefined))}
+            {button(mode==='replace'?'确认开始新诊断':'确认清空',()=>{
+                if(mode==='replace')start();else void run(()=>updatePerformanceRecording('clear'));
+                setConfirm(undefined);
+            })}
+        </>);
+    return <div data-settings-anchor="performanceDiagnostics" data-settings-layout="column" data-settings-style='{"gap":14}'>
+        {section('诊断状态',<>
+            {text(`${snapshot?.recording?'正在记录':data?'记录完成':'未开始'} · ${Math.floor(elapsed/60000)} 分 ${Math.floor(elapsed/1000)%60} 秒`)}
+            {text(`窗口帧 ${frames?.observedFrames??0} 个 · 每次最多记录 30 分钟`)}
+            {snapshot?.recording ? button('停止记录',stop) : button(data?'开始新诊断':'开始诊断',()=>data?setConfirm('replace'):start())}
+            {error && text(error)}
+        </>)}
+        {confirmation('replace')}
+        {section('性能概览',<>
+            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('平均帧耗时',ms(frames?.meanMs))}{value('P95 帧耗时',ms(frames?.p95Ms))}</div>
+            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('WebView 长任务',web.supportedEntries.includes('longtask')?String(web.longTaskCount):'暂无样本')}{value('最长 WebView 主线程任务',longestJs?ms(longestJs):'暂无样本')}</div>
+            {text(`耗时基于最近 ${frames?.retainedFrames??0} 个窗口帧。WebView 长任务按本次会话累计。`)}
+            {text(frames?.recentBudgetFrames
+                ? `最近窗口有效帧预算 ${frames.recentBudgetFrames} / ${frames.retainedFrames}，超限 ${frames.budgetOverruns} 帧`
+                : '最近窗口有效帧预算样本不足')}
+            {Boolean(frames?.observedFrames) && text(`全会话有效帧预算 ${frames?.sessionBudgetFrames} / ${frames?.observedFrames}。覆盖不足时，超限统计只代表有效样本。`)}
+            {Boolean(frames?.recentCadenceFrames) && text(`最近 ${frames?.recentCadenceFrames} 个可对照窗口帧中，${frames?.recentBeyondDisplayInterval} 个耗时超过显示刷新间隔。该指标反映窗口处理耗时。`)}
+            {Boolean(frames?.observedFrames && !frames.sessionBudgetFrames) && text('本次设备未提供可用的系统帧预算，无法评估截止时间超限。')}
+            {device && data && text(`设备分档 ${({low:'低',balanced:'均衡',high:'高'} as Record<string,string>)[String(device.performanceTier)]??'待测'} · ${typeof device.lastDisplayRefreshHz==='number'?device.lastDisplayRefreshHz.toFixed(1)+' Hz':'刷新率待测'} · WebView ${device.webViewVersion??'版本待测'}`)}
+        </>)}
+        {section('页面覆盖',<>
+            {text(`登记 ${registeredPerformanceSurfaces.size} · 访问 ${current?.visited??0} · 已测量 ${current?.measured??0} · 有有效帧预算 ${current?.pages.filter(page=>page.budgetFrames>0).length??0}`)}
+            {button(detail==='coverage'?'收起页面列表':'查看页面列表',()=>toggle('coverage'))}
+            {detail==='coverage' && [...registeredPerformanceSurfaces].map(id=>{
+                const row = current?.pages.find(page=>page.id===id);
+                return <div key={id}>{text(`${label(id)} · ${row?.frames?`已测量 ${row.frames} 帧 · ${rendererLabels[row.renderer]??'架构待确认'} · ${row.budgetFrames?`有效帧预算 ${row.budgetFrames} 帧`:'帧预算样本不足'}`:row?'已访问，暂无有效窗口帧':'未访问'}`)}</div>;
+            })}
+        </>)}
+        {section('性能异常',<>
+            {groups.length?groups.slice(0,detail==='issues'?groups.length:3).map(e=><div key={e.surface+e.kind}>
+                {text(`${label(e.surface)} · ${e.kind} · ${e.count} 次${e.max>=0?' · 最长 '+ms(e.max):''}`)}
+            </div>):text('暂无异常样本')}
+            {groups.length>0 && button(detail==='issues'?'收起异常详情':'查看异常详情',()=>toggle('issues'))}
+            {detail==='issues' && events.slice(-12).reverse().map((e,i)=><div key={i}>
+                {text(`${label(e.from)} → ${label(e.surface)} · ${issueLabels[e.kind]} · 会话内 +${e.sinceSessionMs??'—'} ms`)}
+            </div>)}
+        </>)}
+        {section('报告管理',<>
+            {button('查看完整统计',()=>toggle('report'),!data)}
+            {detail==='report' && <>
+                {text(`最近窗口 P50 ${ms(frames?.p50Ms)} · P90 ${ms(frames?.p90Ms)} · P99 ${ms(frames?.p99Ms)} · 最大 ${ms(frames?.maxMs)}`)}
+                {text(`全会话丢失回调 ${frames?.callbackReportsLost??'—'} · 重复报告 ${frames?.duplicateReports??'—'} · 跨周期预算 ${frames?.extendedSystemDeadlines??'—'} · 时钟异常 ${frames?.invalidDeadlineClock??'—'}`)}
+            </>}
+            {button('导出脱敏报告',report,!data)}
+            {button('清空诊断记录',()=>setConfirm('clear'),!data||snapshot?.recording)}
+        </>)}
+        {confirmation('clear')}
     </div>;
 }

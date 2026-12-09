@@ -3,12 +3,14 @@ package io.github.huleixin.tingyu;
 import org.json.JSONObject;
 
 /** In-memory relay: full visual configuration changes rarely, clock/audio are cheap incremental updates. */
-final class RearLyricsState {
+public final class RearLyricsState {
     private static JSONObject config, clock, audio;
     private static JSONObject uploadedFont;
     private static int revision;
     private static String styleStamp = "";
     private static JSONObject styledConfig, styledSource;
+    private static boolean manualQuality;
+    public static void qualityAccessChanged() { RearHostUpdates.changed(); }
     static synchronized boolean hasConfig() { return config != null; }
 
     static synchronized void update(JSONObject value) {
@@ -52,8 +54,15 @@ final class RearLyricsState {
                 }
                 effective = styledConfig;
             }
+            boolean manual = io.github.huleixin.tingyu.pro.ProAuthManager.rearQualityEntitled();
+            if (manual != manualQuality) { manualQuality = manual; revision++; }
             value.put("revision", revision);
-            if (knownRevision != revision && effective != null) value.put("config", effective).put("uploadedFont", uploadedFont);
+            if (knownRevision != revision && effective != null) {
+                JSONObject delivered = new JSONObject(effective.toString());
+                if (!manual) delivered.put("rearQuality", "auto");
+                delivered.put("rearQualityLimited", !manual);
+                value.put("config", delivered).put("uploadedFont", uploadedFont);
+            }
             return value.toString();
         } catch (Exception error) { return "{}"; }
     }

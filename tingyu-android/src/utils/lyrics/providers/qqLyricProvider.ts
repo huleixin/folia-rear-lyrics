@@ -113,7 +113,7 @@ function detectIsQrc(content: string): boolean {
 /**
  * Searches songs on QQ Music.
  */
-export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20): Promise<SongResult[]> {
+export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20, strict = false): Promise<SongResult[]> {
   const safeKeyword = keyword.trim();
   if (!safeKeyword) return [];
 
@@ -143,6 +143,7 @@ export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20): 
       const artists = (info.singer || []).map((s: any, idx: number) => ({
         id: s.id || idx,
         name: s.name || 'Unknown Artist',
+        ...(s.mid ? { catalogRef: { providerId: 'qq', kind: 'artist', id: s.mid } } : {}),
       }));
       
       const albumMid = info.album?.mid;
@@ -158,12 +159,14 @@ export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20): 
           id: Number(info.album?.id || 0),
           name: info.album?.name || 'Unknown Album',
           coverUrl: picUrl,
+          ...(albumMid ? { catalogRef: { providerId: 'qq', kind: 'album', id: albumMid } } : {}),
         },
         durationMs: (info.interval || 0) * 1000,
         qqMid: info.mid,
       };
     });
   } catch (error) {
+    if (strict) throw error;
     console.error('[QQMusic] Search failed:', error);
     return [];
   }

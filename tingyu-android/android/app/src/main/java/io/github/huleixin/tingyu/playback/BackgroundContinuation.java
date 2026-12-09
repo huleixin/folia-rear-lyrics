@@ -16,24 +16,22 @@ import io.github.huleixin.tingyu.resolver.SourceResolution;
  * 触发点全部在原生：Media3 的 `onMediaItemTransition`、`onPlaybackStateChanged`（STATE_ENDED）
  * 和已有的稀疏退避 tick。没有任何一处需要 Capacitor 监听器、React Hook 或 WebView 定时器。
  *
- * 与 JS 通道的关系是"接管"而不是"并行"：
- * - JS 刚补过窗口（{@link Facts#msSinceJsWindow} 小于宽限期）→ 让位，不重复取地址；
- * - JS 沉默够久 → 原生自己解析下一首并交给 Media3；
- * - JS 事后才补上 → 采纳时发现这首歌已经在队列里就丢弃，不会出现两遍。
- *
- * 三种结果严格分开（见 {@link Decision}）：原生解析成功并继续播放，是 TAKE_OVER；
- * 音源原生解析不了（洛雪脚本）是 FALLBACK_TO_JS，保持原来的可恢复等待；
- * 只有逻辑歌单真的到头、或用户主动暂停，才是 STOP。
+ * 原生根据同步完的逻辑歌单负责 Media3 的下一首。浏览器只在歌单未知或下一首
+ * 确实需要兼容处理时参与。原生解析耗尽预算时直接报告错误，不转交同一次请求。
  */
 public final class BackgroundContinuation {
 
     public enum Decision {
         /** 原生自己去取下一首的地址。 */
         TAKE_OVER,
-        /** 还不到接管的时候：JS 刚答过话。 */
-        WAIT_FOR_JS,
+        /** Media3 already holds a playable successor. */
+        QUEUE_READY,
         /** 这个音源原生解析不了，回落到原来的 JS 通道（不是失败，也不是结束）。 */
         FALLBACK_TO_JS,
+        /** A native resolver exhausted its own bounded recovery. */
+        NATIVE_UNAVAILABLE,
+        /** The Android service is waiting for the default network to be usable again. */
+        WAIT_FOR_NETWORK,
         /** 逻辑歌单到头，或者用户主动暂停。 */
         STOP
     }
@@ -43,8 +41,6 @@ public final class BackgroundContinuation {
         public int remaining;
         public boolean ended;
         public boolean desiredPaused;
-        /** 距离 JS 上一次真正补进 Media3 的毫秒数；-1 表示 JS 从未补过。 */
-        public long msSinceJsWindow;
         /** 原生是否知道现在播的是谁、后面还有谁。 */
         public boolean ledgerCanDecide;
         /** 逻辑歌单里确实还有下一首（不是 END / REPEAT_CURRENT）。 */
@@ -54,29 +50,17 @@ public final class BackgroundContinuation {
 
         public Facts() { }
 
-        public Facts(int remaining, boolean ended, boolean desiredPaused, long msSinceJsWindow,
+        public Facts(int remaining, boolean ended, boolean desiredPaused,
                      boolean ledgerCanDecide, boolean ledgerHasNext, boolean resolvableNatively) {
             this.remaining = remaining;
             this.ended = ended;
             this.desiredPaused = desiredPaused;
-            this.msSinceJsWindow = msSinceJsWindow;
             this.ledgerCanDecide = ledgerCanDecide;
             this.ledgerHasNext = ledgerHasNext;
             this.resolvableNatively = resolvableNatively;
         }
     }
 
-    /**
-     * JS 补过窗口后多久才允许原生接管。
-     *
-     * 5 秒是"前台 JS 正常工作的正常延迟"和"后台 JS 已经不跑了"之间的分界：
-     * 前台每次换歌 JS 都会在几百毫秒内补窗口，永远够不到这个阈值；后台页面一旦被冻结，
-     * JS 直到用户点亮屏幕都不会再补，于是必然越过。
-     */
-    public static final long JS_GRACE_MS = 5_000L;
-
-    /** 低于这个余量就该准备下一首，与现有低水位一致。 */
-    private static final int LOW_WATER = QueueSupervision.LOW_WATER;
 
     // ------------------------------------------------------------------ 有界重试
     //
@@ -118,6 +102,10 @@ public final class BackgroundContinuation {
     private volatile int takeovers;
     private volatile int fallbacks;
     private volatile int failures;
+    private volatile int lastSkippedCount;
+    private volatile String lastSkipReason = "";
+    private volatile String lastSkipProvider = "";
+    private final java.util.Set<String> loggedSkippedKeys = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     private BackgroundContinuation() { }
 
@@ -135,14 +123,11 @@ public final class BackgroundContinuation {
         if (facts == null) return Decision.STOP;
         // 用户主动暂停/停止：什么都不做，也不许偷偷往队列里塞东西。
         if (facts.desiredPaused) return Decision.STOP;
-        boolean hungry = facts.ended || facts.remaining <= LOW_WATER;
-        if (!hungry) return Decision.WAIT_FOR_JS;
+        if (facts.remaining > 0) return Decision.QUEUE_READY;
         if (!facts.ledgerCanDecide) return Decision.FALLBACK_TO_JS;
         if (!facts.ledgerHasNext) return Decision.STOP;
         if (!facts.resolvableNatively) return Decision.FALLBACK_TO_JS;
-        // JS 刚答过话就别抢。msSinceJsWindow == -1 表示从没答过，视作沉默。
-        boolean jsQuiet = facts.msSinceJsWindow < 0 || facts.msSinceJsWindow >= JS_GRACE_MS;
-        return jsQuiet ? Decision.TAKE_OVER : Decision.WAIT_FOR_JS;
+        return Decision.TAKE_OVER;
     }
 
     /** 引擎侧需要实现的回调，方便用假实现做 JVM 测试。 */
@@ -155,8 +140,12 @@ public final class BackgroundContinuation {
         long msSinceJsWindow();
         /** Media3 队列里（当前位置之后）是否已经有这首歌。 */
         boolean queueContains(String songKey);
+        default Decision networkDecision(NativePlaylist.Track track) { return Decision.TAKE_OVER; }
         /** 主线程执行：加入 Media3 并在需要时恢复播放；真正入队或已在队列里才返回 true。 */
         boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation);
+        default boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation, SourceResolution source) {
+            return adopt(track, uri, requestId, generation);
+        }
         /** 让监督器在 delayMs 之后重新排程（失败后退避再试，而不是每 1.5 秒一次）。 */
         void rearmSupervision(long delayMs);
         /** 主线程执行。 */
@@ -188,7 +177,12 @@ public final class BackgroundContinuation {
      */
     public String registerForPlayback(SourceResolution resolution) throws Exception {
         if (resolution == null || !resolution.ok()) throw new IllegalArgumentException("resolution not ok");
-        String uri = resolution.proxy() ? registrar.register(resolution.url) : resolution.url;
+        String uri;
+        if (resolution.isLxSource() && registrar == DEFAULT) {
+            uri = io.github.huleixin.tingyu.LocalAudioServer.shared(PlaybackDiagnostics.contextOrNull()).registerLxAudio(resolution.url);
+        } else {
+            uri = resolution.proxy() ? registrar.register(resolution.url) : resolution.url;
+        }
         if (!PlaybackUriPolicy.supports(uri)) throw new IllegalArgumentException("Unsupported native audio URI");
         return uri;
     }
@@ -212,21 +206,96 @@ public final class BackgroundContinuation {
     }
 
     /** 由引擎在每次 supervise 时调用。 */
-    public void consider(Host host, String reason) {
-        if (host == null) return;
+    public Decision consider(Host host, String reason) {
+        if (host == null) return Decision.STOP;
         String current = host.currentSongKey();
-        if (current == null || current.isEmpty()) return;
+        if (current == null || current.isEmpty()) return Decision.STOP;
 
         NativePlaylist playlist = NativePlaylist.get();
         boolean canDecide = playlist.canDecide(current);
-        NativePlaylist.Step step = canDecide ? playlist.advance(current) : null;
+        NativePlaylist.Step step = null;
+        int skippedInWalk = 0;
+        String lastSkipProvider = "";
+        String lastSkipFailure = "";
+        if (canDecide && !host.desiredPaused()) {
+            String cursor = current;
+            java.util.HashSet<String> visited = new java.util.HashSet<>();
+            visited.add(current);
+            while (true) {
+                step = playlist.advance(cursor);
+                if (step == null || step.outcome != NativePlaylist.Outcome.ADVANCE || !step.hasTrack()) {
+                    if (skippedInWalk > 0) {
+                        lastOutcomeAt = now();
+                        lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
+                        lastSkippedCount = skippedInWalk;
+                        lastSkipReason = lastSkipFailure;
+                        this.lastSkipProvider = lastSkipProvider;
+                        PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
+                            .put("provider", safeField(lastSkipProvider))
+                            .put("reason", safeField(lastSkipFailure))
+                            .put("skippedCount", skippedInWalk)
+                            .put("reason0", "queue exhausted after skipping unplayable tracks"));
+                        return Decision.NATIVE_UNAVAILABLE;
+                    }
+                    break;
+                }
+                if (!visited.add(step.track.songKey)) {
+                    if (skippedInWalk > 0) {
+                        lastOutcomeAt = now();
+                        lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
+                        lastSkippedCount = skippedInWalk;
+                        lastSkipReason = lastSkipFailure;
+                        this.lastSkipProvider = lastSkipProvider;
+                        PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
+                            .put("provider", safeField(lastSkipProvider))
+                            .put("reason", safeField(lastSkipFailure))
+                            .put("skippedCount", skippedInWalk)
+                            .put("reason0", "all remaining tracks unplayable"));
+                        return Decision.NATIVE_UNAVAILABLE;
+                    }
+                    step = null;
+                    break;
+                }
+                if (ResolverRegistry.get().canResolveNatively(step.track)) {
+                    SourceResolver candidateResolver = ResolverRegistry.get().forTrack(step.track);
+                    String candidateResolverId = candidateResolver == null ? "none" : candidateResolver.id();
+                    String candidateQuality = QualityPreference.get();
+                    long candidateCredentials = credentialsFor(step.track);
+                    String candidateBudgetKey = budgetKey(step.track, candidateResolverId, candidateQuality, candidateCredentials);
+                    if (blocked(candidateBudgetKey)) {
+                        skippedInWalk++;
+                        lastSkipProvider = step.track.providerId;
+                        lastSkipFailure = blockReason(candidateBudgetKey);
+                        noteAutoSkipOnce(candidateBudgetKey, lastSkipProvider, lastSkipFailure, skippedInWalk);
+                        if (skippedInWalk >= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS) {
+                            lastOutcomeAt = now();
+                            lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
+                            lastSkippedCount = skippedInWalk;
+                            lastSkipReason = lastSkipFailure;
+                        this.lastSkipProvider = lastSkipProvider;
+                            PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
+                                .put("provider", safeField(lastSkipProvider))
+                                .put("reason", safeField(lastSkipFailure))
+                                .put("skippedCount", skippedInWalk)
+                                .put("reason0", "consecutive skip limit reached"));
+                            return Decision.NATIVE_UNAVAILABLE;
+                        }
+                        cursor = step.track.songKey;
+                        continue;
+                    }
+                }
+                break;
+            }
+        }
         boolean hasNext = step != null && step.outcome == NativePlaylist.Outcome.ADVANCE && step.hasTrack();
         boolean resolvable = hasNext && ResolverRegistry.get().canResolveNatively(step.track);
 
         Facts facts = new Facts(
-            host.remaining(), host.ended(), host.desiredPaused(), host.msSinceJsWindow(),
+            host.remaining(), host.ended(), host.desiredPaused(),
             canDecide, hasNext, resolvable);
         Decision decision = decide(facts);
+        if (decision == Decision.TAKE_OVER && playlist.needsBrowserBeforePlay())
+            decision = Decision.FALLBACK_TO_JS;
 
         lastOutcomeAt = now();
         lastOutcome = decision.name().toLowerCase(java.util.Locale.US);
@@ -238,7 +307,7 @@ public final class BackgroundContinuation {
             String jsFallbackReason = "";
             if (decision == Decision.FALLBACK_TO_JS) {
                 if (!canDecide) jsFallbackReason = "ledger-cannot-decide";
-                else if (!hasNext) jsFallbackReason = "end-of-playlist";
+                else if (playlist.needsBrowserBeforePlay()) jsFallbackReason = "browser-before-play-hook";
                 else jsFallbackReason = "not-natively-resolvable";
             }
             PlaybackDiagnostics.note("continuation-decision", new com.getcapacitor.JSObject()
@@ -251,16 +320,18 @@ public final class BackgroundContinuation {
                 .put("jsFallbackReason", jsFallbackReason)
                 .put("remaining", facts.remaining)
                 .put("ended", facts.ended)
-                .put("jsQuietMs", facts.msSinceJsWindow)
+                .put("jsQuietMs", host.msSinceJsWindow())
                 .put("ledgerSize", playlist.size())
                 .put("ledgerKnows", canDecide)
                 .put("hasNext", hasNext)
                 .put("resolvable", resolvable));
-            return;
+            return decision;
         }
         SourceResolver chosen = ResolverRegistry.get().forTrack(step.track);
         final String resolverId = chosen == null ? "none" : chosen.id();
-        final String budgetKey = step.track.songKey + "|" + resolverId;
+        final String quality = QualityPreference.get();
+        final long credentials = credentialsFor(step.track);
+        final String budgetKey = budgetKey(step.track, resolverId, quality, credentials);
         // 这首歌已经排在当前曲之后了（多半就是上一轮 adopt 进来的）：再取一次地址只会重复
         // 消耗预算和流量。老代码只在 adopt 那一刻查过一次队列，之后队列一被动过（同步、
         // 跳过、被误删）就查不到，于是同一首在真机上被反复解析，还各自烧掉三档尝试。
@@ -272,22 +343,31 @@ public final class BackgroundContinuation {
                 .put("resolver", resolverId)
                 .put("remaining", facts.remaining)
                 .put("ended", facts.ended));
-            return;
+            return Decision.QUEUE_READY;
         }
         // 有界重试：这首歌已经被熔断（明确不可恢复）就不再取地址，也不再排程。
         if (blocked(budgetKey)) {
-            lastOutcome = Decision.FALLBACK_TO_JS.name().toLowerCase(java.util.Locale.US);
+            lastSkipProvider = step.track.providerId;
+            lastSkipReason = blockReason(budgetKey);
+            lastOutcome = Decision.NATIVE_UNAVAILABLE.name().toLowerCase(java.util.Locale.US);
             PlaybackDiagnostics.note("continuation-blocked", new com.getcapacitor.JSObject()
                 .put("song", PlaybackDiagnostics.anonKey(step.track.songKey))
                 .put("resolver", resolverId)
                 .put("reason", blockReason(budgetKey))
                 .put("reason0", "budget exhausted / not supported"));
-            return;
+            return Decision.NATIVE_UNAVAILABLE;
+        }
+        if (!hasAudioCache(step.track)) {
+            Decision network = host.networkDecision(step.track);
+            if (network != Decision.TAKE_OVER) {
+                lastOutcome = network.name().toLowerCase(java.util.Locale.US);
+                return network;
+            }
         }
         // 退避窗口内不重复取；下一次排程由失败时的 rearm 决定。
-        if (now() < nextAttemptAt(budgetKey)) return;
+        if (now() < nextAttemptAt(budgetKey)) return Decision.TAKE_OVER;
         // 已经在飞的请求只认同一首歌；换了歌就作废重来。
-        if (resolving && activeSongKey.equals(step.track.songKey)) return;
+        if (resolving && activeSongKey.equals(step.track.songKey)) return Decision.TAKE_OVER;
         resolving = true;
         activeSongKey = step.track.songKey;
         activeGeneration = step.generation;
@@ -296,7 +376,6 @@ public final class BackgroundContinuation {
         final long generation = step.generation;
         final NativePlaylist.Track track = step.track;
         final String anchor = current;
-        final String quality = QualityPreference.get();
 
         final boolean audioCacheHit = hasAudioCache(track);
         final boolean activityAlive = isActivityAlive();
@@ -324,12 +403,13 @@ public final class BackgroundContinuation {
                 resolution = SourceResolution.failure("resolver crashed: " + error.getClass().getSimpleName());
             }
             final long elapsedMs = Math.max(0L, System.currentTimeMillis() - startedAtMs);
-            finish(host, resolution, track, requestId, generation, anchor, quality, resolverId,
+            finish(host, resolution, track, requestId, generation, anchor, quality, resolverId, credentials, budgetKey,
                 audioCacheHit, precacheStatus, elapsedMs);
         };
         // 测试开关：让"后台续播 30 首"这类模拟可以在 JVM 上确定性重放，正式代码永远走线程池。
         if (inlineForTest) job.run();
         else worker.execute(job);
+        return Decision.TAKE_OVER;
     }
 
     private volatile boolean inlineForTest;
@@ -340,7 +420,8 @@ public final class BackgroundContinuation {
 
     private void finish(Host host, SourceResolution resolution, NativePlaylist.Track track,
                         long requestId, long generation, String anchor, String quality,
-                        String resolverId, boolean audioCacheHit, String precacheStatus, long elapsedMs) {
+                        String resolverId, long credentials, String budgetKey,
+                        boolean audioCacheHit, String precacheStatus, long elapsedMs) {
         // 过期结果拒绝：请求号、歌曲身份、以及「这首歌是否还在逻辑歌单里」。
         // 代次**不**参与判定：一次普通同步就会让代次 +1，但它不会让已经取到的地址失效。
         // 真机 1.3.50 就是在这里把握手成功的地址丢掉的（generation 5→7 → stale），
@@ -359,7 +440,14 @@ public final class BackgroundContinuation {
                 .put("inPlaylist", NativePlaylist.get().contains(track.songKey)));
             return;
         }
-        final String budgetKey = track.songKey + "|" + resolverId;
+        if (credentials != credentialsFor(track)) {
+            host.runOnMain(() -> {
+                if (!isCurrentRequest(requestId, track.songKey)) return;
+                resolving = false;
+                if (!host.desiredPaused() && anchor.equals(host.currentSongKey())) consider(host, "account-changed");
+            });
+            return;
+        }
         if (resolution == null || !resolution.ok()) {
             resolving = false;
             failures++;
@@ -385,11 +473,10 @@ public final class BackgroundContinuation {
                     .put("resolver", resolverId)
                     .put("status", status)
                     .put("reason", reason));
+                recheckOnMain(host, anchor, track, requestId, 0L);
                 return;
             }
-            final long delay = backoff;
-            host.runOnMain(() -> { if(isCurrentRequest(requestId,track.songKey) && !host.desiredPaused()
-                && anchor.equals(host.currentSongKey()))host.rearmSupervision(delay); });
+            recheckOnMain(host, anchor, track, requestId, backoff);
             return;
         }
         String uri;
@@ -405,10 +492,11 @@ public final class BackgroundContinuation {
                 .put("reason", error.getClass().getSimpleName())
                 .put("requestId", requestId));
             long backoff = noteFailure(budgetKey, SourceResolution.Status.FAILURE, "register");
-            if (backoff < 0) return;
-            final long delay = backoff;
-            host.runOnMain(() -> { if(isCurrentRequest(requestId,track.songKey) && !host.desiredPaused()
-                && anchor.equals(host.currentSongKey()))host.rearmSupervision(delay); });
+            if (backoff < 0) {
+                recheckOnMain(host, anchor, track, requestId, 0L);
+                return;
+            }
+            recheckOnMain(host, anchor, track, requestId, backoff);
             return;
         }
         PlaybackDiagnostics.note("continuation-resolved", new com.getcapacitor.JSObject()
@@ -428,9 +516,17 @@ public final class BackgroundContinuation {
             if (requestId == activeRequestId) resolving = false;
             // Main-loop delivery is another async boundary: Pause/Next may have cancelled us meanwhile.
             if (!isCurrentRequest(requestId, track.songKey) || host.desiredPaused()
-                    || !anchor.equals(host.currentSongKey()) || !NativePlaylist.get().contains(track.songKey)) {
+                    || !anchor.equals(host.currentSongKey())) {
                 PlaybackDiagnostics.note("continuation-stale-delivery", new com.getcapacitor.JSObject()
                     .put("requestId", requestId).put("song", PlaybackDiagnostics.anonKey(track.songKey)));
+                return;
+            }
+            if (!isPlannedSuccessor(anchor, track) || !quality.equals(QualityPreference.get())
+                    || credentials != credentialsFor(track)) {
+                PlaybackDiagnostics.note("continuation-stale-delivery", new com.getcapacitor.JSObject()
+                    .put("requestId", requestId).put("song", PlaybackDiagnostics.anonKey(track.songKey))
+                    .put("reason", "order-source-quality-or-account-changed"));
+                consider(host, "plan-changed");
                 return;
             }
             if (host.queueContains(track.songKey)) {
@@ -439,8 +535,10 @@ public final class BackgroundContinuation {
             }
             String rejection = "rejected";
             try {
-                if (host.adopt(track, uri, requestId, generation)) {
+                if (host.adopt(track, uri, requestId, generation, resolution)) {
                     clearBudget(budgetKey);
+                    lastSkippedCount = 0;
+                    lastSkipReason = "";
                     takeovers++;
                     return;
                 }
@@ -455,8 +553,112 @@ public final class BackgroundContinuation {
                 .put("song", PlaybackDiagnostics.anonKey(track.songKey)).put("resolver", resolverId)
                 .put("status", "adopt").put("reason", rejection).put("requestId", requestId));
             long backoff = noteFailure(budgetKey, SourceResolution.Status.FAILURE, "adopt");
-            if (backoff >= 0) host.rearmSupervision(backoff);
+            host.rearmSupervision(Math.max(0L, backoff));
         });
+    }
+
+    private static String budgetKey(NativePlaylist.Track track, String resolver, String quality, long credentials) {
+        return track.songKey + "|" + resolver + "|" + track.sourceId + "|" + quality + "|" + credentials;
+    }
+
+    private static long credentialsFor(NativePlaylist.Track track) {
+        return "local".equals(track.providerId) ? 0L : io.github.huleixin.tingyu.resolver.ResolverCredentials.revision();
+    }
+
+    private void recheckOnMain(Host host, String anchor, NativePlaylist.Track track, long requestId, long delay) {
+        host.runOnMain(() -> {
+            if (isCurrentRequest(requestId, track.songKey) && !host.desiredPaused()
+                    && anchor.equals(host.currentSongKey())) host.rearmSupervision(delay);
+        });
+    }
+
+    /** Metadata-only generations preserve the lookup; order or source changes invalidate it. */
+    static boolean isPlannedSuccessor(String anchor, NativePlaylist.Track resolved) {
+        if (NativePlaylist.get().needsBrowserBeforePlay()) return false;
+        NativePlaylist.Track expected = get().nextNonBlockedTrack(anchor);
+        return expected != null
+            && expected.songKey.equals(resolved.songKey)
+            && expected.sourceId.equals(resolved.sourceId)
+            && expected.providerId.equals(resolved.providerId)
+            && expected.mediaId.equals(resolved.mediaId)
+            && expected.providerData.equals(resolved.providerData);
+    }
+
+    private NativePlaylist.Track nextNonBlockedTrack(String anchor) {
+        NativePlaylist playlist = NativePlaylist.get();
+        if (!playlist.canDecide(anchor)) return null;
+        String cursor = anchor;
+        java.util.HashSet<String> visited = new java.util.HashSet<>();
+        visited.add(anchor);
+        int skipped = 0;
+        while (true) {
+            NativePlaylist.Step step = playlist.advance(cursor);
+            if (step == null || step.outcome != NativePlaylist.Outcome.ADVANCE || !step.hasTrack()) return null;
+            if (!visited.add(step.track.songKey)) return null;
+            if (ResolverRegistry.get().canResolveNatively(step.track)) {
+                SourceResolver resolver = ResolverRegistry.get().forTrack(step.track);
+                String resolverId = resolver == null ? "none" : resolver.id();
+                String key = budgetKey(step.track, resolverId, QualityPreference.get(), credentialsFor(step.track));
+                if (blocked(key)) {
+                    if (++skipped >= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS) return null;
+                    cursor = step.track.songKey;
+                    continue;
+                }
+            }
+            return step.track;
+        }
+    }
+
+    boolean hasResolvableSuccessor(String anchor) {
+        NativePlaylist.Track next = nextNonBlockedTrack(anchor);
+        return next != null && ResolverRegistry.get().canResolveNatively(next);
+    }
+
+    public void notePlaybackStarted() {
+        lastSkippedCount = 0;
+        lastSkipReason = "";
+        loggedSkippedKeys.clear();
+    }
+
+    public int lastSkippedCount() { return lastSkippedCount; }
+    public String lastSkipReason() { return lastSkipReason; }
+    public String lastSkipProvider() { return lastSkipReason.isEmpty() ? "" : lastSkipProvider; }
+    public boolean wasBlockedOnLogin(String provider) {
+        return provider != null && provider.equals(lastSkipProvider) && lastSkipReason.contains("sign-in required");
+    }
+
+    private void noteAutoSkipOnce(String budgetKey, String providerId, String reason, int skippedCount) {
+        if (!loggedSkippedKeys.add(budgetKey)) return;
+        PlaybackDiagnostics.note("continuation-auto-skip", new com.getcapacitor.JSObject()
+            .put("provider", safeField(providerId))
+            .put("reason", safeField(reason))
+            .put("skippedCount", skippedCount));
+    }
+
+    private static String safeField(String value) {
+        return value == null ? "" : value;
+    }
+
+    /** 仅试听、缺登录、地区/版权/下架等单曲硬性不可播原因不重复退避等待，直接进入跳过。 */
+    static boolean isImmediateUnplayableReason(SourceResolution.Status status, String reason) {
+        if (status == SourceResolution.Status.UNSUPPORTED) return true;
+        if (reason == null || reason.isEmpty()) return false;
+        String lower = reason.toLowerCase(java.util.Locale.US);
+        return lower.contains("preview-only")
+            || lower.contains("sign-in required")
+            || lower.contains("28001003")
+            || lower.contains("28001007")
+            || lower.contains("28001008")
+            || lower.contains("10007")
+            || lower.contains("auth-required")
+            || lower.contains("membership")
+            || lower.contains("purchase")
+            || lower.contains("entitlement")
+            || lower.contains("region")
+            || lower.contains("taken-down")
+            || lower.contains("protected")
+            || lower.contains("no song id")
+            || lower.contains("no valid media id");
     }
 
     // ------------------------------------------------------------------ budget internals
@@ -530,19 +732,23 @@ public final class BackgroundContinuation {
     /** 脚本换了、音源换了：之前的失败判定不再适用，全部作废。 */
     public void resetBudgets() {
         synchronized (budgets) { budgets.clear(); }
+        loggedSkippedKeys.clear();
+        lastSkippedCount = 0;
+        lastSkipReason = "";
     }
 
     /**
      * 记一次失败，返回下次重试前要等多久；返回 -1 表示**别再试了**（熔断）。
      *
-     * UNSUPPORTED 直接熔断：洛雪脚本没装、或脚本没声明这个平台，重试一万次也不会变。
+     * UNSUPPORTED 与单曲硬性不可播原因（仅试听/需登录/地区版权受限）直接熔断跳过，
+     * 网络/超时类瞬时故障保留有界退避重试，预算耗尽后再跳过。
      */
     private long noteFailure(String key, SourceResolution.Status status, String reason) {
         synchronized (budgets) {
             Budget value = budget(key);
             value.attempts++;
             value.reason = reason == null ? "" : reason;
-            if (status == SourceResolution.Status.UNSUPPORTED) {
+            if (isImmediateUnplayableReason(status, reason)) {
                 value.blocked = true;
                 return -1L;
             }
@@ -585,7 +791,9 @@ public final class BackgroundContinuation {
                 // 有界重试是否真的有界：熔断了几首、跟踪了几首。
                 .put("budgetBlocked", blockedCount)
                 .put("budgetTracked", budgets.size())
-                .put("budgetMax", MAX_ATTEMPTS);
+                .put("budgetMax", MAX_ATTEMPTS)
+                .put("skippedCount", lastSkippedCount)
+                .put("skipReason", lastSkipReason);
         } catch (Exception error) {
             return new org.json.JSONObject();
         }

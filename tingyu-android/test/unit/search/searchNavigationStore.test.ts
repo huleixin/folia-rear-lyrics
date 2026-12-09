@@ -67,6 +67,50 @@ describe('useSearchNavigationStore', () => {
         expect(resolveCommandPaletteSearchSource(null, 'aggregate', 'qq')).toBe('aggregate');
     });
 
+    it('restores a completed source switch with its page and scroll, but sends an explicit search again', async () => {
+        const song = { id: 39, name: 'warm', artists: [], album: { id: 1, name: 'album' }, durationMs: 8000 };
+        cloudSearchMock.mockResolvedValue({ result: { songs: [song], songCount: 80 } });
+        const store = useSearchNavigationStore;
+        const request = { query: 'warm', sourceTab: 'netease' as const, deps };
+        await store.getState().submitSearch(request);
+        store.getState().setSearchScrollTop(550);
+        store.getState().selectSearchSource('local');
+        await store.getState().submitSearch({ ...request, reuse: true });
+        expect(cloudSearchMock).toHaveBeenCalledTimes(1);
+        expect(store.getState()).toMatchObject({ isSearching: false, searchResults: [{ id: 39 }], hasMore: true, scrollTop: 550 });
+        await store.getState().submitSearch(request);
+        expect(cloudSearchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries a failed source on return and reuses a genuine empty answer', async () => {
+        cloudSearchMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ result: { songs: [], songCount: 0 } });
+        const store = useSearchNavigationStore;
+        const request = { query: 'empty', sourceTab: 'netease' as const, deps, reuse: true };
+        await store.getState().submitSearch(request);
+        expect(store.getState().searchError).toBeTruthy();
+        await store.getState().submitSearch(request);
+        expect(store.getState()).toMatchObject({ searchError: null, searchResults: [] });
+        await store.getState().submitSearch(request);
+        expect(cloudSearchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps an in-flight search attached to its original query during player history restoration', async () => {
+        let finish!: (value: unknown) => void;
+        cloudSearchMock.mockImplementationOnce(() => new Promise(resolve => {finish=resolve;}));
+        const state = useSearchNavigationStore.getState();
+        const pending = state.submitSearch({query:'late',sourceTab:'netease',deps});
+        await vi.waitFor(() => expect(cloudSearchMock).toHaveBeenCalledOnce());
+        state.selectResultTab('artist');
+        const requestId = useSearchNavigationStore.getState().requestId;
+        state.restoreSearch({query:'late',sourceTab:'netease'});
+        expect(useSearchNavigationStore.getState()).toMatchObject({resultTab:'artist',requestId,isSearching:true});
+        finish({result:{songs:[{id:39,name:'late',artists:[],album:{id:1,name:'album'},durationMs:8000}],songCount:1}});
+        await expect(pending).resolves.toBe(true);
+        expect(useSearchNavigationStore.getState()).toMatchObject({resultTab:'artist',requestId,isSearching:false,searchResults:[{id:39}]});
+        state.restoreSearch({query:'other',sourceTab:'netease'});
+        expect(useSearchNavigationStore.getState()).toMatchObject({resultTab:'overview',searchQuery:'other'});
+    });
+
     it('submits a local search and opens the overlay', async () => {
         const didSearch = await useSearchNavigationStore.getState().submitSearch({
             query: 'world',

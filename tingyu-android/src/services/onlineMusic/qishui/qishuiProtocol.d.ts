@@ -9,11 +9,32 @@ export type QishuiOperation = 'login_status' | 'logout' | 'login_qr_key' | 'logi
     | 'recent_played' | 'check_tracks' | 'dislike_song';
 export type QishuiJsonValue = string | number | boolean | null | QishuiJsonValue[] | { [key: string]: QishuiJsonValue };
 export type QishuiParams = Record<string, QishuiJsonValue | undefined>;
-export type QishuiErrorCode = 'unsupported' | 'invalid-response' | 'auth-required' | 'unavailable' | 'network' | 'not-playable';
-export type QishuiLoginStage = 'access-code' | 'ticket' | 'account';
+export type QishuiErrorCode =
+    | 'unsupported'
+    | 'invalid-response'
+    | 'auth-required'
+    | 'unavailable'
+    | 'network'
+    | 'not-playable'
+    | 'membership-required'
+    | 'entitlement-required'
+    | 'preview-only'
+    | 'timeout'
+    | 'rate-limited'
+    | 'service-unavailable';
+export type QishuiLoginStage = 'qr-code' | 'access-code' | 'ticket' | 'account';
 export type QishuiBridgeResult<T = unknown> = { ok: true; data: T } | {
     ok: false;
-    error: { code: QishuiErrorCode; message: string; upstreamCode?: string; stage?: QishuiLoginStage };
+    error: {
+        code: QishuiErrorCode;
+        message: string;
+        upstreamCode?: string;
+        stage?: QishuiLoginStage | string;
+        httpStatus?: number;
+        likelyCause?: 'membership' | 'region';
+        signInMayHelp?: boolean;
+        qualityFallbackReason?: import('../../../types/onlineMusic').AudioQualityFallbackReason;
+    };
 };
 export interface QishuiUser {
     id: string;
@@ -45,11 +66,12 @@ export interface QishuiSessionStore {
 /** The plaintext source `audio` returns. `clipStartMs` marks where a preview clip starts in the song. */
 export interface QishuiAudioSource {
     url: string;
-    quality: 'standard' | 'high' | 'lossless' | 'hires';
+    quality: 'standard' | 'high' | 'lossless' | 'hires' | 'atmos';
     fetchedAt: number;
     expiresAt?: number;
     preview: boolean;
     clipStartMs?: number;
+    qualityFallbackReason?: import('../../../types/onlineMusic').AudioQualityFallbackReason;
 }
 /** One track's playability answer from `check_tracks`; riskResult 0 means playable. */
 export interface QishuiTrackCheck {

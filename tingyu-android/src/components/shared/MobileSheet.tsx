@@ -1,34 +1,52 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { useLiquidReduced } from './useLiquidReduced';
 import { TY_DURATION, TY_SPRING } from './motionTokens';
 import { registerModalBack } from '../../services/modalBackStack';
-import { X } from 'lucide-react';
+import { ChevronLeft, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import MobileScrollFrame from './MobileScrollFrame';
+import { flushNativeShellRoute } from '../../services/nativeShellCommit';
 
 // src/components/shared/MobileSheet.tsx
 export default function MobileSheet({
     title,
     subtitle,
+    image,
     footer,
     onClose,
+    onBack,
+    preventDismiss = false,
     children,
 }: React.PropsWithChildren<{
     title: string;
     subtitle?: string;
+    image?: string;
     footer?: React.ReactNode;
     onClose: () => void;
+    onBack?: () => void;
+    preventDismiss?: boolean;
 }>) {
     const ref = useRef<HTMLDivElement>(null);
     const reduced = useLiquidReduced();
     const [closing, setClosing] = useState(false);
     const closed = useRef(false);
-    const close = useCallback(() => setClosing(true), []);
+    const closeBlocked = useRef(preventDismiss);
+    closeBlocked.current = preventDismiss;
+    const back = useRef(onBack);
+    back.current = onBack;
+    const close = useCallback(() => {
+        if (closeBlocked.current) return;
+        if (back.current) back.current();
+        else setClosing(true);
+    }, []);
     const finishClose = () => {
         if (closing && !closed.current) { closed.current = true; onClose(); }
     };
+    // Request the native layer handoff as soon as the portal exists. The DOM marker
+    // stays mounted for the whole exit, including exits owned by AnimatePresence.
+    useLayoutEffect(() => { flushNativeShellRoute(); }, []);
     useEffect(() => registerModalBack(close), [close]);
     const { t } = useTranslation();
     useEffect(() => {
@@ -94,16 +112,18 @@ export default function MobileSheet({
                     role="dialog"
                     aria-modal="true"
                     data-folia-keyboard-window="true"
+                    data-native-chrome-overlay="sheet"
                     aria-label={title}
                     className="ml-sheet"
                 >
-                    <header className="shrink-0" style={{ alignItems: subtitle ? 'flex-start' : 'center' }}>
-                        <div>
-                            <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>{title}</h2>
-                            {subtitle && <p style={{ fontSize: 12, opacity: 0.72, margin: '4px 0 0' }}>{subtitle}</p>}
+                    <header className="shrink-0" style={{ alignItems: 'center', gap: 12 }}>
+                        {image ? <img src={image} alt="" width={52} height={52} loading="lazy" style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 10, flexShrink: 0 }} /> : null}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                            <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', overflowWrap: 'anywhere' }}>{title}</h2>
+                            {subtitle && <p style={{ fontSize: 12, opacity: 0.72, margin: '4px 0 0', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>{subtitle}</p>}
                         </div>
-                        <button className="ml-icon" style={{ minWidth: 48, minHeight: 48 }} aria-label={t('mobileLibrary.close')} onClick={close}>
-                            <X />
+                        <button className="ml-icon" style={{ minWidth: 48, minHeight: 48 }} aria-label={onBack ? t('mobileLibrary.back', { defaultValue: '返回' }) : t('mobileLibrary.close')} onClick={close}>
+                            {onBack ? <ChevronLeft /> : <X />}
                         </button>
                     </header>
                     {footer ? (

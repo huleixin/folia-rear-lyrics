@@ -19,7 +19,7 @@ import type { RearLyricsStatus } from '@/services/rearLyricsControl';
 // test/unit/settings/mobileSettings.test.ts
 // DOM/action tests only: jsdom does not measure WebView layout, system bars or scrolling performance.
 const bridge = vi.hoisted(() => ({ getRearLyricsStatus: vi.fn(), startRearLyrics: vi.fn(), returnFromRearLyrics: vi.fn(), setRearCoverSleep: vi.fn() }));
-vi.mock('@/services/rearLyricsControl', () => ({ canUseRearLyrics: () => true, rearLyricsPlugin: () => bridge, rememberRearControlStatus: vi.fn() }));
+vi.mock('@/services/rearLyricsControl', () => ({ canUseRearLyrics: () => true, rearLyricsPlugin: () => bridge, rememberRearControlStatus: vi.fn(), cachedSettingsDeviceCapabilities: () => null, refreshSettingsDeviceCapabilities: async () => null }));
 vi.mock('@/services/androidPhoneLayout', () => ({
     applyAndroidPhoneFit: vi.fn(), syncAndroidPhoneFitNative: vi.fn(), readStoredAndroidPhoneFit: () => false,
     readStoredAndroidPhoneFitOrientation: () => 'portrait', writeStoredAndroidPhoneFit: vi.fn(), writeStoredAndroidPhoneFitOrientation: vi.fn(),
@@ -171,23 +171,32 @@ describe('mobile options navigation and existing controls', () => {
         await act(async () => render(true)); expect(host.querySelector<HTMLElement>('.ty-settings-home')!.scrollTop).toBe(460);
     });
     it('updates the original immersive preference without a duplicate display shortcut', async () => {
-        await act(async () => root.render(h(AndroidImmersiveSetting, { isDaylight: false, settingsCardClass: '', compact: true })));
-        const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-        act(() => toggle.click());
+        await act(async () => root.render(h(AndroidImmersiveSetting, { isDaylight: false })));
+        const select = host.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+        act(() => select.click());
+        const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+        expect(choices.map(o => o.textContent?.trim())).toEqual(['智能显隐（默认）', '始终显示']);
+        act(() => choices[0].click());
         expect(useAndroidLayoutSettingsStore.getState().immersiveModeEnabled).toBe(true);
         expect(storage.get('folia_android_immersive_mode')).toBe('true');
-        expect(toggle.getAttribute('aria-checked')).toBe('true');
-        const thumb = toggle.firstElementChild!;
-        expect(thumb.className).toBe('ty-settings-switch-thumb');
-        expect(thumb.className).not.toMatch(/translate-x/);
+        expect(select.getAttribute('aria-label')).toBe('底部控制栏');
         expect(host.querySelector('.ty-immersive-link')).toBeNull();
-        expect(host.textContent).toContain('歌词舞台自动隐藏');
-        act(() => toggle.click()); expect(storage.get('folia_android_immersive_mode')).toBe('false');
+        expect(host.textContent).toContain('智能显隐');
+        act(() => select.click());
+        act(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(o => o.textContent?.includes('始终显示'))!.click());
+        expect(storage.get('folia_android_immersive_mode')).toBe('false');
     });
     it('removes the unused daylight control from the phone secondary view', () => {
         const onSetDaylightPreference = vi.fn();
         act(() => root.render(h(SettingsSectionHeader, { compact: true, title: '视觉设置', description: '设置', showDaylightToggle: true, isDaylight: false, onSetDaylightPreference, daylightLabel: '日间模式', utilityGhostButtonClass: '' })));
         expect(host.querySelector('h2')).toBeNull();
         expect(host.querySelector('button')).toBeNull(); expect(onSetDaylightPreference).not.toHaveBeenCalled();
+    });
+    it.each([['android', true], ['web', false]])('initializes smart controls on %s only for Android', async (platform, expected) => {
+        vi.stubGlobal('Capacitor', { getPlatform: () => platform });
+        vi.resetModules();
+        const { useAndroidLayoutSettingsStore: freshStore } = await import('@/stores/useAndroidLayoutSettingsStore');
+        expect(freshStore.getState().immersiveModeEnabled).toBe(expected);
+        expect(storage.get('folia_android_immersive_mode')).toBe(expected ? 'true' : undefined);
     });
 });

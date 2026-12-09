@@ -24,10 +24,10 @@ internal class NativeShellCache(context: Context) {
         }
         fun preparePage(value:JSONObject):NativeCachedPresentation? {
             val model=value.optJSONObject("model")?:return null;val id=value.optString("id")
-            val blocks=model.optJSONArray("sections")
-            if((0 until (blocks?.length()?:0)).any{blocks!!.getJSONObject(it).optInt("offset")>0})return null
             // Never persist form documents, typed credentials or search queries.
             if(id!="home"&&!(id=="settings"&&model.optString("key")=="settings:index"))return null
+            val blocks=model.optJSONArray("sections")
+            if((0 until (blocks?.length()?:0)).any{blocks!!.getJSONObject(it).optInt("offset")>0})return null
             return snapshot(if(id=="home"&&model.optString("key").startsWith("library:"))"library"else id,model)
         }
         fun prepareChrome(value:JSONObject):NativeCachedPresentation? {

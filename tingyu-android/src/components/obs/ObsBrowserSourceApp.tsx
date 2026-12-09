@@ -1,3 +1,4 @@
+import {getStagePowerPolicy,setStagePowerMode} from '../../utils/stagePowerPolicy';
 import {buildRearAodTimeline} from '../../utils/rearAodTimeline';
 import {subscribeVisualizerLowPowerCadence,setVisualizerLowPowerDemand,invalidateVisualizerLowPower} from '../../utils/visualizerFrameChannel';
 import {reportRearAodFrames} from '../../services/rearAodDiagnostics';
@@ -7,7 +8,9 @@ import {useRearPreparing} from '../../services/rearPreparation';
 import {MotionConfig} from 'framer-motion';
 import { requestVisualizerAnimationFrame, cancelVisualizerAnimationFrame } from '../../utils/visualizerFrameChannel';
 import { useRearStageActive } from '../../hooks/useStageActivity';
+import { configureRearQuality } from '../../utils/stageQualityRuntime';
 import { setGlobalVisualizerFrameRate } from '../../utils/frameRateLimiter';
+import { rearStageLines } from '../../utils/rearStagePresentation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -140,7 +143,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                     if (signature === configSignatureRef.current) return;
                     configSignatureRef.current = signature;
                     setConfig(nextConfig);
-                    if (transport) setGlobalVisualizerFrameRate(nextConfig.visualizerFrameRate ?? 60);
+                    configureRearQuality(nextConfig); setGlobalVisualizerFrameRate(nextConfig.rearQuality === 'eco' ? 30 : nextConfig.visualizerFrameRate ?? 60);
                 },
                 clock: nextClock => {
                     clockRef.current = nextClock;
@@ -214,10 +217,25 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         return () => observer.disconnect();
     }, [config, onConfigured, surfaceActive]);
 
+    const displayLines = useMemo(() => {
+        const lines = config?.lyrics?.lines ?? NO_LYRIC_LINES;
+        return transport && config ? rearStageLines(config.visualizerMode, lines, config.lyrics?.isWordByWord) : lines;
+    }, [transport, config?.visualizerMode, config?.lyrics]);
     const aodTimeline=useMemo(()=>buildRearAodTimeline(config?.lyrics?.lines??[],config?.lyrics?.isWordByWord===true),[config?.lyrics]);
+    useEffect(() => {
+        if (transport) setStagePowerMode(aod ? 'AOD' : 'NORMAL');
+    }, [aod, transport]);
     useEffect(()=>{
         if(!aod||!surfaceActive)return;
-        const demand=()=>{const clock=monotonicClock.current;return aodTimeline(clock.time+(clock.playing?Math.max(0,performance.now()-clock.at)/1000*clock.speed:0),clock.speed,clock.playing).delay;};
+        const demand=()=>{
+            const clock=monotonicClock.current;
+            const time=clock.time+(clock.playing?Math.max(0,performance.now()-clock.at)/1000*clock.speed:0);
+            const {delay}=aodTimeline(time,clock.speed,clock.playing);
+            if(!clock.playing || !transport || configRef.current?.staticMode) return delay;
+            // A stage can animate between lyric boundaries even while the current row is static.
+            const frameGap=1000/getStagePowerPolicy().fps;
+            return Math.min(delay ?? frameGap,frameGap);
+        };
         updateStats.current={count:0,at:performance.now()};
         const report=(trigger:Parameters<typeof reportRearAodFrames>[0],change?:RearAodCadenceChange)=>{
             const anchor=monotonicClock.current;
@@ -226,10 +244,8 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         };
         setVisualizerLowPowerDemand(demand);report('state-change');
         const stopCadence=subscribeVisualizerLowPowerCadence(change=>report(change.reason==='recovered'?'cadence-up':'cadence-down',change));
-        const parent=window.parent;
-        if(parent!==window)parent.dispatchEvent(new CustomEvent('folia-rear-demand',{detail:demand}));
-        return()=>{stopCadence();setVisualizerLowPowerDemand(null);report('cancelled');if(parent!==window)parent.dispatchEvent(new CustomEvent('folia-rear-demand',{detail:null}));};
-    },[aod,surfaceActive,aodTimeline]);
+        return()=>{stopCadence();setVisualizerLowPowerDemand(null);report('cancelled');};
+    },[aod,surfaceActive,aodTimeline,transport]);
     useEffect(() => {
         if (!surfaceActive) return;
         let frameId = 0;
@@ -286,12 +302,12 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                 color: config.theme.primaryColor,
             }}
         >
-            <MotionConfig reducedMotion={aod?"always":"user"}>{surfaceActive && <VisualizerRenderer
+            <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>{surfaceActive && <VisualizerRenderer
                 mode={displayMode}
                 visualizerTunings={config.visualizerTunings}
                 currentTime={currentTime}
                 currentLineIndex={currentLineIndex}
-                lines={config.lyrics?.lines ?? NO_LYRIC_LINES}
+                lines={displayLines}
                 theme={config.theme}
                 subtitleTheme={config.subtitleTheme}
                 isDaylight={config.isDaylight}
@@ -303,7 +319,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                 coverUrl={config.coverUrl}
                 showText={true}
                 seed={config.seed}
-                staticMode={config.staticMode||aod}
+                staticMode={config.staticMode||aod&&!transport}
                 paused={playbackState !== PlayerState.PLAYING}
                 visualizerOpacity={config.visualizerOpacity}
                 background={config.background}
@@ -318,6 +334,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                 hideTranslationSubtitle={config.hideTranslationSubtitle}
                 showSubtitleTranslation={config.showSubtitleTranslation ?? true}
                 subtitleContentMode={config.subtitleContentMode}
+                subtitleOverlayLayout={config.subtitleOverlayLayout}
                 cappellaCustomEmojiImages={config.cappellaCustomEmojiImages}
                 cappellaCustomAvatarImages={config.cappellaCustomAvatarImages}
                 monetPortraitImage={config.monetPortraitImage}

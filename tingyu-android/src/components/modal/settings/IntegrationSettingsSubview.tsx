@@ -10,7 +10,13 @@ import type { LyricApiStatus } from '../../../types/lyricApi';
 import { SettingsAnchor } from './navigation/SettingsAnchorContext';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { isCapacitorAndroid } from '../../../platform/runtime';
-import { getColorOsLyricsSupport } from '../../../platform/foliaColorOsLyrics';
+import {
+    getColorOsLyricsStatus,
+    getColorOsLyricsSupport,
+    setColorOsLyricsEnabled,
+    type ColorOsLyricStatusSnapshot,
+    type ColorOsLyricsSupport,
+} from '../../../platform/foliaColorOsLyrics';
 
 // src/components/modal/settings/IntegrationSettingsSubview.tsx
 // Retain the host prop contract; only Navidrome and Android system lyrics have visible settings.
@@ -94,39 +100,102 @@ const IntegrationSettingsSubview: React.FC<IntegrationSettingsSubviewProps> = ({
     const {navidromeCanRestorePreset,navidromeConfigured,navidromeEnabled,navidromeRestoreFailed,navidromeRestoring,navidromePassword,navidromeServerProfile,navidromeTestStatus,navidromeUrl,navidromeUsername,navidromeUsesPreset,onClearNavidrome,onRestoreNavidromePreset,onToggleNavidrome,setNavidromePassword,setNavidromeUrl,setNavidromeUsername,testNavidromeConnection}=navidrome;
     const {t}=useTranslation();
     const isAndroid=isCapacitorAndroid();
-    const [colorOsSupport,setColorOsSupport]=useState<{supported:boolean;colorOsMajor:number}|null>(null);
-    useEffect(()=>{if(!isAndroid)return;let active=true;void getColorOsLyricsSupport().then(value=>{if(active)setColorOsSupport(value);}).catch(()=>{});return()=>{active=false};},[isAndroid]);
+    const [colorOsSupport,setColorOsSupport]=useState<ColorOsLyricsSupport|null>(null);
+    const [colorOsStatus,setColorOsStatus]=useState<ColorOsLyricStatusSnapshot|null>(null);
+    const [colorOsSaving,setColorOsSaving]=useState(false);
+    useEffect(()=>{
+        if(!isAndroid)return;
+        let active=true;
+        void Promise.all([getColorOsLyricsSupport(), getColorOsLyricsStatus()])
+            .then(([support, status])=>{
+                if(!active)return;
+                setColorOsSupport(support);
+                setColorOsStatus(status);
+            }).catch(()=>{});
+        return()=>{active=false};
+    },[isAndroid]);
+    const colorOsEnabled = colorOsStatus?.enabled ?? colorOsSupport?.enabled ?? true;
+    const toggleColorOsLyrics = async () => {
+        if (colorOsSaving) return;
+        const target = !colorOsEnabled;
+        setColorOsSaving(true);
+        try {
+            const actual = await setColorOsLyricsEnabled(target);
+            setColorOsSupport(prev => prev ? { ...prev, enabled: actual } : prev);
+            const nextStatus = await getColorOsLyricsStatus();
+            if (nextStatus) setColorOsStatus(nextStatus);
+        } finally {
+            setColorOsSaving(false);
+        }
+    };
     const navidromeExtensionCount=navidromeServerProfile?.openSubsonicExtensions.length??0;
     const navidromeFolderCount=navidromeServerProfile?.musicFolders.length??0;
     const navidromeServerLabel=navidromeServerProfile?.serverVersion||navidromeServerProfile?.serverType||t('navidrome.serverProfileUnavailable');
     return (<>
-        <SourceExtensionSettings/>
+        <div data-settings-anchor="sourceExtensions"><SourceExtensionSettings/></div>
             {isAndroid && (
-                <SettingsAnchor anchorId="colorOsLyrics" label={t('options.colorOsLyrics') || 'ColorOS lock-screen lyrics'} nativeLayout={{"kind":"column"}}>
-                    <SettingsSectionHeading icon={Activity} label={t('options.colorOsLyrics') || 'ColorOS lock-screen lyrics'} />
+                <SettingsAnchor anchorId="colorOsLyrics" label={t('options.colorOsLyrics') || 'ColorOS / System lyrics'} nativeLayout={{"kind":"column"}}>
+                    <SettingsSectionHeading icon={Activity} label={t('options.colorOsLyrics') || 'ColorOS / System lyrics'} />
                     <div className={`p-4 rounded-xl border space-y-4 ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true,"gap":16,"padding":[16,16,16,16]}' data-settings-layout="card">
-                        <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
-                            <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                {t('options.colorOsLyrics') || 'ColorOS lock-screen lyrics'}
+                        <div className="flex items-start justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
+                            <div className="space-y-1 min-w-0" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
+                                <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
+                                    {t('options.colorOsLyrics') || 'ColorOS / System lyrics'}
+                                </div>
+                                <div className="text-[11px] opacity-60 max-w-[360px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
+                                    {t('options.colorOsLyricsDesc') || 'Write standard lyricInfo metadata into the active system MediaSession for ColorOS lock-screen / AOD / Fluid Cloud or compatible third-party consumers.'}
+                                </div>
                             </div>
-                            <div className="text-[10px] opacity-40 max-w-[360px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":10,"tone":"muted"}' data-settings-layout="column">
-                                {t('options.colorOsLyricsDesc') || 'Publish lyrics to the native lock-screen / AOD lyric page. Enabled only when ColorOS 16+ is detected.'}
-                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={colorOsEnabled}
+                                aria-label={t('options.colorOsLyrics') || 'ColorOS / System lyrics'}
+                                disabled={colorOsSaving}
+                                onClick={() => void toggleColorOsLyrics()}
+                                className={`w-12 h-6 rounded-full p-1 transition-colors shrink-0 ${!colorOsEnabled ? toggleOffBackgroundClass : ''}`}
+                                style={{ backgroundColor: colorOsEnabled ? theme?.secondaryColor || 'rgba(114, 119, 134, 1)' : undefined }}
+                                data-settings-style='{"width":48,"height":24,"radius":64,"padding":[4,4,4,4]}'
+                                data-settings-layout="column"
+                                data-settings-swatch={colorOsEnabled ? theme?.secondaryColor || 'rgba(114, 119, 134, 1)' : undefined}
+                            >
+                                <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${colorOsEnabled ? 'translate-x-6' : 'translate-x-0'}`} data-settings-style='{"width":16,"height":16,"radius":64}' data-settings-layout="column" />
+                            </button>
                         </div>
-                        {colorOsSupport && (
-                            <div className="flex flex-wrap items-center gap-2" data-settings-style='{"align":"center","gap":8}' data-settings-layout="wrap">
-                                <span className={`px-2 py-1 rounded-full text-[10px] ${colorOsSupport.supported ? successBgColor : errorBgColor} ${colorOsSupport.supported ? successTextColor : errorTextColor}`} data-settings-style='{"radius":64,"font":10,"padding":[8,4,8,4]}' data-settings-layout="wrap">
-                                    {colorOsSupport.supported
-                                        ? `${t('options.colorOsLyricsActive') || 'Active'} · ColorOS ${colorOsSupport.colorOsMajor}`
-                                        : t('options.colorOsLyricsInactive') || 'Inactive'}
-                                </span>
-                                <span className="text-[10px] opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":10,"tone":"muted"}' data-settings-layout="wrap">
-                                    {colorOsSupport.supported
-                                        ? t('options.colorOsLyricsActiveDesc') || 'Lyrics are published to the system MediaSession.'
-                                        : t('options.colorOsLyricsInactiveDesc') || 'This device was not detected as ColorOS 16+, so this channel stays off.'}
-                                </span>
-                            </div>
-                        )}
+                        {colorOsSupport && (() => {
+                            const romNative = colorOsSupport.nativeColorOs === true;
+                            const romLabel = romNative
+                                ? (colorOsSupport.colorOsMajor > 0 ? `ColorOS ${colorOsSupport.colorOsMajor}` : 'ColorOS / OPlus')
+                                : t('options.colorOsLyricsInactive') || 'Non-ColorOS ROM';
+                            const romLine = romNative
+                                ? `系统识别：已识别 ${colorOsSupport.colorOsMajor > 0 ? `ColorOS ${colorOsSupport.colorOsMajor}` : 'OPlus / ColorOS'}`
+                                : '系统识别：非 ColorOS 原生系统（仍可向兼容 MediaSession lyricInfo 的系统/模块发布）';
+                            const pubState = colorOsStatus?.state ?? 'unknown';
+                            const sessionLine = !colorOsEnabled
+                                ? '发布状态：已由用户关闭（不会写入 MediaSession lyricInfo，不影响背屏歌词）'
+                                : pubState === 'ready'
+                                    ? '发布状态：已向 MediaSession 写入 lyricInfo（锁屏 / 息屏 / 系统胶囊是否渲染取决于系统消费端）'
+                                    : pubState === 'pending'
+                                        ? '发布状态：已开启 · 正在等待当前歌曲歌词时间轴'
+                                        : pubState === 'none'
+                                            ? '发布状态：已开启 · 当前歌曲暂无可用歌词时间轴'
+                                            : '发布状态：已开启 · 播放含时间轴的歌曲时自动写入 MediaSession lyricInfo';
+                            return (
+                                <div className="space-y-2 pt-2 border-t border-current/10" data-settings-style='{"gap":8,"divider":true,"padding":[0,8,0,0]}' data-settings-layout="column">
+                                    <div className="flex flex-wrap items-center gap-2" data-settings-style='{"align":"center","gap":8}' data-settings-layout="wrap">
+                                        <span className={`px-2 py-1 rounded-full text-[10px] ${colorOsEnabled && romNative ? successBgColor : errorBgColor} ${colorOsEnabled && romNative ? successTextColor : errorTextColor}`} data-settings-style='{"radius":64,"font":10,"padding":[8,4,8,4]}' data-settings-layout="wrap">
+                                            {colorOsEnabled ? `${t('options.colorOsLyricsActive') || 'Enabled'} · ${romLabel}` : '已关闭'}
+                                        </span>
+                                        <span className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="wrap">
+                                            {romLine}
+                                        </span>
+                                    </div>
+                                    <div className="text-[11px] opacity-60 leading-relaxed" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
+                                        {sessionLine}
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </div>
                 </SettingsAnchor>
             )}

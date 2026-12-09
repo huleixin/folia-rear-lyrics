@@ -1,85 +1,73 @@
-import type { Album, Artist, UnifiedSong } from '../../types';
-import type { ProviderCatalogEntityKind, ProviderCatalogRef } from '../../types/onlineMusic';
+import type { Album, Artist, SongResult, UnifiedSong } from '../../types';
+import type { MediaId, OnlineProviderId, ProviderCatalogRef } from '../../types/onlineMusic';
+import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 import { getOnlineMusicProvider } from './providerRegistry';
 
-// src/services/onlineMusic/catalogRefs.ts
-
 type CatalogTarget = Album | Artist;
+type EntityKind = 'album' | 'artist';
 
-const isMatchingRef = (
-    ref: ProviderCatalogRef | undefined,
-    providerId: string,
-    kind: ProviderCatalogEntityKind,
-): ref is ProviderCatalogRef => Boolean(
-    ref
-    && ref.providerId === providerId
-    && ref.kind === kind
-    && ref.id !== '',
+const validId = (id: MediaId): boolean => typeof id === 'number'
+    ? Number.isFinite(id) && id > 0
+    : typeof id === 'string' && Boolean(id.trim()) && id.trim() !== '0';
+
+const catalogFor = (providerId: OnlineProviderId, kind: EntityKind) => {
+    if (providerId === 'discovery' || providerId === 'recommendation') return null;
+    const provider = getOnlineMusicProvider(providerId);
+    const catalog = provider?.catalog;
+    return kind === 'album'
+        ? (provider?.capabilities.albums && catalog?.getAlbumTracks ? catalog : null)
+        : (provider?.capabilities.artists && catalog?.getArtistSongs ? catalog : null);
+};
+
+const explicitRef = (ref: ProviderCatalogRef | undefined, kind: EntityKind) => (
+    ref?.kind === kind && validId(ref.id) && catalogFor(ref.providerId, kind) ? ref : null
 );
 
-export const canResolveSongCatalogRef = (
-    song: UnifiedSong,
-    kind: 'album' | 'artist',
-    requested: CatalogTarget | null | undefined,
-): boolean => {
+export const resolveCollectionCatalogRef = (providerId: OnlineProviderId, kind: EntityKind,
+    id: MediaId, ref?: ProviderCatalogRef): ProviderCatalogRef | null => (
+    explicitRef(ref, kind) ?? (!ref && catalogFor(providerId, kind) && validId(id) ? { providerId, kind, id } : null)
+);
+
+const songProvider = (song: SongResult) => {
+    const source = getPlaybackSourceRef(song);
+    return source.kind === 'online' ? source : null;
+};
+
+export const canResolveSongCatalogRef = (song: SongResult, kind: EntityKind,
+    requested: CatalogTarget | null | undefined): boolean => {
     if (!requested) return false;
-    const sourceRef = song.sourceRef;
-    if (sourceRef?.kind !== 'online') return false;
-    if (isMatchingRef(requested.catalogRef, sourceRef.providerId, kind)) return true;
-
-    const catalog = getOnlineMusicProvider(sourceRef.providerId)?.catalog;
-    if (catalog?.canResolveSongCatalogRefs) return catalog.canResolveSongCatalogRefs(song);
-    if (catalog?.resolveSongCatalogRefs) return true;
-    return requested.id !== '';
+    const source = songProvider(song);
+    if (explicitRef(requested.catalogRef, kind)) return true;
+    const catalog = source && catalogFor(source.providerId, kind);
+    if (!catalog) return false;
+    if (catalog.canResolveSongCatalogRefs) return catalog.canResolveSongCatalogRefs(song as UnifiedSong);
+    return Boolean(catalog.resolveSongCatalogRefs || (!requested.catalogRef && validId(requested.id)));
 };
 
-const findResolvedTarget = (
-    song: UnifiedSong,
-    kind: 'album' | 'artist',
-    requested: CatalogTarget,
-    originalArtistIndex: number,
-): CatalogTarget | undefined => {
-    if (kind === 'album') return song.album;
-
-    const requestedName = requested.name.trim().toLocaleLowerCase();
-    return song.artists.find(artist => (
-        requestedName
-        && artist.name.trim().toLocaleLowerCase() === requestedName
-    )) ?? song.artists.find(artist => artist.id === requested.id)
-        ?? (originalArtistIndex >= 0 ? song.artists[originalArtistIndex] : undefined);
-};
-
-// Resolves a display entity to the canonical catalog id required by its online provider.
-export const resolveSongCatalogRef = async (
-    song: UnifiedSong,
-    kind: 'album' | 'artist',
-    requested: CatalogTarget | null | undefined,
-): Promise<ProviderCatalogRef | null> => {
+export const resolveSongCatalogRef = async (song: SongResult, kind: EntityKind,
+    requested: CatalogTarget | null | undefined): Promise<ProviderCatalogRef | null> => {
     if (!requested) return null;
-    const sourceRef = song.sourceRef;
-    if (sourceRef?.kind !== 'online') return null;
+    const explicit = explicitRef(requested.catalogRef, kind);
+    const source = songProvider(song);
+    if (explicit || !source) return explicit;
+    const catalog = catalogFor(source.providerId, kind);
+    if (!catalog) return null;
+    if (!catalog.resolveSongCatalogRefs) return explicit ?? (requested.catalogRef || !validId(requested.id)
+        ? null : { providerId: source.providerId, kind, id: requested.id });
 
-    const provider = getOnlineMusicProvider(sourceRef.providerId);
-    const resolver = provider?.catalog?.resolveSongCatalogRefs;
-    if (resolver) {
-        const originalArtistIndex = kind === 'artist'
-            ? song.artists.findIndex(artist => (
-                artist === requested
-                || artist.id === requested.id
-                || artist.name === requested.name
-            ))
-            : -1;
-        const resolvedSong = await resolver(song);
-        const resolvedTarget = findResolvedTarget(resolvedSong, kind, requested, originalArtistIndex);
-        return isMatchingRef(resolvedTarget?.catalogRef, sourceRef.providerId, kind)
-            ? resolvedTarget.catalogRef
-            : null;
+    const resolved = await catalog.resolveSongCatalogRefs({ ...song, sourceRef: source } as UnifiedSong);
+    const name = requested.name.trim().toLocaleLowerCase();
+    if (kind === 'album' && song.album && (requested === song.album ||
+        (requested.id === song.album.id && name === song.album.name.trim().toLocaleLowerCase()))) {
+        const ref = explicitRef(resolved.album?.catalogRef, kind);
+        return ref?.providerId === source.providerId ? ref : null;
     }
-
-    if (isMatchingRef(requested.catalogRef, sourceRef.providerId, kind)) {
-        return requested.catalogRef;
-    }
-
-    if (requested.id === '') return null;
-    return { providerId: sourceRef.providerId, kind, id: requested.id };
+    const targets = kind === 'album' ? [resolved.album] : resolved.artists;
+    // Only use this song's canonical metadata. A different artist at the same position is not a match.
+    const related = targets.filter(target => target && (
+        (validId(requested.id) && target.id === requested.id)
+        || (name && target.name.trim().toLocaleLowerCase() === name)
+    ));
+    const ref = related.length === 1 ? explicitRef(related[0]?.catalogRef, kind) : null;
+    return ref?.providerId === source.providerId ? ref : null;
 };

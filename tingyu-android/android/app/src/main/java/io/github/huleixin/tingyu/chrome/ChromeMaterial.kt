@@ -224,24 +224,32 @@ fun Modifier.chromeGlass(
     pressPoint: () -> Offset? = { null },
     exportedBackdrop: LayerBackdrop? = null,
     interfaceTheme: Boolean = true,
+    surfaceOverride: Color? = null,
+    highlightScale: Float = 1f,
+    ambientScale: Float = 1f,
 ): Modifier {
     val palette = if (interfaceTheme && light == LocalInterfacePalette.current.light) LocalInterfacePalette.current else InterfacePalette(light, "classic")
     val material = remember(spec,palette.style) { spec.interfaceMaterial(palette.style) }
     val reflection = palette.glassReflection
     val shape = RoundedCornerShape(radius)
-    // API 31 以下没有 RenderEffect / AGSL：这里明确降级为中性半透明底，不假装是玻璃。
-    if (Build.VERSION.SDK_INT < 31) return legacyChromeGlass(light, shape, material, surfaceFill, palette.glassFallback, reflection)
+    val clampedHighlightScale = highlightScale.coerceIn(0f, 1f)
+    val clampedAmbientScale = ambientScale.coerceIn(0f, 1f)
+    // API 31 以下没有 RenderEffect 模糊，走半透明表面与柔光描边 fallback。
+    if (Build.VERSION.SDK_INT < 31) {
+        return legacyChromeGlass(light, shape, material, surfaceFill, palette.glassFallback, reflection, surfaceOverride, clampedHighlightScale)
+    }
     val density = LocalDensity.current
     val blurPx = with(density) { spec.blur.toPx() }
     val lensHeightPx = with(density) { (spec.lensHeight * lensScale).toPx() }
     val lensAmountPx = with(density) { (spec.lensAmount * lensScale).toPx() }
-    // Animate the exact optical preset endpoint, including classic custom presets.
-    val surface by androidx.compose.animation.animateColorAsState(material.surface(light, surfaceFill),
+    // Animate the exact optical preset endpoint, including classic custom presets or stage overrides.
+    val surface by androidx.compose.animation.animateColorAsState(surfaceOverride ?: material.surface(light, surfaceFill),
         androidx.compose.animation.core.tween(if (LocalLiquidReduced.current) 0 else TingYuMotion.ThemeMs), label = "glass-surface")
     // 内阴影只做「下缘暗部」：光从上方来，玻璃越厚下缘越沉。上缘留给高光与环境反射。
     val innerColor = palette.opticalShadow.copy(alpha = if(light) .16f else .55f)
     // API<33 的 Highlight 会退化成均匀白描边，压暗一档，避免"毛玻璃外面画白线"。
-    val highlightAlpha = if (Build.VERSION.SDK_INT >= 33) spec.highlightAlpha else spec.highlightAlpha * .62f
+    val highlightAlpha = ((if (Build.VERSION.SDK_INT >= 33) spec.highlightAlpha else spec.highlightAlpha * .62f) * clampedHighlightScale).coerceIn(0f, 1f)
+    val ambientAlpha = (spec.ambientAlpha * clampedAmbientScale).coerceIn(0f, 1f)
     return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
@@ -258,7 +266,7 @@ fun Modifier.chromeGlass(
                 padding = blurPx
             }
         },
-        highlight = if (decorations) {
+        highlight = if (decorations && highlightAlpha > 0.001f) {
             {
                 Highlight(
                     width = spec.highlightWidth,
@@ -284,11 +292,11 @@ fun Modifier.chromeGlass(
             drawRect(surface)
             if (decorations) {
                 // ② 环境反射：上表面反射天光，顶部最亮、快速衰减，不做整片泛白。
-                if (spec.ambientAlpha > 0f) {
+                if (ambientAlpha > 0f) {
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0f to reflection.copy(alpha = spec.ambientAlpha),
-                            .34f to reflection.copy(alpha = spec.ambientAlpha * .30f),
+                            0f to reflection.copy(alpha = ambientAlpha),
+                            .34f to reflection.copy(alpha = ambientAlpha * .30f),
                             1f to Color.Transparent,
                         ),
                         blendMode = BlendMode.Plus,
@@ -325,11 +333,21 @@ internal fun ChromeGlassSpec.interfaceMaterial(style:String):ChromeGlassSpec {
 }
 
 /** API < 31 的降级底：中性半透明 + 一道柔光内缘（不是玻璃，也不再用品牌绿）。 */
-private fun Modifier.legacyChromeGlass(light: Boolean, shape: Shape, spec: ChromeGlassSpec, fill: Float, fallback: Color, reflection: Color): Modifier {
-    val surface = if (light) fallback.copy(alpha = (spec.fallbackLightAlpha * fill).coerceIn(0f, 1f))
+private fun Modifier.legacyChromeGlass(
+    light: Boolean,
+    shape: Shape,
+    spec: ChromeGlassSpec,
+    fill: Float,
+    fallback: Color,
+    reflection: Color,
+    surfaceOverride: Color? = null,
+    highlightScale: Float = 1f,
+): Modifier {
+    val surface = surfaceOverride ?: if (light) fallback.copy(alpha = (spec.fallbackLightAlpha * fill).coerceIn(0f, 1f))
     else fallback.copy(alpha = (spec.fallbackDarkAlpha * fill).coerceIn(0f, 1f))
+    val borderAlpha = (if (light) .26f else .15f) * highlightScale.coerceIn(0f, 1f)
     return background(surface, shape)
-        .border(.7.dp, reflection.copy(alpha = if (light) .26f else .15f), shape)
+        .border(.7.dp, reflection.copy(alpha = borderAlpha), shape)
 }
 
 fun Modifier.chromeInteraction(action: (String,Double)->Unit): Modifier = composed {

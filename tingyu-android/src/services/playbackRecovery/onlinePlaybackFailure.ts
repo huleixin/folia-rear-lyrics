@@ -128,6 +128,8 @@ export const classifyPlaybackError = (error: unknown, ctx: PlaybackFailureClassi
             attempts: details?.attempts,
             message: error.message,
             displayMessage: details?.userMessage,
+            qualityFallbackReason: details?.qualityFallbackReason,
+            requestedQualityCode: details?.requestedQualityCode,
             cause: error,
         });
     }

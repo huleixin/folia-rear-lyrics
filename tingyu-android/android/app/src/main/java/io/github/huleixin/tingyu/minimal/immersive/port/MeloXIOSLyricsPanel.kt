@@ -418,6 +418,7 @@ fun MeloXIOSLyricsPanel(
     // ★ 横屏专用字号系数（默认 1f = 不动）。横屏可视高度只有竖屏的一半，同一字号显得过大
     //   ⇒ 横屏传 <1 缩小。**只乘在读取 `lyricFontScale` 处**，不改用户设置里的全局字号。
     fontScaleMultiplier: Float = 1f,
+    spacingScaleMultiplier: Float = 1f,
     // ★ 横屏专用「上下边缘渐隐」高度（默认 0dp = 关闭 ⇒ 竖屏行为完全不变）。
     //   见 `MeloXLandscapeLyricsFadeTop` 的注释：取代「给浮层加底板 / 给歌词留空让位」。
     edgeFadeTop: Dp = 0.dp,
@@ -449,6 +450,8 @@ fun MeloXIOSLyricsPanel(
     //   ⚠ 传 **State 本体**：中间层（Scene）只转发、不读值。
     //   默认恒 false ⇒ 其它调用点（天际 / Eva / TextPV / Classic 外壳）行为完全不变。
     shellTransitioning: State<Boolean> = MeloXLyricsNeverTransitioning,
+    unsynchronizedHeaderInset: Dp = 0.dp,
+    unsynchronizedFooterInset: Dp = 0.dp,
 ) {
     val revealHeightPx = with(LocalDensity.current) { controlsRevealHeight.toPx() }
     val revealInteraction = rememberUpdatedState(onInterfaceInteraction)
@@ -479,8 +482,9 @@ fun MeloXIOSLyricsPanel(
         }
     }
     MeloXAppleMusicLyricsPanel(state, lyricsModifier, isInterfaceHidden, onInterfaceInteraction,
-        onInterfaceVisibilityChange, active, fontScaleMultiplier, edgeFadeTop, edgeFadeBottom,
-        focusPositionOverride, edgeFadeBottomTerminal, edgeBlurMax, scrubPositionMs, shellTransitioning)
+        onInterfaceVisibilityChange, active, fontScaleMultiplier, spacingScaleMultiplier,
+        edgeFadeTop, edgeFadeBottom, focusPositionOverride, edgeFadeBottomTerminal,
+        edgeBlurMax, scrubPositionMs, shellTransitioning, unsynchronizedHeaderInset, unsynchronizedFooterInset)
 }
 
 internal suspend fun PointerInputScope.detectPassThroughTap(onTap: () -> Unit) {
@@ -523,6 +527,7 @@ private fun MeloXAppleMusicLyricsPanel(
     onInterfaceVisibilityChange: (Boolean) -> Unit = {},
     active: Boolean = true,
     fontScaleMultiplier: Float = 1f,
+    spacingScaleMultiplier: Float = 1f,
     edgeFadeTop: Dp = 0.dp,
     edgeFadeBottom: Dp = 0.dp,
     focusPositionOverride: Float? = null,
@@ -532,8 +537,11 @@ private fun MeloXAppleMusicLyricsPanel(
     scrubPositionMs: Long? = null,
     // ★ 开 / 闭播放页的 morph 是否进行中。见 `MeloXIOSLyricsPanel` 同名参数的完整说明。
     shellTransitioning: State<Boolean> = MeloXLyricsNeverTransitioning,
+    unsynchronizedHeaderInset: Dp = 0.dp,
+    unsynchronizedFooterInset: Dp = 0.dp,
 ) {
     // 在循环里读取最新值（LaunchedEffect 不会因它变化而重起），用 state holder 承载。
+    val tabletLyrics = rememberMeloXWindowInfo().supportsPlayerTwoPane
     val scrubPositionMsState = rememberUpdatedState(scrubPositionMs)
     // ★ 拖动进度条期间的「扁平预览」进度（2026-10-19 用户要求）：
     //   1 ⇒ 取消未播放歌词的模糊 / 缩放层级，整篇同层清晰、当前时间点那一行高亮；
@@ -572,7 +580,7 @@ private fun MeloXAppleMusicLyricsPanel(
     val renderedDocument = document
     val lines = renderedDocument?.lines.orEmpty()
     if (renderedDocument?.isUnsynchronized == true) {
-        MeloXUnsynchronizedLyrics(lines, modifier)
+        MeloXUnsynchronizedLyrics(lines, modifier, unsynchronizedHeaderInset, unsynchronizedFooterInset)
         return
     }
     val hasSyllableSync = remember(renderedDocument) { lines.any { it.syllables.isNotEmpty() } }
@@ -863,7 +871,7 @@ private fun MeloXAppleMusicLyricsPanel(
     // ★ 横屏系数只乘在这一处：下面所有字号 / 行高 / 注释尺寸都以这个局部变量为基准，
     //   所以一处即可整体等比缩小（竖屏 multiplier = 1f ⇒ 行为完全不变）。
     val lyricFontScale = MeloXSettingsRuntime.lyricFontScale * fontScaleMultiplier
-    val lyricSpacingScale = MeloXSettingsRuntime.lyricSpacingScale
+    val lyricSpacingScale = MeloXSettingsRuntime.lyricSpacingScale * spacingScaleMultiplier
     val lineSpacingPx = with(density) { (UpstreamLyrics.LINE_SPACING_DP * lyricSpacingScale).dp.toPx() }
     val primaryHeightPx = with(density) { (UpstreamLyrics.LINE_HEIGHT_SP * lyricFontScale).sp.toPx() }
     val annotationFontPx = with(density) {
@@ -1549,7 +1557,7 @@ private fun MeloXAppleMusicLyricsPanel(
                         // scale≈1.0，吸附到精确 1.0 ⇒ 去掉每帧 saveLayer / 图层重建；其余行
                         // 按台阶量化，使同台阶内不触发逐行 recomposition。台阶在 34sp 文字上
                         // 不可辨，过渡观感逐字节一致。滚动位移 visualOffset 保持连续（平滑）。
-                        val quantizedRowAlpha = meloxQuantizeRowAlpha(rowAlpha)
+                        val quantizedRowAlpha = meloxQuantizeRowAlpha(if (tabletLyrics) maxOf(rowAlpha, .58f * disappearAlpha) else rowAlpha)
                         val quantizedScale = meloxQuantizeLayerScale(scale)
 
                         if (showsInterlude) {
@@ -1586,9 +1594,9 @@ private fun MeloXAppleMusicLyricsPanel(
                             //   `focusBlur` 已经在 `smoothBlurDp` 里取过 `max`，而下游只做
                             //   `max(distanceBlurDp, focusBlurDp, edgeBlurDp)`，所以这里
                             //   `focusBlurDp = 0f` 不会丢信息 —— 反而避免把未平滑的值叠回去。
-                            distanceBlurDp = smoothBlurDp,
+                            distanceBlurDp = if (tabletLyrics) minOf(smoothBlurDp, .6f) else smoothBlurDp,
                             focusBlurDp = 0f,
-                            edgeBlurDp = edgeBlur,
+                            edgeBlurDp = if (tabletLyrics) 0f else edgeBlur,
                             renderingQuality = renderingQuality,
                             showTranslation = MeloXSettingsRuntime.showLyricTranslation &&
                                 !line.translation.isNullOrBlank(),

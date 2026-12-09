@@ -1,0 +1,10 @@
+html,body,#root{background:transparent!important;width:100%;height:100%;margin:0;overflow:hidden}.theme-slot,.theme-frozen{position:absolute;inset:0;width:100%;height:100%}.theme-frozen{z-index:90;pointer-events:none}#theme-standby{position:fixed;inset:0;display:grid;place-items:center;background:transparent;color:#b6c8c0;font:14px system-ui}html[data-theme-suspended="true"] *,html[data-theme-suspended="true"] *::before,html[data-theme-suspended="true"] *::after{animation-play-state:paused!important}
+
+html[data-stage-power="AOD"]{background:#000!important}
+html[data-stage-power="AOD"] [data-stage-background]{opacity:.55}
+html[data-stage-power="AOD"] main{transform:translate(var(--aod-x,0px),var(--aod-y,0px))}
+html[data-stage-power="DEEP_SLEEP"] *,html[data-stage-power="DEEP_SLEEP"] *::before,html[data-stage-power="DEEP_SLEEP"] *::after{animation-play-state:paused!important;transition:none!important}
+html[data-theme-resync="true"] *{transition:none!important;animation-play-state:paused!important}
+
+/* Compositor-only wallpaper loops cannot share the JS frame channel; freeze those, keeping lyric animation intact. */
+html[data-stage-power="AOD"] [data-stage-background] *,html[data-stage-power="AOD"] [data-stage-background] *::before,html[data-stage-power="AOD"] [data-stage-background] *::after{animation-play-state:paused!important;transition:none!important}

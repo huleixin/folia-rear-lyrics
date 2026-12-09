@@ -1,6 +1,5 @@
 import type { LocalSong, ReplayGainMode, SongResult } from '../types';
-import { calculateReplayGain } from '../utils/replayGain';
-import { resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
+import { calculateReplayGain, resolveSongReplayGainInfo } from '../utils/replayGain';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { getTrackProfile } from './automix/profileService';
 import { planForMode } from './automix/transitionStrategy';
@@ -14,11 +13,7 @@ import { getPrefetchedData } from './prefetchService';
 // Use the same gain calculator and transition planner as the Web Audio executor.
 export function nativeReplayGain(song: SongResult | null | undefined, mode: ReplayGainMode, localSong?: LocalSong): number {
     if (!song) return 1;
-    const local = (localSong ?? song) as { replayGain?: number; replayGainTrackGain?: number; replayGainAlbumGain?: number; replayGainTrackPeak?: number; replayGainAlbumPeak?: number };
-    const gain = resolveNavidromePlaybackCarrier(song)?.navidromeData.replayGain ?? (typeof song.replayGain === 'object' ? song.replayGain : undefined) ?? {
-        trackGain: local.replayGainTrackGain ?? (typeof local.replayGain === 'number' ? local.replayGain : undefined), albumGain: local.replayGainAlbumGain,
-        trackPeak: local.replayGainTrackPeak, albumPeak: local.replayGainAlbumPeak,
-    };
+    const gain = resolveSongReplayGainInfo(song, localSong);
     return calculateReplayGain(gain, mode).linearGain;
 }
 

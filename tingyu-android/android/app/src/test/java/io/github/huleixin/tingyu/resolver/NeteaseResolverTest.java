@@ -23,6 +23,15 @@ import io.github.huleixin.tingyu.playback.SourceRouting;
  * 音质降级链、试听兜底、登录态缺失时的如实报告，以及注册表路由（netease-original 归网易云解析器）。
  */
 public class NeteaseResolverTest {
+    @Test public void v1SendsTheExactLevelAndItsSupportedEncoding() {
+        String v1 = "/api/song/enhance/player/url/v1";
+        for (String level : new String[]{"hires", "lossless", "exhigh", "standard"}) {
+            Map<String, Object> payload = NeteaseResolver.songUrlPayload("42", level, v1, Map.of());
+            assertEquals(level, payload.get("level"));
+            assertEquals(level.equals("hires") || level.equals("lossless") ? "flac" : "mp3", payload.get("encodeType"));
+            assertFalse(payload.containsKey("br"));
+        }
+    }
 
     @After
     public void tearDown() {

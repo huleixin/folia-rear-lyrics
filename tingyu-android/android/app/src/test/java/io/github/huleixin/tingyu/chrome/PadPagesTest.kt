@@ -87,7 +87,13 @@ class PadPagesTest {
         assertEquals("large cover centered in left player pane",root.width/2.3f/2f,cover.center.x,2f)
         compose.onAllNodesWithText("陪我看日出").assertCountEquals(1)
         compose.onNodeWithText("雨过了就有路").assertExists()
-        compose.onNodeWithContentDescription("打开完整歌词舞台").performClick();assertEquals("full-stage",events.last())
+        val stageButton = compose.onNodeWithContentDescription("歌词舞台")
+        val stageBounds = stageButton.fetchSemanticsNode().boundsInRoot
+        val stageText = compose.onNodeWithText("歌词舞台", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("stage label stays on one horizontal line", stageText.width > stageText.height * 2.5f)
+        assertEquals("stage label vertically centered", stageBounds.center.y, stageText.center.y, 2f)
+        assertTrue("stage touch target keeps at least 48dp height", stageBounds.height >= 48f)
+        stageButton.performClick();assertEquals("full-stage",events.last())
         compose.onNodeWithContentDescription("更多").performTouchInput{click()}
         compose.mainClock.advanceTimeBy(1000)
         val more=compose.onNodeWithContentDescription("更多").fetchSemanticsNode().boundsInRoot

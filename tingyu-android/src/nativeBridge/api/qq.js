@@ -82,15 +82,23 @@ const QQ_SMARTBOX_URL = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg';
 
 function normalizeQualityPreference(value) {
   const raw = String(value || '').toLowerCase().trim();
-  if (['jymaster', 'master', 'studio', 'svip', 'highest'].includes(raw)) return 'jymaster';
-  if (['hires', 'hi-res', 'highres', 'zhenyin', 'spatial'].includes(raw)) return 'hires';
-  if (['lossless', 'flac', 'sq'].includes(raw)) return 'lossless';
-  if (['exhigh', 'high', '320', '320k', 'hq'].includes(raw)) return 'exhigh';
-  if (['standard', 'normal', '128', '128k', 'std'].includes(raw)) return 'standard';
+  if (['jymaster', 'master', 'studio', 'svip', 'highest', 'ai00'].includes(raw)) return 'master';
+  if (['atmos_master', 'zhenpin_atmos', 'q001'].includes(raw)) return 'atmos_master';
+  if (['qq_premium', 'q000'].includes(raw)) return 'qq_premium';
+  if (['dolby', 'd004', 'd00a', 'dl00', 'atmos'].includes(raw)) return 'dolby';
+  if (['hires', 'hi-res', 'highres', 'zhenyin', 'spatial', 'rs01'].includes(raw)) return 'hires';
+  if (['lossless', 'flac', 'sq', 'f000'].includes(raw)) return 'lossless';
+  if (['exhigh', 'high', '320', '320k', 'hq', 'm800'].includes(raw)) return 'exhigh';
+  if (['standard', 'normal', '128', '128k', 'std', 'm500'].includes(raw)) return 'standard';
   return 'hires';
 }
 
 const QQ_QUALITY_CANDIDATE_TEMPLATES = [
+  { prefix: 'AI00', ext: '.flac', level: 'master', label: '臻品母带' },
+  { prefix: 'Q000', ext: '.flac', level: 'qq_premium', label: '臻品音质' },
+  { prefix: 'Q001', ext: '.flac', level: 'atmos_master', label: '臻品全景声 5.1' },
+  { prefix: 'D004', ext: '.mp4', level: 'dolby', label: '杜比全景声' },
+  { prefix: 'D00A', ext: '.mp4', level: 'dolby', label: '杜比全景声' },
   { prefix: 'RS01', ext: '.flac', level: 'hires', label: 'Hi-Res FLAC' },
   { prefix: 'F000', ext: '.flac', level: 'lossless', label: '无损 FLAC' },
   { prefix: 'M800', ext: '.mp3', level: 'exhigh', label: '320k MP3' },
@@ -98,11 +106,19 @@ const QQ_QUALITY_CANDIDATE_TEMPLATES = [
   { prefix: 'C400', ext: '.m4a', level: 'aac', label: 'AAC/M4A' },
 ];
 
+const QQ_LINEAR_LEVELS = new Set(['master', 'hires', 'lossless', 'exhigh', 'standard', 'aac']);
+
 function qualityCandidatesFrom(target, candidates) {
   target = normalizeQualityPreference(target);
-  let start = candidates.findIndex((item) => item.level === target);
+  const linear = candidates.filter((item) => QQ_LINEAR_LEVELS.has(item.level));
+  if (target === 'atmos_master' || target === 'dolby' || target === 'qq_premium') {
+    const special = candidates.filter((item) => item.level === target);
+    const fallback = linear.filter((item) => item.level !== 'master');
+    return [...special, ...fallback];
+  }
+  let start = linear.findIndex((item) => item.level === target);
   if (start < 0) start = 0;
-  return candidates.slice(start);
+  return linear.slice(start);
 }
 
 function playbackRestriction(provider, category, message, action, extra) {
@@ -596,16 +612,29 @@ export async function handleQQSmartbox(keyword, limit) {
 
 async function qqSongDetail(mid, fallback, cookieHeader, options = {}) {
   if (!mid) return fallback;
+  return mapQQTrack(await qqSongDetailTrack(mid, cookieHeader, options), fallback);
+}
+
+/**
+ * `/getSongInfo` 的原始 `track_info`：歌单补 mid、歌手/专辑跳转解析都读这套字段。
+ *
+ * 桥以前把 `qqSongDetail` 的扁平结果（`album` 是字符串、没有 `singer`、`songid` 被换成 mid）
+ * 当成上游 `track_info` 交给客户端。`normalizeQqSong` 是照上游原始结构写的，于是专辑名会读成空、
+ * 数字 songid 也会变成字符串 mid。这里回原样，别让桥自己再造一份形状。
+ */
+export async function qqSongDetailTrack(mid, cookieHeader, options = {}) {
+  const songmid = String(mid || '').trim();
+  if (!songmid) return null;
   const json = await qqMusicRequest({
     comm: { ct: 24, cv: 0 },
     songinfo: {
       module: 'music.pf_song_detail_svr',
       method: 'get_song_detail_yqq',
-      param: { song_mid: mid },
+      param: { song_mid: songmid },
     },
   }, cookieHeader, undefined, options);
-  const data = json && json.songinfo && json.songinfo.data;
-  return mapQQTrack(data && data.track_info, fallback);
+  const track = json && json.songinfo && json.songinfo.data && json.songinfo.data.track_info;
+  return track && typeof track === 'object' ? track : null;
 }
 
 function mapQQComment(raw) {
@@ -820,7 +849,7 @@ export async function handleQQSearch(keywords, limit, cookieHeader, page) {
   });
 }
 
-export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHeader) {
+export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHeader, exactQuality = false) {
   const songmid = String(mid || '').trim();
   if (!songmid) return { provider: 'qq', url: '', error: 'MISSING_MID', message: 'Missing QQ song mid' };
   const guid = String(10000000 + Math.floor(Math.random() * 90000000));
@@ -843,12 +872,15 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
   }
   const requestedQuality = normalizeQualityPreference(qualityPreference);
   const mediaIds = [];
+  fileMediaMid = String(detailMeta?.mediaMid || fileMediaMid).trim();
   if (fileMediaMid) mediaIds.push(fileMediaMid);
   if (songmid && !mediaIds.includes(songmid)) mediaIds.push(songmid);
-  const fileCandidates = mediaIds.flatMap((mediaId) =>
-    qualityCandidatesFrom(requestedQuality, QQ_QUALITY_CANDIDATE_TEMPLATES)
-      .map((item) => ({ ...item, mediaId, filename: item.prefix + mediaId + item.ext })),
-  );
+  const fileCandidates = qualityCandidatesFrom(requestedQuality, QQ_QUALITY_CANDIDATE_TEMPLATES)
+    .filter(item => !exactQuality || item.level === requestedQuality || (requestedQuality === 'standard' && item.level === 'aac'))
+    .flatMap(item => mediaIds.flatMap(mediaId => {
+      const suffixes = ['D004', 'Q001', 'Q000'].includes(item.prefix) ? [mediaId + mediaId, mediaId] : [mediaId];
+      return suffixes.map(suffix => ({ ...item, mediaId, filename: item.prefix + suffix + item.ext }));
+    }));
   const filenames = fileCandidates.map((item) => item.filename);
   const param = {
     guid,
@@ -865,32 +897,57 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
     comm,
     req_0: { module: 'vkey.GetVkeyServer', method: 'CgiGetVkey', param },
   };
-  const readVkey = (response) => {
+  const readVkey = (response, candidates = fileCandidates) => {
     const rows = response && response.req_0 && response.req_0.data && Array.isArray(response.req_0.data.midurlinfo)
       ? response.req_0.data.midurlinfo
       : [];
-    return { data: response && response.req_0 && response.req_0.data, rows, info: rows.find((item) => item && item.purl) || rows[0] };
+    const info = candidates.map(candidate => rows.find(row => row?.purl && row.filename === candidate.filename)).find(Boolean);
+    return { data: response && response.req_0 && response.req_0.data, rows, info };
   };
   let json = await qqMusicRequest(vkeyPayload, cookieHeader);
   let { data, rows: infos, info } = readVkey(json);
   let purl = info && info.purl;
   let vkeyShape = 'web';
+  const target = fileCandidates.filter(item => item.level === requestedQuality || (requestedQuality === 'standard' && item.level === 'aac'));
+  const targetNames = new Set(target.map(item => item.filename));
+  const requestedQualityCode = [...new Set(target.map(item => item.filename.slice(0, 4)))].join('/');
+  const targetRows = rows => rows.filter(row => targetNames.has(row?.filename));
+  const refusal = row => Number(row?.result || row?.code || row?.errtype);
+  const rowMessage = row => String(row?.msg || row?.tips || row?.errmsg || row?.message || '');
+  const explicitlyDenied = rows => Boolean(uin !== '0' && playbackKey && rows.some(row =>
+    !row.purl && /(?:当前账号|你的账号|您的账号).{0,16}(?:无|没有|不具备).{0,10}(?:音质|权限)|(?:当前|该)音质.{0,16}(?:未开通|无权|权限不足)/.test(rowMessage(row))));
+  const fileInfo = detailMeta?.file;
+  const catalogSize = requestedQuality === 'hires' ? fileInfo?.size_hires
+      : requestedQuality === 'dolby' ? fileInfo?.size_dolby : undefined;
+  const noTrack = catalogSize === 0 || catalogSize === '0';
+  const advanced = ['master', 'atmos_master', 'dolby', 'hires', 'qq_premium'].includes(requestedQuality);
+  const primaryTargetRows = targetRows(infos);
+  let targetResult = primaryTargetRows;
+  let secondaryFailed = false;
   // 与写入同一个教训：QQ 的 musicu 模块在 web 身份下可能拿不到 vkey（purl 为空）。
   // 现场：8 首 QQ 歌全部 not-playable，而 music_play 本身的 code 是 200 —— 就是 purl 空。
   // 换成实测可用的 android 身份（设备 + QIMEI + uid/sid 会话）并带上 g_tk 再试一次。
-  if (!purl) {
+  if ((exactQuality || advanced || !purl) && !targetNames.has(info?.filename)
+      && !explicitlyDenied(primaryTargetRows) && (!noTrack || !purl)) {
     try {
       const device = await getQQRadioDevice();
       await ensureQQQimei(device);
       await ensureQQAndroidSession(device);
       const { candidates } = qqRadioLoginTypes(cookieHeader);
+      // Keep a usable lower tier while asking the secondary route for the exact target.
+      const retryFiles = purl ? target : fileCandidates;
+      const retryParam = {
+        ...param, filename: retryFiles.map(item => item.filename),
+        songmid: retryFiles.map(() => songmid), songtype: retryFiles.map(() => 0),
+      };
       const androidJson = await qqMusicRequest(
-        { comm: buildQQRadioComm(cookieHeader, device, candidates[0]), req_0: vkeyPayload.req_0 },
+        { comm: buildQQRadioComm(cookieHeader, device, candidates[0]), req_0: { ...vkeyPayload.req_0, param: retryParam } },
         buildQQRadioCookie(cookieHeader),
         QQ_MUSICU_UA,
         { gTk: qqGtk(cookieHeader) },
       );
-      const fallback = readVkey(androidJson);
+      const fallback = readVkey(androidJson, retryFiles);
+      targetResult = [...primaryTargetRows, ...targetRows(fallback.rows)];
       if (fallback.info && fallback.info.purl) {
         json = androidJson;
         data = fallback.data;
@@ -899,7 +956,7 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
         purl = fallback.info.purl;
         vkeyShape = 'android';
       }
-    } catch (_) {}
+    } catch (_) { secondaryFailed = true; }
   }
   noteLibraryStep('qq', 'song-url:vkey', {
     shape: vkeyShape,
@@ -907,19 +964,33 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
     rows: infos.length,
     qqCode: info && (info.result || info.code || info.errtype),
     filename: info && info.filename,
+    requestedQuality,
+    exactQuality,
+    session: uin === '0' || !musicKey ? 'anonymous' : playbackKey ? 'playback-key' : 'web-only',
+    targetCodes: targetResult.map(row => refusal(row)).filter(Number.isFinite),
   });
+  const targetFailure = noTrack ? 'unsupported'
+      : targetResult.some(row => /登录.{0,8}(?:过期|失效)|session.{0,8}expired/i.test(rowMessage(row))) ? 'session-expired'
+      : explicitlyDenied(targetResult) ? 'entitlement'
+      : uin === '0' || !playbackKey ? 'session-required'
+      : secondaryFailed ? 'request-failed'
+      : 'unconfirmed';
   if (purl) {
     const sip = (data.sip && data.sip[0]) || 'https://ws.stream.qqmusic.qq.com/';
     const fileMeta = fileCandidates.find((item) => item.filename === info.filename) || {};
+    const actualLevel = fileMeta.level || '';
+    const qualityFallbackReason = targetNames.has(info?.filename) ? undefined : targetFailure;
     return {
       provider: 'qq',
-      url: sip + purl,
+      url: /^https?:\/\//i.test(purl) ? purl : sip + purl,
       trial: false,
       playable: true,
-      level: fileMeta.level || info.filename || '',
+      level: actualLevel,
+      qualityVerified: Boolean(fileMeta.level),
+      requestedQuality, requestedQualityCode,
+      ...(qualityFallbackReason ? { qualityFallbackReason } : {}),
       quality: fileMeta.label || info.filename || '',
       filename: info.filename || '',
-      requestedQuality,
       playbackKeyReady: !!(uin && playbackKey),
       loggedIn: !!(uin && musicKey),
       cover: detailMeta && detailMeta.cover || '',
@@ -927,7 +998,8 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
       mid: songmid,
     };
   }
-  const restriction = classifyQQPlaybackRestriction(info, {
+  const rejected = targetResult.find(row => refusal(row)) ?? infos[0];
+  const restriction = classifyQQPlaybackRestriction(rejected, {
     hasSession: !!(uin && musicKey),
     hasPlaybackKey: !!(uin && playbackKey),
   });
@@ -941,10 +1013,11 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
     restriction,
     reason: restriction.category,
     message: restriction.message,
-    qqCode: info && (info.result || info.code || info.errtype),
-    rawMessage: info && (info.msg || info.tips || info.errmsg || ''),
+    qqCode: rejected && (rejected.result || rejected.code || rejected.errtype),
+    rawMessage: rejected && (rejected.msg || rejected.tips || rejected.errmsg || ''),
+    qualityFallbackReason: targetFailure,
     tried: fileCandidates.map((item) => item.label + ' · ' + item.filename),
-    requestedQuality,
+    requestedQuality, requestedQualityCode,
   };
 }
 
@@ -1812,6 +1885,53 @@ function extractQQPlaylistMeta(source) {
   };
 }
 
+function qqPlaylistTotal(data) {
+  for (const value of [data?.total_song_num, data?.totalSongNum, data?.total, data?.dirinfo?.songnum, data?.songnum]) {
+    if (value == null || value === '') continue;
+    const count = Number(value);
+    if (Number.isSafeInteger(count) && count >= 0) return count;
+  }
+}
+
+// The same protocols already used by the complete and directory previews accept an offset.
+export async function handleQQPlaylistPage(id, cookie, { dirid, hostUin, limit, offset }) {
+  const uin = qqCookieUin(cookie);
+  const directory = Number(dirid);
+  const requests = [];
+  if (uin && Number.isSafeInteger(directory) && directory > 0) requests.push({
+    module: 'music.musicasset.PlaylistFavRead', method: 'GetSongList',
+    param: { dirId: directory, uin: Number(uin) || uin, order: 1, begin: offset, num: limit },
+  });
+  if (id) requests.push({
+    module: 'music.srfDissInfo.aiDissInfo', method: 'uniform_get_Dissinfo',
+    param: { disstid: Number(id) || id, userinfo: 1, tag: 1, orderlist: 1, song_begin: offset,
+      song_num: limit, onlysonglist: 0, enc_host_uin: hostUin || '' },
+  });
+  for (const request of requests) {
+    const body = await qqMusicRequest({ comm: buildQQAuthComm(cookie), req_0: request }, cookie).catch(() => null);
+    const data = body?.req_0?.data;
+    const rows = data?.songlist ?? data?.songList ?? data?.list;
+    if (!data || !Array.isArray(rows) || ![0, 200].includes(Number(body.req_0?.code ?? 0))) continue;
+    const total = qqPlaylistTotal(data);
+    const nextOffset = offset + rows.length;
+    if (!rows.length && (total === undefined || offset < total)) continue;
+    const more = (total !== undefined && nextOffset < total) || data.hasmore === true || data.has_more === true
+      || (total === undefined && rows.length >= limit);
+    return { songs: await mapQQPlaylistSonglistWithCatalog(rows, cookie), total, nextOffset, more, meta: extractQQPlaylistMeta(data) };
+  }
+  // The older public endpoint returns one unpaged snapshot. Its reported total still matters.
+  if (id) {
+    const fallback = await fetchQQPlaylistTracksUcc(id, cookie).catch(() => null);
+    if (fallback && (offset < fallback.songs.length || (fallback.total !== undefined && offset >= fallback.total))) {
+      const songs = fallback.songs.slice(offset, offset + limit);
+      const nextOffset = offset + songs.length;
+      const total = fallback.total ?? fallback.songs.length;
+      return { songs, total, nextOffset, more: nextOffset < total, meta: fallback.meta };
+    }
+  }
+  throw new Error(`QQ Music could not read the playlist page at ${offset}`);
+}
+
 async function fetchQQPlaylistTracksUcc(disstid, cookieHeader) {
   const uin = qqCookieUin(cookieHeader) || '0';
   const gtk = qqGtk(cookieHeader);
@@ -1835,8 +1955,9 @@ async function fetchQQPlaylistTracksUcc(disstid, cookieHeader) {
   if (!body || Number(body.code) !== 0 || Number(body.subcode) !== 0 || !body.cdlist || !body.cdlist[0]) return null;
   const cd = body.cdlist[0];
   const songs = await mapQQPlaylistSonglistWithCatalog(cd.songlist, cookieHeader);
-  if (!songs.length) return null;
-  return { meta: extractQQPlaylistMeta(cd), songs };
+  const meta = extractQQPlaylistMeta(cd);
+  if (!songs.length && (!meta.name || !Array.isArray(cd.songlist))) return null;
+  return { meta, songs, total: qqPlaylistTotal(cd) ?? (songs.length === 0 ? 0 : undefined) };
 }
 
 async function fetchQQPlaylistTracksUniform(disstid, cookieHeader, hostUin) {

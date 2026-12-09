@@ -18,6 +18,7 @@ export type CollectionActions = {
     playTrackInFullList: (track: SongResult) => void;
     enqueueTrack: (track: SongResult) => void;
     playScope: () => void;
+    shuffleScope: () => void;
     enqueueScope: () => void;
     reload: () => void;
     resumeSync: () => void;
@@ -38,11 +39,16 @@ export const useCollectionActions = ({
 }): CollectionActions => {
     const latest = useRef({ resource, view, port });
     latest.current = { resource, view, port };
+    const batchBlocked = () => {
+        const snapshot = latest.current.resource?.getSnapshot();
+        return snapshot !== undefined && snapshot.sync.status !== 'none';
+    };
 
     const status = snapshot?.status ?? 'idle';
+    const scopeStatus = snapshot?.sync && snapshot.sync.status !== 'none' ? 'loading' : status;
     const scope = useMemo(
-        () => resolveScopeCapability({ scopeCount: view.contextTracks.length, status }),
-        [status, view.contextTracks.length],
+        () => resolveScopeCapability({ scopeCount: view.contextTracks.length, status: scopeStatus }),
+        [scopeStatus, view.contextTracks.length],
     );
     const reload = useMemo(
         () => resolveReloadCapability({ kind: resource?.kind ?? 'static', status, collectionType }),
@@ -54,10 +60,17 @@ export const useCollectionActions = ({
         playTrackInFullList: (track: SongResult) => latest.current.port.playTrack(track, latest.current.view.playableTracks),
         enqueueTrack: (track: SongResult) => latest.current.port.enqueueTrack(track),
         playScope: () => {
+            if (batchBlocked()) return;
             const tracks = latest.current.view.contextTracks;
             if (tracks.length > 0) latest.current.port.playAll(tracks);
         },
+        shuffleScope: () => {
+            if (batchBlocked()) return;
+            const tracks = latest.current.view.contextTracks;
+            if (tracks.length > 0) latest.current.port.playAll(tracks, { shuffle: true });
+        },
         enqueueScope: () => {
+            if (batchBlocked()) return;
             const tracks = latest.current.view.contextTracks;
             if (tracks.length > 0) latest.current.port.enqueueAll(tracks);
         },

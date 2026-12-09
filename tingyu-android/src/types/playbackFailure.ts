@@ -1,6 +1,15 @@
-import type { ReplayGainInfo } from '../types';
+import type { ReplayGainInfo, SongResult } from '../types';
+import type { ManualSourceChoice, SwitchResumeResetReason } from '../services/manualSourceOverride';
 import type { SkipPromptMessageKey } from './appPlayback';
-import type { OnlineProviderId, ProviderErrorCode, ProviderPlaybackAttempt } from './onlineMusic';
+import type {
+    AudioQualityFallbackReason,
+    AudioQualityPreference,
+    MediaId,
+    OnlineProviderId,
+    ProviderErrorCode,
+    ProviderPlaybackAttempt,
+    ReportedAudioQuality,
+} from './onlineMusic';
 
 // src/types/playbackFailure.ts
 // 一次播放请求失败的跨层契约；与歌曲的静态可用性（ProviderSongAvailability）分开表达。
@@ -35,6 +44,9 @@ export interface PlaybackFailure {
     attempts?: readonly ProviderPlaybackAttempt[];
     message?: string;
     displayMessage?: string;
+    qualityFallbackReason?: AudioQualityFallbackReason;
+    reportedQuality?: ReportedAudioQuality;
+    requestedQualityCode?: string;
     cause?: unknown;
 }
 
@@ -65,11 +77,28 @@ export interface PlaybackFailurePolicy {
 }
 
 export type OnlineAudioSourceResult =
-    | { kind: 'ok'; audioSrc: string; blobUrl?: string; replayGain?: ReplayGainInfo }
+    | {
+        kind: 'ok';
+        audioSrc: string;
+        blobUrl?: string;
+        replayGain?: ReplayGainInfo;
+        reportedQuality?: ReportedAudioQuality;
+        returnedQualityLabel?: string;
+        qualityFallbackReason?: AudioQualityFallbackReason;
+        playbackCandidate?: SongResult;
+        backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
+        provenance?: import('./onlineMusic').OmniAudioSource['provenance'];
+    }
     | { kind: 'failed'; failure: PlaybackFailure };   // 原来的 'unavailable' 改名，避免暗示“下架”
 
 export interface OnlineRecoveryOptions {
-    qualityOverride?: import('./onlineMusic').AudioQualityPreference;
+    qualityOverride?: AudioQualityPreference;
+    exactQuality?: boolean;
+    requestId?: number;
+    sameProvider?: boolean;
+    sourceChoice?: ManualSourceChoice;
+    bypassManualOverride?: boolean;
+    signal?: AbortSignal;
     failedSrc?: string | null;
     resumeAt?: number;
     autoplay: boolean;
@@ -79,7 +108,17 @@ export interface OnlineRecoveryOptions {
 }
 
 export type OnlineRecoveryResult =
-    | { status: 'recovered' }
+    | {
+        status: 'recovered';
+        reportedQuality?: ReportedAudioQuality;
+        returnedQualityLabel?: string;
+        qualityFallbackReason?: AudioQualityFallbackReason;
+        playbackCandidate?: SongResult;
+        backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
+        provenance?: import('./onlineMusic').OmniAudioSource['provenance'];
+        resetReason?: SwitchResumeResetReason;
+        resumeSec?: number;
+    }
     | { status: 'stale' }          // 歌曲已切换或 audio 元素已不在：调用方什么都不做
     | { status: 'not-attempted' }  // 不适用，或这个媒体文件已经刷新过
     | { status: 'failed'; failure: PlaybackFailure };

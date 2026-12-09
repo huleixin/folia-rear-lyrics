@@ -21,6 +21,7 @@ import {
 import { AUTOMIX_MAX_OVERLAP_SEC } from './transitionPlanner';
 import type { TransitionSettings } from './transitionStrategy';
 import { usePlaybackStore, type TransitionDisplay } from '../../stores/usePlaybackStore';
+import { externalBlocksAutomix } from '../../components/app/playback/externalPlaybackGate';
 import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
 import { playbackFade } from '../playbackFade';
 import { getPlaybackRepresentation } from '../playbackRecovery/representationRegistry';
@@ -586,6 +587,10 @@ export function useAutomixDecks({
         if (duration - time > AUTOMIX_MAX_OVERLAP_SEC + AUTOMIX_ARM_LEAD_SEC) return;
 
         if (!isEnabled) return report('disabled', 'off - the Blend icon at the end of the volume row switches it on');
+        const store = usePlaybackStore.getState();
+        if (externalBlocksAutomix({ playbackRoute: store.playbackRoute, playQueue, currentSong, loopMode, isFmMode: store.isFmMode })) {
+            return report('external', 'external player owns current or next track');
+        }
         // The report keys carry the mode: switching strategy mid-track otherwise reads as the same
         // decision as the last one and the log stays silent about the change.
         const modeTag = `${transition.mode}:`;

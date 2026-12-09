@@ -6,6 +6,12 @@ import org.json.JSONObject
 // Parse/validate and serialize cache snapshots on Capacitor's worker, before posting a
 // small immutable presentation to the UI thread. Acceptance/order still belong to the host.
 internal data class NativeCachedPresentation(val id: String, val text: String)
+
+// The normal page producer consumes this acknowledgement; startup and engine
+// diagnostics are read explicitly through probe(), outside the model response.
+internal fun pageAcknowledgement(accepted: Boolean, session: String, reason: String = ""): JSONObject =
+    JSONObject().put("accepted", accepted).put("session", session).put("reason", reason)
+
 class PreparedNativePage internal constructor(val page: NativePage, val navigation: String,
     internal val cache: NativeCachedPresentation?) {
     companion object {

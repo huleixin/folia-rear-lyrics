@@ -1,6 +1,8 @@
 import type { SongResult, UnifiedSong } from '../../types';
 import { getQqChartTracks, getQqNewReleaseCollection, parseQqChartId } from './qqCharts';
 import type {
+    ProviderLikedSongsOptions,
+    AudioQualityFallbackReason,
     AudioQualityPreference,
     MediaId,
     OnlineMusicProvider,
@@ -11,20 +13,23 @@ import type {
     ProviderUser,
     QrLoginMethod,
     QrLoginState,
+    ReportedAudioQuality,
 } from '../../types/onlineMusic';
+import { isQualityDowngraded, resolvePlatformTargetQuality } from './qualityCapabilities';
 import { OnlineProviderError } from '../../types/onlineMusic';
 import { createProviderSongMetadata } from '../../utils/songMetadata';
 import { toSafePlaybackUrl } from '../../utils/appPlaybackHelpers';
 import { fetchQQLyrics, searchQQLyrics } from '../../utils/lyrics/providers/qqLyricProvider';
 import { writeProviderSessionValue } from './providerStorage';
 import { normalizeQqCollection, normalizeQqSong, normalizeQqUser } from './qqNormalize';
-import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqSession, requestQq } from './qqTransport';
+import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqExtensionSession, hasQqSession, requestQq } from './qqTransport';
 import { attemptChainDecision, attemptFromError, emptyAttempt, summarizePlaybackAttempts } from './playbackAttempts';
 import { collectLoginBackendDiagnostics } from './loginBackendDiagnostics';
 import { canRunLoginSelfCheck, runLoginSelfCheck } from './loginSelfCheck';
 import { formatDiagnosticClock } from '../../utils/qrLoginDiagnosticReport';
 import { getQrLoginTraceLines } from '../../nativeBridge/api/qrLoginTrace.js';
 import { getQqSongDetail, requestQqSongDetail } from './qqSongDetail';
+import { listedTrackQualities, normalizeCatalogFileSize } from './catalogAudioSpecs';
 import { qqRecommendations } from './qqRecommendations';
 import { getQqSubscriptionStatus, qqMutations } from './qqMutations';
 import type { SearchSuggestions } from '../../types/search';
@@ -119,8 +124,58 @@ const QQ_QUALITY_FALLBACKS: Record<
         { apiQuality: '320', resolvedQuality: 'high' },
         { apiQuality: '128', resolvedQuality: 'standard' },
     ],
-    // The current backend protocol exposes FLAC but no distinct Hi-Res tier.
+    // Standalone qq-music-api exposes FLAC as its top non-extension tier.
     hires: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    flac24bit: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    master: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    jyeffect: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    atmos: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    atmos_plus: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    atmos_master: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    qq_premium: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    sky: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    vivid: [
+        { apiQuality: 'flac', resolvedQuality: 'lossless' },
+        { apiQuality: '320', resolvedQuality: 'high' },
+        { apiQuality: '128', resolvedQuality: 'standard' },
+    ],
+    dolby: [
         { apiQuality: 'flac', resolvedQuality: 'lossless' },
         { apiQuality: '320', resolvedQuality: 'high' },
         { apiQuality: '128', resolvedQuality: 'standard' },
@@ -146,8 +201,11 @@ const getQqSongMid = (song: SongResult): string => {
 const loadRawPlaylistTracks = async (
     id: MediaId,
     collection?: ProviderCollection,
-): Promise<{ tracks: unknown[]; total?: number }> => {
-    const response = await requestQq<any>('song_list_detail', { disstid: String(id) });
+    limit?: number,
+    offset?: number,
+): Promise<{ tracks: unknown[]; total?: number; nextOffset?: number; more?: boolean }> => {
+    const response = await requestQq<any>('song_list_detail', { disstid: String(id),
+        ...(limit === undefined ? {} : { limit, offset }) });
     const cdlist = response?.response?.cdlist;
     const detail = Array.isArray(cdlist) ? cdlist[0] : undefined;
     const dissname = String(detail?.dissname ?? '').trim();
@@ -169,7 +227,9 @@ const loadRawPlaylistTracks = async (
 
     const tracks = Array.isArray(detail.songlist) ? detail.songlist : [];
     const total = Number(detail.total_song_num ?? detail.songnum);
-    return { tracks, ...(Number.isFinite(total) && total >= 0 ? { total } : {}) };
+    return { tracks, ...(Number.isFinite(total) && total >= 0 ? { total } : {}),
+        ...(typeof detail.next_offset === 'number' ? { nextOffset: detail.next_offset } : {}),
+        ...(typeof detail.has_more === 'boolean' ? { more: detail.has_more } : {}) };
 };
 
 // 后端有没有 `/user/playlist-detail` 只取决于它的版本，一个会话里不会变，所以探到一次 404
@@ -193,7 +253,7 @@ const loadRawOwnedPlaylistTracks = async (
     dirId: number,
     limit: number,
     offset: number,
-): Promise<{ tracks: unknown[]; total?: number; more: boolean } | null> => {
+): Promise<{ tracks: unknown[]; total?: number; more: boolean; nextOffset?: number } | null> => {
     if (ownedPlaylistRouteMissing) return null;
     try {
         const response = await requestQq<any>('user_playlist_detail', {
@@ -208,6 +268,7 @@ const loadRawOwnedPlaylistTracks = async (
             tracks,
             ...(Number.isFinite(total) && total >= 0 ? { total } : {}),
             more: response?.more === true,
+            ...(typeof response?.nextOffset === 'number' ? { nextOffset: response.nextOffset } : {}),
         };
     } catch (error) {
         if (error instanceof OnlineProviderError && error.code === 'unsupported') {
@@ -266,27 +327,24 @@ const getPlaylistTracks = async (
         const page = await loadRawOwnedPlaylistTracks(id, dirId, safeLimit, safeOffset);
         if (page) {
             const items = page.tracks.map(normalizeQqSong);
-            const nextOffset = safeOffset + items.length;
+            const nextOffset = page.nextOffset ?? safeOffset + page.tracks.length;
             return {
                 items,
                 ...(page.total === undefined ? {} : { total: page.total }),
-                // 空页必须停：上游的 total 可能比实际能读到的多（被过滤的歌），只看 total 会一直翻空页。
-                hasMore: items.length > 0 && (page.more || (page.total !== undefined && nextOffset < page.total)),
+                hasMore: page.more || (page.total !== undefined && nextOffset < page.total),
                 nextOffset,
             };
         }
     }
 
     // 收藏的、分享链接进来的歌单本来就只能走匿名路由；后端太旧时也回落到这里。
-    const { tracks, total } = await loadRawPlaylistTracks(id, collection);
-    const items = tracks
-        .slice(offset, offset + Math.max(0, limit))
-        .map(normalizeQqSong);
-    const nextOffset = offset + items.length;
+    const { tracks, total, nextOffset: upstreamOffset, more } = await loadRawPlaylistTracks(id, collection, safeLimit, safeOffset);
+    const items = (upstreamOffset === undefined ? tracks.slice(safeOffset, safeOffset + safeLimit) : tracks).map(normalizeQqSong);
+    const nextOffset = upstreamOffset ?? safeOffset + items.length;
     return {
         items,
         ...(total === undefined ? {} : { total }),
-        hasMore: nextOffset < tracks.length,
+        hasMore: more ?? nextOffset < (total ?? tracks.length),
         nextOffset,
     };
 };
@@ -369,7 +427,7 @@ const missingPlayUrlEntryAttempt = (resolvedQuality: AudioQualityPreference): Pr
  * 全部失败（或遇到限流、服务缺失、超时这类继续降档也没用的失败）时抛出 summarizePlaybackAttempts 的汇总错误。
  * auth-required 原样重抛同一个实例。
  */
-const getAudioSource = async (song: SongResult, quality: AudioQualityPreference) => {
+const getAudioSource = async (song: SongResult, quality: AudioQualityPreference, exactQuality = false) => {
     const songmid = getQqSongMid(song);
     if (!songmid) {
         // 拼不出 music_play 的路径：这是歌曲数据不完整，不是「没有音源」，不发请求。
@@ -409,24 +467,76 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             return await requestQq<any>('music_play', params);
         }
     };
-    for (const candidate of QQ_QUALITY_FALLBACKS[quality]) {
+    const targetQuality = exactQuality ? quality : resolvePlatformTargetQuality('qq', quality);
+    const bundled = hasQqExtensionSession();
+    const candidates = bundled
+        ? [{ apiQuality: targetQuality, resolvedQuality: targetQuality }]
+        : QQ_QUALITY_FALLBACKS[targetQuality].filter(candidate => !exactQuality || candidate.resolvedQuality === targetQuality);
+    if (!candidates.length) {
+        throw new OnlineProviderError('unsupported', 'QQ 接入未提供目标档位', 'qq', undefined, undefined, undefined, {
+            qualityFallbackReason: 'integration-unsupported',
+        });
+    }
+    for (const candidate of candidates) {
         try {
             const response = await requestPlay({
                 songmid,
                 ...(mediaId ? { mediaId } : {}),
                 quality: candidate.apiQuality,
+                ...(exactQuality && bundled ? { exactQuality: '1' } : {}),
             });
             const playUrl = response?.data?.playUrl;
             const playUrlMap = playUrl && typeof playUrl === 'object' ? playUrl : {};
             const direct = playUrlMap[songmid];
-            const fallback = Object.values(playUrlMap)[0] as any;
-            const entry = direct ?? fallback;
-            const url = toSafePlaybackUrl(String(direct?.url || fallback?.url || ''));
+            const entry = direct;
+            const url = toSafePlaybackUrl(String(entry?.url || ''));
+            const rawReason = entry?.qualityFallbackReason;
+            const qualityCode = entry?.requestedQualityCode;
+            const requestedQualityCode = typeof qualityCode === 'string' && /^[A-Z0-9]{4}(?:\/[A-Z0-9]{4})*$/.test(qualityCode)
+                ? qualityCode : candidate.apiQuality;
+            const exactFailure = rawReason === 'session-required' || rawReason === 'session-expired'
+                || rawReason === 'unsupported' || rawReason === 'entitlement' || rawReason === 'request-failed'
+                || rawReason === 'unconfirmed' ? rawReason : undefined;
+            if (!url && exactQuality && exactFailure) {
+                const code = exactFailure === 'session-required' || exactFailure === 'session-expired' ? 'auth-required'
+                    : exactFailure === 'entitlement' ? 'entitlement-required'
+                    : exactFailure === 'request-failed' ? 'network' : 'not-playable';
+                throw new OnlineProviderError(code, 'QQ 未返回目标档位', 'qq', undefined, undefined, undefined, {
+                    qualityFallbackReason: exactFailure,
+                    requestedQualityCode,
+                    upstreamCode: Number(entry?.qqCode) || undefined,
+                    ...(exactFailure === 'session-expired' ? { auth: 'expired' as const }
+                        : exactFailure === 'session-required' ? { auth: 'signed-out' as const } : {}),
+                });
+            }
             if (url) {
+                const level = String(entry?.level ?? '');
+                const reportedQuality: ReportedAudioQuality | undefined =
+                    level === 'exhigh' ? 'high'
+                    : level === 'aac' ? 'standard'
+                    : level === 'master' || level === 'atmos_master' || level === 'dolby' || level === 'qq_premium'
+                        || level === 'hires' || level === 'lossless' || level === 'standard'
+                        ? level
+                        : undefined;
+                const fallbackReason: AudioQualityFallbackReason | undefined =
+                    exactFailure
+                        ? exactFailure
+                        : !bundled && isQualityDowngraded(targetQuality, reportedQuality ?? candidate.resolvedQuality)
+                            ? (QQ_QUALITY_FALLBACKS[targetQuality].some(item => item.resolvedQuality === targetQuality)
+                                ? 'unconfirmed' : 'integration-unsupported')
+                            : isQualityDowngraded(targetQuality, reportedQuality)
+                                ? 'unconfirmed'
+                                : undefined;
                 return {
                     url,
                     fetchedAt: Date.now(),
-                    quality: candidate.resolvedQuality,
+                    quality: reportedQuality ?? candidate.resolvedQuality,
+                    requestedQuality: targetQuality,
+                    requestedQualityCode,
+                    qualityVerified: entry?.qualityVerified === true && !!reportedQuality,
+                    ...(reportedQuality ? { reportedQuality } : {}),
+                    ...(entry?.quality ? { returnedQualityLabel: String(entry.quality) } : {}),
+                    ...(fallbackReason ? { qualityFallbackReason: fallbackReason } : {}),
                 };
             }
             if (entry && typeof entry === 'object') {
@@ -444,7 +554,7 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference)
             }
         } catch (error) {
             likelyCause = undefined;
-            if (error instanceof OnlineProviderError && error.code === 'auth-required') throw error;
+            if (error instanceof OnlineProviderError && (error.code === 'auth-required' || error.details?.qualityFallbackReason)) throw error;
             console.warn('[QQProvider] playback:quality-failed', {
                 requestedQuality: quality,
                 candidateQuality: candidate.resolvedQuality,
@@ -806,19 +916,44 @@ const getUserPlaylists = async (
     };
 };
 
-const getLikedSongIds = async (_userId: MediaId): Promise<MediaId[]> => {
-    const tracks: unknown[] = [];
+const loadAllLikedSongs = async (options: ProviderLikedSongsOptions = {}): Promise<ReturnType<typeof normalizeQqSong>[]> => {
+    const out: ReturnType<typeof normalizeQqSong>[] = [];
+    const seen = new Set<string>();
     let offset = 0;
-    while (offset < 10000) {
+    let published = 0;
+    for (;;) {
+        options.signal?.throwIfAborted();
         const page = await loadRawLikedTracks(100, offset);
-        tracks.push(...page.tracks);
+        options.signal?.throwIfAborted();
+        const previousLength = out.length;
+        for (const raw of page.tracks) {
+            const song = normalizeQqSong(raw);
+            const mediaId = String(song.sourceRef?.kind === 'online' ? song.sourceRef.mediaId : song.id);
+            if (!mediaId || seen.has(mediaId)) continue;
+            seen.add(mediaId);
+            out.push(song);
+        }
         const nextOffset = offset + page.tracks.length;
-        if (page.tracks.length === 0 || (!page.more && (page.total === undefined || nextOffset >= page.total)))
-            break;
+        if (!page.more && (page.total === undefined || nextOffset >= page.total)) break;
+        if (nextOffset <= offset || (page.total === undefined && previousLength === out.length)) {
+            throw new OnlineProviderError('invalid-response', 'QQ liked-song pagination stopped before the last page', 'qq');
+        }
+        if (out.length > 0 && (published === 0 || out.length - published >= 500)) {
+            published = out.length;
+            options.onProgress?.(out.slice());
+        } else {
+            options.onProgress?.();
+        }
         offset = nextOffset;
     }
-    return tracks
-        .map(normalizeQqSong)
+    return out;
+};
+
+const getLikedSongs = async (_userId: MediaId, options?: ProviderLikedSongsOptions) => loadAllLikedSongs(options);
+
+const getLikedSongIds = async (_userId: MediaId): Promise<MediaId[]> => {
+    const songs = await loadAllLikedSongs();
+    return songs
         .map(item => item.sourceRef?.kind === 'online' ? item.sourceRef.mediaId : item.id)
         .filter((id): id is MediaId => id !== undefined && id !== null && id !== '');
 };
@@ -1030,7 +1165,23 @@ export const qqProvider: OnlineMusicProvider = {
             };
         },
     },
-    playback: { getSongDetail: getQqSongDetail, getAudioSource },
+    playback: {
+        getSongDetail: getQqSongDetail,
+        async getQualityCatalog(song) {
+            const ref = song.sourceRef;
+            if (ref?.kind !== 'online' || ref.providerId !== 'qq') return null;
+            const detail = await getQqSongDetail(ref.mediaId);
+            if (detail?.sourceRef.kind !== 'online' || detail.sourceRef.mediaId !== ref.mediaId) return null;
+            const result = listedTrackQualities(detail.catalogAudioSpecs);
+            const data = detail.sourceRef.providerData;
+            for (const [tier, value] of [['hires', data?.hiresFileSize], ['dolby', data?.dolbyFileSize]] as const) {
+                const size = normalizeCatalogFileSize(value);
+                if (size !== undefined) result[tier] = size > 0 ? 'listed' : 'absent';
+            }
+            return result;
+        },
+        getAudioSource,
+    },
     lyrics: { getLyrics },
     auth: {
         getLoginStatus,
@@ -1076,7 +1227,7 @@ export const qqProvider: OnlineMusicProvider = {
             });
         },
     },
-    library: { getUserPlaylists, getUserAlbums, getLikedSongIds },
+    library: { getUserPlaylists, getUserAlbums, getLikedSongIds, getLikedSongs },
     catalog: {
         getNewReleaseCollection: getQqNewReleaseCollection,
         // 只要拿得到 songmid 就补得回 mid，所以能否导航等同于这首歌是不是 QQ 的歌。

@@ -2,6 +2,7 @@ package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -22,7 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
@@ -85,20 +95,69 @@ import kotlin.math.round
             var dragging by remember{mutableStateOf(false)}
             LaunchedEffect(control.value){if(!dragging)value=control.value.toFloatOrNull()?:control.min}
             val span=(control.max-control.min).coerceAtLeast(.0001f)
-            Canvas(modifier.pointerInput(control.id,"tap",control.min,control.max,control.step){detectTapGestures{point->if(!control.disabled){
-                val raw=control.min+(point.x/size.width).coerceIn(0f,1f)*span
-                value=(if(control.step>0)control.min+round((raw-control.min)/control.step)*control.step else raw).coerceIn(control.min,control.max)
-                latestAction(control.id,value.toString(),1.0);latestAction(control.id,value.toString(),2.0)
-            }}}.pointerInput(control.id,control.min,control.max,control.step){
-                fun update(x:Float){val raw=control.min+(x/size.width).coerceIn(0f,1f)*span
-                    value=(if(control.step>0)control.min+round((raw-control.min)/control.step)*control.step else raw).coerceIn(control.min,control.max)}
-                detectDragGestures(onDragStart={if(!control.disabled){dragging=true;update(it.x);latestAction(control.id,value.toString(),1.0)}},
-                    onDragEnd={if(dragging){dragging=false;latestAction(control.id,value.toString(),2.0)}},onDragCancel={if(dragging){dragging=false;latestAction(control.id,value.toString(),2.0)}},
-                    onDrag={change,_->if(!control.disabled){change.consume();update(change.position.x);latestAction(control.id,value.toString(),0.0)}})
-            }){
-                val progress=((value-control.min)/span).coerceIn(0f,1f);val y=size.height/2;val radius=(if(control.rect.h<=8)6 else 7).dp.toPx();val x=radius+(size.width-radius*2)*progress
-                drawLine(ink.copy(alpha=.22f),Offset(radius,y),Offset(size.width-radius,y),3.dp.toPx())
-                if(control.rangeFill)drawLine(accent,Offset(radius,y),Offset(x,y),3.dp.toPx());drawCircle(accent,radius,Offset(x,y))
+            val edgePx = with(LocalDensity.current) { 10.dp.toPx() }
+            Canvas(
+                modifier
+                    .heightIn(min=40.dp)
+                    .focusable(!control.disabled)
+                    .onKeyEvent { keyEvent ->
+                        if (control.disabled || keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        val delta = if (control.step > 0f) control.step else span / 20f
+                        val nextRaw = when (keyEvent.key) {
+                            Key.DirectionLeft, Key.Minus, Key.NumPadSubtract -> value - delta
+                            Key.DirectionRight, Key.Plus, Key.Equals, Key.NumPadAdd -> value + delta
+                            else -> return@onKeyEvent false
+                        }
+                        val next = quantizeSettingSliderValue(nextRaw, control.min, control.max, control.step)
+                        value = next
+                        latestAction(control.id, next.toString(), 2.0)
+                        true
+                    }
+                    .semantics {
+                        progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(control.min, control.max), control.min..control.max)
+                        if (!control.disabled) {
+                            setProgress { target ->
+                                val next = quantizeSettingSliderValue(target, control.min, control.max, control.step)
+                                value = next
+                                latestAction(control.id, next.toString(), 2.0)
+                                true
+                            }
+                        }
+                    }
+                    .horizontalSettingSliderGesture(
+                        key=control.id,
+                        enabled=!control.disabled,
+                        min=control.min,
+                        max=control.max,
+                        step=control.step,
+                        edgeInsetPx=edgePx,
+                        currentValue=value,
+                        onDragStateChange={active->
+                            dragging=active
+                            if(active)latestAction(control.id,value.toString(),1.0)
+                        },
+                        onDraftChange={next->
+                            value=next
+                            latestAction(control.id,next.toString(),0.0)
+                        },
+                        onCommit={finalValue->
+                            value=finalValue
+                            latestAction(control.id,finalValue.toString(),2.0)
+                        },
+                        onCancel={startValue->
+                            value=startValue
+                            latestAction(control.id,startValue.toString(),2.0)
+                        },
+                    ),
+            ){
+                val progress=((value-control.min)/span).coerceIn(0f,1f);val y=size.height/2
+                val radius=(if(dragging)9 else if(control.rect.h<=8)6 else 7).dp.toPx()
+                val edge=10.dp.toPx()
+                val x=edge+(size.width-edge*2).coerceAtLeast(0f)*progress
+                drawLine(ink.copy(alpha=.24f),Offset(edge,y),Offset(size.width-edge,y),4.dp.toPx())
+                if(control.rangeFill)drawLine(accent,Offset(edge,y),Offset(x,y),4.dp.toPx())
+                if(dragging)drawCircle(accent.copy(alpha=.22f),15.dp.toPx(),Offset(x,y))
+                drawCircle(accent,radius,Offset(x,y))
             }
         }
         "select"->{

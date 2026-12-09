@@ -7,19 +7,49 @@ import java.util.function.Consumer;
 // android/app/src/main/java/io/github/huleixin/tingyu/playback/TingyuPlaybackPlugin.java
 @CapacitorPlugin(name="TingyuPlayback")
 public final class TingyuPlaybackPlugin extends Plugin {
+    private io.github.huleixin.tingyu.lx.LxForegroundSessions lxSessions;
     private static final java.util.concurrent.ExecutorService LX_HTTP_IO=java.util.concurrent.Executors.newFixedThreadPool(4);
+    private static final java.util.concurrent.ExecutorService LX_VALIDATION_IO=java.util.concurrent.Executors.newFixedThreadPool(2);
     private static final java.util.concurrent.ConcurrentHashMap<String,okhttp3.Call> LX_HTTP_CALLS=new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Set<String> LX_HTTP_CANCELLED=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.FutureTask<Void>> LX_VALIDATIONS=new java.util.concurrent.ConcurrentHashMap<>();
     /** The Worker and native engine share the same credential-free, public-network transport. */
     @PluginMethod public void lxHttp(PluginCall call) {
         final String id=call.getString("id","");
         if(id.length()>80||LX_HTTP_CALLS.size()>=12){call.reject("LX request limit");return;}
-        LX_HTTP_IO.execute(()->{try{
-            String response=io.github.huleixin.tingyu.lx.LxHttp.INSTANCE.request(call.getString("url",""),call.getData().optJSONObject("options"),request->{
+        final org.json.JSONObject data=call.getData();
+        final org.json.JSONObject options=data==null?new org.json.JSONObject():data.optJSONObject("options");
+        LX_HTTP_IO.execute(()->{
+        final boolean download=Boolean.TRUE.equals(call.getBoolean("scriptDownload",false));
+        final io.github.huleixin.tingyu.lx.LxNetworkTrace trace=download
+            ?new io.github.huleixin.tingyu.lx.LxNetworkTrace(id,"script-update",getContext())
+            :null;
+        try{
+            io.github.huleixin.tingyu.lx.LxEgress.attach(getContext());
+            kotlin.jvm.functions.Function1<okhttp3.Call,kotlin.Unit> bind=request->{
                 LX_HTTP_CALLS.put(id,request);if(LX_HTTP_CANCELLED.contains(id))request.cancel();return kotlin.Unit.INSTANCE;
-            });
-            call.resolve(new JSObject().put("response",response));
-        }catch(Exception error){
+            };
+            io.github.huleixin.tingyu.lx.LxHttp transport=io.github.huleixin.tingyu.lx.LxHttp.INSTANCE;
+            String response=download
+                ?transport.downloadScript(call.getString("url",""),bind,trace)
+                :transport.request(call.getString("url",""),options!=null?options:new org.json.JSONObject(),bind);
+            JSObject result=new JSObject().put("response",response);
+            if(download)result.put("diagnostic",trace.snapshot(null));
+            call.resolve(result);
+        }catch(Throwable error){
+            if(download){
+                StringBuilder reason=new StringBuilder();
+                for(Throwable cur=error;cur!=null;cur=cur.getCause()){
+                    if(reason.length()>0)reason.append(" | ");
+                    reason.append(cur.getClass().getSimpleName()).append(": ").append(cur.getMessage());
+                }
+                org.json.JSONObject diagnostic=trace.snapshot(error);
+                PlaybackDiagnostics.note("lx-update-failed",diagnostic);
+                call.resolve(new JSObject().put("failure",new JSObject()
+                    .put("message",io.github.huleixin.tingyu.lx.LxFailureInfo.userMessage(reason.toString()))
+                    .put("diagnostic",diagnostic)));
+                return;
+            }
             String detail=io.github.huleixin.tingyu.lx.LxRedaction.INSTANCE.clean(error.getMessage());
             call.reject("LX HTTP "+error.getClass().getSimpleName()+(detail.isEmpty()?"":": "+detail));
         }
@@ -57,7 +87,8 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         }catch(Exception error){call.reject("Audio cache chunk rejected");}});
     }
     @PluginMethod public void audioCacheFinish(PluginCall call){AUDIO_CACHE_IO.execute(()->{try{
-        call.resolve(new JSObject().put("uri",android.net.Uri.fromFile(audioStaging().finish(call.getString("token",""))).toString()));
+        java.io.File file = audioStaging().finish(call.getString("token",""));
+        call.resolve(new JSObject().put("uri",io.github.huleixin.tingyu.LocalAudioServer.shared(getContext()).registerStagedAudio(file)));
     }catch(Exception error){call.reject("Audio cache incomplete");}});}
     @PluginMethod public void audioCacheRelease(PluginCall call){AUDIO_CACHE_IO.execute(()->{try{audioStaging().release(call.getString("token",""));call.resolve();}catch(Exception error){call.reject("Audio cache release failed");}});}
     // Native audio passed device validation in the 1.3.24 test builds; the empty-buffer fix in
@@ -67,7 +98,14 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
     private NativeAudioEngine engine;
     private JSObject prepared,lastState;
     private final Consumer<JSObject> events=value->{if(!"spectrum".equals(value.optString("type")))lastState=value;notifyListeners("state",value,value.optInt("status")==4&&!"spectrum".equals(value.optString("type")));};
-    @Override public void load(){if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());cache.io.execute(cache::scheduleNext);AudioCacheJobs.dispatch(getContext(),AudioCacheJobs::schedule);}
+    @Override public void load(){
+        if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());
+        lxSessions=new io.github.huleixin.tingyu.lx.LxForegroundSessions(getContext().getApplicationContext());
+        PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());
+        cache.io.execute(cache::scheduleNext);
+        AudioCacheJobs.dispatch(getContext(),AudioCacheJobs::schedule);
+        AUDIO_CACHE_IO.execute(()->{try{audioStaging();}catch(java.io.IOException ignored){}});
+    }
     private final Consumer<JSObject> sleepEvents=value->notifyListeners("sleepTimerStateChanged",value);
     @PluginMethod public void compatiblePlayback(PluginCall call){getActivity().runOnUiThread(()->{try{
         SleepTimerController timer=SleepTimerController.get(getContext());timer.observe(sleepEvents);
@@ -252,8 +290,18 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 .put("critical",PlaybackDiagnostics.snapshotCritical())
                 .put("routine",PlaybackDiagnostics.snapshotRoutine())
                 .put("lifecycle",PlaybackLifecycle.snapshot())
+                .put("engineState",BackgroundPlaybackDiagnostics.engineStateSnapshot())
+                .put("systemStatus",io.github.huleixin.tingyu.FoliaPlaybackService.inspectServiceForDiagnostics(getContext()).toStatusSymbol())
+                .put("processStatus",BackgroundSystemSnapshot.readProcessDeviceClass(getContext(),
+                    PlaybackLifecycle.snapshot().optString("activityState"),
+                    PlaybackLifecycle.snapshot().optInt("rendererGoneCount"),
+                    PlaybackLifecycle.snapshot().optBoolean("bridgeAttached")))
+                .put("audioStatus",BackgroundSystemSnapshot.readAudioSnapshot(getContext()).toModeSymbol())
+                .put("compatibleFocus",CompatibleAudioFocus.get(getContext()).stateForDiagnostics())
                 .put("lyricSync",LyricSyncLedger.get().describe(android.os.SystemClock.elapsedRealtime()))
                 .put("lxSource",io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.snapshot())
+                .put("usbAudio",io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext()).getSnapshot().getValue().toJson())
+                .put("usbEvents",io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.snapshotJsonArray())
                 .put("epoch",PlaybackDiagnostics.epoch())
                 .put("resourceCache",PlaylistResourceCache.get(getContext()).status()));
         }
@@ -285,9 +333,21 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             // 真实播放历史里的上一首（随机模式只有 JS 那份游标知道）。没有就 null，
             // 原生据此判定"没有上一首"，而不是拿列表里的前一条冒充。
             NativePlaylist.Track previous=trackOf(call.getData().optJSONObject("previous"));
+            String snapshotAnchor = call.getString("currentKey", "");
+            NativePlaylist ledger = NativePlaylist.get();
+            org.json.JSONArray rawHistory=call.getData().optJSONArray("historyKeys");
+            java.util.List<String> history=new java.util.ArrayList<>();
+            if(rawHistory!=null) for(int i=0;i<rawHistory.length();i++) history.add(rawHistory.optString(i,""));
+            long generation=ledger.replaceFromBrowser(tracks,mode,loopAll,android.os.SystemClock.elapsedRealtime(),
+                previous,call.getData().optBoolean("browserBeforePlay",false),snapshotAnchor,history,
+                call.getData().optInt("historyCursor",-1),NativeAudioEngine.currentKey());
+            if(generation < 0) {
+                call.resolve(new JSObject().put("generation",ledger.generation()).put("size",ledger.size()).put("stale",true));
+                return;
+            }
             if(!quality.isEmpty())QualityPreference.set(quality);
-            long generation=NativePlaylist.get().replace(tracks,mode,loopAll,
-                android.os.SystemClock.elapsedRealtime(),"webview",previous);
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.bootstrapPlatformCookies(
+                NativeAudioEngine::logicalPlaylistChanged);
             PlaybackDiagnostics.note("playlist-sync",new JSObject().put("size",tracks.size())
                 .put("mode",mode.name().toLowerCase(java.util.Locale.US)).put("loopAll",loopAll)
                 .put("generation",generation)
@@ -302,6 +362,7 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             String anchor=NativeAudioEngine.currentKey();
             recovery.io.execute(() -> {try{recovery.store.nativeOrder(savedOrder,savedMode,call.getData().optBoolean("loopAll"),anchor);}catch(Exception error){PlaybackSessionPersistence.note("save-failed","");}});
             call.resolve(new JSObject().put("generation",generation).put("size",tracks.size()));
+            NativeAudioEngine.logicalPlaylistChanged();
             prefetchAfterPlaylistSync(tracks);
         }
         catch(Exception error){call.reject("同步逻辑歌单失败："+error.getClass().getSimpleName());}
@@ -388,6 +449,7 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 if(state!=null)persistence.observe(state.optString("songKey"),Math.round(state.optDouble("position")*1000),state.optBoolean("paused"),"mode");
             });
             call.resolve(new JSObject().put("generation",generation));
+            NativeAudioEngine.logicalPlaylistChanged();
         }
         catch(Exception error){call.reject("设置播放模式失败："+error.getClass().getSimpleName());}
     }
@@ -407,8 +469,19 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 java.util.Iterator<String> keys=values.keys();
                 while(keys.hasNext()){String key=keys.next();map.put(key,String.valueOf(values.opt(key)));}
             }
+            long before=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision();
             io.github.huleixin.tingyu.resolver.ResolverCredentials.configure(providerId,map);
-            io.github.huleixin.tingyu.resolver.ResolverRegistry.get().refresh();
+            if(before!=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision()){
+                io.github.huleixin.tingyu.resolver.ResolverRegistry.get().refresh();
+                if (Boolean.TRUE.equals(call.getBoolean("accountChanged", false))) {
+                    NativeAudioEngine.cancelContinuationAfterLogout(providerId);
+                } else if (!map.isEmpty()) {
+                    NativeAudioEngine.recheckContinuationAfterLogin(providerId);
+                    NativeAudioEngine.logicalPlaylistChanged();
+                }
+            } else if (Boolean.TRUE.equals(call.getBoolean("accountChanged", false))) {
+                NativeAudioEngine.cancelContinuationAfterLogout(providerId);
+            }
             // 诊断只记"配了哪些键"，绝不记值。
             PlaybackDiagnostics.note("resolver-credentials",new JSObject().put("provider",providerId)
                 .put("keys",String.join("|",map.keySet())).put("empty",map.isEmpty()));
@@ -423,6 +496,22 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
      * 后台取地址不再需要 WebView 先活过来。code 为空表示用户停用了脚本。
      * 绝不记录脚本内容，只记名字与体积。
      */
+    @PluginMethod public void stageLxBackupScript(PluginCall call) {
+        AudioCacheJobs.dispatch(getContext(),jobs->{
+            try {
+                io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.stage(getContext(),call.getString("ref", ""),call.getString("code", ""));
+                call.resolve();
+            } catch (Exception error) { call.reject("暂时无法保存备用音源脚本", error); }
+        },error->call.reject("暂时无法保存备用音源脚本"));
+    }
+
+    @PluginMethod public void sourceRelayPolicy(PluginCall call) {
+        getContext().getSharedPreferences("source-relay", 0).edit()
+            .putBoolean("official", Boolean.TRUE.equals(call.getBoolean("official", true)))
+            .putString("providers", call.getString("providers", "")).apply();
+        call.resolve();
+    }
+
     @PluginMethod public void setLxScript(PluginCall call){
         AudioCacheJobs.dispatch(getContext(),jobs->{try{
             io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.attach(getContext().getApplicationContext());
@@ -440,33 +529,72 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.install(data==null?null:data.optJSONArray("fallbackScripts"));
             // 脚本换了，之前"这首取不到"的判定不再适用：清掉续播的有界预算。
             BackgroundContinuation.get().resetBudgets();
+            if(!installed){
+                PlaybackDiagnostics.note("lx-script-sync",new JSObject()
+                    .put("installed",false)
+                    .put("started",false)
+                    .put("sources","")
+                    .put("version","")
+                    .put("bytes",0));
+                call.resolve(new JSObject().put("installed",false).put("warming",false));
+                return;
+            }
             // 预热：前台就把 QuickJS 拉起来。后台真要取地址时引擎已经是热的，
             // 诊断里也就能看到 started=yes / sources=tx，而不是等到续播失败才发现没起来。
             // 引擎初始化会阻塞，所以放在后台线程，不占主线程。
             Thread warmer=new Thread(() -> {
-                boolean started=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.warmUp();
-                org.json.JSONObject snapshot=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.snapshot();
-                PlaybackDiagnostics.note("lx-script-sync",new JSObject()
-                    .put("installed",installed)
-                    .put("started",started)
-                    .put("sources",snapshot.optString("sources",""))
-                    .put("version",snapshot.optString("version",""))
-                    .put("bytes",code.length()));
+                try {
+                    boolean started=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.warmUp();
+                    org.json.JSONObject snapshot=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.snapshot();
+                    PlaybackDiagnostics.note("lx-script-sync",new JSObject()
+                        .put("installed",installed)
+                        .put("started",started)
+                        .put("sources",snapshot.optString("sources",""))
+                        .put("version",snapshot.optString("version",""))
+                        .put("bytes",code.length()));
+                } catch (Throwable error) {
+                    PlaybackDiagnostics.note("lx-warmup-error",new JSObject().put("type",error.getClass().getSimpleName()));
+                }
             },"tingyu-lx-warmup");
             warmer.setDaemon(true);
             warmer.start();
             call.resolve(new JSObject().put("installed",installed).put("warming",installed));
         }
-        catch(Exception error){call.reject("安装音源脚本失败："+error.getClass().getSimpleName());}},error->call.reject("安装音源脚本失败："+error.getClass().getSimpleName()));
+        catch(Throwable error){call.reject("安装音源脚本失败："+error.getClass().getSimpleName());}},error->call.reject("安装音源脚本失败："+error.getClass().getSimpleName()));
     }
 
     @PluginMethod public void validateLxScript(PluginCall call) {
-        LX_HTTP_IO.execute(()->{
+        final org.json.JSONObject metadata=call.getData()!=null?call.getData():new org.json.JSONObject();
+        final String code=call.getString("code","");
+        final String requestId=call.getString("requestId",java.util.UUID.randomUUID().toString());
+        final long timeoutMs=Math.max(1000,Math.min(60000,call.getInt("timeoutMs",60000)));
+        if(requestId.length()>80||LX_VALIDATIONS.size()>=4){call.reject("音源校验任务过多，请取消后重试");return;}
+        final java.util.concurrent.atomic.AtomicBoolean replied=new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.FutureTask<Void> task=new java.util.concurrent.FutureTask<>(()->{
             try {
-                String reason=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.validate(call.getString("code",""),call.getData());
-                call.resolve(new JSObject().put("valid",reason.isEmpty()).put("reason",reason));
-            } catch(Exception error) {call.reject("LX validation failed: "+error.getClass().getSimpleName());}
-        });
+                org.json.JSONObject result=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.validate(getContext(),code,metadata,timeoutMs);
+                if(replied.compareAndSet(false,true))call.resolve(JSObject.fromJSONObject(result));
+            } catch(Throwable error) {if(replied.compareAndSet(false,true))call.reject("LX validation failed: "+error.getClass().getSimpleName());}
+            return null;
+        }) {
+            @Override protected void done() {
+                LX_VALIDATIONS.remove(requestId,this);
+                // Cancellation can happen while queued, before the callable's finally ever runs.
+                if(isCancelled()&&replied.compareAndSet(false,true))call.reject("已取消导入");
+            }
+        };
+        if(LX_VALIDATIONS.putIfAbsent(requestId,task)!=null){call.reject("音源校验已在进行");return;}
+        LX_VALIDATION_IO.execute(task);
+    }
+
+    @PluginMethod public void cancelLxValidation(PluginCall call) {
+        java.util.concurrent.FutureTask<Void> task=LX_VALIDATIONS.remove(call.getString("requestId",""));
+        if(task!=null)task.cancel(true);
+        call.resolve();
+    }
+
+    @PluginMethod public void lxSession(PluginCall call) {
+        lxSessions.command(call);
     }
 
     /** 洛雪原生引擎的运行状态，进诊断报告。 */
@@ -475,6 +603,11 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.attach(getContext().getApplicationContext());
             call.resolve(new JSObject().put("engine",io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.snapshot()));
         }catch(Exception error){call.reject("读取音源状态失败："+error.getClass().getSimpleName());}
+    }
+
+    static boolean shouldRestorePreparedAfterEngineSwap(boolean hadPreviousEngine,boolean previousReleased){
+        // 睡眠定时或服务销毁主动释放引擎后，绝不自动恢复/续播旧曲目，尊重定时停止意图。
+        return hadPreviousEngine&&!previousReleased;
     }
 
     private static NativePlaylist.Mode parseMode(String value){
@@ -486,15 +619,43 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             default:return NativePlaylist.Mode.SEQUENCE;
         }
     }
+    @PluginMethod public void reportEngineState(PluginCall call){
+        try{
+            PlaybackDiagnostics.initialize(getContext());
+            BackgroundPlaybackDiagnostics.noteEngineSelection(
+                call.getString("selectedEngine","unknown"),
+                call.getString("actualEngine","unknown"),
+                call.getString("reason","unknown"),
+                Boolean.TRUE.equals(call.getBoolean("strictMedia3",false))
+            );
+            call.resolve(new JSObject().put("recorded",true));
+        }catch(Exception error){call.reject("记录播放引擎状态失败");}
+    }
+
     @PluginMethod public void command(PluginCall call){
+        String requestedAction=call.getString("action","");
+        if("audioFocusPolicy".equals(requestedAction)){
+            boolean allow=call.getData()!=null&&call.getData().optBoolean("allowSimultaneous",false);
+            getActivity().runOnUiThread(()->{
+                try{
+                    CompatibleAudioFocus.get(getContext()).setAllowSimultaneous(allow);
+                    NativeAudioEngine.setAllowSimultaneousDefault(allow);
+                    call.resolve(new JSObject().put("accepted",true).put("allowSimultaneous",allow));
+                }catch(Exception error){call.reject("设置音频焦点策略失败");}
+            });
+            return;
+        }
         if(!ENABLED){call.reject("原生播放通道暂未启用");return;}
         getActivity().runOnUiThread(()->{
         try{
             PlaybackTestDiagnostics.note("command",new JSObject().put("action",call.getString("action")).put("sequence",call.getData().optLong("sequence")));
             NativeAudioEngine current=NativeAudioEngine.get(getContext());
             if(current!=engine){
+                boolean previousReleased=engine!=null&&engine.isReleased();
                 if(engine!=null)engine.unlisten(events);
-                boolean restoring=engine!=null;engine=current;engine.listen(events);
+                if(previousReleased){prepared=null;lastState=null;}
+                boolean restoring=shouldRestorePreparedAfterEngineSwap(engine!=null,previousReleased);
+                engine=current;engine.listen(events);
                 if(restoring&&prepared!=null&&!"prepare".equals(call.getString("action"))&&prepared.optString("id").equals(call.getString("id"))){
                     JSObject restore=JSObject.fromJSONObject(prepared);
                     restore.put("sequence",call.getData().optLong("sequence"));
@@ -527,5 +688,88 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         try{NativeAudioEngine.clearListeningSessions(getContext());}catch(Exception ignored){}
         call.resolve();
     }
-    @Override protected void handleOnDestroy(){SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
+    @PluginMethod public void dolbyCapabilities(PluginCall call){
+        try{
+            call.resolve(DolbyAudioCapabilities.inspect(getContext()).toJson());
+        }catch(Exception error){
+            call.reject("Dolby capability inspection failed");
+        }
+    }
+    @PluginMethod public void usbAudioState(PluginCall call){
+        try{
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager mgr=
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext());
+            mgr.refreshSnapshot();
+            JSObject out=JSObject.fromJSONObject(mgr.getSnapshot().getValue().toJson());
+            out.put("diagnostics",io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.snapshotJsonArray());
+            call.resolve(out);
+        }catch(Exception error){
+            call.reject("USB 音频状态读取失败："+error.getClass().getSimpleName());
+        }
+    }
+    @PluginMethod public void configureUsbAudio(PluginCall call){
+        try{
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager mgr=
+                io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext());
+            String action=call.getString("action","");
+            if ("setPlayerHardwareVolume".equals(action)) {
+                Double fraction = call.getDouble("fraction");
+                if (fraction == null || !Double.isFinite(fraction)) { call.reject("Invalid volume"); return; }
+                JSObject result = new JSObject();
+                result.put("handled", mgr.setDirectVolumeFraction(fraction.floatValue(), "app_player"));
+                call.resolve(result);
+                return;
+            }
+            if("setOutputMode".equals(action)){
+                org.json.JSONObject res=mgr.setOutputMode(
+                    io.github.huleixin.tingyu.playback.usb.AudioOutputManager.OutputMode.fromId(call.getString("outputMode","auto")));
+                call.resolve(JSObject.fromJSONObject(res));
+                return;
+            }
+            if("setProcessingMode".equals(action)){
+                org.json.JSONObject res=mgr.setProcessingMode(
+                    io.github.huleixin.tingyu.playback.usb.AudioOutputManager.ProcessingMode.fromId(call.getString("processingMode","bit_perfect")));
+                call.resolve(JSObject.fromJSONObject(res));
+                return;
+            }
+            if("requestPermission".equals(action)){
+                boolean requested=mgr.requestUsbPermissionForCurrentDevice();
+                call.resolve(new JSObject().put("ok",requested));
+                return;
+            }
+            if("retryActivation".equals(action)){
+                mgr.retryUsbActivation();
+                call.resolve(new JSObject().put("ok",true).put("snapshot",mgr.getSnapshot().getValue().toJson()));
+                return;
+            }
+            if(call.getData().has("autoMatchSampleRate")){
+                mgr.setAutoMatchSampleRate(Boolean.TRUE.equals(call.getBoolean("autoMatchSampleRate")));
+            }
+            if(call.getData().has("hardwareVolumeEnabled")){
+                mgr.setHardwareVolumeEnabled(Boolean.TRUE.equals(call.getBoolean("hardwareVolumeEnabled")));
+            }
+            if(call.getData().has("hardwareVolumeDb")){
+                mgr.setHardwareVolumeDb(call.getInt("hardwareVolumeDb",0));
+            }
+            if(call.getData().has("hardwareMuted")){
+                mgr.setHardwareMuted(Boolean.TRUE.equals(call.getBoolean("hardwareMuted")));
+            }
+            if(call.getData().has("maxVolumePercent")){
+                mgr.setMaxVolumePercent(call.getInt("maxVolumePercent",85));
+            }
+            if(call.getData().has("attachPolicy")){
+                mgr.setAttachPolicy(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.PlugAttachPolicy.fromId(call.getString("attachPolicy")));
+            }
+            if(call.getData().has("detachPolicy")){
+                mgr.setDetachPolicy(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.PlugDetachPolicy.fromId(call.getString("detachPolicy")));
+            }
+            if(call.getData().has("fallbackPolicy")){
+                mgr.setFallbackPolicy(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.FallbackPolicy.fromId(call.getString("fallbackPolicy")));
+            }
+            call.resolve(new JSObject().put("ok",true).put("snapshot",mgr.getSnapshot().getValue().toJson()));
+        }catch(Exception error){
+            call.reject("USB 音频设置更新失败："+error.getClass().getSimpleName());
+        }
+    }
+    @Override protected void handleOnDestroy(){if(lxSessions!=null)lxSessions.destroy();SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
 }

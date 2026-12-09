@@ -81,11 +81,14 @@ class SettingsStageControlsLayoutTest {
                 assertTrue("Text ${text.text} outside inset: $t in $c",t.left-c.left>=13.dp&&c.right-t.right>=12.dp)
             }
             val before=events.size
-            tagged(layout).performTouchInput { click(Offset(2f,centerY)) }
             tagged(layout).performTouchInput { click(Offset(right-2f,centerY)) }
             compose.waitForIdle()
+            assertEquals("Tap on track must not jump slider value",before,events.size)
+            tagged(layout).performTouchInput { swipeRight(startX=2f,endX=right-2f) }
+            tagged(layout).performTouchInput { swipeLeft(startX=right-2f,endX=2f) }
+            compose.waitForIdle()
             if(slider.disabled) assertEquals("Disabled limiter must not commit",before,events.size)
-            else assertEquals(listOf(0.0,3.0),events.drop(before).filter { it.id==TySettingEvent.slide(slider.action) }.map { it.value })
+            else assertEquals(listOf(3.0,0.0),events.drop(before).filter { it.id==TySettingEvent.slide(slider.action) }.map { it.value })
         }
     }
 

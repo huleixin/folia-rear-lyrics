@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import io.github.huleixin.tingyu.chrome.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.huleixin.tingyu.chrome.LocalLiquidReduced
@@ -61,6 +62,10 @@ class ImmersivePlayerSurfaceTest {
     @Test
     @Config(sdk = [34], qualifiers = "w885dp-h407dp-480dpi")
     fun landscapeCoverLyricsQueueKeepActionsClear() = exerciseSurface("landscape")
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w700dp-h290dp-land-420dpi")
+    fun shortLandscapeLeavesRoomForVolumeAndUntimedLyrics() = exerciseSurface("short-landscape")
 
     @Test fun actualHostDragHoldsReversesAndReturnsWithoutPlaybackCommands(){
         lateinit var panel: PlayerPanelState
@@ -147,11 +152,11 @@ class ImmersivePlayerSurfaceTest {
                 assertEquals("Cover width in $name",expected.width,(right-left).toFloat(),16f)
             }
         }
-        compose.runOnIdle { entry.value=.01f }; assertFrame("entry-near-mini")
+        compose.runOnIdle { entry.value=.12f }; assertFrame("entry-near-mini")
         compose.runOnIdle { entry.value=.2f }; assertFrame("entry-mid")
         compose.runOnIdle { entry.value=1f }; assertFrame("entry-finished")
-        compose.runOnIdle { motion.drag=.3f }; assertFrame("drag-mid")
-        compose.runOnIdle { motion.drag=0f }; assertFrame("drag-canceled")
+        compose.runOnIdle { entry.value=.7f }; assertFrame("drag-mid")
+        compose.runOnIdle { entry.value=1f }; assertFrame("drag-canceled")
         compose.runOnIdle { exit.begin(null,true) {}; interaction.value=false; leaving.value=.3f }; assertFrame("exit-inactive-mid")
         compose.runOnIdle { leaving.value=.65f }; assertFrame("exit-inactive-tail")
     }
@@ -177,6 +182,12 @@ class ImmersivePlayerSurfaceTest {
         compose.mainClock.advanceTimeBy(1500)
         visible(hasText("Surface song")).assertIsDisplayed()
         assertArtworkBelowActions()
+        if (orientation != "portrait") {
+            val transport = compose.onNodeWithTag("immersive-transport-row").fetchSemanticsNode().boundsInRoot
+            val volume = compose.onNodeWithTag("immersive-volume-row").fetchSemanticsNode().boundsInRoot
+            assertTrue("Volume must have a distinct row below transport: $transport / $volume",
+                volume.top > transport.bottom && volume.height >= 20f)
+        }
         capture("${orientation}-cover")
         visible(hasContentDescription("歌词舞台")).performClick()
         assertEquals(listOf(MinimalActions.OPEN_STAGE), actions)
@@ -185,13 +196,202 @@ class ImmersivePlayerSurfaceTest {
         visible(hasContentDescription("歌词")).assertIsSelected()
         compose.onNodeWithText("Surface lyrics", useUnmergedTree = true).assertExists()
         assertArtworkBelowActions()
+        if (orientation != "portrait") {
+            val artist = visible(hasText("Surface artist")).fetchSemanticsNode().boundsInRoot
+            val hint = visible(hasText("歌词暂无时间轴 · 可手动滚动")).fetchSemanticsNode().boundsInRoot
+            assertTrue("Untimed lyrics must start below the artist: $artist / $hint", hint.top >= artist.bottom)
+        }
         capture("${orientation}-lyrics")
         visible(hasContentDescription("播放队列")).performClick()
         compose.mainClock.advanceTimeBy(1500)
-        compose.onNodeWithText("播放队列 · 1").assertIsDisplayed()
+        compose.onNodeWithText("播放队列").assertIsDisplayed()
         visible(hasText("Queue fixture")).assertExists()
         assertArtworkBelowActions()
         capture("${orientation}-queue")
         assertFalse(actions.any { it in listOf(MinimalActions.PLAY, MinimalActions.SEEK, MinimalActions.NEXT) })
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-160dpi")
+    fun queueKeepsHostCommandsAvailableWhenTransportFramesExpire() {
+        val transportEvents = mutableListOf<String>()
+        val queueEvents = mutableListOf<String>()
+        val transport = BridgeMinimalCommands(MinimalCommandSender { action, _ -> transportEvents += action; true }) { false }
+        val queueCommands = BridgeMinimalCommands(MinimalCommandSender { action, _ -> queueEvents += action; true }) { true }
+        val queue = MinimalQueue(version = 1, currentIndex = 0, currentKey = "q", mode = "off", total = 1,
+            items = listOf(MinimalQueueItem("q#0", "q", "Queue command fixture", "Artist")))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLiquidReduced provides true, LocalPadWindow provides PadWindow(1280f, 800f)) {
+                ImmersivePlayerHost(MinimalPlayerState(), MinimalArtwork(), transport, queue, true, 0, {}, {}, {}, {},
+                    Modifier.fillMaxSize(), initialPage = io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Queue,
+                    queueCommands = queueCommands)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        val mode = visible(hasContentDescription("播放模式：顺序播放，点击切换"))
+        val locate = visible(hasContentDescription("定位当前歌曲"))
+        val title = compose.onNodeWithText("播放队列").fetchSemanticsNode().boundsInRoot
+        val modeBounds = mode.fetchSemanticsNode().boundsInRoot
+        val locateBounds = locate.fetchSemanticsNode().boundsInRoot
+        assertTrue(title.right <= modeBounds.left)
+        assertTrue(modeBounds.right <= locateBounds.left)
+        assertTrue(modeBounds.width < 220f)
+        assertTrue(modeBounds.height >= 48f && locateBounds.height >= 48f)
+        mode.assertIsEnabled().performClick()
+        locate.assertIsEnabled().performClick()
+        compose.onNode(hasClickAction() and hasAnyDescendant(hasText("Queue command fixture")) and
+            hasAnyDescendant(hasContentDescription("长按调整播放顺序")), useUnmergedTree = true)
+            .assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+        assertTrue("Queue events: $queueEvents", queueEvents.containsAll(listOf(MinimalActions.QUEUE_OPEN, MinimalActions.PLAYBACK_MODE, MinimalActions.QUEUE_PLAY)))
+        assertTrue(transportEvents.isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-160dpi")
+    fun tabletQueueHeaderButtonsRemainClickableDuringPageTransition() {
+        val queueEvents = mutableListOf<String>()
+        val queueCommands = BridgeMinimalCommands(MinimalCommandSender { action, _ -> queueEvents += action; true }) { true }
+        val state = MinimalPlayerState(
+            lyrics = MinimalLyrics(
+                songKey = "q",
+                epoch = "transition",
+                status = MinimalLyricsStatus.READY,
+                lines = listOf(MinimalLyricLine(0.0, 10.0, "Transition lyrics")),
+            ),
+        )
+        val queue = MinimalQueue(
+            version = 1,
+            currentIndex = 0,
+            currentKey = "q",
+            mode = "off",
+            total = 1,
+            items = listOf(MinimalQueueItem("q#0", "q", "Transition queue fixture", "Artist")),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLiquidReduced provides true, LocalPadWindow provides PadWindow(1280f, 800f)) {
+                ImmersivePlayerHost(
+                    state,
+                    MinimalArtwork(),
+                    queueCommands,
+                    queue,
+                    true,
+                    0,
+                    {},
+                    {},
+                    {},
+                    {},
+                    Modifier.fillMaxSize(),
+                    initialPage = io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Lyrics,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        visible(hasContentDescription("播放队列")).performClick()
+        compose.mainClock.advanceTimeBy(40)
+
+        val mode = visible(hasContentDescription("播放模式：顺序播放，点击切换"))
+        val locate = visible(hasContentDescription("定位当前歌曲"))
+        val root = compose.onRoot()
+        root.performTouchInput { click(mode.fetchSemanticsNode().boundsInRoot.center) }
+        root.performTouchInput { click(locate.fetchSemanticsNode().boundsInRoot.center) }
+
+        assertTrue("Queue events: $queueEvents", queueEvents.contains(MinimalActions.PLAYBACK_MODE))
+        assertTrue("Queue events: $queueEvents", queueEvents.contains(MinimalActions.QUEUE_OPEN))
+    }
+
+    @Test
+    fun tabletLandscapeMetricsAdaptProportionallyForSmallAndLargeTablets() {
+        val small8Inch = io.github.huleixin.tingyu.minimal.immersive.port.meloXTabletLandscapeMetrics(813.dp, 465.dp)
+        val compact800 = io.github.huleixin.tingyu.minimal.immersive.port.meloXTabletLandscapeMetrics(760.dp, 416.dp)
+        val medium9Inch = io.github.huleixin.tingyu.minimal.immersive.port.meloXTabletLandscapeMetrics(920.dp, 532.dp)
+        val large12Inch = io.github.huleixin.tingyu.minimal.immersive.port.meloXTabletLandscapeMetrics(1240.dp, 732.dp)
+
+        // Small 8" tablet must get a much larger cover than old 120dp floor and wide controls.
+        assertTrue("Expected cover > 155dp on 813x465, got ${small8Inch.artworkSize}", small8Inch.artworkSize > 155.dp)
+        assertTrue("Expected wide controls >= 285dp on 813x465, got ${small8Inch.controlsWidth}", small8Inch.controlsWidth >= 285.dp)
+        assertTrue("Total stack must fit within 465dp height", small8Inch.artworkSize + small8Inch.gap + small8Inch.controlsBlockHeight <= 465.dp)
+        assertTrue("Total stack must fit within 416dp height", compact800.artworkSize + compact800.gap + compact800.controlsBlockHeight <= 416.dp)
+        assertTrue("Small tablet lyric multiplier should scale down relative to large tablet", small8Inch.lyricFontMultiplier < large12Inch.lyricFontMultiplier)
+
+        // Medium tablet scales smoothly.
+        assertTrue(medium9Inch.artworkSize > small8Inch.artworkSize)
+        assertTrue(medium9Inch.lyricFontMultiplier > small8Inch.lyricFontMultiplier)
+
+        // Large tablet keeps default 1.10f multiplier and full 351dp controls block.
+        assertEquals(1.10f, large12Inch.lyricFontMultiplier, 0.001f)
+        assertEquals(351f, large12Inch.controlsBlockHeight.value, 0.01f)
+        assertEquals(large12Inch.artworkSize.value, large12Inch.controlsWidth.value, 0.5f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w853dp-h533dp-160dpi")
+    fun smallTabletTwoPaneExpandsCoverAndControlsWithoutClippingOrOverSqueeze() {
+        val commands = BridgeMinimalCommands(MinimalCommandSender { _, _ -> true }) { true }
+        val state = MinimalPlayerState(
+            playback = MinimalPlayback(
+                track = MinimalTrack(
+                    key = "small-tab",
+                    title = "晚风中的星光与海岸线",
+                    artist = "Connie Talbot & Featured Ensemble",
+                    durationMs = 202_000L,
+                ),
+                source = MinimalClockSource.BRIDGE,
+                epoch = "small-tab",
+            ),
+            lyrics = MinimalLyrics(
+                songKey = "small-tab",
+                epoch = "small-tab",
+                status = MinimalLyricsStatus.READY,
+                lines = listOf(
+                    MinimalLyricLine(0.0, 5.0, "并不值得 让你选择放弃"),
+                    MinimalLyricLine(5.0, 10.0, "听完这首歌就早点睡"),
+                ),
+            ),
+        )
+        val queue = MinimalQueue(
+            version = 1,
+            currentIndex = 0,
+            currentKey = "small-tab",
+            total = 1,
+            items = listOf(MinimalQueueItem("small-tab#0", "small-tab", "晚风中的星光与海岸线", "Connie Talbot")),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLiquidReduced provides true, LocalPadWindow provides PadWindow(853f, 533f)) {
+                ImmersivePlayerHost(
+                    state,
+                    MinimalArtwork(),
+                    commands,
+                    queue,
+                    true,
+                    0,
+                    {},
+                    {},
+                    {},
+                    {},
+                    Modifier.fillMaxSize(),
+                    initialPage = io.github.huleixin.tingyu.minimal.immersive.port.MeloXNowPlayingPage.Lyrics,
+                    safeTop = 24f,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+
+        val artworkBounds = compose.onNodeWithTag("immersive-artwork").fetchSemanticsNode().boundsInRoot
+        val artistBounds = compose.onNodeWithText("Connie Talbot & Featured Ensemble").fetchSemanticsNode().boundsInRoot
+        val favBounds = visible(hasContentDescription("收藏") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val lyricsTab = visible(hasContentDescription("歌词")).fetchSemanticsNode().boundsInRoot
+        val stageTab = visible(hasContentDescription("歌词舞台")).fetchSemanticsNode().boundsInRoot
+        val queueTab = visible(hasContentDescription("播放队列")).fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Artwork collapsed to ${artworkBounds.width}px; expected > 155dp", artworkBounds.width > 155f)
+        assertTrue("Artist width ${artistBounds.width}px too narrow", artistBounds.width > 160f)
+        assertTrue("Favorite button overlapped artist: fav=${favBounds.left} artist=${artistBounds.right}", favBounds.left >= artistBounds.right)
+        assertTrue("Selector tabs clipped or misordered: lyrics=${lyricsTab.right}, stage=${stageTab.left}..${stageTab.right}, queue=${queueTab.left}",
+            lyricsTab.right <= stageTab.left && stageTab.right <= queueTab.left)
+        assertTrue("Selector bottom ${queueTab.bottom} overflowed 533dp viewport", queueTab.bottom <= 533f)
+        capture("small-tablet-853x533")
     }
 }

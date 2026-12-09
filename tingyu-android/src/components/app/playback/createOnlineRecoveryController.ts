@@ -16,7 +16,12 @@ import {
 import { setAudioSrc, setCurrentSong, setPlayQueue, usePlaybackStore } from '../../../stores/usePlaybackStore';
 
 import { useLxSourceStore } from '../../../stores/useLxSourceStore';
+import { currentSongQuality, useAudioToolsStore } from '../../../stores/useAudioToolsStore';
+import { doesManualPinMatchSong, resolveManualSwitchResumeTime, type SwitchResumeResetReason } from '../../../services/manualSourceOverride';
+import { armRecoveryPosition } from '../../../services/androidSessionRecovery';
 import { probeAudioSource } from '../../../services/probeAudioSource';
+import { isNativeAudioElement } from '../../../services/nativeAudioElement';
+import { selectPlaybackResolution } from '../../../services/playingAudioFormat';
 
 // src/components/app/playback/createOnlineRecoveryController.ts
 
@@ -43,6 +48,13 @@ type RecoveryControllerParams = {
     playQueue: SongResult[];
     onlineAudioUrlTtlMs: number;
     onlineAudioUrlRefreshBufferMs: number;
+    onPositionApplied?: (seconds: number) => void;
+    onSourceSwitched?: (info: {
+        song: SongResult;
+        audioSrc: string;
+        playbackCandidate?: SongResult;
+        resetReason: SwitchResumeResetReason;
+    }) => void;
 };
 
 // Provider stream URLs carry a per-request token in the query (QQ mints a fresh `vkey`/`guid`
@@ -83,6 +95,8 @@ export const createOnlineRecoveryController = ({
     persistLastPlaybackCache,
     onlineAudioUrlTtlMs,
     onlineAudioUrlRefreshBufferMs,
+    onPositionApplied,
+    onSourceSwitched,
 }: RecoveryControllerParams) => {
     const shouldRefreshCurrentOnlineAudioSource = () => {
         if (!currentSong || isLocalPlaybackSong(currentSong) || isNavidromePlaybackSong(currentSong) || isStagePlaybackSong(currentSong)) {
@@ -112,11 +126,31 @@ export const createOnlineRecoveryController = ({
         force = false,
         bypassMediaCache = false,
         qualityOverride,
+        exactQuality,
+        requestId,
+        sameProvider,
+        sourceChoice,
+        bypassManualOverride = false,
+        signal,
     }: OnlineRecoveryOptions): Promise<OnlineRecoveryResult> => {
         const song = currentSong;
         const audioElement = audioRef.current;
 
         if (!song || !audioElement || isLocalPlaybackSong(song) || isNavidromePlaybackSong(song) || isStagePlaybackSong(song)) {
+            return { status: 'not-attempted' };
+        }
+        const preferredQuality = qualityOverride ?? currentSongQuality(song, audioQuality);
+        const activePin = !bypassManualOverride ? useAudioToolsStore.getState?.()?.manualSource : null;
+        const effectiveSourceChoice = sourceChoice
+            ?? (!bypassManualOverride && doesManualPinMatchSong(activePin, song) ? activePin!.choice : undefined);
+        const providerId = effectiveSourceChoice?.kind === 'official'
+            ? effectiveSourceChoice.id
+            : getOnlineProviderIdForSong(song) ?? undefined;
+        const actual = sameProvider ? selectPlaybackResolution(song, audioSrc) : undefined;
+        const actualProvider = actual?.providerId;
+        if (!effectiveSourceChoice && providerId && actualProvider && actualProvider !== providerId) return { status: 'not-attempted' };
+        const lx = useLxSourceStore.getState();
+        if (!effectiveSourceChoice && !bypassManualOverride && sameProvider && lx.extensionEnabled && lx.activeId && lx.policy.routing !== 'original-first') {
             return { status: 'not-attempted' };
         }
 
@@ -142,29 +176,47 @@ export const createOnlineRecoveryController = ({
         if (failedSrc && normalizedFailedSrc && !qualityOverride && !force) failed.urls.add(normalizedFailedSrc);
         if (failed.urls.size > 4) return { status: 'not-attempted' };
         const excludedUrls = new Set(failed.urls);
-        if (!qualityOverride) {
-            const qualityTask = Array.from(pendingMap.entries()).find(([key]) => key.startsWith(`${baseKey}#quality:`));
+        const isExplicitSwitch = Boolean(qualityOverride || sourceChoice || bypassManualOverride);
+        if (!isExplicitSwitch) {
+            const qualityTask = Array.from(pendingMap.entries()).reverse().find(([key]) => key.startsWith(`${baseKey}#quality:`));
             if (qualityTask) return qualityTask[1];
         }
-        const recoveryKey = qualityOverride ? `${baseKey}#quality:${qualityOverride}` : baseKey;
+        const nextQualityEpoch = (explicitQualityEpoch.get(pendingMap) ?? 0) + 1;
+        const choiceSuffix = effectiveSourceChoice
+            ? `:${effectiveSourceChoice.kind}:${effectiveSourceChoice.id}`
+            : bypassManualOverride ? ':auto' : '';
+        const recoveryKey = isExplicitSwitch
+            ? `${baseKey}#quality:${preferredQuality}${sameProvider || effectiveSourceChoice || bypassManualOverride ? `${choiceSuffix}:${nextQualityEpoch}` : ''}`
+            : baseKey;
         const pendingRecovery = onlinePlaybackRecoveryRef.current.get(recoveryKey);
         if (pendingRecovery) {
             return pendingRecovery;
         }
-        if (qualityOverride) explicitQualityEpoch.set(pendingMap, (explicitQualityEpoch.get(pendingMap) ?? 0) + 1);
+        if (isExplicitSwitch) explicitQualityEpoch.set(pendingMap, nextQualityEpoch);
         const qualityEpoch = explicitQualityEpoch.get(pendingMap) ?? 0;
-        const isCurrent = () => useLxSourceStore.getState().revision === sourceRevision && playbackGenerationRef.current === generation && currentSongRef.current === songKey && (explicitQualityEpoch.get(pendingMap) ?? 0) === qualityEpoch;
+        const isCurrent = () => !signal?.aborted
+            && useLxSourceStore.getState().revision === sourceRevision
+            && playbackGenerationRef.current === generation
+            && currentSongRef.current === songKey
+            && (explicitQualityEpoch.get(pendingMap) ?? 0) === qualityEpoch;
 
-        const providerId = getOnlineProviderIdForSong(song) ?? undefined;
         const recoveryTask = (async (): Promise<OnlineRecoveryResult> => {
-            if (normalizedFailedSrc && !qualityOverride) {
+            if (normalizedFailedSrc && !isExplicitSwitch) {
                 lastAudioRecoverySourceRef.current = normalizedFailedSrc;
             }
 
             try {
-                const audioResult = await loadOnlineSongAudioSource(song, qualityOverride ?? audioQuality, null, {
+                const audioResult = await loadOnlineSongAudioSource(song, preferredQuality, null, {
                     stage: 'refresh', bypassMediaCache, isCurrent,
-                    ...(!qualityOverride && excludedUrls.size ? { excludedUrls } : {}),
+                    requestId,
+                    ...(exactQuality ? { exactQuality: true } : {}),
+                    ...(exactQuality && actual?.actualMediaId ? { playbackMediaId: actual.actualMediaId } : {}),
+                    ...(exactQuality && actual?.playbackCandidate
+                        && (effectiveSourceChoice?.kind === 'script' || effectiveSourceChoice?.id === actualProvider)
+                        ? { playbackCandidate: actual.playbackCandidate } : {}),
+                    ...(sameProvider && !effectiveSourceChoice ? { sameProvider } : {}),
+                    ...(effectiveSourceChoice ? { sourceChoice: effectiveSourceChoice } : {}),
+                    ...(!isExplicitSwitch && excludedUrls.size ? { excludedUrls } : {}),
                 });
                 if (!isCurrent() || !audioRef.current) {
                     if (audioResult.kind === 'ok' && audioResult.blobUrl) {
@@ -177,9 +229,15 @@ export const createOnlineRecoveryController = ({
                     return { status: 'failed', failure: { ...audioResult.failure, stage: 'refresh' } };
                 }
 
-                if (qualityOverride) {
-                    await probeAudioSource(audioResult.audioSrc, isCurrent);
-                    if (!isCurrent()) return { status: 'stale' };
+                let decodedDurationSec: number | null = null;
+                if (!(exactQuality && isNativeAudioElement(audioRef.current))
+                    && (effectiveSourceChoice || bypassManualOverride || (qualityOverride && !isNativeAudioElement(audioRef.current)))) {
+                    const probeResult = await probeAudioSource(audioResult.audioSrc, isCurrent);
+                    decodedDurationSec = probeResult?.duration ?? null;
+                    if (!isCurrent()) {
+                        if (audioResult.blobUrl) URL.revokeObjectURL(audioResult.blobUrl);
+                        return { status: 'stale' };
+                    }
                 }
 
                 if (blobUrlRef.current && blobUrlRef.current !== audioResult.blobUrl) {
@@ -208,7 +266,26 @@ export const createOnlineRecoveryController = ({
                     );
                 }
 
-                pendingResumeTimeRef.current = Math.max(0, resumeAt ?? audioRef.current.currentTime ?? 0);
+                const requestedResumeSec = Math.max(0, resumeAt ?? audioRef.current.currentTime ?? 0);
+                const sourceTransition = !exactQuality && (sourceChoice || bypassManualOverride);
+                const resumeDecision = sourceTransition
+                    ? resolveManualSwitchResumeTime({
+                        requestedResumeSec,
+                        originalSong: song,
+                        playbackCandidate: audioResult.playbackCandidate,
+                        decodedDurationSec,
+                    })
+                    : { resumeSec: requestedResumeSec, resetReason: null as SwitchResumeResetReason };
+
+                pendingResumeTimeRef.current = resumeDecision.resumeSec;
+                if (isNativeAudioElement(audioRef.current)) {
+                    armRecoveryPosition(songKey, Math.round(resumeDecision.resumeSec * 1000), () => {
+                        pendingResumeTimeRef.current = null;
+                    }, { skipPresentation: true });
+                }
+                if (resumeDecision.resetReason) {
+                    onPositionApplied?.(resumeDecision.resumeSec);
+                }
                 // Resolving a fresh source must not undo a pause while the request
                 // was in flight. Other recovery callers retain their autoplay policy.
                 shouldAutoPlayRef.current = autoplay && (shouldAutoplay?.() ?? true);
@@ -216,7 +293,25 @@ export const createOnlineRecoveryController = ({
                     ? null
                     : Date.now();
                 setAudioSrc(audioResult.audioSrc);
-                return { status: 'recovered' };
+                if (sourceTransition) {
+                    onSourceSwitched?.({
+                        song,
+                        audioSrc: audioResult.audioSrc,
+                        playbackCandidate: audioResult.playbackCandidate,
+                        resetReason: resumeDecision.resetReason,
+                    });
+                }
+                return {
+                    status: 'recovered',
+                    reportedQuality: audioResult.reportedQuality,
+                    returnedQualityLabel: audioResult.returnedQualityLabel,
+                    qualityFallbackReason: audioResult.qualityFallbackReason,
+                    playbackCandidate: audioResult.playbackCandidate,
+                    backupSource: audioResult.backupSource,
+                    provenance: audioResult.provenance,
+                    resetReason: resumeDecision.resetReason,
+                    resumeSec: resumeDecision.resumeSec,
+                };
             } catch (error) {
                 if (!isCurrent()) return { status: 'stale' };
                 console.error('[App] Failed to recover online playback source', error);

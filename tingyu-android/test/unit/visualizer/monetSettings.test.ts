@@ -188,9 +188,29 @@ describe('Monet tuning and lyric helpers', () => {
             fontScale: 1.5,
             portraitSource: 'custom',
             showDescription: true,
+            descriptionVisibility: 'auto',
+            customDescription: '',
             portraitOffsetX: 0,
             portraitStyle: 'square',
             showPortraitDragHanger: true,
+            portraitHangerVisibility: 'auto',
+            mirrorLayout: false,
+        });
+
+        expect(resolveStoredMonetTuning({
+            mirrorLayout: true,
+            descriptionVisibility: 'hidden',
+            portraitHangerVisibility: 'always',
+            customDescription: '  Monet Exhibition  ',
+            portraitSource: 'none',
+        })).toMatchObject({
+            mirrorLayout: true,
+            descriptionVisibility: 'hidden',
+            showDescription: false,
+            portraitHangerVisibility: 'always',
+            showPortraitDragHanger: true,
+            customDescription: '  Monet Exhibition  ',
+            portraitSource: 'none',
         });
 
         expect(resolveStoredMonetTuning({

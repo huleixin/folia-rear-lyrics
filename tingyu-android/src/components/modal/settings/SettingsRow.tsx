@@ -1,4 +1,8 @@
 import React from 'react';
+import { settingsRowContentStyle, settingsRowCopyStyle, settingsRowStyle } from '../../../types/settingsLayout';
+
+const rowContentLayout = JSON.stringify(settingsRowContentStyle);
+const rowCopyLayout = JSON.stringify(settingsRowCopyStyle);
 
 // src/components/modal/settings/SettingsRow.tsx
 // One row inside a grouped settings card: title and description on the left, the control on the
@@ -27,9 +31,9 @@ const SettingsRow: React.FC<SettingsRowProps> = ({
     dividerClass,
     isLast = false,
 }) => (
-    <div data-settings-row className={`p-4 space-y-3${isLast ? '' : ` border-b ${dividerClass}`}`} data-settings-style={JSON.stringify({gap:12,padding:[16,16,16,16],divider:!isLast})} data-settings-layout="column">
-        <div className="flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
-            <div className="space-y-1 text-left min-w-0" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
+    <div data-settings-row className={`p-3.5 space-y-2.5${isLast ? '' : ` border-b ${dividerClass}`}`} data-settings-style={JSON.stringify({ ...settingsRowStyle, divider: !isLast })} data-settings-layout="column">
+        <div className="flex items-center justify-between gap-4" data-settings-style={rowContentLayout} data-settings-layout="row">
+            <div className="space-y-1 text-left min-w-0" data-settings-style={rowCopyLayout} data-settings-layout="column">
                 <div data-settings-title className="text-sm font-medium flex items-center gap-2" style={{ color: 'var(--text-primary)' }} data-settings-style='{"align":"center","font":14,"weight":500,"gap":8,"tone":"text"}' data-settings-layout="row">
                     {title}
                 </div>

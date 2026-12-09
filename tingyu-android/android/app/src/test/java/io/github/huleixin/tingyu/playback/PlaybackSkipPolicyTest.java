@@ -282,4 +282,15 @@ public class PlaybackSkipPolicyTest {
         assertTrue(PlaybackSkipPolicy.describeFailure(
             PlaybackSkipPolicy.CODE_IO_BAD_HTTP_STATUS, 0).contains("http=?"));
     }
+
+    @Test
+    public void pcmEqualizerProcessorNeverMutesOnZeroOrNaNReplayGain() {
+        PcmEqualizerProcessor proc = new PcmEqualizerProcessor();
+        proc.configure(null, 0.0);
+        assertFalse("0 replayGain should fall back to unity (1.0)", proc.needed());
+        proc.configure(null, Double.NaN);
+        assertFalse("NaN replayGain should fall back to unity (1.0)", proc.needed());
+        proc.configure(null, 0.01);
+        assertTrue("tiny positive replayGain should be clamped to 0.05, not 0", proc.needed());
+    }
 }

@@ -261,6 +261,7 @@ class MinimalParityTest {
                     // 本用例只验证版式 parity，命令一律视为已接收。
                     onPlay = { true },
                     onRemove = { true },
+                    onSongOperations = { true },
                     onReorder = { _, _ -> true },
                     onToggleMode = { true },
                 )

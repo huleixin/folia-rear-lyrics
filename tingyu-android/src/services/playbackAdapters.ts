@@ -4,6 +4,7 @@ import type { LocalLibraryAssignment, LocalLibraryEntity } from '../types/localL
 import { buildLocalLibraryIndex, followEntityRedirect, type LocalLibraryIndex } from '../utils/localLibraryIndex';
 import { getLocalCoverAssetUrl } from './localCoverAssetUrl';
 import { buildLocalSourceRevision, buildNavidromeSourceRevision } from './playbackRecovery/sourceRevision';
+import { fileAudioFormat, resolvePlayingQualityLevel } from '../utils/actualAudioFormat';
 
 export type LocalLibraryDisplayCatalog = {
     entities: LocalLibraryEntity[];
@@ -136,26 +137,14 @@ export const getLocalSongId = (localSong: LocalSong): number => {
     return combined === 0 ? -1 : -combined;
 };
 
-/** Derives local quality from source header evidence; legacy MIME is only a fallback. */
+/** Uses the same file-header interpretation as the currently playing format. */
 export function deriveLocalAudioSpecs(localSong: LocalSong): import('../types/catalogAudioSpecs').CatalogAudioSpec[] | undefined {
-    const mime = (localSong.mimeType || '').toLowerCase().split(';')[0].trim();
-    const codec = (localSong.codec || '').trim();
-    // A codec is stronger evidence than its container (M4A can be AAC or ALAC; WAV can be lossy).
-    const lossless = localSong.lossless ?? (codec
-        ? /^(FLAC|ALAC|APE|Monkey's Audio|PCM(?:\b.*)?)$/i.test(codec)
-        : ['audio/flac', 'audio/x-flac', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave',
-            'audio/ape', 'audio/x-ape', 'audio/alac', 'audio/x-alac'].includes(mime));
-    if (lossless) {
-        const { sampleRate, bitDepth } = localSong;
-        return Number.isFinite(sampleRate) && sampleRate! >= 48000
-            && Number.isFinite(bitDepth) && bitDepth! > 16 ? ['hires'] : ['lossless'];
+    switch (resolvePlayingQualityLevel(fileAudioFormat(localSong))?.level) {
+        case 'hires': return ['hires'];
+        case 'flac': return ['lossless'];
+        case 'hq': return ['high'];
+        default: return undefined;
     }
-    const bitrate = Number.isFinite(localSong.bitrate) && localSong.bitrate! > 0
-        ? localSong.bitrate!
-        : Number.isFinite(localSong.duration) && Number.isFinite(localSong.fileSize)
-            && localSong.duration > 0 && localSong.fileSize > 0
-            ? localSong.fileSize * 8 / (localSong.duration / 1000) : 0;
-    return bitrate >= 256000 ? ['high'] : undefined;
 }
 
 export function buildUnifiedLocalSong({
@@ -195,6 +184,7 @@ export function buildUnifiedLocalSong({
         localRef: { songId: localSong.id },
         sourceRef: { kind: 'local', mediaId: localSong.id },
         playbackSourceRevision: buildLocalSourceRevision(localSong),
+        fileAudioFormat: fileAudioFormat(localSong) ?? undefined,
         catalogAudioSpecs: deriveLocalAudioSpecs(localSong),
     };
 

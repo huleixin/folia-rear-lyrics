@@ -12,6 +12,7 @@ import {
     startDiscoveryRoaming,
     switchRoamingMode,
     endDiscoveryRoaming,
+    isRoamingSessionForScope,
     useDiscoveryRoaming,
 } from '../../../src/services/discovery/roaming';
 import { getPlaybackSongKey } from '../../../src/utils/appPlaybackGuards';
@@ -32,11 +33,44 @@ describe('continuous discovery roaming', () => {
             currentSong: null,
             playQueue: [],
             playerState: PlayerState.PAUSED,
+            isFmMode: false,
         });
     });
 
     afterEach(() => {
         endDiscoveryRoaming(false);
+    });
+
+    it('keeps the roaming controls off during heart and FM sessions, including in the same source scope', async () => {
+        const scope = '["all","owner"]';
+        const heartSongs = Array.from({ length: 10 }, (_, i) => makeSong(1900 + i));
+        const roamSongs = Array.from({ length: 12 }, (_, i) => makeSong(2000 + i));
+        const play = (song: SongResult, queue: SongResult[]) => {
+            usePlaybackStore.setState({ currentSong: song, playQueue: queue, playerState: PlayerState.PLAYING });
+        };
+        const fetchMore = vi.fn().mockResolvedValue([makeSong(1950)]);
+        const showRoaming = () => isRoamingSessionForScope(useDiscoveryRoaming.getState(), scope);
+
+        startDiscoveryRoaming(heartSongs, play, undefined, { kind: 'heart', mode: 'familiar', providerScope: scope, fetchMore });
+        expect(useDiscoveryRoaming.getState()).toMatchObject({ active: true, kind: 'heart', mode: 'familiar' });
+        expect(showRoaming()).toBe(false);
+        expect(switchRoamingMode('explore', roamSongs, scope)).toBe(false);
+        usePlaybackStore.setState({ currentSong: heartSongs[1] });
+        await vi.waitFor(() => expect(usePlaybackStore.getState().playQueue.map(song => song.id)).toContain(1950));
+        expect(showRoaming()).toBe(false);
+
+        startDiscoveryRoaming(roamSongs, play, undefined, { kind: 'roaming', providerScope: scope });
+        expect(showRoaming()).toBe(true);
+        expect(isRoamingSessionForScope(useDiscoveryRoaming.getState(), '["qq","owner"]')).toBe(false);
+        expect(switchRoamingMode('familiar', roamSongs, scope)).toBe(true);
+        expect(showRoaming()).toBe(true);
+        expect(usePlaybackStore.getState().currentSong).toBe(roamSongs[0]);
+
+        usePlaybackStore.setState({ isFmMode: true });
+        expect(useDiscoveryRoaming.getState()).toMatchObject({ active: false, kind: undefined });
+        expect(showRoaming()).toBe(false);
+        play(makeSong(2050), [makeSong(2050)]);
+        expect(showRoaming()).toBe(false);
     });
 
     it('starts with 20 songs when enough candidates exist, and uses actual count when fewer than 20 without duplicating', () => {
@@ -149,6 +183,26 @@ describe('continuous discovery roaming', () => {
 
         endDiscoveryRoaming(true);
         expect(useDiscoveryRoaming.getState().active).toBe(false);
-        expect(usePlaybackStore.getState().playQueue.map(s => s.id)).toEqual([5, 901, 902]);
+        expect(usePlaybackStore.getState().playQueue.map(s => s.id)).toEqual([q[4].id, 901, 902]);
     });
+
+    it('keeps one recording across providers and ignores a refill after leaving the session', async () => {
+        const first = makeSong(701);
+        const copy = { ...first, id: 900, sourceRef: { kind: 'online', providerId: 'qq', mediaId: '900' } } as SongResult;
+        let finish!: (value: SongResult[]) => void;
+        const fetchMore = vi.fn(() => new Promise<SongResult[]>(resolve => { finish = resolve; }));
+        const play = (song: SongResult, queue: SongResult[]) => {
+            usePlaybackStore.setState({ currentSong: song, playQueue: queue, playerState: PlayerState.PLAYING });
+        };
+        startDiscoveryRoaming([first, copy], play, undefined, { fetchMore });
+        expect(usePlaybackStore.getState().playQueue).toEqual([first]);
+        await vi.waitFor(() => expect(fetchMore).toHaveBeenCalledTimes(1));
+        endDiscoveryRoaming(false);
+        startDiscoveryRoaming([makeSong(702)], play);
+        finish([makeSong(703)]);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(usePlaybackStore.getState().playQueue.map(song => song.id)).toEqual([702]);
+    });
+
 });

@@ -1,9 +1,11 @@
+import { endDiscoveryRoaming, isDiscoveryRoamingActive } from './discovery/roaming';
 import type { SongResult } from '../types';
 import { createProviderSongMetadata } from '../utils/songMetadata';
 import { resolveNativePlayerArtwork } from './nativeCoverThumbnail';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { chromeNative } from './nativeChrome';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { songSubtitleWithSource } from './onlineMusic/songSourcePresentation';
 import { getSongArtistLabel } from './onlineMusic/songMetadata';
 import { resolvePlaybackMode } from '../utils/playbackMode';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
@@ -27,6 +29,7 @@ export type NativeQueueHandlers = {
     playQueue: SongResult[];
     onPlaySong: (song: SongResult, queue: SongResult[]) => void;
     onRemoveSong: (index: number) => void;
+    onSongOperations?: (song: SongResult, remove: () => boolean) => void;
     onMoveSongToNext: (index: number) => void;
     onMoveSongToEnd: (index: number) => void;
     /** 任意位置排序（拖拽）。权威实现：复用 moveQueueSong，不删不加、不动播放。缺省时排序动作被丢弃。 */
@@ -81,6 +84,8 @@ export function currentQueueKey(): string {
 
 /** 当前播放模式，读权威 store（`off` 是 `order` 在原生词汇里的名字）。 */
 function currentQueueMode(): string {
+    if (isDiscoveryRoamingActive()) return 'heart';
+    if (usePlaybackStore.getState().isFmMode) return 'off';
     const state = useAudioSettingsStore.getState();
     const mode = resolvePlaybackMode(state.shuffleEnabled, state.loopMode);
     return mode === 'order' ? 'off' : mode;
@@ -135,6 +140,7 @@ function onQueueActionEvent(event: { id: string; action: string; value: unknown 
     const value = typeof event.value === 'number' ? event.value : 0;
     switch (event.action) {
         case 'queuePlay': runNativeQueueAction('play', value); break;
+        case 'queueSongOperations': runNativeQueueAction('songOperations', value); break;
         case 'queueRemove': runNativeQueueAction('remove', value); break;
         case 'queueNext': runNativeQueueAction('next', value); break;
         case 'queueEnd': runNativeQueueAction('end', value); break;
@@ -187,7 +193,7 @@ export function readNativeQueue(currentKey: string): NativeQueueSnapshot | null 
     const items = queue.map((song, index) => {
         const k = getPlaybackSongKey(song);
         // 播放队列抽屉**不显示音质标签**（用户明确要求）；标签只在歌单/搜索/播放页。
-        return { u: uidFor(queue, index, k), k, t: song.name ?? '', a: getSongArtistLabel(song), c: resolveNativePlayerArtwork(createProviderSongMetadata(song).coverUrl) };
+        return { u: uidFor(queue, index, k), k, t: song.name ?? '', a: songSubtitleWithSource(song, getSongArtistLabel(song)), c: resolveNativePlayerArtwork(createProviderSongMetadata(song).coverUrl) };
     });
     const index = items.findIndex(item => item.k === currentKey);
     return { v: version, i: index, ck: currentKey, mode: currentQueueMode(), n: items.length, items };
@@ -285,6 +291,18 @@ export function runNativeQueueAction(action: string, value: number): boolean {
         return false;
     };
     switch (action) {
+        case 'songOperations': {
+            const expectedVersion = Math.floor(value / 1e4);
+            const index = value - expectedVersion * 1e4;
+            if (expectedVersion !== version || !inRange(index)) return rejectStale('songOperations', index);
+            const registered = handlers;
+            if (!registered.onSongOperations) return false;
+            registered.onSongOperations(queue[index], () => {
+                if (handlers !== registered || liveQueue() !== queue) return false;
+                return runNativeQueueAction('remove', index);
+            });
+            return true;
+        }
         case 'play': {
             if (!inRange(value)) return rejectStale('play', value);
             handlers.onPlaySong(queue[value], queue);
@@ -331,7 +349,8 @@ export function runNativeQueueAction(action: string, value: number): boolean {
             return true;
         }
         case 'playbackMode': {
-            useAudioSettingsStore.getState().handleTogglePlaybackMode();
+            if (isDiscoveryRoamingActive()) endDiscoveryRoaming();
+            else if (!usePlaybackStore.getState().isFmMode) useAudioSettingsStore.getState().handleTogglePlaybackMode();
             // 模式变了要让抽屉按钮（和其它页面）马上看到：立刻对账一次。
             syncNativeQueue();
             return true;

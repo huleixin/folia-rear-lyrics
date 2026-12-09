@@ -49,6 +49,7 @@ data class MinimalControls(
     val qualityLevel: String = "",
     /** 无损标签的真实格式文案（APE/WAV/DSD/ALAC 不冒充 FLAC）；FLAC 为空。 */
     val qualityLabelOverride: String = "",
+    val sourceLabel: String = "",
     /** Catalog-only audio versions; never used to claim the current stream quality. */
     val catalogVersions: String = "",
     /** 队列抽屉正在打开：`true` 时 JS 会持续把快照推过来。 */
@@ -132,6 +133,7 @@ data class MinimalBridgeFrame(
     val qualityLevel: String = "",
     /** 无损标签的真实格式文案（APE/WAV/DSD/ALAC 不冒充 FLAC）；FLAC 为空。 */
     val qualityLabelOverride: String = "",
+    val sourceLabel: String = "",
     /** Catalog-only versions; never evidence for the current stream quality. */
     val catalogVersions: String = "",
     val qualityGold: Boolean = false,
@@ -172,6 +174,7 @@ data class MinimalBridgeFrame(
                 quality = value.optString("quality", "").take(40),
                 qualityLevel = value.optString("qualityLevel", "").take(16),
                 qualityLabelOverride = value.optString("qualityLabelOverride", "").take(40),
+                sourceLabel = value.optString("sourceLabel", "").take(120),
                 catalogVersions = value.optString("catalogVersions", "").take(80),
                 qualityGold = value.optBoolean("qualityGold", false),
                 qualityMode = value.optString("qualityMode", "").take(40),
@@ -210,7 +213,7 @@ data class MinimalBridgeFrame(
             )
         }
 
-        private val MODES = setOf("off", "all", "one", "shuffle")
+        private val MODES = setOf("off", "all", "one", "shuffle", "heart")
     }
 }
 
@@ -250,6 +253,7 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
     private val lyricsIo = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "minimal-player-lyrics").apply { isDaemon = true }
     }
+    private val lyricProjection = MinimalLyricsProjection()
     private val artworkIo = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "minimal-player-artwork").apply { isDaemon = true }
     }
@@ -306,7 +310,7 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
         if (version < current.version) return // 过期包：队列已经更新过，丢弃。
         val key = value.optString("k", "")
         val index = value.optInt("i", -1)
-        val mode = value.optString("mode", "").takeIf { it in setOf("off", "all", "one", "shuffle") }
+        val mode = value.optString("mode", "").takeIf { it in setOf("off", "all", "one", "shuffle", "heart") }
         val resolvedIndex = when {
             index in current.items.indices && current.items[index].songKey == key -> index
             key.isNotEmpty() -> current.items.indexOfFirst { it.songKey == key }.takeIf { it >= 0 } ?: -1
@@ -554,6 +558,7 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
             quality = bridge?.quality ?: "",
             qualityLevel = bridge?.qualityLevel ?: "",
             qualityLabelOverride = bridge?.qualityLabelOverride ?: "",
+            sourceLabel = bridge?.sourceLabel ?: "",
             catalogVersions = bridge?.catalogVersions ?: "",
             qualityGold = bridge?.qualityGold == true,
             qualityMode = bridge?.qualityMode ?: "",
@@ -611,13 +616,13 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
     }
 
     /**
-     * 从交付点取 rows。读取会碰磁盘（首次未命中），所以放在单线程后台执行；
-     * 结果回到主线程时再比一次 (songKey, epoch)，旧歌的结果一律丢弃。
+     * 在后台读取和解析交付点的 rows；主线程仅校验身份并发布。
      */
     fun requestLyrics(songKey: String, epoch: String, force: Boolean) {
         if (songKey.isEmpty()) return
         val token = ++lyricRequestToken
         lyricsIo.execute {
+            if (token != lyricRequestToken) return@execute
             val rows = try {
                 RearNativeLyricLines.rowsJson(appContext, songKey)
             } catch (_: Throwable) {
@@ -628,17 +633,19 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
             } catch (_: Throwable) {
                 ""
             }
-            main.post { applyLyrics(token, songKey, epoch, rows, version, force) }
+            if (token != lyricRequestToken) return@execute
+            val parsed = lyricProjection.resolve(rows, songKey, epoch, version)
+            main.post { applyLyrics(token, parsed, force) }
         }
     }
 
-    private fun applyLyrics(token: Int, songKey: String, epoch: String, rows: String?, version: String, force: Boolean) {
+    private fun applyLyrics(token: Int, parsed: MinimalLyrics, force: Boolean) {
         if (token != lyricRequestToken) return
         val current = _state.value
+        val songKey = parsed.songKey
+        val epoch = parsed.epoch
         if (current.playback.track.key != songKey || current.playback.epoch != epoch) return
-        val parsed = MinimalLyrics.fromRows(rows, songKey, epoch, version)
-        val settled = parsed.status == MinimalLyricsStatus.READY || parsed.status == MinimalLyricsStatus.NONE
-        if (!force && settled && parsed.version == current.lyrics.version && parsed.status == current.lyrics.status) return
+        if (!force && parsed === current.lyrics) return
         _state.value = current.copy(lyrics = parsed, revision = revisionCounter.incrementAndGet().toLong())
         if (parsed.status == MinimalLyricsStatus.LOADING) {
             scheduleLyricRetry(songKey, epoch)

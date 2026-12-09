@@ -1,7 +1,9 @@
 import {setVisualizerLowPowerDemand,invalidateVisualizerLowPower} from '../../utils/visualizerFrameChannel';
-import {useRearAod,isRearAod} from '../../services/rearAodRuntime';
+import {useRearAod} from '../../services/rearAodRuntime';
 import {rearBootTrace} from '../../services/rearBootTrace';
 import { useRearStageActive } from '../../hooks/useStageActivity';
+import { configureRearQuality, setStageAdaptiveScale } from '../../utils/stageQualityRuntime';
+import { getStagePowerPolicy, setStagePowerMode } from '../../utils/stagePowerPolicy';
 import { setGlobalVisualizerFrameRate } from '../../utils/frameRateLimiter';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMotionValue } from 'framer-motion';
@@ -41,11 +43,10 @@ export default function RearLyricsSurface() {
         const relay = createRearStateRelay(() => panel.current?.contentWindow);
         const transport = createRearLyricsTransport(() => undefined, () => undefined, false, { onSnapshot: relay.publish });
         const unsubscribe = transport.subscribe({
-            config: value => { rearBootTrace('state-config');setConfig(value); setGlobalVisualizerFrameRate(value.visualizerFrameRate ?? 60); },
+            config: value => { rearBootTrace('state-config');setConfig(value); configureRearQuality(value); setGlobalVisualizerFrameRate(value.rearQuality === 'eco' ? 30 : value.visualizerFrameRate ?? 60); },
             clock: value => setPaused(value.playerState !== PlayerState.PLAYING),
             connected: relay.setConnected,
             audio: value => {
-                if(isRearAod())return;
                 audioPower.set(value.audioPower);
                 bass.set(value.bands.bass); lowMid.set(value.bands.lowMid); mid.set(value.bands.mid);
                 vocal.set(value.bands.vocal); treble.set(value.bands.treble);
@@ -61,23 +62,33 @@ export default function RearLyricsSurface() {
             if (frame) frame.dispatchEvent(new CustomEvent('folia-rear-power', { detail }));
         };
         const modes=createRearModeRelay(()=>panel.current?.contentWindow);modeRelay.current=modes;
-        const demand=(event:Event)=>setVisualizerLowPowerDemand((event as CustomEvent<(()=>number|null)|null>).detail);
-        window.addEventListener('folia-rear-demand',demand);
+        const adjustBackground = (event: Event) => {
+            const { mode, scale } = (event as CustomEvent<{mode:string;scale:number}>).detail;
+            setStageAdaptiveScale(mode, scale);
+            setStageAdaptiveScale('background', scale);
+        };
+        window.addEventListener('tingyu-rear-background-scale', adjustBackground);
         window.addEventListener('folia-rear-visual-change',invalidateVisualizerLowPower);
         const resync=()=>relay.reset();
         window.addEventListener('folia-rear-resync',resync);
         window.addEventListener('folia-rear-power', power);
-        return () => { modes.dispose();modeRelay.current=null;relay.dispose(); unsubscribe();window.removeEventListener('folia-rear-demand',demand);window.removeEventListener('folia-rear-visual-change',invalidateVisualizerLowPower);setVisualizerLowPowerDemand(null); window.removeEventListener('folia-rear-reveal', reveal); window.removeEventListener('folia-rear-power', power); window.removeEventListener('folia-rear-resync',resync); };
+        return () => { window.removeEventListener('tingyu-rear-background-scale',adjustBackground);modes.dispose();modeRelay.current=null;relay.dispose(); unsubscribe();window.removeEventListener('folia-rear-visual-change',invalidateVisualizerLowPower);window.removeEventListener('folia-rear-reveal', reveal); window.removeEventListener('folia-rear-power', power); window.removeEventListener('folia-rear-resync',resync); };
     }, [audioPower, audioBands, bass, lowMid, mid, vocal, treble, spectrum, reveal]);
-    useEffect(()=>{if(!aod)return;audioPower.set(0);bass.set(0);lowMid.set(0);mid.set(0);vocal.set(0);treble.set(0);spectrum.set(new Uint8Array(0));},[aod,audioPower,bass,lowMid,mid,vocal,treble,spectrum]);
+    useEffect(() => {
+        setStagePowerMode(sleeping ? 'DEEP_SLEEP' : aod ? 'AOD' : 'NORMAL');
+        const moving = aod && active && config && !config.staticMode && !paused && !sleeping;
+        setVisualizerLowPowerDemand(moving ? () => 1000 / getStagePowerPolicy().backgroundFps : null);
+        if (moving) invalidateVisualizerLowPower();
+        return () => setVisualizerLowPowerDemand(null);
+    }, [aod, active, config, paused, sleeping]);
     return <main data-testid="rear-lyrics-surface" onPointerDownCapture={reveal}
         style={{ position: 'fixed', inset: 0, overflow: 'hidden', touchAction: 'none', userSelect: 'none', background: aod?'#000':config?.theme.backgroundColor ?? '#09090b' }}>
-        <div data-testid="rear-wallpaper" style={{ filter:aod?'brightness(.38) saturate(.6)':undefined, background:config?.theme.backgroundColor??'#09090b', position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: config?.visualizerOpacity ?? 1 }}>
+        <div data-testid="rear-wallpaper" style={{ filter:aod?'brightness(.72) saturate(.82)':undefined, background:config?.theme.backgroundColor??'#09090b', position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: config?.visualizerOpacity ?? 1 }}>
             {/* The panel owns this wallpaper; a transparent player page must still leave something
                 behind the lyric frame, or 雾笺 with 窗外 = 背景 would show a black sheet. */}
             {config && active && <VisualizerBackgroundRenderer config={{...config.background, transparent: false}} theme={config.theme}
                 isDaylight={config.isDaylight} coverUrl={getSizedCoverUrl(config.coverUrl, 1024)}
-                audioPower={audioPower} audioBands={audioBands} seed={config.seed} staticMode={config.staticMode||aod} paused={paused || sleeping||aod} />}
+                audioPower={audioPower} audioBands={audioBands} seed={config.seed} staticMode={config.staticMode} paused={paused || sleeping} />}
         </div>
         <RearLyricsViewport onLoad={()=>modeRelay.current?.replay()} ref={panel} viewport={viewport} />
     </main>;

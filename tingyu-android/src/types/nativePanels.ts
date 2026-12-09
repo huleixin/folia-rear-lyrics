@@ -1,3 +1,5 @@
+import type { NativeSelectionPage } from './nativeSelectionPage';
+
 // src/types/nativePanels.ts
 // 声明式二级操作面板契约（原生化专项·第 21 轮）。
 //
@@ -20,22 +22,84 @@ export type NativePanelActionRow = {
     hint?: string;
     /** res/raw/native_page_icons.json 里的图标名；不填=纯文字行。 */
     icon?: string;
+    /** 可选左侧缩略图（如场景电台封面）。 */
+    image?: string;
     tone?: NativePanelTone;
     disabled?: boolean;
     /** 选中态（音源当前项这类）。 */
     selected?: boolean;
     /** 行尾补充信息。 */
     badge?: string;
+    /** 行前增加轻量分隔线（如删除危险项前）。 */
+    dividerBefore?: boolean;
+    /** 会进入下一级视图时在行尾展示右箭头。 */
+    disclosure?: boolean;
+    /** A separate trailing button, independent of the primary row action. */
+    secondary?: { id: string; label: string };
+    /** Nested choices dispatched through the same panel and original action IDs. */
+    choices?: NativePanelActionRow[];
+};
+
+export type NativePanelCover = {
+    image: string;
+    changeLabel: string;
+    resetLabel?: string;
+};
+
+export type NativePanelFormField = {
+    id: string;
+    label: string;
+    value: string;
+    placeholder?: string;
+    multiline?: boolean;
+    required?: boolean;
 };
 
 export type NativePanelOption = { value: string; label: string };
 
+export type NativePanelTabItem = {
+    id: string;
+    label: string;
+    selected?: boolean;
+    disabled?: boolean;
+};
+
+export type NativePanelCardItem = {
+    id: string;
+    title: string;
+    subtitle?: string;
+    badge?: string;
+    coverUrl?: string;
+    icon?: string;
+    disabled?: boolean;
+};
+
+export type NativePanelHeaderAction = {
+    id: string;
+    label: string;
+    icon?: string;
+    spinning?: boolean;
+    disabled?: boolean;
+};
+
 /**
  * 内容块。一个面板 = 若干块顺排，块内控件同质。
- * 六种块覆盖了现有全部二级面板：动作列表 / 下拉 / 开关 / 输入 / 确认 / 说明。
  */
 export type NativePanelBlock =
-    | { kind: 'actions'; id: string; label?: string; items: NativePanelActionRow[] }
+    | { kind: 'actions'; id: string; label?: string; items: NativePanelActionRow[]; compact?: boolean; layout?: 'quick'; separated?: boolean }
+    | { kind: 'tabs'; id: string; items: NativePanelTabItem[] }
+    | {
+          kind: 'cards';
+          id: string;
+          groupKey?: string;
+          label?: string;
+          items: NativePanelCardItem[];
+          emptyText?: string;
+          emptyTone?: 'muted' | 'error';
+          retryActionId?: string;
+          retryLabel?: string;
+          loading?: boolean;
+      }
     | {
           kind: 'select';
           id: string;
@@ -46,7 +110,7 @@ export type NativePanelBlock =
           /** 未选中任何选项时右侧显示的占位文案（"选择歌单"这类）。 */
           placeholder?: string;
       }
-    | { kind: 'toggle'; id: string; label: string; hint?: string; value: boolean; disabled?: boolean }
+    | { kind: 'toggle'; id: string; label: string; icon?: string; hint?: string; value: boolean; disabled?: boolean }
     | {
           kind: 'input';
           id: string;
@@ -56,6 +120,15 @@ export type NativePanelBlock =
           confirmLabel: string;
           multiline?: boolean;
           tone?: NativePanelTone;
+      }
+    | {
+          kind: 'form';
+          id: string;
+          fields: NativePanelFormField[];
+          submitLabel: string;
+          cover?: NativePanelCover;
+          tone?: NativePanelTone;
+          secondaryAction?: { id: string; label: string; icon?: string };
       }
     | {
           kind: 'confirm';
@@ -72,11 +145,19 @@ export type NativePanelBlock =
 export type NativePanelModel = {
     title: string;
     subtitle?: string;
+    image?: string;
+    dragHandle?: boolean;
+    /** Identifies content within one sheet session so stale actions cannot cross levels. */
+    navigationKey?: string;
+    /** User dismissal returns to a parent within the same sheet; host dismissal still closes it. */
+    backAction?: string;
     blocks: NativePanelBlock[];
     /** sheet（默认底部）/ dialog（居中）/ menu（贴触发元素）。 */
-    kind?: 'sheet' | 'dialog' | 'menu';
+    selectionPage?: NativeSelectionPage;
+    kind?: 'sheet' | 'dialog' | 'menu' | 'page';
     busy?: boolean;
     error?: string;
+    headerAction?: NativePanelHeaderAction;
     /** 最大高度占屏比，默认 0.86；菜单不消费。 */
     heightFraction?: number;
     /** menu 的锚点（视口 CSS px）。缺省时原生退化为 sheet，绝不"什么都不显示"。 */
@@ -89,11 +170,17 @@ export type NativePanelFrame = {
     session: string;
     revision: number;
     enabled: boolean;
-    kind: 'sheet' | 'dialog' | 'menu';
+    selectionPage?: NativeSelectionPage;
+    kind: 'sheet' | 'dialog' | 'menu' | 'page';
     title: string;
     subtitle: string;
+    image?: string;
+    dragHandle?: boolean;
+    navigationKey?: string;
+    backAction?: string;
     busy: boolean;
     error: string;
+    headerAction?: NativePanelHeaderAction;
     heightFraction: number;
     anchor?: { x: number; y: number; w: number; h: number };
     blocks: NativePanelBlock[];

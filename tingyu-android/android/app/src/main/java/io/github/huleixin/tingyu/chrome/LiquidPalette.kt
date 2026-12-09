@@ -8,11 +8,13 @@ import androidx.compose.ui.graphics.lerp
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/LiquidPalette.kt
 /** Read animated colors only at their consumers; keep glass and page identities intact. */
-@Composable internal fun rememberLiquidPalette(light: Boolean, style: String, reduced: Boolean): InterfacePalette {
+@Composable internal fun rememberLiquidPalette(light: Boolean, style: String, reduced: Boolean, custom: CustomInterfaceTheme? = null): InterfacePalette {
     val progress = remember { Animatable(1f) }
-    var displayed by remember { mutableStateOf(InterfacePalette(light, style)) }
-    LaunchedEffect(light, style, reduced) {
-        val target = InterfacePalette(light, style)
+    val target = remember(light, style, custom) {
+        if (style == "custom" && custom != null) custom.palette(light) else InterfacePalette(light, style)
+    }
+    var displayed by remember { mutableStateOf(target) }
+    LaunchedEffect(target, reduced) {
         if (reduced || displayed.snapshotColors() == target.snapshotColors() && displayed.snapshotGradients() == target.snapshotGradients()) { displayed = target; progress.snapTo(1f); return@LaunchedEffect }
         // Snapshot the currently visible blend before cancelling/reversing a theme change.
         val from = displayed.snapshotColors(); val to = target.snapshotColors()
@@ -20,7 +22,9 @@ import androidx.compose.ui.graphics.lerp
         progress.snapTo(0f)
         displayed = InterfacePalette(light, style,
             { i -> lerp(from[i], to[i], progress.value) },
-            { i -> blendGradient(fromGradients[i], toGradients[i], progress.value) })
+            { i -> blendGradient(fromGradients[i], toGradients[i], progress.value) },
+            // Resolve contrast against the committed palette, outside the animation frame loop.
+            ordinaryAt = target.ordinary)
         progress.animateTo(1f, tween(TingYuMotion.ThemeMs, easing = TingYuMotion.Emphasized))
         displayed = target
     }

@@ -2,7 +2,7 @@ import {setCompatibleOutputSession} from './playbackOutputIdentity';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import { isNativeAudioElement } from './nativeAudioElement';
 import { usePlaybackStore,selectDisplaySong } from '../stores/usePlaybackStore';
-import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
 import { PlayerState } from '../types';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { markProgrammaticPause } from './playbackFade';
@@ -12,8 +12,17 @@ import { resolvePlaybackSongArtist } from '../utils/playbackSongMeta';
 // Accepted output identity and event-based clock anchors; no JS timer or independent lyric clock.
 interface Port { compatiblePlayback(options: Record<string, unknown>): Promise<{ accepted: boolean; blocked?: boolean; pausePending?: boolean }> }
 type Endpoint = (lease: string, action: string, ticket: number, enabled: boolean) => boolean;
-declare global { interface Window { __tingyuSleepOutput?: Endpoint } }
+declare global {
+    interface Window {
+        __tingyuSleepOutput?: Endpoint;
+        __tingyuCompatiblePlaybackProbe?: (owner: string) => Record<string, unknown> | null;
+    }
+}
 let owner: { lease: string; ready: Promise<void>; release(): Promise<void> } | null = null;
+let contextStateReader: (() => string) | null = null;
+export function setPlaybackAudioContextReader(reader: (() => string) | null) {
+    contextStateReader = reader;
+}
 export const hasCompatibleSleepOutput = () => owner !== null;
 export const compatibleOutputSession = () => owner?.lease ?? "";
 const browserAudio = () => [...document.querySelectorAll('audio')].filter(element => !isNativeAudioElement(element));
@@ -49,6 +58,29 @@ export function ensureCompatibleSleepOutput(attempt: () => string, quietGraph: (
         return true; // Dispatch only; native completion requires the separate pause-ack.
     };
     window.__tingyuSleepOutput = endpoint;
+    const probe = (token: string) => {
+        if (!live || token !== lease) return null;
+        const state = usePlaybackStore.getState();
+        const elements = browserAudio();
+        const active = elements.filter(audio => !audio.paused && !audio.ended);
+        const bound = elements.filter(audio => !!state.audioSrc
+            && (audio.currentSrc === state.audioSrc || audio.getAttribute('src') === state.audioSrc));
+        const candidates = active.length ? active : bound;
+        const visibility = document.visibilityState;
+        if (candidates.length !== 1) return { visibility, candidates: candidates.length };
+        const [audio] = candidates;
+        const song = bound.includes(audio) ? state.currentSong : null;
+        const source = song ? getPlaybackSourceRef(song).kind : 'unknown';
+        return {
+            visibility, candidates: 1, paused: audio.paused, ended: audio.ended,
+            positionMs: Math.round(audio.currentTime * 1000), readyState: audio.readyState,
+            networkState: audio.networkState, muted: audio.muted, volume: audio.volume,
+            rate: audio.playbackRate, errorCode: audio.error?.code ?? 0,
+            ctxState: contextStateReader?.() ?? 'none',
+            sourceKind: source === 'local' ? 'local' : source === 'online' || source === 'navidrome' ? 'online' : 'unknown',
+        };
+    };
+    window.__tingyuCompatiblePlaybackProbe = probe;
     const send = (action: string, extra: Record<string, unknown> = {}) => {
         const state = usePlaybackStore.getState();
         const displaySong=selectDisplaySong(state);
@@ -111,6 +143,7 @@ export function ensureCompatibleSleepOutput(attempt: () => string, quietGraph: (
         document.removeEventListener('ended', ended, true); clockEvents.forEach(event => document.removeEventListener(event, media, true));
         document.removeEventListener('visibilitychange', visible);
         if (window.__tingyuSleepOutput === endpoint) delete window.__tingyuSleepOutput;
+        if (window.__tingyuCompatiblePlaybackProbe === probe) delete window.__tingyuCompatiblePlaybackProbe;
         if (owner === binding) owner = null;
     } };
     owner = binding;

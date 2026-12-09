@@ -3,6 +3,7 @@ import type { LocalSongMetadataSource } from '../types/localLibrary';
 import { getOnlineMusicProvider } from './onlineMusic/providerRegistry';
 import { getProviderSongMetadata } from './onlineMusic/songMetadata';
 import { searchQQLyrics } from '../utils/lyrics/providers/qqLyricProvider';
+import { normalizeQqSong } from './onlineMusic/qqNormalize';
 import { calculateMatchScoreDetails } from '../utils/lyrics/matchScore';
 import { buildLyricSearchQuery } from '../utils/lyrics/searchQuery';
 import {
@@ -141,7 +142,7 @@ export async function searchOnlineMetadata(
                 || Promise.resolve({ items: [], hasMore: false, nextOffset: 0 }),
             options.signal,
         )).items as SongResult[])
-        : await waitForProvider(searchQQLyrics(safeQuery, 1, limit), options.signal);
+        : (await waitForProvider(searchQQLyrics(safeQuery, 1, limit, true), options.signal)).map(normalizeQqSong);
     throwIfAborted(options.signal);
     return results
         .map(result => normalizeOnlineMetadataCandidate(source, result, target))

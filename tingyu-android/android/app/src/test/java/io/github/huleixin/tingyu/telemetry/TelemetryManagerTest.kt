@@ -140,4 +140,78 @@ class TelemetryManagerTest {
         assertEquals(0, sent.size)
         assertNotNull(upgradedManager.toBridgeJson())
     }
+
+    @Test
+    fun `listening duration telemetry queues offline, sends minimal anonymous payload, and respects opt-out`() {
+        val sent = mutableListOf<Pair<String, JSONObject>>()
+        var failNetwork = true
+        val manager = TelemetryManager(
+            appContext = context,
+            currentVersionName = "1.5.124",
+            currentVersionCode = 340,
+            transport = { url, body ->
+                if (failNetwork) null else {
+                    sent.add(url to body)
+                    JSONObject().put("ok", true)
+                }
+            },
+        )
+        manager.onListeningProgress(mapOf("2026-11-23" to 420L), flushNow = true)
+        assertEquals(0, sent.size)
+
+        // Network recovers: pending day flushes with strictly anonymous schema
+        failNetwork = false
+        assertTrue(manager.flushPendingListeningDaysForTest())
+        assertEquals(1, sent.size)
+        val (url, body) = sent.single()
+        assertTrue(url.endsWith("/api/public/telemetry/listening"))
+        assertEquals("2026-11-23", body.getString("day"))
+        assertEquals(420L, body.getLong("effectiveSeconds"))
+        assertEquals(1, body.getInt("schemaVersion"))
+        assertFalse(body.has("song"))
+        assertFalse(body.has("artist"))
+
+        // Opt-out clears pending and blocks future uploads
+        sent.clear()
+        manager.setEnabled(false)
+        manager.onListeningProgress(mapOf("2026-11-23" to 900L), flushNow = true)
+        assertFalse(manager.addCompatListeningProgress(deltaSeconds = 60L, deltaValidPlays = 1L, flushNow = true))
+        assertFalse(manager.flushPendingListeningDaysForTest())
+        assertEquals(0, sent.size)
+    }
+
+    @Test
+    fun `merges native and compat channels safely and batches multi-day listening queues`() {
+        val sent = mutableListOf<Pair<String, JSONObject>>()
+        val manager = TelemetryManager(
+            appContext = context,
+            currentVersionName = "1.5.145",
+            currentVersionCode = 361,
+            transport = { url, body ->
+                sent.add(url to body)
+                JSONObject().put("ok", true).put("accepted", true)
+            },
+        )
+
+        // Native reports 120s and 1 play on 2026-11-24; compat adds +45s and +1 play on same CN day (12:00 CST)
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("GMT+8")).apply {
+            set(2026, java.util.Calendar.NOVEMBER, 24, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        manager.onListeningProgress(mapOf("2026-11-24" to 120L, "2026-11-23" to 300L), mapOf("2026-11-24" to 1L, "2026-11-23" to 2L), flushNow = false)
+        assertTrue(manager.addCompatListeningProgress(deltaSeconds = 45L, deltaValidPlays = 1L, wallMs = cal.timeInMillis, flushNow = false))
+
+        assertTrue(manager.flushPendingListeningDaysForTest())
+        assertEquals(1, sent.size) // Multi-day queued items merged into ONE batch request!
+        val (url, body) = sent.single()
+        assertTrue(url.endsWith("/api/public/telemetry/listening"))
+        val items = body.getJSONArray("items")
+        assertEquals(2, items.length())
+        assertEquals("2026-11-23", items.getJSONObject(0).getString("day"))
+        assertEquals(300L, items.getJSONObject(0).getLong("effectiveSeconds"))
+        assertEquals(2L, items.getJSONObject(0).getLong("validPlays"))
+        assertEquals("2026-11-24", items.getJSONObject(1).getString("day"))
+        assertEquals(165L, items.getJSONObject(1).getLong("effectiveSeconds"))
+        assertEquals(2L, items.getJSONObject(1).getLong("validPlays"))
+    }
 }

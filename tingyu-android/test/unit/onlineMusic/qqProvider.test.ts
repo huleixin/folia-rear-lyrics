@@ -7,12 +7,13 @@ const clearSessionMock = vi.hoisted(() => vi.fn());
 const writeSessionValueMock = vi.hoisted(() => vi.fn());
 const searchQQLyricsMock = vi.hoisted(() => vi.fn());
 const fetchQQLyricsMock = vi.hoisted(() => vi.fn());
-const transportState = vi.hoisted(() => ({ hasSession: true }));
+const transportState = vi.hoisted(() => ({ hasSession: true, bundled: false }));
 
 vi.mock('@/services/onlineMusic/qqTransport', () => ({
     getQqTransportAvailability: () => ({ configured: true }),
     getQqRemoteApiBase: () => 'https://qq.example.test',
     hasQqSession: () => transportState.hasSession,
+    hasQqExtensionSession: () => transportState.bundled,
     clearQqSession: clearSessionMock,
     requestQq: requestMock,
 }));
@@ -808,16 +809,33 @@ describe('qqProvider', () => {
         await expect(qqProvider.playback!.getSongDetail('003rJSwm3TechU')).resolves.toMatchObject({
             qqMid: '003rJSwm3TechU',
         });
-        await expect(qqProvider.playback!.getAudioSource(normalizeQqSong(SEARCH_ITEM), 'lossless')).resolves.toEqual({
+        await expect(qqProvider.playback!.getAudioSource(normalizeQqSong(SEARCH_ITEM), 'lossless')).resolves.toMatchObject({
             url: 'https://audio.example.test/song.mp3',
             fetchedAt: expect.any(Number),
             quality: 'high',
+            requestedQuality: 'lossless',
+            qualityFallbackReason: 'unconfirmed',
+            qualityVerified: false,
         });
         expect(requestMock.mock.calls).toEqual([
             ['song_info', { songmid: '003rJSwm3TechU' }],
             ['music_play', { songmid: '003rJSwm3TechU', mediaId: '001MediaMidFixture', quality: 'flac' }],
             ['music_play', { songmid: '003rJSwm3TechU', mediaId: '001MediaMidFixture', quality: '320' }],
         ]);
+    });
+
+    it('requests Hi-Res from the bundled route and uses its declared playable fallback', async () => {
+        transportState.bundled = true;
+        try {
+            const song = normalizeQqSong(SEARCH_ITEM);
+            requestMock.mockResolvedValueOnce({data:{playUrl:{[song.qqMid!]:{url:'https://audio.example.test/fallback',level:'lossless'}}}});
+            await expect(qqProvider.playback!.getAudioSource(song,'hires')).resolves.toMatchObject({
+                reportedQuality:'lossless',quality:'lossless',qualityVerified:false,
+            });
+            expect(requestMock).toHaveBeenCalledExactlyOnceWith('music_play', expect.objectContaining({quality:'hires'}));
+        } finally {
+            transportState.bundled = false;
+        }
     });
 
     describe('audio source failures', () => {
@@ -943,10 +961,12 @@ describe('qqProvider', () => {
                 .mockRejectedValueOnce(new OnlineProviderError('network', 'QQMusicApi music_play unreachable: Failed to fetch', 'qq'))
                 .mockResolvedValueOnce(PLAYABLE);
 
-            await expect(qqProvider.playback!.getAudioSource(SONG, 'lossless')).resolves.toEqual({
+            await expect(qqProvider.playback!.getAudioSource(SONG, 'lossless')).resolves.toMatchObject({
                 url: 'https://audio.example.test/song.mp3',
                 fetchedAt: expect.any(Number),
                 quality: 'lossless',
+                requestedQuality: 'lossless',
+                qualityVerified: false,
             });
             expect(requestMock).toHaveBeenCalledTimes(2);
         });
@@ -1099,7 +1119,7 @@ describe('qqProvider', () => {
             items: [expect.objectContaining({ qqMid: '003rJSwm3TechU' })],
         });
         expect(requestMock.mock.calls).toEqual([
-            ['song_list_detail', { disstid: '7' }],
+            ['song_list_detail', { disstid: '7', limit: 50, offset: 0 }],
             ['user_liked_songs', { offset: 0, limit: 100 }],
             ['user_liked_songs', { offset: 0, limit: 50 }],
         ]);
@@ -1249,13 +1269,13 @@ describe('qqProvider', () => {
     });
 
     // 上游的 total 可能比实际读得到的多（被过滤掉的歌）：只看 total 的话会一直翻空页。
-    it('stops paging an owned playlist on an empty page even when the total promises more', async () => {
+    it('preserves incomplete state when the owned playlist ends below its reported total', async () => {
         requestMock.mockResolvedValue({ code: 200, songs: [], total: 37, more: false });
         const collection = normalizeQqCollection({ tid: 7, dirId: 2, dirName: '新建歌单' });
 
         await expect(qqProvider.catalog!.getPlaylistTracks!(7, 50, 36, collection)).resolves.toMatchObject({
             items: [],
-            hasMore: false,
+            hasMore: true,
             nextOffset: 36,
         });
     });
@@ -1616,5 +1636,18 @@ describe('qqProvider', () => {
         // 后端 2.2.0 起有 `/user/albums`，收藏专辑不再是空页。
         expect(qqProvider.library?.getUserAlbums).toBeTypeOf('function');
         expect(qqProvider.getAvailability?.()).toEqual({ configured: true });
+    });
+
+    it('keeps subscribed QQ playlists unowned even when dirName is present', () => {
+        const collected = qqProvider.normalizeCollection?.({
+            tid: '9001',
+            dirId: 36,
+            dirName: '别人创建的精选歌单',
+            name: '别人创建的精选歌单',
+            songnum: 42,
+            subscribed: true,
+        });
+        expect(collected?.isOwned).toBeUndefined();
+        expect(collected?.id).toBe('9001');
     });
 });
