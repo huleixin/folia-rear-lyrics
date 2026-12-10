@@ -12,7 +12,10 @@ test('only comparable metrics sum, unknown is not zero, one known source is labe
  assert.equal(r.pendingFeedback.value,3);assert.equal(r.pendingFeedback.status,'available');
  assert.equal(r.revenue.value,null);
  data.drive={status:'error'};const partial=aggregateMetrics('all',data).find(x=>x.id==='dauToday');
- assert.equal(partial.value,17);assert.equal(partial.status,'partial');
+ assert.equal(partial.value,null);assert.equal(partial.status,'partial');assert.equal(partial.contributions.android.value,17);assert.equal(partial.aggregation,'separate');
+ data.android.metrics.dauToday={...mk(17),comparableGroup:'same',productAttribution:'legacy-mixed'};data.drive={status:'ok',metrics:{dauToday:{...mk(4),comparableGroup:'same',productAttribution:'product-only'}}};
+ assert.equal(aggregateMetrics('all',data).find(x=>x.id==='dauToday').value,null);
+ data.android.metrics.dauToday.productAttribution='product-only';assert.equal(aggregateMetrics('all',data).find(x=>x.id==='dauToday').value,21);
 });
 test('owner read combines product-tagged sorted pages, accurate totals and independent partial errors, with role protection',async()=>{
  const sql=new DatabaseSync(':memory:');sql.exec(readFileSync(new URL('../migrations/0001_feedback.sql',import.meta.url),'utf8'));

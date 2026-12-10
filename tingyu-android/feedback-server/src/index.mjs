@@ -1,6 +1,7 @@
 import { readClientProProducts, readProProducts, updateProProducts } from './proProducts.mjs';
 import { hasDriveAccess, forwardDrive } from './console-products.mjs';
 import { getUnifiedReleases } from './unified-releases.mjs';
+import {getUnifiedReleaseOps} from './unified-release-ops.mjs';
 import { getUnifiedReadModel } from './unified-read-models.mjs';
 import { drivePage, driveScript } from './unified-drive.mjs';
 import { json, identity, limitedJson, equal, signed, ipKey, rate, challenge, globalAdmission, random, hash } from './security.mjs';
@@ -294,12 +295,13 @@ async function route(req, env, trace, ctx) {
 
     // The unified management read layer reuses existing authentication and does not grant
     // any new product scope. Explicit product=all/drive is available only to the console owner.
-    const unified = /^\/api\/admin\/unified\/(overview|trends|feedback|diagnostics|announcements|entitlements|releases)$/.exec(p);
+    const unified = /^\/api\/admin\/unified\/(overview|trends|feedback|diagnostics|issues|announcements|entitlements|releases|release-ops)$/.exec(p);
     if (unified && req.method === 'GET') {
       const product = url.searchParams.get('product') || 'all';
       if (!['all','android','drive'].includes(product)) return json({error:'invalid_product'},400);
       if (product !== 'android' && !await hasDriveAccess(req,env)) return json({error:'drive_scope_required'},403);
       if (unified[1] === 'releases') return getUnifiedReleases(req,env,product);
+      if (unified[1] === 'release-ops') return getUnifiedReleaseOps(req,env,product,role);
       return getUnifiedReadModel(req,env,unified[1],role);
     }
 

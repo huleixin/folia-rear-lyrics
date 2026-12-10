@@ -1,11 +1,13 @@
 // The two product services remain independent. This controller owns only browser presentation.
-export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, renderActivationOps, driveRenderer, renderOverview, renderCharts, renderVersionBars}) {
+export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, renderActivationOps, driveRenderer, renderOverview, renderCharts, renderVersionBars, renderServiceStatus}) {
   const get = id => document.getElementById(id);
   const titles = {android:'听屿 Android', drive:'听屿 Drive', all:'全部产品'};
-  const uniqueAndroid = new Set(['community','ai','health','security','settings','audit','policy','nodes','issues']);
+  const uniqueAndroid = new Set(['community','ai','security','settings']);
+  const combinedBusiness = new Set(['releases','publish','policy','nodes','audit','beta','pro','licenses']);
   const management = new Set(['releases','announcements','pro','publish','policy','nodes','audit','beta','licenses','devices']);
   const support = new Set(['feedback','logs','issues']);
-  const dashboard = new Set(['overview','operations','analytics']);
+  const dashboard = new Set(['overview','operations','analytics','health']);
+  const knownViews=new Set([...dashboard,...support,...management,...uniqueAndroid,'activationOps','grants']);
   let product = 'all', route = null, controller = null, activeRoot = null, explicitDashboardRefresh = false;
   const access = Boolean(session.driveAccess);
   try {
@@ -60,6 +62,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     if(refresh&&logout&&refresh.parentElement!==logout.parentElement)logout.parentElement.insertBefore(refresh,logout);
     if(titleActions){titleActions.replaceChildren();titleActions.hidden=true;}
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
+    for(const label of document.querySelectorAll('[data-mixed-product-label]'))label.remove();
     if (activeRoot) activeRoot.remove();
     activeRoot = null;
   }
@@ -68,26 +71,48 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     // The global selection remains all if the operator is working across products.
     navigate(view, {scoped:target,returnView:route?.view||view});
   }
-  function plan(view, scoped, returnView) {
+  function plan(view, scoped, returnView, historyMode) {
     cancel();
     controller = new AbortController();
-    if (!access) scoped = 'android';
-    const target = scoped === 'android' || (scoped === 'drive' && access) ? scoped : null;
-    // Single-product sessions preserve their entire original console without expanding access.
-    const mode = !access || target==='android' ? 'legacy' : target==='drive' ? 'drive-scoped' : 'unified';
+    const target = access && (scoped==='android'||scoped==='drive') ? scoped : null;
+    const selected=target||product;
+    let mode='unified';
+    if(support.has(view)||dashboard.has(view))mode='unified';
+    else if(uniqueAndroid.has(view))mode=selected==='drive'?'unified':'legacy';
+    else if(combinedBusiness.has(view))mode=selected==='all'?'mixed':selected==='android'?'legacy':'drive-scoped';
+    else if(view==='devices'||view==='grants')mode=selected==='android'?'unified':'drive-scoped';
+    else if(view==='announcements')mode=target==='android'?'legacy':target==='drive'?'drive-scoped':'unified';
+    else if(!access)mode='legacy';
     route = {view, target, mode, returnView:returnView||view};
     const box = get('scoped-operation-banner');
     box.replaceChildren();
-    box.hidden = !access || !target;
+    const label=target||(mode==='legacy'&&product==='all'?'android':mode==='drive-scoped'&&product==='all'?'drive':null);
+    box.hidden = !access || !label;
     if (!box.hidden) {
       const n = el('div', undefined, box);
-      el('strong', '操作目标：'+titles[target], n);
-      el('p', '仅对该产品生效；全局筛选仍为「'+titles[product]+'」。', n, 'muted');
-      if(['releases','publish'].includes(view))el('p','可登记候选、上传草稿、审核和管理下载；最终发布使用本机验签 CLI（apksigner + aapt2）。',n,'muted');
-      button('返回统一列表', box, () => navigate(route.returnView));
+      el('strong', '操作目标：'+titles[label], n);
+      el('p', '仅对该产品生效；全局筛选为「'+titles[product]+'」。', n, 'muted');
+      if(['releases','publish'].includes(view))el('p','最终发布使用本机验签 CLI（apksigner + aapt2）。',n,'muted');
+      if(target)button('返回统一列表', box, () => navigate(route.returnView));
     }
-    // In legacy mode, all existing Android sections and their actual controls are retained.
+    if(historyMode!=='none'){
+      const next={view,product,target,returnView:route.returnView};
+      const prior=history.state?.tingyuAdmin;
+      if(historyMode==='replace'||!prior)history.replaceState({...history.state,tingyuAdmin:next},'');
+      else if(JSON.stringify(prior)!==JSON.stringify(next))history.pushState({tingyuAdmin:next},'');
+    }
     return mode;
+  }
+  function restoreHistory(initial=false){
+    const state=history.state?.tingyuAdmin;
+    const view=knownViews.has(state?.view)?state.view:'overview';
+    if(access&&['all','android','drive'].includes(state?.product))product=state.product;
+    if(!access)product='android';
+    try{sessionStorage.setItem('ty_console_product',product);}catch{}
+    setSelection();
+    const scoped=access&&['android','drive'].includes(state?.target)&&(product==='all'||product===state.target)?state.target:null;
+    const returnView=knownViews.has(state?.returnView)?state.returnView:view;
+    navigate(view,{scoped,returnView,force:true,historyMode:initial?'replace':'none'});
   }
   function initApi(routeSignal) {
     return async function api(path, opts={}) {
@@ -257,6 +282,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     const query=()=>new URLSearchParams({product:ctx.product,range:rangeState.range,...(rangeState.range==='custom'?{since:rangeState.since,until:rangeState.until}:{})});
     let select=null,applyCustom=null;
     if(ctx.view==='analytics')el('span','近30日版本观测',toolbar,'muted');
+    else if(ctx.view==='health')el('span','实际服务观测与配置状态',toolbar,'muted');
     else{
       select=el('select',undefined,toolbar);
       select.setAttribute('aria-label','统计时间范围');
@@ -325,6 +351,9 @@ export function createUnifiedController({session, navigate, message, renderSuppo
           // Yield one task so the now-visible summary can paint before I/O.
           await new Promise(resolve=>setTimeout(resolve,0));
           if(valid())await loadPreview();
+        }else if(ctx.view==='health'){
+          const result=await getStats(scoped,'overview',q,fresh,{serverFresh});
+          if(!valid())return;loading.remove();renderServiceStatus({root:display,response:result,product:ctx.product});
         }else if(ctx.view==='analytics'){
           const result=await getStats(scoped,'overview',q,fresh,{serverFresh});
           if(!valid())return;
@@ -343,7 +372,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     if(rangeState.range==='custom'&&(!rangeState.since||!rangeState.until)){el('p','请选择开始日期和结束日期。',display,'muted');return;}
     await load(force,backendFresh);
   }
-  const driveView={overview:'overview',operations:'overview',analytics:'overview',feedback:'feedback',logs:'feedback',releases:'releases',publish:'releases',policy:'releases',nodes:'releases',announcements:'announcements',pro:'licenses',licenses:'licenses',devices:'devices',beta:'grants',grants:'grants'};
+  const driveView={releases:'releases',publish:'publish',policy:'policy',nodes:'nodes',audit:'audit',announcements:'announcements',pro:'licenses',licenses:'licenses',devices:'devices',beta:'grants',grants:'grants'};
   function scopedEntries(ctx){
     const card=section(ctx.root,'产品专属功能','以下功能由明确的产品服务提供，不会混用数据或权益。');
     if((ctx.product==='all'||ctx.product==='android')&&uniqueAndroid.has(ctx.view)){
@@ -361,10 +390,10 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     const serverFresh=explicitDashboardRefresh;explicitDashboardRefresh=false;
     const root=el('div',undefined,get('view-unified'),'view-pane unified-content');
     activeRoot=root;
-    const ctx={root,view:active.view,product,signal,api:initApi(signal),openScoped,role:session.role,force};
+    const ctx={root,view:active.view,product:active.target||product,signal,api:initApi(signal),openScoped,role:session.role,force};
     try{
       if(active.view==='activationOps' && access && (product==='drive'||product==='all')){await renderActivationOps(ctx);}
-      else if(active.mode==='drive-scoped'){
+      else if(active.mode==='drive-scoped'||active.mode==='mixed'){
         if(!driveView[active.view]){scopedEntries(ctx);return;}
         root.classList.add('drive-embedded');
         await driveRenderer({root,view:driveView[active.view],signal,onMessage:message});
@@ -378,7 +407,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
       button('重试',root,()=>navigate(active.view,{scoped:active.target,force:true}));
     }
   }
-  return {plan,mount,refresh:()=>{
+  return {plan,mount,restoreHistory,refresh:()=>{
     explicitDashboardRefresh=route?.mode==='unified'&&dashboard.has(route.view);
     navigate(route?.view||'overview',{scoped:route?.target,returnView:route?.returnView,force:true});
   },scope:()=>product};
@@ -390,6 +419,8 @@ export const unifiedConsoleStyle = `
 .product-choice.segmented button[aria-pressed=true]{background:var(--sel);color:var(--accent);font-weight:650}
 .product-choice.segmented button:disabled{opacity:1}
 .unified-content{min-width:0}
+.mixed-product-heading{margin:14px 0 4px;font-size:16px;color:var(--accent)}
+.support-detail-grid{display:grid;grid-template-columns:minmax(92px,.45fr) minmax(0,1fr);gap:5px 12px;margin:8px 0}.support-detail-grid dt{color:var(--muted)}.support-detail-grid dd{margin:0;overflow-wrap:anywhere;min-width:0}
 .scoped-operation-banner{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--sel);color:var(--fg);border:1px solid var(--line);border-radius:var(--panel-radius);padding:12px}
 .scoped-operation-banner>div{min-width:0}
 .unified-notice{border-color:var(--warn);background:var(--warn-bg)}

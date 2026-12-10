@@ -197,6 +197,13 @@ export async function updateAdminProAiConfig(req, env, role) {
 }
 
 /** POST /api/admin/pro/cards/batch — 单张/批量生成 Pro 卡密（仅返回一次明文用于安全导出） */
+// Administrative dimensions only: preserve the existing redemption and OTA entitlement protocols.
+function cardDimensions(cardType,duration,scope,maxDevices){
+ const authorizationChannel=cardType==='internal_test'?'beta':'formal';
+ const validityType=cardType==='ai_topup'?'quantity':Number(duration)>0?'limited':'permanent';
+ const entitlementType=cardType==='internal_test'?'internal_test':cardType==='ai_topup'?'ai_topup':scope||'sound_pro';
+ return {authorizationChannel,validityType,entitlementType,durationDays:Number(duration),deviceLimit:Number(maxDevices)};
+}
 export async function createAdminProCardsBatch(req, env, role) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
     const body = await limitedJson(req, 4096);
@@ -236,6 +243,17 @@ export async function createAdminProCardsBatch(req, env, role) {
         ? 0
         : Math.max(0, Math.min(10_000_000, Math.floor(Number(product ? aiCallsGrant * 900 : body.aiTokensGrant ?? aiCallsGrant * 900))));
     const maxDevices = Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
+    const dimensions=cardDimensions(cardType,durationDays,entitlementScope,maxDevices);
+    if(body.product!==undefined&&body.product!=='android')return json({error:'product_mismatch'},400);
+    if(body.entitlementType!==undefined&&body.entitlementType!==dimensions.entitlementType)return json({error:'card_dimensions_mismatch'},400);
+    if(body.authorizationChannel!==undefined||body.validityType!==undefined){
+        if(body.authorizationChannel!==dimensions.authorizationChannel||body.validityType!==dimensions.validityType||
+          !Number.isInteger(Number(body.quantity))||Number(body.quantity)<1||Number(body.quantity)>100||
+          !Number.isInteger(Number(body.maxDevices))||Number(body.maxDevices)<1||Number(body.maxDevices)>10||
+          (dimensions.validityType==='limited'&&(!Number.isInteger(Number(body.durationDays))||Number(body.durationDays)!==durationDays))||
+          (dimensions.validityType!=='limited'&&body.durationDays!=null&&Number(body.durationDays)!==0))
+          return json({error:'card_dimensions_mismatch'},400);
+    }
     const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 80) : product?.note ?? '';
     const now = Date.now();
     const batchId = `batch_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
@@ -273,6 +291,8 @@ export async function createAdminProCardsBatch(req, env, role) {
 export async function listAdminProCards(env, url) {
     const status = url.searchParams.get('status') || '';
     const cardType = url.searchParams.get('type') || '';
+    const authorizationChannel=url.searchParams.get('authorizationChannel')||'',validityType=url.searchParams.get('validityType')||'';
+    if((authorizationChannel&&!['formal','beta'].includes(authorizationChannel))||(validityType&&!['permanent','limited','quantity'].includes(validityType)))return json({error:'invalid_query'},400);
     const scope = url.searchParams.get('scope') || '';
     const hint = (url.searchParams.get('q') || '').trim().toUpperCase().slice(0, 24);
     const page = Math.max(1, Math.floor(Number(url.searchParams.get('page') || 1)));
@@ -289,6 +309,8 @@ export async function listAdminProCards(env, url) {
         clauses.push('c.card_type = ?');
         params.push(cardType);
     }
+    if(authorizationChannel)clauses.push(authorizationChannel==='beta'?"c.card_type='internal_test'":"c.card_type<>'internal_test'");
+    if(validityType)clauses.push(validityType==='quantity'?"c.card_type='ai_topup'":validityType==='limited'?"c.card_type<>'ai_topup' AND c.duration_days>0":"c.card_type<>'ai_topup' AND c.duration_days=0");
     if (scope === 'rear_quality') {
         clauses.push("c.rear_quality_included=1");
     } else if (scope && PRO_ENTITLEMENT_SCOPES.has(scope)) {
@@ -305,7 +327,7 @@ export async function listAdminProCards(env, url) {
         `SELECT c.id, c.batch_id, c.code_hint, c.card_type, c.product_id, c.rear_quality_included, COALESCE(c.entitlement_scope, 'sound_pro') AS entitlement_scope, c.duration_days, c.ai_calls_grant, c.ai_tokens_grant, c.max_devices, c.status, c.redeemed_account_id, c.redeemed_at, c.expires_at, c.created_at, COALESCE(b.note, '') AS note
          FROM pro_cards c LEFT JOIN pro_card_batches b ON b.id = c.batch_id ${where} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`,
     ).bind(...params, pageSize, offset).all();
-    return json({ ok: true, items: rows?.results || [], total: Number(countRow?.total || 0), page, pageSize });
+    return json({ ok:true,items:(rows?.results||[]).map(r=>({...r,product:'android',...cardDimensions(r.card_type,r.duration_days,r.entitlement_scope,r.max_devices)})),total:Number(countRow?.total||0),page,pageSize });
 }
 
 /** POST /api/admin/pro/cards/:id/(disable|revoke) — 停用或撤销卡密 */

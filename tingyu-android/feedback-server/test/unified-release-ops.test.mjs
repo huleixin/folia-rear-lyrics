@@ -1,0 +1,30 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {fixture,admin} from './harness.mjs';import {hash} from '../src/security.mjs';
+
+test('release operations are distinct real Android reads, scope-safe and redact credentials',async()=>{const f=fixture();try{
+ const now=Date.now(),owner='synthetic-owner-fixture';f.env.CONSOLE_OWNER_VERIFIER=await hash(owner);const login=async token=>(await f.call('/api/admin/login',{method:'POST',headers:{Origin:'https://test.invalid','Content-Type':'application/json'},body:JSON.stringify({token})})).headers.get('Set-Cookie').split(';')[0];const Cookie=await login(owner),read=await login(f.env.FEEDBACK_READ_TOKEN);
+ const apkHash='a'.repeat(64),id='fixture-release-1';f.sql.prepare("INSERT INTO releases(id,channel,status,version_name,version_code,created_at,updated_at,published_at,apk_size_bytes,sha256,git_commit) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id,'stable','published','1.0.0',101,now-100,now-100,now-50,2048,apkHash,'fixture-build');
+ f.sql.prepare("INSERT OR REPLACE INTO update_policies(channel,policy_revision,policy_action,update_enabled,latest_version_name,latest_version_code,min_supported_version_code,release_id,signed_manifest_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run('stable',3,'normal',1,'1.0.0',101,1,id,JSON.stringify({forceUpdate:false}),now);
+ f.sql.prepare("INSERT INTO download_nodes(id,release_id,node_type,label,url,accessible,http_status,verified_size_bytes,verified_sha256,integrity_ok,last_checked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run('fixture-node',id,'cnb','CNB','https://cnb.cool/tingyu-2026/releases/-/releases/download/fixture/a.apk?token=synthetic-private-query',1,200,2048,apkHash,1,now);
+ const audit=f.sql.prepare("INSERT INTO release_audit_logs(at,actor_role,action,channel,release_id,version_name,version_code,policy_revision,result,detail_json,prev_hash,entry_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");audit.run(now,'admin','publish_release','stable',id,'1.0.0',101,3,'ok','{"raw":"synthetic-not-output"}','a','b');audit.run(now+1,'admin','pro_card_revoked','sound_pro','fixture-card','',0,0,'ok','{}','b','c');
+ f.sql.prepare("INSERT INTO beta_invites(id,code_hash,code_hint,role,invite_expires_at,created_at) VALUES(?,?,?,?,?,?)").run('fixture-invite','synthetic-fixture-hash','MASK','tester',now+3000,now);
+ const get=(view,product='android',extra='',headers={Cookie})=>f.call(`/api/admin/unified/release-ops?view=${view}&product=${product}${extra}`,{headers});
+ assert.equal((await get('nodes','all','',{Cookie:read})).status,403);assert.equal((await get('beta','android','',{Cookie:read})).status,403);
+ let r=await(await get('policies')).json();assert.equal(r.items.find(x=>x.channel==='stable').forceUpdate,false);assert.equal(r.items.find(x=>x.channel==='stable').minSupportedVersionCode,1);assert.equal(r.sources.android.channelStates.stable,'configured');
+ r=await(await get('nodes')).json();assert.equal(r.items[0].verified,true);assert.equal(r.items[0].address,'https://cnb.cool/tingyu-2026/releases/-/releases/download/fixture/a.apk');assert.equal(r.items[0].addressRedacted,true);assert.ok(!JSON.stringify(r).includes('synthetic-private-query'));
+ r=await(await get('history')).json();assert.equal(r.items[0].action,'publish_release');assert.equal(r.total,1);assert.ok(!JSON.stringify(r).includes('synthetic-not-output'));
+ r=await(await get('beta')).json();assert.equal(r.items[0].activeInvites,1);assert.equal(r.items[0].eligibleDevices,0);
+ let calls=0;f.env.DRIVE_CONSOLE={fetch:async req=>{calls++;assert.equal(new URL(req.url).pathname,'/api/admin/drive/unified-read/release-ops');assert.equal(req.headers.get('X-Tingyu-Product'),'drive');return Response.json({items:[{id:'drive-policy',channel:'private_beta',versionCode:7,updatedAt:now+1}],total:1,supportedChannels:['stable','private_beta'],channelStates:{stable:'not_published',private_beta:'configured'}})}};
+ r=await(await get('policies','all','&pageSize=1')).json();assert.equal(r.items[0].product,'drive');assert.equal(r.sources.drive.channelStates.stable,'not_published');assert.equal(calls,1);await get('nodes');assert.equal(calls,1);
+ f.env.DRIVE_CONSOLE={fetch:async()=>Response.json({}, {status:503})};r=await(await get('nodes','all')).json();assert.equal(r.status,'partial');assert.equal(r.sources.drive.total,null);assert.equal(r.items[0].product,'android');
+ assert.equal((await get('nodes','android','&page=99&pageSize=100')).status,400);
+ }finally{f.sql.close();}});
+
+test('mobile card authorization and validity dimensions are truthful without changing redemption or OTA invitations',async()=>{const f=fixture();try{
+ const create=body=>f.call('/api/admin/pro/cards/batch',{method:'POST',headers:{...admin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const base={product:'android',quantity:1,maxDevices:2,cardType:'lifetime',authorizationChannel:'formal',validityType:'permanent',durationDays:0};assert.equal((await create({...base,authorizationChannel:'beta'})).status,400);assert.equal((await create({...base,product:'drive'})).status,400);
+ assert.equal((await create(base)).status,201);assert.equal((await create({...base,cardType:'internal_test',authorizationChannel:'beta'})).status,201);
+ assert.equal((await create({...base,cardType:'ai_topup',validityType:'quantity',aiCallsGrant:5})).status,201);
+ let r=await(await f.call('/api/admin/pro/cards?authorizationChannel=formal&validityType=permanent',{headers:admin})).json();assert.equal(r.total,1);assert.equal(r.items[0].entitlementType,'sound_pro');assert.equal(r.items[0].authorizationChannel,'formal');assert.equal(r.items[0].deviceLimit,2);
+ r=await(await f.call('/api/admin/pro/cards?authorizationChannel=beta',{headers:admin})).json();assert.equal(r.total,1);assert.equal(r.items[0].card_type,'internal_test');assert.equal(r.items[0].entitlementType,'internal_test');
+ r=await(await f.call('/api/admin/pro/cards?validityType=quantity',{headers:admin})).json();assert.equal(r.total,1);assert.equal(r.items[0].validityType,'quantity');assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM beta_invites').get().n,0);
+ }finally{f.sql.close();}});

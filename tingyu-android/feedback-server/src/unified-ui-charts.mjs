@@ -13,13 +13,15 @@ export function renderUnifiedCharts({root,response,compact=false,product='all',s
   // A product with no records does not consume five empty cards. Keep each
   // missing metric named in a grouped state; comparable partners remain
   // visible as missing series rather than becoming zeros.
-  const raw=allSeries.filter(s=>s.points.some(p=>valid(p?.value))||(!compact&&s.comparableGroup&&allSeries.some(v=>v!==s&&v.comparableGroup===s.comparableGroup&&v.id===s.id&&v.timezone===s.timezone&&v.unit===s.unit&&v.points.some(p=>valid(p?.value)))));
+  const metricUnit=s=>['dau','newDevices'].includes(s.id)&&['ID','台','count'].includes(s.unit)?'台':s.unit;
+  const keyFor=s=>JSON.stringify([s.id,metricUnit(s),s.timezone,labels[s.id]?'':s.product]);
+  const raw=allSeries.filter(s=>s.points.some(p=>valid(p?.value))||allSeries.some(v=>v!==s&&keyFor(v)===keyFor(s)&&v.points.some(p=>valid(p?.value))));
   const absent=allSeries.filter(s=>!raw.includes(s));
   const dateOK=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')&&Number.isFinite(Date.parse(d+'T00:00:00Z'));
   const groups=new Map();
   for(const s of raw){
     if(!['android','drive'].includes(s.product))continue;
-    const k=JSON.stringify([s.id,s.unit,s.timezone,s.comparableGroup||s.product,s.comparableGroup?'':s.label]);
+    const k=keyFor(s);
     if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);
   }
   if(!groups.size&&(compact||!absent.length))el(grid,'p','该时间范围暂无可展示趋势。','muted');
@@ -37,14 +39,14 @@ export function renderUnifiedCharts({root,response,compact=false,product='all',s
     let days=dates;
     if(end-start<=90*dayMs)days=Array.from({length:(end-start)/dayMs+1},(_,i)=>new Date(start+i*dayMs).toISOString().slice(0,10));
     const series=ss.map(s=>({product:s.product,values:new Map(s.points.filter(p=>p&&dateOK(p.day)).map(p=>[p.day,valid(p.value)?p.value:null]))}));
-    if(product==='all'&&first.comparableGroup&&series.length===2&&new Set(series.map(s=>s.product)).size===2){
+    if(product==='all'&&first.comparableGroup&&series.length===2&&new Set(series.map(s=>s.product)).size===2&&ss.every(s=>s.comparableGroup===first.comparableGroup&&s.productAttribution==='product-only'&&['ok','available'].includes(s.status))){
       series.push({product:'all',values:new Map(days.map(d=>[d,series.every(s=>valid(s.values.get(d)))?series.reduce((n,s)=>n+s.values.get(d),0):null]))});
     }
     const seconds=first.unit==='秒'||first.id==='listeningSeconds',scale=seconds?3600:1;
-    const unit=seconds?'小时':first.unit==='ID'?'台':first.unit||'';
+    const unit=seconds?'小时':metricUnit(first)||'';
     const format=v=>valid(v)?(seconds&&v>0&&v/scale<0.01?'＜0.01':(v/scale).toLocaleString('zh-CN',{maximumFractionDigits:seconds?2:0}))+' '+unit:'暂无数据';
     const seriesState=ss.some(s=>s.status==='error')?' · 数据接口异常':ss.some(s=>s.status==='partial')?' · 部分数据':'';
-    const meta=el(box,'p',(first.timezone==='Asia/Shanghai'?'北京时间':first.timezone==='UTC'?'世界协调时间（UTC）':'时间口径未声明')+(days.includes(today)?' · 今日截至当前':'')+(series.length===1?' · '+names[first.product]:'')+seriesState ,'muted chart-meta');
+    const meta=el(box,'p',(first.timezone==='Asia/Shanghai'?'北京时间':first.timezone==='UTC'?'世界协调时间（UTC）':'时间口径未声明')+(days.includes(today)?' · 今日截至当前':'')+(series.length===1?' · '+names[first.product]:series.length===2?' · 独立观测，不相加':' · 可比口径合计')+seriesState ,'muted chart-meta');
     const legend=el(box,'div',null,'chart-legend'),hidden=new Set();
     const surface=el(box,'div',null,'chart-surface');
     const info=el(box,'div','选择日期查看具体数值。','chart-tooltip');info.setAttribute('role','status');info.setAttribute('aria-live','polite');

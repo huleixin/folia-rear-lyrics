@@ -30,7 +30,7 @@ async function androidReleases(env,f) {
   if(f.status){clauses.push('status=?');args.push(f.status);}
   const where=clauses.join(' AND ');
   const [list,count,policies]=await Promise.all([
-    env.DB.prepare('SELECT id,channel,status,version_name,version_code,published_at,created_at,apk_size_bytes,sha256,apk_cert_sha256,force_update,release_notes,download_urls_json FROM releases WHERE '+where+' ORDER BY '+time+' DESC,id ASC LIMIT ?').bind(...args,f.limit).all(),
+    env.DB.prepare('SELECT id,channel,status,version_name,version_code,published_at,created_at,apk_size_bytes,sha256,apk_cert_sha256,force_update,release_notes,download_urls_json,git_commit,min_sdk,abis_json,approved_at FROM releases WHERE '+where+' ORDER BY '+time+' DESC,id ASC LIMIT ?').bind(...args,f.limit).all(),
     env.DB.prepare('SELECT COUNT(*) AS total FROM releases WHERE '+where).bind(...args).first(),
     env.DB.prepare('SELECT channel,release_id,latest_version_name,latest_version_code,policy_revision,update_enabled,policy_action,min_supported_version_code,signed_manifest_json FROM update_policies').all()
   ]);
@@ -40,7 +40,7 @@ async function androidReleases(env,f) {
     const nodes=parse(r.download_urls_json,[]);
     return {product:'android',id:r.id,channel:r.channel,status:r.status,versionName:r.version_name,versionCode:r.version_code,
       publishedAt:r.published_at||null,createdAt:r.created_at,apkSizeBytes:r.apk_size_bytes,sha256:r.sha256,
-      apkCertSha256:r.apk_cert_sha256,forceUpdate:!!r.force_update,releaseNotes:r.release_notes,
+      apkCertSha256:r.apk_cert_sha256,forceUpdate:!!r.force_update,releaseNotes:r.release_notes,gitCommit:r.git_commit||null,minSdk:r.min_sdk,supportedAbis:parse(r.abis_json,[]),approvedAt:r.approved_at||null,
       downloadChannels:Array.isArray(nodes)?[...new Set(nodes.map(n=>typeof n==='object'&&n?String(n.label||n.type||n.nodeType||'').slice(0,60):'').filter(Boolean))]:[]};
   });
   return {items,total:Number(count?.total||0),channels};

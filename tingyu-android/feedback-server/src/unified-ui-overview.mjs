@@ -33,11 +33,11 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     driveDownloadIdDayEvents:'Drive 按日期、事件及匿名安装标识等维度去重的下载观测事件，与正式下载量口径不同。',
     driveVerifiedUpdateEvents:'完成应用内更新下载及校验的事件数，不是全量 APK 下载次数。'
   };
-  const coreIds=['activeRecentDevices','dauToday','newToday','totalObservedDevices','cumulativeDownloads','cumulativePlays'];
-  const productIds=['dauToday','newToday','totalObservedDevices','cumulativeDownloads','pendingFeedback','diagnosticReports','activatedCards','cumulativeListeningSeconds'];
-  const reasons={not_collected:'尚未接入',not_supported:'尚未接入',unsupported:'尚未接入',no_records:'暂无有效记录',source_error:'接口异常',incomparable:'口径不同',partial_scope:'部分数据'};
+  const coreIds=['activeRecentDevices','dauToday','newToday','totalObservedDevices','cumulativeDownloads','cumulativePlays','cumulativeListeningSeconds'];
+  const productIds=coreIds;
+  const reasons={not_collected:'尚未接入',not_supported:'尚未接入',unsupported:'尚未接入',no_records:'暂无有效记录',source_error:'接口异常',incomparable:'口径不同',partial_scope:'部分数据',collection_paused:'采集暂停',not_requested:'无查看权限'};
   const sourceError=s=>!s||['error','unavailable','failed'].includes(s.status);
-  const real=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+  const real=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
   const numberFmt=n=>Number(n).toLocaleString('zh-CN',{maximumFractionDigits:1});
   function el(tag,text,parent,cls) {
     const n=document.createElement(tag);if(cls)n.className=cls;
@@ -55,7 +55,7 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
   }
   function status(part,source=null) {
     if(real(part?.value))return part.status==='partial'?'部分数据':'已接入';
-    if(sourceError(source))return '接口异常';
+    if(source&&sourceError(source))return '接口异常';
     if(part?.reason&&reasons[part.reason])return reasons[part.reason];
     if(part?.status==='incomparable')return '口径不同';
     if(part?.status==='unsupported'||part?.status==='not_collected'||/未接入|未采集/.test(part?.note||''))return '尚未接入';
@@ -98,7 +98,7 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     const v=x?.channels?.[c];
     if(v?.versionName)return v.versionName;
     if(c==='stable'&&x?.versions?.latestStableVersionName)return x.versions.latestStableVersionName;
-    return x?.releaseStatus==='ok'?'暂无版本':'暂无记录';
+    return x?.releaseStatus==='ok'?'尚未发布':'暂无记录';
   }
   function dataDetails(onlyId=null) {
     const d=el('dialog',undefined,root,'workbench-data-dialog');
@@ -124,21 +124,14 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     d.showModal();
   }
   const sources=selected.map(p=>({p,value:response.products?.[p]}));
-  const missingDrive=selected.includes('drive')&&coreIds.some(id=>!real(contributing(id,'drive').value));
-  const anyFailure=sources.some(x=>sourceError(x.value)||x.value?.status==='partial'||x.value?.serviceStatus?.status==='partial'||x.value?.serviceStatus?.status==='unavailable'||x.value?.releaseStatus==='error');
-  const missingSelected=selected.some(p=>coreIds.some(id=>!real(contributing(id,p).value)));
-  if(anyFailure||missingSelected||response.partial){
+  const anyFailure=sources.some(x=>sourceError(x.value)||x.value?.serviceStatus?.checks?.some(c=>['error','failed'].includes(c.status))||x.value?.releaseStatus==='error');
+  if(anyFailure){
     const banner=el('div',undefined,root,'workbench-notice');
-    const texts=[];
-    if(sources.some(x=>sourceError(x.value)))texts.push('部分来源暂时无法读取，保留已返回的数据。');
-    else if(anyFailure||response.partial)texts.push('部分接口数据不完整。');
-    if(missingDrive&&!sourceError(response.products?.drive)) {
-      const uncollected=coreIds.some(id=>status(contributing(id,'drive'),response.products?.drive)==='尚未接入');
-      texts.push(uncollected?'部分 Drive 运营指标尚未接入，当前总览仅包含已获得的数据。':'部分 Drive 运营指标暂无有效记录。');
-    } else if(missingSelected&&!anyFailure)texts.push('部分运营指标暂无有效记录。');
-    el('p',texts.join(' '),banner);
-    button('查看数据接入情况',banner,()=>dataDetails(),'btn-secondary compact-btn');
+    el('p','部分数据或服务监测存在异常，保留已返回的数据。',banner);
+    button('查看服务状态',banner,()=>navigate('health'),'btn-secondary compact-btn');
   }
+  if(selected.includes('drive')&&response.products?.drive?.releaseStatus==='ok'&&!response.products.drive.channels?.stable)
+    el('p','Drive 尚未发布正式版，运营指标会随实际观测逐步积累。',root,'muted workbench-neutral-note');
   const core=box(root,'核心运营指标',['统计口径',()=>dataDetails()]);
   const grid=el('div',undefined,core,'workbench-core-grid');
   for(const id of coreIds) {
@@ -149,25 +142,30 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     el('span',labels[id],h);
     const info=button('i',h,()=>dataDetails(id),'metric-info');
     info.setAttribute('aria-label',labels[id]+'统计口径');
-    if(m.status==='incomparable'){
-      el('strong','分别统计',c,'workbench-value unavailable');
-    } else if(real(m.value)){
-      const v=units(id,m.unit,m.value),num=el('div',undefined,c,'workbench-value');
+    function valueRow(parent,part,source,small=false){
+      if(!real(part?.value)){el('strong',status(part,source),parent,'workbench-value unavailable');return;}
+      const v=units(id,m.unit||part.unit,part.value),num=el('div',undefined,parent,'workbench-value'+(small?' product-number':''));
       el('strong',v.value,num);if(v.unit)el('span',v.unit,num,'workbench-unit');
       num.title=v.full;num.setAttribute('aria-label',v.full);
-    }else el('strong',status(m,product==='all'?null:response.products?.[product]),c,'workbench-value unavailable');
+    }
+    if(product!=='all'||m.aggregation==='sum'&&real(m.value))valueRow(c,product==='all'?m:contributing(id,product),product==='all'?null:response.products?.[product]);
+    if(product==='all'){
+      const parts=el('div',undefined,c,'workbench-product-values');
+      for(const p of selected){
+        const part=contributing(id,p),row=el('div',undefined,parts,'workbench-product-value');
+        row.dataset.product=p;
+        el('span',p==='android'?'Android':'Drive',row,'workbench-product-caption');
+        valueRow(row,part,response.products?.[p],true);
+      }
+    }
     const footer=el('div',undefined,c,'workbench-kpi-foot');
-    if(id==='dauToday'){
-      el('span','截至当前',footer,'muted');
-      const yesterday=byId.get('dauYesterday');
-      if(real(yesterday?.value)&&yesterday.status!=='incomparable')el('span','昨日 '+metricText('dauYesterday',yesterday),footer,'muted');
+    if(id==='dauToday'||id==='newToday')el('span','截至当前',footer,'muted');
+    if(product==='all'&&m.aggregation!=='sum')el('span','独立口径，不相加',footer,'muted');
+    else if(m.status==='partial')el('span','部分数据',footer,'metric-qualifier');
+    if(id==='cumulativeDownloads'&&selected.includes('drive')){
+      const alternative=contributing('driveVerifiedUpdateEvents','drive');
+      if(real(alternative.value))el('span','Drive 已校验应用内更新 '+numberFmt(alternative.value)+' 次（非累计下载量）',footer,'muted');
     }
-    if(id==='newToday')el('span','截至当前',footer,'muted');
-    if(m.status==='partial'){
-      const known=selected.filter(p=>real(contributing(id,p).value));
-      el('span',known.length===1?(known[0]==='android'?'现有 Android 口径':'仅 Drive'):'部分数据',footer,'metric-qualifier');
-    }
-    if(m.status==='incomparable')el('span','查看下方产品对比',footer,'muted');
   }
   const compare=box(root,'产品运营对比');
   if(selected.includes('android')&&/旧版车机/.test(contributing('dauToday','android').note||''))el('p','Android 历史匿名统计可能包含旧版车机观测，尚不可按产品拆分。',compare,'muted');
@@ -178,31 +176,15 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     const head=el('header',undefined,card,'workbench-section-head');
     tag(head,p);el('span',sourceError(source)?'接口异常':source?.status==='partial'?'部分数据':'已返回数据',head,sourceError(source)?'badge badge-warn':'muted');
     const rows=el('dl',undefined,card,'workbench-compare-rows');
-    const missing=new Map();
     for(const id of productIds){
       const part=contributing(id,p);
-      if(!real(part.value)){
-        // Group unavailable fields by their actual reason; names remain visible
-        // and the complete source definition remains in the data detail.
-        const why=status(part,source);
-        if(!missing.has(why))missing.set(why,[]);
-        missing.get(why).push(labels[id]);
-        continue;
-      }
       el('dt',labels[id],rows);
-      const value=el('dd',metricText(id,part,source),rows,'workbench-compare-value');
-      value.title=numberFmt(part.value)+(byId.get(id)?.unit?' '+byId.get(id).unit:'');
+      const value=el('dd',metricText(id,part,source),rows,real(part.value)?'workbench-compare-value':'muted');
+      if(real(part.value))value.title=numberFmt(part.value)+(byId.get(id)?.unit?' '+byId.get(id).unit:'');
     }
     // Versions use the release records, not telemetry's observed version strings.
     el('dt','当前正式版',rows);el('dd',version(p,'stable'),rows);
     el('dt','当前内测版',rows);el('dd',version(p,'private_beta'),rows);
-    if(missing.size){
-      const groups=el('div',undefined,card,'workbench-missing-groups');
-      for(const [why,names] of missing){
-        const line=el('div',undefined,groups,'workbench-missing-group');
-        el('strong',why,line);el('p',names.join('、'),line,'muted');
-      }
-    }
     const unique=(p==='drive'?['driveLaunchTodayUtc','driveLaunchYesterdayUtc','driveObservedLaunchIds','driveDownloadIdDayEvents','driveVerifiedUpdateEvents']:[]).filter(id=>real(contributing(id,p).value));
     if(unique.length){
       const detail=el('details',undefined,card,'workbench-exclusive');
@@ -221,7 +203,7 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     const m=byId.get(id);if(!m)return;
     const c=button('',todoGrid,()=>navigate(view),'workbench-action-card');
     el('span',title,c,'muted');
-    el('strong',m.status==='incomparable'?'分别统计':metricText(id,m),c);
+    el('strong',product==='all'&&!real(m.value)?selected.map(p=>(p==='android'?'Android':'Drive')+' '+metricText(id,contributing(id,p),response.products?.[p])).join(' · '):metricText(id,m),c);
     if(m.status==='partial')el('small','部分数据',c,'metric-qualifier');
     if(id==='diagnosticReports')el('small','附报告工单，不等于故障',c,'muted');
     el('span','查看详情 ›',c,'workbench-action-link');
@@ -229,11 +211,11 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
   actionMetric('pendingFeedback','待处理用户反馈','feedback');
   if(byId.has('pendingIssues')&&real(byId.get('pendingIssues').value))actionMetric('pendingIssues','待处理异常问题','issues');
   actionMetric('diagnosticReports','诊断报告','logs');
-  const serviceCard=button('',todoGrid,()=>dataDetails(),'workbench-action-card');
+  const serviceCard=button('',todoGrid,()=>navigate('health'),'workbench-action-card');
   el('span','数据服务关注',serviceCard,'muted');
   el('strong',anyFailure?'需要关注':'当前读取正常',serviceCard);
   el('small',anyFailure?'存在读取异常或部分结果':'仅代表当前管理数据读取',serviceCard,'muted');
-  el('span','查看数据接入 ›',serviceCard,'workbench-action-link');
+  el('span','查看服务状态 ›',serviceCard,'workbench-action-link');
   const business=box(root,'商业化概况',['管理卡密与权益',()=>navigate('pro')]);
   const businessGrid=el('div',undefined,business,'workbench-small-grid');
   const businessIds=['activatedCards',...(selected.includes('android')?['androidActiveProAccounts']:[]),...(selected.includes('drive')?['driveActiveBindings']:[])];
@@ -251,7 +233,7 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
   const ent=byId.get('activeEntitlements');
   if(ent&&real(ent.value))el('p','有效权益：'+metricText('activeEntitlements',ent),details);
   for(const p of selected)if(ent&&real(contributing('activeEntitlements',p).value))el('p',titles[p]+' 有效权益：'+metricText('activeEntitlements',contributing('activeEntitlements',p)),details);
-  el('p','Pro 账号与 Drive 设备绑定分别统计，不相加。',details,'muted');
+  el('p','Pro 账号与 Drive 设备绑定是不同口径，不相加。',details,'muted');
   const releases=box(root,'版本与服务状态',['版本管理',()=>navigate('releases')]);
   const releasesGrid=el('div',undefined,releases,'workbench-compare-grid');
   for(const p of selected){
@@ -277,6 +259,34 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
   return {trendHost};
 }
 
+export function renderUnifiedServiceStatus({root,response,product='all'}){
+  const doc=root.ownerDocument;
+  const el=(p,t,text,cls)=>{const n=doc.createElement(t);if(cls)n.className=cls;if(text!=null)n.textContent=text;p.append(n);return n};
+  const labels={available:'读取正常',configured:'已启用',paused:'已暂停',throttled:'已降频',online:'最近巡检可达',verified:'发布校验通过',failed:'异常',error:'读取异常',stale:'巡检记录已过时',not_checked:'尚未检测',not_published:'尚未发布',not_requested:'无查看权限',unknown:'暂无有效记录',unavailable:'暂不可用',partial:'部分数据'};
+  const section=el(root,'section',null,'workbench-section');
+  el(section,'h2','服务状态');
+  el(section,'p','以下是当前管理数据读取结果及已保存的监控记录。不是全站实时可用性测试，不代表音乐平台、支付或设备端运行状态。','muted');
+  const grid=el(section,'div',null,'workbench-compare-grid');
+  for(const p of product==='all'?['android','drive']:[product]){
+    const item=response?.products?.[p],service=item?.serviceStatus,card=el(grid,'article',null,'workbench-product');card.dataset.product=p;
+    el(card,'h3',p==='android'?'听屿 Android':'听屿 Drive');
+    const list=Array.isArray(service?.checks)?service.checks:[];
+    if(!list.length){el(card,'p',item?.status==='error'?'服务数据读取异常。':'暂无可用的服务监测记录。','muted');continue;}
+    for(const c of list){
+      const row=el(card,'div',null,'workbench-service-row');
+      const header=el(row,'div',null,'workbench-section-head');
+      el(header,'strong',String(c.label||'服务读取'));
+      el(header,'span',labels[c.status]||'暂无有效记录',['error','failed'].includes(c.status)?'badge badge-warn':'muted');
+      if(typeof c.note==='string'&&/[㐀-鿿]/.test(c.note))el(row,'p',c.note,'muted');
+      const numeric=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;
+      const fmt=x=>c.unit==='bytes'?(x/1048576).toLocaleString('zh-CN',{maximumFractionDigits:1})+' MiB':x.toLocaleString('zh-CN')+(c.unit?' '+c.unit:'');
+      if(numeric(c.value))el(row,'p',fmt(c.value)+(numeric(c.limit)?' / '+fmt(c.limit):''),'muted');
+      if(numeric(c.checkedAt)&&c.checkedAt>0)el(row,'p','记录时间：'+new Date(c.checkedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})+'（北京时间）','muted');
+    }
+  }
+  return section;
+}
+
 export const unifiedOverviewStyle = `
 .workbench-section{display:grid;gap:12px;min-width:0}
 .workbench-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
@@ -293,6 +303,14 @@ export const unifiedOverviewStyle = `
 .workbench-value>strong{font-size:clamp(24px,2.25vw,34px);letter-spacing:-.04em;font-weight:650}
 .workbench-unit{font-size:12px;color:var(--muted);white-space:nowrap;flex:none}
 .workbench-value.unavailable{font-size:17px;color:var(--muted);letter-spacing:0}
+.workbench-neutral-note{font-size:12px;margin:0}
+.workbench-product-values{display:grid;gap:8px;min-width:0}
+.workbench-product-value{display:grid;grid-template-columns:1fr max-content;align-items:baseline;gap:5px;min-width:0;padding-top:5px;border-top:1px solid var(--line)}
+.workbench-product-caption{font-size:11px;color:var(--muted)}
+.workbench-product-value .product-number>strong{font-size:clamp(18px,2vw,26px)}
+.workbench-product-value .workbench-value.unavailable{font-size:12px;white-space:normal;text-align:right}
+.workbench-service-row{display:grid;gap:4px;padding:10px 0;border-bottom:1px solid var(--line)}
+.workbench-service-row p{font-size:12px;margin:0;overflow-wrap:anywhere}
 .workbench-kpi-foot{display:flex;gap:4px 8px;flex-wrap:wrap;margin-top:auto;font-size:11px;line-height:1.35}
 .workbench-kpi-foot .muted{font-size:11px}
 .metric-qualifier{font-size:11px;color:var(--warn);white-space:nowrap}
@@ -324,7 +342,7 @@ export const unifiedOverviewStyle = `
 #view-unified{container-type:inline-size}
 @container(min-width:740px){.workbench-core-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
-@container(min-width:1450px){.workbench-core-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container(min-width:1300px){.workbench-core-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:767px){
  .workbench-core-grid{gap:8px}
  .workbench-kpi{padding:12px;min-height:108px;gap:8px}
