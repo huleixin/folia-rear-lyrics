@@ -1,3 +1,6 @@
+import { readClientProProducts, readProProducts, updateProProducts } from './proProducts.mjs';
+import { hasDriveAccess, forwardDrive } from './console-products.mjs';
+import { drivePage, driveScript } from './unified-drive.mjs';
 import { json, identity, limitedJson, equal, signed, ipKey, rate, challenge, globalAdmission, random, hash } from './security.mjs';
 import { submit, status, cleanup } from './feedback.mjs';
 import { list, issues, stats, detail } from './admin.mjs';
@@ -64,7 +67,7 @@ import {
   handleAiTunerRequest,
 } from './aiTuner.mjs';
 import {
-  redeemProCard,
+  redeemProCard, listProRedemptions,
   recoverProAccount,
   getProStatus,
   unbindProDevice,
@@ -131,7 +134,13 @@ import { tracedEnvironment } from './trace.mjs';
 // feedback-server/src/index.mjs: unified Tingyu Developer Console + public feedback & signed update policy endpoints.
 const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://cnb.cool; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-async function route(req, env, trace) {
+const BETA_ENTITLEMENT_ROUTES = new Set([
+  '/api/pro/redeem', '/api/pro/redemptions/redeem', '/api/pro/redemptions', '/api/pro/status', '/api/pro/recover', '/api/pro/unbind',
+  '/api/pro/reset-recovery', '/api/pro/promo/status', '/api/pro/promo/claim',
+  '/api/ai/tuner', '/api/ai/tuner/status', '/api/ai/palette',
+]);
+
+async function route(req, env, trace, ctx) {
   const url = new URL(req.url), p = url.pathname;
   if (p === '/health') return json({ ok: true });
   if (!env.FEEDBACK_READ_TOKEN || !env.FEEDBACK_ADMIN_TOKEN) return json({ error: 'service_not_configured' }, 503);
@@ -181,9 +190,17 @@ async function route(req, env, trace) {
 
   // Tingyu Sound Pro Stage 3/4 AI Tuner, Pro Card Entitlement & Promo Campaign endpoints
   if (p === '/api/ai/tuner/status' && req.method === 'POST') return getAiTunerStatus(req, env);
-  if (p === '/api/ai/tuner' && req.method === 'POST') return handleAiTunerRequest(req, env);
+  if ((p === '/api/ai/tuner' || p === '/api/ai/palette') && req.method === 'POST') {
+    const feature = p === '/api/ai/palette' ? 'palette' : 'tuner';
+    const generation = handleAiTunerRequest(req, env, fetch, feature, { coalesceWaitMs: 6000 });
+    ctx?.waitUntil?.(generation.then(() => undefined, () => undefined));
+    return generation;
+  }
   if (p === '/api/pro/redeem' && req.method === 'POST') return redeemProCard(req, env);
+  if (p === '/api/pro/redemptions/redeem' && req.method === 'POST') return redeemProCard(req, env, { requireProof: true });
+  if (p === '/api/pro/redemptions' && req.method === 'POST') return listProRedemptions(req, env);
   if (p === '/api/pro/recover' && req.method === 'POST') return recoverProAccount(req, env);
+  if (p === '/api/pro/products' && req.method === 'GET') return json(await readClientProProducts(env));
   if (p === '/api/pro/status' && req.method === 'POST') return getProStatus(req, env);
   if (p === '/api/pro/unbind' && req.method === 'POST') return unbindProDevice(req, env);
   if (p === '/api/pro/reset-recovery' && req.method === 'POST') return resetProRecoveryCode(req, env);
@@ -192,9 +209,9 @@ async function route(req, env, trace) {
   if (p === '/api/pro/promo/claim' && req.method === 'POST') return claimPromoCampaign(req, env);
 
   // Unified Developer Console static assets & PWA shell
-  if (p === '/admin' || p === '/admin/app.js' || p === '/admin/app.css') {
-    const body = p === '/admin' ? adminPage : p.endsWith('.js') ? adminScript : adminStyle;
-    const ct = p === '/admin' ? 'text/html; charset=utf-8' : p.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8';
+  if (p === '/admin' || p === '/admin/app.js' || p === '/admin/app.css' || p === '/admin/drive' || p === '/admin/drive.js') {
+    const body = p === '/admin/drive' ? drivePage : p === '/admin/drive.js' ? driveScript : p === '/admin' ? adminPage : p.endsWith('.js') ? adminScript : adminStyle;
+    const ct = (p === '/admin' || p === '/admin/drive') ? 'text/html; charset=utf-8' : p.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8';
     return new Response(body, {
       headers: {
         'Content-Type': ct,
@@ -226,10 +243,13 @@ async function route(req, env, trace) {
     if (Number(failRow?.value || 0) >= 10) return json({ error: 'rate_limit' }, 429);
     const body = await limitedJson(req, 4096);
     let role;
+    let unifiedOwner = false;
     if (typeof body.pairing === 'string' && /^[a-f0-9]{64}$/.test(body.pairing)) {
       role = (await env.DB.prepare('DELETE FROM pairings WHERE hash=? AND expires_at>? RETURNING role').bind(await hash(body.pairing), Date.now()).first())?.role;
     } else {
-      role = await equal(body.token, env.FEEDBACK_ADMIN_TOKEN)
+      unifiedOwner = typeof body.token === 'string' && body.token.length <= 256 && !!env.CONSOLE_OWNER_VERIFIER &&
+        await equal(await hash(body.token),env.CONSOLE_OWNER_VERIFIER);
+      role = unifiedOwner || await equal(body.token, env.FEEDBACK_ADMIN_TOKEN)
         ? 'admin'
         : await equal(body.token, env.FEEDBACK_READ_TOKEN)
           ? 'read'
@@ -245,7 +265,7 @@ async function route(req, env, trace) {
     return json(
       { role, remember7d },
       200,
-      { 'Set-Cookie': 'ty_session=' + await signed({ kind: 'session', role, exp: Date.now() + ttlMs }, env.FEEDBACK_ADMIN_TOKEN) + `; HttpOnly; Secure; SameSite=Strict; Path=/api/admin; Max-Age=${maxAgeSec}` },
+      { 'Set-Cookie': 'ty_session=' + await signed({ kind: 'session', role, ...(unifiedOwner ? {scope:'android+drive'} : {}), exp: Date.now() + ttlMs }, env.FEEDBACK_ADMIN_TOKEN) + `; HttpOnly; Secure; SameSite=Strict; Path=/api/admin; Max-Age=${maxAgeSec}` },
     );
   }
 
@@ -255,6 +275,9 @@ async function route(req, env, trace) {
     if (!['GET', 'HEAD'].includes(req.method) && !req.headers.has('Authorization') && req.headers.get('Origin') !== url.origin) {
       return json({ error: 'origin_required' }, 403);
     }
+
+    if (p.startsWith('/api/admin/drive/')) return forwardDrive(req,env);
+    if (req.headers.get('X-Tingyu-Product') === 'drive') return json({error:'product_mismatch'},403);
 
     // `prepare` role is strictly isolated to candidate preparation & static node sync reporting
     if (role === 'prepare') {
@@ -270,6 +293,7 @@ async function route(req, env, trace) {
     if (p === '/api/admin/session' && req.method === 'GET') {
       return json({
         role,
+        driveAccess: await hasDriveAccess(req,env),
         remotePublishReady: Boolean(env.UPDATE_SIGNING_PRIVATE_KEY_JWK && env.RELEASE_PUBLISH_SECRET),
       });
     }
@@ -377,6 +401,8 @@ async function route(req, env, trace) {
     if (p === '/api/admin/beta/promote' && req.method === 'POST') return startBetaPromoteJob(req, env, role);
 
     // Tingyu Sound Pro Admin Console endpoints
+    if (p === '/api/admin/pro/products' && req.method === 'GET') return json(await readProProducts(env));
+    if (p === '/api/admin/pro/products' && req.method === 'PATCH') return updateProProducts(req, env, role);
     if (p === '/api/admin/pro/overview' && req.method === 'GET') return getAdminProOverview(env, url);
     if (p === '/api/admin/pro/ai-config' && req.method === 'PATCH') return updateAdminProAiConfig(req, env, role);
     if (p === '/api/admin/pro/test-connectivity' && req.method === 'POST') return adminTestProConnectivity(env, role);
@@ -431,6 +457,12 @@ async function route(req, env, trace) {
 export default {
   async fetch(req, env, ctx) {
     const started = Date.now(), url = new URL(req.url), tracked = ['/api/feedback', '/api/feedback/challenge'].includes(url.pathname);
+    if (env.TINGYU_ENTITLEMENTS_PREVIEW === 'true') {
+      if (req.method === 'GET' && url.pathname === '/api/pro/beta-health') {
+        return json({ ok: true, redemptions: true, palette: true });
+      }
+      if (req.method !== 'POST' || !BETA_ENTITLEMENT_ROUTES.has(url.pathname)) return json({ error: 'not_found' }, 404);
+    }
     const trace = {
       kind: 'feedback-request',
       requestId: crypto.randomUUID(),
@@ -443,7 +475,7 @@ export default {
     };
     let response;
     try {
-      response = await route(req, tracked ? tracedEnvironment(env, trace) : env, trace);
+      response = await route(req, tracked ? tracedEnvironment(env, trace) : env, trace, ctx);
     } catch (e) {
       const safe = ['invalid_category', 'unsafe_or_unknown_fields', 'description_required', 'log_too_large', 'body_too_large', 'json_only_archives_rejected', 'empty_body', 'invalid_json'];
       const code = safe.includes(e?.message) ? e.message : ['d1_unavailable', 'r2_unavailable'].includes(e?.message) ? e.message : 'request_failed';
@@ -488,6 +520,7 @@ export default {
     return response;
   },
   async scheduled(controller, env) {
+    if (env.TINGYU_ENTITLEMENTS_PREVIEW === 'true') return;
     // Dedup keys include the UTC day. Delayed expiry does not affect current metrics.
     const scheduledAt = new Date(controller.scheduledTime);
     if (scheduledAt.getUTCHours() % 6 === 0 && scheduledAt.getUTCMinutes() === 0) {
