@@ -35,6 +35,7 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
   for(const p of sources){
     const label=ann?'编辑与创建公告':cards?'卡密与权益管理':!releases?'管理内测授权':view==='publish'?'上传与发布':view==='policy'?'管理更新策略':view==='nodes'?'管理下载节点':view==='audit'?'查看发布记录':'管理版本';
     btn(actionbar,names[p]+' · '+label,()=>target(p,scopedId(p)));
+    if(cards&&p==='drive')btn(actionbar,'Drive · 激活与首发运营',()=>target(p,'activationOps'));
     if(cards&&p==='drive'&&view!=='devices')btn(actionbar,'Drive · 激活设备与记录',()=>target(p,'devices'));
   }
   if(!module)return;

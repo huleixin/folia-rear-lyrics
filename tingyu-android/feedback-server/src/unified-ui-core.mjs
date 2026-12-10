@@ -1,5 +1,5 @@
 // The two product services remain independent. This controller owns only browser presentation.
-export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, driveRenderer, renderOverview, renderCharts, renderVersionBars}) {
+export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, renderActivationOps, driveRenderer, renderOverview, renderCharts, renderVersionBars}) {
   const get = id => document.getElementById(id);
   const titles = {android:'听屿 Android', drive:'听屿 Drive', all:'全部产品'};
   const uniqueAndroid = new Set(['community','ai','health','security','settings','audit','policy','nodes','issues']);
@@ -363,7 +363,8 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     activeRoot=root;
     const ctx={root,view:active.view,product,signal,api:initApi(signal),openScoped,role:session.role,force};
     try{
-      if(active.mode==='drive-scoped'){
+      if(active.view==='activationOps' && access && (product==='drive'||product==='all')){await renderActivationOps(ctx);}
+      else if(active.mode==='drive-scoped'){
         if(!driveView[active.view]){scopedEntries(ctx);return;}
         root.classList.add('drive-embedded');
         await driveRenderer({root,view:driveView[active.view],signal,onMessage:message});
