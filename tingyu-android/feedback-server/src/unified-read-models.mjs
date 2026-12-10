@@ -3,8 +3,10 @@ import {forwardDrive,hasDriveAccess} from './console-products.mjs';
 
 const DAY=86400000,CN=8*3600000;
 const modules=new Set(['overview','trends','feedback','diagnostics','announcements','entitlements']);
-const metric=(value,note,status)=>({value:value==null||!Number.isFinite(Number(value))?null:Number(value),status:status||(value==null?'unavailable':'available'),note});
-const missing=note=>metric(null,note);
+const metric=(value,note,status,reason)=>({value:value==null||!Number.isFinite(Number(value))?null:Number(value),status:status||(value==null?'unavailable':'available'),reason:reason||(value==null?'no_records':status==='partial'?'partial_scope':null),note});
+const missing=(note,reason='not_collected')=>metric(null,note,undefined,reason);
+const legacyTelemetryNote='旧版车机可能共用此匿名统计来源，历史记录无法准确按产品拆分；不与车机新统计相加。';
+const releaseCache=new WeakMap();
 const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const rows=async(env,sql,a=[])=>(await env.DB.prepare(sql).bind(...a).all()).results||[];
 const first=(env,sql,a=[])=>env.DB.prepare(sql).bind(...a).first();
@@ -13,9 +15,9 @@ function date(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s||''))return null;const n=Date.
 function range(u){
  const today=toCnDay(),mode=u.searchParams.get('range')||'7d';
  let until=date(u.searchParams.get('until'))??date(today),since=date(u.searchParams.get('since'));
- if(since==null)since=until-((mode==='today'?1:mode==='30d'?30:7)-1)*DAY;
+ if(since==null)since=until-((mode==='today'?1:mode==='30d'?30:mode==='90d'?90:7)-1)*DAY;
  if(since>until||until>date(today)||until-since>89*DAY)throw new RangeError('invalid_range');
- return {since:new Date(since).toISOString().slice(0,10),until:new Date(until).toISOString().slice(0,10),sinceMs:since-CN,untilMs:until+DAY-CN};
+ return {since:new Date(since).toISOString().slice(0,10),until:new Date(until).toISOString().slice(0,10),sinceMs:since-CN,untilMs:until+DAY-CN,today,todayPartial:until===date(today),timezone:'Asia/Shanghai'};
 }
 function queryParams(u,base,args,time='created_at'){
  let w=[base],a=[...args];const add=(sql,...v)=>{w.push(sql);a.push(...v);};const q=k=>u.searchParams.get(k)?.slice(0,160)||'';
@@ -33,7 +35,7 @@ async function androidList(env,module,u,limit){
   if(q('version'))add('(version=? OR CAST(version_code AS TEXT)=?)',q('version'),q('version'));
   if(q('model'))add('model=?',q('model'));if(q('os'))add('os=?',q('os'));
   // Android feedback has no captured release channel; never fabricate a value.
-  if(q('channel'))return {status:'unsupported',items:[],total:null,note:'Android feedback has no structured release-channel field.'};
+  if(q('channel'))return {status:'unsupported',items:[],total:null,note:'Android 反馈尚无结构化发布渠道，不能按该条件筛选。'};
   const status=q('status');
   if(status==='open')add("status='pending'");else if(status==='processing')add("status IN ('investigating','verification')");else if(status==='closed')add("status IN ('fixed','closed')");else if(status)add('status=?',status);
   search(add,['id','description'],q('q'));
@@ -74,61 +76,78 @@ async function androidList(env,module,u,limit){
  }
  throw new Error('invalid_module');
 }
+async function androidReleaseSummary(env,u){
+ const now=Date.now(),cached=releaseCache.get(env.DB);
+ if(u.searchParams.get('fresh')!=='1'&&cached?.until>now)return cached.value;
+ const [records,recent]=await Promise.all([
+  rows(env,"SELECT p.channel,p.latest_version_name version_name,p.latest_version_code version_code,p.update_enabled,r.published_at FROM update_policies p LEFT JOIN releases r ON p.release_id=r.id WHERE p.channel IN ('stable','private_beta','testing')"),
+  first(env,"SELECT id,channel,version_name,version_code,published_at FROM releases WHERE status='published' AND published_at>0 ORDER BY published_at DESC,id DESC LIMIT 1")
+ ]);
+ const channels={stable:null,private_beta:null,testing:null};
+ for(const r of records)channels[r.channel]={versionName:r.version_name,versionCode:r.version_code,publishedAt:r.published_at||null,updateEnabled:Boolean(r.update_enabled)};
+ const value={channels,recentRelease:recent?{id:recent.id,channel:recent.channel,versionName:recent.version_name,versionCode:recent.version_code,publishedAt:recent.published_at}:null,releaseStatus:'ok'};
+ releaseCache.set(env.DB,{until:now+30000,value});return value;
+}
 async function androidOverview(env,u,role){
  const now=Date.now(),today=toCnDay(now),yesterday=shiftCnDay(today,-1);
- const [telemetry,listening,feedback,cards,accounts]=await Promise.allSettled([
+ const [telemetry,listening,feedback,cards,accounts,releases]=await Promise.allSettled([
    payload(getAdminTelemetrySummary(u,env)),payload(getAdminTelemetryListening(u,env)),
-   first(env,"SELECT COALESCE(SUM(status='pending'),0) pending,COALESCE(SUM(log_key IS NOT NULL AND log_key!='' AND log_bytes>0),0) logs FROM feedback WHERE phase='ready' AND expires_at>?",[now]),
+   first(env,"SELECT COALESCE(SUM(status='pending'),0) pending,COALESCE(SUM(log_key IS NOT NULL AND log_key!='' AND log_bytes>0),0) logs,(SELECT count(*) FROM issue_notes WHERE workflow_stage IN ('confirmed','fixing','pending_test','reopened')) pending_issues FROM feedback WHERE phase='ready' AND expires_at>?",[now]),
    role==='admin'?first(env,"SELECT count(*) cards,COALESCE(SUM(redeemed_at>0),0) used_cards FROM pro_cards"):Promise.resolve(null),
-   role==='admin'?first(env,"SELECT count(*) active_pro FROM pro_accounts WHERE status='active' AND tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?)",[now]):Promise.resolve(null)
+   role==='admin'?first(env,"SELECT count(*) active_pro FROM pro_accounts WHERE status='active' AND tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?)",[now]):Promise.resolve(null),androidReleaseSummary(env,u)
  ]);
  const t=telemetry.status==='fulfilled'?telemetry.value:null,l=listening.status==='fulfilled'?listening.value:null,f=feedback.status==='fulfilled'?feedback.value:null,c=cards.status==='fulfilled'?cards.value:null,a=accounts.status==='fulfilled'?accounts.value:null;
  const k=t?.kpis||{},meta=t?.coverageMeta||{},lk=l?.kpis||{},lm=l?.coverageMeta||{};
  const hasDay=d=>meta.telemetryEnabled===true&&meta.startedDay&&meta.startedDay<=d;
  const d=t?.downloads;
+ const sourceMetric=(value,note,source,reason='no_records',status)=>metric(value,note,status,value==null?(source?reason:'source_error'):status==='partial'?'partial_scope':null);
+ const telemetryReason=meta.telemetryEnabled===false?'not_collected':'no_records';
  const m={
-  activeRecentDevices:metric(hasDay(today)&&meta.activeWindowMinutes===20?k.activeRecentDevices:null,`Android 心跳独立安装ID，当前窗口 ${meta.activeWindowMinutes??'未知'} 分钟，需正好20分钟才可比较。`),
-  dauToday:metric(hasDay(today)?k.dauToday:null,'北京时间今日心跳安装ID去重，非人数。'),
-  dauYesterday:metric(hasDay(yesterday)?k.dauYesterday:null,'北京时间昨日心跳安装ID去重，非人数。'),
-  newToday:metric(hasDay(today)?k.newToday:null,'北京时间首次观测安装ID，非真实新增用户。'),
-  totalObservedDevices:metric(meta.startedDay?k.totalObservedDevices:null,'累计观测安装ID；非真实人数或历史总安装量。'),
-  cumulativeDownloads:metric(d&&(d.lastSyncedAt||d.snapshotStartedDay||Number(d.totalCumulativeDownloads)>0)?d.totalCumulativeDownloads:null,'Android 官方/应用内下载口径沿用原统计；CNB 缺官方计数时为部分口径。',d&&!d.cnbOfficialStatsAvailable?'partial':undefined),
-  cumulativePlays:metric(lm.playsStartedDay?lk.cumulativeValidPlays:null,'参与统计设备累计有效播放，不代表总用户播放。'),
-  cumulativeListeningSeconds:metric(lm.startedDay?lk.cumulativeTotalSeconds:null,'参与统计设备累计有效播放秒数。'),
-  pendingFeedback:metric(f?.pending??null,'未过期、已提交且 pending 待处理反馈。'),
-  diagnosticReports:metric(f?.logs??null,'未过期附日志报告数，不是确诊异常。'),
-  activatedCards:metric(c?.used_cards??null,'曾兑换的 Android 卡密，按卡密记录去重。'),
-  activeEntitlements:missing('Android会员账号与Drive有效设备绑定不可相加。'),
-  revenue:missing('现有卡密与权益记录不证明实收金额。'),
-  androidActiveProAccounts:metric(a?.active_pro??null,'当前有效 Pro 账号（含符合条件的赠予/测试账号，不代表已付费）。')
+  activeRecentDevices:sourceMetric(hasDay(today)&&meta.activeWindowMinutes===20?k.activeRecentDevices:null,'按近20分钟有效心跳独立安装记录计算。'+legacyTelemetryNote,t,meta.activeWindowMinutes&&meta.activeWindowMinutes!==20?'incomparable':telemetryReason),
+  dauToday:sourceMetric(hasDay(today)?k.dauToday:null,'北京时间今日截至当前的去重活跃设备，不等于人数。'+legacyTelemetryNote,t,telemetryReason),
+  dauYesterday:sourceMetric(hasDay(yesterday)?k.dauYesterday:null,'北京时间昨日完整自然日的去重活跃设备。'+legacyTelemetryNote,t,telemetryReason),
+  newToday:sourceMetric(hasDay(today)?k.newToday:null,'北京时间首次被观测的安装记录，不等于真实新增用户。'+legacyTelemetryNote,t,telemetryReason),
+  totalObservedDevices:sourceMetric(meta.startedDay?k.totalObservedDevices:null,'累计观测安装记录，不等于历史总安装量。'+legacyTelemetryNote,t,telemetryReason),
+  cumulativeDownloads:sourceMetric(d&&(d.lastSyncedAt||d.snapshotStartedDay||Number(d.totalCumulativeDownloads)>0)?d.totalCumulativeDownloads:null,'沿用已有官方下载统计；国内镜像缺官方计数时仅含已获部分。',t,'no_records',d&&!d.cnbOfficialStatsAvailable?'partial':undefined),
+  cumulativePlays:sourceMetric(lm.playsStartedDay?lk.cumulativeValidPlays:null,'参与匿名统计设备的有效播放次数。'+legacyTelemetryNote,l),
+  cumulativeListeningSeconds:sourceMetric(lm.startedDay?lk.cumulativeTotalSeconds:null,'参与匿名统计设备的累计有效播放时长。'+legacyTelemetryNote,l),
+  pendingFeedback:sourceMetric(f?.pending??null,'未过期、已提交且待处理的用户反馈。',f),
+  pendingIssues:sourceMetric(f?.pending_issues??null,'已确认、修复中、待测试或重新打开的问题，不含尚未确认的诊断。',f),
+  diagnosticReports:sourceMetric(f?.logs??null,'未过期的附日志报告，不代表已确诊异常。',f),
+  activatedCards:role==='admin'?sourceMetric(c?.used_cards??null,'曾兑换的 Android 卡密，按卡密记录去重。',c):missing('当前角色无权查看卡密统计。','not_collected'),
+  activeEntitlements:missing('Android 会员账号与 Drive 有效设备绑定不可相加。','incomparable'),
+  revenue:missing('卡密与权益记录不能证明实际收入。'),
+  androidActiveProAccounts:role==='admin'?sourceMetric(a?.active_pro??null,'当前有效 Pro 账号（包括赠予或测试账号，不代表已付费）。',a):missing('当前角色无权查看权益统计。')
  };
- return {status:[telemetry,listening,feedback,cards,accounts].every(x=>x.status==='fulfilled')?'ok':'partial',generatedAt:now,metrics:m,
+ return {status:[telemetry,listening,feedback,cards,accounts,releases].every(x=>x.status==='fulfilled')?'ok':'partial',generatedAt:now,metrics:m,...(releases.status==='fulfilled'?releases.value:{channels:null,recentRelease:null,releaseStatus:'error'}),
    versions:{latestStableVersionName:k.latestStableVersionName||null,latestStableSharePercent:meta.startedDay?k.latestStableSharePercent??null:null,
-      versionDistribution:t?.distributions?.byVersion||[],note:'Android 近30日观测版本分布与其原始稳定版采用率分母；不与Drive版本混算。'}};
+      versionDistribution:t?.distributions?.byVersion||[],note:'近30日观测版本分布与原始正式版采用率分母。'+legacyTelemetryNote}};
 }
 async function androidTrends(env,u){
  const [t,l]=await Promise.allSettled([payload(getAdminTelemetrySummary(u,env)),payload(getAdminTelemetryListening(u,env))]);
- const telemetry=t.status==='fulfilled'?t.value:null,listen=l.status==='fulfilled'?l.value:null,coverage=telemetry?.coverageMeta;
- const daily=telemetry?.trends?.dailyActiveAndNew||[],list=listen?.trend||[];
- const rows=[
- ['dau','Android 观测日活安装ID','ID',daily.map(r=>({day:r.day,value:coverage?.startedDay&&r.day>=coverage.startedDay?r.dau??null:null}))],
- ['newDevices','Android 首次观测安装ID','ID',daily.map(r=>({day:r.day,value:coverage?.startedDay&&r.day>=coverage.startedDay?r.newDevices??null:null}))],
- ['listeningSeconds','Android 有效播放秒数','秒',list.map(r=>({day:r.day,value:r.totalSeconds??null}))],
- ['validPlays','Android 有效播放次数','次',list.map(r=>({day:r.day,value:r.validPlays??null}))]
+ const telemetry=t.status==='fulfilled'?t.value:null,listen=l.status==='fulfilled'?l.value:null,coverage=telemetry?.coverageMeta,r=range(u);
+ const daily=new Map((telemetry?.trends?.dailyActiveAndNew||[]).map(x=>[x.day,x])),list=new Map((listen?.trend||[]).map(x=>[x.day,x])),downloads=new Map((telemetry?.downloads?.dailyTrend||[]).map(x=>[x.day,x]));
+ const points=(value)=>{const result=[];for(let day=date(r.since);day<=date(r.until);day+=DAY){const str=new Date(day).toISOString().slice(0,10);result.push({day:str,value:value(str),todayPartial:str===r.today});}return result;};
+ const series=[
+ ['dau','每日活跃设备','台',points(day=>coverage?.startedDay&&day>=coverage.startedDay?daily.get(day)?.dau??null:null),telemetry,legacyTelemetryNote],
+ ['newDevices','每日新增设备','台',points(day=>coverage?.startedDay&&day>=coverage.startedDay?daily.get(day)?.newDevices??null:null),telemetry,legacyTelemetryNote],
+ ['listeningSeconds','有效播放时长','秒',points(day=>list.get(day)?.totalSeconds??null),listen,legacyTelemetryNote],
+ ['validPlays','有效播放次数','次',points(day=>list.get(day)?.validPlays??null),listen,legacyTelemetryNote],
+ ['dailyDownloads','每日下载次数','次',points(day=>downloads.get(day)?.dailyNewDownloads??null),telemetry,'来源为已有下载快照的同口径日增量；国内镜像缺官方统计时仅含已获部分。']
  ];
- return {status:t.status==='fulfilled'&&l.status==='fulfilled'?'ok':telemetry||listen?'partial':'error',generatedAt:Date.now(),series:rows.map(([id,label,unit,points])=>({id,label,unit,timezone:'Asia/Shanghai',product:'android',points})),
- monthly:telemetry?.trends?.monthlyActive||[],note:'未采样日不补0；日活独立安装ID不能累加成周/月活跃。'};
+ return {status:t.status==='fulfilled'&&l.status==='fulfilled'?'ok':telemetry||listen?'partial':'error',generatedAt:Date.now(),series:series.map(([id,label,unit,seriesPoints,source,note])=>({id,label,unit,timezone:'Asia/Shanghai',product:'android',comparableGroup:null,status:source?(seriesPoints.some(x=>x.value!=null)?id==='dailyDownloads'&&!telemetry?.downloads?.cnbOfficialStatsAvailable?'partial':'available':'unavailable'):'error',reason:source?seriesPoints.some(x=>x.value!=null)?null:'no_records':'source_error',points:seriesPoints,note})),
+ monthly:telemetry?.trends?.monthlyActive||[],note:'未采样日保留缺失；今日为截至当前的数据，不与昨日全天直接比较。'+legacyTelemetryNote};
 }
 const definitions=[
- ['activeRecentDevices','近20分钟活跃设备','ID',false],['dauToday','今日活跃设备','ID',false],['dauYesterday','昨日活跃设备','ID',false],['newToday','今日新增观测设备','ID',false],
- ['totalObservedDevices','累计观测设备','ID',false],['cumulativeDownloads','累计下载','次',false],['cumulativePlays','累计有效播放','次',false],['cumulativeListeningSeconds','累计有效播放时长','秒',false],
- ['pendingFeedback','待处理反馈','条',true],['diagnosticReports','附日志诊断报告','条',true],['activatedCards','曾兑换/激活卡密','张',true],['activeEntitlements','权益开通','',false],['revenue','实际收入','元',false],
+ ['activeRecentDevices','近20分钟活跃设备','台',false],['dauToday','今日活跃设备','台',false],['dauYesterday','昨日活跃设备','台',false],['newToday','今日新增设备','台',false],
+ ['totalObservedDevices','累计观测设备','台',false],['cumulativeDownloads','累计下载','次',false],['cumulativePlays','累计有效播放','次',false],['cumulativeListeningSeconds','累计有效播放时长','秒',false],
+ ['pendingFeedback','待处理反馈','条',true],['pendingIssues','待处理异常问题','条',true],['diagnosticReports','附日志诊断报告','条',true],['activatedCards','曾兑换/激活卡密','张',true],['activeEntitlements','权益开通','',false],['revenue','实际收入','元',false],
  ['androidActiveProAccounts','Android 有效Pro账号','账号',false],['driveActiveBindings','Drive 有效设备绑定','绑定',false],['driveLaunchTodayUtc','Drive 今日UTC启动观测','ID',false],['driveLaunchYesterdayUtc','Drive 昨日UTC启动观测','ID',false],['driveObservedLaunchIds','Drive 累计启动观测ID','ID',false],['driveDownloadIdDayEvents','Drive 下载去重观测事件','事件',false],
 ];
 export function aggregateMetrics(product,source){
  const selected=product==='all'?['android','drive']:[product];
  return definitions.flatMap(([id,label,unit,comparable])=>{
-   const contributions=Object.fromEntries(selected.map(p=>[p,source[p]?.metrics?.[id]||missing(source[p]?.status==='error'?'数据源暂不可用':'未接入或口径不同')]));
+   const contributions=Object.fromEntries(selected.map(p=>[p,source[p]?.metrics?.[id]||missing(source[p]?.status==='error'?'数据源暂不可用':'未接入或口径不同',source[p]?.status==='error'?'source_error':'not_collected')]));
    const known=Object.values(contributions).filter(x=>x.value!=null);
    if(product!=='all'&&!source[product]?.metrics?.[id]&&id.startsWith(product==='android'?'drive':'android'))return [];
    let status='unavailable',value=null;
@@ -136,7 +155,8 @@ export function aggregateMetrics(product,source){
       if(known.length===selected.length){status=known.some(x=>x.status!=='available')?'partial':'available';if(comparable||selected.length===1)value=known.reduce((n,x)=>n+x.value,0);else status='incomparable';}
       else {status='partial';value=known.reduce((n,x)=>n+x.value,0);}
    }
-   return [{id,label,unit,value,status,note:product==='all'&&status==='partial'?'仅为有数据产品的部分值，不是全平台总量。':status==='incomparable'?'口径不同，仅看产品贡献，不直接相加。':known[0]?.note||'未采集或无可靠来源。',contributions}];
+   const reason=status==='partial'?'partial_scope':status==='incomparable'?'incomparable':status==='unavailable'?(Object.values(contributions).some(x=>x.reason==='source_error')?'source_error':Object.values(contributions).some(x=>x.reason==='no_records')?'no_records':Object.values(contributions).some(x=>x.reason==='incomparable')?'incomparable':'not_collected'):null;
+   return [{id,label,unit,value,status,reason,note:product==='all'&&status==='partial'?'仅为有数据产品的部分值，不是全平台总量。':status==='incomparable'?'口径不同，仅看产品贡献，不直接相加。':known[0]?.note||'未采集或无可靠来源。',contributions}];
  });
 }
 async function driveRead(req,env,module,limit){
@@ -164,10 +184,13 @@ export async function getUnifiedReadModel(req,env,module,role){
  const out=await Promise.allSettled(selected.map(p=>p==='drive'
    ?driveRead(new Request(u,{method:'GET',headers:req.headers}),env,module,limit)
    :module==='overview'?androidOverview(env,u,role):module==='trends'?androidTrends(env,u):androidList(env,module,u,limit)));
- const source=Object.fromEntries(selected.map((p,i)=>[p,out[i].status==='fulfilled'?out[i].value:errors]));
+ const source=Object.fromEntries(selected.map((p,i)=>{
+  const data=out[i].status==='fulfilled'?out[i].value:errors;
+  return [p,(module==='overview'?{...data,serviceStatus:{status:data.status==='ok'?'available':data.status==='partial'?'partial':'unavailable',checkedAt:Date.now(),note:'仅表示当前管理数据接口读取情况，不是全部服务的探活结果。'}}:data)];
+ }));
  const partial=Object.values(source).some(s=>s.status!=='ok');
- if(module==='overview')return reply({product,partial,products:source,metrics:aggregateMetrics(product,source)});
- if(module==='trends')return reply({product,partial,products:source,series:Object.values(source).flatMap(s=>s.series||[])});
+ if(module==='overview')return reply({product,partial,range:range(u),products:source,metrics:aggregateMetrics(product,source)});
+ if(module==='trends')return reply({product,partial,range:range(u),products:source,series:Object.values(source).flatMap(s=>s.series||[])});
  const products=Object.fromEntries(selected.map(p=>[p,{status:source[p].status,total:source[p].total??null,note:source[p].note||null}]));
  const allItems=Object.values(source).flatMap(s=>Array.isArray(s.items)?s.items:[]).sort((a,b)=>sort(a,b,module));
  const totals=Object.values(source).map(s=>s.total).filter(n=>Number.isSafeInteger(n));

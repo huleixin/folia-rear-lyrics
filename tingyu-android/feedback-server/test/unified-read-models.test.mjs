@@ -84,3 +84,33 @@ test('scoped dashboard reuses telemetry caches, never writes D1, and keeps filte
   console.log('Unified local query fanout '+JSON.stringify(snapshots));
  }finally{f.sql.close()}
 });
+
+test('real channel metadata, 90-day source trends, actual gaps and current incomplete day remain explicit',async()=>{
+ const {fixture}=await import('./harness.mjs');const f=fixture();
+ try{
+  const now=Date.now(),day=(offset=0)=>new Date(now+8*3600000+offset*86400000).toISOString().slice(0,10),today=day(),yesterday=day(-1);
+  f.sql.prepare("UPDATE settings SET value=? WHERE key IN ('telemetry_started_day','listening_started_day','listening_plays_started_day')").run(yesterday);
+  f.sql.prepare("INSERT INTO telemetry_devices(device_hash,version_name,version_code,first_seen_at,first_seen_day,last_seen_at,last_seen_day) VALUES(?,?,?,?,?,?,?)").run('isolated-install','1.0',10,now,today,now,today);
+  f.sql.prepare("INSERT INTO telemetry_device_days(device_hash,day,is_new,version_code) VALUES(?,?,?,?)").run('isolated-install',today,1,10);
+  f.sql.prepare("INSERT INTO telemetry_listening_devices(device_hash,day,effective_seconds,valid_plays,updated_at) VALUES(?,?,?,?,?)").run('isolated-install',today,65,2,now);
+  const snapshots=f.sql.prepare("INSERT INTO release_download_snapshots(day,tag_name,total_known_downloads,captured_at) VALUES(?,?,?,?)");
+  snapshots.run(yesterday,'synthetic-fixture',100,now-86400000);snapshots.run(today,'synthetic-fixture',113,now);
+  const release=f.sql.prepare("INSERT INTO releases(id,channel,status,version_name,version_code,published_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)");
+  release.run('fixture-stable','stable','published','1.0',10,now-10000,now-20000,now-10000);release.run('fixture-beta','private_beta','published','1.1',11,now-1000,now-2000,now-1000);
+  f.sql.prepare("INSERT INTO update_policies(channel,policy_revision,policy_action,update_enabled,latest_version_name,latest_version_code,min_supported_version_code,release_id,signed_manifest_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run('stable',1,'publish',1,'1.0',10,1,'fixture-stable','{}',now);
+  f.sql.prepare("INSERT INTO issue_notes(issue_id,workflow_stage,updated_at) VALUES(?,?,?)").run('fixture-confirmed','confirmed',now);
+  f.sql.prepare("INSERT INTO issue_notes(issue_id,workflow_stage,updated_at) VALUES(?,?,?)").run('fixture-unconfirmed','pending_confirm',now);
+  const call=(module,query)=>getUnifiedReadModel(new Request('https://local.test/api/admin/unified/'+module+'?product=android&'+query),f.env,module,'admin');
+  let o=await (await call('overview','range=90d')).json();
+  assert.equal(o.range.since,day(-89));assert.equal(o.range.until,today);assert.equal(o.range.todayPartial,true);
+  assert.equal(o.products.android.channels.stable.versionName,'1.0');assert.equal(o.products.android.channels.private_beta,null);assert.equal(o.products.android.recentRelease.id,'fixture-beta');assert.equal(o.products.android.serviceStatus.status,'available');
+  assert.equal(o.metrics.find(x=>x.id==='pendingIssues').value,1);
+  let t=await (await call('trends','range=90d')).json();
+  assert.equal(t.series.length,5);
+  for(const series of t.series){assert.equal(series.points.length,90);assert.equal(series.comparableGroup,null);assert.equal(series.points.at(-1).todayPartial,true);assert.equal(series.points.at(-2).todayPartial,false);}
+  const dl=t.series.find(x=>x.id==='dailyDownloads');assert.equal(dl.points.at(-1).value,13);assert.equal(dl.points.at(-2).value,null);assert.equal(dl.points[0].value,null);
+  const dau=t.series.find(x=>x.id==='dau');assert.equal(dau.points[0].value,null);assert.equal(dau.points.at(-1).value,1);
+  const plays=t.series.find(x=>x.id==='validPlays');assert.equal(plays.points.at(-1).value,2);
+  t=await (await call('trends','range=custom&since='+day(-2)+'&until='+yesterday)).json();assert.equal(t.range.todayPartial,false);assert.ok(t.series.every(s=>s.points.every(p=>!p.todayPartial)));
+ }finally{f.sql.close()}
+});
