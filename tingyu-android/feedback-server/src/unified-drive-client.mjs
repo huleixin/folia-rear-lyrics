@@ -807,16 +807,26 @@ export async function driveApplication(embedded = null) {
         "绑定日期",
         "最近更新",
         "状态",
+        "恢复与绑定",
         "操作",
       ]);
       for (const b of d.items) {
+        const statusLabel={active:"已配置、可用",released:"已解绑，可合法恢复",consumed:"已使用",historical_unverifiable:"历史解绑，当前无法验证",revoked:"不可用"};
+        const kinds={permanent:"永久授权",limited:"限时授权",beta:"内测授权"};
+        const recoverLabels={success:"恢复成功",denied:"已拒绝",failed:"恢复失败",ok:"成功",error:"失败"};
+        const reasonLabels={recovered:"授权恢复完成",device_limit_reached:"设备名额已满",device_key_mismatch:"设备身份不匹配",license_disabled:"授权已禁用",license_expired:"授权已过期",recovery_consumed:"恢复码已使用",recovery_conflict:"恢复发生冲突",historical_unverifiable:"历史解绑无法验证"};
+        const safe=(dict,key,fallback="未能确认")=>Object.prototype.hasOwnProperty.call(dict,key)?dict[key]:fallback;
+        const summary=make("div",undefined,undefined,"record-meta");
+        make("p","听屿 Drive · "+safe(kinds,b.kind||b.license_kind||b.entitlement,"权益类型未提供"),summary);
+        make("p","最近解绑："+(b.unbound_at?formatDate(b.unbound_at):"暂无记录"),summary);
+        make("p","恢复码状态："+safe(statusLabel,b.recovery_state),summary);
+        const rec=b.recent_recovery;
+        make("p","最近恢复："+(rec?.createdAt?formatDate(rec.createdAt):"暂无记录"),summary);
+        if(rec?.createdAt)make("p","结果："+safe(recoverLabels,rec.result)+" · 原因："+safe(reasonLabels,rec.reason),summary);
         const actions = document.createElement("div");
         actions.className = "record-actions";
-        if (!b.unbound_at)
-          for (const [verb, caption] of [
-            ["unbind", "解绑"],
-            ["rebind", "换绑"],
-          ]) {
+        const operations=!b.unbound_at?[["unbind","解绑"],["rebind","换绑"]]:b.recovery_state==="historical_unverifiable"?[["rebind","核验后人工恢复"]]:[];
+        for (const [verb, caption] of operations) {
             btn(
               caption,
               actions,
@@ -828,23 +838,27 @@ export async function driveApplication(embedded = null) {
                     b.id +
                     "，卡密尾号 " +
                     b.code_hint +
-                    "？",
+                    (verb==="rebind"?"？仅可在已独立核验用户身份、真实购买、对应历史绑定以及有效授权后操作；服务端将再次核验座位和权益。确认已完成核验？":"？"),
                   guard(async () => {
+                    if(verb==="rebind"&&!navigator.clipboard?.writeText)throw Error("此浏览器无法安全复制新的恢复码，请使用支持剪贴板的 HTTPS 管理页面。");
                     const r = await api(
                       "drive/licenses/" + b.license_id + "/" + verb,
                       {
                         method: "POST",
-                        body: JSON.stringify({ bindingId: b.id }),
+                        body: JSON.stringify({ bindingId: b.id, ...(verb==="rebind"?{confirm:true,verifiedPurchase:true}:{}) }),
                       }
                     );
                     if (r.recoveryCode) {
-                      const value = input();
-                      value.readOnly = true;
-                      value.value = r.recoveryCode;
-                      dialog("换绑恢复码 · 仅显示一次", value, [
-                        ["关闭", null, "button-primary"],
-                        ["复制", () => copyValue(value, "已复制"), "", true],
+                      let code=r.recoveryCode,copied=false;delete r.recoveryCode;
+                      const value=document.createElement("div");
+                      make("p","已生成新恢复码，仅供已核验授权的本人安全交付；页面不显示完整码。关闭后无法重新取得本次返回的新码。",value);
+                      const message=make("p","尚未复制",value,"muted");message.setAttribute("role","status");
+                      const box=dialog("换绑恢复码 · 一次性安全交付",value,[
+                        ["复制新恢复码",async()=>{try{await navigator.clipboard.writeText(code);copied=true;message.textContent="已复制。请安全交付授权本人。";}catch{message.textContent="无法访问剪贴板，请允许访问后重试。";}},"button-primary",true],
+                        ["关闭",()=>copied||confirm("新恢复码尚未复制，确认关闭？"),""],
                       ]);
+                      box.addEventListener("cancel",e=>{if(!copied&&!confirm("新恢复码尚未复制，确认关闭？"))e.preventDefault()});
+                      box.addEventListener("close",()=>{code="";},{once:true});
                     }
                     await load();
                   }),
@@ -859,6 +873,7 @@ export async function driveApplication(embedded = null) {
           formatDate(b.bound_at),
           formatDate(b.updated_at),
           b.unbound_at ? "已解绑" : "已激活",
+          summary,
           actions,
         ]);
       }
