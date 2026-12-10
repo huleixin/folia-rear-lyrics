@@ -738,6 +738,7 @@ export async function driveApplication(embedded = null) {
         const ident = document.createElement("div");
         make("strong", "尾号 " + x.code_hint, ident, "license-hint");
         make("small", kindName, ident, "section-note");
+        ident.append(driveRecoverySummary(x));
         const batch = document.createElement("span");
         batch.textContent = x.batch_id?.slice(0, 8) || "—";
         if (x.batch_id) batch.title = x.batch_id;
@@ -781,6 +782,23 @@ export async function driveApplication(embedded = null) {
     await loadRows();
   }
 
+  function driveRecoverySummary(record) {
+        const statusLabel={active:"已配置、可用",released:"已解绑，可合法恢复",consumed:"已使用",historical_unverifiable:"历史解绑，当前无法验证",revoked:"不可用"};
+        const kinds={permanent:"永久授权",limited:"限时授权",beta:"内测授权"};
+        const recoverLabels={success:"恢复成功",denied:"已拒绝",failed:"恢复失败",ok:"成功",error:"失败"};
+        const reasonLabels={recovered:"授权恢复完成",device_limit_reached:"设备名额已满",device_key_mismatch:"设备身份不匹配",license_disabled:"授权已禁用",license_expired:"授权已过期",recovery_consumed:"恢复码已使用",recovery_conflict:"恢复发生冲突",historical_unverifiable:"历史解绑无法验证",verified:"授权校验通过",issued_after_manual_verification:"人工核验后发放新码",device_limit:"设备名额已满",license_unavailable:"授权当前不可用",recovery_mismatch:"恢复凭据不匹配",released:"已释放旧设备绑定"};
+        const safe=(dict,key,fallback="未能确认")=>Object.prototype.hasOwnProperty.call(dict,key)?dict[key]:fallback;
+        const summary=make("div",undefined,undefined,"record-meta");
+        make("p","听屿 Drive · "+safe(kinds,record.kind||record.license_kind||record.entitlement,"权益类型未提供"),summary);
+        make("p","最近解绑："+((record.unbound_at||record.last_unbound_at)?formatDate(record.unbound_at||record.last_unbound_at):"暂无记录"),summary);
+        make("p","恢复码状态："+safe(statusLabel,record.recovery_state),summary);
+        const rec=record.recent_recovery;
+        const eventLabels={recover:"恢复尝试",prepare:"恢复准备",unbind:"解绑",admin_rebind:"人工换绑"};
+        make("p","最近恢复："+(rec?.createdAt?formatDate(rec.createdAt)+" · "+safe(eventLabels,rec.action,"恢复相关记录"):"暂无记录"),summary);
+        if(rec?.createdAt)make("p","结果："+safe(recoverLabels,rec.result)+" · 原因："+safe(reasonLabels,rec.reason),summary);
+        return summary;
+  }
+
   async function devices(host) {
     const wrap = panel(host),
       toolbar = make("form", undefined, wrap, "toolbar"),
@@ -811,18 +829,7 @@ export async function driveApplication(embedded = null) {
         "操作",
       ]);
       for (const b of d.items) {
-        const statusLabel={active:"已配置、可用",released:"已解绑，可合法恢复",consumed:"已使用",historical_unverifiable:"历史解绑，当前无法验证",revoked:"不可用"};
-        const kinds={permanent:"永久授权",limited:"限时授权",beta:"内测授权"};
-        const recoverLabels={success:"恢复成功",denied:"已拒绝",failed:"恢复失败",ok:"成功",error:"失败"};
-        const reasonLabels={recovered:"授权恢复完成",device_limit_reached:"设备名额已满",device_key_mismatch:"设备身份不匹配",license_disabled:"授权已禁用",license_expired:"授权已过期",recovery_consumed:"恢复码已使用",recovery_conflict:"恢复发生冲突",historical_unverifiable:"历史解绑无法验证"};
-        const safe=(dict,key,fallback="未能确认")=>Object.prototype.hasOwnProperty.call(dict,key)?dict[key]:fallback;
-        const summary=make("div",undefined,undefined,"record-meta");
-        make("p","听屿 Drive · "+safe(kinds,b.kind||b.license_kind||b.entitlement,"权益类型未提供"),summary);
-        make("p","最近解绑："+(b.unbound_at?formatDate(b.unbound_at):"暂无记录"),summary);
-        make("p","恢复码状态："+safe(statusLabel,b.recovery_state),summary);
-        const rec=b.recent_recovery;
-        make("p","最近恢复："+(rec?.createdAt?formatDate(rec.createdAt):"暂无记录"),summary);
-        if(rec?.createdAt)make("p","结果："+safe(recoverLabels,rec.result)+" · 原因："+safe(reasonLabels,rec.reason),summary);
+        const summary=driveRecoverySummary(b);
         const actions = document.createElement("div");
         actions.className = "record-actions";
         const operations=!b.unbound_at?[["unbind","解绑"],["rebind","换绑"]]:b.recovery_state==="historical_unverifiable"?[["rebind","核验后人工恢复"]]:[];
