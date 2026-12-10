@@ -9,6 +9,7 @@ import {
     generateRandomCode,
     hashProSecret,
     normalizeCardCode,
+    currentProRecoveryRevision,
 } from './proCards.mjs';
 
 // feedback-server/src/proAdmin.mjs
@@ -382,6 +383,11 @@ export async function listAdminProAccounts(env, url) {
                 COALESCE(a.hifi_source, 'free') AS hifi_source,
                 a.rear_quality_source, a.rear_quality_expires_at, a.rear_quality_granted_at, a.max_devices, a.is_internal_tester, a.status, a.created_at, a.updated_at,
                 (SELECT COUNT(*) FROM pro_devices d WHERE d.account_id = a.id AND d.status = 'active') AS active_device_count,
+                CASE WHEN a.status<>'active' THEN 'suspended' WHEN length(a.recovery_code_hash)>0 THEN 'available' ELSE 'unknown' END AS recovery_state,
+                COALESCE((SELECT MAX(created_at) FROM pro_recovery_audit x WHERE x.account_id=a.id AND x.action='unbind'),(SELECT MAX(last_verified_at) FROM pro_devices d WHERE d.account_id=a.id AND d.status='unbound')) AS last_unbound_at,
+                (SELECT created_at FROM pro_recovery_audit x WHERE x.account_id=a.id AND x.action='recover' ORDER BY created_at DESC,id DESC LIMIT 1) AS last_recovery_at,
+                (SELECT result FROM pro_recovery_audit x WHERE x.account_id=a.id AND x.action='recover' ORDER BY created_at DESC,id DESC LIMIT 1) AS last_recovery_result,
+                (SELECT reason FROM pro_recovery_audit x WHERE x.account_id=a.id AND x.action='recover' ORDER BY created_at DESC,id DESC LIMIT 1) AS last_recovery_reason,
                 (SELECT GROUP_CONCAT(DISTINCT c.card_type) FROM pro_cards c WHERE c.redeemed_account_id = a.id) AS card_types
          FROM pro_accounts a ${where} ORDER BY a.updated_at DESC LIMIT ? OFFSET ?`,
     ).bind(...params, pageSize, offset).all();
@@ -519,21 +525,30 @@ export async function setAdminProAccountStatus(req, env, accountId, role) {
 }
 
 /** POST /api/admin/pro/accounts/:id/reset-recovery — 管理员为账户重置换机恢复码（旧码立即失效，仅返回一次新明文） */
-export async function adminResetProRecoveryCode(env, accountId, role) {
+export async function adminResetProRecoveryCode(env, accountId, role, req) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
-    const acc = await env.DB.prepare('SELECT id FROM pro_accounts WHERE id=?').bind(accountId).first();
-    if (!acc) return json({ error: 'account_not_found' }, 404);
-    const newCode = generateRandomCode('TYR', 4, 4);
-    const hash = await hashProSecret(env, 'recovery', newCode);
-    await env.DB.prepare('UPDATE pro_accounts SET recovery_code_hash=?, updated_at=? WHERE id=?').bind(hash, Date.now(), accountId).run();
-    await appendAuditLog(env, { actorRole: role, action: 'pro_recovery_reset_by_admin', channel: 'sound_pro', releaseId: accountId });
-    return json({ ok: true, recoveryCode: newCode });
+    let body;try{body=req?await limitedJson(req,512):null;}catch{return json({error:'confirmation_required'},400);}
+    if(body?.confirm!==true||body?.verifiedPurchase!==true)return json({error:'confirmation_required'},400);
+    const account=await env.DB.prepare('SELECT id,status,recovery_code_hash FROM pro_accounts WHERE id=?').bind(accountId).first();
+    if(!account)return json({error:'account_not_found'},404);
+    if(account.status!=='active')return json({error:'account_suspended'},403);
+    const newCode=generateRandomCode('TYR',4,4), nextHash=await hashProSecret(env,'recovery',normalizeCardCode(newCode));
+    const now=Date.now(), revision=Math.max(now,Number(await currentProRecoveryRevision(env,accountId)||0)+1);
+    const result=await env.DB.batch([env.DB.prepare("UPDATE pro_accounts SET recovery_code_hash=?,updated_at=? WHERE id=? AND status='active' AND recovery_code_hash=?").bind(nextHash,now,accountId,account.recovery_code_hash),
+       env.DB.prepare('INSERT INTO pro_recovery_state(account_id,revision) SELECT ?,? WHERE changes()=1 ON CONFLICT(account_id) DO UPDATE SET revision=excluded.revision').bind(accountId,revision),
+       env.DB.prepare("INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at) SELECT ?,?,'reset','success','admin_verified_reset',? WHERE changes()=1").bind(crypto.randomUUID(),accountId,now)]);
+    if(Number(result[0]?.meta?.changes||0)!==1)return json({error:'recovery_conflict'},409);
+    // The dedicated reset audit is already committed atomically. A secondary release audit failure must not hide the newly issued code.
+    await appendAuditLog(env,{actorRole:role,action:'pro_recovery_reset_by_admin',channel:'sound_pro',releaseId:accountId}).catch(()=>{});
+    return json({ok:true,recoveryCode:newCode,recoveryRevision:revision});
 }
 
 /** POST /api/admin/pro/devices/:id/unbind — 管理员解绑设备以支持换机 */
 export async function adminUnbindProDevice(env, deviceId, role) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
-    await env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=?").bind(Date.now(), deviceId).run();
+    const now=Date.now();
+    await env.DB.batch([env.DB.prepare("UPDATE pro_devices SET status='unbound',last_verified_at=? WHERE id=? AND status='active'").bind(now,deviceId),
+      env.DB.prepare("INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at) SELECT ?,account_id,'unbind','success','admin_unbound',? FROM pro_devices WHERE id=? AND changes()=1").bind(crypto.randomUUID(),now,deviceId)]);
     await appendAuditLog(env, { actorRole: role, action: 'pro_device_unbound', channel: 'sound_pro', releaseId: deviceId });
     return json({ ok: true });
 }

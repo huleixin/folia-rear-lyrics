@@ -286,6 +286,7 @@ async function applyCardRedemption(env, { card, accountId, device, installHash, 
         statements.push(db.prepare(`INSERT INTO pro_accounts(id, recovery_code_hash, tier, max_devices, created_at, updated_at)
             SELECT ?, ?, 'free', ?, ?, ? WHERE ${proofOfClaim}`)
             .bind(accountId, secrets.recoveryHash, card.max_devices || 2, now, now, card.id, claim));
+        statements.push(db.prepare(`INSERT INTO pro_recovery_state(account_id,revision) SELECT ?,? WHERE ${proofOfClaim}`).bind(accountId,now,card.id,claim));
         statements.push(db.prepare(`INSERT INTO pro_devices(id, account_id, install_id_hash, token_hash, public_key_spki, device_label,
             app_version_name, app_version_code, status, bound_at, last_verified_at)
             SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ? WHERE ${proofOfClaim}
@@ -449,6 +450,7 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
             const sameActivation = await equal(candidate.tokenHash, device.token_hash);
             return redeemedCardResponse(card, account, now, {
                 replayed: true,
+                recoveryRevision: await currentProRecoveryRevision(env,account.id),
                 deviceToken: sameActivation ? candidate.deviceToken : undefined,
                 recoveryCode: sameActivation && await equal(candidate.recoveryHash, account.recovery_code_hash)
                     ? candidate.recoveryCode : undefined,
@@ -468,6 +470,7 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
             const updated = await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(accountId).first();
             return redeemedCardResponse(card, updated, now, {
                 deviceToken: secrets?.deviceToken, recoveryCode: secrets?.recoveryCode,
+                recoveryRevision: await currentProRecoveryRevision(env,accountId),
             }, now);
         }
     }
@@ -501,71 +504,121 @@ export async function listProRedemptions(req, env) {
 /**
  * POST /api/pro/recover — 使用账户恢复码在重装/换机后恢复 Pro 权益并校验设备数上限
  */
+// Only previously emitted canonical TYR formats are accepted as historical evidence.
+// The second verifier is the exact server-generated formatted representation, never a guess.
+async function recoveryVerifiers(env, normalized) {
+    const result = [await hashProSecret(env, 'recovery', normalized)];
+    if (/^TYR[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/.test(normalized)) {
+        const formatted = 'TYR-' + normalized.slice(3).match(/.{4}/g).join('-');
+        result.push(await hashProSecret(env, 'recovery', formatted));
+    }
+    return result;
+}
+
+export async function currentProRecoveryRevision(env, accountId) {
+    return (await env.DB.prepare('SELECT revision FROM pro_recovery_state WHERE account_id=?').bind(accountId).first())?.revision ?? null;
+}
+export function proRecoveryAuditStatement(env, accountId, action, result, reason, now) {
+    return env.DB.prepare('INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at) VALUES(?,?,?,?,?,?)')
+        .bind(crypto.randomUUID(), accountId, action, result, reason, now);
+}
+async function recordRecoveryDenial(env, accountId, reason, now) {
+    await proRecoveryAuditStatement(env, accountId, 'recover', 'denied', reason, now).run();
+}
+async function recoveryOperationSecrets(env, operationId) {
+    // Same confidential server domain and exact authenticated operation re-derives the once-issued response.
+    const token = await hashProSecret(env, 'recover-token-v2', operationId);
+    const hex = await hashProSecret(env, 'recover-code-v2', operationId);
+    const chars = hex.match(/.{2}/g).slice(0,16).map(byte=>CARD_ALPHABET[parseInt(byte,16)%CARD_ALPHABET.length]).join('');
+    const recoveryCode = 'TYR-' + chars.match(/.{4}/g).join('-');
+    return { token, recoveryCode, tokenHash:await hash(token), recoveryHash:await hashProSecret(env,'recovery',normalizeCardCode(recoveryCode)) };
+}
+async function completedRecovery(env, opId, installHash, publicKeySpki, secrets, now) {
+    const row = await env.DB.prepare(`SELECT a.*,o.revision AS receipt_revision FROM pro_recovery_operations o
+        JOIN pro_accounts a ON a.id=o.account_id JOIN pro_devices d ON d.id=o.device_id AND d.account_id=a.id
+        JOIN pro_recovery_state s ON s.account_id=a.id AND s.revision=o.revision
+        WHERE o.operation_id=? AND o.expires_at>? AND a.status='active' AND d.status='active'
+          AND d.install_id_hash=? AND d.public_key_spki=? AND d.token_hash=? AND a.recovery_code_hash=?`)
+        .bind(opId,now,installHash,publicKeySpki,secrets.tokenHash,secrets.recoveryHash).first();
+    if(!row)return null;
+    return json({ok:true,replayed:true,deviceToken:secrets.token,recoveryCode:secrets.recoveryCode,
+        recoveryRevision:row.receipt_revision,entitlement:formatProEntitlementSnapshot(await inheritRearQuality(env,row,now),now)});
+}
+const recoveryMessages={rate_limit:'恢复尝试过多，请稍后重试',invalid_recovery_input:'请输入有效的恢复码和设备凭证',device_proof_invalid:'设备凭证校验失败',recovery_not_found:'恢复码无效或已失效，请检查输入后重试',account_suspended:'权益账户当前不可用，请联系管理员',device_key_mismatch:'设备凭证或当前权益绑定不一致，请先解绑或联系管理员',device_limit_reached:'设备数量已达上限，请先在旧设备解绑',recovery_conflict:'恢复状态正在更新，请重试',invalid_json:'请求格式错误',body_too_large:'请求内容过大'};
+const recoveryError=(code,status)=>json({ok:false,code,message:recoveryMessages[code]||'暂时无法恢复，请稍后重试'},status);
 export async function recoverProAccount(req, env) {
     const ip = await ipKey(req, env);
-    if (!(await rate(env, `prorec:${ip}:${Math.floor(Date.now() / 900_000)}`, 10, 1800_000))) {
-        return json({ ok: false, code: 'rate_limit', message: '恢复尝试过于频繁，请稍后再试' }, 429);
-    }
-
+    if (!(await rate(env, `prorec:${ip}:${Math.floor(Date.now() / 900_000)}`, 10, 1800_000))) return recoveryError('rate_limit',429);
     let body;
     try {
-        const rawText = await req.text();
-        if (rawText.length > 8192) return json({ ok: false, code: 'body_too_large', message: '请求体积过大' }, 413);
-        body = JSON.parse(rawText);
-    } catch {
-        return json({ ok: false, code: 'invalid_json', message: '请求格式错误' }, 400);
+        const raw=await req.text();if(raw.length>8192)return recoveryError('body_too_large',413);
+        body=JSON.parse(raw);if(!body||typeof body!=='object')throw Error('invalid_json');
+    }catch{return recoveryError('invalid_json',400);}
+    const normalized=normalizeCardCode(body.recoveryCode),installId=String(body.installId||'').trim().toLowerCase();
+    const publicKeySpki=String(body.publicKeySpki||'').trim(),requestId=String(body.recoverRequestId||'');
+    if(!/^TYR[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{12}([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4})?$/.test(normalized)||
+       !/^[0-9a-f-]{36}$/.test(installId)||publicKeySpki.length<64||publicKeySpki.length>256)return recoveryError('invalid_recovery_input',400);
+    try{await crypto.subtle.importKey('spki',base64ToBytes(publicKeySpki),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);}catch{return recoveryError('device_proof_invalid',403);}
+    const modern=Boolean(requestId||body.recoverProof);
+    if(modern&&(!/^[a-zA-Z0-9_-]{32,96}$/.test(requestId)||!await verifyDevicePopSignature(publicKeySpki,String(body.recoverProof||''),`recover|${installId}|${normalized}|${requestId}`)))return recoveryError('device_proof_invalid',403);
+    const now=Date.now(),installHash=await hashProSecret(env,'install',installId),verifiers=await recoveryVerifiers(env,normalized);
+    const operationInput=modern?JSON.stringify([normalized,installHash,publicKeySpki,requestId]):null;
+    const opId=modern?await hashProSecret(env,'recover-operation-v2',operationInput):null;
+    // Persist only the domain-separated operation identifier; re-derive credentials from the authorized
+    // request's full input, not from the database identifier alone.
+    const secrets=modern?await recoveryOperationSecrets(env,operationInput):{token:random()};
+    if(!modern)secrets.tokenHash=await hash(secrets.token);
+    if(modern){const replay=await completedRecovery(env,opId,installHash,publicKeySpki,secrets,now);if(replay)return replay;}
+    const matches=(await env.DB.prepare('SELECT * FROM pro_accounts WHERE recovery_code_hash IN (?,?) LIMIT 2').bind(verifiers[0],verifiers[1]||verifiers[0]).all())?.results||[];
+    if(matches.length>1)return recoveryError('recovery_conflict',409);
+    const account=matches[0];
+    if(!account){
+        if(modern){const replay=await completedRecovery(env,opId,installHash,publicKeySpki,secrets,now);if(replay)return replay;}
+        return recoveryError('recovery_not_found',404);
     }
-
-    const recoveryNorm = normalizeCardCode(body.recoveryCode);
-    const installId = String(body.installId || '').trim();
-    const publicKeySpki = String(body.publicKeySpki || '').trim();
-    if (recoveryNorm.length < 10 || !/^[0-9a-f-]{36}$/i.test(installId) || publicKeySpki.length < 64) {
-        return json({ ok: false, code: 'invalid_recovery_input', message: '请输入有效的恢复码与设备签名' }, 400);
+    if(account.status!=='active'){await recordRecoveryDenial(env,account.id,'account_suspended',now);return recoveryError('account_suspended',403);}
+    const existing=await env.DB.prepare('SELECT * FROM pro_devices WHERE install_id_hash=?').bind(installHash).first();
+    // A valid modern recovery proves the replacement key and the current account code, including a restored install whose old keystore key was lost. It cannot replace another account or a revoked device.
+    if(existing&&existing.status!=='unbound'&&(existing.status!=='active'||existing.account_id!==account.id||(!modern&&existing.public_key_spki!==publicKeySpki))){
+        await recordRecoveryDenial(env,account.id,'device_key_mismatch',now);return recoveryError('device_key_mismatch',403);
     }
-
-    const recoveryHash = await hashProSecret(env, 'recovery', recoveryNorm);
-    const account = await env.DB.prepare('SELECT * FROM pro_accounts WHERE recovery_code_hash=? AND status=?').bind(recoveryHash, 'active').first();
-    if (!account) {
-        return json({ ok: false, code: 'recovery_not_found', message: '恢复码无效或账户已停用' }, 404);
+    const deviceId=existing?.id||`pdev_${crypto.randomUUID().replace(/-/g,'').slice(0,14)}`;
+    const currentRev=await currentProRecoveryRevision(env,account.id),revision=Math.max(now,Number(currentRev||0)+1);
+    // Recheck the current verifier, active entitlement, device identity and seat limit inside one D1 transaction.
+    // No code is rotated when a seat is unavailable or any transaction statement fails.
+    const eligibility=`id=? AND status='active' AND recovery_code_hash=?
+        AND NOT EXISTS(SELECT 1 FROM pro_devices d WHERE d.install_id_hash=? AND d.status<>'unbound'
+          AND (d.status<>'active' OR d.account_id<>pro_accounts.id OR (?=0 AND d.public_key_spki<>?)))
+        AND (EXISTS(SELECT 1 FROM pro_devices d WHERE d.install_id_hash=? AND d.account_id=pro_accounts.id AND d.status='active')
+          OR (SELECT COUNT(*) FROM pro_devices d WHERE d.account_id=pro_accounts.id AND d.status='active')<COALESCE(NULLIF(max_devices,0),2))`;
+    const nextHash=modern?secrets.recoveryHash:verifiers[0]; // legacy client cannot safely store a replacement; canonicalize only.
+    const update=env.DB.prepare(`UPDATE pro_accounts SET recovery_code_hash=?,updated_at=? WHERE ${eligibility}`)
+        .bind(nextHash,now,account.id,account.recovery_code_hash,installHash,modern?1:0,publicKeySpki,installHash);
+    const device=env.DB.prepare(`INSERT INTO pro_devices(id,account_id,install_id_hash,token_hash,public_key_spki,device_label,app_version_name,app_version_code,status,bound_at,last_verified_at)
+      SELECT ?,?,?,?,?,?,?,?,'active',?,? WHERE changes()=1
+      ON CONFLICT(install_id_hash) DO UPDATE SET account_id=excluded.account_id,token_hash=excluded.token_hash,
+      public_key_spki=excluded.public_key_spki,device_label=excluded.device_label,app_version_name=excluded.app_version_name,
+      app_version_code=excluded.app_version_code,status='active',bound_at=excluded.bound_at,last_verified_at=excluded.last_verified_at`)
+      .bind(deviceId,account.id,installHash,secrets.tokenHash,publicKeySpki,cleanText(body.deviceModel||'Android',48),cleanText(body.appVersionName||'',32),Number.isInteger(body.appVersionCode)?body.appVersionCode:0,now,now);
+    const actions=[update,device];
+    if(modern){
+        actions.push(env.DB.prepare(`INSERT INTO pro_recovery_state(account_id,revision) SELECT ?,? WHERE changes()=1
+            ON CONFLICT(account_id) DO UPDATE SET revision=excluded.revision`).bind(account.id,revision));
+        actions.push(env.DB.prepare(`INSERT INTO pro_recovery_operations(operation_id,account_id,device_id,revision,expires_at)
+            SELECT ?,?,?,?,? WHERE changes()=1`).bind(opId,account.id,deviceId,revision,now+24*60*60_000));
     }
-
-    const now = Date.now();
-    const installHash = await hashProSecret(env, 'install', installId.toLowerCase());
-    const activeDevices = await env.DB.prepare("SELECT * FROM pro_devices WHERE account_id=? AND status='active'").bind(account.id).all();
-    const rows = activeDevices?.results || [];
-    const alreadyBound = rows.find(d => d.install_id_hash === installHash);
-
-    if (!alreadyBound && rows.length >= Number(account.max_devices || 2)) {
-        return json({
-            ok: false,
-            code: 'device_limit_reached',
-            message: `该 Pro 账户已绑定 ${rows.length} 台设备（上限 ${account.max_devices} 台），请先在旧设备解绑或联系管理员解绑。`,
-        }, 409);
+    actions.push(env.DB.prepare(`INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at)
+        SELECT ?,?,'recover','success','recovered',? WHERE changes()=1`).bind(crypto.randomUUID(),account.id,now));
+    let result;
+    try{result=await env.DB.batch(actions);}catch{return recoveryError('recovery_conflict',409);}
+    if(Number(result[0]?.meta?.changes||0)!==1){
+        if(modern){const replay=await completedRecovery(env,opId,installHash,publicKeySpki,secrets,now);if(replay)return replay;}
+        const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM pro_devices WHERE account_id=? AND status='active'").bind(account.id).first();
+        const reason=Number(active?.n||0)>=Number(account.max_devices||2)?'device_limit_reached':'recovery_conflict';
+        await recordRecoveryDenial(env,account.id,reason,now);return recoveryError(reason,409);
     }
-
-    const deviceToken = random();
-    const deviceId = alreadyBound?.id || `pdev_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
-    await env.DB.prepare(
-        `INSERT OR REPLACE INTO pro_devices(id, account_id, install_id_hash, token_hash, public_key_spki, device_label, app_version_name, app_version_code, status, bound_at, last_verified_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-    ).bind(
-        deviceId,
-        account.id,
-        installHash,
-        await hash(deviceToken),
-        publicKeySpki,
-        cleanText(body.deviceModel || 'Android', 48),
-        cleanText(body.appVersionName || '', 32),
-        Number.isInteger(body.appVersionCode) ? body.appVersionCode : 0,
-        now,
-        now,
-    ).run();
-
-    return json({
-        ok: true,
-        entitlement: formatProEntitlementSnapshot(await inheritRearQuality(env, account, now), now),
-        deviceToken,
-    });
+    const updated=await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(account.id).first();
+    return json({ok:true,deviceToken:secrets.token,...(modern?{recoveryCode:secrets.recoveryCode,recoveryRevision:revision}:{recoveryRevision:currentRev}),entitlement:formatProEntitlementSnapshot(await inheritRearQuality(env,updated,now),now)});
 }
 
 /** POST /api/pro/status — 走 PoP 鉴权实时刷新 Pro 权益与剩余 AI 额度 */
@@ -578,6 +631,7 @@ export async function getProStatus(req, env) {
     return json({
         ok: true,
         entitlement: formatProEntitlementSnapshot(await inheritRearQuality(env, auth.account, auth.now), auth.now),
+        recoveryRevision: await currentProRecoveryRevision(env, auth.account.id),
     });
 }
 
@@ -588,7 +642,11 @@ export async function unbindProDevice(req, env) {
     if (!auth.ok) {
         return json({ ok: false, code: auth.error, message: '当前设备未授权或已解绑' }, auth.status);
     }
-    await env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=?").bind(auth.now, auth.device.id).run();
+    const expected=auth.body?.expectedRecoveryRevision;
+    if(expected!=null&&(!Number.isSafeInteger(expected)||expected<=0))return recoveryError('invalid_recovery_input',400);
+    const result=await env.DB.batch([env.DB.prepare("UPDATE pro_devices SET status='unbound', last_verified_at=? WHERE id=? AND account_id=? AND status='active' AND token_hash=? AND (? IS NULL OR EXISTS(SELECT 1 FROM pro_recovery_state WHERE account_id=? AND revision=?))").bind(auth.now,auth.device.id,auth.account.id,auth.device.token_hash,expected??null,auth.account.id,expected??null),
+        env.DB.prepare("INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at) SELECT ?,?,'unbind','success','device_unbound',? WHERE changes()=1").bind(crypto.randomUUID(),auth.account.id,auth.now)]);
+    if(Number(result[0]?.meta?.changes||0)!==1)return recoveryError('recovery_conflict',409);
     return json({ ok: true, unbound: true });
 }
 
@@ -600,9 +658,11 @@ export async function resetProRecoveryCode(req, env) {
         return json({ ok: false, code: auth.error, message: '当前设备未授权或授权已失效' }, auth.status);
     }
     const newRecoveryCode = generateRandomCode('TYR', 4, 4);
-    const recoveryCodeHash = await hashProSecret(env, 'recovery', newRecoveryCode);
-    await env.DB.prepare(
-        'UPDATE pro_accounts SET recovery_code_hash = ?, updated_at = ? WHERE id = ?',
-    ).bind(recoveryCodeHash, auth.now, auth.account.id).run();
-    return json({ ok: true, recoveryCode: newRecoveryCode });
+    const recoveryCodeHash = await hashProSecret(env, 'recovery', normalizeCardCode(newRecoveryCode));
+    const revision=Math.max(auth.now, Number(await currentProRecoveryRevision(env,auth.account.id)||0)+1);
+    const results=await env.DB.batch([env.DB.prepare("UPDATE pro_accounts SET recovery_code_hash=?,updated_at=? WHERE id=? AND status='active' AND recovery_code_hash=? AND EXISTS(SELECT 1 FROM pro_devices WHERE id=? AND account_id=? AND status='active' AND token_hash=?)").bind(recoveryCodeHash,auth.now,auth.account.id,auth.account.recovery_code_hash,auth.device.id,auth.account.id,auth.device.token_hash),
+        env.DB.prepare('INSERT INTO pro_recovery_state(account_id,revision) SELECT ?,? WHERE changes()=1 ON CONFLICT(account_id) DO UPDATE SET revision=excluded.revision').bind(auth.account.id,revision),
+        env.DB.prepare("INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at) SELECT ?,?,'reset','success','device_reset',? WHERE changes()=1").bind(crypto.randomUUID(),auth.account.id,auth.now)]);
+    if(Number(results[0]?.meta?.changes||0)!==1)return recoveryError('recovery_conflict',409);
+    return json({ok:true,recoveryCode:newRecoveryCode,recoveryRevision:revision});
 }

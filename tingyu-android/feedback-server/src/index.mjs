@@ -436,7 +436,7 @@ async function route(req, env, trace, ctx) {
     const proAccStatus = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/status$/.exec(p);
     if (proAccStatus && req.method === 'POST') return setAdminProAccountStatus(req, env, proAccStatus[1], role);
     const proAccResetRec = /^\/api\/admin\/pro\/accounts\/([a-zA-Z0-9_-]{1,64})\/reset-recovery$/.exec(p);
-    if (proAccResetRec && req.method === 'POST') return adminResetProRecoveryCode(env, proAccResetRec[1], role);
+    if (proAccResetRec && req.method === 'POST') return adminResetProRecoveryCode(env, proAccResetRec[1], role, req);
     const proDevUnbind = /^\/api\/admin\/pro\/devices\/([a-zA-Z0-9_-]{1,64})\/unbind$/.exec(p);
     if (proDevUnbind && req.method === 'POST') return adminUnbindProDevice(env, proDevUnbind[1], role);
     if (p === '/api/admin/pro/requests' && req.method === 'GET') return listAdminProRequests(env, url);
