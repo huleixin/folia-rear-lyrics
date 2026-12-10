@@ -7,7 +7,7 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
   const panel=(p,title,help)=>{const n=el(p,'section',null,'card ao-panel');el(n,'h3',title);if(help)el(n,'p',help,'muted');return n};
   const hint=(p,s)=>el(p,'p',s,'muted');
   const checked=(p,label,v,fn)=>{const l=el(p,'label',null,'ao-check'),n=el(l,'input');n.type='checkbox';n.checked=!!v;n.onchange=()=>fn(n.checked);el(l,'span',label);return n};
-  const field=(p,label,key,v,fn,type='text',attrs={})=>{const l=el(p,'label',null,'ao-field');el(l,'span',label);const n=el(l,type==='textarea'?'textarea':'input');if(type!=='textarea')n.type=type;n.name=key;n.value=v??'';Object.assign(n,attrs);n.oninput=()=>fn(n.value);return n};
+  const field=(p,label,key,v,fn,type='text',attrs={})=>{const l=el(p,'label',null,'ao-field');el(l,'span',label);const n=el(l,type==='textarea'?'textarea':'input');if(type!=='textarea')n.type=type;n.name=key;n.value=v??'';Object.assign(n,attrs);n.oninput=()=>{n.removeAttribute('aria-invalid');l.classList.remove('ao-field-error');l.querySelector('.ao-field-help-error')?.remove();fn(n.value)};return n};
   const clone=v=>JSON.parse(JSON.stringify(v));
   // Only non-secret display fields are rendered from records.
   
@@ -20,14 +20,17 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
   if(signal.aborted)return;
   root.classList.add('activation-ops');const head=panel(root,'Drive · 激活与首发运营','只影响听屿 Drive 的激活展示和购买入口，不改变卡密、既有授权或爱发电商品。');
   const version=hint(head,''),tabs=bar(head),msg=el(head,'p','', 'ao-message');msg.setAttribute('role','status');msg.setAttribute('aria-live','polite');
-  const body=el(root,'div',null,'ao-body');const report=s=>{if(!signal.aborted)msg.textContent=s};
+  const body=el(root,'div',null,'ao-body');let actionMsg=null,phase='idle',lastError=null;const report=(s,error=false)=>{if(!signal.aborted){msg.textContent=actionMsg?'':s;msg.dataset.error=String(error);if(actionMsg){actionMsg.textContent=s;actionMsg.dataset.error=String(error)}}};
   const expectPair=v=>{if(!v?.draft||!Number.isInteger(v.draft.revision)||!v.published||!Number.isInteger(v.published.revision))throw Error('配置数据不完整，请刷新后重试。');return v};
   function adopt(v){pair=expectPair(v);draft={contactEnabled:false,contactQQ:'',contactQrImage:null,contactNote:'',...clone(pair.draft)};dirty=false}
   adopt(pair);
   const controls=['活动配置','扫码与兑换记录','配置操作记录'].map((title,i)=>button(tabs,title,()=>{if(busy)return;tab=i;draw()}));
   function versionText(){version.textContent='已发布版本 '+pair.published.revision+' · 草稿版本 '+pair.draft.revision+(dirty?' · 有未保存修改':'')}
-  let preview=null,publishButton=null,saveButton=null,purchase=null,link=null;
-  function touch(){dirty=true;versionText();if(preview)drawPreview();if(publishButton)publishButton.disabled=true;if(saveButton)saveButton.disabled=busy}
+  // Draft/public revisions are authoritative; revision 0 is the synthetic default.
+  const pendingPublish=()=>pair.draft.revision>0&&pair.draft.revision!==pair.published.revision;
+  const statusLine=()=>phase==='saving'?'正在保存草稿…':phase==='publishing'?'正在发布…':phase==='failure'?(dirty?'保存失败，修改仍留在当前页。':'操作失败，请核对服务器状态后重试。'):dirty?'有未保存修改，请先保存草稿。':pendingPublish()?'草稿已保存，等待发布。':pair.published.revision>0?'已发布，当前草稿与发布版一致。':'当前为服务端默认配置，尚无已保存草稿。';
+  let preview=null,publishButton=null,saveButton=null,purchase=null,link=null,phaseText=null;
+  function touch(){dirty=true;lastError=null;phase='idle';refreshButtons();if(preview)drawPreview();report('有未保存修改，保存后的草稿才可以发布。')}
   const mutate=(key,val)=>{draft[key]=val;touch()};
   const byOrder=xs=>(xs||[]).slice().sort((a,b)=>Number(a.order||0)-Number(b.order||0));
   const imageId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id);
@@ -56,9 +59,20 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
       if(draft.contactNote)hint(contact,draft.contactNote);
     }
   }
-  function refreshButtons(){controls.forEach((b,i)=>{b.disabled=busy;b.setAttribute('aria-pressed',String(tab===i))});versionText()}
-  const errorText=e=>e?.status===409?'草稿版本已变化或素材仍被引用。请重新读取后核对，未覆盖其他人的改动。':e?.status===403?'当前会话没有 Drive 运营管理权限。':e?.status===413?'图片过大，请选择 2 MiB 以内的图片。':e?.status===400?'字段、链接或图片未通过服务端校验，请核对后再试。':e?.status>=500?'Drive 服务暂时不可用，请稍后重试。':e?.message||'操作失败，请重试。';
-  async function run(fn){if(busy||signal.aborted)return;busy=true;body.inert=true;refreshButtons();try{await fn()}catch(e){if(!signal.aborted)report(errorText(e))}finally{busy=false;body.inert=false;if(!signal.aborted){refreshButtons();if(saveButton)saveButton.disabled=!dirty;if(publishButton)publishButton.disabled=dirty}}}
+  function refreshButtons(){controls.forEach((b,i)=>{b.disabled=busy;b.setAttribute('aria-pressed',String(tab===i))});versionText();
+    if(phaseText)phaseText.textContent=statusLine();
+    if(saveButton){saveButton.disabled=busy;saveButton.textContent=phase==='saving'?'正在保存…':'保存草稿'}
+    if(publishButton){publishButton.disabled=busy||dirty||!pendingPublish();publishButton.textContent=phase==='publishing'?'正在发布…':'发布已保存草稿';publishButton.title=dirty?'请先保存草稿':pendingPublish()?'发布需要确认':'当前没有待发布的草稿'}
+  }
+  const errorText=e=>e?.code==='invalid_purchase_url'?'爱发电商品链接无效，请核对链接格式及商品地址。':e?.code==='purchase_url_required'?'开放购买入口需要有效爱发电商品链接。':e?.code==='invalid_contact_qq'?'QQ 号码格式错误。':e?.code==='invalid_contact_qr'?'联系二维码无效、不可读或未通过校验。':['invalid_image','invalid_image_reference'].includes(e?.code)?'图片素材已删除、缺失或用途不符。请重新选择对应图片后保存。':e?.code==='invalid_config'?'运营配置存在不符合要求的内容，请核对下方定位字段。':e?.code==='purchase_verification_required'?'开启购买功能前必须核实真实商品、售价和发码流程。':e?.status===401?'登录已过期，重新登录后请核对已保存草稿。':e?.status===409?'草稿版本已变化或素材仍被引用。请重新读取后核对，未覆盖其他人的改动。':e?.status===403?'当前会话没有 Drive 运营管理权限。':e?.status===413?'图片过大，请选择 2 MiB 以内的图片。':e?.status===400?'字段、链接或图片未通过服务端校验，请核对后再试。':e?.status>=500?'Drive 服务暂时不可用，请稍后重试。':e?.message||'操作失败，请重试。';
+  function focusField(fieldName,message){
+    if(!fieldName)return;const alias={launchPriceCents:'price',purchaseUrl:'purchaseUrl',contactQQ:'contactQQ',contactQrImage:'contactQrImage',images:'imageAlt',features:'featureName'};
+    const head=fieldName.split(/[.\[]/)[0],name=alias[head]||head;
+    const input=[...body.querySelectorAll('input,textarea,select')].find(n=>n.name===name);
+    if(input){input.setAttribute('aria-invalid','true');const label=input.closest('label');label?.classList.add('ao-field-error');if(label){label.querySelector('.ao-field-help-error')?.remove();el(label,'small',message,'ao-field-help-error')}input.scrollIntoView({block:'center',behavior:'auto'});input.focus({preventScroll:true})}else{const section=[...body.querySelectorAll('[data-ops-field]')].find(n=>n.dataset.opsField===head);if(section){section.classList.add('ao-field-error');section.querySelector('.ao-field-help-error')?.remove();el(section,'small',message,'ao-field-help-error');section.scrollIntoView({block:'center',behavior:'auto'});section.querySelector('button')?.focus({preventScroll:true})}}
+  }
+  async function run(fn,operation='idle'){if(busy||signal.aborted)return;busy=true;phase=operation;lastError=null;body.inert=true;refreshButtons();if(operation==='saving'||operation==='publishing')report(statusLine());
+    try{await fn();phase='idle'}catch(e){if(!signal.aborted){lastError=e;phase='failure';report(errorText(e),true)}}finally{busy=false;body.inert=false;if(!signal.aborted){refreshButtons();if(lastError){const fallback={invalid_purchase_url:'purchaseUrl',purchase_url_required:'purchaseUrl',invalid_contact_qq:'contactQQ',invalid_image:'images',invalid_contact_qr:'contactQrImage'};focusField(lastError.field||fallback[lastError.code],errorText(lastError))}}}}
   async function confirmAction(title,copy,needsCheck){
     const d=el(head,'dialog',null,'ao-confirm');d.setAttribute('aria-label',title);el(d,'h3',title);hint(d,copy);let ok=!needsCheck;
     if(needsCheck)checked(d,'我已实际核对专属商品、售价及购买后发码流程。',false,v=>{ok=v;yes.disabled=!ok});
@@ -66,27 +80,32 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     button(buttons,'取消',()=>d.close());const yes=button(buttons,'确认',()=>{if(ok){result=true;d.close()}},'btn-primary');yes.disabled=!ok;
     return new Promise(resolve=>{let done=false;const close=()=>{if(done)return;done=true;signal.removeEventListener('abort',close);d.remove();resolve(result&&!signal.aborted)};d.addEventListener('close',close,{once:true});signal.addEventListener('abort',close,{once:true});d.showModal()});
   }
+  const rules={productName:[60,false,'商品名称'],title:[100,false,'主标题'],subtitle:[240,true,'副标题'],activityLabel:[40,true,'活动标签'],entitlementText:[200,false,'授权说明'],purchaseButtonText:[30,true,'购买按钮文案'],redeemButtonText:[30,false,'兑换入口文案'],redeemHelp:[400,true,'卡密兑换说明'],successText:[400,true,'激活成功提示'],helpText:[500,true,'售后说明'],supportContact:[240,true,'售后联系方式'],notice:[300,true,'补充说明'],contactNote:[240,true,'联系说明']};
+  function invalid(field,message){const e=Error(message);e.field=field;throw e}
   function validate(){
-    for(const k of ['productName','title','entitlementText'])if(!String(draft[k]||'').trim())throw Error('请补全商品名称、宣传标题及授权说明。');
-    if(!Number.isSafeInteger(draft.launchPriceCents)||draft.launchPriceCents<=0)throw Error('展示售价必须为正数，最多两位小数。');
-    if(!Number.isInteger(draft.sessionTtlMinutes)||draft.sessionTtlMinutes<5||draft.sessionTtlMinutes>120)throw Error('二维码有效期须为 5 至 120 分钟。');
-    if(draft.purchaseUrl&&!validHref(draft.purchaseUrl))throw Error('请填写 HTTPS 爱发电车机专属商品链接，不能使用首页。');
-    if(draft.purchaseEnabled&&!validHref(draft.purchaseUrl))throw Error('购买入口需要有效的爱发电专属商品链接。');
-    if(draft.features.some(x=>!x.name.trim()))throw Error('请填写权益名称或删除空白权益。');
-    if(draft.images.length>6)throw Error('最多配置 6 张宣传图。');
-    if(draft.contactQQ&&!qqValid(draft.contactQQ))throw Error('QQ 号码应为 5 至 12 位数字，或留空。');
-    if(draft.contactNote.length>240)throw Error('联系说明最多 240 个字符。');
+    body.querySelectorAll('[aria-invalid=true]').forEach(n=>n.removeAttribute('aria-invalid'));body.querySelectorAll('.ao-field-error').forEach(n=>n.classList.remove('ao-field-error'));body.querySelectorAll('.ao-field-help-error').forEach(n=>n.remove());
+    for(const [key,[max,optional,label]] of Object.entries(rules)){
+      const v=draft[key];if(typeof v!=='string'||v.length>max||/[<>\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)||(!optional&&!v.trim()))invalid(key,label+'：'+(!optional&&!String(v||'').trim()?'不能为空。':'不能超过 '+max+' 字或包含特殊控制字符。'));
+    }
+    if(!Number.isSafeInteger(draft.launchPriceCents)||draft.launchPriceCents<=0||draft.launchPriceCents>999999)invalid('price','展示售价必须在 0.01 至 9999.99 元之间，最多两位小数。');
+    if(!Number.isInteger(draft.sessionTtlMinutes)||draft.sessionTtlMinutes<5||draft.sessionTtlMinutes>120)invalid('sessionTtlMinutes','二维码有效期须为 5 至 120 分钟。');
+    if(draft.purchaseEnabled&&draft.purchaseUrl&&(!validHref(draft.purchaseUrl)||draft.purchaseUrl.length>512))invalid('purchaseUrl','请填写有效 HTTPS 爱发电车机专属商品链接，不能使用首页。');
+    if(draft.purchaseEnabled&&!validHref(draft.purchaseUrl))invalid('purchaseUrl','购买入口需要有效的爱发电专属商品链接。');
+    if(draft.features.length>12||draft.features.some(x=>!x.name.trim()||x.name.length>80||/[<>]/.test(x.name)||!icons[x.icon]))invalid('featureName','请填写权益名称（最多80字）及合法图标，或移除空白权益。');
+    if(draft.steps.length>8||draft.steps.some(x=>x.length>160||/[<>]/.test(x)))invalid('steps','激活步骤最多 8 条，每条不超过160字。');
+    if(draft.images.length>6||draft.images.some(x=>String(x.alt||'').length>120||/[<>]/.test(x.alt||'')))invalid('imageAlt','最多配置 6 张宣传图，每张说明最多120字。');
+    if(draft.contactEnabled&&draft.contactQQ&&!qqValid(draft.contactQQ))invalid('contactQQ','QQ 号码应为 5 至 12 位数字，或留空。');
   }
   function cleanPrice(x){if(!/^\d+(\.\d{1,2})?$/.test(x))return null;const [a,b='']=x.split('.');return Number(a)*100+Number(b.padEnd(2,'0'))}
   function basic(){
     const p=panel(body,'商品与价格','展示售价不会自动修改爱发电实际价格。不得添加虚构原价、折扣或销量。');
     const g=el(p,'div',null,'ao-grid');
-    const f=(area,k,t,type='text',attrs={})=>field(area,t,k,draft[k],v=>mutate(k,v),type,attrs);
+    const f=(area,k,t,type='text',attrs={})=>field(area,t+(rules[k]?.[1]?'（可选）':''),k,draft[k],v=>mutate(k,v),type,{...(rules[k]?{maxLength:rules[k][0]}:{}),...attrs});
     f(g,'productName','商品名称');field(g,'展示售价（元）','price',draft.launchPriceCents!=null?(draft.launchPriceCents/100).toFixed(2):'',v=>mutate('launchPriceCents',cleanPrice(v)),'text',{inputMode:'decimal'});
     f(g,'activityLabel','活动标签');f(g,'entitlementText','授权说明');checked(p,'显示首发活动标签',draft.showActivityLabel,v=>mutate('showActivityLabel',v));
     link=field(p,'爱发电车机专属商品链接','purchaseUrl',draft.purchaseUrl,v=>{const url=v.trim();draft.purchaseUrl=url;if(!validHref(url)){draft.purchaseEnabled=false;purchase.checked=false}purchase.disabled=!validHref(url);touch()},'url');
     purchase=checked(p,'开放购买入口',draft.purchaseEnabled,v=>mutate('purchaseEnabled',v));purchase.disabled=!validHref(draft.purchaseUrl);
-    hint(p,'未配置或未核实专属商品时保持关闭。已有卡密可照常兑换。');
+    hint(p,'未配置或未核实专属商品时保持关闭。已有卡密可照常兑换。关闭购买时，无效商品链接在保存后将被清除。');
     const p2=panel(body,'宣传内容','车机与手机读取同一份已发布配置。');const grid=el(p2,'div',null,'ao-grid');
     for(const [k,t] of [['title','主标题'],['subtitle','副标题'],['purchaseButtonText','购买按钮文案'],['redeemButtonText','兑换入口文案'],['redeemHelp','卡密兑换说明'],['successText','激活成功提示'],['helpText','售后说明'],['supportContact','售后联系方式'],['notice','补充说明']])f(grid,k,t);
     field(grid,'二维码有效期（分钟）','sessionTtlMinutes',draft.sessionTtlMinutes,v=>mutate('sessionTtlMinutes',Number(v)),'number',{min:'5',max:'120',step:'1'});
@@ -102,7 +121,7 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
 
   function pictures(){
     const p=panel(body,'宣传图片','支持 PNG、JPEG、WebP，单张最多 2 MiB，边长不超过 4096 像素、总像素不超过 1200 万。最多使用 6 张；无图时不留占位。');
-    const rows=el(p,'div');let replace=null;
+    p.dataset.opsField='images';const rows=el(p,'div');let replace=null;
     const picker=el(p,'input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp';picker.hidden=true;
     const pick=(id=null)=>{replace=id;picker.value='';picker.click()};
     picker.onchange=()=>{const file=picker.files?.[0];if(!file)return;run(async()=>{
@@ -129,12 +148,12 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     }}));
   }
   function developerContact(){
-    const p=panel(body,'联系开发者','车机和手机激活页面共用此配置。可只填 QQ 号、只上传 QQ 联系二维码，或同时使用；开关关闭或两者均空时不显示入口。请勿上传车机临时激活码、支付码或个人凭据。');
+    const p=panel(body,'联系开发者','车机和手机激活页面共用此配置。可只填 QQ 号、只上传 QQ 联系二维码，或同时使用；开关关闭或两者均空时不显示入口。请勿上传车机临时激活码、支付码或个人凭据。关闭该入口时，无效 QQ 号码在保存后将被清除。');
     checked(p,'显示联系开发者入口',draft.contactEnabled,v=>mutate('contactEnabled',v));
     const g=el(p,'div',null,'ao-grid');
     field(g,'QQ 号码','contactQQ',draft.contactQQ,v=>mutate('contactQQ',v.trim()),'text',{maxLength:12,inputMode:'numeric',autocomplete:'off'});
     field(g,'联系说明（可选）','contactNote',draft.contactNote,v=>mutate('contactNote',v),'textarea',{maxLength:240});
-    const q=el(p,'div',null,'ao-contact-assets');
+    const q=el(p,'div',null,'ao-contact-assets');q.dataset.opsField='contactQrImage';
     const picker=el(p,'input');picker.type='file';picker.accept='image/png,image/jpeg';picker.hidden=true;
     function pick(){picker.value='';picker.click()}
     picker.onchange=()=>{const file=picker.files?.[0];if(!file)return;run(async()=>{
@@ -169,14 +188,17 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     const b=bar(p);const tabs=styles.map((v,i)=>button(b,v,()=>{mode=i;tabs.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));drawPreview()}));tabs[mode].setAttribute('aria-pressed','true');
     preview=el(p,'div',null,'ao-preview');drawPreview();
     const op=panel(body,'保存与发布','保存草稿不会改变线上内容。发布后，手机和车机将按缓存策略取得同一份新配置。');
+    phaseText=hint(op,statusLine());phaseText.className='ao-phase';phaseText.setAttribute('aria-live','polite');
+    actionMsg=el(op,'p','', 'ao-message ao-action-message');actionMsg.setAttribute('role','status');actionMsg.setAttribute('aria-live','polite');
     const actions=bar(op);
-    saveButton=button(actions,'保存草稿',()=>run(async()=>{validate();const v=await api(base,{method:'PATCH',body:JSON.stringify({expectedRevision:pair.draft.revision,config:draft})});if(signal.aborted)return;adopt(v);draw();report('草稿已保存，线上版本未改变。')}));saveButton.disabled=!dirty;
-    publishButton=button(actions,'发布已保存草稿',()=>run(async()=>{if(dirty)throw Error('请先保存草稿。');validate();
+    saveButton=button(actions,'保存草稿',()=>run(async()=>{validate();if(!dirty&&pair.draft.revision>0){report('草稿已保存，无新修改。');return}
+      const expected=pair.draft.revision;const v=expectPair(await api(base,{method:'PATCH',body:JSON.stringify({expectedRevision:expected,config:draft})}));if(signal.aborted)return;if(v.draft.revision<=expected)throw Error('保存结果未确认，请重新读取服务器配置后核对。');adopt(v);phase='idle';draw();report('草稿已保存，线上版本未改变。')},'saving'));
+    publishButton=button(actions,'发布已保存草稿',()=>run(async()=>{if(dirty||!pendingPublish())throw Error('请先保存新草稿。');validate();
       const purchaseOn=!!draft.purchaseEnabled;
       if(!await confirmAction('发布 Drive 激活配置？','将发布已保存的草稿 '+pair.draft.revision+'。展示售价 '+money(draft.launchPriceCents)+'；联系开发者入口'+(hasContact()?'将显示。':'将隐藏。')+'购买入口'+(purchaseOn?'将开放。商品地址：'+draft.purchaseUrl:'保持关闭。'),purchaseOn))return;
-      const v=await api(base+'/publish',{method:'POST',body:JSON.stringify({expectedRevision:pair.draft.revision,confirm:true,...(purchaseOn?{purchaseVerified:true}:{})})});
-      if(signal.aborted)return;adopt(v);draw();report('新配置已发布。')
-    }),'btn-primary');publishButton.disabled=dirty;
+      const expected=pair.draft.revision;const v=expectPair(await api(base+'/publish',{method:'POST',body:JSON.stringify({expectedRevision:expected,confirm:true,...(purchaseOn?{purchaseVerified:true}:{})})}));
+      if(signal.aborted)return;if(v.published.revision!==expected)throw Error('发布结果未确认，请重新读取服务器配置后核对。');adopt(v);phase='idle';draw();report('新配置已发布。')
+    },'publishing'),'btn-primary');refreshButtons();
     button(actions,'重新读取服务器配置',()=>run(async()=>{if(dirty&&!await confirmAction('放弃尚未保存的编辑？','已保存的草稿不会受影响。',false))return;const v=await api(base);if(signal.aborted)return;adopt(v);draw();report('已读取最新草稿及发布状态。')}));
   }
   const statuses={pending:'等待兑换',activated:'已兑换，等待车机同步',synced:'车机已同步',cancelled:'已取消',expired:'已过期'};
@@ -193,7 +215,7 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     const n=bar(p);button(n,'上一页',()=>{page--;draw()}).disabled=page<=1;el(n,'span','第 '+page+' 页 · 共 '+res.total+' 条');button(n,'下一页',()=>{page++;draw()}).disabled=page*20>=res.total;
   }
   async function audit(ticket){const p=panel(body,'配置操作记录','最近的草稿、发布及素材操作，不包含卡密和设备凭据。');const res=await api(base+'/audit');if(signal.aborted||ticket!==tick)return;events=res.items||[];if(!events.length)hint(p,'暂无配置操作记录。');for(const x of events){const n=el(p,'div',null,'ao-session');el(n,'strong',({draft:'保存草稿',publish:'发布配置',image_upload:'上传素材',image_delete:'删除素材'})[x.action]||'配置操作');hint(n,fmt(x.createdAt)+(Number.isInteger(x.revision)?' · 版本 '+x.revision:''))}}
-  function draw(){if(signal.aborted)return;const ticket=++tick;preview=publishButton=saveButton=null;body.replaceChildren();refreshButtons();
+  function draw(){if(signal.aborted)return;const ticket=++tick;preview=publishButton=saveButton=phaseText=actionMsg=null;body.replaceChildren();refreshButtons();
     if(tab===0){editor();return}const pending=tab===1?sessions(ticket):audit(ticket);pending.catch(e=>{if(!signal.aborted&&tick===ticket)report(errorText(e))})}
   draw();
 }
@@ -214,6 +236,9 @@ export const activationOpsStyle=`
 .activation-ops .ao-contact-assets,.activation-ops .ao-contact-preview{display:grid;gap:9px;min-width:0}
 .activation-ops .ao-contact-preview{padding-block:10px;border-top:1px solid var(--line)}
 .activation-ops :is(.ao-qr-thumb,.ao-contact-preview) img{width:auto;max-width:100%;height:auto;max-height:176px;object-fit:contain;justify-self:start}
+.activation-ops .ao-message[data-error=true],.activation-ops .ao-field-error{color:var(--danger,#b42318)}
+.activation-ops [aria-invalid=true]{border-color:var(--danger,#b42318);outline:2px solid var(--danger,#b42318)}
+.activation-ops .ao-phase{font-weight:600;margin-top:6px}
 .activation-ops .ao-message:empty{display:none}.activation-ops .ao-confirm{max-width:min(440px,92vw)}.activation-ops .ao-confirm :is(p,label){margin-block:14px}
 @media(max-width:480px){.activation-ops .ao-row,.activation-ops .ao-grid{grid-template-columns:1fr}.activation-ops .ao-device{gap:7px;padding:8px}.activation-ops .ao-qr-preview{padding:9px 4px}}
 `;

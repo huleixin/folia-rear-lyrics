@@ -33,6 +33,15 @@ if(w<768){await p.locator('[data-mgroup=system]').click();await p.locator('#mobi
 else await p.locator('.nav-item[data-view=activationOps]').click();
 const root=p.locator('.activation-ops'),b=s=>root.getByRole('button',{name:s,exact:true});
 await root.getByLabel('商品名称').waitFor();assert.ok(await root.getByLabel('开放购买入口').isDisabled());
+assert.ok(await b('发布已保存草稿').isDisabled());assert.ok(await b('保存草稿').isEnabled());
+await root.getByLabel('商品名称').fill('');await b('保存草稿').click();await root.locator('[name=productName][aria-invalid=true]').waitFor();assert.match(await root.locator('.ao-action-message').innerText(),/商品名称.*不能为空/);
+assert.equal(calls.filter(([_,m])=>m==='PATCH').length,0);
+await root.getByLabel('商品名称').fill('听屿 Drive');
+for(const key of ['purchaseButtonText','redeemHelp','successText','helpText','supportContact','contactNote'])await root.locator('[name='+key+']').fill('');
+await b('保存草稿').click();await root.getByText('草稿已保存，线上版本未改变。').waitFor();
+assert.equal(published.revision,0);assert.ok(draft.revision>0);
+await b('重新读取服务器配置').click();await root.getByText('已读取最新草稿及发布状态。').waitFor();assert.ok(await b('发布已保存草稿').isEnabled());
+assert.equal(await root.locator('[name=helpText]').inputValue(),'');
 const preview=root.locator('.ao-preview');
 assert.equal(await preview.locator('.ao-contact-preview').count(),0);await root.getByLabel('显示联系开发者入口').check();
 assert.equal(await preview.locator('.ao-contact-preview').count(),0);
@@ -57,11 +66,11 @@ await root.getByLabel('QQ 号码').fill('123456789');
 await b('管理已上传素材').click();await b('加入草稿').waitFor();assert.equal(await b('加入草稿').count(),1);
 await b('管理已上传的 QQ 二维码').click();await b('永久删除二维码素材').waitFor();assert.equal(await root.getByRole('button',{name:'永久删除二维码素材'}).isDisabled(),true);
 for(const name of ['车机竖屏','手机激活页','车机横屏']){await b(name).click();assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await root.locator('.ao-preview button').count(),0)}
-await root.getByLabel('活动标签',{exact:true}).fill('首发体验价（本地测试）');await b('添加权益').click();await root.locator('[name=featureName]').last().fill('本地测试权益');await b('保存草稿').click();await root.getByText('草稿已保存，线上版本未改变。').waitFor();
+await root.getByLabel('活动标签（可选）',{exact:true}).fill('首发体验价（本地测试）');await b('添加权益').click();await root.locator('[name=featureName]').last().fill('本地测试权益');await b('保存草稿').click();await root.getByText('草稿已保存，线上版本未改变。').waitFor();
 assert.equal(published.activityLabel,'首发体验价');assert.equal(draft.features.length,2);
 await b('发布已保存草稿').click();await root.getByRole('dialog').getByRole('button',{name:'取消'}).click();assert.equal(calls.filter(([p])=>p.endsWith('/publish')).length,0);
-const [fileChooser]=await Promise.all([p.waitForEvent('filechooser'),b('上传宣传图片').click()]);await fileChooser.setFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from([1,2,3])});try{await root.getByText('图片已上传。请保存草稿，发布后才会对用户生效。').waitFor()}catch(e){console.error('upload-check',await root.locator('.ao-message').innerText(),calls.slice(-6),failure);throw e};await b('保存草稿').click();await root.getByText('草稿已保存，线上版本未改变。').waitFor();
-await root.getByLabel('爱发电车机专属商品链接').fill('https://afdian.com/item/local-fixture');await root.getByLabel('开放购买入口').check();await b('保存草稿').click();await b('发布已保存草稿').click();const d=root.getByRole('dialog');assert.ok(await d.getByRole('button',{name:'确认'}).isDisabled());await d.locator('input[type=checkbox]').check();await d.getByRole('button',{name:'确认'}).click();await root.getByText('新配置已发布。').waitFor();assert.equal(published.images.length,1);assert.equal(published.contactQQ,'123456789');assert.equal(published.contactQrImage.id,qid);assert.equal(published.contactEnabled,true);
+const [fileChooser]=await Promise.all([p.waitForEvent('filechooser'),b('上传宣传图片').click()]);await fileChooser.setFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from([1,2,3])});try{await root.getByText('图片已上传。请保存草稿，发布后才会对用户生效。').waitFor()}catch(e){console.error('upload-check',await root.locator('.ao-action-message').innerText(),calls.slice(-6),failure);throw e};await b('保存草稿').click();await root.getByText('草稿已保存，线上版本未改变。').waitFor();
+await root.getByLabel('爱发电车机专属商品链接').fill('https://afdian.com/item/local-fixture');await root.getByLabel('开放购买入口').check();await b('保存草稿').click();await b('发布已保存草稿').click();const d=root.getByRole('dialog');assert.ok(await d.getByRole('button',{name:'确认'}).isDisabled());await d.locator('input[type=checkbox]').check();await d.getByRole('button',{name:'确认'}).click();await root.getByText('新配置已发布。').waitFor();assert.equal(published.images.length,1);assert.equal(published.contactQQ,'123456789');assert.equal(published.contactQrImage.id,qid);assert.equal(published.contactEnabled,true);assert.ok(await b('发布已保存草稿').isDisabled());assert.match(await root.locator('.ao-phase').innerText(),/已发布/);
 await b('扫码与兑换记录').click();await root.getByText('设备配对号 A123').waitFor();assert.ok(await b('设备授权与人工解绑 / 换绑').isVisible());await b('配置操作记录').click();await root.getByText('保存草稿',{exact:true}).waitFor();assert.deepEqual(failure,[]);
 await ctx.close();console.log('PASS actual unified console activation UI '+w+'x'+h+' '+colorScheme+'; isolated draft/publish/asset/records, no external requests');
 }

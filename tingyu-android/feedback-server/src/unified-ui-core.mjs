@@ -143,7 +143,12 @@ export function createUnifiedController({session, navigate, message, renderSuppo
         });
         if (!r.ok) {
           const e=Error(r.status===401 ? '登录已过期，请重新登录' : '请求失败（HTTP '+r.status+'）');
-          e.status=r.status;throw e;
+          e.status=r.status;
+          // Drive activation mutations report structured field failures, never surface arbitrary server text.
+          if(normalized.pathname.startsWith('/api/admin/drive/activation-config')){
+            try{const error=await r.json();if(typeof error?.error==='string'&&/^[a-z0-9_]{1,64}$/.test(error.error))e.code=error.error;if(typeof error?.field==='string'&&/^[A-Za-z0-9_.\[\]-]{1,80}$/.test(error.field))e.field=error.field;}catch{}
+          }
+          throw e;
         }
         return r.status===204?{}:await r.json();
       } finally {
