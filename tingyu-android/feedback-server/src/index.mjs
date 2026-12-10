@@ -1,5 +1,7 @@
 import { readClientProProducts, readProProducts, updateProProducts } from './proProducts.mjs';
 import { hasDriveAccess, forwardDrive } from './console-products.mjs';
+import { getUnifiedReleases } from './unified-releases.mjs';
+import { getUnifiedReadModel } from './unified-read-models.mjs';
 import { drivePage, driveScript } from './unified-drive.mjs';
 import { json, identity, limitedJson, equal, signed, ipKey, rate, challenge, globalAdmission, random, hash } from './security.mjs';
 import { submit, status, cleanup } from './feedback.mjs';
@@ -290,6 +292,17 @@ async function route(req, env, trace, ctx) {
       return json({ error: 'prepare_role_restricted' }, 403);
     }
 
+    // The unified management read layer reuses existing authentication and does not grant
+    // any new product scope. Explicit product=all/drive is available only to the console owner.
+    const unified = /^\/api\/admin\/unified\/(overview|trends|feedback|diagnostics|announcements|entitlements|releases)$/.exec(p);
+    if (unified && req.method === 'GET') {
+      const product = url.searchParams.get('product') || 'all';
+      if (!['all','android','drive'].includes(product)) return json({error:'invalid_product'},400);
+      if (product !== 'android' && !await hasDriveAccess(req,env)) return json({error:'drive_scope_required'},403);
+      if (unified[1] === 'releases') return getUnifiedReleases(req,env,product);
+      return getUnifiedReadModel(req,env,unified[1],role);
+    }
+
     if (p === '/api/admin/session' && req.method === 'GET') {
       return json({
         role,
@@ -340,7 +353,11 @@ async function route(req, env, trace, ctx) {
     const relReviewMatch = /^\/api\/admin\/releases\/([a-zA-Z0-9._-]{1,96})$/.exec(p);
     if (relReviewMatch && req.method === 'PATCH') return updateReleaseReview(req, env, relReviewMatch[1], role);
     const relPublishMatch = /^\/api\/admin\/releases\/([a-zA-Z0-9._-]{1,96})\/publish$/.exec(p);
-    if (relPublishMatch && req.method === 'POST') return publishApprovedRelease(req, env, relPublishMatch[1], role);
+    if (relPublishMatch && req.method === 'POST') {
+      // Browser claims about package/signature are not trusted APK verification.
+      if (!req.headers.has('Authorization')) return json({error:'local_apk_verification_required'},409);
+      return publishApprovedRelease(req, env, relPublishMatch[1], role);
+    }
     if (p === '/api/admin/nodes/probe' && req.method === 'POST') return probeReleaseNodes(req, env, role);
     const policyMutMatch = /^\/api\/admin\/policy\/([a-z0-9_-]{1,32})\/(pause|unlock|adjust|renew)$/.exec(p);
     if (policyMutMatch && req.method === 'POST') return mutateChannelPolicy(req, env, policyMutMatch[1], policyMutMatch[2], role);

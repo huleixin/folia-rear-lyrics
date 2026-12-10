@@ -18,14 +18,31 @@ export async function forwardDrive(req,env) {
         req.headers.get('Origin') !== src.origin || req.headers.get('X-Tingyu-Product') !== 'drive'))) {
     return deny('product_or_origin_mismatch',403);
   }
+  if (write && /^\/api\/admin\/drive\/releases\/[a-zA-Z0-9._-]+\/publish$/.test(src.pathname)) {
+    return deny('local_apk_verification_required',409);
+  }
   if (!env.DRIVE_CONSOLE) return deny('drive_service_unavailable',503);
   const upstream = new URL('https://tingyu-drive-api.2473297053.workers.dev');
   upstream.pathname = src.pathname;
   upstream.search = src.search;
   const headers = new Headers({'X-Tingyu-Product':'drive', Origin:upstream.origin});
   if (req.headers.has('Content-Type')) headers.set('Content-Type',req.headers.get('Content-Type'));
-  const result = await env.DRIVE_CONSOLE.fetch(new Request(upstream,{method:req.method,headers,
-    body:write ? req.body : undefined,duplex:'half',redirect:'manual'}));
+  const unifiedRead = !write && src.pathname.startsWith('/api/admin/drive/unified-read/');
+  const controller = unifiedRead ? new AbortController() : null;
+  let timeout;
+  let result;
+  try {
+    const pending = env.DRIVE_CONSOLE.fetch(new Request(upstream,{method:req.method,headers,
+      body:write ? req.body : undefined,duplex:'half',redirect:'manual',signal:controller?.signal}));
+    result = unifiedRead ? await Promise.race([pending,new Promise((_,reject)=>{
+      timeout=setTimeout(()=>{controller.abort();reject(new Error('source_timeout'));},8000);
+    })]) : await pending;
+  } catch (error) {
+    if (unifiedRead) return deny('drive_service_unavailable',503);
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
   const output = new Headers({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   for (const key of ['Content-Type','Content-Disposition']) if (result.headers.has(key)) output.set(key,result.headers.get(key));
   return new Response(result.body,{status:result.status,headers:output});

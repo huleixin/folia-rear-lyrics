@@ -1,0 +1,40 @@
+# 统一管理中心统计口径
+
+统一视图是管理聚合，不把两个产品的安装ID、权益及数据库记录互相合并。全部产品模式下有缺失的指标输出 partial 或 unavailable，部分值不是全平台总量。
+
+| 指标 | Android | Drive | 全产品 |
+| --- | --- | --- | --- |
+| 近20分钟活跃 | 现有安装ID心跳，且配置窗口确为20分钟才显示 | 目前无等价20分钟心跳 | 仅已测部分，不推断Drive |
+| 今日/昨日活跃、新增、累计 | 北京时间心跳独立安装ID；新增为首次观测 | UTC launch 事件去重匿名ID单独展示；非心跳，不能推断新增真实用户 | 不相加，不称真实人数 |
+| 下载 | 原遥测与公开镜像计数，官方数据未覆盖时标部分 | 每UTC日/渠道/event/匿名ID去重download记录 | Drive去重记录不是下载次数；不能相加 |
+| 播放 | 现有有效播放次数/时长，遵守起始覆盖时间 | 暂无等价播放遥测 | Android已测部分 |
+| 待处理反馈 | 已提交未过期 pending | 已提交未过期 open | 可加记录数 |
+| 附日志报告 | 已提交未过期，含有效日志字段 | 已提交未过期，含有效日志字段 | 可加记录数，不称确诊异常 |
+| 曾激活卡密 | 有兑换时间的卡密数 | 曾有绑定历史的独立卡密数 | 可加卡密记录数，非人数 |
+| 有效权益 | 当前有效Pro账号（含赠予/测试） | 当前有效设备绑定 | 不相加 |
+| 收益 | 现有权益与卡密不能证明实收 | 同左 | 未知，不推算 |
+| 最新稳定版采用率 | 原近30日版本分布及原分母 | UTC事件无versionCode | 各产品独立，不平均 |
+
+趋势：Android 日/自然月活跃沿用原历史rollup，不能把每日DAU相加伪作WAU或MAU。Drive UTC启动与下载独立ID日观测另列；无观测日期保留缺失。诊断趋势为筛选范围内仍保留的附日志反馈，使用北京时间分日，不代表实际确诊异常。
+
+查询：产品来源标签、原生状态及规范状态分别保留。跨产品分页按时间、记录ID稳定归并，最大查询前缀5000条，单页上限100条；更深查询需缩小筛选范围，禁止前端把截断当完整结果。一方失败时，另一方依然提供数据，totalExact=false。Drive反馈无结构化机型/OS字段；相应筛选标不支持而非0条。日志详细数据仍从原有各产品鉴权、完整性校验路径读取。
+
+安全：统一读取仅通过已有管理员或只读角色的授权入口；只读仅Android并且不读卡密/权益或公告私域记录。全部产品与Drive必须有已经授予跨产品管理范围的Owner会话。聚合不返回token、hash、用户卡密明文或内部服务认证信息。未修改既有客户端统计口径或下载接口。
+
+### Query fanout / cache validation (isolated SQLite, not D1 billing)
+
+Representative fixture: 100 Android install IDs with current heartbeat/day/listening observations; 100 Drive anonymous IDs across seven days, with download events. Existing Android telemetry aggregate caches are reused (60s response caches, private R2 snapshots and conditional leases up to 10min); Drive caches only anonymous event summaries by UTC day / exact bounded date range for 30s, up to 16 entries per DB binding, bypassed with `fresh=1`. Permission checks precede aggregation; role-specific rights and feedback/list data remain uncached. No shared HTTP browser/CDN caching.
+
+| Request | Android SQL statements | Drive SQL statements | Drive binding calls |
+|---|---:|---:|---:|
+| all overview cold | 28 | 3 | 1 |
+| all overview warm | 3 | 2 | 1 |
+| android overview warm (admin) | 3 | 0 | 0 |
+| android overview warm (read) | 1 | 0 | 0 |
+| drive overview warm | 0 | 2 | 1 |
+| all trends warm (same dates) | 0 | 0 | 1 |
+| different date range | 23 observed for Android today | 1 | scope-dependent |
+| all feedback filtered | 2 | 2 | 1 |
+| all diagnostics filtered | 3 | 3 | 1 |
+
+Counts are isolated fixture query statements, not D1 billed rows, actual daily traffic or dollar savings. Android cold overview incurred 2 R2 GET + 4 conditional R2 PUT for existing cache snapshots/leases, warm 0; no D1 writes, public telemetry submit, cleanup, rollup mutation, or app/client requests. Read role does not query rights and does not inherit admin results. Fresh feedback status is observed on immediately following reads; cached anonymous launch aggregates alone may lag up to 30s. No production data/cache/usage metrics were changed or queried by this isolated test.
