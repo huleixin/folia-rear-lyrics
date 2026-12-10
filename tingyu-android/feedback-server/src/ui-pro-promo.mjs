@@ -262,7 +262,7 @@ async function loadProPromos() {
     mkBtn('生成活动公告草稿', async () => {
       const res = await api('pro/promos/' + encodeURIComponent(c.id) + '/announcement-draft', { method: 'POST', body: '{}' });
       showMessage('已生成活动公告草稿（未发布），请审核推送范围与内容后再手动发送。');
-      switchView('announcements');
+      switchView('announcements', typeof unifiedOwner !== 'undefined' && unifiedOwner ? {scoped:'android',returnView:'pro'} : {});
       if (window.openAnnouncementDraftInEditor) window.openAnnouncementDraftInEditor(res.item);
     });
   }

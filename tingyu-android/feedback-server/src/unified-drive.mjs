@@ -26,27 +26,27 @@ export const driveScript = 'const __name = value => value; (' + driveApplication
 
 export const productStyle = `
 .product-choice select{font-weight:600;color:var(--accent);background:var(--sel);border-color:transparent}
-.drive-console .view{display:grid;gap:var(--gap)}.drive-console .field-grid,.drive-console .two-col,.drive-console .overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
-.drive-console .field label,.drive-console .field{display:grid;gap:5px;min-width:0}
-.drive-console .field input,.drive-console .field select{width:100%}
-.drive-console .form-actions,.drive-console .record-actions,.drive-console .toolbar,.drive-console .pager,.drive-console .record-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.drive-console .form-actions,.drive-console .toolbar,.drive-console .pager,.drive-console form{margin-block:12px}
-.drive-console .record-meta,.drive-console .section-note,.drive-console .help{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.drive-console .record-meta{margin-block:4px}.drive-console .record-actions:empty{display:none}
-.drive-console .record{border-bottom:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}.drive-console .record:last-child{border:0}
-.drive-console .metric-label,.drive-console .metric-foot{font-size:12px;color:var(--muted)}
-.drive-console .empty,.drive-console .preview{padding:12px;background:var(--card-sub);border-radius:var(--control-radius);overflow-wrap:anywhere}
-.drive-console .bar-track{height:5px}.drive-console .bar-fill{display:block}
-.drive-console small{display:block}.drive-console .bar-row,.drive-console details{margin-block:8px}
-.drive-console button[aria-current=page]{background:var(--sel);color:var(--accent);font-weight:600}
-.drive-console dialog textarea{width:100%}.drive-console .record-list{min-width:0}
-.android-console :is(#dashboard,dialog) :is(.btn-danger,[type=submit].btn-primary)::before{content:"Android · ";font-weight:600}
-.drive-console .event-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(35px,3fr) auto;align-items:center;gap:12px}
-.drive-console .event-track{background:var(--line);height:5px}.drive-console .event-bar{background:var(--accent);height:100%}
-.drive-console .trend-plot{height:100px;display:flex;gap:3px;margin-block:12px}
-.drive-console .trend-col,.drive-console .trend-slot{flex:1;display:flex;align-items:end;height:100%;min-width:0}
-.drive-console .trend-bar{width:100%;background:var(--accent)}
-.drive-console .trend-bars{display:flex;gap:4px;align-items:end;height:100px}.drive-console .trend-bar{flex:1;background:var(--accent)}
+:is(.drive-console,.drive-embedded) .view{display:grid;gap:var(--gap)}:is(.drive-console,.drive-embedded) .field-grid,:is(.drive-console,.drive-embedded) .two-col,:is(.drive-console,.drive-embedded) .overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+:is(.drive-console,.drive-embedded) .field label,:is(.drive-console,.drive-embedded) .field{display:grid;gap:5px;min-width:0}
+:is(.drive-console,.drive-embedded) .field input,:is(.drive-console,.drive-embedded) .field select{width:100%}
+:is(.drive-console,.drive-embedded) .form-actions,:is(.drive-console,.drive-embedded) .record-actions,:is(.drive-console,.drive-embedded) .toolbar,:is(.drive-console,.drive-embedded) .pager,:is(.drive-console,.drive-embedded) .record-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+:is(.drive-console,.drive-embedded) .form-actions,:is(.drive-console,.drive-embedded) .toolbar,:is(.drive-console,.drive-embedded) .pager,:is(.drive-console,.drive-embedded) form{margin-block:12px}
+:is(.drive-console,.drive-embedded) .record-meta,:is(.drive-console,.drive-embedded) .section-note,:is(.drive-console,.drive-embedded) .help{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+:is(.drive-console,.drive-embedded) .record-meta{margin-block:4px}:is(.drive-console,.drive-embedded) .record-actions:empty{display:none}
+:is(.drive-console,.drive-embedded) .record{border-bottom:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}:is(.drive-console,.drive-embedded) .record:last-child{border:0}
+:is(.drive-console,.drive-embedded) .metric-label,:is(.drive-console,.drive-embedded) .metric-foot{font-size:12px;color:var(--muted)}
+:is(.drive-console,.drive-embedded) .empty,:is(.drive-console,.drive-embedded) .preview{padding:12px;background:var(--card-sub);border-radius:var(--control-radius);overflow-wrap:anywhere}
+:is(.drive-console,.drive-embedded) .bar-track{height:5px}:is(.drive-console,.drive-embedded) .bar-fill{display:block}
+:is(.drive-console,.drive-embedded) small{display:block}:is(.drive-console,.drive-embedded) .bar-row,:is(.drive-console,.drive-embedded) details{margin-block:8px}
+:is(.drive-console,.drive-embedded) button[aria-current=page]{background:var(--sel);color:var(--accent);font-weight:600}
+:is(.drive-console,.drive-embedded) dialog textarea{width:100%}:is(.drive-console,.drive-embedded) .record-list{min-width:0}
+.android-console[data-operation-product=android] :is(#dashboard,dialog) :is(.btn-danger,[type=submit].btn-primary)::before{content:"Android · ";font-weight:600}
+:is(.drive-console,.drive-embedded) .event-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(35px,3fr) auto;align-items:center;gap:12px}
+:is(.drive-console,.drive-embedded) .event-track{background:var(--line);height:5px}:is(.drive-console,.drive-embedded) .event-bar{background:var(--accent);height:100%}
+:is(.drive-console,.drive-embedded) .trend-plot{height:100px;display:flex;gap:3px;margin-block:12px}
+:is(.drive-console,.drive-embedded) .trend-col,:is(.drive-console,.drive-embedded) .trend-slot{flex:1;display:flex;align-items:end;height:100%;min-width:0}
+:is(.drive-console,.drive-embedded) .trend-bar{width:100%;background:var(--accent)}
+:is(.drive-console,.drive-embedded) .trend-bars{display:flex;gap:4px;align-items:end;height:100px}:is(.drive-console,.drive-embedded) .trend-bar{flex:1;background:var(--accent)}
 #drive-loading{padding:var(--gutter)}
-@media(max-width:767px){.topbar-left:has(.product-choice) .crumb-divider,.topbar-left:has(.product-choice) #nav-parent,.topbar-left:has(.product-choice) .brand-logo{display:none}.drive-console .field-grid{grid-template-columns:1fr}}
+@media(max-width:767px){.topbar-left:has(.product-choice) .crumb-divider,.topbar-left:has(.product-choice) #nav-parent,.topbar-left:has(.product-choice) .brand-logo{display:none}:is(.drive-console,.drive-embedded) .field-grid{grid-template-columns:1fr}}
 `;

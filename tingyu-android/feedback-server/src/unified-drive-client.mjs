@@ -1,9 +1,10 @@
 // Unified workspace uses the production Drive dashboard flows and product-specific API.
-export async function driveApplication() {
+export async function driveApplication(embedded = null) {
   const get = (id) => document.getElementById(id);
-  const root = get("drive-shell"),
-    content = get("drive-content"),
+  const root = embedded?.root || get("drive-shell"),
+    content = embedded?.root || get("drive-content"),
     loading = get("drive-loading");
+  if (!embedded) {
   let session;
   try {
     const result = await fetch("/api/admin/session", {
@@ -40,7 +41,9 @@ export async function driveApplication() {
       sessionStorage.setItem("ty_console_theme", theme.value);
     } catch {}
   };
+  }
   const showMessage = (text) => {
+    if (embedded) { if (!embedded.signal.aborted) embedded.onMessage?.(text); return; }
     const box = get("drive-message");
     box.textContent = text;
     box.hidden = !text;
@@ -159,7 +162,7 @@ export async function driveApplication() {
     return tr;
   };
   const dialog = (title, content, actions = []) => {
-    const box = make("dialog", undefined, document.body, "dialog");
+    const box = make("dialog", undefined, embedded ? root : document.body, "dialog");
     box.setAttribute("aria-label", title);
     make("h2", "听屿 Drive · " + title, box);
     if (typeof content === "string") make("p", content, box);
@@ -221,8 +224,10 @@ export async function driveApplication() {
     }
   };
   const api = async (path, opts = {}) => {
+    if (embedded?.signal.aborted) throw new DOMException("页面已切换", "AbortError");
     const r = await fetch("/api/admin/" + path, {
       ...opts,
+      ...((embedded && (!opts.method || opts.method === "GET")) ? {signal:embedded.signal} : {}),
       credentials: "same-origin",
       headers: {
         "X-Tingyu-Product": "drive",
@@ -254,6 +259,7 @@ export async function driveApplication() {
     return render(state.view);
   };
   let renderNumber = 0;
+  if (!embedded) {
   for (const b of document.querySelectorAll("[data-drive-view]"))
     b.onclick = () => render(b.dataset.driveView);
   get("refresh").onclick = () => refresh();
@@ -262,6 +268,7 @@ export async function driveApplication() {
     if (!r.ok) throw Error("退出失败");
     location.replace("/admin");
   });
+  }
   function heading(title, subtitle = "") {
     const h = make("div", undefined, content, "page-heading");
     const copy = make("div", undefined, h);
@@ -270,8 +277,9 @@ export async function driveApplication() {
   }
   function showActive(id) {
     state.view = id;
-    get("drive-crumb").textContent = labels[id];
+    if (!embedded) get("drive-crumb").textContent = labels[id];
     showMessage("");
+    if (embedded) return;
     for (const b of document.querySelectorAll("[data-drive-view]"))
       b.setAttribute(
         "aria-current",
@@ -279,6 +287,7 @@ export async function driveApplication() {
       );
   }
   async function render(id) {
+    if (embedded?.signal.aborted) return;
     const number = ++renderNumber;
     showActive(id);
     content.replaceChildren();
@@ -529,6 +538,7 @@ export async function driveApplication() {
       "submit",
       guard(async (e) => {
         e.preventDefault();
+        if (!confirm("听屿 Drive：确认生成 "+qty.value+" 张 "+(kind.selectedOptions[0]?.textContent||kind.value)+" 授权卡密？请核对有效期和设备上限。")) return;
         submit.disabled = true;
         try {
           const result = await api("drive/licenses", {
@@ -1013,43 +1023,11 @@ export async function driveApplication() {
             const file=apk.files[0];if(!file)throw Error("请选择 APK");
             if(file.size!==x.apk_size_bytes)throw Error("文件大小与此草稿不一致");
             await api("drive/releases/"+x.id+"/apk",{method:"PUT",headers:{"Content-Type":"application/vnd.android.package-archive"},body:file});
-            showMessage("Drive APK 已通过服务端校验");
+            showMessage("Drive APK 草稿已上传并通过完整性校验；最终发布待本机实际签名核验");
           }),"button-primary"]]);
         });
       }
-      if (x.status !== "published")
-        btn(
-          x.channel === "stable"
-            ? "Drive · 发布到正式渠道"
-            : "Drive · 发布到私有内测",
-          actions,
-          () => {
-            const reason = prompt("听屿 Drive · 发布原因（至少 5 个字符）");
-            if (reason === null) return;
-            if (reason.trim().length < 5) {
-              showMessage("发布原因至少需要 5 个字符");
-              return;
-            }
-            confirmed(
-              "发布 Drive 版本到 " + x.channel + "？",
-              `将发布版本 ${x.version_name}（versionCode ${x.version_code}）到 ${x.channel}，该渠道用户将可获取此版本。此操作会签发更新策略。`,
-              guard(async () => {
-                await api("drive/releases/" + x.id + "/publish", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    reason: reason.trim(),
-                    confirmNonce: crypto.randomUUID().replaceAll("-", ""),
-                    minSupportedVersionCode: 1,
-                  }),
-                });
-                showMessage("私有内测策略已发布");
-                await render("releases");
-              }),
-              true
-            );
-          },
-          "button-primary"
-        );
+      if (x.status !== "published") make("p", "最终发布需使用本机 Drive CLI 验签实际 APK 后签发策略。", actions, "muted");
       if (x.channel === "private_beta" && x.status === "published")
         btn(
           "生成 15 分钟下载链接",
@@ -1434,7 +1412,7 @@ export async function driveApplication() {
     await loadList();
   }
 
-  document.title = "听屿 Drive 管理";
+  if (!embedded) document.title = "听屿 Drive 管理";
   root.hidden = false;
-  await render("overview");
+  await render(embedded?.view || "overview");
 }

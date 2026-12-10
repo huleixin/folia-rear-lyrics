@@ -30,7 +30,7 @@ export const pwaIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 </svg>`;
 
 export const pwaServiceWorker = String.raw`
-const CACHE_NAME = 'tingyu-dev-console-shell-v2';
+const CACHE_NAME = 'tingyu-dev-console-shell-v3';
 const STATIC_SHELL = ['/admin', '/admin/app.css', '/admin/app.js', '/admin/manifest.webmanifest', '/admin/icon.svg'];
 
 self.addEventListener('install', event => {
