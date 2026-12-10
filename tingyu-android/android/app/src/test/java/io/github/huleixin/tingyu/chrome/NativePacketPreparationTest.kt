@@ -32,4 +32,12 @@ class NativePacketPreparationTest {
             assertEquals("session-1",result.getString("session"))
         }
     }
+    @Test fun hotChromeAcknowledgementsExcludeDiagnosticSnapshots() {
+        val ack=chromeAcknowledgement(true,"live",true)
+        assertEquals(setOf("accepted","session","pendingNavigation"),ack.keys().asSequence().toSet())
+        assertTrue(ack.optBoolean("accepted"))
+        assertEquals("live",ack.optString("session"))
+        assertTrue(ack.optBoolean("pendingNavigation"))
+    }
+
 }

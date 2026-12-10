@@ -11,9 +11,9 @@ function previewVisibility(element:HTMLElement,visible:boolean){
 }
 export function bindSemanticPreview(element: HTMLElement, id: string, actions: PageActions) {
     if (!priorStyles.has(element)) priorStyles.set(element, element.getAttribute('style'));
-    element.dataset.nativePreview = id;
+    if(element.dataset.nativePreview!==id)element.dataset.nativePreview = id;
     for (let carrier = element.parentElement; carrier; carrier = carrier.parentElement) {
-        carrier.dataset.nativeLiveCarrier = 'true';
+        if(carrier.dataset.nativeLiveCarrier!=='true')carrier.dataset.nativeLiveCarrier = 'true';
         if (carrier.hasAttribute('data-native-document-root')) break;
     }
     actions[`preview:${id}`] = event => {

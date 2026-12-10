@@ -12,8 +12,9 @@ final class PerformanceSession {
     private static final int MAX_EVENTS = 96;
     private static final class Surface {
         final String renderer;
-        long visits, frames, budgetFrames, late, severe, run, maxRun, firstCount, readyCount;
-        double firstMs, readyMs;
+        long visits, frames, budgetFrames, late, severe, run, maxRun, firstCount, readyCount, drawnCount;
+        long cadenceFrames, cadenceOver, cadenceSevere, cadenceRun, maxCadenceRun, maxDurationNs;
+        double firstMs, readyMs, drawnMs, durationNs;
         Surface(String renderer) { this.renderer = renderer; }
     }
     private final Map<String, Surface> surfaces = new LinkedHashMap<>();
@@ -21,19 +22,20 @@ final class PerformanceSession {
     private String current = "launch";
     private String previous = "launch";
     private Surface active;
-    private long enteredAt;
+    private long enteredAt,enteredAtNs;
     private final long sessionStart = android.os.SystemClock.uptimeMillis();
     private boolean awaitFrame, awaitReady, awaitDraw;
-    private long duplicateSlowEvents;
+    private long duplicateSlowEvents, unattributed;
 
-    synchronized void enter(String id, String renderer, long now) {
+    synchronized void enter(String id,String renderer,long now){enter(id,renderer,now,now*1_000_000L);}
+    synchronized void enter(String id, String renderer, long now,long nowNs) {
         if (id.equals(current) && active != null) return;
         if (!surfaces.containsKey(id) && surfaces.size() >= MAX_SURFACES) id = "other";
         if (id.equals(current) && active != null) return;
-        if (active != null) { event("exit", now, now - enteredAt); active.run = 0; }
+        if (active != null) { event("exit", now, now - enteredAt); active.run = 0; active.cadenceRun = 0; }
         previous = current;
         current = id;
-        enteredAt = now;
+        enteredAt = now;enteredAtNs=nowNs;
         active = surfaces.computeIfAbsent(id, ignored -> new Surface(renderer));
         active.visits++;
         awaitFrame = awaitReady = awaitDraw = true;
@@ -43,13 +45,14 @@ final class PerformanceSession {
     synchronized void contentDrawn(long now) {
         if (active == null || !awaitDraw) return;
         awaitDraw = false;
+        if(now<enteredAt)return;active.drawnCount++;active.drawnMs+=now-enteredAt;
         event("compose-content-drawn",now,now-enteredAt);
     }
 
     synchronized void ready(long now) {
         if (active == null || !awaitReady) return;
+        if (now < enteredAt) return;
         awaitReady = false;
-        if (now <= enteredAt) return;
         active.readyCount++;
         active.readyMs += now - enteredAt;
         event("model-handoff", now, now - enteredAt);
@@ -61,8 +64,20 @@ final class PerformanceSession {
 
     synchronized void frame(long duration, long budget, long vsyncAt, long finishedAt,
                             long intendedNs, long vsyncNs, long timelineId) {
-        if (active == null || duration < 0 || vsyncAt < enteredAt) return;
+        frame(duration,budget,0,vsyncAt,finishedAt,intendedNs,vsyncNs,timelineId);
+    }
+
+    synchronized void frame(long duration,long budget,long cadence,long vsyncAt,long finishedAt,
+                            long intendedNs,long vsyncNs,long timelineId) {
+        if (active == null || duration < 0 || vsyncAt < enteredAt || (intendedNs>0&&intendedNs<enteredAtNs)) { if(duration>=0)unattributed++; return; }
         active.frames++;
+        active.durationNs+=duration;active.maxDurationNs=Math.max(active.maxDurationNs,duration);
+        if(cadence>0){
+            active.cadenceFrames++;
+            if(duration>cadence){active.cadenceOver++;active.maxCadenceRun=Math.max(active.maxCadenceRun,++active.cadenceRun);}
+            else active.cadenceRun=0;
+            if(duration>2*cadence)active.cadenceSevere++;
+        } else active.cadenceRun=0;
         if (budget > 0) active.budgetFrames++;
         if (budget > 0 && duration > budget) {
             active.late++;
@@ -93,6 +108,7 @@ final class PerformanceSession {
             event("slow-window-frame", finishedAt, duration / 1e6);
         }
     }
+    synchronized void unattributedFrame(){unattributed++;}
     private long lastSlowFrameAt;
     private long lastSlowIntendedNs, lastSlowVsyncNs, lastSlowTimelineId, lastSlowDurationNs;
     private Surface lastSlowFrameSurface;
@@ -115,19 +131,35 @@ final class PerformanceSession {
         final JSONObject out = new JSONObject();
         final JSONArray rows = new JSONArray();
         int measured = 0;
+        long attributed = 0;
         try {
             for (Map.Entry<String, Surface> entry : surfaces.entrySet()) {
                 Surface r = entry.getValue();
                 if (r.frames > 0) measured++;
+                attributed+=r.frames;
                 rows.put(new JSONObject().put("id", entry.getKey()).put("renderer", r.renderer)
-                    .put("visits", r.visits).put("frames", r.frames).put("budgetFrames",r.budgetFrames).put("late", r.late)
-                    .put("severe", r.severe).put("maxConsecutiveLate", r.maxRun)
+                    .put("visits", r.visits).put("frames", r.frames).put("budgetFrames",r.budgetFrames)
+                    .put("late",r.budgetFrames==0?JSONObject.NULL:r.late)
+                    .put("severe",r.budgetFrames==0?JSONObject.NULL:r.severe)
+                    .put("maxConsecutiveLate",r.budgetFrames==0?JSONObject.NULL:r.maxRun)
+                    .put("deadlineCoverage",r.frames==0?JSONObject.NULL:(double)r.budgetFrames/r.frames)
+                    .put("deadlineOverrunRatio",r.budgetFrames==0?JSONObject.NULL:(double)r.late/r.budgetFrames)
+                    .put("cadenceFrames",r.cadenceFrames).put("cadenceOver",r.cadenceFrames==0?JSONObject.NULL:r.cadenceOver)
+                    .put("cadenceSevere",r.cadenceFrames==0?JSONObject.NULL:r.cadenceSevere)
+                    .put("maxConsecutiveBeyondCadence",r.cadenceFrames==0?JSONObject.NULL:r.maxCadenceRun)
+                    .put("cadenceCoverage",r.frames==0?JSONObject.NULL:(double)r.cadenceFrames/r.frames)
+                    .put("cadenceOverrunRatio",r.cadenceFrames==0?JSONObject.NULL:(double)r.cadenceOver/r.cadenceFrames)
+                    .put("meanMs",r.frames==0?JSONObject.NULL:r.durationNs/r.frames/1e6)
+                    .put("maxMs",r.frames==0?JSONObject.NULL:r.maxDurationNs/1e6)
                     .put("firstFrameSamples", r.firstCount).put("readySamples", r.readyCount)
                     .put("firstFrameMeanMs", r.firstCount == 0 ? JSONObject.NULL : r.firstMs / r.firstCount)
-                    .put("readyMeanMs", r.readyCount == 0 ? JSONObject.NULL : r.readyMs / r.readyCount));
+                    .put("readyMeanMs", r.readyCount == 0 ? JSONObject.NULL : r.readyMs / r.readyCount)
+                    .put("contentDrawnSamples",r.drawnCount).put("contentDrawnMeanMs",r.drawnCount==0?JSONObject.NULL:r.drawnMs/r.drawnCount));
             }
             out.put("current", current).put("visited", surfaces.size()).put("measured", measured)
-                .put("pages", rows).put("events", new JSONArray(events)).put("duplicateSlowEvents", duplicateSlowEvents);
+                .put("pages", rows).put("events", new JSONArray(events)).put("duplicateSlowEvents", duplicateSlowEvents)
+                .put("attributedFrames",attributed).put("unattributedFrames",unattributed)
+                .put("readyEvidence","Model handoff, first completed window frame and content drawn are distinct. None alone establishes interactive readiness or physical presentation.");
         } catch (Exception ignored) { }
         return out;
     }

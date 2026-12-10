@@ -37,11 +37,15 @@ export const chromeNative = registerPlugin<{
     addListener(name:'stageControlBlock',callback:(value:{blocked:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'stageLayout',callback:(value:NativeStageLayout)=>void):Promise<{remove:()=>Promise<void>}>;
     navigationDiagnostics(value:{enabled?:boolean; command?:'start'|'stop'|'clear'}):Promise<{
-        enabled:boolean; recording?:boolean; nativeNow:number; nativeMonotonicMs?:number; startedAt:number; frames?:Record<string,number>;
+        enabled:boolean; recording?:boolean; nativeNow:number; nativeMonotonicMs?:number; startedAt:number; frames?:Record<string,number|null>;
         frameWindowStartedAt?:number; recordingStoppedAt?:number|null; frameSamplingActive?:boolean; device?:Record<string,unknown>;
         javaHeapUsedBytes?:number; gcCount?:string; performance?:{
-            visited:number; measured:number; current:string;
-            pages:{id:string;renderer:string;frames:number;budgetFrames:number;late:number;severe:number;firstFrameMeanMs:number|null;readyMeanMs:number|null}[];
+            visited:number; measured:number; current:string; attributedFrames?:number; unattributedFrames?:number;
+            pages:{id:string;renderer:string;frames:number;budgetFrames:number;late:number|null;severe:number|null;
+                deadlineCoverage?:number|null; deadlineOverrunRatio?:number|null; cadenceFrames?:number; cadenceOver?:number|null;
+                cadenceOverrunRatio?:number|null; cadenceCoverage?:number|null; cadenceSevere?:number|null;
+                meanMs?:number|null; maxMs?:number|null; firstFrameMeanMs:number|null;readyMeanMs:number|null;
+                contentDrawnMeanMs?:number|null}[];
             events:{kind:string;surface:string;from:string;durationMs:number;sinceSessionMs?:number;correlationId?:string}[];
         };
         samples:{phase:string;at:number;elapsedMs?:number;gestureId?:number;detail?:Record<string,unknown>}[];
@@ -106,7 +110,9 @@ export const chromeNative = registerPlugin<{
     panelUpdate(frame:import('../types/nativePanels').NativePanelFrame):Promise<{accepted:boolean;session:string}>;
     panelRemove(value:{id:string;session:string}):Promise<void>;
     shell(value:{generation:number;revision:number;route:string;webOverlay:boolean;webSheetOverlay?:boolean;selectedTab:number;pageTarget?:string;entryKey?:string;settingsRoot?:boolean;reducedMotion?:boolean;navigation?:string;collectionDetail?:boolean;collectionOrigin?:string;playerSession?:string;playerPresentation?:'minimal'|'stage';stageVisible?:boolean;stageDisplayActive?:boolean;minimalPage?:'cover'|'lyrics';lyricsAutoRotate?:boolean;minimalLyricsKeepOn?:boolean;performanceId?:string;performanceRenderer?:string;performanceTrace?:boolean}):Promise<{
-        receivedMonotonicMs?:number; mainQueueMs?:number; hostUntilAckMs?:number;
+        receivedMonotonicMs?:number; parseMs?:number; mainQueueMs?:number; hostUntilAckMs?:number;
+        modelWaitMs?:number; drawWaitMs?:number; hostWorkMs?:number; committed?:boolean; superseded?:boolean;
+        commitReason?:'host-applied'|'settings-drawn'|'settings-fallback-drawn'|'visual-state-commit'|'superseded'|'duplicate-pending'|'duplicate-committed'|'commit-failed';
     }|void>;
     statusMessage(value:{visible:boolean;type?:'success'|'error'|'info';text?:string;persistent?:boolean}):Promise<void>;
     collapseStage():Promise<{committed:boolean}>;

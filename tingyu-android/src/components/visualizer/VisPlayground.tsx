@@ -3,7 +3,7 @@ import { DEFAULT_NEBBIA_TUNING, type NebbiaTuning } from './nebbia/types';
 import { DEFAULT_MACHI_TUNING, type MachiTuning } from './machi/types';
 import { DEFAULT_METAPHOR_TUNING, type MetaphorTuning } from './metaphor/types';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion, useMotionValue, useMotionValueEvent } from 'framer-motion';
+import { motion, useMotionValue } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Palette, Loader2, Pause, Play, Search, Sparkles, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { List, useListRef } from 'react-window';
@@ -56,8 +56,6 @@ import { resolveThemeFontStack } from '../../utils/fontStacks';
 import { colorWithAlpha } from './colorMix';
 import FontFallbackStackControl from './FontFallbackStackControl';
 import {
-    findPreviewPlaceholderLineIndex,
-    getPreviewPlaceholderStartOffset,
     VIS_PLAYGROUND_PREVIEW_PLACEHOLDERS,
     type PreviewPlaceholderId,
 } from './PreviewPlaceholder';
@@ -65,6 +63,7 @@ import { getVisualizerModeLabel, getVisualizerRegistryEntry, getVisualizerScoped
 import VisPlaygroundPreviewHotspots, { type VisPlaygroundEditSection } from './VisPlaygroundPreviewHotspots';
 import VisPlaygroundSettingsPanel from './VisPlaygroundSettingsPanel';
 import type { VisualizerBackgroundActions, VisualizerBackgroundConfig } from './backgrounds/definition';
+import { usePreviewLineIndex } from './usePreviewLineIndex';
 import { useVisPlaygroundPreviewPlayback } from './useVisPlaygroundPreviewPlayback';
 import {useNativePreviewVisible} from './useNativePreviewVisible';
 import { NATIVE_FIRST } from '../../services/nativePages';
@@ -471,7 +470,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     const [previewReady,setPreviewReady]=useState(!NATIVE_FIRST);
     useEffect(()=>{if(!NATIVE_FIRST)return;let second=0;const first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>setPreviewReady(true))});
         return()=>{cancelAnimationFrame(first);cancelAnimationFrame(second)}},[]);
-    const [currentLineIndex, setCurrentLineIndex] = useState(() => findPreviewPlaceholderLineIndex(previewPlaceholder.lines, 0));
+    const currentLineIndex = usePreviewLineIndex(currentTime, previewPlaceholder, visualizerMode);
     const [fontPickerTarget, setFontPickerTarget] = useState<'lyrics' | 'subtitle' | 'none'>('none');
     const isFontPickerOpen = fontPickerTarget !== 'none';
     const setIsFontPickerOpen = (open: boolean) => setFontPickerTarget(open ? 'lyrics' : 'none');
@@ -702,16 +701,6 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         loopDuration: previewPlaceholder.loopDuration,
         playbackKey: previewPlaceholderId,
         isPaused: isPreviewPaused||!previewReady||!previewVisible,
-    });
-
-    useEffect(() => {
-        const offset = getPreviewPlaceholderStartOffset(visualizerMode, previewPlaceholder.loopDuration);
-        setCurrentLineIndex(findPreviewPlaceholderLineIndex(previewPlaceholder.lines, offset));
-    }, [previewPlaceholder, visualizerMode]);
-
-    useMotionValueEvent(currentTime, 'change', latest => {
-        const nextIndex = findPreviewPlaceholderLineIndex(previewPlaceholder.lines, latest);
-        setCurrentLineIndex(prev => (prev === nextIndex ? prev : nextIndex));
     });
 
     const visualizerEntry = getVisualizerRegistryEntry(visualizerMode);

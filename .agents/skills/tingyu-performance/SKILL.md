@@ -80,3 +80,6 @@ metadata:
   - `AmolPardeshi99/android-performance-skills` @ `57617b6` (Apache-2.0)
   - `vercel-labs/agent-skills` (`react-best-practices` 客户端子集) @ `5a37a63` (MIT)
   - `android/performance-samples` (`MacrobenchmarkSample`, `RecompositionTracing`) @ `05c8130` (Apache-2.0，仅技术参考)
+
+- 原生与 Web 双渲染路由回执必须区分排队、同步 host 工作、等待目标模型、等待真实内容 draw；旧代次/修订不能标记已提交。高频桥接采用有界最新快照，不能节流用户业务命令；同页面最新 dirty 延迟合并，新导航不被旧回执堵住。
+- 刷新模式变化按窗口帧采样时间匹配可信显示周期；无可靠系统 deadline 时返回未知。完整会话与最近窗口分别报告样本、均值/最大值、分位数范围，标注没有路由关联的帧。窗口应用提交超周期不是物理显示掉帧；无同机对比不得声称实际性能提升。

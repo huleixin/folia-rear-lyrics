@@ -1,6 +1,6 @@
 import type { NativeSettingsDocument, NativeSettingsFlow, NativeSettingsFlowNode } from '../types/nativeSettingsDocument';
 import type { PageActions } from '../types/nativePages';
-import { semanticControl, settingControlSelector, settingId, settingText } from './settingsSemanticControls';
+import { semanticControl, settingControlSelector, settingId, settingText, createSemanticLabelLookup } from './settingsSemanticControls';
 import { bindSemanticPreview } from './settingsSemanticPreview';
 import { absolutePageImage } from './nativePages';
 import { captureSettingsPageLayout } from './settingsPageLayout';
@@ -17,6 +17,10 @@ const navigationButton = (element: Element) => element.matches('button') && Bool
 export function captureSemanticSettings(root: HTMLElement, key: string, fallbackTitle: string,
     scopes?: readonly string[], catalogTitle?: string, focusScope?: string) {
     const actions: PageActions = {};
+    const fallbackLabel=createSemanticLabelLookup();
+    // Collect all style reads first, then bind each live slot exactly once.
+    const previews=new Map<HTMLElement,string>();
+    const bindPreview=(element:HTMLElement,id:string)=>{previews.set(element,id);};
     const display = new WeakMap<Element, boolean>();
     const displayed = (element: Element) => {
         let result = display.get(element);
@@ -48,7 +52,7 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         const controls = new WeakMap<HTMLElement, NativeSettingsFlowNode>();
         const readControl = (element: HTMLElement) => {
             let node = controls.get(element);
-            if (!node) { node = semanticControl(element, actions); controls.set(element, node); }
+            if (!node) { node = semanticControl(element, actions,fallbackLabel); controls.set(element, node); }
             return node;
         };
         const header = source.querySelector<HTMLElement>('[data-native-settings-header],header');
@@ -57,7 +61,7 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         const title = scoped && catalogTitle ? catalogTitle : settingText(titleNode) || source.getAttribute('aria-label') || fallbackTitle;
         const back = header?.querySelector<HTMLElement>('button') ?? [...source.querySelectorAll<HTMLElement>('button')].find(navigationButton);
         const backAction = modalPage ? 'dismiss' : 'back';
-        if (back && navigationButton(back)) { const node = semanticControl(back, actions); actions[backAction] = actions[`act:${node.id}`]; }
+        if (back && navigationButton(back)) { const node = readControl(back); actions[backAction] = actions[`act:${node.id}`]; }
         const visit = (element: HTMLElement) => {
             if (element.matches(excluded) || !visible(element) || element === modal && element !== source || (element !== source && element.matches('[data-folia-themed-dialog]'))) return;
             if (element === titleNode || element === back && navigationButton(element)) return;
@@ -68,7 +72,7 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
             }
             if (element.matches('[data-native-live="true"]')) {
                 const id = settingId(element);
-                bindSemanticPreview(element, id, actions);
+                bindPreview(element, id);
                 nodes.push({ id, kind: 'preview', title: '', min: element.hasAttribute('data-folia-stage-preview') ? 240 : 160,
                     ...(element.dataset.previewDrag === 'true' && { inputType: 'preview-drag' }) });
                 // Preview pixels remain Folia; pause, section hotspots and any form controls
@@ -112,14 +116,18 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
             const existing=nodes.find(item=>item.id===node.id);if(existing)existing.icon=node.icon;else nodes.push(node);return node.id;
         }):[];
         const excludedLayout = [...excludedSetForLayout(source,header,titleNode),...(modal?[modal]:[]),...(back&&navigationButton(back)?[back]:[])];
+        const layoutIndex=new Map<string,NativeSettingsFlowNode>();
+        for(const node of nodes)if(!layoutIndex.has(node.id))layoutIndex.set(node.id,node);
         const layout = scoped
-            ? { id: `catalog:${key}`, kind: 'column' as const, style: scopedSettingsPageStyle, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true,focusElement,displayed,readControl)) }
-            : captureSettingsPageLayout(source,nodes,actions,excludedLayout,false,focusElement,displayed,readControl);
+            ? { id: `catalog:${key}`, kind: 'column' as const, style: scopedSettingsPageStyle, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true,focusElement,displayed,readControl,bindPreview,layoutIndex)) }
+            : captureSettingsPageLayout(source,nodes,actions,excludedLayout,false,focusElement,displayed,readControl,bindPreview,layoutIndex);
         if(modalPage)layout.style={gap:layout.style?.gap,padding:[0,0,0,0]};
         return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}`, title, nodes, layout, headerActions, backPreview:source.dataset.nativeInternalBack!=='true' };
     };
     const flow = read(active);
-    if (modal) { modal.dataset.nativeSettingsPortal = 'true'; modal.dataset.nativePage = 'true'; flow.modal = read(modal, true); }
+    if(modal)flow.modal=read(modal,true);
+    if(modal){if(modal.dataset.nativeSettingsPortal!=='true')modal.dataset.nativeSettingsPortal='true';if(modal.dataset.nativePage!=='true')modal.dataset.nativePage='true';}
+    previews.forEach((id,element)=>bindSemanticPreview(element,id,actions));
     if (!actions.back) actions.back = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     if (!actions.dismiss) actions.dismiss = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     return { document: { paints: [], controls: [], areas: [], live: [], flow } satisfies NativeSettingsDocument, actions };

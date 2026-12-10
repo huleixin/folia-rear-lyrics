@@ -11,11 +11,13 @@ import { absolutePageImage } from './nativePages';
 const excluded='script,style,[hidden],[data-native-decoration]';
 export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSettingsFlowNode[],actions:PageActions,skip:Element[]=[],includeRoot=false,focusElement:Element|null=null,
     displayed=(element:Element)=>getComputedStyle(element).display!=='none',
-    readControl=(element:HTMLElement)=>semanticControl(element,actions)):SettingsLayoutNode {
+    readControl=(element:HTMLElement)=>semanticControl(element,actions),
+    bindPreview=(element:HTMLElement,id:string)=>bindSemanticPreview(element,id,actions),
+    sharedIndex?:Map<string,NativeSettingsFlowNode>):SettingsLayoutNode {
     let sequence=0;
     const excludedSet=new Set(skip);
-    const byId=new Map<string,NativeSettingsFlowNode>();
-    for(const node of nodes)if(!byId.has(node.id))byId.set(node.id,node);
+    const byId=sharedIndex??new Map<string,NativeSettingsFlowNode>();
+    if(!sharedIndex)for(const node of nodes)if(!byId.has(node.id))byId.set(node.id,node);
     const append=(node:NativeSettingsFlowNode)=>{nodes.push(node);byId.set(node.id,node);return node;};
     const styleOf=(element:Element,token=element.getAttribute('data-settings-style')):SettingsLayoutStyle=>{
         if(!token)return {};
@@ -57,7 +59,7 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
             if(!byId.has(id))append(element.dataset.previewDrag==='true'
                 ? {id,kind:'preview',title:'',min:160,inputType:'preview-drag'}
                 : {id,kind:'preview',title:'',min:style.preview==='offset'?132:240});
-            bindSemanticPreview(element,id,actions);
+            bindPreview(element,id);
             const controls=[...element.querySelectorAll<HTMLElement>(settingControlSelector)].map(control=>addControl(control,{width:40,height:40,...styleOf(control),overlay:control.getAttribute('data-settings-overlay')??'pause'}));
             // Preview controls keep their original overlay placement, declared independently
             // from Folia's live pixels. The native renderer owns the surrounding layout.

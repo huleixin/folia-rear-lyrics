@@ -7,6 +7,12 @@ import org.json.JSONObject;
 /** Bounded opt-in app-frame evidence; budget overruns are not physical display jank. */
 final class FrameWindowStats {
     private static final int CAPACITY = 4096;
+    // Full-session duration distribution uses fixed-width 1 ms bins (plus overflow),
+    // never a growing per-frame list. Recent-window percentiles remain exact.
+    private static final int SESSION_HIST_MAX_MS = 2000;
+    private final long[] sessionHistogram = new long[SESSION_HIST_MAX_MS + 2];
+    private double sessionDurationNs;
+    private long sessionMaxNs, sessionCadenceSevere;
     private final long[] total = new long[CAPACITY], budget = new long[CAPACITY],
         layout = new long[CAPACITY], draw = new long[CAPACITY], cadence = new long[CAPACITY];
     private int cursor, size;
@@ -15,12 +21,39 @@ final class FrameWindowStats {
         invalidClockDeadlines, extendedDeadlines, extendedLate, uncorrelatedFrames;
     private long extendedWithinCadenceAfterVsync, extendedBeyondCadenceAfterVsync, sessionCadenceFrames, sessionBeyondCadence;
     private long largestRawDeadline, largestRawDeadlineVsyncId, largestRawDeadlineRefresh, largestRawDeadlineVsyncDelay;
-    private long lastVsync, lastDuration, lastIntended, lastTimeline, lastLayout, lastDraw, lastDeadline;
+    private static final int IDENTITY_CAPACITY=32;
+    private final long[][] identities = new long[IDENTITY_CAPACITY][7];
+    private int identityCursor, identityCount;
+    private long firstIntendedNs=Long.MAX_VALUE, lastIntendedNs;
+    private long sharedVsyncSubmissions;
+    private boolean duplicate(long vsync,long intended,long timeline,long duration,long layout,long draw,long deadline) {
+        if(vsync<=0)return false;
+        boolean shared=false;
+        for(int i=0;i<identityCount;i++){
+            long[] r=identities[i];
+            if(r[0]!=vsync)continue;
+            shared=true;
+            if(r[1]==intended&&r[2]==timeline&&r[3]==duration&&r[4]==layout&&r[5]==draw&&r[6]==deadline)return true;
+        }
+        if(shared)sharedVsyncSubmissions++;
+        long[] r=identities[identityCursor];r[0]=vsync;r[1]=intended;r[2]=timeline;r[3]=duration;r[4]=layout;r[5]=draw;r[6]=deadline;
+        identityCursor=(identityCursor+1)%IDENTITY_CAPACITY;identityCount=Math.min(IDENTITY_CAPACITY,identityCount+1);
+        return false;
+    }
 
     static long usableDeadline(long systemDeadline, long interval) {
         // A deadline several display cycles away is not comparable to ordinary
         // per-window scheduling. Preserve the frame, but keep it out of that denominator.
         return systemDeadline > 0 && interval > 0 && systemDeadline <= 4 * interval ? systemDeadline : 0;
+    }
+
+    static boolean clockValid(long intended,long vsync,long callback) {
+        return intended > 0 && vsync >= intended && vsync <= callback;
+    }
+
+    static long validatedDeadline(long raw,long interval,boolean supported,long intended,long vsync,long callback) {
+        return supported && clockValid(intended,vsync,callback) && raw <= Long.MAX_VALUE-intended
+            ? usableDeadline(raw, interval) : 0;
     }
 
     synchronized void add(long duration, long deadline, int dropped, long layoutNs, long drawNs) {
@@ -39,14 +72,14 @@ final class FrameWindowStats {
 
     synchronized void attach() {
         attachments++;
-        lastVsync = 0;
+        identityCursor=identityCount=0;
     }
 
     synchronized boolean add(long duration, long rawDeadline, int dropped, long layoutNs, long drawNs,
                              long vsyncNs, long interval, boolean deadlineSupported,
                              long intendedNs, long timelineId, long callbackNs) {
-        final boolean clockValid = intendedNs > 0 && vsyncNs >= intendedNs && vsyncNs <= callbackNs;
-        final long budget = clockValid ? usableDeadline(rawDeadline, interval) : 0;
+        final boolean clockValid = clockValid(intendedNs, vsyncNs, callbackNs);
+        final long budget = validatedDeadline(rawDeadline, interval, deadlineSupported, intendedNs, vsyncNs, callbackNs);
         return add(duration, rawDeadline, dropped, layoutNs, drawNs, vsyncNs, interval, rawDeadline > 0 && budget == 0,
             intendedNs, timelineId, deadlineSupported, clockValid);
     }
@@ -58,12 +91,12 @@ final class FrameWindowStats {
         lost += Math.max(0, dropped);
         if (duration < 0) { invalidDuration++; return false; }
         // A VSync timestamp alone can be shared by multiple rendering submissions.
-        if (vsyncNs > 0 && vsyncNs == lastVsync && intendedNs == lastIntended && timelineId == lastTimeline
-            && duration == lastDuration && layoutNs == lastLayout && drawNs == lastDraw && rawDeadline == lastDeadline) {
+        if (duplicate(vsyncNs,intendedNs,timelineId,duration,layoutNs,drawNs,rawDeadline)) {
             duplicateReports++; return false;
         }
-        lastVsync = vsyncNs; lastDuration = duration; lastIntended = intendedNs; lastTimeline = timelineId;
-        lastLayout = layoutNs; lastDraw = drawNs; lastDeadline = rawDeadline;
+        if(clockValid&&intendedNs>0){
+            firstIntendedNs=Math.min(firstIntendedNs,intendedNs);lastIntendedNs=Math.max(lastIntendedNs,intendedNs);
+        }
         if (rejected) rejectedDeadline++;
         if (!clockValid) uncorrelatedFrames++;
         if (!deadlineSupported) unsupportedDeadlines++;
@@ -83,7 +116,7 @@ final class FrameWindowStats {
             largestRawDeadlineRefresh = interval;
             largestRawDeadlineVsyncDelay = clockValid ? vsyncNs - intendedNs : -1;
         }
-        final long deadline = rejected ? 0 : Math.max(0, rawDeadline);
+        final long deadline = rejected || !deadlineSupported || !clockValid ? 0 : Math.max(0, rawDeadline);
         if (deadline > 0) {
             sessionBudgetFrames++;
             if (duration > deadline) sessionLate++;
@@ -92,7 +125,12 @@ final class FrameWindowStats {
         if (interval > 0) {
             sessionCadenceFrames++;
             if (duration > interval) sessionBeyondCadence++;
+            if (duration > interval * 2) sessionCadenceSevere++;
         }
+        sessionDurationNs += duration;
+        sessionMaxNs = Math.max(sessionMaxNs, duration);
+        final long ceilMs = duration / 1_000_000L + (duration % 1_000_000L == 0 ? 0 : 1);
+        sessionHistogram[(int)Math.min(SESSION_HIST_MAX_MS + 1L, ceilMs)]++;
         total[cursor] = duration; budget[cursor] = deadline;
         layout[cursor] = Math.max(0, layoutNs); draw[cursor] = Math.max(0, drawNs);
         cadence[cursor] = interval;
@@ -107,7 +145,7 @@ final class FrameWindowStats {
             double sum = 0, layoutSum = 0, drawSum = 0;
             int over = 0, severe = 0;
             long minBudget = Long.MAX_VALUE, maxBudget = 0;
-            int budgetFrames = 0, cadenceFrames = 0, cadenceOver = 0;
+            int budgetFrames = 0, cadenceFrames = 0, cadenceOver = 0, cadenceSevere = 0;
             for (int i = 0; i < size; i++) {
                 sum += total[i]; layoutSum += layout[i]; drawSum += draw[i];
                 if (budget[i] > 0) {
@@ -119,12 +157,15 @@ final class FrameWindowStats {
                 if (cadence[i] > 0) {
                     cadenceFrames++;
                     if (total[i] > cadence[i]) cadenceOver++;
+                    if (total[i] > cadence[i] * 2) cadenceSevere++;
                 }
             }
             result.put("observedFrames", observed).put("retainedFrames", size).put("capacity", CAPACITY)
-                .put("callbackReportsLost", lost).put("completeWindow", observed <= CAPACITY && lost == 0)
+                .put("callbackReportsLost", lost).put("completeWindow", observed > 0 && observed <= CAPACITY && lost == 0 && invalidDuration == 0)
                 .put("invalidDurationReports", invalidDuration).put("duplicateReports", duplicateReports)
                 .put("callbackReports", callbacks).put("listenerAttachments", attachments)
+                .put("sharedVsyncSubmissions",sharedVsyncSubmissions)
+                .put("observedIntendedVsyncSpanMs",firstIntendedNs==Long.MAX_VALUE?JSONObject.NULL:(lastIntendedNs-firstIntendedNs)/1e6)
                 .put("uncorrelatedFrames", uncorrelatedFrames)
                 .put("rejectedSystemDeadlines", rejectedDeadline)
                 .put("unsupportedSystemDeadlines", unsupportedDeadlines).put("missingSystemDeadlines", missingDeadlines)
@@ -136,18 +177,31 @@ final class FrameWindowStats {
                 .put("rawDeadlineMaxTimelineId", largestRawDeadlineVsyncId <= 0 ? JSONObject.NULL : largestRawDeadlineVsyncId)
                 .put("rawDeadlineMaxDisplayIntervalMs", largestRawDeadlineRefresh <= 0 ? JSONObject.NULL : largestRawDeadlineRefresh / 1e6)
                 .put("rawDeadlineMaxVsyncDelayMs", largestRawDeadlineVsyncDelay < 0 || largestRawDeadline == 0 ? JSONObject.NULL : largestRawDeadlineVsyncDelay / 1e6)
-                .put("sessionBudgetFrames", sessionBudgetFrames).put("sessionDeadlineOverruns", sessionLate)
+                .put("sessionBudgetFrames", sessionBudgetFrames).put("sessionDeadlineOverruns", sessionBudgetFrames==0?JSONObject.NULL:sessionLate)
+                .put("sessionDeadlineOverrunRatio",sessionBudgetFrames==0?JSONObject.NULL:(double)sessionLate/sessionBudgetFrames)
                 .put("sessionBudgetCoverage", observed == 0 ? JSONObject.NULL : (double) sessionBudgetFrames / observed)
                 .put("recentBudgetCoverage", size == 0 ? JSONObject.NULL : (double) budgetFrames / size)
-                .put("sessionOverTwoDeadlines", sessionSevere)
+                .put("sessionOverTwoDeadlines", sessionBudgetFrames==0?JSONObject.NULL:sessionSevere)
                 .put("recentBudgetFrames", budgetFrames).put("recentCadenceFrames", cadenceFrames)
-                .put("recentBeyondDisplayInterval", cadenceOver)
-                .put("sessionCadenceFrames", sessionCadenceFrames).put("sessionBeyondDisplayInterval", sessionBeyondCadence)
+                .put("recentBeyondDisplayInterval", cadenceFrames==0?JSONObject.NULL:cadenceOver)
+                .put("recentBeyondTwoDisplayIntervals",cadenceFrames==0?JSONObject.NULL:cadenceSevere)
+                .put("sessionCadenceFrames", sessionCadenceFrames).put("sessionBeyondDisplayInterval", sessionCadenceFrames==0?JSONObject.NULL:sessionBeyondCadence)
+                .put("sessionBeyondTwoDisplayIntervals",sessionCadenceFrames==0?JSONObject.NULL:sessionCadenceSevere)
+                .put("sessionCadenceCoverage", observed==0?JSONObject.NULL:(double)sessionCadenceFrames/observed)
+                .put("recentCadenceCoverage", size==0?JSONObject.NULL:(double)cadenceFrames/size)
+                .put("sessionBeyondDisplayIntervalRatio",sessionCadenceFrames==0?JSONObject.NULL:(double)sessionBeyondCadence/sessionCadenceFrames)
+                .put("recentBudgetEvidence",size==0?"unsampled":budgetFrames==0?"unavailable":budgetFrames<size?"partial":"complete")
                 .put("recentBeyondDisplayIntervalRatio", cadenceFrames == 0 ? JSONObject.NULL : (double) cadenceOver / cadenceFrames)
                 .put("budgetEvidence", observed == 0 ? "unsampled"
                     : sessionBudgetFrames == 0 ? "unavailable" : sessionBudgetFrames < observed ? "partial" : "complete")
-                .put("budgetOverruns", over).put("overTwoBudgets", severe)
+                .put("budgetOverruns", budgetFrames==0?JSONObject.NULL:over).put("overTwoBudgets", budgetFrames==0?JSONObject.NULL:severe)
                 .put("budgetOverrunRatio", budgetFrames == 0 ? JSONObject.NULL : (double) over / budgetFrames)
+                .put("sessionMeanMs", observed==0?JSONObject.NULL:sessionDurationNs/observed/1e6)
+                .put("sessionMaxMs", observed==0?JSONObject.NULL:sessionMaxNs/1e6)
+                .put("sessionP50MsUpperBound",sessionPercentile(.50)).put("sessionP90MsUpperBound",sessionPercentile(.90))
+                .put("sessionP95MsUpperBound",sessionPercentile(.95)).put("sessionP99MsUpperBound",sessionPercentile(.99))
+                .put("sessionDurationOver2000MsCount",sessionHistogram[SESSION_HIST_MAX_MS+1])
+                .put("sessionPercentileScope","Full recording observed app frames, upper bound of 1ms buckets; null if no data or quantile exceeds 2000ms. Overflow remains included in count, mean and max.")
                 .put("meanMs", size == 0 ? JSONObject.NULL : sum / size / 1e6)
                 .put("layoutMeasureMeanMs", size == 0 ? JSONObject.NULL : layoutSum / size / 1e6)
                 .put("drawMeanMs", size == 0 ? JSONObject.NULL : drawSum / size / 1e6)
@@ -156,9 +210,18 @@ final class FrameWindowStats {
                 .put("maxMs", size == 0 ? JSONObject.NULL : sorted[size - 1] / 1e6)
                 .put("budgetMinMs", budgetFrames == 0 ? JSONObject.NULL : minBudget / 1e6)
                 .put("budgetMaxMs", budgetFrames == 0 ? JSONObject.NULL : maxBudget / 1e6)
-                .put("scope", "recent completed app frames; nearest-rank percentiles; not display presentation");
+                .put("scope", "Recent completed app-frame duration percentiles; multiple submissions can share VSync. No physical FPS or screen presentation inferred.")
+                .put("deadlineScope","System DEADLINE duration valid only for comparable cadence and valid clocks; rejected extended values retained separately. Has no fallback disguised as system deadline.")
+                .put("cadenceScope","Completed app-frame TOTAL_DURATION > display period at sample; not missed vsync or physical jank.");
         } catch (Exception ignored) { }
         return result;
+    }
+
+    private Object sessionPercentile(double fraction) {
+        if(observed==0)return JSONObject.NULL;
+        long rank=(long)Math.ceil(observed*fraction), seen=0;
+        for(int ms=0;ms<=SESSION_HIST_MAX_MS;ms++)if((seen+=sessionHistogram[ms])>=rank)return ms;
+        return JSONObject.NULL;
     }
 
     private static Object percentile(long[] sorted, double fraction) {

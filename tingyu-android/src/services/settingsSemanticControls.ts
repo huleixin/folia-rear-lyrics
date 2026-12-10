@@ -15,8 +15,33 @@ export function settingId(element: Element) {
 export const settingText = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 export const settingControlSelector = 'button,a[href],summary,input:not([type="hidden"]),textarea,select,[role="button"],[role="switch"],[role="checkbox"],[role="tab"],[role="option"],[data-native-ruler],[data-native-color],[data-native-order],[data-native-multi]';
 
+const unlabeledContentSelector = `${settingControlSelector},svg,[data-native-live]`;
+const preferredLabelSelector = '[class*="font-medium"],[class*="font-semibold"],h4';
+
+/** Read the same copy as the historical clone/remove/query path, without cloning
+ * potentially huge hidden settings subtrees. Skip the same descendants in document order. */
+export function createSemanticLabelLookup(onWalk?:()=>void) {
+    const cache = new WeakMap<HTMLElement,string>();
+    return (parent:HTMLElement):string=>{
+        const cached=cache.get(parent);if(cached!==undefined)return cached;
+        onWalk?.();
+        const all:string[]=[],preferred:string[]=[];
+        let preferredFound=false;
+        const visit=(node:Node,insidePreferred:boolean)=>{
+            if(node instanceof Text){all.push(node.data);if(insidePreferred)preferred.push(node.data);return;}
+            if(!(node instanceof Element)||node.matches(unlabeledContentSelector))return;
+            const active=insidePreferred||(!preferredFound&&node.matches(preferredLabelSelector));
+            if(active)preferredFound=true;
+            for(const child of node.childNodes)visit(child,active);
+        };
+        for(const child of parent.childNodes)visit(child,false);
+        const result=(preferredFound?preferred:all).join('').replace(/\s+/g,' ').trim();
+        cache.set(parent,result);return result;
+    };
+}
+
 /** Derive a label from accessible names and the nearest form row, without CSS or geometry. */
-function labelFor(element: HTMLElement) {
+function labelFor(element: HTMLElement, fallbackLabel:ReturnType<typeof createSemanticLabelLookup>) {
     const explicit = element.getAttribute('aria-label') || element.getAttribute('title');
     if (explicit) return explicit;
     const labelled = element.getAttribute('aria-labelledby')?.split(/\s+/).map(id => settingText(document.getElementById(id))).filter(Boolean).join(' ');
@@ -32,15 +57,13 @@ function labelFor(element: HTMLElement) {
     if (row) return settingText(row.querySelector('[data-settings-title]'));
     let parent = element.parentElement;
     for (let depth = 0; parent && depth < 4; depth++, parent = parent.parentElement) {
-        const copy = parent.cloneNode(true) as HTMLElement;
-        copy.querySelectorAll(`${settingControlSelector},svg,[data-native-live]`).forEach(node => node.remove());
-        const text = settingText(copy.querySelector('[class*="font-medium"],[class*="font-semibold"],h4') ?? copy);
+        const text = fallbackLabel(parent);
         if (text) return text;
     }
     return element.getAttribute('placeholder') || element.querySelector('svg')?.getAttribute('class')?.replace(/.*lucide-([\w-]+).*/, '$1') || '…';
 }
 
-export function semanticControl(element: HTMLElement, actions: PageActions): NativeSettingsFlowNode {
+export function semanticControl(element: HTMLElement, actions: PageActions, fallbackLabel=createSemanticLabelLookup()): NativeSettingsFlowNode {
     const id = settingId(element), input = element as HTMLInputElement;
     const isInput = element.matches('input,textarea,select');
     const type = input.type;
@@ -67,7 +90,7 @@ export function semanticControl(element: HTMLElement, actions: PageActions): Nat
     const disabled = element.matches(':disabled,[aria-disabled="true"]') || Boolean(element.closest('[inert],[data-settings-disabled="true"]'));
     const row = element.closest('[data-settings-row]');
     const node: NativeSettingsFlowNode = {
-        id, kind, title: labelFor(element), value, disabled, options,
+        id, kind, title: labelFor(element,fallbackLabel), value, disabled, options,
         hint: row ? [...row.querySelectorAll('[data-settings-description],[data-settings-note]')].map(settingText).filter(Boolean).join('\n') : undefined,
         min: number(ruler ? element.getAttribute('aria-valuemin') : input.min, 0),
         max: number(ruler ? element.getAttribute('aria-valuemax') : input.max, 100),

@@ -1,4 +1,4 @@
-import { useLayoutEffect,useState,type RefObject } from 'react';
+import { useLayoutEffect,useMemo,useState,type RefObject } from 'react';
 import { isVisualOnlyStyleMutation } from '../utils/nativeSettingsMutations';
 import { NATIVE_FIRST } from '../services/nativePages';
 import { captureSemanticSettings, settingsPortalSelector } from '../services/nativeSettingsSemantic';
@@ -9,6 +9,7 @@ import type { PageActions } from '../types/nativePages';
 import { flushNativeShellRoute } from '../services/nativeShellCommit';
 import { dispatchSettingsSplitAction } from '../components/modal/settings/settingsSplitNavigation';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
+import { resolveSettingsOverlayBacking,isTabletSettingsDualPane } from '../utils/nativeShellState';
 import { equalNativeData } from '../utils/nativePacketData';
 import { navigationDetail, navigationDiagnosticsEnabled, recordPerformanceWork } from '../services/navigationTiming';
 
@@ -59,13 +60,15 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
     const hasFlow=Boolean(flow);
     useLayoutEffect(()=>{
         const element=root.current;if(!NATIVE_FIRST||!enabled||!element)return;
-        element.dataset.nativePage='true';
+        if(element.dataset.nativePage!=='true')element.dataset.nativePage='true';
         if(hasFlow){
             // 语义化页：DOM 不参与排版，也不该留下"文档根"标记（否则 CSS 会把它保持在
             // 可测量/可绘制状态，等于白留一棵可见的旧页面在原生页后面）。
             delete element.dataset.nativeDocumentRoot;
+            delete element.dataset.nativeSemanticRoot;
             delete element.dataset.nativeSettingsKey;
             delete window.document.documentElement.dataset.nativeSettingsDocument;
+            delete window.document.documentElement.dataset.nativeSettingsSemantic;
             flushNativeShellRoute();
             return;
         }
@@ -76,8 +79,15 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
         window.document.documentElement.dataset.nativeSettingsDocument='true';
         window.document.documentElement.dataset.nativeSettingsSemantic='true';
         let timer=0,disposed=false,last:typeof snapshot;
+        const routedDocument=key.includes(':destination:');
         const capture=()=>{
-            timer=0;if(disposed)return;
+            timer=0;if(disposed||!element.isConnected)return;
+            // The store destination moves before React retires the previous
+            // editor. Never walk or publish a pending retired form.
+            if(routedDocument){
+                const target=resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState,isTabletSettingsDualPane()).pageTarget;
+                if(!target||!(`settings:document:${key}`).startsWith(target))return;
+            }
             const started=navigationDiagnosticsEnabled()?performance.now():undefined;
             const current=captureSemanticSettings(element,key,title,scopes,catalogTitle,focusScope);
             const captured=started===undefined?undefined:performance.now();
@@ -98,6 +108,9 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
         const schedule=()=>{if(!timer)timer=window.setTimeout(capture,48)};
         const mutation=new MutationObserver(records=>{if(records.some(record=>{
             const target=record.target instanceof Element?record.target:record.target.parentElement;
+            // The observer may receive identical class/ownership values from
+            // React and preview binding. Such writes do not change the model.
+            if(record.type==='attributes'&&record.oldValue===target?.getAttribute(record.attributeName??''))return false;
             // Reject preview animation traffic before parsing inline styles or walking portals.
             if(target?.closest('[data-native-live]'))return record.type==='attributes'
                 && Boolean(target.closest('button,input,select,textarea'))
@@ -106,7 +119,7 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
             return !(record.type==='attributes'&&record.attributeName==='style'&&isVisualOnlyStyleMutation(record.oldValue,target?.getAttribute('style')??null));
         }))schedule()});
         const formObservation:MutationObserverInit={subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-            attributeFilter:['class','style','hidden','aria-hidden','value','checked','disabled','aria-label','aria-checked','aria-pressed','aria-selected','aria-expanded','open','data-native-value','data-native-options','data-native-color','data-native-order']};
+            attributeFilter:['class','style','hidden','aria-hidden','value','checked','disabled','aria-label','aria-checked','aria-pressed','aria-selected','aria-expanded','open','data-native-value','data-native-options','data-native-color','data-native-order','data-native-multi','data-native-order-labels','data-native-order-subtitles','data-settings-style','data-settings-layout','data-settings-disabled','data-settings-swatch','aria-valuenow','aria-valuemin','aria-valuemax','title','aria-labelledby','aria-disabled','src','alt','placeholder','min','max','step']};
         const observeForms=()=>{
             mutation.disconnect();
             mutation.observe(element,formObservation);
@@ -131,7 +144,10 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
         if (window.document.fonts && window.document.fonts.status !== 'loaded') {
             window.document.fonts.ready.then(()=>{if(!disposed)schedule()});
         }
-        capture();
+        // Route packets are already committed by the layout effect. Defer only
+        // actual SettingsModal semantic destinations by one cancellable task,
+        // not a frame delay, so their hidden form walk cannot block the commit.
+        if(routedDocument)timer=window.setTimeout(capture,0);else capture();
         return()=>{disposed=true;clearTimeout(timer);mutation.disconnect();portalMounts.disconnect();clearSemanticPreviews();
             element.removeEventListener('input',schedule);element.removeEventListener('change',schedule);
             window.document.removeEventListener('tingyu-native-form-scroll',schedule);
@@ -163,6 +179,7 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
     }
     const handlers:PageActions=flow?{...flowHandlers,...baseActions}:(snapshot?.key===key?snapshot.actions:baseActions);
     // 显式模型与表单投影模型都只有 flow；后者使用当前页面的 snapshot。
-    const document=flow?flowOnlyDocument(flow):(snapshot?.key===key?snapshot.document:undefined);
-    useNativePage(root,'settings',NATIVE_FIRST&&enabled,document?{key:`settings:document:${key}`,title,sections:[],document}:null,handlers);
+    const document=useMemo(()=>flow?flowOnlyDocument(flow):(snapshot?.key===key?snapshot.document:undefined),[flow,snapshot,key]);
+    const model=useMemo(()=>document?{key:`settings:document:${key}`,title,sections:[],document}:null,[key,title,document]);
+    useNativePage(root,'settings',NATIVE_FIRST&&enabled,model,handlers);
 }

@@ -570,6 +570,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private var browsingFooter by mutableStateOf(NativeFooterRoute())
     private var settingsFromStage by mutableStateOf(false)
     private val routeFence=NativeRouteFence()
+    private var requestedShellTicket:NativeRouteTicket?=null
+    private var completedShellTicket:NativeRouteTicket?=null
+    // A pending Chromium visual-state request has its own exactly-once bridge reply.
+    private var pendingVisualShell:Pair<NativeRouteTicket,((ShellCommitAck)->Unit)>?=null
     private var settingsHandoff by mutableStateOf<StageSettingsHandoff?>(null)
     private var settingsDrawHandoff by mutableStateOf<StageSettingsHandoff?>(null)
     private var handoffFooter by mutableStateOf<ChromeSurface?>(null)
@@ -628,35 +632,61 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         web.invalidate()
     }
     fun bootstrap() { NativeArtworkCache.install(web.context);if(host==null)attach();syncWebBackground() }
-    fun shell(value:JSONObject,complete:(()->Unit)?=null) {
+    fun shell(value:JSONObject,complete:((ShellCommitAck)->Unit)?=null, ingressCurrent:()->Boolean={true}) {
+        val next=value.optString("route","home")
+        require(next in setOf("home","collection","search","settings","stage","web"))
+        if(!ingressCurrent()){complete?.invoke(ShellCommitAck(false,true,"superseded"));return}
         val generation=value.optLong("generation");val revision=value.optLong("revision")
-        val ticket=routeFence.request(generation,revision)?:run{complete?.invoke();return}
+        val ticket=routeFence.request(generation,revision)
+        if(ticket==null){complete?.invoke(ShellCommitAck(false,true,"superseded"));return}
+        val current={routeFence.current(ticket)&&ingressCurrent()}
+        if(requestedShellTicket==ticket) {
+            val committed=completedShellTicket==ticket
+            complete?.invoke(ShellCommitAck(committed,false,if(committed)"duplicate-committed"else"duplicate-pending"))
+            return
+        }
+        requestedShellTicket=ticket
+        val finish:(ShellCommitAck)->Unit={ result ->
+            val ack=if(result.committed&&!current())result.copy(committed=false,superseded=true,commitReason="superseded")else result
+            if(ack.committed)completedShellTicket=ticket
+            complete?.invoke(ack)
+        }
+        pendingVisualShell?.second?.invoke(ShellCommitAck(false,true,"superseded"))
+        pendingVisualShell=null
         if (!value.optBoolean("stageDisplayActive")) {
             stageDisplayActive=false
             (web.context as? io.github.huleixin.tingyu.MainActivity)?.setLyricStageBarsVisible(false)
         }
-        if(settingsHandoff?.updateWaitingRoute(value,complete)==true)return
+        if(settingsHandoff?.updateWaitingRoute(value,finish,current)==true)return
+        val awaitingDraw=settingsDrawHandoff
+        if(awaitingDraw?.updateDrawRoute(value,finish,current)==true) {
+            // The target document is already native; do not request another model or release
+            // the old WebView backing. A fresh draw acknowledges this shell-only revision.
+            awaitingDraw.applyHost { commitShell(value) }
+            host?.invalidate()
+            return
+        }
         val awaitingSettingsDraw=settingsHandoff!=null||settingsDrawHandoff!=null
-        settingsHandoff?.complete()
-        settingsDrawHandoff?.complete()
+        settingsHandoff?.cancel()
+        settingsDrawHandoff?.cancel()
         settingsHandoff=null
         settingsDrawHandoff=null
         stageEntryRequest++
-        val next=value.optString("route","home")
-        require(next in setOf("home","collection","search","settings","stage","web"))
         settingsHandoffFailed=false
         if(needsStageSettingsHandoff(destination,stageVisible,next,awaitingSettingsDraw)) {
-            val pending=StageSettingsHandoff(value,complete)
+            val pending=StageSettingsHandoff(value,finish,current)
             settingsHandoff=pending
             if(handoffFooter==null)handoffFooter=surfaces["stage"]
-            // 先请求目标模型。shell 的完成回执也等到交接，WebView 不会先撤掉舞台底色。
+            // Keep the real source visible until the exact destination document has drawn.
             pageListener?.onAction("settings","","","__refresh","stage-handoff",0.0)
             web.postDelayed({
-                if(settingsHandoff===pending) {
-                    androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                        settingsHandoff=null;handoffFooter=null
-                        settingsDrawHandoff=pending
-                        commitShell(pending.shell);presented=null;settingsHandoffFailed=true
+                if(settingsHandoff===pending&&pending.isCurrent()) {
+                    pending.applyHost {
+                        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                            settingsHandoff=null;handoffFooter=null
+                            settingsDrawHandoff=pending
+                            commitShell(pending.shell);presented=null;settingsHandoffFailed=true
+                        }
                     }
                 }
             },1500)
@@ -664,19 +694,36 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         handoffFooter=null
         val nativeMinimalReady=minimalPlayerEnabled()&&value.optString("playerPresentation")=="minimal"&&minimal.bridgeLive()&&!minimal.state.value.controls.detour
-        // 第 16 轮：极简入场不再等 Chromium 的 visualStateCallback。进来的页面是一整块
-        // 不透明的原生图层，Chromium 那边画什么都被盖住；这一等就是真机上点击后
-        // 100~200ms 的死等（录屏 f17→f21）。WebView 回退和经典舞台入场仍照旧等待。
+        // Compose minimal owns opaque pixels immediately. Only the existing WebView visual-state
+        // handoff holds its outgoing native page; no changes to motion duration or geometry.
         val minimalComposeEntry=minimalPlayerEnabled()&&value.optString("playerPresentation")=="minimal"
         if(next=="stage"&&destination!="stage"&&!nativeMinimalReady&&!minimalComposeEntry) {
             pendingStageEntry=true
-            // The JS DOM commit precedes this request. Keep the outgoing native page in
-            // place until Chromium can draw that commit, instead of exposing its old frame.
+            val pending=Pair(ticket,finish)
+            pendingVisualShell=pending
+            // The JS DOM commit precedes this request. A scheduled visual callback is not a
+            // committed route. Reply when that callback actually applies the latest shell.
             web.postVisualStateCallback(revision,object:WebView.VisualStateCallback(){
-                override fun onComplete(requestId:Long){if(routeFence.current(ticket))commitShell(value)}
+                override fun onComplete(requestId:Long) {
+                    if(pendingVisualShell!==pending)return
+                    pendingVisualShell=null
+                    if(current()) {
+                        try { finish(applyShell(value,"visual-state-commit")) }
+                        catch (error:Exception) {
+                            pendingStageEntry=false
+                            android.util.Log.w("TingyuNavigation","Native stage visual-state commit failed",error)
+                            finish(ShellCommitAck(false,false,"commit-failed"))
+                        }
+                    } else finish(ShellCommitAck(false,true,"superseded"))
+                }
             })
-        } else commitShell(value)
-        complete?.invoke()
+        } else finish(applyShell(value,"host-applied"))
+    }
+    private fun applyShell(value:JSONObject,reason:String):ShellCommitAck {
+        val trace=value.optBoolean("performanceTrace")
+        val start=if(trace)System.nanoTime()else 0L
+        commitShell(value)
+        return ShellCommitAck(true,false,reason,if(trace)(System.nanoTime()-start).coerceAtLeast(0L)/1_000_000.0 else null)
     }
     private fun commitShell(value:JSONObject) {
         navigationTrace("route-native-commit")
@@ -831,12 +878,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         if(next.enabled&&host==null)attach()
         val pending=settingsHandoff
         if(pending!=null&&pending.accepts(next,value.navigation)) {
-            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                retained.update(next);pages[next.id]=next;pageNavigations[next.id]=value.navigation
-                cache.commit(value.cache)
-                settingsHandoff=null;handoffFooter=null
-                settingsDrawHandoff=pending
-                commitShell(pending.shell);presented=next
+            pending.applyHost {
+                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                    retained.update(next);pages[next.id]=next;pageNavigations[next.id]=value.navigation
+                    cache.commit(value.cache)
+                    settingsHandoff=null;handoffFooter=null
+                    settingsDrawHandoff=pending
+                    commitShell(pending.shell);presented=next
+                }
             }
             navigationTrace("page-native-commit:${next.id}")
             refreshPerformanceSurface()
@@ -852,6 +901,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // Do not poison retained geometry with an enabled packet from a route being
         // retired (e.g. the home DOM acquiring the stage's safe-area coordinates).
         val padLibrarySidecar=PadWindow(web.width/web.resources.displayMetrics.density,web.height/web.resources.displayMetrics.density).splitPlayer && destination=="collection" && selectedTab==1 && next.id=="home" && next.key.startsWith("library:") && next.enabled && value.navigation==navigation
+        val prior=pages[next.id]
+        if(prior!=null&&prior.session==next.session&&prior.generation==next.generation&&prior.revision==next.revision&&
+            pageNavigations[next.id]==value.navigation&&(padLibrarySidecar||
+            pageBelongsToRoute(prior,destination,selectedTab,pageTarget,value.navigation,navigation))) {
+            reply(pageAcknowledgement(true,next.session,"duplicate-committed"));return
+        }
         if(padLibrarySidecar){
             pages[next.id]=next;pageNavigations[next.id]=value.navigation
             reply(pageAcknowledgement(true,next.session));return
@@ -927,13 +982,19 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         settingsTrace("panel-update", "panel" to next.id, "session" to next.session,
             "revision" to next.revision, "enabled" to next.enabled, "accepted" to accepted)
-        reply(status().put("accepted", accepted).put("session", next.session))
+        reply(pageAcknowledgement(accepted,next.session))
     }
     fun panelRemove(id: String, session: String) { panelHost.remove(id, session) }
     fun update(value: PreparedChromeSurface, reply: (JSONObject) -> Unit) {
         check(Build.VERSION.SDK_INT >= 24)
         val next = value.surface
-        if (!frameOrder.accept(next.id,next.session,next.generation,next.revision)) { reply(status().put("accepted",false)); return }
+        if (!frameOrder.accept(next.id,next.session,next.generation,next.revision)) {
+            reply(chromeAcknowledgement(false,next.session,false)); return
+        }
+        val prior=surfaces[next.id]
+        if(prior!=null&&prior.session==next.session&&prior.generation==next.generation&&prior.revision==next.revision) {
+            reply(chromeAcknowledgement(true,next.session,startupNavigation.selected!=null));return
+        }
         if (next.enabled && host == null) attach()
         val hadLive = liveChrome[next.id] == true
         surfaces[next.id] = next
@@ -947,7 +1008,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         clocks[next.id] = ChromeTimeline(next.position,next.duration,next.playing,SystemClock.elapsedRealtime())
         updates++
         cache.commit(value.cache)
-        reply(status().put("session",next.session).put("accepted",true).put("pendingNavigation",startupNavigation.selected!=null))
+        reply(chromeAcknowledgement(true,next.session,startupNavigation.selected!=null))
         if(next.enabled&&next.id=="nav"&&!next.disabled){
             NavigationTiming.mark("nav-live-surface-accepted")
             val pending=startupNavigation.take()
@@ -1995,7 +2056,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 val pending=settingsDrawHandoff
                                 if(pending!=null&&destination=="settings") {
                                     pending.pageDrawn(original,presented,pageNavigations[shown.id]?:"") { completion ->
-                                        web.post { if(settingsDrawHandoff===pending){settingsDrawHandoff=null;completion();navigationTrace("stage-settings-drawn")} }
+                                        web.post { if(settingsDrawHandoff===pending){completion();if(pending.finished){settingsDrawHandoff=null;navigationTrace("stage-settings-drawn")}} }
                                     }
                                 }
                             }
@@ -2670,9 +2731,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 modifier=Modifier.fillMaxSize().zIndex(1.5f).drawWithContent {
                     drawContent()
                     val pending=settingsDrawHandoff
-                    if(pending!=null&&settingsHandoffFailed)pending.afterDraw { completion ->
-                        web.post { if(settingsDrawHandoff===pending){settingsDrawHandoff=null;completion()} }
-                    }
+                    if(pending!=null&&settingsHandoffFailed)pending.afterDraw({ completion ->
+                        web.post { if(settingsDrawHandoff===pending){completion();if(pending.finished)settingsDrawHandoff=null} }
+                    },"settings-fallback-drawn")
                 },
                 onRetry={
                     pageFallback=false;settingsHandoffFailed=false
@@ -2760,8 +2821,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             )
     }
     fun destroy() {
-        settingsHandoff?.complete();settingsHandoff=null;handoffFooter=null
-        settingsDrawHandoff?.complete();settingsDrawHandoff=null
+        settingsHandoff?.cancel();settingsHandoff=null;handoffFooter=null
+        settingsDrawHandoff?.cancel();settingsDrawHandoff=null
+        pendingVisualShell?.second?.invoke(ShellCommitAck(false,true,"superseded"));pendingVisualShell=null
         if(nativeSettings?.kind == "announcements") io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).closeCenter(false)
         nativeSettings=null;nativeSettingsLayerHeld=false
         sleepMenuOpen=false;sleepMenuAnchor=null;minimalSleepAnchor=androidx.compose.ui.geometry.Rect.Zero

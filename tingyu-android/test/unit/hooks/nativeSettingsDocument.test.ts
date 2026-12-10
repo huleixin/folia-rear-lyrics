@@ -3,6 +3,8 @@ import {act,createElement as h,useRef} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {useNativeSettingsDocument} from '@/hooks/useNativeSettingsDocument';
+import {useSettingsModalStore} from '@/stores/useSettingsModalStore';
+import {resolveSettingsOverlayBacking,isTabletSettingsDualPane} from '@/utils/nativeShellState';
 
 // test/unit/hooks/nativeSettingsDocument.test.ts
 const state=vi.hoisted(()=>({capture:vi.fn(),models:[] as any[]}));
@@ -99,4 +101,36 @@ it('captures external portals without observing unrelated page text or styles',a
   await act(async()=>vi.advanceTimersByTimeAsync(48));
   expect(state.capture).toHaveBeenCalledTimes(4);
  } finally {other.remove();}
+});
+
+it('defers only routed SettingsModal capture and drops a retired destination before the first task',async()=>{
+ const store=useSettingsModalStore,prior=store.getState().settingsModalState;
+ const oldRoute={isOpen:true,initialTab:'options' as const,initialSubview:'visualizer' as const,initialVisualizerSection:'visualizer' as const,catalogScopes:['lyrics-animation']};
+ const newRoute={isOpen:true,initialTab:'options' as const,initialSubview:'appearance' as const};
+ const key=(route:typeof oldRoute|typeof newRoute)=>resolveSettingsOverlayBacking(route,isTabletSettingsDualPane()).pageTarget.slice('settings:document:'.length)+'editor:false';
+ try{
+   store.setState({settingsModalState:oldRoute});
+   await act(async()=>root.render(h(Probe,{pageKey:key(oldRoute)})));
+   expect(state.capture).not.toHaveBeenCalled();
+   store.setState({settingsModalState:newRoute});
+   await act(async()=>vi.advanceTimersByTimeAsync(0));
+   expect(state.capture).not.toHaveBeenCalled();
+   await act(async()=>root.render(h(Probe,{pageKey:key(newRoute)})));
+   await act(async()=>vi.advanceTimersByTimeAsync(0));
+   expect(state.capture).toHaveBeenCalledTimes(1);
+   expect(state.capture.mock.calls[0][1]).toBe(key(newRoute));
+ }finally{store.setState({settingsModalState:prior})}
+});
+it('ignores redundant attribute writes but still observes actual labels and slider bounds',async()=>{
+ await act(async()=>root.render(h(Probe)));
+ const button=host.querySelector('button')!;
+ await act(async()=>button.setAttribute('aria-label','设置'));
+ await act(async()=>vi.advanceTimersByTimeAsync(48));
+ expect(state.capture).toHaveBeenCalledTimes(2);
+ await act(async()=>{for(let i=0;i<80;i++)button.setAttribute('aria-label','设置');});
+ await act(async()=>vi.advanceTimersByTimeAsync(96));
+ expect(state.capture).toHaveBeenCalledTimes(2);
+ await act(async()=>button.setAttribute('title','新内容'));
+ await act(async()=>vi.advanceTimersByTimeAsync(48));
+ expect(state.capture).toHaveBeenCalledTimes(3);
 });

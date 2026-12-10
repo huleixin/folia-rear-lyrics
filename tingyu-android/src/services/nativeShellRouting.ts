@@ -96,11 +96,16 @@ export function installNativeShellRouting() {
         const bridgeStarted = navigationDiagnosticsEnabled() ? performance.timeOrigin + performance.now() : undefined;
         const packet = {generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
         void nativePages.shell(bridgeStarted === undefined ? packet : {...packet, performanceTrace:true}).then(trace=>{
+            const ack=trace||undefined;
+            const superseded=sent!==revision||ack?.superseded===true||ack?.committed===false;
             if(bridgeStarted!==undefined)navigationMark('shell-bridge-round-trip',bridgeStarted,undefined,{
                 correlationId:`${generation}:${sent}`, surface:performanceId, renderer:performanceRenderer, trace,
-                superseded:sent!==revision,
+                superseded,
             });
-            if(sent===revision)document.documentElement.dataset.nativeRoute=route;
+            // Old native implementations returned no disposition. Keep that
+            // compatibility, but a retired/uncommitted acknowledgement cannot
+            // move the Web ownership marker to its abandoned destination.
+            if(!superseded)document.documentElement.dataset.nativeRoute=route;
         }).catch(error=>console.warn('[NativeShell] Route update failed',error));
     };
     setNativeShellPublisher(publish);
@@ -131,9 +136,11 @@ export function installNativeShellRouting() {
     useSearchNavigationStore.subscribe((state, previous) => {
         if (state.isSearchOpen !== previous.isSearchOpen) scheduleNativeShellRoute();
     });
-    const observer=new MutationObserver(records=>{if(records.some(record=>record.type==='attributes'||[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&
+    const observer=new MutationObserver(records=>{if(records.some(record=>record.type==='attributes'
+        ? record.target instanceof Element&&record.oldValue!==record.target.getAttribute(record.attributeName??'')
+        : [...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&
         (node.matches('[data-folia-keyboard-window],[data-native-accounts-qr-modal]')||node.querySelector('[data-folia-keyboard-window],[data-native-accounts-qr-modal]')))))scheduleNativeShellRoute()});
-    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-folia-keyboard-window','data-native-page','data-native-chrome-overlay','data-native-accounts-qr-modal']});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-folia-keyboard-window','data-native-page','data-native-chrome-overlay','data-native-accounts-qr-modal']});
     window.addEventListener('resize', scheduleNativeShellRoute);
     publish();
 }

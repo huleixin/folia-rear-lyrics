@@ -6,6 +6,7 @@ import {
     resolveHarmonyAlternateText,
     resolveHarmonySnapshot,
     resolveHarmonySnapshotFromVocals,
+    createHarmonySnapshotResolver,
 } from '@/components/visualizer/harmonyRuntime';
 
 // test/unit/visualizer/harmonyRuntime.test.ts
@@ -83,5 +84,27 @@ describe('harmony runtime', () => {
         expect(resolveHarmonyAlternateText(vocal, 'translation')).toBe('回声此刻');
         expect(resolveHarmonyAlternateText(vocal, 'romanization')).toBe('huí shēng cǐ kè');
         expect(resolveHarmonyAlternateText(vocal, 'none')).toBeNull();
+    });
+});
+
+describe('cached shared stage harmony clock', () => {
+    it('reuses snapshots across 120 Hz samples without changing discrete timing', () => {
+        const resolve = createHarmonySnapshotResolver([vocal]);
+        const first = resolve(2.01);
+        for (let i=1;i<92;i++) {
+            const time=2.01+i/120;
+            expect(resolve(time)).toBe(first);
+        }
+        expect(resolve(2.8)).toEqual(resolveHarmonySnapshotFromVocals([vocal],2.8));
+        expect(resolve(2.801)).not.toBe(first);
+    });
+    it('matches exact boundary/inclusive behavior, overlapping vocals, and backward seeks', () => {
+        const vocals = [vocal,{...vocal,text:'later',startTime:2.8,endTime:5,words:[]}];
+        const resolve = createHarmonySnapshotResolver(vocals);
+        for (const time of [0,1.99,2,2.01,2.8,2.8001,3,4,4.01,5,5.01,3.2,2.8,NaN,2.01,0]) {
+            expect(resolve(time)).toEqual(resolveHarmonySnapshotFromVocals(vocals,time));
+        }
+        const empty=createHarmonySnapshotResolver([]);
+        expect(empty(0)).toBe(empty(100));
     });
 });

@@ -36,6 +36,7 @@ public final class NavigationTiming {
     private static android.hardware.display.DisplayManager.DisplayListener displayListener;
     private static volatile long fallbackDeadline;
     private static volatile long samplingGeneration;
+    private static final Object FRAME_RECORD_LOCK = new Object();
     private static volatile FrameWindowStats frames = new FrameWindowStats();
     private static volatile long frameWindowStartedAt;
     private NavigationTiming() {}
@@ -55,8 +56,7 @@ public final class NavigationTiming {
         recordingStoppedAt = 0;
         sessionEnd = SystemClock.elapsedRealtime() + MAX_SESSION_MS;
         frameWindowStartedAt = epochNow();
-        frames = new FrameWindowStats();
-        performance = new PerformanceSession();
+        synchronized(FRAME_RECORD_LOCK){frames = new FrameWindowStats();performance = new PerformanceSession();}
         synchronized (NavigationTiming.class) { samples.clear(); }
     }
     public static void startSampling(Activity activity){
@@ -73,12 +73,18 @@ public final class NavigationTiming {
         final android.view.Display display = activity.getWindowManager().getDefaultDisplay();
         final float refresh = display.getRefreshRate();
         fallbackDeadline = deadlineForRefresh(refresh);
+        final FrameRefreshHistory refreshHistory = new FrameRefreshHistory();
+        refreshHistory.record(System.nanoTime(),fallbackDeadline);
         displayManager = activity.getSystemService(android.hardware.display.DisplayManager.class);
         displayListener = new android.hardware.display.DisplayManager.DisplayListener() {
             public void onDisplayAdded(int id) {}
             public void onDisplayRemoved(int id) {}
             public void onDisplayChanged(int id) {
-                if (id == display.getDisplayId()) fallbackDeadline = deadlineForRefresh(display.getRefreshRate());
+                if (generation == samplingGeneration && id == display.getDisplayId()) {
+                    android.view.Display updated=displayManager==null?null:displayManager.getDisplay(id);
+                    fallbackDeadline=updated==null?0:deadlineForRefresh(updated.getRefreshRate());
+                    refreshHistory.record(System.nanoTime(),fallbackDeadline);
+                }
             }
         };
         if (displayManager != null) displayManager.registerDisplayListener(displayListener, main);
@@ -103,20 +109,24 @@ public final class NavigationTiming {
                 if(w!=target||!enabled||!recording||generation!=samplingGeneration||SystemClock.elapsedRealtime()>=end)return;
                 final boolean deadlineSupported = Build.VERSION.SDK_INT >= 31;
                 final long deadline = deadlineSupported ? metrics.getMetric(FrameMetrics.DEADLINE) : -1;
-                final long interval = fallbackDeadline;
                 final long duration=metrics.getMetric(FrameMetrics.TOTAL_DURATION);
                 final long vsync = Build.VERSION.SDK_INT >= 26 ? metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP) : -1;
                 final long intended = Build.VERSION.SDK_INT >= 26 ? metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP) : -1;
                 final long timelineId = Build.VERSION.SDK_INT >= 36 ? metrics.getMetric(FrameMetrics.FRAME_TIMELINE_VSYNC_ID) : -1;
                 final long dispatch = System.nanoTime();
-                if (!windowStats.add(duration, deadline, dropped, metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION),
-                    metrics.getMetric(FrameMetrics.DRAW_DURATION), vsync, interval, deadlineSupported, intended, timelineId, dispatch)) return;
-                // Associate with the surface already active at the intended VSync. A delayed callback
-                // or UI-thread slip must not assign an older frame to a newly opened page.
-                if (intended > 0 && vsync >= intended && vsync <= dispatch) {
-                    final long completed = duration <= dispatch - intended ? intended + duration : dispatch;
-                    currentSession.frame(duration, FrameWindowStats.usableDeadline(deadline, interval),
-                        intended / 1_000_000, completed / 1_000_000, intended, vsync, timelineId);
+                final boolean clockValid=FrameWindowStats.clockValid(intended,vsync,dispatch);
+                final long interval=refreshHistory.intervalFor(clockValid?intended:0);
+                // Global and page counters form one consistent snapshot. Old callbacks are
+                // retained globally but not falsely attributed to the newly opened page.
+                synchronized(windowStats){
+                    if(generation!=samplingGeneration||!enabled())return;
+                    if (!windowStats.add(duration, deadline, dropped, metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION),
+                        metrics.getMetric(FrameMetrics.DRAW_DURATION), vsync, interval, deadlineSupported, intended, timelineId, dispatch)) return;
+                    if (clockValid) {
+                        final long completed = duration <= dispatch - intended ? intended + duration : dispatch;
+                        currentSession.frame(duration,FrameWindowStats.validatedDeadline(deadline,interval,deadlineSupported,intended,vsync,dispatch),interval,
+                            intended / 1_000_000, completed / 1_000_000, intended, vsync, timelineId);
+                    } else currentSession.unattributedFrame();
                 }
                 if(first){mark("first-app-frame-metric",duration/1e6);first=false;}
             }};
@@ -124,7 +134,7 @@ public final class NavigationTiming {
         window.addOnFrameMetricsAvailableListener(frameListener,new Handler(frameThread.getLooper()));
         stop=NavigationTiming::finishSession;main.postDelayed(stop,Math.max(0,end-SystemClock.elapsedRealtime()));
     }
-    private static long deadlineForRefresh(float hz) { return hz > 0 ? Math.round(1e9 / hz) : 0; }
+    private static long deadlineForRefresh(float hz) { return Float.isFinite(hz) && hz > 0 ? Math.round(1e9 / hz) : 0; }
     private static void stopSampling(){
         samplingGeneration++;
         if(pulse!=null)main.removeCallbacks(pulse);if(stop!=null)main.removeCallbacks(stop);
@@ -150,12 +160,13 @@ public final class NavigationTiming {
             case "start": if(enabled){stopSampling();beginSession();startSampling(activity);} break;
             case "stop": finishSession();break;
             case "clear":
-                stopSampling();recording=false;recordingStoppedAt=0;frameWindowStartedAt=0;frames=new FrameWindowStats();performance=new PerformanceSession();
+                stopSampling();recording=false;recordingStoppedAt=0;frameWindowStartedAt=0;
+                synchronized(FRAME_RECORD_LOCK){frames=new FrameWindowStats();performance=new PerformanceSession();}
                 synchronized(NavigationTiming.class){samples.clear();} break;
         }
     }
     public static void surface(String id, String renderer) {
-        if (enabled && recording) performance.enter(id,renderer,SystemClock.uptimeMillis());
+        if (enabled && recording) performance.enter(id,renderer,SystemClock.uptimeMillis(),System.nanoTime());
     }
     public static void ready() {
         if (enabled && recording) performance.ready(SystemClock.uptimeMillis());
@@ -206,14 +217,19 @@ public final class NavigationTiming {
     public static JSONObject snapshot(){
         final JSONArray timeline;
         synchronized (NavigationTiming.class) { timeline = new JSONArray(samples); }
+        final JSONObject frameSnapshot, pageSnapshot;
+        synchronized(FRAME_RECORD_LOCK){
+            final FrameWindowStats frameState=frames;final PerformanceSession pageState=performance;
+            synchronized(frameState){frameSnapshot=frameState.snapshot();pageSnapshot=pageState.snapshot();}
+        }
         JSONObject result=new JSONObject();try{return result.put("enabled",enabled).put("startedAt",originEpoch)
             .put("nativeNow",epochNow()).put("nativeMonotonicMs",monotonicMs())
             .put("samples",timeline).put("samplingWindowMs",MAX_SESSION_MS)
             .put("recording",recording && SystemClock.elapsedRealtime() < sessionEnd)
-            .put("performance",performance.snapshot()).put("device",deviceState())
+            .put("performance",pageSnapshot).put("device",deviceState())
             .put("javaHeapUsedBytes",Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())
             .put("gcCount",Build.VERSION.SDK_INT >= 23 ? android.os.Debug.getRuntimeStat("art.gc.gc-count") : JSONObject.NULL)
-            .put("frames",frames.snapshot())
+            .put("frames",frameSnapshot)
             .put("recordingStoppedAt",recordingStoppedAt == 0 ? JSONObject.NULL : recordingStoppedAt)
             .put("frameWindowStartedAt",frameWindowStartedAt).put("frameSamplingActive",frameListener!=null)
             .put("frameEvidence","FrameMetrics describes completed app frames, not physical display presentation");

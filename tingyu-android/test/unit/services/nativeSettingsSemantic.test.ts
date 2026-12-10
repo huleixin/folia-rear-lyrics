@@ -114,3 +114,14 @@ it('forwards focus, blur, IME submit and lazy option loading through the existin
     expect(focus).toHaveBeenCalledOnce(); expect(blur).toHaveBeenCalledOnce(); expect(enter).toHaveBeenCalledOnce(); expect(open).toHaveBeenCalledOnce(); expect(select).not.toHaveBeenCalled();
     result.actions[`set:${choice.id}`]({ text: 'a' }); expect(select).toHaveBeenCalledOnce();
 });
+
+it('projects eighty nameless controls in one shared parent without cloning it, preserving current labels',()=>{
+    const root=fixture(`<section data-settings-anchor="forms"><div><h4>正确标题</h4><div class="font-semibold">不覆盖首标题</div>${Array.from({length:80},()=>'<button role="switch" aria-checked="false"><svg></svg></button>').join('')}<div data-native-live="true"><span>预览动画字样</span></div></div></section>`);
+    const clone=vi.spyOn(Node.prototype,'cloneNode');
+    const captured=captureSemanticSettings(root,'forms','设置',['forms']);
+    const controls=captured.document.flow.nodes.filter(n=>n.kind==='switch');
+    expect(controls).toHaveLength(80);expect(controls.every(n=>n.title==='正确标题')).toBe(true);
+    expect(clone).not.toHaveBeenCalled();
+    root.querySelector('h4')!.textContent='当前标题';
+    expect(captureSemanticSettings(root,'forms','设置',['forms']).document.flow.nodes.filter(n=>n.kind==='switch').every(n=>n.title==='当前标题')).toBe(true);
+});

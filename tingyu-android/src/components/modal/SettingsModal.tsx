@@ -2,7 +2,7 @@ import { useOfflineCacheUsage } from '../../hooks/useOfflineCacheUsage';
 import {useInterfaceLight} from '../../hooks/useInterfaceAppearance';
 import SettingsPresence from './settings/SettingsPresence';
 import { isAndroidNativeRuntime } from '../../utils/platform';
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { MotionValue } from 'framer-motion';
 import { X, Keyboard, Loader2, Check, Copy, AlertCircle, ChevronLeft, Download, ExternalLink, CircleHelp } from 'lucide-react';
@@ -13,7 +13,7 @@ import { DualTheme, StageStatus, StageSource, Theme, ThemeMode, type CadenzaTuni
 import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, isNavidromeEnabled, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset } from '../../services/navidromeService';
 import { fetchNavidromeServerPreset, markNavidromeConfigAsPresetIfMatching, restoreNavidromeServerPreset } from '../../services/navidromeServerPreset';
 import { NavidromeConfig, NavidromeServerProfile } from '../../types/navidrome';
-import VisPlayground from '../visualizer/VisPlayground';
+const VisPlayground = lazy(() => import('../visualizer/VisPlayground'));
 import FrontStageAppearancePage from './settings/FrontStageAppearancePage';
 import ThemePark from './ThemePark';
 import LyricFilterSettingsModal from './LyricFilterSettingsModal';
@@ -2354,6 +2354,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                         initialTheme={themeParkInitialTheme} isDaylight={stageDaylight}
                         onBack={()=>showStageTheme?setShowStageTheme(false):closeSubviewOrModal(()=>setShowVisPlayground(false))}
                         onSaveTheme={dual=>{onSaveCustomTheme(dual);setShowStageTheme(false);}}>
+                    <Suspense fallback={<p className="ty-rear-editor-loading" data-settings-layout="wrap">{t('rearAppearance.loading')}</p>}>
                     <VisPlayground
                         presentation={isMobileSettings?'page':'modal'}
                         onOpenTheme={isMobileSettings?()=>setShowStageTheme(true):undefined}
@@ -2513,6 +2514,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                         isLoadingCappellaCustomAvatarPack={isLoadingCappellaCustomAvatarPack}
                         onClose={() => closeSubviewOrModal(() => setShowVisPlayground(false))}
                     />
+                    </Suspense>
                     </FrontStageAppearancePage>
                 )}
             </SettingsPresence>
