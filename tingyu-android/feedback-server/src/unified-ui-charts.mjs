@@ -68,8 +68,20 @@ export function renderUnifiedCharts({root,response,compact=false,product='all',s
       const tx=(x,y,str,a={})=>{const n=svg(graph,'text',{x,y,fill:'var(--muted)',...a});n.textContent=str;return n};
       tx(left-7,12,unit,{'text-anchor':'end','data-axis-unit':'true'});
       for(let t=0;t<=4;t++){let v=maxY*t/4,yy=top+h*(1-t/4);svg(graph,'line',{x1:left,x2:width-right,y1:yy,y2:yy,stroke:'var(--line)','stroke-dasharray':t===0?'none':'3 3'});tx(left-7,yy+4,v.toLocaleString('zh-CN',{maximumFractionDigits:seconds?2:0,notation:v>=100000?'compact':'standard'}),{'text-anchor':'end','data-axis-tick':'true'})}
+      // Keep the full date at both ends. Reserve their measured text bounds
+      // before admitting intermediate labels, independent of chart width/font.
       const labelsN=Math.max(2,Math.floor(w/60)),interval=Math.max(1,Math.ceil((days.length-1)/(labelsN-1)));
-      for(let i=0;i<days.length;i++)if(i===0||i===days.length-1||(i%interval===0&&days.length-1-i>=interval*.75))tx(x(i),height-9,(i===0||i===days.length-1)?days[i]:days[i].slice(5),{'text-anchor':i===days.length-1?'end':i===0?'start':'middle'});
+      const axisLabel=(i,label,anchor,px=x(i))=>tx(px,height-9,label,{'text-anchor':anchor,'data-axis-date':days[i]});
+      if(days.length===1)axisLabel(0,days[0],'middle');
+      else {
+        const firstTick=axisLabel(0,days[0],'start',left),lastTick=axisLabel(days.length-1,days.at(-1),'end',width-right);
+        const bounds=n=>{try{const b=n.getBBox();if(b.width>0)return {left:b.x,right:b.x+b.width}}catch{}const px=Number(n.getAttribute('x')),tw=n.textContent.length*7,anchor=n.getAttribute('text-anchor');return {left:px-(anchor==='end'?tw:anchor==='middle'?tw/2:0),right:px+(anchor==='start'?tw:anchor==='middle'?tw/2:0)}};
+        const lastLeft=bounds(lastTick).left;let previousRight=bounds(firstTick).right;
+        for(let i=interval;i<days.length-1;i+=interval){
+          const tick=axisLabel(i,days[i].slice(5),'middle'),b=bounds(tick);
+          if(b.left<previousRight+8||b.right>lastLeft-8)tick.remove();else previousRight=b.right;
+        }
+      }
       const todayIndex=days.indexOf(today);if(todayIndex>=0)svg(graph,'rect',{x:x(todayIndex)-w/days.length/2,y:top,width:w/days.length,height:h,fill:'var(--accent)',opacity:'.07'});
       visible.forEach((s,j)=>{
         const color=colors[s.product],slot=w/days.length;

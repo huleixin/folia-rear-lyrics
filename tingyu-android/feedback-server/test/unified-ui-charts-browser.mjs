@@ -31,4 +31,14 @@ for(const [width,scheme] of [[360,'light'],[390,'dark'],[1440,'light'],[1920,'da
  assert.equal(await page.locator('.chart-missing-summary').count(),1);assert.equal(await page.locator('.unified-chart svg').count(),1);
  assert.match(await page.locator('.chart-missing-summary').innerText(),/Drive：每日活跃设备、每日新增设备/);
  console.log('PASS all-null metrics grouped, overview only renders available trends');
+ for (const width of [390,1440,1920,2537]){
+   await page.setViewportSize({width,height:900});
+   await page.setContent('<style>'+consoleStyle+unifiedChartStyle+'</style><main style="margin:12px;max-width:'+Math.min(width-24,1774)+'px"></main>');
+   const points=Array.from({length:90},(_,i)=>({day:new Date(Date.UTC(2026,8,12+i)).toISOString().slice(0,10),value:i,todayPartial:i===89}));
+   await page.evaluate(({fn,points})=>eval('('+fn+')')({root:document.querySelector('main'),response:{series:[{id:'dau',label:'daily active',unit:'ID',timezone:'Asia/Shanghai',product:'android',points},{id:'newDevices',label:'daily new',unit:'ID',timezone:'Asia/Shanghai',product:'android',points}]}}),{fn:renderUnifiedCharts.toString(),points});
+   const labels=await page.locator('.chart-surface svg').evaluateAll(svgs=>svgs.map(svg=>Array.from(svg.querySelectorAll('[data-axis-date]')).map(t=>{const b=t.getBoundingClientRect();return {day:t.dataset.axisDate,left:b.left,right:b.right,text:t.textContent}}).sort((a,b)=>a.left-b.left)));
+   for(const ticks of labels){assert.equal(ticks[0].text,points[0].day);assert.equal(ticks.at(-1).text,points.at(-1).day);for(let i=1;i<ticks.length;i++)assert.ok(ticks[i].left>=ticks[i-1].right+6,JSON.stringify({width,previous:ticks[i-1],current:ticks[i]}))}
+   console.log('PASS 90-day x-axis date label geometry '+width);
+ }
+
 }finally{await browser.close()}
