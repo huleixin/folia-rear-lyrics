@@ -5,6 +5,7 @@ import io.github.huleixin.tingyu.minimal.style.PlayerStyle
 import io.github.huleixin.tingyu.minimal.immersive.ImmersivePlayerHost
 import io.github.huleixin.tingyu.minimal.immersive.ImmersiveActionsSheet
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -56,6 +57,21 @@ fun MinimalPlayerSurface(
 ) {
     val state by runtime.state.collectAsState()
     val artwork by runtime.artwork.collectAsState()
+    val anchor = LocalPlayerArtworkAnchor.current
+    if (active) {
+        // Do not subscribe the warm-up/hidden copy. Conflate changing layout constraints
+        // across rotation/morph and fetch only the final measured bucket.
+        LaunchedEffect(runtime, anchor) {
+            snapshotFlow { runtime.coverDisplayBucket(anchor.measuredArtworkEdge) }
+                .collectLatest { edge ->
+                    if (edge > 0) {
+                        kotlinx.coroutines.delay(100)
+                        runtime.setCoverDisplayEdge(edge)
+                    }
+                }
+        }
+        DisposableEffect(runtime) { onDispose { runtime.setCoverDisplayEdge(0) } }
+    }
     var retainedPage by remember(resetToken) { mutableIntStateOf(initialPage) }
     val reportPage: (Int) -> Unit = { page -> retainedPage = page; onPageChanged(page) }
     PlayerStyleTransition(playerStyle, modifier) { displayedStyle ->

@@ -13,8 +13,9 @@
  *  3. dist/sw.js 存在且预缓存条目数 ≤ 5（capacitor 版只有 2 项；全站预缓存是 200+）；
  *  4. 可选：--expect-commit <hash> 时，dist 里必须有 commitStamp <hash>（资产与源码提交一致）。
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 
 const dist = process.argv[2] || 'dist';
 const fail = (message) => {
@@ -34,5 +35,19 @@ const sw = readFileSync(swPath, 'utf8');
 const revisionCount = (sw.match(/"revision"/g) || []).length;
 if (revisionCount > 5) {
     fail(`sw.js 预缓存 ${revisionCount} 项 —— 这是全站预缓存（裸 vite build 的特征，真机表现为"能滑不能点"）。capacitor 版应 ≤ 2 项`);
+}
+// Main and ES worker must share one content-addressed offline model per table. A new
+// separate worker bundle must not silently restore the 4.2 MiB duplicated dictionary.
+const modelAssets = readdirSync(join(dist, 'assets'));
+for (const name of ['dict', 'hmm']) {
+    const prefix = `icu-folia-${name}-`;
+    const candidates = modelAssets.filter(file => file.startsWith(prefix) && file.endsWith('.js'));
+    if (candidates.length !== 1) fail(`expected one offline ${prefix}*.js, found ${candidates.length}`);
+    const file = candidates[0];
+    const digest = createHash('sha256').update(readFileSync(join(dist, 'assets', file))).digest('hex').slice(0, 20);
+    if (file !== `${prefix}${digest}.js`) fail(`invalid model content hash: ${file}`);
+}
+if (modelAssets.some(file => file.startsWith('_virtual_icu-folia-dict-') || file.startsWith('_virtual_icu-folia-hmm-'))) {
+    fail('duplicate bundled icu-folia table');
 }
 console.log(`[verify-capacitor-assets] OK: capacitor 产物指纹齐全，sw.js 预缓存 ${revisionCount} 项`);

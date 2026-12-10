@@ -147,8 +147,8 @@ internal fun TyPanelLayer(
     AnimatedVisibility(
         visible = page != null,
         modifier = modifier.zIndex(10f),
-        enter = if (reduced) EnterTransition.None else slideInHorizontally(tween(TingYuMotion.PushMs)) { it / 8 } + fadeIn(),
-        exit = if (reduced) ExitTransition.None else slideOutHorizontally(tween(TingYuMotion.PanelExitMs)) { it / 8 } + fadeOut(),
+        enter = if (reduced) EnterTransition.None else slideInHorizontally(tween(TingYuMotion.PushMs, easing = TingYuMotion.Standard)) { it / 8 } + fadeIn(),
+        exit = if (reduced) ExitTransition.None else slideOutHorizontally(tween(TingYuMotion.PanelExitMs, easing = TingYuMotion.Standard)) { it / 8 } + fadeOut(),
     ) {
         DisposableEffect(host) {
             host.pagePresent = true
@@ -217,7 +217,7 @@ internal fun TyPanelOverlay(
             if (reduced) {
                 progress.snapTo(0f)
             } else {
-                progress.animateTo(0f, tween(TingYuMotion.PanelExitMs, easing = TingYuMotion.StageExit))
+                progress.animateTo(0f, tween(TingYuMotion.PanelExitMs, easing = TingYuMotion.Soft))
             }
             keepMounted = false
         }

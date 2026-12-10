@@ -94,6 +94,16 @@ import rikka.shizuku.Shizuku;
 public class FoliaNativePlugin extends Plugin {
     private static volatile FoliaNativePlugin instance;
     private static final NativeHttpDispatcher HTTP_WORK=new NativeHttpDispatcher(2,64);
+    // One current artwork decoder/writer and one pending request: no whole-queue original
+    // fetch/decode or unbounded Base64 string retention on rapid track transitions.
+    private static final java.util.concurrent.ThreadPoolExecutor ORIGINAL_ARTWORK_WORK =
+        new java.util.concurrent.ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(1), task -> {
+                Thread thread = new Thread(task, "tingyu-original-artwork");
+                thread.setDaemon(true);
+                return thread;
+            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    static { ORIGINAL_ARTWORK_WORK.allowCoreThreadTimeOut(true); }
     private static final java.util.concurrent.atomic.AtomicLong HTTP_IDS=new java.util.concurrent.atomic.AtomicLong();
     private static final class HttpJob {
         volatile boolean cancelled;
@@ -665,16 +675,17 @@ public class FoliaNativePlugin extends Plugin {
         }
         Activity activity = plugin.getActivity();
         if (activity == null) return false;
+        long eventId = backEventSerial.incrementAndGet();
         CrashDiagnostics.recordText(
             plugin.getContext(),
             "back-press",
             "main",
             "native-emit",
-            "Forwarding Back to the WebView listener",
+            "Forwarding Back to the WebView listener eventId=" + eventId + " overlayOnly=" + overlayOnly,
             "FoliaNativePlugin.emitBackPressed"
         );
         JSObject payload = new JSObject();
-        payload.put("eventId", backEventSerial.incrementAndGet());
+        payload.put("eventId", eventId);
         if (overlayOnly) payload.put("overlayOnly", true);
         activity.runOnUiThread(() -> plugin.notifyListeners("backButton", payload));
         return true;
@@ -868,12 +879,19 @@ public class FoliaNativePlugin extends Plugin {
                     && call.getObject("headers")!=null && "1".equals(call.getObject("headers").optString("X-Tingyu-Artwork"))))) {
             try {
                 File file = io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(getContext()).ensureFile(url);
-                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                // Higher resolution encoded source can be streamed via the shared WebView
+                // interceptor/provider, but keep the existing Base64 bridge memory budget.
+                final int limit = io.github.huleixin.tingyu.playback.LocalArtworkStore.MAX_ENCODED_BYTES;
+                if (file.length() > limit) { call.reject("Shared artwork exceeds bridge limit"); return; }
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream((int) file.length());
                 try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
                     byte[] buffer = new byte[8192]; int count;
-                    while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                    while ((count = in.read(buffer)) != -1) {
+                        if (bytes.size() + count > limit) throw new IOException("artwork bridge limit");
+                        bytes.write(buffer, 0, count);
+                    }
                 }
-                call.resolve(new JSObject().put("status", 200).put("headers", new JSObject().put("content-type", "image/jpeg"))
+                call.resolve(new JSObject().put("status", 200).put("headers", new JSObject().put("content-type", io.github.huleixin.tingyu.playback.NativeArtworkRepository.mimeType(file)))
                     .put("bodyBase64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)));
             } catch (Exception error) { call.reject("Shared artwork unavailable"); }
             return;
@@ -2801,6 +2819,53 @@ public class FoliaNativePlugin extends Plugin {
             }
             remaining -= skipped;
         }
+    }
+
+    /**
+     * Stage immutable original bytes of a WebView-managed artwork (blob/OPFS). Return only
+     * an app-private content URI. Validation and IO are bounded/off-thread; neither source
+     * URL nor Base64 nor digest appears in diagnostics.
+     */
+    @PluginMethod
+    public void stageNativeArtwork(PluginCall call) {
+        final String encoded = call.getString("bytesBase64", "");
+        final int max = io.github.huleixin.tingyu.playback.LocalArtworkStore.MAX_ENCODED_BYTES;
+        final long started = android.os.SystemClock.elapsedRealtime();
+        final long generation = io.github.huleixin.tingyu.playback.LocalArtworkStore.generation();
+        if (encoded == null || encoded.isEmpty() || encoded.length() > ((max + 2L) / 3L) * 4L) {
+            noteArtworkStage(started, "encoded-size", null);
+            call.reject("Artwork encoded size unavailable");
+            return;
+        }
+        try {
+            ORIGINAL_ARTWORK_WORK.execute(() -> {
+                try {
+                    byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
+                    io.github.huleixin.tingyu.playback.LocalArtworkStore.StageResult staged =
+                        io.github.huleixin.tingyu.playback.LocalArtworkStore.stageIfCurrent(getContext(), bytes, generation);
+                    noteArtworkStage(started, "ready", staged);
+                    resolveOnUi(call, new JSObject().put("url", staged.uri.toString())
+                        .put("width", staged.width).put("height", staged.height));
+                } catch (Exception | OutOfMemoryError error) {
+                    noteArtworkStage(started, "stage-failed", null);
+                    call.reject("Artwork staging unavailable");
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            noteArtworkStage(started, "busy", null);
+            call.reject("Artwork staging busy");
+        }
+    }
+
+    private static void noteArtworkStage(long started, String reason,
+            io.github.huleixin.tingyu.playback.LocalArtworkStore.StageResult staged) {
+        // All string values are fixed enums. Never report inputs, URI, filename or image bytes.
+        io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("perf", "info", "cover-stage-local",
+            new JSObject().put("source", "local-original").put("reason", reason)
+                .put("sourceWidth", staged == null ? 0 : staged.width)
+                .put("sourceHeight", staged == null ? 0 : staged.height)
+                .put("cache", staged == null ? "none" : staged.cacheHit ? "disk" : "staged")
+                .put("durationMs", Math.max(0, android.os.SystemClock.elapsedRealtime() - started)));
     }
 
     /**

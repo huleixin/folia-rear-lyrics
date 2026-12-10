@@ -53,6 +53,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
     return (
         <ThemedDialog
+            motionKind="standard"
             presenceOwner={presenceOwner}
             isOpen={isOpen}
             nativeStatic={nativeStatic}

@@ -1,5 +1,5 @@
 import { useLiquidReduced } from './useLiquidReduced';
-import { TY_DURATION, TY_SPRING } from './motionTokens';
+import { TY_DURATION, TY_EASE, TY_SPRING } from './motionTokens';
 import {useInterfaceLight} from '../../hooks/useInterfaceAppearance';
 import React, { useRef } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
@@ -9,6 +9,7 @@ import { NATIVE_FIRST } from '../../services/nativePages';
 
 interface ThemedDialogProps {
     isOpen: boolean;
+    motionKind?: 'standard' | 'damped';
     /** Exactly one presence owner: conditional app overlays use their persistent parent. */
     presenceOwner?: 'self' | 'parent';
     /** False only for allowlisted overlays actually rendered in WebView. */
@@ -37,6 +38,7 @@ interface ThemedDialogProps {
 
 const ThemedDialogContent: React.FC<ThemedDialogProps> = ({
     nativeStatic = true,
+    motionKind = 'damped',
     onClose,
     isDaylight: stageDaylight = false,
     title,
@@ -92,8 +94,8 @@ const ThemedDialogContent: React.FC<ThemedDialogProps> = ({
                     <motion.div
                         initial={{ scale: staticSurface?1:0.94, y:0, opacity: staticSurface?1:0 }}
                         animate={{ scale: 1, y:0, opacity: 1 }}
-                        exit={{ scale: staticSurface?1:0.96, opacity: 0, transition: { duration:staticSurface?0:TY_DURATION.panelExit } }}
-                        transition={staticSurface?{duration:0}:TY_SPRING.panel}
+                        exit={{ scale: staticSurface?1:0.96, opacity: 0, transition: { duration:staticSurface?0:TY_DURATION.panelExit, ease: motionKind === 'standard' ? TY_EASE.standard : TY_EASE.soft } }}
+                        transition={staticSurface ? {duration:0} : motionKind === 'standard' ? {duration: TY_DURATION.slow, ease: TY_EASE.standard} : TY_SPRING.panel}
                         onClick={(event) => event.stopPropagation()}
                         data-folia-themed-dialog="true"
                         inert={!present}

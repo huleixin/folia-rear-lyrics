@@ -180,3 +180,92 @@ it('recovers a transient listener failure while retaining native ownership',asyn
     const frame=bridge.update.mock.calls[0][0];
     act(()=>bridge.callback?.({id:'home',session:frame.session,key:frame.model.key,action:'open'}));expect(click).toHaveBeenCalled();
 });
+
+it('coalesces only same-destination settings snapshots, retains immediate actions and lets new route pass',async()=>{
+    const replies:Array<()=>void>=[];
+    bridge.update.mockImplementation(frame=>new Promise(resolve=>replies.push(()=>resolve({accepted:true,session:frame.session}))));
+    function SettingsProbe({title,modelKey='settings:catalog:lyrics-stage'}:{title:string;modelKey?:string}){
+        const ref=useRef<HTMLDivElement>(null);
+        useNativePage(ref,'settings',true,{key:modelKey,title,sections:[]},{open:click});
+        return h('div',{ref});
+    }
+    const nextFrame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    document.documentElement.dataset.nativeNavigation='catalog:1';
+    try {
+        await act(async()=>root.render(h(SettingsProbe,{title:'first'})));
+        expect(bridge.update).toHaveBeenCalledTimes(1);
+        const first=bridge.update.mock.calls[0][0],measure=vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+        const reads=measure.mock.calls.length;
+        for(const title of ['second','third','latest']){
+            await act(async()=>root.render(h(SettingsProbe,{title})));await act(nextFrame);
+        }
+        expect(bridge.update).toHaveBeenCalledTimes(1);
+        expect(measure.mock.calls.length).toBe(reads); // no layout/serialization while same target awaits ack
+        act(()=>bridge.callback?.({id:'settings',session:first.session,key:first.model.key,action:'open'}));
+        expect(click).toHaveBeenCalledOnce();
+        await act(async()=>replies[0]());await act(nextFrame);
+        expect(bridge.update).toHaveBeenCalledTimes(2);
+        expect(bridge.update.mock.calls[1][0].model.title).toBe('latest');
+        document.documentElement.dataset.nativeNavigation='catalog:2';
+        await act(async()=>root.render(h(SettingsProbe,{title:'new-route',modelKey:'settings:catalog:appearance'})));await act(nextFrame);
+        expect(bridge.update).toHaveBeenCalledTimes(3);
+        expect(bridge.update.mock.calls[2][0].navigation).toBe('catalog:2');
+        await act(async()=>{replies[1]();replies[2]();});await act(nextFrame);
+        expect(bridge.update).toHaveBeenCalledTimes(3);
+    }finally{delete document.documentElement.dataset.nativeNavigation;}
+});
+it('rejects a late settings readiness callback when native route already changed',async()=>{
+    const onReady=vi.fn();let reply!:()=>void;
+    bridge.update.mockImplementation(frame=>new Promise(resolve=>{reply=()=>resolve({accepted:true,session:frame.session})}));
+    function ReadyProbe(){const ref=useRef<HTMLDivElement>(null);useNativePage(ref,'settings',true,{key:'settings:index',title:'Settings',sections:[]},{},onReady);return h('div',{ref});}
+    document.documentElement.dataset.nativeNavigation='old-route';
+    try {
+        await act(async()=>root.render(h(ReadyProbe)));
+        document.documentElement.dataset.nativeNavigation='new-route';
+        await act(async()=>reply());
+        expect(onReady).not.toHaveBeenCalledWith(true);
+    }finally{delete document.documentElement.dataset.nativeNavigation;}
+});
+it('releases a lost settings callback only when a newer model is pending',async()=>{
+    vi.useFakeTimers();
+    bridge.update.mockImplementation(()=>new Promise(()=>{}));
+    function SettingsProbe({title}:{title:string}){const ref=useRef<HTMLDivElement>(null);useNativePage(ref,'settings',true,{key:'settings:index',title,sections:[]},{});return h('div',{ref});}
+    try{
+        await act(async()=>root.render(h(SettingsProbe,{title:'first'})));
+        expect(bridge.update).toHaveBeenCalledTimes(1);
+        await act(async()=>root.render(h(SettingsProbe,{title:'latest'})));
+        await act(async()=>vi.advanceTimersByTimeAsync(30));
+        expect(bridge.update).toHaveBeenCalledTimes(1);
+        await act(async()=>vi.advanceTimersByTimeAsync(2050));
+        expect(bridge.update).toHaveBeenCalledTimes(2);
+        expect(bridge.update.mock.calls[1][0].model.title).toBe('latest');
+        await act(async()=>vi.advanceTimersByTimeAsync(5000));
+        expect(bridge.update).toHaveBeenCalledTimes(2);
+    }finally{vi.useRealTimers();}
+});
+
+it('does not mark or retry a superseded-before-commit settings acknowledgement',async()=>{
+    vi.useFakeTimers();
+    const ready=vi.fn();
+    bridge.update.mockImplementation(async frame=>({accepted:false,session:frame.session,reason:'superseded-before-commit'}));
+    function Setting(){const ref=useRef<HTMLDivElement>(null);useNativePage(ref,'settings',true,{key:'settings:catalog:lyrics-stage',title:'Styles',sections:[]},{},ready);return h('div',{ref});}
+    try{
+        await act(async()=>root.render(h(Setting)));
+        expect(bridge.update).toHaveBeenCalledTimes(1);
+        expect(ready).not.toHaveBeenCalled();
+        await act(async()=>vi.advanceTimersByTimeAsync(2500));
+        expect(bridge.update).toHaveBeenCalledTimes(1);
+    }finally{vi.useRealTimers();}
+});
+it('ignores an old settings adapter ack after a newer global page revision',async()=>{
+    const first=vi.fn(),second=vi.fn(),replies:Array<()=>void>=[];
+    bridge.update.mockImplementation(frame=>new Promise(resolve=>replies.push(()=>resolve({accepted:true,session:frame.session}))));
+    function Adapter({modelKey,ready}:{modelKey:string;ready:(value:boolean)=>void}){
+        const ref=useRef<HTMLDivElement>(null);useNativePage(ref,'settings',true,{key:modelKey,title:modelKey,sections:[]},{},ready);return h('div',{ref});
+    }
+    function Pair({next=false}:{next?:boolean}){return h('div',null,h(Adapter,{modelKey:'settings:index',ready:first}),next?h(Adapter,{modelKey:'settings:catalog:lyrics-stage',ready:second}):null);}
+    await act(async()=>root.render(h(Pair,{})));expect(bridge.update).toHaveBeenCalledTimes(1);
+    await act(async()=>root.render(h(Pair,{next:true})));expect(bridge.update).toHaveBeenCalledTimes(2);
+    await act(async()=>{replies[0]();replies[1]();});
+    expect(first).not.toHaveBeenCalledWith(true);expect(second).toHaveBeenCalledWith(true);
+});

@@ -28,3 +28,7 @@ GPL-3.0 与 AGPL-3.0 第 13 条允许组合，分别保留许可与对应源码�
 无新增支付 SDK、授权验证服务或第三方原生歌词二进制。
 现有 AndroidLiquidGlass / Backdrop 署名与许可证继续保留。
 其他既有依赖说明见源码 THIRD-PARTY-NOTICES.md。
+
+FFmpeg 6.1.7 ALAC 解码器：LGPL-2.1-or-later。
+官方源码：https://ffmpeg.org/releases/ffmpeg-6.1.7.tar.xz
+提供 ALAC 压缩音频解码；不包含其他 FFmpeg 解码器、编码器或网络模块。完整源码、签名、可复现构建脚本及链接适配见本项目对应源码 android/app/src/main/cpp/third_party/alac_ffmpeg/。FFmpeg 贡献者保留原有版权，用户可依 LGPL 替换该库、重新构建和调试。完整许可证见 FFmpeg-ALAC-LGPL-2.1.txt。

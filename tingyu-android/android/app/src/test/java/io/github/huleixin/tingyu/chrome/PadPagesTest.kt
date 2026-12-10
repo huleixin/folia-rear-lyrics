@@ -50,7 +50,7 @@ class PadPagesTest {
         val file=File("build/reports/pad/$name.png");file.parentFile!!.mkdirs();file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()
     }}
     @Test fun pagesAndResize(){
-        val hero=section("hero","hero","",(0..2).map{row("hero$it",listOf("猜你喜欢","每日30首","新歌速递")[it]).put("image","file:///android_asset/public/assets/mobile-home/guess-you-like.png")})
+        val hero=section("hero","hero","",(0..2).map{row("hero$it",listOf("猜你喜欢","每日30首","新歌速递")[it]).put("image","file:///android_asset/public/assets/mobile-home/guess-you-like.webp")})
         val home=page("home","home:recommend",listOf(hero,section("recent","cards","最近播放",(0..3).map{row("recent$it","最近歌曲$it")}),section("playlists","cards","我的歌单",(0..9).map{row("playlist$it","歌单$it")})))
         val search=page("search","search:qq",listOf(section("query","input","",emptyList()).put("action","change").put("placeholder","搜索歌曲、歌手"),section("history","rows","搜索历史",listOf(row("history","周杰伦"))),section("hot","chips","热门搜索",listOf(row("hot","晴天")))))
         val settings=page("settings","settings:index",listOf(section("rear","rows","背屏",listOf(row("rear","背屏歌词"))),section("lyrics-output","rows","桌面与车载歌词",listOf(row("desktop","桌面歌词"))),section("appearance","rows","外观",listOf(row("visual","视觉设置"))),section("controls","rows","控制",listOf(row("playback","播放控制")))))

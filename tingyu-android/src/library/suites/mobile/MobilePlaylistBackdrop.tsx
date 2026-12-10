@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { extractRepresentativeColors } from '../../../utils/colorExtractor';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
+import { coverForScene } from '../../../utils/coverUrl';
 
 // src/library/suites/mobile/MobilePlaylistBackdrop.tsx
 // 每个封面只分析一次 50×50 像素；并发复用及有界缓存避免切页重复取色。
@@ -19,7 +19,7 @@ function coverColor(url: string): Promise<string> {
 
 export default function MobilePlaylistBackdrop({ cover }: { cover?: string }) {
     const reducedMotion = useReducedMotion();
-    const image = cover ? getSizedCoverUrl(cover, 240) : '';
+    const image = cover ? coverForScene(cover, 'palette') : '';
     const [ambient, setAmbient] = useState(FALLBACK);
     useEffect(() => {
         let active = true;

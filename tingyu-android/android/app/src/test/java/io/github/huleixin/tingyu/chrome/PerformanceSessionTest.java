@@ -56,4 +56,19 @@ public class PerformanceSessionTest {
         assertEquals(0, report.getInt("duplicateSlowEvents"));
         assertEquals(4, report.getJSONArray("events").length());
     }
+    @Test public void invalidSystemDeadlineDoesNotErasePageCadenceOrMisattributeOldFrame() throws Exception {
+        PerformanceSession session=new PerformanceSession();session.enter("home","compose",100,100_500_000);
+        session.frame(10_000_000,0,8_333_333,100,111,100_400_000,100_400_000,1);
+        session.frame(10_000_000,0,8_333_333,100,111,100_600_000,100_600_000,2);
+        session.frame(25_000_000,0,8_333_333,120,145,120_000_000,120_000_000,3);
+        session.frame(5_000_000,0,8_333_333,145,150,145_000_000,145_000_000,4);
+        session.ready(100);session.contentDrawn(110);session.unattributedFrame();
+        JSONObject r=session.snapshot(),page=r.getJSONArray("pages").getJSONObject(0);
+        assertEquals(3,r.getInt("attributedFrames"));assertEquals(2,r.getInt("unattributedFrames"));
+        assertEquals(0,page.getInt("budgetFrames"));assertTrue(page.isNull("late"));assertTrue(page.isNull("deadlineOverrunRatio"));
+        assertEquals(3,page.getInt("cadenceFrames"));assertEquals(2,page.getInt("cadenceOver"));assertEquals(1,page.getInt("cadenceSevere"));
+        assertEquals(2.0/3,page.getDouble("cadenceOverrunRatio"),0.00001);
+        assertEquals(25,page.getDouble("maxMs"),0);assertEquals(0,page.getDouble("readyMeanMs"),0);assertEquals(10,page.getDouble("contentDrawnMeanMs"),0);
+    }
+
 }

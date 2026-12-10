@@ -1,14 +1,19 @@
+import { coverForScene, getOriginalCoverUrl, getSizedCoverUrl } from '../utils/coverUrl';
+import { diagnosticEvent } from './diagnostics/diagnosticLog';
 // src/services/nativeCoverThumbnail.ts
 // Shared, bounded thumbnail cache for blob artwork. No WebView frame capture or external requests.
 const covers=new Map<string,Promise<string>>();
 const ready=new Map<string,string>();
-export const peekNativeCoverThumbnail=(url:string)=>ready.get(url);
-function encodeArtwork(source:CanvasImageSource, size:number, quality:number):Promise<string> {
+const thumbnailQueue:(()=>void)[]=[];let activeThumbnails=0;
+const pumpThumbnails=()=>{while(activeThumbnails<4&&thumbnailQueue.length){activeThumbnails++;thumbnailQueue.shift()!();}};
+const thumbnailKey=(url:string,size:number)=>size===96?url:`${size}:${url}`;
+export const peekNativeCoverThumbnail=(url:string,size=96)=>ready.get(thumbnailKey(url,size));
+function encodeArtwork(source:CanvasImageSource, size:number, quality:number,height=size):Promise<string> {
     const canvas=document.createElement('canvas');
-    canvas.width=canvas.height=size;
+    canvas.width=size;canvas.height=height;
     const context=canvas.getContext('2d');
     if(!context)return Promise.resolve('');
-    context.drawImage(source,0,0,size,size);
+    context.drawImage(source,0,0,size,height);
     // Blob encoding lets Chromium move the JPEG work off the JS task.
     if(typeof canvas.toBlob!=='function')return Promise.resolve(canvas.toDataURL('image/jpeg',quality));
     return new Promise(resolve=>{
@@ -21,19 +26,27 @@ function encodeArtwork(source:CanvasImageSource, size:number, quality:number):Pr
         },'image/jpeg',quality);
     });
 }
-export function nativeCoverThumbnail(url:string):Promise<string> {
-    const cached=ready.get(url);if(cached)return Promise.resolve(cached);
-    const existing=covers.get(url);if(existing)return existing;
-    const task=fetch(url).then(r=>r.blob()).then(async blob=>{
-        const image=await createImageBitmap(blob,{resizeWidth:96,resizeHeight:96,resizeQuality:'medium'});
+export function nativeCoverThumbnail(url:string,size=96):Promise<string> {
+    const target=Math.min(600,Math.max(96,Math.round(size)));
+    const key=thumbnailKey(url,target),cached=ready.get(key);if(cached)return Promise.resolve(cached);
+    const existing=covers.get(key);if(existing)return existing;
+    if(thumbnailQueue.length>=32)return Promise.resolve('');
+    const source=getSizedCoverUrl(url,target);
+    const task=new Promise<string>(resolve=>thumbnailQueue.push(()=>{void fetch(source).then(r=>r.blob()).then(async blob=>{
+        // Local asset variants are small; do not upscale or distort a genuinely small/non-square picture.
+        const image=await createImageBitmap(blob);
         let encoded:Promise<string>;
-        try{encoded=encodeArtwork(image,96,.72)}finally{image.close()}
+        try{
+            const extent=Math.max(image.width||target,image.height||target);
+            const scale=Math.min(1,target/extent);
+            encoded=encodeArtwork(image,Math.max(1,Math.round((image.width||target)*scale)),.82,Math.max(1,Math.round((image.height||target)*scale)));
+        }finally{image.close()}
         const result=await encoded;
         if(!result)return '';
-        ready.set(url,result);while(ready.size>128)ready.delete(ready.keys().next().value!);
+        ready.set(key,result);while(ready.size>128)ready.delete(ready.keys().next().value!);
         return result;
-    }).catch(()=> '').finally(()=>{if(covers.get(url)===task)covers.delete(url)});
-    covers.set(url,task);return task;
+    }).catch(()=> '').then(resolve).finally(()=>{activeThumbnails--;pumpThumbnails()})})).finally(()=>{if(covers.get(key)===task)covers.delete(key)});
+    covers.set(key,task);pumpThumbnails();return task;
 }
 
 // ---------------------------------------------------------------------------
@@ -130,3 +143,54 @@ export const resolveNativePlayerArtwork=(url:string|null|undefined):string=>{
     void prewarmNativePlayerArtwork(url);
     return url;
 };
+
+// Origin bytes only for the current visible high-detail image. No canvas, no guessed resolution.
+type OriginalArtworkPort={stageNativeArtwork:(payload:{bytesBase64:string})=>Promise<{url?:string;width?:number;height?:number}>};
+const originalReady=new Map<string,string>(),originalInflight=new Map<string,Promise<string>>();
+let originalGeneration=0;
+export const clearNativeOriginalArtwork=()=>{originalGeneration++;originalReady.clear();};
+const originalKey=(source:string)=>getOriginalCoverUrl(source);
+const originalPort=():OriginalArtworkPort|undefined=>{
+    if(typeof window==='undefined')return;
+    const c=(window as unknown as {Capacitor?:{getPlatform?:()=>string;Plugins?:{FoliaNative?:OriginalArtworkPort}}}).Capacitor;
+    const port=c?.getPlatform?.()==='android'?c.Plugins?.FoliaNative:undefined;
+    return typeof port?.stageNativeArtwork==='function'?port:undefined;
+};
+export const peekNativeOriginalArtwork=(source:string):string=>{
+    const key=originalKey(source),url=originalReady.get(key);
+    if(url){originalReady.delete(key);originalReady.set(key,url);}
+    return url??'';
+};
+const blobBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader();reader.onerror=reader.onabort=()=>reject(Error('artwork read failed'));
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]??'');reader.readAsDataURL(blob);
+});
+export function prewarmNativeOriginalArtwork(source:string):Promise<string>{
+    const port=originalPort();
+    if(!port||!isWebManagedArtworkUrl(source))return Promise.resolve('');
+    const key=originalKey(source),hit=peekNativeOriginalArtwork(key);if(hit)return Promise.resolve(hit);
+    const work=originalInflight.get(key);if(work)return work;
+    if(originalInflight.size>=2)return Promise.resolve('');
+    const started=performance.now(),generation=originalGeneration;
+    const task=(async()=>{
+        const response=await fetch(key);if(!response.ok)return '';
+        const blob=await response.blob();
+        if(!blob.size||blob.size>6*1024*1024||blob.type&&!blob.type.startsWith('image/'))return '';
+        const bytesBase64=await blobBase64(blob);if(!bytesBase64||generation!==originalGeneration)return '';
+        const result=await port.stageNativeArtwork({bytesBase64});
+        const uri=result.url;if(generation!==originalGeneration)return '';
+        if(typeof uri!=='string'||!/^content:\/\/io\.github\.huleixin\.tingyu\.artwork\/local\/[0-9a-f]{64}$/.test(uri)
+            ||!(Number(result.width)>0&&Number(result.height)>0))return '';
+        originalReady.set(key,uri);while(originalReady.size>8)originalReady.delete(originalReady.keys().next().value!);
+        diagnosticEvent('perf','info','cover-native-original',{width:result.width,height:result.height,bytes:blob.size,upgraded:true,elapsedMs:Math.round(performance.now()-started)});
+        playerListeners.forEach(listener=>{try{listener(source)}catch{/* Independent presentation listeners. */}});
+        return uri;
+    })().catch(()=> '').finally(()=>{if(originalInflight.get(key)===task)originalInflight.delete(key)});
+    originalInflight.set(key,task);return task;
+}
+/** Visible player only; notification/queue retain the small preview function above. */
+export function resolveNativeDisplayArtwork(source:string|null|undefined,preview?:string|null):string{
+    if(!source)return resolveNativePlayerArtwork(preview);
+    if(!isWebManagedArtworkUrl(source))return coverForScene(source,'player');
+    return peekNativeOriginalArtwork(source)||resolveNativePlayerArtwork(preview||source);
+}

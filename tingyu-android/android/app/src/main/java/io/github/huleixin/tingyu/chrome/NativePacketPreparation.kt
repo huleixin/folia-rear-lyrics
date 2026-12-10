@@ -12,6 +12,10 @@ internal data class NativeCachedPresentation(val id: String, val text: String)
 internal fun pageAcknowledgement(accepted: Boolean, session: String, reason: String = ""): JSONObject =
     JSONObject().put("accepted", accepted).put("session", session).put("reason", reason)
 
+// Controls and panels consume only the small protocol acknowledgement; probe() owns diagnostics.
+internal fun chromeAcknowledgement(accepted:Boolean,session:String,pendingNavigation:Boolean):JSONObject =
+    JSONObject().put("accepted",accepted).put("session",session).put("pendingNavigation",pendingNavigation)
+
 class PreparedNativePage internal constructor(val page: NativePage, val navigation: String,
     internal val cache: NativeCachedPresentation?) {
     companion object {

@@ -33,7 +33,7 @@ export default function MobilePlaylistHeader({
     const descriptionCopy = description && <span>{description}</span>;
     return <header className="ml-playlist-header">
         <div className="ml-playlist-hero">
-            <MobileArtwork src={detail?.coverUrl || collection.coverUrl} className="ml-playlist-cover" priority />
+            <MobileArtwork scene="detail" src={detail?.coverUrl || collection.coverUrl} className="ml-playlist-cover" priority />
             <div className="ml-playlist-info">
                 <h1 title={name}>{name}</h1>
                 {count != null && <p className="ml-playlist-count">{t('mobileLibrary.trackCount', { count })}</p>}

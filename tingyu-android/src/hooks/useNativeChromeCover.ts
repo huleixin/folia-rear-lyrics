@@ -1,3 +1,4 @@
+import {coverForScene} from '../utils/coverUrl';
 import { useEffect, useState } from 'react';
 import { COMPOSE_CHROME } from '../services/nativeChrome';
 import { isWebManagedArtworkUrl, nativeCoverThumbnail, peekNativeCoverThumbnail } from '../services/nativeCoverThumbnail';
@@ -60,7 +61,7 @@ export function useNativeChromeCover(url: string | null | undefined, active: boo
     }, [source, active]);
 
     if (!COMPOSE_CHROME) return source;                 // WebView DOM 版自己能读 Web 地址
-    if (!isWebManagedArtworkUrl(source)) return source; // http(s) CDN / 已是 data: 原样交给原生
+    if (!isWebManagedArtworkUrl(source)) return coverForScene(source,'mini'); // http(s) CDN / 已是 data: 原样交给原生
     // 解析完成前先检查同步缩略图缓存，命中则首帧直接展示，避免无谓空帧与重复过桥。
     return (resolved?.url === source ? resolved.value : '') || peekNativeCoverThumbnail(source) || '';
 }

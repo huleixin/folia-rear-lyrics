@@ -736,7 +736,7 @@ private fun LocalMusicSongRow(
         ) {
             val lowTier = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
             Box(Modifier.size(52.dp)) {
-                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp, allowRgb565 = lowTier)
+                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp, allowRgb565 = lowTier, resourceKey = item.id)
                 if (item.selected) {
                     Box(
                         Modifier
@@ -827,7 +827,7 @@ private fun LocalMusicEntityRow(
                 }
             } else {
                 val lowTier = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
-                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp, allowRgb565 = lowTier)
+                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp, allowRgb565 = lowTier, resourceKey = item.id)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

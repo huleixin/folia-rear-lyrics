@@ -84,7 +84,7 @@ function Probe() {
                     song: {
                         title: fixture.has('longTitle') ? 'An extremely long song title that must not displace any controls' : `Track ${index}`,
                         artist: 'Probe artist',
-                        coverUrl: '/assets/mobile-home/guess-you-like.png',
+                        coverUrl: '/assets/mobile-home/guess-you-like.webp',
                     },
                     hidden: false,
                     onBack: () => setBacks((value) => value + 1),

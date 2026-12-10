@@ -531,6 +531,23 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 // 音轨规格变化（换歌 / 换质 / 解码器切换）立刻把最新快照递给 JS：
                 // 上一首歌的规格不允许残留到下一首的标签上。
                 formatItem=player.getCurrentMediaItem();sourceTracks=tracks;
+                // Media3 can report READY and advance an audio-only item's clock even
+                // when every audio track is unsupported (e.g. ALAC without a decoder).
+                // Do not infer silence from PCM amplitudes: intentional silence is valid.
+                if(!decoderClaimed&&formatItem!=null&&!sourceId.isEmpty()
+                        && UnsupportedAudioSelection.knownUnplayable(tracks)) {
+                    MediaItem item=formatItem;
+                    String owner=sourceId;
+                    long ticket=retryGeneration;
+                    main.post(()->{
+                        if(decoderClaimed||failure!=null||offeredDecoderFailure!=null||!owner.equals(sourceId)
+                                ||ticket!=retryGeneration||item!=player.getCurrentMediaItem()
+                                ||!UnsupportedAudioSelection.knownUnplayable(player.getCurrentTracks()))return;
+                        player.pause();
+                        engineListener.onPlayerError(new PlaybackException("No supported audio track",null,
+                            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED));
+                    });
+                }
                 refreshUsbPipelineTelemetry();
                 if(decoderClaimed||sourceId.isEmpty())return;
                 emit("audio-spec",false);

@@ -42,10 +42,10 @@ for (const width of [360, 393, 430]) {
             const originals = store.accounts['probe-a'].collections;
             store.updateAccount('probe-a', { collections: [
                 ...originals.map((card: object, index: number) => ({ ...card,
-                    coverUrl: index === 1 ? undefined : '/assets/mobile-home/guess-you-like.png' })),
+                    coverUrl: index === 1 ? undefined : '/assets/mobile-home/guess-you-like.webp' })),
                 ...Array.from({ length: 80 }, (_, index) => ({ ...originals[0], id: `layout-${index}`,
                     name: `Layout ${index} ${'长歌单标题'.repeat(20)}`, trackCount: 99999,
-                    coverUrl: index % 2 ? '/assets/mobile-home/daily-30.png' : undefined })),
+                    coverUrl: index % 2 ? '/assets/mobile-home/daily-30.webp' : undefined })),
             ] });
         });
         const homeSnapshot = async () => page.locator('.ml-home').evaluate((home) =>

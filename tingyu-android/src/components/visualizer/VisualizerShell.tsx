@@ -6,7 +6,7 @@ import { AudioBands, Theme } from '../../types';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../utils/fontStacks';
 import { type VisualizerSharedProps } from './definition';
 import VisualizerBackgroundRenderer from './backgrounds/VisualizerBackgroundRenderer';
-import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { coverForScene, getSizedCoverUrl } from '../../utils/coverUrl';
 import { FoliumStageLayerSlot } from '../../mods/folium/registries/stageLayers';
 import VideoLayer from './videoLayer/VideoLayer';
 import { isMainAppSurface } from '../../utils/appSurface';
@@ -73,7 +73,13 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     const [showBackButton, setShowBackButton] = useState(false);
     const playerPanelGuideHotspotRef = useRef(false);
     const touchGuideHideTimeoutRef = useRef<number | null>(null);
-    const resolvedCoverUrl = getSizedCoverUrl(sharedProps?.coverUrl, 1024) || undefined;
+    // On the main stage the model has already selected a decoded same-track image.
+    // Never turn its fallback back into a failed original request in the renderer.
+    const sceneCoverSelected = isMainAppSurface && !sharedProps?.isPreviewMode;
+    const pictureBackdrop = sharedProps?.background?.mode === 'monet' || sharedProps?.background?.mode === 'nomand';
+    const resolvedCoverUrl = (sceneCoverSelected
+        ? pictureBackdrop ? sharedProps?.coverUrl : coverForScene(sharedProps?.coverUrl, 'palette')
+        : getSizedCoverUrl(sharedProps?.coverUrl, 1024)) || undefined;
     const resolvedIsDaylight = sharedProps?.isDaylight ?? false;
     const resolvedVisualizerOpacity = sharedProps?.visualizerOpacity ?? visualizerOpacity;
     const resolvedStaticMode = sharedProps?.staticMode ?? false;
@@ -206,6 +212,7 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
                     config={sharedProps?.background}
                     theme={theme}
                     isDaylight={resolvedIsDaylight}
+                    sceneCoverSelected={sceneCoverSelected}
                     coverUrl={resolvedCoverUrl}
                     audioPower={audioPower}
                     audioBands={audioBands}

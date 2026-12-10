@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronRight, Disc3, ListMusic, Loader2, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SearchAlbumHit, SearchArtistHit, SearchPlaylistHit } from '../../../types/search';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
+import { coverForScene } from '../../../utils/coverUrl';
 
 // src/components/app/search/SearchCollections.tsx
 // 歌手 / 专辑 / 歌单的搜索结果行。三类共用一套间距与字号，但图标形状不同：
@@ -11,7 +11,7 @@ import { getSizedCoverUrl } from '../../../utils/coverUrl';
 const metaLine = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(' · ');
 
 export const SearchArtistRow: React.FC<{ hit: SearchArtistHit; onOpen: (hit: SearchArtistHit) => void }> = ({ hit, onOpen }) => {
-    const cover = getSizedCoverUrl(hit.coverUrl, 160);
+    const cover = coverForScene(hit.coverUrl, 'list');
     const meta = hit.description || metaLine(
         hit.albumCount !== undefined ? `${hit.albumCount} 张专辑` : undefined,
         hit.songCount !== undefined ? `${hit.songCount} 首歌` : undefined,
@@ -24,7 +24,7 @@ export const SearchArtistRow: React.FC<{ hit: SearchArtistHit; onOpen: (hit: Sea
 };
 
 export const SearchAlbumRow: React.FC<{ hit: SearchAlbumHit; onOpen: (hit: SearchAlbumHit) => void }> = ({ hit, onOpen }) => {
-    const cover = getSizedCoverUrl(hit.coverUrl, 160);
+    const cover = coverForScene(hit.coverUrl, 'list');
     return <button type="button" className="ty-row" onClick={() => onOpen(hit)}>
         <span className="ty-row-art">{cover ? <img src={cover} alt="" loading="lazy" /> : <Disc3 size={20} />}</span>
         <span className="ty-row-copy">
@@ -36,7 +36,7 @@ export const SearchAlbumRow: React.FC<{ hit: SearchAlbumHit; onOpen: (hit: Searc
 };
 
 export const SearchPlaylistRow: React.FC<{ hit: SearchPlaylistHit; onOpen: (hit: SearchPlaylistHit) => void }> = ({ hit, onOpen }) => {
-    const cover = getSizedCoverUrl(hit.coverUrl, 160);
+    const cover = coverForScene(hit.coverUrl, 'list');
     return <button type="button" className="ty-row" onClick={() => onOpen(hit)}>
         <span className="ty-row-art">{cover ? <img src={cover} alt="" loading="lazy" /> : <ListMusic size={20} />}</span>
         <span className="ty-row-copy">

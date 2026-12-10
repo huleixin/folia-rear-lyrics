@@ -331,7 +331,7 @@ const SectionTabs: React.FC<Pick<VisPlaygroundSettingsPanelProps, 'activeSection
     theme,
     isDaylight,
 }) => (
-    <div className="inline-flex w-fit items-center gap-1 rounded-full p-1" style={{ backgroundColor: colorWithAlpha(theme.backgroundColor, isDaylight ? 0.34 : 0.52) }} data-settings-style='{"align":"center","gap":4,"radius":64,"padding":[4,4,4,4]}' data-settings-layout="row">
+    <div className="grid w-full min-w-0 grid-cols-4 items-center gap-1 rounded-full p-1" style={{ backgroundColor: colorWithAlpha(theme.backgroundColor, isDaylight ? 0.34 : 0.52) }} data-settings-style='{"columns":4,"gap":4,"radius":64,"padding":[4,4,4,4]}' data-settings-layout="segment">
         {SECTION_OPTIONS.map(section => {
             const active = activeSection === section;
             return (
@@ -340,12 +340,13 @@ const SectionTabs: React.FC<Pick<VisPlaygroundSettingsPanelProps, 'activeSection
                     type="button"
                     aria-pressed={active}
                     onClick={() => onSectionChange(section)}
-                    className="rounded-full border px-3 py-1.5 text-sm transition-all"
+                    className="min-w-0 whitespace-nowrap overflow-hidden text-ellipsis rounded-full border px-1 py-1.5 text-sm font-medium transition-colors"
                     style={{
                         ...getAccentOptionStyle(active, theme, isDaylight),
                         color: active ? theme.primaryColor : theme.secondaryColor,
+                        fontWeight: active ? 600 : 500,
                     }}
-                 data-settings-style='{"radius":64,"border":true,"font":14,"padding":[12,6,12,6]}' data-settings-layout="row">
+                 data-settings-style='{"radius":64,"border":true,"font":14,"padding":[4,6,4,6],"center":true}' data-settings-layout="row">
                     {getSectionLabel(section, t)}
                 </button>
             );

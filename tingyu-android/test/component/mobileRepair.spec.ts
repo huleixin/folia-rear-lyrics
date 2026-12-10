@@ -19,7 +19,7 @@ for (const width of [360, 393, 430]) {
             await i18n.changeLanguage('zh-CN');
             useMobileLibraryStore.setState({ recentTracks: Array.from({ length: 12 }, (_, i) => ({
                 id: `edge-${i}`, name: `边界测试 ${i + 1}`, artists: [{ id: 1, name: '测试数据' }],
-                album: { id: i, name: '', coverUrl: `/assets/mobile-home/${i % 2 ? 'daily-30' : 'guess-you-like'}.png` },
+                album: { id: i, name: '', coverUrl: `/assets/mobile-home/${i % 2 ? 'daily-30' : 'guess-you-like'}.webp` },
                 durationMs: 1000, sourceRef: { kind: 'online', providerId: 'probe-a', mediaId: `edge-${i}` },
             })) });
         });

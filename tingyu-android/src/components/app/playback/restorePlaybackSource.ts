@@ -239,7 +239,7 @@ const restoreSource = async (
         }
 
         songToRestore = await ensureLocalSongCoverAsset(songToRestore);
-        const localCoverUrl = getLocalCoverAssetUrl(songToRestore.localCoverAssetId, 1024);
+        const localCoverUrl = getLocalCoverAssetUrl(songToRestore.localCoverAssetId);
         const catalog = await getLocalLibraryCatalogSnapshot();
         if (!isCurrent()) {
             URL.revokeObjectURL(blobUrl);

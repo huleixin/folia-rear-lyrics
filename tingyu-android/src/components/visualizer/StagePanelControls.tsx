@@ -24,9 +24,9 @@ export function Segmented<T extends string>({ value, options, onChange, disabled
 }) {
     return <div className={`flex gap-1 rounded-2xl p-1 ${options.length > 3 ? "flex-wrap" : ""}`} data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}'>
         {options.map(option => <button type="button" key={option.value} disabled={disabled} aria-pressed={value === option.value}
-            data-settings-layout="row" data-settings-style='{"minHeight":44,"radius":12,"tone":"choice","padding":[4,8,4,8],"font":12,"center":true}'
-            onClick={() => onChange(option.value)} className="min-w-0 flex-1 whitespace-nowrap rounded-xl px-1 py-2 text-xs disabled:opacity-40"
-            style={{ backgroundColor: value === option.value ? 'var(--bg-secondary)' : 'transparent' }}>{option.label}</button>)}
+            data-settings-layout="row" data-settings-style='{"minHeight":44,"radius":12,"tone":"choice","padding":[4,4,4,4],"font":12,"center":true}'
+            onClick={() => onChange(option.value)} className="min-w-0 flex-1 whitespace-nowrap overflow-hidden text-ellipsis rounded-xl px-1 py-2 text-xs disabled:opacity-40"
+            style={{ backgroundColor: value === option.value ? 'var(--bg-secondary)' : 'transparent', fontWeight: value === option.value ? 600 : 400 }}>{option.label}</button>)}
     </div>;
 }
 export function SliderRow({ label, note, value, min, max, step, format, onChange, onDragStart, onDragEnd, disabled }: {

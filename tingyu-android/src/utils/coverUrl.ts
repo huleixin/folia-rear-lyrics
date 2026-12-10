@@ -13,6 +13,7 @@ const NETEASE_COVER_HOST_PATTERN = /^p\d+\.music\.126\.net$/i;
 const QQ_COVER_HOSTNAMES = new Set(['y.gtimg.cn', 'y.qq.com']);
 const QQ_COVER_PATH_PATTERN = /(T00[12])(?:R(\d+)x\d+)?(M000)/;
 const QQ_COVER_SMALL_SIZE = 300;
+const QQ_COVER_MEDIUM_SIZE = 500; // Public T002 album CDN supports R500; R600 returns 404 for the tested album.
 const QQ_COVER_LARGE_SIZE = 800;
 const QQ_COVER_XL_SIZE = 1200;
 // Playlist covers on qpic.y.qq.com end in their size and come at 150, 300 and 600 (600 stops at the
@@ -24,6 +25,30 @@ const QQ_PLAYLIST_COVER_SIZES = [150, 300, 600] as const;
 const APPLE_COVER_HOST_PATTERN = /(?:^|\.)mzstatic\.com$/i;
 const APPLE_COVER_PATH_PATTERN = /\/(\d+)x(\d+)([a-z]{2})?\.(jpe?g|png|webp)$/i;
 const APPLE_COVER_ORIGINAL_BOX = 5000;
+// Resize only known public transformations; signed/opaque variants must remain byte-for-byte unchanged.
+const knownQuery = (url:URL, allowed:readonly string[]) =>
+    [...url.searchParams.keys()].every(key=>allowed.includes(key));
+const publicResize = (url:URL):boolean => {
+    if(NETEASE_COVER_HOST_PATTERN.test(url.hostname))return knownQuery(url,['param']);
+    if(QQ_COVER_HOSTNAMES.has(url.hostname)||url.hostname===QQ_PLAYLIST_COVER_HOSTNAME)
+        return knownQuery(url,['max_age','n']);
+    if(KUGOU_COVER_HOST_PATTERN.test(url.hostname)||KUWO_COVER_HOST_PATTERN.test(url.hostname)||APPLE_COVER_HOST_PATTERN.test(url.hostname)||GOOGLE_COVER_HOST_PATTERN.test(url.hostname))
+        return knownQuery(url,[]);
+    return false;
+};
+const localAssetUrl = (url:string):URL|null=>{
+    try{
+        if(url.startsWith('/__folia_cover/'))return new URL(url,'https://folia.local');
+        const parsed=new URL(url);
+        if(parsed.protocol==='folia-cover:'&&parsed.hostname==='asset')return parsed;
+        if(parsed.pathname.startsWith('/__folia_cover/')
+            &&['localhost','127.0.0.1','folia.local'].includes(parsed.hostname))return parsed;
+    }catch{/* Not an internal asset path. */}
+    return null;
+};
+const updateLocalAssetUrl=(source:string,parsed:URL):string=>
+    source.startsWith('/__folia_cover/')?parsed.pathname+parsed.search+parsed.hash:parsed.toString();
+
 // Google's picture hosts take the size as an ending (`=w544-h544-l90-rj`) and serve any size named.
 const GOOGLE_COVER_HOST_PATTERN = /\.(?:googleusercontent|ggpht)\.com$/i;
 const GOOGLE_COVER_SIZE_PATTERN = /=w(\d+)-h(\d+)((?:-[^=/]*)?)$/;
@@ -129,25 +154,27 @@ export const getOriginalCoverUrl = (url: string | null | undefined): string => {
     if (!trimmedUrl) return '';
 
     try {
+        const local=localAssetUrl(trimmedUrl);
+        if(local){local.searchParams.delete('size');return updateLocalAssetUrl(trimmedUrl,local);}
         const urlObj = new URL(trimmedUrl);
-        if (urlObj.hostname.includes('126.net') && urlObj.searchParams.has('param')) {
+        if (NETEASE_COVER_HOST_PATTERN.test(urlObj.hostname) && publicResize(urlObj) && urlObj.searchParams.has('param')) {
             urlObj.searchParams.delete('param');
             return urlObj.toString();
         }
-        if (isKuwoCoverUrl(urlObj)) {
+        if (isKuwoCoverUrl(urlObj) && publicResize(urlObj)) {
             const originalSize = Number(KUWO_COVER_PATH_PATTERN.exec(urlObj.pathname)?.[2]);
             return withKuwoCoverSize(urlObj, Math.max(COVER_MAX_SIZE, originalSize));
         }
         // Apple fits the picture into the box and stops at the original (5000 measured; 100000 is
         // refused); Google's `=s0` ending is the original itself.
-        if (isAppleCoverUrl(urlObj)) return withAppleCoverSize(urlObj, APPLE_COVER_ORIGINAL_BOX);
-        if (isGoogleCoverUrl(urlObj)) {
+        if (isAppleCoverUrl(urlObj) && publicResize(urlObj)) return withAppleCoverSize(urlObj, APPLE_COVER_ORIGINAL_BOX);
+        if (isGoogleCoverUrl(urlObj) && publicResize(urlObj)) {
             urlObj.pathname = urlObj.pathname.replace(GOOGLE_COVER_SIZE_PATTERN, '=s0');
             return urlObj.toString();
         }
         const fnMusicOrigin = liveFnMusicCoverUrl(urlObj);
         if (fnMusicOrigin) return fnMusicOrigin;
-        return isQqCoverUrl(urlObj) ? withQqCoverSize(urlObj, null) : trimmedUrl;
+        return isQqCoverUrl(urlObj) && publicResize(urlObj) ? withQqCoverSize(urlObj, null) : trimmedUrl;
     } catch {
         return trimmedUrl;
     }
@@ -165,8 +192,11 @@ export const getCoverIdentity = (url: string | null | undefined): string => {
     if (!trimmedUrl) return '';
 
     try {
+        const local=localAssetUrl(trimmedUrl);
+        if(local){local.searchParams.delete('size');return updateLocalAssetUrl(trimmedUrl,local).split('#')[0];}
         const urlObj = new URL(trimmedUrl);
         if (NON_RESIZABLE_COVER_PROTOCOLS.has(urlObj.protocol)) return trimmedUrl;
+        if (!publicResize(urlObj)) return trimmedUrl.split('#')[0];
         if (NETEASE_COVER_HOST_PATTERN.test(urlObj.hostname)) return `netease:${urlObj.pathname}`;
         if (isKugouCoverUrl(urlObj)) return `kugou:${urlObj.pathname.replace(KUGOU_COVER_PATH_PATTERN, '$1*$3')}`;
         if (isKuwoCoverUrl(urlObj)) return `kuwo:${urlObj.pathname.replace(KUWO_COVER_PATH_PATTERN, '$1*$3')}`;
@@ -190,6 +220,8 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
     const normalizedSize = Math.max(1, Math.round(size));
 
     try {
+        const local=localAssetUrl(trimmedUrl);
+        if(local){local.searchParams.set('size',String(resolveLocalCoverThumbnailSize(normalizedSize)));return updateLocalAssetUrl(trimmedUrl,local);}
         const urlObj = new URL(trimmedUrl);
         if (NON_RESIZABLE_COVER_PROTOCOLS.has(urlObj.protocol)) {
             return trimmedUrl;
@@ -203,6 +235,11 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
         if (fnMusicSized) {
             return fnMusicSized;
         }
+        if (urlObj.pathname.includes('getCoverArt')) {
+            urlObj.searchParams.set('size', String(normalizedSize));
+            return urlObj.toString();
+        }
+        if (!publicResize(urlObj)) return trimmedUrl;
 
         if (isKugouCoverUrl(urlObj)) {
             return withKugouCoverSize(urlObj, normalizedSize);
@@ -224,6 +261,7 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
             // R1000 and R1024 answer 404. A caller that wants the original asks getOriginalCoverUrl.
             const qqCoverSize = normalizedSize <= QQ_COVER_SMALL_SIZE
                 ? QQ_COVER_SMALL_SIZE
+                : normalizedSize <= QQ_COVER_MEDIUM_SIZE && urlObj.pathname.includes('T002') ? QQ_COVER_MEDIUM_SIZE
                 : normalizedSize <= QQ_COVER_LARGE_SIZE ? QQ_COVER_LARGE_SIZE : QQ_COVER_XL_SIZE;
             return withQqCoverSize(urlObj, qqCoverSize);
         }
@@ -240,12 +278,8 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
             return withGoogleCoverSize(urlObj, normalizedSize);
         }
 
-        if (urlObj.hostname.includes('126.net')) {
-            return `${urlObj.origin}${urlObj.pathname}?param=${normalizedSize}y${normalizedSize}`;
-        }
-
-        if (urlObj.pathname.includes('getCoverArt')) {
-            urlObj.searchParams.set('size', String(normalizedSize));
+        if (NETEASE_COVER_HOST_PATTERN.test(urlObj.hostname)) {
+            urlObj.searchParams.set('param',`${normalizedSize}y${normalizedSize}`);
             return urlObj.toString();
         }
 
@@ -255,10 +289,6 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
             const localUrl = new URL(trimmedUrl, 'https://folia.local');
             localUrl.searchParams.set('size', String(resolveLocalCoverThumbnailSize(normalizedSize)));
             return `${localUrl.pathname}${localUrl.search}`;
-        }
-
-        if (trimmedUrl.includes('126.net')) {
-            return `${trimmedUrl.split('?')[0]}?param=${normalizedSize}y${normalizedSize}`;
         }
 
         return trimmedUrl;
@@ -339,7 +369,7 @@ export const describeCoverUrl = (url: string | null | undefined): CoverUrlDescri
         if (isGoogleCoverUrl(urlObj)) {
             return { provider: 'google', requestedSize: parseSize(GOOGLE_COVER_SIZE_PATTERN.exec(urlObj.pathname)?.[1]) };
         }
-        if (urlObj.hostname.includes('126.net')) {
+        if (NETEASE_COVER_HOST_PATTERN.test(urlObj.hostname)) {
             return { provider: 'netease', requestedSize: parseSize(urlObj.searchParams.get('param')) };
         }
         if (urlObj.pathname.includes('getCoverArt')) {
@@ -353,4 +383,34 @@ export const describeCoverUrl = (url: string | null | undefined): CoverUrlDescri
         }
         return null;
     }
+};
+
+/** Each scene selects only an existing/verified provider variant; metadata URLs are never replaced. */
+export type CoverScene = 'player'|'stage'|'immersive'|'home'|'detail'|'list'|'mini'|'palette'|'wall';
+const originalScenes = new Set<CoverScene>(['player','stage','immersive']);
+export const coverForScene = (
+    source: string|null|undefined, scene: CoverScene, cssWidth?:number, dpr?:number,
+): string => {
+    const url=source?.trim()??'';
+    if(!url)return '';
+    if(originalScenes.has(scene)){
+        try{
+            const parsed=new URL(url);
+            // No public original selector proven for KuGou or QQ playlist art. Highest evidenced bucket, never a fictitious original.
+            if(publicResize(parsed)&&isKugouCoverUrl(parsed))return getSizedCoverUrl(url,Math.max(1200,Number(KUGOU_COVER_PATH_PATTERN.exec(parsed.pathname)?.[2])||0));
+            if(publicResize(parsed)&&isQqPlaylistCoverUrl(parsed))return getSizedCoverUrl(url,600);
+        }catch{/* Relative internal asset handled by getOriginalCoverUrl. */}
+        return getOriginalCoverUrl(url);
+    }
+    const pixelRatio=Math.max(1,Math.min(4,dpr??(typeof window!=='undefined'?window.devicePixelRatio:1)??1));
+    const defaultWidth:Record<CoverScene,number>={player:400,stage:400,immersive:400,home:180,detail:400,list:64,mini:56,palette:96,wall:180};
+    const pixels=Math.max(1,Math.round((cssWidth&&Number.isFinite(cssWidth)?cssWidth:defaultWidth[scene])*pixelRatio));
+    // Keep a discrete set of requests shared by similarly-sized cards; larger tablets can exceed the phone range.
+    const target=scene==='home'?Math.min(1200,Math.max(300,pixels)):
+        scene==='detail'?Math.min(1200,Math.max(800,pixels)):
+        scene==='palette'?Math.min(256,pixels):
+        scene==='mini'||scene==='list'?Math.min(300,pixels):Math.min(1200,pixels);
+    const bucket=[96,160,240,300,500,600,800,1024,1200].find(size=>size>=target)??1200;
+    // QQ 600 is not a working album variant; getSizedCoverUrl translates to the next supported bucket.
+    return getSizedCoverUrl(url,bucket);
 };

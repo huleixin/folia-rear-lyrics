@@ -1,0 +1,26 @@
+[
+  {
+    "name": "alac-16-44k1-stereo",
+    "bits": 16,
+    "bytes": 529200,
+    "sha256": "c7b9746adcc376540f06a5d48518fd1f5f47142a56909dc77e0920ada969e5af"
+  },
+  {
+    "name": "alac-16-48k-mono",
+    "bits": 16,
+    "bytes": 288000,
+    "sha256": "f1676f2fa0ed6c09d9fb03fcac8c16e24ebdcb746f723cec49bc19dfee52dda2"
+  },
+  {
+    "name": "alac-24-48k-mono-precision",
+    "bits": 24,
+    "bytes": 432000,
+    "sha256": "58d12f1494f779fafe322fa584205f30d88b16a36938a7a0f232573f0501327f"
+  },
+  {
+    "name": "alac-24-96k-stereo-precision",
+    "bits": 24,
+    "bytes": 1728000,
+    "sha256": "78ebd44e4be5bdf42b118678b89cdce089bed0797e51be36e0b42af59512bb22"
+  }
+]

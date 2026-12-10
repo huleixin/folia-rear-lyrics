@@ -221,15 +221,15 @@ test('mobile home uses the three supplied recommendation artworks without changi
     await expect(cards).toHaveCount(3);
     await expect(page.locator('[data-recommendation-kind="personal"] .ml-hero-background')).toHaveAttribute(
         'src',
-        '/assets/mobile-home/guess-you-like.png'
+        '/assets/mobile-home/guess-you-like.webp'
     );
     await expect(page.locator('[data-recommendation-kind="daily"] .ml-hero-background')).toHaveAttribute(
         'src',
-        '/assets/mobile-home/daily-30.png'
+        '/assets/mobile-home/daily-30.webp'
     );
     await expect(page.locator('[data-recommendation-kind="new"] .ml-hero-background')).toHaveAttribute(
         'src',
-        '/assets/mobile-home/new-releases.png'
+        '/assets/mobile-home/new-releases.webp'
     );
     await expect(page.locator('[data-recommendation-kind="new"] .ml-hero-unavailable')).toBeVisible();
     const geometry = await cards.first().evaluate((card) => {

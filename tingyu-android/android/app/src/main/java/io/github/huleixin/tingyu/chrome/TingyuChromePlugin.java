@@ -309,18 +309,39 @@ public class TingyuChromePlugin extends Plugin {
             catch (Exception error) { call.reject(error.getMessage(), error); }
         });
     }
+    private final NativeDispatchOrder pageDispatchOrder = new NativeDispatchOrder("home","settings","search","collection");
+    private void resolveSupersededPage(PluginCall call,String session,boolean trace,double received,double parsed,double mainStart) {
+        final JSObject response = new JSObject().put("accepted",false).put("session",session)
+            .put("reason","superseded-before-commit");
+        if(trace) response.put("performanceTrace", new JSObject().put("receivedMonotonicMs",received)
+            .put("parseMs",parsed-received).put("mainQueueMs",mainStart-parsed)
+            .put("hostUntilAckMs",0));
+        call.resolve(response);
+    }
     @PluginMethod public void pageUpdate(PluginCall call) {
         final boolean trace = Boolean.TRUE.equals(call.getBoolean("performanceTrace", false)) && NavigationTiming.enabled();
         final double received = trace ? NavigationTiming.monotonicMs() : 0;
+        final org.json.JSONObject data=call.getData();
+        final String session=data.optString("session");
+        final NativeDispatchOrder.Ticket ticket;
+        try { ticket=pageDispatchOrder.admit(data.optString("id"),session,data.optLong("generation"),data.optLong("revision")); }
+        catch(Exception error){call.reject(error.getMessage(),error);return;}
+        if(ticket==null){resolveSupersededPage(call,session,trace,received,received,received);return;}
         final long parseAt=android.os.SystemClock.elapsedRealtime();
         final PreparedNativePage packet;
         android.os.Trace.beginSection("Tingyu.page.prepare");
-        try { packet=PreparedNativePage.parse(call.getData());NavigationTiming.mark("page-packet-parse",android.os.SystemClock.elapsedRealtime()-parseAt); }
+        try { packet=PreparedNativePage.parse(data);NavigationTiming.mark("page-packet-parse",android.os.SystemClock.elapsedRealtime()-parseAt); }
         catch(Exception error){call.reject(error.getMessage(),error);return;}
         finally { android.os.Trace.endSection(); }
         final double parsed = trace ? NavigationTiming.monotonicMs() : 0;
+        if(!pageDispatchOrder.current(ticket)){
+            resolveSupersededPage(call,session,trace,received,parsed,parsed);return;
+        }
         getActivity().runOnUiThread(() -> {
         final double mainStart = trace ? NavigationTiming.monotonicMs() : 0;
+        if(!pageDispatchOrder.current(ticket)){
+            resolveSupersededPage(call,session,trace,received,parsed,mainStart);return;
+        }
         NavigationTiming.mark("page-ui-dispatch",android.os.SystemClock.elapsedRealtime()-parseAt);
         android.os.Trace.beginSection("Tingyu.page.commit");
         try { host().pageUpdate(packet, result -> {
@@ -335,9 +356,13 @@ public class TingyuChromePlugin extends Plugin {
         }); } catch(Exception error) { call.reject(error.getMessage(),error); }
         finally { android.os.Trace.endSection(); }
     }); }
-    @PluginMethod public void pageRemove(PluginCall call) { getActivity().runOnUiThread(() -> {
-        if(host!=null)host.pageRemove(call.getString("id",""),call.getString("session",""));call.resolve();
-    }); }
+    @PluginMethod public void pageRemove(PluginCall call) {
+        final String id=call.getString("id",""),session=call.getString("session","");
+        pageDispatchOrder.retire(id,session);
+        getActivity().runOnUiThread(() -> {
+            if(host!=null)host.pageRemove(id,session);call.resolve();
+        });
+    }
     /**
      * 二级操作面板（歌曲 ⋯ / 歌单 ⋯ / 音源选择 / 本地文件操作…）。
      *
@@ -362,20 +387,42 @@ public class TingyuChromePlugin extends Plugin {
     @PluginMethod public void panelRemove(PluginCall call) { getActivity().runOnUiThread(() -> {
         if(host!=null)host.panelRemove(call.getString("id",""),call.getString("session",""));call.resolve();
     }); }
+    private final NativeDispatchOrder shellDispatchOrder = new NativeDispatchOrder("shell");
+    private void resolveShell(PluginCall call, ShellCommitAck ack, boolean trace, double received, double mainStart) {
+        try {
+            final JSObject result = JSObject.fromJSONObject(ack.toJson());
+            if(trace) result.put("receivedMonotonicMs",received).put("mainQueueMs",Math.max(0,mainStart-received))
+                .put("hostUntilAckMs",Math.max(0,NavigationTiming.monotonicMs()-mainStart));
+            call.resolve(result);
+        } catch(Exception error){call.reject(error.getMessage(),error);}
+    }
     @PluginMethod public void shell(PluginCall call) {
         final boolean trace = Boolean.TRUE.equals(call.getBoolean("performanceTrace", false)) && NavigationTiming.enabled();
         final double received = trace ? NavigationTiming.monotonicMs() : 0;
+        final org.json.JSONObject data=call.getData();
+        final String route=data.optString("route","home");
+        final NativeDispatchOrder.Ticket ticket;
+        try {
+            switch(route){case "home":case "collection":case "search":case "settings":case "stage":case "web":break;
+                default:throw new IllegalArgumentException("Invalid native shell route");}
+            ticket=shellDispatchOrder.admit("shell","shell",data.optLong("generation"),data.optLong("revision"));
+        } catch(Exception error){call.reject(error.getMessage(),error);return;}
+        if(ticket==null){
+            resolveShell(call,new ShellCommitAck(false,true,"superseded",null,null,null),trace,received,received);
+            return;
+        }
         getActivity().runOnUiThread(() -> {
             final double mainStart = trace ? NavigationTiming.monotonicMs() : 0;
+            if(!shellDispatchOrder.current(ticket)){
+                resolveShell(call,new ShellCommitAck(false,true,"superseded",null,null,null),trace,received,mainStart);
+                return;
+            }
             android.os.Trace.beginSection("Tingyu.shell.dispatch");
             try {
-                host().shell(call.getData(), () -> {
-                    if (trace) call.resolve(new JSObject().put("receivedMonotonicMs", received)
-                        .put("mainQueueMs", mainStart - received)
-                        .put("hostUntilAckMs", NavigationTiming.monotonicMs() - mainStart));
-                    else call.resolve();
+                host().shell(data, ack -> {
+                    resolveShell(call,ack,trace,received,mainStart);
                     return kotlin.Unit.INSTANCE;
-                });
+                }, () -> shellDispatchOrder.current(ticket));
             } catch (Exception error) { call.reject(error.getMessage(), error); }
             finally { android.os.Trace.endSection(); }
         });
@@ -420,6 +467,8 @@ public class TingyuChromePlugin extends Plugin {
         if (host != null) host.resume();
     }
     @Override protected void handleOnDestroy() {
+        pageDispatchOrder.close();
+        shellDispatchOrder.close();
         if (systemMotionPreference != null) systemMotionPreference.close();
         systemMotionPreference = null;
         if (host != null) host.destroy(); host = null;

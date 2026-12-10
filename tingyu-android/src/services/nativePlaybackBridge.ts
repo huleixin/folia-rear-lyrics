@@ -1,3 +1,4 @@
+import {coverForScene} from '../utils/coverUrl';
 import { nativeReplayGain } from './nativeAudioProcessing';
 import { recoveryReady } from './playbackRecoverySnapshot';
 import { hasPendingColdRecovery } from './androidSessionRecovery';
@@ -51,7 +52,7 @@ export const buildNativePlaybackPayload = (
     album: metadata.album.name,
     // 锁屏/通知在 WebView 之外：本地歌的 /__folia_cover/ 或 blob: 必须换成两端可读的 data:。
     coverUrl: resolveNativePlayerArtwork(
-      metadata.coverUrl || (song as unknown as { coverUrl?: string }).coverUrl || '',
+      coverForScene(metadata.coverUrl || (song as unknown as { coverUrl?: string }).coverUrl || '', 'mini'),
     ),
     songKey: getPlaybackSongKey(song),
     playing,

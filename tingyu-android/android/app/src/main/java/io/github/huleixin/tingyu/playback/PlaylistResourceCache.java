@@ -248,10 +248,10 @@ public final class PlaylistResourceCache extends SQLiteOpenHelper {
                 }
                 if (cancelled.getAsBoolean() || !runToken.equals(token(true))) break;
                 NativeArtworkRepository art = NativeArtworkRepository.get(context);
-                artworkReady = info.artworkUrl.isEmpty() || art.cachedFile(info.artworkUrl) != null;
+                artworkReady = info.artworkUrl.isEmpty() || art.cachedPreviewFile(info.artworkUrl) != null;
                 artworkSource = artworkReady ? "disk-or-not-required" : "network";
                 if (!artworkReady && networkAllowed()) {
-                    art.ensureFile(info.artworkUrl, false); artworkReady = art.cachedFile(info.artworkUrl)!=null;
+                    art.ensureFile(ResourceCachePolicy.sizedArtworkUrl(info.artworkUrl,NativeArtworkRepository.PREFETCH), false); artworkReady = art.cachedPreviewFile(info.artworkUrl)!=null;
                 }
             } catch (Exception error) { outcome = error.getClass().getSimpleName(); }
             if(!"ready".equals(outcome)&&!lyricReady&&!limited)preferences.edit().putString("lastError",outcome).apply();
@@ -284,7 +284,7 @@ public final class PlaylistResourceCache extends SQLiteOpenHelper {
                 JSONObject payload=new JSONObject(c.getString(1));String key=c.getString(0),art=payload.optString("artwork");
                 UnifiedLyricsStore store=UnifiedLyricsStore.get(context);UnifiedLyricsStore.Record lyric=store.get(key);
                 boolean lyrics=lyric!=null&&store.hasDiskRecord(key)&&(lyric.hasTimeline()||"none".equals(lyric.status));
-                boolean artwork=art.isEmpty()||NativeArtworkRepository.get(context).cachedFile(art)!=null;
+                boolean artwork=art.isEmpty()||NativeArtworkRepository.get(context).cachedPreviewFile(art)!=null;
                 int state=lyrics&&artwork?1:c.getInt(2)==1?0:c.getInt(2);
                 String lyricState=lyrics?"available":"available".equals(c.getString(3))?"pending":c.getString(3);
                 String artworkState=artwork?"available":"available".equals(c.getString(4))?"pending":c.getString(4);
@@ -315,7 +315,7 @@ public final class PlaylistResourceCache extends SQLiteOpenHelper {
         JSONObject meta=metadata(current);
         out.put("currentSong",PlaybackDiagnostics.anonKey(current)).put("currentHasTimeline",r!=null&&r.hasTimeline())
             .put("currentLyricState",r==null?"pending":r.status).put("currentVersion",r==null?"":r.lyricsHash+"@"+r.revision)
-            .put("currentArtworkLocal",meta!=null&&NativeArtworkRepository.get(context).cachedFile(meta.optString("artwork"))!=null);
+            .put("currentArtworkLocal",meta!=null&&NativeArtworkRepository.get(context).cachedPreviewFile(meta.optString("artwork"))!=null);
         out.put("currentArtworkState",meta==null?"identity-missing":meta.optString("artwork").isEmpty()?"not-required":out.optBoolean("currentArtworkLocal")?"local":"miss");
         out.put("networkAllowed", networkAllowed()).put("paused",pausedByClear);
         long due=nextDue();

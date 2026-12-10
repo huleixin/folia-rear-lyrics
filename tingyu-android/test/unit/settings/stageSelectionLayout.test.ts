@@ -32,6 +32,10 @@ it('projects three value choices as equal native segments and keeps live selecti
         const segment = findSegment(layout)!;
         expect(segment.children).toHaveLength(3);
         expect(segment.children?.every(node => node.style?.tone === 'choice')).toBe(true);
+        const choices = [...host.querySelectorAll('button')];
+        expect(choices).toHaveLength(3);
+        expect(choices.every(button => button.classList.contains('whitespace-nowrap'))).toBe(true);
+        expect(choices.every(button => button.classList.contains('flex-1'))).toBe(true);
         expect(nodes.filter(node => node.detail === '✓')).toHaveLength(1);
         await act(async () => host.querySelectorAll('button')[1].click());
         expect(change).toHaveBeenCalledWith('vivid');

@@ -77,7 +77,7 @@ public class MainActivity extends BridgeActivity {
         if (stageBackCallback == null) {
             stageBackCallback = new OnBackPressedCallback(forced) {
                 @Override public void handleOnBackPressed() {
-                    handleStageOrientationBack();
+                    traceBackRoute("stage-orientation", handleStageOrientationBack(), false);
                 }
             };
             getOnBackPressedDispatcher().addCallback(this, stageBackCallback);
@@ -107,8 +107,8 @@ public class MainActivity extends BridgeActivity {
         if (event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
         // Legacy keys commit on release. DOWN/repeats/cancellation never close an overlay.
         if (systemBackBridge != null) {
-            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) systemBackBridge.legacyKeyDown();
-            if (event.getAction() == android.view.KeyEvent.ACTION_UP) systemBackBridge.legacyKeyUp(event.isCanceled());
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) systemBackBridge.legacyKeyDown(event.getDownTime(), event.getEventTime());
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) systemBackBridge.legacyKeyUp(event.getDownTime(), event.getEventTime(), event.isCanceled());
         } else if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
             getOnBackPressedDispatcher().onBackPressed();
         }
@@ -118,9 +118,12 @@ public class MainActivity extends BridgeActivity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        io.github.huleixin.tingyu.chrome.NavigationTiming.contextEvent("system-back", -1);
         if (systemBackBridge != null) systemBackBridge.legacyBackPressed();
         else getOnBackPressedDispatcher().onBackPressed();
+    }
+
+    private void traceBackRoute(String route, boolean consumed, boolean webRequired) {
+        if (systemBackBridge != null) systemBackBridge.recordRoute(route, consumed, webRequired);
     }
 
     private boolean lyricStageVisible;
@@ -373,16 +376,16 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (io.github.huleixin.tingyu.update.UpdateManager.getInstance(MainActivity.this).getState().getValue().isForceUpdateActive()) return;
-                if (FoliaAppleMusicPlugin.handleActiveBackPress(MainActivity.this)) return;
+                if (io.github.huleixin.tingyu.update.UpdateManager.getInstance(MainActivity.this).getState().getValue().isForceUpdateActive()) { traceBackRoute("force-update", true, false); return; }
+                if (FoliaAppleMusicPlugin.handleActiveBackPress(MainActivity.this)) { traceBackRoute("platform-modal", true, false); return; }
                 // A Web overlay sits above the stage rotation layer.
-                if (handleStageOrientationBack()) return;
+                if (handleStageOrientationBack()) { traceBackRoute("stage-orientation", true, false); return; }
                 // Let the WebView close its own settings/effects layer first. When nothing is open the
                 // JS handler now moves the task to the background so playback keeps running; this
                 // Also preserve playback if Back arrives before the JS listener is ready.
                 boolean pageBack = nativeShell != null && nativeShell.requiresWebBack();
-                if (FoliaNativePlugin.emitBackPressed(pageBack)) return;
-                if (pageBack) return; // A not-yet-bound stage must never background the task.
+                if (FoliaNativePlugin.emitBackPressed(pageBack)) { traceBackRoute("web-forward", true, pageBack); return; }
+                if (pageBack) { traceBackRoute("web-not-ready", true, true); return; } // A not-yet-bound stage must never background the task.
                 CrashDiagnostics.recordText(
                     getApplicationContext(),
                     "activity-lifecycle",
@@ -391,6 +394,7 @@ public class MainActivity extends BridgeActivity {
                     "Back listener unavailable; moving task to background",
                     "OnBackPressedCallback"
                 );
+                traceBackRoute("root-background", true, false);
                 moveTaskToBack(true);
             }
         });

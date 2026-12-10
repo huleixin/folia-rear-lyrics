@@ -20,7 +20,7 @@
     box-shadow: var(--ty-glass-shadow);
     -webkit-backdrop-filter: blur(var(--ty-glass-blur)) saturate(var(--ty-glass-saturate));
     backdrop-filter: blur(var(--ty-glass-blur)) saturate(var(--ty-glass-saturate));
-    transition: background-color var(--ty-duration-base) ease, border-color var(--ty-duration-base) ease, transform var(--ty-duration-base) var(--ty-ease-standard);
+    transition: background-color var(--ty-duration-base) ease, border-color var(--ty-duration-base) ease, transform var(--ty-duration-base) var(--ty-ease-quick);
 }
 
 .mobile-library.ml-footer > .ml-mini { isolation: isolate; }
@@ -31,14 +31,14 @@
 
 .mobile-library.ml-footer nav svg {
     stroke-width: 1.8;
-    transition: transform var(--ty-duration-base) var(--ty-ease-standard), opacity var(--ty-duration-base) ease;
+    transition: transform var(--ty-duration-base) var(--ty-ease-quick), opacity var(--ty-duration-base) ease;
 }
 
 .mobile-library.ml-footer nav button[aria-current='page']:not([disabled]) {
     background: var(--it-mobile-glass-background-1);
     border: var(--it-mobile-glass-border-1);
     box-shadow: var(--it-mobile-glass-box-shadow-1);
-    transition: transform 240ms var(--ty-ease-standard), background-color var(--ty-duration-base) ease;
+    transition: transform 240ms var(--ty-ease-quick), background-color var(--ty-duration-base) ease;
 }
 
 .mobile-library.ml-footer nav button[aria-current='page'] svg {
@@ -60,7 +60,7 @@
 
 .mobile-library.ml-footer nav button,
 .mobile-library .ml-mini-controls .ml-icon {
-    transition: transform var(--ty-duration-base) var(--ty-ease-standard), color var(--ty-duration-base) ease, background-color var(--ty-duration-base) ease,
+    transition: transform var(--ty-duration-base) var(--ty-ease-quick), color var(--ty-duration-base) ease, background-color var(--ty-duration-base) ease,
         opacity var(--ty-duration-base) ease;
 }
 

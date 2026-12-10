@@ -547,8 +547,9 @@ class UpdateManager internal constructor(
             var dl = downloader.downloadApk(activeManifest, preferredId) { progressSnap ->
                 _state.update { s -> s.copy(download = progressSnap, selectedMirrorId = progressSnap.activeNodeId.ifBlank { s.selectedMirrorId }) }
             }
-            // 若私有内测短期下载凭据已过期（HTTP 401/403），且设备仍具备有效内测授权，则自动重新申领凭据并续传一次
-            if (dl is UpdateDownloader.DownloadResult.Failed && activeManifest.channel == "private_beta" && (dl.errorCode == "http_401" || dl.errorCode == "http_403")) {
+            // 仅在服务端明确报告临时下载票据过期时刷新；设备撤权、网络错误和对象缺失均不触发重试。
+            if (dl is UpdateDownloader.DownloadResult.Failed && activeManifest.channel == "private_beta" &&
+                dl.nodeFailures.any { it.errorCode == "credential_expired" } && betaAuth.hasActiveAuthorization()) {
                 when (val refreshed = betaAuth.fetchPrivateBetaPolicy("private_beta")) {
                     is BetaAuthManager.PrivatePolicyResult.Success -> {
                         val sel = UpdatePolicy.selectAuthoritativeManifest(
@@ -558,12 +559,26 @@ class UpdateManager internal constructor(
                             minAcceptedRevision = store.getHighestPolicyRevision("private_beta"),
                         )
                         val newManifest = sel.manifest
-                        if (newManifest != null) {
+                        if (newManifest != null && newManifest.latestVersionCode == activeManifest.latestVersionCode &&
+                            newManifest.sha256.equals(activeManifest.sha256, ignoreCase = true) && newManifest.updateEnabled) {
                             store.saveVerifiedPolicy(newManifest, System.currentTimeMillis())
                             activeManifest = newManifest
+                            val refreshedDecision = UpdatePolicy.evaluateDecision(
+                                currentVersionCode, newManifest, System.currentTimeMillis(), System.currentTimeMillis(),
+                            )
+                            _state.update { state ->
+                                state.copy(
+                                    decision = refreshedDecision,
+                                    selectedMirrorId = newManifest.downloadUrls.firstOrNull()?.id.orEmpty(),
+                                    checkPhase = CheckPhase.UPDATE_AVAILABLE,
+                                    checkMessage = "内测下载凭证已刷新，正在恢复下载。",
+                                )
+                            }
                             dl = downloader.downloadApk(activeManifest, "") { progressSnap ->
                                 _state.update { s -> s.copy(download = progressSnap, selectedMirrorId = progressSnap.activeNodeId.ifBlank { s.selectedMirrorId }) }
                             }
+                        } else {
+                            recordDiagnostic("download-policy-refresh-rejected", "target_or_policy_changed")
                         }
                     }
                     is BetaAuthManager.PrivatePolicyResult.Revoked -> {
@@ -624,6 +639,7 @@ class UpdateManager internal constructor(
                             store.clearVerifiedApkRecord()
                             _state.update {
                                 it.copy(
+                                    dialogVisible = false,
                                     download = DownloadSnapshot(
                                         phase = DownloadPhase.FAILED,
                                         errorCode = verifyResult.code,
@@ -645,6 +661,7 @@ class UpdateManager internal constructor(
                 is UpdateDownloader.DownloadResult.Failed -> {
                     _state.update {
                         it.copy(
+                            dialogVisible = false,
                             download = it.download.copy(
                                 phase = DownloadPhase.FAILED,
                                 speedBytesPerSec = 0L,

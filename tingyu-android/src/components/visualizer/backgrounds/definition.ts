@@ -86,6 +86,7 @@ export interface VisualizerBackgroundRenderProps {
     theme: Theme;
     isDaylight: boolean;
     coverUrl?: string | null;
+    sceneCoverSelected?: boolean;
     audioPower: MotionValue<number>;
     audioBands: AudioBands;
     seed?: string | number;

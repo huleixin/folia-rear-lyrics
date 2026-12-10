@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
@@ -34,7 +35,8 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsLayoutView(node: SettingsLayoutNode, controls: Map<String,TySettingNode>, theme: TyPanelTheme,
-    action: PageAction, modifier: Modifier = Modifier, compact: Boolean = false, insideSurface: Boolean = false) {
+    action: PageAction, modifier: Modifier = Modifier, compact: Boolean = false, insideSurface: Boolean = false,
+    segmentOption: Boolean = false) {
     val s=node.style
     val palette = LocalInterfacePalette.current
     val density=LocalDensity.current
@@ -91,10 +93,11 @@ internal fun SettingsLayoutView(node: SettingsLayoutNode, controls: Map<String,T
         when(node.kind){
             "vector"->SettingsLayoutArt(node,theme,outer.fillMaxWidth())
             "break"->Spacer(outer.fillMaxWidth().height(0.dp))
-            "text"->Text(node.text,modifier=outer.then(if(!compact&&s.width<=0&&(s.center||LocalTextStyle.current.textAlign==TextAlign.Center))Modifier.fillMaxWidth()else Modifier).layoutEdges(s.padding))
+            "text"->Text(node.text,modifier=outer.then(if(!compact&&s.width<=0&&(s.center||LocalTextStyle.current.textAlign==TextAlign.Center))Modifier.fillMaxWidth()else Modifier).layoutEdges(s.padding),
+                maxLines=if(segmentOption)1 else Int.MAX_VALUE,overflow=if(segmentOption)TextOverflow.Ellipsis else TextOverflow.Clip)
             "icon"->PageIcon(node.icon,when(s.tone){"accent"->theme.accent;"warning"->palette.warningInk;"muted"->theme.muted;"text"->theme.text;else->LocalTextStyle.current.color.takeIf{it!=Color.Unspecified}?:theme.text},
                 outer.size(if(s.width>0)s.width.dp else 16.dp,if(s.height>0)s.height.dp else 16.dp))
-            "control"->controls[node.ref]?.let { SettingsLayoutControl(it,node,controls,theme,action,outer,compact) }
+            "control"->controls[node.ref]?.let { SettingsLayoutControl(it,node,controls,theme,action,outer,compact,segmentOption) }
             "spacer"->if(s.progress>=0f)Canvas(outer.fillMaxWidth().clip(RoundedCornerShape(s.radius.dp))){
                 drawRect(theme.line);drawRect(theme.accent,size=androidx.compose.ui.geometry.Size(size.width*s.progress,size.height))
             }else Spacer(outer.settingsSwatch(node.text,s.radius))
@@ -116,7 +119,7 @@ internal fun SettingsLayoutView(node: SettingsLayoutNode, controls: Map<String,T
                         if(s.center)Alignment.CenterHorizontally else if(s.align=="end")Alignment.End else Alignment.Start),
                         verticalAlignment=if(s.align=="start")Alignment.Top else Alignment.CenterVertically){
                         node.children.forEach { child->key(child.id){SettingsLayoutView(child,controls,theme,action,
-                            if(child.style.grow||node.kind=="segment")Modifier.weight(1f) else Modifier,true,grouped)} }
+                            if(child.style.grow||node.kind=="segment")Modifier.weight(1f) else Modifier,true,grouped,segmentOption=segmentOption||node.kind=="segment")} }
                     }
                     "wrap"->FlowRow(outer,horizontalArrangement=Arrangement.spacedBy(s.gap.dp,if(s.center)Alignment.CenterHorizontally else Alignment.Start),verticalArrangement=Arrangement.spacedBy(s.gap.dp)){
                         node.children.forEach { child->key(child.id){SettingsLayoutView(child,controls,theme,action,compact=true,insideSurface=grouped)} }

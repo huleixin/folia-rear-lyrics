@@ -108,4 +108,42 @@ public class FrameWindowStatsTest {
         assertEquals(2,result.getInt("sessionBeyondDisplayInterval"));
         assertEquals(94,result.getDouble("maxMs"),0);
     }
+    @Test public void api37HighRefreshReportKeepsEverySlowFrameWhenAllSystemDeadlinesAreInvalid() throws Exception {
+        FrameWindowStats stats=new FrameWindowStats();long period=8_333_333L;
+        stats.attach();
+        for(int i=0;i<9954;i++){
+            long intended=1_000_000_000L+i*period;
+            boolean over=i<5858?i<3900:i-5858<2100;
+            long duration=over?16_000_000L:6_000_000L;
+            if(i==0)duration=151_857_060L;
+            assertTrue(stats.add(duration,25_541_094_681L,0,0,0,intended,period,true,intended,i+1,intended+duration));
+        }
+        JSONObject r=stats.snapshot();
+        assertEquals(9954,r.getLong("observedFrames"));assertEquals(4096,r.getInt("retainedFrames"));
+        assertEquals(0,r.getInt("sessionBudgetFrames"));assertTrue(r.isNull("sessionDeadlineOverruns"));
+        assertTrue(r.isNull("budgetOverruns"));assertTrue(r.isNull("sessionDeadlineOverrunRatio"));
+        assertEquals(0,r.getDouble("sessionBudgetCoverage"),0);
+        assertEquals(6000,r.getLong("sessionBeyondDisplayInterval"));assertEquals(2100,r.getLong("recentBeyondDisplayInterval"));
+        assertEquals(6000.0/9954,r.getDouble("sessionBeyondDisplayIntervalRatio"),1e-9);
+        assertEquals(2100.0/4096,r.getDouble("recentBeyondDisplayIntervalRatio"),1e-9);
+        assertEquals(151.85706,r.getDouble("sessionMaxMs"),1e-6);assertEquals(16,r.getDouble("maxMs"),0);
+        assertEquals(16,r.getInt("sessionP95MsUpperBound"));assertEquals(9954,r.getLong("extendedSystemDeadlines"));
+        assertFalse(r.has("physicalDroppedFrames"));assertFalse(r.has("completedFramesPerSecond"));
+    }
+    @Test public void refreshModesAndIdentityAreIndependentAndOverflowSlowFramesRemainInFullSession() throws Exception {
+        FrameRefreshHistory refresh=new FrameRefreshHistory();refresh.record(100,16_666_667);
+        refresh.record(200,8_333_333);
+        assertEquals(16_666_667,refresh.intervalFor(199));assertEquals(8_333_333,refresh.intervalFor(200));
+        assertEquals(0,refresh.intervalFor(99));assertEquals(0,refresh.intervalFor(0));
+        FrameWindowStats s=new FrameWindowStats();s.attach();
+        assertTrue(s.add(3_000_000_000L,8_333_333,0,0,0,500,8_333_333,true,500,1,3_100_000_000L));
+        assertTrue(s.add(10_000_000,8_333_333,0,0,0,500,8_333_333,true,500,2,20_000_000L));
+        assertFalse(s.add(3_000_000_000L,8_333_333,0,0,0,500,8_333_333,true,500,1,3_100_000_000L));
+        JSONObject r=s.snapshot();assertEquals(2,r.getInt("observedFrames"));assertEquals(1,r.getInt("duplicateReports"));
+        assertEquals(1,r.getInt("sharedVsyncSubmissions"));assertEquals(3000,r.getDouble("sessionMaxMs"),0);
+        assertEquals(1505,r.getDouble("sessionMeanMs"),0);assertEquals(1,r.getInt("sessionDurationOver2000MsCount"));
+        assertTrue(r.isNull("sessionP95MsUpperBound"));assertEquals(2,r.getInt("sessionBeyondDisplayInterval"));
+        assertEquals(0,FrameWindowStats.validatedDeadline(8_333_333,8_333_333,false,500,500,600));
+    }
+
 }

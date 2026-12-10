@@ -1,0 +1,148 @@
+{
+  "source": "locally synthesized sine 440Hz, 3 seconds, no external music",
+  "files": [
+    {
+      "filename": "aac-lc-44k1-stereo.m4a",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "bytes": 73714,
+      "sha256": "468a2e1409063105a118478d6d76481558d43e37abf00abc62956c0c0d9a9ede",
+      "pcmRms": 2044.44,
+      "decodedSamples": 264600,
+      "format": "Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 191 kb/s (default)"
+    },
+    {
+      "filename": "aac-lc-48k-mono.m4a",
+      "status": "verified",
+      "sampleRate": 48000,
+      "channels": 1,
+      "bytes": 37897,
+      "sha256": "a99146a8788964bb054baa0c402593f4d87af65b5806a7cd0039f899a67dd6cc",
+      "pcmRms": 2894.91,
+      "decodedSamples": 144000,
+      "format": "Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, mono, fltp, 96 kb/s (default)"
+    },
+    {
+      "filename": "alac-16-44k1-stereo.m4a",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "bytes": 51957,
+      "sha256": "d8a135838739be874a2b56a402ba0a0310dafab2fea028aa5428bb0e04c1a873",
+      "pcmRms": 2047.52,
+      "decodedSamples": 264600,
+      "format": "Stream #0:0[0x1](und): Audio: alac (alac / 0x63616C61), 44100 Hz, stereo, s16p, 136 kb/s (default)"
+    },
+    {
+      "filename": "alac-24-96k-stereo.m4a",
+      "status": "verified",
+      "sampleRate": 96000,
+      "channels": 2,
+      "bytes": 688311,
+      "sha256": "095a7d3f40c979764c4bb42a7f0b33ac100642caa65b7d6999d54ca0b352052c",
+      "pcmRms": 2047.53,
+      "decodedSamples": 576000,
+      "format": "Stream #0:0[0x1](und): Audio: alac (alac / 0x63616C61), 96000 Hz, stereo, s32p (24 bit), 1832 kb/s (default)"
+    },
+    {
+      "filename": "alac-16-48k-mono.m4a",
+      "status": "verified",
+      "sampleRate": 48000,
+      "channels": 1,
+      "bytes": 57991,
+      "sha256": "8de804ca59b4dbc8d5afd800d4e756020c756a9a84566e312d9873a159d39658",
+      "pcmRms": 2895.66,
+      "decodedSamples": 144000,
+      "format": "Stream #0:0[0x1](und): Audio: alac (alac / 0x63616C61), 48000 Hz, mono, s16p, 152 kb/s (default)"
+    },
+    {
+      "filename": "alac-24-48k-mono.m4a",
+      "status": "verified",
+      "sampleRate": 48000,
+      "channels": 1,
+      "bytes": 201991,
+      "sha256": "cd9b6fdf85212765224665e59c8fd5dc1665b935485162b12eeb831a3a722f62",
+      "pcmRms": 2895.66,
+      "decodedSamples": 144000,
+      "format": "Stream #0:0[0x1](und): Audio: alac (alac / 0x63616C61), 48000 Hz, mono, s32p (24 bit), 536 kb/s (default)"
+    },
+    {
+      "filename": "mp3-44k1.mp3",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "bytes": 73394,
+      "sha256": "a13008f6c7bf48a75213b0f08774ecca28a52e8cf40183027755ad8184a35a94",
+      "pcmRms": 1986.16,
+      "decodedSamples": 264600,
+      "format": "Stream #0:0: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 192 kb/s, start 0.025057"
+    },
+    {
+      "filename": "flac-44k1.flac",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "bytes": 54706,
+      "sha256": "7d085003522dbd23b0c77f1241c549b988a4c3c9f85a72ade56ce4d1435f528e",
+      "pcmRms": 2047.52,
+      "decodedSamples": 264600,
+      "format": "Stream #0:0: Audio: flac, 44100 Hz, stereo, s16"
+    },
+    {
+      "filename": "wav-48k.wav",
+      "status": "verified",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bytes": 576078,
+      "sha256": "08110fdde5b44ce727f46506ce923c011b7f5f513d2f4825a17f9f5c172110c1",
+      "pcmRms": 2047.5,
+      "decodedSamples": 288000,
+      "format": "Stream #0:0: Audio: pcm_s16le ([1][0][0][0] / 0x0001), 48000 Hz, stereo, s16, 1536 kb/s"
+    },
+    {
+      "filename": "aac-adts-44k1.aac",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "bytes": 73301,
+      "sha256": "ea537091ef1c7fb312bf4ff7402b99e0e2048c39e6a832f21ed599030cd4802e",
+      "pcmRms": 2030.34,
+      "decodedSamples": 268288,
+      "format": "Stream #0:0: Audio: aac (LC), 44100 Hz, stereo, fltp, 193 kb/s"
+    },
+    {
+      "filename": "vorbis-44k1.ogg",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "bytes": 13263,
+      "sha256": "3a790d41c0139228e337103fdf17f6f8cd1233fbad6d8affbe429ac64dd5756e",
+      "pcmRms": 2061.98,
+      "decodedSamples": 264600,
+      "format": "Stream #0:0: Audio: vorbis, 44100 Hz, stereo, fltp, 160 kb/s"
+    },
+    {
+      "filename": "opus-48k.opus",
+      "status": "verified",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bytes": 57445,
+      "sha256": "870cbfc6974d9a95df13492cde5151a0c6f60e94e08ef3674cf572f18ae6e351",
+      "pcmRms": 2047.25,
+      "decodedSamples": 288000,
+      "format": "Stream #0:0: Audio: opus, 48000 Hz, stereo, fltp"
+    },
+    {
+      "filename": "he-aac-44k1-stereo.m4a",
+      "status": "verified",
+      "sampleRate": 44100,
+      "channels": 2,
+      "durationSec": 3,
+      "bytes": 25592,
+      "sha256": "052dbae549d735eecb8f10adb01ad736e766f1622df061b92e8e1f42620b8239",
+      "pcmRmsFirstThreeSeconds": 2033.84,
+      "format": "Stream #0:0[0x1](und): Audio: aac (HE-AAC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 64 kb/s (default)"
+    }
+  ]
+}

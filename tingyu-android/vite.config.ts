@@ -213,7 +213,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
     base: process.env.ELECTRON === 'true' ? './' : '/',
     worker: {
       format: 'es',
-      plugins: () => [icuFoliaDataPlugin()],
+      plugins: () => [icuFoliaDataPlugin({ sharedAssets: isCapacitorBuild })],
     },
     optimizeDeps: {
       // Only metadataParser.worker.ts imports music-metadata, and the startup dep scan does not
@@ -280,7 +280,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       nebbiaStrokesPlugin(),
       devLyricProxyPlugin(),
       commandPinyinPlugin(),
-      icuFoliaDataPlugin(),
+      icuFoliaDataPlugin({ sharedAssets: isCapacitorBuild }),
       react(),
       VitePWA({
         registerType: 'autoUpdate',

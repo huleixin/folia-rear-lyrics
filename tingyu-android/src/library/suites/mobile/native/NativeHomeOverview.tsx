@@ -60,7 +60,7 @@ export default function NativeHomeOverview({root,props,sources,onReady,onSources
         sections.push({id:'hero',layout:'hero',items:['guess-you-like','daily-30','new-releases'].map((kind,index)=>{
             const card=cards[index];actions[`hero:${kind}`]=()=>{if(card)void open(card);else chart.retry()};
             return{id:kind,title:names[index],subtitle:t(['mobileLibrary.personalRadioDescription','mobileLibrary.dailyDescription','mobileLibrary.newReleasesDescription'][index]),
-                image:absolutePageImage(`/assets/mobile-home/${kind}.png`),action:`hero:${kind}`,
+                image:absolutePageImage(`/assets/mobile-home/${kind}.webp`),action:`hero:${kind}`,
                 secondaryLabel:index===2&&!card&&chart.supported?t(chart.status==='error'?'search.retry':'mobileLibrary.loading'):t('mobileLibrary.viewSongs'),
                 disabled:busy||sources.online.accountView==='resolving'||(!card&&!(index===2&&chart.supported&&chart.status==='error'))};
         })});

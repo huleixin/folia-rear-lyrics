@@ -6,7 +6,6 @@ import { PlayerState, type SongResult } from '../../../types';
 import { usePlaybackStore, selectDisplaySong, selectDisplayPlayerState } from '../../../stores/usePlaybackStore';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { getSongArtistLabel, getSongDurationMs, getProviderSongMetadata } from '../../../services/onlineMusic/songMetadata';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import { isSongUnavailable } from '../../../services/onlineMusic/songAvailability';
 import { formatTime } from '../../../utils/appPlaybackHelpers';
 import type { CollectionView } from '../../core/bindings/useCollectionView';
@@ -80,7 +79,7 @@ function TrackRow({
         <div style={style} className={`ml-song-row${active ? ' is-current' : ''}`} data-testid="mobile-song-row" data-first={trackIndex === 0 ? 'true' : undefined}>
             <span className="ml-song-number">{String(displayIndex + 1).padStart(2, '0')}</span>
             {showArtwork && <button className="ml-song-art" onClick={() => onPlay(song)} disabled={isSongUnavailable(song)} aria-label={t('search.playTrack')}>
-                <MobileArtwork src={getSizedCoverUrl(getProviderSongMetadata(song).coverUrl, 96)} />
+                <MobileArtwork src={getProviderSongMetadata(song).coverUrl} />
             </button>}
             <button className="ml-song-copy" onClick={() => onPlay(song)} disabled={isSongUnavailable(song)}>
                 <strong>{song.name}</strong>

@@ -13,7 +13,7 @@ import { useRearStageTextEdge } from './RearStageReadingArea';
 import {
     getLyricsBackgroundVocals,
     resolveHarmonyAlternateText,
-    resolveHarmonySnapshotFromVocals,
+    createHarmonySnapshotResolver,
     type HarmonySnapshot,
 } from './harmonyRuntime';
 
@@ -183,22 +183,22 @@ const VisualizerHarmonyOverlay: React.FC<VisualizerHarmonyOverlayProps> = ({
     rearSafeArea,
 }) => {
     const backgroundVocals = useMemo(() => getLyricsBackgroundVocals(lines), [lines]);
+    const resolveSnapshot = useMemo(() => createHarmonySnapshotResolver(backgroundVocals), [backgroundVocals]);
     const buildSnapshot = useCallback(
         (time: number) => showText && showHarmonySubtitle
-            ? resolveHarmonySnapshotFromVocals(backgroundVocals, time)
+            ? resolveSnapshot(time)
             : EMPTY_HARMONY_SNAPSHOT,
-        [backgroundVocals, showHarmonySubtitle, showText],
+        [resolveSnapshot, showHarmonySubtitle, showText],
     );
-    const initialSnapshot = buildSnapshot(currentTime.get());
-    const [snapshot, setSnapshot] = useState<HarmonySnapshot>(initialSnapshot);
-    const signatureRef = useRef(initialSnapshot.signature);
+    const [snapshot, setSnapshot] = useState<HarmonySnapshot>(() => buildSnapshot(currentTime.get()));
+    const snapshotRef = useRef(snapshot);
 
     const updateSnapshot = useCallback((time: number) => {
         const next = buildSnapshot(time);
-        if (signatureRef.current === next.signature) {
+        if (snapshotRef.current === next || (snapshotRef.current.signature === next.signature && snapshotRef.current.lines.length === next.lines.length && snapshotRef.current.lines.every((entry,index)=>entry.vocal === next.lines[index].vocal))) {
             return;
         }
-        signatureRef.current = next.signature;
+        snapshotRef.current = next;
         setSnapshot(next);
     }, [buildSnapshot]);
 

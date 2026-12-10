@@ -117,3 +117,40 @@ export const resolveHarmonySnapshot = (
     line: Line | null | undefined,
     currentTime: number,
 ): HarmonySnapshot => resolveHarmonySnapshotFromVocals(getLineBackgroundVocals(line), currentTime);
+
+// Snapshot status can only change at a vocal/word boundary. Keep one interval,
+// not a potentially unbounded snapshot cache, and preserve inclusive endpoints.
+// Unlike throttling, a seek still returns exactly the discrete snapshot for its time.
+export const createHarmonySnapshotResolver = (vocals: LyricBackgroundVocal[]) => {
+    const points = new Set<number>();
+    for (const vocal of vocals) {
+        for (const t of [vocal.startTime, vocal.endTime]) if (Number.isFinite(t)) points.add(t);
+        for (const word of vocal.words) {
+            for (const t of [word.startTime, word.endTime]) if (Number.isFinite(t)) points.add(t);
+        }
+    }
+    const boundaries = [...points].sort((a,b)=>a-b);
+    let previousTime = NaN;
+    let lower = Infinity;
+    let upper = -Infinity;
+    let snapshot: HarmonySnapshot | undefined;
+    return (time: number): HarmonySnapshot => {
+        if (snapshot && Number.isFinite(time) && (time === previousTime || (time > lower && time < upper))) {
+            return snapshot;
+        }
+        let lo = 0, hi = boundaries.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (boundaries[mid] < time) lo = mid + 1;
+            else hi = mid;
+        }
+        const exact = boundaries[lo] === time;
+        lower = exact ? time : (boundaries[lo - 1] ?? -Infinity);
+        upper = exact ? time : (boundaries[lo] ?? Infinity);
+        previousTime = time;
+        snapshot = resolveHarmonySnapshotFromVocals(vocals,time);
+        // NaN cannot define a reusable interval.
+        if (!Number.isFinite(time)) { lower = Infinity; upper = -Infinity; }
+        return snapshot;
+    };
+};

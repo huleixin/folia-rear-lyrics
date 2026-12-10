@@ -459,7 +459,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                                         var expanded by remember(item.subtitle) { mutableStateOf(false) }
                                         val collapsible = item.subtitle.length > 90 || item.subtitle.contains('\n')
                                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            PageArtwork(item.image, Modifier.size(88.dp), 12.dp)
+                                            PageArtwork(item.image, Modifier.size(88.dp), 12.dp, resourceKey = item.id)
                                             Column(Modifier.weight(1f).animateContentSize(tween(if (reduced) 0 else 220)).then(if (collapsible) Modifier.chromeClickable(corner = 10.dp) { expanded = !expanded } else Modifier)) {
                                                 Text(item.subtitle, color = PageMuted, fontSize = 13.sp, lineHeight = 20.sp, maxLines = if (expanded || !collapsible) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
                                                 if (collapsible) Text(if (expanded) "收起" else "展开简介", color = PageAccent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))

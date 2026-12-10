@@ -1,3 +1,6 @@
+import { getSongCoverUrl } from '../services/onlineMusic/songMetadata';
+import { coverForScene } from '../utils/coverUrl';
+import { toSafeRemoteUrl } from '../utils/appPlaybackHelpers';
 import { endDiscoveryRoaming, isDiscoveryRoamingActive, useDiscoveryRoaming } from '../services/discovery/roaming';
 import { openSongOperationsForTrackKey } from '../components/app/SongOperationsHost';
 import { openAddToPlaylistForTrackKey } from '../stores/useAddToPlaylistStore';
@@ -20,6 +23,8 @@ import { omni } from '../services/onlineMusic/omni';
 import {
     isWebManagedArtworkUrl,
     prewarmNativePlayerArtwork,
+    prewarmNativeOriginalArtwork,
+    resolveNativeDisplayArtwork,
     resolveNativePlayerArtwork,
     subscribeNativePlayerArtwork,
 } from '../services/nativeCoverThumbnail';
@@ -131,12 +136,12 @@ export function useNativeMinimalPlayer({
     const [owns, setOwns] = useState(false);
     /** 与 `owns` 同步的镜像：publish 回调里要读上一次的值，state 会读到过期快照。 */
     const ownsRef = useRef(false);
-    const latest = useRef({ chrome, controls });
-    latest.current = { chrome, controls };
+    const latest = useRef({ chrome, controls, active });
+    latest.current = { chrome, controls, active };
 
     // 配色不重算：这里调用的是 WebView 页面用的**同一个** `buildMinimalPalette`，
     // 原生只负责画。移植一份到 Kotlin 迟早会在某个封面上差一个色相 —— 上一版就是。
-    const coverColors = useCoverColors(chrome?.song?.coverUrl ?? null);
+    const coverColors = useCoverColors(coverForScene(getSongCoverUrl(chrome?.song?.track) || chrome?.song?.coverUrl,'palette') || null);
     const light = !!controls?.isDaylight;
     const palette = useMemo(() => {
         if (!coverColors) return null;
@@ -180,11 +185,13 @@ export function useNativeMinimalPlayer({
     // 本地封面是 WebView 专用地址：把它异步转成原生可读的 data:，解析完成后重推一帧，
     // 让 Compose 播放页不必等下一次定时 publish 才换掉默认音符占位图。
     const coverUrl = chrome?.song?.coverUrl ?? '';
+    const coverSource=toSafeRemoteUrl(getSongCoverUrl(chrome?.song?.track))||coverUrl;
     useEffect(() => {
-        if (!isWebManagedArtworkUrl(coverUrl)) return;
-        void prewarmNativePlayerArtwork(coverUrl);
-        return subscribeNativePlayerArtwork(() => { publishRef.current(); });
-    }, [coverUrl]);
+        if(!enabled)return;
+        if(isWebManagedArtworkUrl(coverUrl))void prewarmNativePlayerArtwork(coverUrl);
+        if(active&&isWebManagedArtworkUrl(coverSource))void prewarmNativeOriginalArtwork(coverSource);
+        return subscribeNativePlayerArtwork(url => { if(url===coverUrl||url===coverSource)publishRef.current(); });
+    }, [enabled,active,coverUrl,coverSource]);
 
     const buildFrame = useCallback((session: string): MinimalPlayerFrame | null => {
         const currentControls = latest.current.controls;
@@ -208,7 +215,9 @@ export function useNativeMinimalPlayer({
             // 本地歌封面是 WebView 专用的 blob:/__folia_cover/，原生解码不了 —— 统一入口
             // 换成 data: 后再过桥，完整播放页才会和列表 / 迷你条显示同一张图。
             album: '',
-            cover: resolveNativePlayerArtwork(song?.coverUrl),
+            cover: latest.current.active
+                ? resolveNativeDisplayArtwork(toSafeRemoteUrl(getSongCoverUrl(song?.track))||song?.coverUrl,song?.coverUrl)
+                : resolveNativePlayerArtwork(coverForScene(getSongCoverUrl(song?.track)||song?.coverUrl,'mini')),
             playing: currentControls.playerState === PlayerState.PLAYING,
             position: Number.isFinite(position) ? Math.max(0, position) : 0,
             duration: Number.isFinite(currentControls.duration) ? Math.max(0, currentControls.duration) : 0,

@@ -98,7 +98,7 @@ export default function MobileMiniPlayer({
                     <span data-direction="previous">{previousTrackLabel || t('ui.previousTrack')}</span>
                 </span>
             <button className="ml-mini-track" onClick={onBackToPlayer} aria-label={t('mobileLibrary.openStage')}>
-                <MobileArtwork src={cover} />
+                <MobileArtwork scene="mini" src={cover} />
                 <span className="ml-mini-copy">
                     <strong>{song?.name || t('mobileLibrary.nothingPlaying')}</strong>
                     <small>{song ? getSongArtistLabel(song) : t('mobileLibrary.chooseMusic')}</small>

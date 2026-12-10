@@ -53,6 +53,15 @@ final class NativeAudioDeck {
         processing.setBitPerfectBypass(false);
         usbProcessing.setBitPerfectBypass(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired());
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(context){
+            @Override protected void buildAudioRenderers(Context context,int mode,
+                    androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean enableDecoderFallback,
+                    AudioSink audioSink,android.os.Handler handler,
+                    androidx.media3.exoplayer.audio.AudioRendererEventListener listener,
+                    java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+                super.buildAudioRenderers(context,mode,selector,enableDecoderFallback,audioSink,handler,listener,out);
+                // Only ALAC is claimed. Prefer the platform decoder when the device handles it.
+                if(AlacDecoder.available())out.add(new AlacAudioRenderer(handler,listener,audioSink));
+            }
             @Override protected androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory getCodecAdapterFactory() {
                 androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory factory = super.getCodecAdapterFactory();
                 return config -> {

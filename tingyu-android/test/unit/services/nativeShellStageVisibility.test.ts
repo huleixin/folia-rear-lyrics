@@ -31,8 +31,8 @@ it('publishes the real stage for both entries and keeps route ownership until th
     vi.stubGlobal('MutationObserver',class extends Observer {
         constructor(callback:MutationCallback){super(callback);observers.push(this)}
     });
-    const replies:Array<()=>void>=[];
-    bridge.shell.mockImplementation(()=>new Promise<void>(resolve=>replies.push(resolve)));
+    const replies:Array<(result?:{committed?:boolean;superseded?:boolean})=>void>=[];
+    bridge.shell.mockImplementation(()=>new Promise<{committed?:boolean;superseded?:boolean}|undefined>(resolve=>replies.push(resolve)));
     document.body.innerHTML='<main data-folia-app-shell data-folia-player-view="true" data-folia-player-presentation="minimal"></main>';
     useAppViewStore.setState({view:'player'});
     usePlayerViewModeStore.getState().setMode('minimal');
@@ -52,7 +52,11 @@ it('publishes the real stage for both entries and keeps route ownership until th
     }
     replies.at(-2)!();await Promise.resolve();
     expect(document.documentElement.dataset.nativeRoute).toBe('stage');
-    replies.at(-1)!();await Promise.resolve();
+    replies.at(-1)!({committed:false,superseded:true});await Promise.resolve();
+    expect(document.documentElement.dataset.nativeRoute).toBe('stage');
+    bridge.settings.settingsModalState={isOpen:true,initialTab:'options',initialSubview:'general'};
+    flushNativeShellRoute();
+    replies.at(-1)!({committed:true});await Promise.resolve();
     expect(document.documentElement.dataset.nativeRoute).toBe('settings');
     bridge.settings.settingsModalState.isOpen=false;
     usePlayerViewModeStore.getState().setMode('stage');flushNativeShellRoute();

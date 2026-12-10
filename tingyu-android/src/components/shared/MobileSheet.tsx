@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { useLiquidReduced } from './useLiquidReduced';
-import { TY_DURATION, TY_SPRING } from './motionTokens';
+import { TY_DURATION, TY_EASE, TY_SPRING } from './motionTokens';
 import { registerModalBack } from '../../services/modalBackStack';
 import { ChevronLeft, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -84,7 +84,7 @@ export default function MobileSheet({
             initial={{ opacity: reduced ? 1 : 0 }}
             animate={{ opacity: closing ? 0 : 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: reduced ? 0 : TY_DURATION.panelExit }}
+            transition={{ duration: reduced ? 0 : TY_DURATION.panelExit, ease: TY_EASE.soft }}
             onAnimationComplete={finishClose}
             style={{ animation: 'none' }}
             className="mobile-library ml-sheet-scrim"
@@ -97,8 +97,8 @@ export default function MobileSheet({
                 <motion.div
                     initial={{ y: reduced ? 0 : '100%' }}
                     animate={{ y: closing ? '100%' : 0 }}
-                    exit={{ y: '100%', transition: { duration: reduced ? 0 : TY_DURATION.panelExit } }}
-                    transition={reduced ? { duration: 0 } : closing ? { duration: TY_DURATION.panelExit } : TY_SPRING.panel}
+                    exit={{ y: '100%', transition: { duration: reduced ? 0 : TY_DURATION.panelExit, ease: TY_EASE.soft } }}
+                    transition={reduced ? { duration: 0 } : closing ? { duration: TY_DURATION.panelExit, ease: TY_EASE.soft } : TY_SPRING.panel}
                     style={{
                         animation: 'none',
                         borderTopLeftRadius: 24,

@@ -1,3 +1,4 @@
+import {coverForScene} from '../utils/coverUrl';
 import { selectedLxScript } from './lxSource/selection';
 import { getAudioCacheRoute, getPersistentAudioKey } from './onlineMusic/resourceKeys';
 import { recoveryReady, keepLiveQueue } from './playbackRecoverySnapshot';
@@ -129,10 +130,10 @@ const artworkOf = (song: SongResult, warm = false): string => {
     // 本地曲库的 /__folia_cover/ 或 blob: 只有 WebView 能读，原生播放页 / 通知 / 背屏
     // 拿到就是占位图。统一走解析入口换成两端都能读的 data:（在线 CDN 地址原样返回）。
     const albumCover = getSongAlbumCoverUrl(song);
-    if (albumCover) return warm ? resolveNativePlayerArtwork(albumCover) : albumCover;
+    if (albumCover) return warm ? resolveNativePlayerArtwork(coverForScene(albumCover,'mini')) : coverForScene(albumCover,'mini');
     const legacy = (song as { coverUrl?: unknown; cover?: unknown }).coverUrl
         ?? (song as { cover?: unknown }).cover;
-    return typeof legacy === 'string' ? (warm ? resolveNativePlayerArtwork(legacy) : legacy) : '';
+    return typeof legacy === 'string' ? (warm ? resolveNativePlayerArtwork(coverForScene(legacy,'mini')) : coverForScene(legacy,'mini')) : '';
 };
 
 /**

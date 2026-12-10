@@ -28,6 +28,9 @@ export function registerModalBack(onBack: () => void): () => void {
     };
 }
 
+/** Privacy-safe diagnostics: count only, never inspect handler data. */
+export const getModalBackDepth = (): number => stack.length;
+
 /** 是否还有打开的模态（用于让底层页面放弃处理返回）。 */
 export function hasRegisteredModal(): boolean {
     return stack.length > 0;

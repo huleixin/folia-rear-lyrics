@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // 验证统一解析入口对 WebView 专用地址的判定与 data: 转换（不依赖真实图片解码）。
 
 import {
+    clearNativeOriginalArtwork, prewarmNativeOriginalArtwork, peekNativeOriginalArtwork,
     isWebManagedArtworkUrl,
     peekNativePlayerArtwork,
     prewarmNativePlayerArtwork,
@@ -84,4 +85,24 @@ describe('播放器封面统一解析入口', () => {
         expect(await prewarmNativePlayerArtwork(urls[4])).toBe(DATA_URL);
         stop();vi.unstubAllGlobals();
     });
+});
+
+it('stages exact raw bytes once for a visible local original and invalidates on cache clear',async()=>{
+    clearNativeOriginalArtwork();
+    const original='/__folia_cover/sha256:raw-fixture';
+    const sized=original+'?size=1024';
+    const uri='content://io.github.huleixin.tingyu.artwork/local/'+'a'.repeat(64);
+    const binary=new Uint8Array([137,80,78,71,0,255,17]);
+    const stage=vi.fn(async()=>({url:uri,width:1500,height:1200}));
+    const network=vi.fn(async()=>({ok:true,blob:async()=>new Blob([binary],{type:'image/png'})}));
+    vi.stubGlobal('fetch',network);
+    (window as any).Capacitor={getPlatform:()=> 'android',Plugins:{FoliaNative:{stageNativeArtwork:stage}}};
+    try{
+        expect(await Promise.all([prewarmNativeOriginalArtwork(sized),prewarmNativeOriginalArtwork(original)])).toEqual([uri,uri]);
+        expect(network).toHaveBeenCalledTimes(1);expect(network).toHaveBeenCalledWith(original);
+        expect(stage).toHaveBeenCalledWith({bytesBase64:btoa(String.fromCharCode(...binary))});
+        expect(peekNativeOriginalArtwork(sized)).toBe(uri);
+        clearNativeOriginalArtwork();expect(peekNativeOriginalArtwork(sized)).toBe('');
+        expect(await prewarmNativeOriginalArtwork(sized)).toBe(uri);expect(stage).toHaveBeenCalledTimes(2);
+    }finally{delete (window as any).Capacitor;vi.unstubAllGlobals();}
 });

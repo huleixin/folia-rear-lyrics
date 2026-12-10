@@ -15,9 +15,9 @@ export default defineVisualizerBackground({
     order: 30,
     labelKey: 'options.visualizerBackgroundModeNomand',
     labelFallback: 'Nomand',
-    render: ({ config, coverUrl, theme, isDaylight }) => (
+    render: ({ config, coverUrl, sceneCoverSelected, theme, isDaylight }) => (
         <NomandBackgroundLayer
-            coverUrl={coverUrl ? getOriginalCoverUrl(coverUrl) : coverUrl}
+            coverUrl={coverUrl && !sceneCoverSelected ? getOriginalCoverUrl(coverUrl) : coverUrl}
             monetBackgroundImage={config?.customImage}
             tuning={config?.nomand?.tuning}
             theme={theme}

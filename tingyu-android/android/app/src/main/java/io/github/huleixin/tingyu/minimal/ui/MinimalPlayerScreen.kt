@@ -324,7 +324,7 @@ fun MinimalPlayerScreen(
     // 全部走同一个 controller，所以不会出现两套手感，也不会一次切歌发两条命令。
     val coverCaches = remember(context, coverArtwork) { coverArtwork ?: CoverStackArtwork(context) }
     DisposableEffect(coverCaches, coverArtwork) { onDispose { if (coverArtwork == null) coverCaches.release() } }
-    SideEffect { coverCaches.seed(artwork.songKey, artwork.bitmap) }
+    SideEffect { coverCaches.seed(artwork.songKey, artwork.bitmap, artwork.url) }
     val coverStackState = remember(coverStack) { coverStack ?: CoverStackState() }
     // 控制器**必须**跨重组保持同一个实例：它持有"这次切歌等的是哪一首"这类动画状态，
     // 一旦被重建就会忘掉，动画跑到终点时找不到该推进哪张卡片。

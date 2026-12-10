@@ -44,8 +44,11 @@ class SettingsRouteHostTest {
         val audio="settings:document:options:playback:destination:audio:editor:false"
         fun route(key:String) {
             navigation="test:${++revision}"
-            host.shell(JSONObject().put("route","settings").put("navigation",navigation)
-                .put("generation",1).put("revision",revision).put("pageTarget",key).put("entryKey",key).put("settingsRoot",key==index))
+            val shell=JSONObject().put("route","settings").put("navigation",navigation)
+                .put("generation",1).put("revision",revision).put("pageTarget",key).put("entryKey",key).put("settingsRoot",key==index)
+            host.shell(shell,complete={assertTrue(it.committed);assertEquals("host-applied",it.commitReason)})
+            // Same exact revision is a retry, not another route transition.
+            host.shell(shell,complete={assertTrue(it.committed);assertEquals("duplicate-committed",it.commitReason)})
         }
         fun packet(key:String,title:String,nav:String=navigation) = PreparedNativePage.parse(JSONObject()
             .put("id","settings").put("session","host-regression").put("generation",1).put("revision",++revision)
@@ -72,7 +75,12 @@ class SettingsRouteHostTest {
         ui.waitForIdle()
         ui.runOnUiThread { web.right=393;web.bottom=852 }
         try {
-            ui.runOnUiThread { route(playback);host.pageUpdate(packet(playback,"Playback")){} }
+            ui.runOnUiThread {
+                route(playback)
+                val frame=packet(playback,"Playback")
+                host.pageUpdate(frame){assertTrue(it.optBoolean("accepted"))}
+                host.pageUpdate(frame){assertTrue(it.optBoolean("accepted"));assertEquals("duplicate-committed",it.optString("reason"))}
+            }
             ui.mainClock.advanceTimeBy(400);ui.waitForIdle()
             ui.onNodeWithText("Playback").assertIsDisplayed()
             // 同一路由收到增量修订包时内容应原地更新，不重启转场或丢失显示
@@ -337,5 +345,90 @@ class SettingsRouteHostTest {
         val clipIdx = mods.indexOfFirst { it.contains("DrawWithContent") }
         assertTrue("Expected offset ($offIdx) -> size ($sizeIdx) -> settingsRevealClip ($clipIdx); mods=$mods",
             offIdx >= 0 && sizeIdx > offIdx && clipIdx > sizeIdx)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun latestShellOwnsVisualCommitAndStageSettingsReuseOneRealDocument() {
+        lateinit var host:ComposeChromeHost
+        lateinit var web:WebView
+        val callbacks=mutableListOf<Pair<Long,WebView.VisualStateCallback>>()
+        val acks=mutableMapOf<Long,ShellCommitAck>()
+        var modelRequests=0
+        val appearance="settings:document:options:appearance:true:false"
+        fun shell(route:String,revision:Long,nav:String,target:String="")=JSONObject().put("route",route)
+            .put("generation",1).put("revision",revision).put("navigation",nav).put("pageTarget",target)
+            .put("entryKey",target).put("playerPresentation","stage").put("stageVisible",route=="stage")
+        fun send(value:JSONObject){host.shell(value,complete={acks[value.getLong("revision")]=it})}
+        fun page(revision:Long,nav:String,key:String,title:String)=PreparedNativePage.parse(JSONObject()
+            .put("id","settings").put("session","stage-settings-real").put("generation",1).put("revision",revision)
+            .put("navigation",nav).put("enabled",true).put("width",393).put("height",852)
+            .put("viewportWidth",393).put("safeTop",0).put("model",JSONObject().put("key",key).put("title",title)
+                .put("sections",org.json.JSONArray()).apply{
+                    if(key==appearance)put("document",JSONObject().put("flow",JSONObject().put("key",key)
+                        .put("title",title).put("nodes",org.json.JSONArray())))
+                }))
+        ui.runOnUiThread {
+            web=object:WebView(ui.activity){
+                override fun onMeasure(w:Int,h:Int){setMeasuredDimension(android.view.View.MeasureSpec.getSize(w),android.view.View.MeasureSpec.getSize(h))}
+                override fun postVisualStateCallback(requestId:Long,callback:VisualStateCallback){
+                    callbacks+=requestId to callback
+                }
+            }
+            val parent=FrameLayout(ui.activity)
+            parent.addView(web,FrameLayout.LayoutParams(-1,-1));ui.activity.setContentView(parent)
+            parent.measure(android.view.View.MeasureSpec.makeMeasureSpec(393,1073741824),android.view.View.MeasureSpec.makeMeasureSpec(852,1073741824))
+            parent.layout(0,0,393,852)
+            host=ComposeChromeHost(web,ChromeActionListener{_,_,_,_->})
+            host.bootstrap();web.layout(0,0,393,852);host.setSafeInsets(32f,24f)
+            host.pageListener=NativePageActionListener{_,_,_,action,text,_->if(action=="__refresh"&&text=="stage-handoff")modelRequests++}
+            send(shell("stage",1,"stage:1"))
+            assertNull(acks[1L])
+            val old=callbacks.first{it.first==1L}
+            send(shell("settings",2,"settings:2","settings:index"))
+            assertTrue(acks[1L]!!.superseded)
+            assertTrue(acks[2L]!!.committed)
+            old.second.onComplete(old.first)
+            assertTrue(acks[1L]!!.superseded)
+            host.pageUpdate(page(1,"settings:2","settings:index","Settings")){assertTrue(it.optBoolean("accepted"))}
+        }
+        ui.mainClock.advanceTimeBy(400);ui.waitForIdle()
+        try {
+            ui.runOnUiThread {
+                send(shell("stage",3,"stage:3"))
+                assertNull(acks[3L])
+                val live=callbacks.last{it.first==3L}
+                live.second.onComplete(live.first)
+                assertEquals("visual-state-commit",acks[3L]!!.commitReason)
+                send(shell("settings",4,"settings:4","settings:document:options:appearance:"))
+                send(shell("settings",5,"settings:4","settings:document:options:appearance:"))
+                assertEquals(1,modelRequests)
+                assertTrue(acks[4L]!!.superseded)
+                assertNull(acks[5L])
+                host.pageUpdate(page(2,"settings:4",appearance,"Appearance")){assertTrue(it.optBoolean("accepted"))}
+                assertNull(acks[5L])
+                // Latest same-route shell while waiting for actual Compose draw uses the
+                // same model; it must not trigger a second stage-handoff refresh.
+                send(shell("settings",6,"settings:4","settings:document:options:appearance:"))
+                assertTrue(acks[5L]!!.superseded)
+                assertNull(acks[6L])
+                assertEquals(1,modelRequests)
+            }
+            ui.mainClock.advanceTimeBy(400);ui.waitForIdle()
+            ui.onNodeWithText("Appearance").assertIsDisplayed()
+            // Robolectric's legacy graphics mode may complete measure/layout without drawing.
+            // Exercise the actual Compose draw modifier, then drain its posted acknowledgement.
+            ui.runOnUiThread {
+                val frame = ui.activity.window.decorView
+                val bitmap = android.graphics.Bitmap.createBitmap(frame.width,frame.height,android.graphics.Bitmap.Config.ARGB_8888)
+                try { frame.draw(android.graphics.Canvas(bitmap)) } finally { bitmap.recycle() }
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+            ui.waitForIdle()
+            ui.runOnUiThread{
+                assertTrue("Latest draw acknowledgement: ${acks[6L]}",acks[6L]?.committed==true)
+                assertEquals("settings-drawn",acks[6L]?.commitReason)
+                assertEquals(1,modelRequests)
+            }
+        } finally {ui.runOnUiThread{host.destroy();web.destroy()}}
     }
 }

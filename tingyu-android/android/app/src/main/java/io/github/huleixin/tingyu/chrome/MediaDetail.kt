@@ -135,7 +135,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.o
                 // 封面阴影与 WebView .ml-playlist-cover（0 8px 24px）对齐；空封面时展示统一图标兜底。
                 if (cover.image.isBlank()) PageIcon("clock", PageMuted, Modifier.size(36.dp))
                 else if (isSceneCoverUrl(cover.image)) SceneRadioArtwork(cover.image, Modifier.fillMaxSize(), radius = 12.dp)
-                else AsyncImage(pageImage(cover.image),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                else AsyncImage(pageImage(cover.image, maxSizePx = coverDecodeBucket(with(androidx.compose.ui.platform.LocalDensity.current) { art.roundToPx() })),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
             }
             Column(Modifier.weight(1f).liquidDetailContent(.12f)){
                 val font=if(short)18f else (width*.048f).coerceIn(18f,22f)
@@ -195,7 +195,7 @@ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.o
             Text(item.number,color=if(item.selected)PlaylistJade else PageMuted,fontSize=11.sp,maxLines=1,softWrap=false,
                 textAlign=TextAlign.End,modifier=Modifier.width(numberWidth))
             val lowTier = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
-            PageArtwork(item.image,Modifier.size(36.dp),7.dp,allowRgb565=lowTier)
+            PageArtwork(item.image,Modifier.size(36.dp),7.dp,allowRgb565=lowTier,resourceKey=item.id)
             Column(Modifier.weight(1f)){
                 Text(item.title,color=if(item.selected)PlaylistJade else PageInk.copy(alpha=if(item.disabled).45f else 1f),fontSize=14.sp,fontWeight=if(item.selected)FontWeight.Bold else FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 NativeSongSubtitle(item,modifier=Modifier.padding(top=1.dp))

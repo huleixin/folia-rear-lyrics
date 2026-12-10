@@ -12,7 +12,7 @@ import '../styles/nativePages.css';
 import { useNativePageImages } from './useNativePageImages';
 import { useStableNativeData } from './useStableNativeData';
 import { sameNativeEnvelope } from '../utils/nativePacketData';
-import {flushNativeShellRoute} from '../services/nativeShellCommit';
+import {flushNativeShellRoute,flushPendingNativeShellRoute} from '../services/nativeShellCommit';
 import { refreshNativeSettingsDocument, settingsDiagnostic } from '../services/settingsDiagnostics';
 import { useAppViewStore } from '../stores/useAppViewStore';
 
@@ -71,6 +71,8 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
         const session = crypto.randomUUID(), generation = newChromeGeneration();
         let disposed = false, started = false, revision = 0, frame = 0;
         let last: object | undefined;
+        let settingsInFlight: {revision:number;key:string;navigation:string}|undefined;
+        let settingsDirty=false,settingsWatchdog=0;
         let listener: { remove(): Promise<void> } | undefined;
         let resize: ResizeObserver | undefined, mutation: MutationObserver | undefined, unsubscribe: (() => void) | undefined;
         /** 被拒后的重试定时器：路由提交滞后是常态，拒一次不等于页面该死。 */
@@ -96,7 +98,16 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             // Wait for actual content before reading geometry. Keep the cached native page intact.
             if (!current.model || current.model.key.startsWith('settings:document:') && !current.model.document) return;
             const measuredAt=performance.timeOrigin+performance.now();
-            flushNativeShellRoute();
+            const coalesceSettings=NATIVE_FIRST&&id==='settings';
+            // Initial/retired documents commit the exact shell once; repeated
+            // presentations need only flush a route whose state actually changed.
+            if(coalesceSettings&&last)flushPendingNativeShellRoute();else flushNativeShellRoute();
+            const navigation=document.documentElement.dataset.nativeNavigation??'';
+            // Only same-destination presentation data waits for its previous
+            // callback. User actions and a new editor/navigation never wait.
+            if(coalesceSettings&&settingsInFlight?.key===current.model.key&&settingsInFlight.navigation===navigation){
+                settingsDirty=true;return;
+            }
             // 极简入场窗口（路由已指向 stage、呈现为 minimal）：首页此刻正被原生页整块举着，
             // 等极简页 360ms 上滑盖住。这里任何 ownership 翻转都会把 WebView 回退副本挂回来
             // —— 录屏 68537 的 0.53~0.70s「推荐标题/卡片重复、放大错位、右侧碎片」的来源。
@@ -123,21 +134,34 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             const safeBottom = parseFloat(inlineBottom || computedRoot?.getPropertyValue('--folia-main-inset-bottom') || '') || 0;
             const packet = { id, session, generation, enabled, left: rect.left, top: rect.top, width: rect.width,
                 height: rect.height, viewportWidth: innerWidth, safeTop, safeBottom, model: current.model,
-                navigation:document.documentElement.dataset.nativeNavigation??'' };
+                navigation };
             if (sameNativeEnvelope(last, packet)) return; last = packet;
             const sent = revision = nextPageRevision(id); if (!enabled) mark(false);
+            const settingsStampCurrent=()=>!coalesceSettings||(pageRevisions.get(id)===sent&&navigation===(document.documentElement.dataset.nativeNavigation??''));
             navigationMark('page-layout-capture',measuredAt);
             navigationMark('page-send');
             const bridgeStarted = navigationDiagnosticsEnabled() ? performance.timeOrigin + performance.now() : undefined;
             const source = bridgeStarted === undefined ? '' : getNavigationPerformanceSurface();
             const value = {...packet, revision:sent};
+            if(coalesceSettings){
+                settingsInFlight={revision:sent,key:current.model.key,navigation};settingsDirty=false;
+                clearTimeout(settingsWatchdog);
+                // A missing callback cannot freeze the latest presentation.
+                // No periodic packet or action-rate limit is introduced.
+                settingsWatchdog=window.setTimeout(()=>{
+                    if(settingsInFlight?.revision!==sent)return;
+                    settingsInFlight=undefined;
+                    if(settingsDirty&&!disposed&&settingsStampCurrent()){settingsDirty=false;schedule();}
+                },2000);
+            }
             void nativePages.pageUpdate(bridgeStarted === undefined ? value : {...value,performanceTrace:true}).then(result => {
                 navigationMark('page-ack');
                 if (bridgeStarted !== undefined) navigationMark('page-bridge-round-trip',bridgeStarted,undefined,{
                     correlationId:`p:${generation}:${sent}`,surface:source,renderer:'compose-bridge',
-                    preparationMs:bridgeStarted-measuredAt,trace:result.performanceTrace,superseded:disposed||sent!==revision,
+                    preparationMs:bridgeStarted-measuredAt,trace:result.performanceTrace,superseded:disposed||sent!==revision||!settingsStampCurrent()||(coalesceSettings&&result.reason==='superseded-before-commit'),
                 });
                 if (disposed) { void remove(); return; }
+                if(!settingsStampCurrent()||(coalesceSettings&&result.reason==='superseded-before-commit'))return;
                 if (sent === revision) {const accepted=enabled && result.accepted && result.session === session;mark(accepted);if(accepted){rejectStreak=0;markStartupReady('page');}
                     if(enabled&&!accepted){
                         last=undefined;
@@ -150,10 +174,14 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
                         settingsDiagnostic('page-rejected',{id,session,key:current.model?.key??'',navigation:packet.navigation,reason:result.reason??'native-rejected'});}
                 }
             }).catch(error => {
-                if (sent !== revision || disposed) return;
+                if (sent !== revision || disposed || !settingsStampCurrent()) return;
                 // 桥调用失败 = 该页永久回退 WebView。原因进 logcat（Chromium console），不再黑箱。
                 console.warn('[NativePages] Native page update failed', error);
                 last = undefined; mark(false);
+            }).finally(()=>{
+                if(settingsInFlight?.revision!==sent)return;
+                settingsInFlight=undefined;clearTimeout(settingsWatchdog);
+                if(settingsDirty&&!disposed&&settingsStampCurrent()){settingsDirty=false;schedule();}
             });
         };
         const schedule = () => {
@@ -209,7 +237,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
         });};
         setup();
         return () => {
-            disposed = true; window.clearTimeout(retryTimer); cancelAnimationFrame(frame); resize?.disconnect(); mutation?.disconnect(); unsubscribe?.();
+            disposed = true; window.clearTimeout(retryTimer); clearTimeout(settingsWatchdog); settingsInFlight=undefined;settingsDirty=false; cancelAnimationFrame(frame); resize?.disconnect(); mutation?.disconnect(); unsubscribe?.();
             window.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('resize', schedule);
             document.removeEventListener('tingyu-native-navigation',schedule);
             if(!NATIVE_FIRST)delete node.dataset.nativePage;

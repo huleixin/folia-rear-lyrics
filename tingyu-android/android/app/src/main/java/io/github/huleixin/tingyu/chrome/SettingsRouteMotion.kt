@@ -68,7 +68,7 @@ internal fun SettingsRouteMotion.navPresence(
     val presence = transition.animateFloat(
         transitionSpec = {
             if (!reduced && initialState?.id == "settings" && targetState?.id == "settings")
-                tween(TingYuMotion.SettingsPageMs, easing = TingYuMotion.Emphasized) else snap()
+                tween(TingYuMotion.SettingsPageMs, easing = TingYuMotion.Quick) else snap()
         },
         label = "settings-nav-presence",
     ) { if (it?.key == "settings:index") 1f else 0f }
@@ -79,7 +79,7 @@ internal fun SettingsRouteMotion.navPresence(
 /** Full-size opaque pages move in opposite directions without changing their measured bounds. */
 internal fun AnimatedContentTransitionScope<*>.settingsPageTransform(back: Boolean, reduced: Boolean): ContentTransform {
     if (reduced) return (EnterTransition.None togetherWith ExitTransition.None).using(null)
-    val motion = tween<androidx.compose.ui.unit.IntOffset>(TingYuMotion.SettingsPageMs, easing = TingYuMotion.Emphasized)
+    val motion = tween<androidx.compose.ui.unit.IntOffset>(TingYuMotion.SettingsPageMs, easing = TingYuMotion.Quick)
     return (if (back) {
         (slideInHorizontally(motion) { -it / 4 } togetherWith slideOutHorizontally(motion) { it })
             .apply { targetContentZIndex = -1f }

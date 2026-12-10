@@ -22,6 +22,9 @@ final class SourceAudioFormat {
         if ("audio/flac".equals(format.sampleMimeType) && !format.initializationData.isEmpty()) {
             int bits = flacDepth(format.initializationData.get(0), format.sampleRate);
             if (bits > 0) result.put("bitsPerSample", bits);
+        } else if ("audio/alac".equals(format.sampleMimeType)) {
+            AlacDecoder.Config config=AlacDecoder.Config.from(format);
+            if(config!=null)result.put("bitsPerSample",config.bits);
         } else if ("audio/raw".equals(format.sampleMimeType) && isWavContainer(format.containerMimeType)) {
             int bits = pcmBitDepth(format.pcmEncoding);
             if (bits > 0) result.put("bitsPerSample", bits);

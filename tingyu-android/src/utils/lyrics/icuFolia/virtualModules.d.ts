@@ -19,3 +19,8 @@ declare module 'virtual:icu-folia-hmm' {
     /** Traditional -> simplified, as consecutive (traditional, simplified) character pairs. */
     export const T2S_PAIRS: string;
 }
+
+declare module 'virtual:icu-folia-loaders' {
+    export const loadDict: () => Promise<typeof import('virtual:icu-folia-dict')>;
+    export const loadHmm: () => Promise<typeof import('virtual:icu-folia-hmm')>;
+}

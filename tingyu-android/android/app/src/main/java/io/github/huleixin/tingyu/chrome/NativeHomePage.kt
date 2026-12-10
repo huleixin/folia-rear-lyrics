@@ -115,7 +115,7 @@ import kotlinx.coroutines.launch
                                         val cover=NativePageDesign.recentWidth(viewport,wide).dp
                                         val source=rememberCoverSource(item.action,9.dp)
                                         Column(Modifier.width(cover)) {
-                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key)}
+                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key,resourceKey=item.id,maxSizePx=with(androidx.compose.ui.platform.LocalDensity.current){cover.roundToPx()})}
                                             Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f).chromeClickable(enabled=!item.disabled,corner=10.dp){source.select();action(item.action,"",0.0)}){
                                                     Text(item.title,color=PageInk,fontSize=13.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -137,7 +137,7 @@ import kotlinx.coroutines.launch
                                         val cover=NativePageDesign.recentWidth(viewport,wide).dp
                                         val source=rememberCoverSource(item.action,9.dp)
                                         Column(Modifier.width(cover)) {
-                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key)}
+                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key,resourceKey=item.id,maxSizePx=with(androidx.compose.ui.platform.LocalDensity.current){cover.roundToPx()})}
                                             Text(item.title,color=PageInk,fontSize=13.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=4.dp))
                                             if(item.subtitle.isNotBlank())Text(item.subtitle,color=PageMuted,fontSize=12.sp,lineHeight=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=2.dp))
                                         }

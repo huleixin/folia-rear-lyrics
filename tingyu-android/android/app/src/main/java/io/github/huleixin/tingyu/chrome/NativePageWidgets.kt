@@ -1,7 +1,9 @@
 package io.github.huleixin.tingyu.chrome
 
 import android.net.Uri
-import android.util.Base64
+import androidx.compose.ui.layout.onSizeChanged
+import android.graphics.drawable.BitmapDrawable
+import coil.memory.MemoryCache
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -73,9 +75,9 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
     return remember(url, context, maxSizePx, allowRgb565) {
     if (url.startsWith("data:image") && url.contains(',')) runCatching {
         val key = compactDataCacheKey(url, maxSizePx, allowRgb565)
-        val payload: Any = if (NativeArtworkCache.isInstalled()) Uri.parse(url)
-        else Base64.decode(url.substringAfter(','), Base64.DEFAULT)
+        val payload = Uri.parse(url)
         ImageRequest.Builder(context).data(payload)
+            .fetcherFactory(NativeArtworkCache.DataUriFetcherFactory(context.applicationContext))
             .memoryCacheKey(key)
             .apply {
                 if (maxSizePx > 0) size(maxSizePx)
@@ -86,11 +88,11 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
     else {
         val uri = runCatching { Uri.parse(url) }.getOrNull()
         if (uri?.host in setOf("localhost", "rear.folia.local") && uri?.path?.startsWith("/assets/") == true)
-            "file:///android_asset/public${uri.path}"
+            NativeHomeArtworkAsset.localPath("file:///android_asset/public${uri.path}")
         else if(uri?.host in setOf("localhost","rear.folia.local")&&uri?.path=="/api/lyric-proxy") {
             val remote=uri.getQueryParameter("url")?:url
             if(io.github.huleixin.tingyu.playback.SharedArtworkAccess.imageRequestUrl(remote))
-                ImageRequest.Builder(context).data(io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,remote))
+                ImageRequest.Builder(context).data(io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,remote,maxSizePx))
                     .memoryCacheKey(scopedImageCacheKey(remote, maxSizePx, allowRgb565))
                     .apply {
                         if (maxSizePx > 0) size(maxSizePx)
@@ -100,14 +102,14 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
             else remote
         }
         else if(io.github.huleixin.tingyu.playback.SharedArtworkAccess.imageRequestUrl(url))
-            ImageRequest.Builder(context).data(io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,url))
+            ImageRequest.Builder(context).data(io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,url,maxSizePx))
                 .memoryCacheKey(scopedImageCacheKey(url, maxSizePx, allowRgb565))
                 .apply {
                     if (maxSizePx > 0) size(maxSizePx)
                     if (allowRgb565) allowRgb565(true)
                 }
                 .diskCachePolicy(coil.request.CachePolicy.DISABLED).crossfade(false).build()
-        else url
+        else NativeHomeArtworkAsset.localPath(url)
     }
     .let { data ->
         if(data is String)ImageRequest.Builder(context).data(data)
@@ -123,13 +125,14 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
     }
 }
 }
-@Composable internal fun PageArtwork(url: String, modifier: Modifier, radius: Dp = 9.dp, sharedAction: String = "", contentScale: ContentScale = ContentScale.Crop, allowRgb565: Boolean = false, maxSizePx: Int = 0) {
-    // 启动期封面模型会翻一次面（Web 管理地址在缩略图就绪前发的是空串，就绪后才是 data:）。
-    // Coil 一换模型就清空重解 —— 深色页面上一帧空图，肉眼看就是「卡片闪一下」
-    // （23:29 录屏逐帧：两张亮色封面只消失一帧）。这里记住最近一个非空地址：
-    // 空串回落到它，封面绝不因模型翻面而消失；真正的换图（不同 URL）照常更新。
-    var lastKnown by remember { mutableStateOf("") }
-    val effective = if (url.isBlank()) lastKnown else url
+internal fun coverDecodeBucket(edge: Int): Int =
+    if (edge <= 0) 0 else ((edge.coerceAtMost(2048) + 63) / 64 * 64).coerceAtLeast(64)
+
+@Composable internal fun PageArtwork(url: String, modifier: Modifier, radius: Dp = 9.dp, sharedAction: String = "", contentScale: ContentScale = ContentScale.Crop, allowRgb565: Boolean = false, maxSizePx: Int = 0, resourceKey: String = sharedAction) {
+    // A recycled lazy cell or a different song must not inherit the previous item's cover.
+    val identity = resourceKey.ifBlank { url }
+    var lastKnown by remember(identity) { mutableStateOf("") }
+    val effective = url.ifBlank { lastKnown }
     SideEffect { if (url.isNotBlank() && url != lastKnown) lastKnown = url }
     if (effective.startsWith("icon:")) {
         Box(modifier.liquidCover(sharedAction, radius).background(LocalInterfacePalette.current.subtle), contentAlignment = Alignment.Center) {
@@ -141,9 +144,33 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
         SceneRadioArtwork(effective, modifier, radius, sharedAction)
         return
     }
-    Box(modifier.liquidCover(sharedAction,radius).background(LocalInterfacePalette.current.surface), contentAlignment = Alignment.Center) {
+    var measured by remember { mutableIntStateOf(0) }
+    val target = if (maxSizePx > 0) coverDecodeBucket(maxSizePx) else measured
+    val measure = if (maxSizePx > 0) Modifier else Modifier.onSizeChanged {
+        measured = coverDecodeBucket(maxOf(it.width, it.height))
+    }
+    Box(modifier.then(measure).liquidCover(sharedAction,radius).background(LocalInterfacePalette.current.surface), contentAlignment = Alignment.Center) {
         if (effective.isBlank()) PageIcon("music2", PageMuted, Modifier.size(21.dp))
-        else AsyncImage(pageImage(effective, maxSizePx = maxSizePx, allowRgb565 = allowRgb565), null, Modifier.fillMaxSize(), contentScale = contentScale)
+        else if (target > 0) {
+            // Reuse an already decoded preview of *this* item while its new source/size loads.
+            // No second painter, network request, allocation, or full-list prefetch.
+            val context = LocalContext.current
+            var goodKey by remember(identity) { mutableStateOf<MemoryCache.Key?>(null) }
+            val base = pageImage(effective, target, allowRgb565) as? ImageRequest
+            val request = remember(identity, base) {
+                val preview = goodKey
+                if (base == null || preview == null) base
+                else base.newBuilder().placeholderMemoryCacheKey(preview).apply {
+                    coil.Coil.imageLoader(context).memoryCache?.get(preview)?.bitmap?.let {
+                        error(BitmapDrawable(context.resources, it))
+                    }
+                }.build()
+            }
+            key(identity) {
+                AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = contentScale,
+                    onSuccess = { goodKey = it.result.memoryCacheKey })
+            }
+        }
     }
 }
 @Composable internal fun PagePill(text: String, onClick: () -> Unit, selected: Boolean = false, enabled: Boolean = true,
@@ -278,7 +305,7 @@ internal fun PageInlineNotice(section: NativePageSection, modifier: Modifier = M
         if(item.image.isNotBlank()||chevron||alwaysArt)Box(Modifier.size(art)){
             val density = androidx.compose.ui.platform.LocalDensity.current.density
             val artMaxPx = (art.value * density * 1.5f).toInt().coerceAtLeast(160)
-            PageArtwork(item.image,Modifier.size(art),if(art>=50.dp)11.dp else 7.dp,sharedAction=if(isMediaDetailCoverAction(item.action))coverSource.key else "", maxSizePx = artMaxPx)
+            PageArtwork(item.image,Modifier.size(art),if(art>=50.dp)11.dp else 7.dp,sharedAction=if(isMediaDetailCoverAction(item.action))coverSource.key else "", maxSizePx = artMaxPx, resourceKey = item.id)
             if(pending)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
                 androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp),color=PageAccent,strokeWidth=2.dp)
             }else if(item.selected)Box(Modifier.fillMaxSize().background(Color(0x52000000)),contentAlignment=Alignment.Center){NowPlayingBadge(playing)}

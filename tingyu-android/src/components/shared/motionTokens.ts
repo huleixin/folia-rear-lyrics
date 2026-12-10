@@ -26,9 +26,12 @@ export const TY_DURATION = {
 } as const;
 
 export const TY_EASE = {
+    /** Shared transitions: geometry is owned by the caller. */
+    soft: [0.22, 1, 0.36, 1] as const,
+    quick: [0.2, 0.8, 0.2, 1] as const,
     emphasized: [0.16, 1, 0.3, 1] as const,
     /** 位移类通用（底栏、卡片位移） */
-    standard: [0.2, 0.8, 0.2, 1] as const,
+    standard: [0.2, 0, 0, 1] as const,
     /** 进入：减速收尾（覆盖层托起） */
     enter: [0.22, 1, 0.36, 1] as const,
     /** 退出：加速离场 */
@@ -38,6 +41,8 @@ export const TY_EASE = {
 export const TY_SPRING = {
     /** Compose dampingRatio .92 at stiffness 420, mass 1. */
     panel: { type: 'spring', stiffness: 420, damping: 37.71 },
+    /** Existing press feedback, ratio .9 / stiffness 1100. */
+    micro: { type: 'spring', stiffness: 1100, damping: 59.7 },
     /** 列表重排 / 拖拽回弹 */
     snappy: { type: 'spring', stiffness: 520, damping: 46 },
     /** 轻量位移反馈 */
@@ -81,7 +86,7 @@ export const TY_GLASS_TOP = {
  */
 export const TY_MOTION = {
     /** 一级导航切换：轻微淡变，不做大幅位移 */
-    tabSwitch: { duration: TY_DURATION.base, ease: TY_EASE.standard },
+    tabSwitch: { duration: TY_DURATION.base, ease: TY_EASE.quick },
     /** 底部浮层（队列/睡眠/音源 sheet）：向上出现，向下收回 */
     sheetUp: {
         enter: { duration: TY_DURATION.slow, ease: TY_EASE.enter },
@@ -94,7 +99,7 @@ export const TY_MOTION = {
     },
     /** 二级页面推进/返回（WebView 侧可感知的覆盖层型页面） */
     push: {
-        enter: { duration: TY_DURATION.slow, ease: TY_EASE.enter },
-        exit: { duration: TY_DURATION.base, ease: TY_EASE.exit },
+        enter: { duration: TY_DURATION.slow, ease: TY_EASE.standard },
+        exit: { duration: TY_DURATION.base, ease: TY_EASE.standard },
     },
 } as const;

@@ -497,7 +497,7 @@ internal fun TyActionRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (item.image.isNotBlank()) {
-                PageArtwork(item.image, Modifier.size(40.dp), radius = 9.dp)
+                PageArtwork(item.image, Modifier.size(40.dp), radius = 9.dp, resourceKey = item.id)
                 Spacer(Modifier.size(12.dp))
             } else if (item.icon.isNotBlank()) {
                 Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { PageIcon(item.icon, ink, Modifier.fillMaxSize()) }

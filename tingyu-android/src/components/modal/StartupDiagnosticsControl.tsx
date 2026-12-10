@@ -40,6 +40,9 @@ const issueLabels: Record<string,string> = {
 };
 const anchorLabels = Object.fromEntries(Object.entries(SETTINGS_ANCHOR_DEFINITIONS)
     .map(([key,value])=>['settings-anchor-'+key.toLowerCase(),value.labelKey]));
+const hasNumber = (value:unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const percent = (value:unknown)=>hasNumber(value)?(value*100).toFixed(1)+'%':'暂无数据';
+const count = (value:unknown)=>hasNumber(value)?String(value):'暂无数据';
 const ms = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) + ' ms' : '暂无样本';
 
 export default function StartupDiagnosticsControl() {
@@ -47,6 +50,7 @@ export default function StartupDiagnosticsControl() {
     const [snapshot,setSnapshot] = useState<Snapshot>();
     const [busy,setBusy] = useState(false);
     const [error,setError] = useState('');
+    const [refreshError,setRefreshError] = useState('');
     const [confirm,setConfirm] = useState<'replace'|'clear'>();
     const [detail,setDetail] = useState<'coverage'|'issues'|'report'>();
     const version = useRef(0);
@@ -61,9 +65,9 @@ export default function StartupDiagnosticsControl() {
             const expected = version.current;
             try {
                 const value = await updatePerformanceRecording();
-                if (mounted && expected === version.current) { setSnapshot(value); setError(''); }
+                if (mounted && expected === version.current) { setSnapshot(value); setRefreshError(''); }
             } catch {
-                if (mounted && expected === version.current) setError('采样服务暂不可用，请返回后重试。');
+                if (mounted && expected === version.current) setRefreshError('采样服务暂不可用，请返回后重试。');
             } finally { pending = false; }
         };
         void refresh();
@@ -93,8 +97,12 @@ export default function StartupDiagnosticsControl() {
         {text(title)}<p data-settings-style='{"font":16,"weight":600,"tone":"text"}'>{contents}</p>
     </div>;
     const frames = snapshot?.frames;
+    const fullBound = (value:unknown) => !hasNumber(value) && (frames?.observedFrames??0)>0 && (frames?.sessionDurationOver2000MsCount??0)>0
+        ? '超过 2000 ms（分桶上界不可得）' : ms(value);
     const device = snapshot?.device;
     const current = snapshot?.performance;
+    const cadenceRank = (current?.pages ?? []).filter(page => hasNumber(page.cadenceOverrunRatio) && (page.cadenceFrames ?? 0) > 0)
+        .sort((a,b)=>(b.cadenceOverrunRatio ?? 0)-(a.cadenceOverrunRatio ?? 0)||((b.cadenceFrames ?? 0)-(a.cadenceFrames ?? 0)));
     const data = Boolean(snapshot?.frameWindowStartedAt);
     const elapsed = data ? Math.max(0,((snapshot?.recording ? snapshot.nativeNow : snapshot?.recordingStoppedAt ?? snapshot?.nativeNow) ?? 0)-(snapshot?.frameWindowStartedAt ?? 0)) : 0;
     const stop = () => run(async () => {
@@ -118,7 +126,7 @@ export default function StartupDiagnosticsControl() {
     const report = () => run(async () => {
         const result = await updatePerformanceRecording();
         const { performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount } = result;
-        await exportDiagnosticReport(JSON.stringify({ schemaVersion:4,
+        await exportDiagnosticReport(JSON.stringify({ schemaVersion:5,
             registered:[...registeredPerformanceSurfaces].map(id=>({id,name:label(id)})),
             performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount,
             webView:webPerformanceSnapshot(),
@@ -141,26 +149,35 @@ export default function StartupDiagnosticsControl() {
             {text(`窗口帧 ${frames?.observedFrames??0} 个 · 每次最多记录 30 分钟`)}
             {snapshot?.recording ? button('停止记录',stop) : button(data?'开始新诊断':'开始诊断',()=>data?setConfirm('replace'):start())}
             {error && text(error)}
+            {refreshError && text(refreshError)}
         </>)}
         {confirmation('replace')}
         {section('性能概览',<>
-            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('平均帧耗时',ms(frames?.meanMs))}{value('P95 帧耗时',ms(frames?.p95Ms))}</div>
-            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('WebView 长任务',web.supportedEntries.includes('longtask')?String(web.longTaskCount):'暂无样本')}{value('最长 WebView 主线程任务',longestJs?ms(longestJs):'暂无样本')}</div>
-            {text(`耗时基于最近 ${frames?.retainedFrames??0} 个窗口帧。WebView 长任务按本次会话累计。`)}
-            {text(frames?.recentBudgetFrames
-                ? `最近窗口有效帧预算 ${frames.recentBudgetFrames} / ${frames.retainedFrames}，超限 ${frames.budgetOverruns} 帧`
-                : '最近窗口有效帧预算样本不足')}
-            {Boolean(frames?.observedFrames) && text(`全会话有效帧预算 ${frames?.sessionBudgetFrames} / ${frames?.observedFrames}。覆盖不足时，超限统计只代表有效样本。`)}
-            {Boolean(frames?.recentCadenceFrames) && text(`最近 ${frames?.recentCadenceFrames} 个可对照窗口帧中，${frames?.recentBeyondDisplayInterval} 个耗时超过显示刷新间隔。该指标反映窗口处理耗时。`)}
-            {Boolean(frames?.observedFrames && !frames.sessionBudgetFrames) && text('本次设备未提供可用的系统帧预算，无法评估截止时间超限。')}
+            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('最近窗平均耗时',ms(frames?.meanMs))}{value('最近窗 P95 耗时',ms(frames?.p95Ms))}</div>
+            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('全会话平均耗时',ms(frames?.sessionMeanMs))}{value('全会话 P95 上界',fullBound(frames?.sessionP95MsUpperBound))}</div>
+            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('WebView 长任务',data&&web.supportedEntries.includes('longtask')?String(web.longTaskCount):'暂无数据')}{value('最长 WebView 主线程任务',longestJs?ms(longestJs):'暂无数据')}</div>
+            {text(`最近窗口 ${frames?.retainedFrames??0} 个应用完成帧报告；全会话 ${frames?.observedFrames??0} 个。最近窗分位数为精确样本；全会话 P95 为 1 ms 分桶上界。`)}
+            {Boolean(frames?.observedFrames) && <>
+                {text(`全会话系统截止：有效样本 ${count(frames?.sessionBudgetFrames)} / ${count(frames?.observedFrames)}（覆盖 ${percent(frames?.sessionBudgetCoverage)}）；超限 ${count(frames?.sessionBudgetFrames?frames.sessionDeadlineOverruns:null)}，超限率 ${percent(frames?.sessionBudgetFrames?frames.sessionDeadlineOverrunRatio:null)}。`)}
+                {text(`最近窗口系统截止：有效样本 ${count(frames?.recentBudgetFrames)} / ${count(frames?.retainedFrames)}（覆盖 ${percent(frames?.recentBudgetCoverage)}）；超限 ${count(frames?.recentBudgetFrames?frames.budgetOverruns:null)}，超限率 ${percent(frames?.recentBudgetFrames?frames.budgetOverrunRatio:null)}。`)}
+                {!frames?.sessionBudgetFrames && text('系统截止时间未提供有效样本，不能判断截止超限；下方刷新周期对照仅用于了解窗口处理耗时。')}
+                {text(`全会话超过显示刷新周期：${count(frames?.sessionBeyondDisplayInterval)} / ${count(frames?.sessionCadenceFrames)}（${percent(frames?.sessionBeyondDisplayIntervalRatio)}）；覆盖 ${percent(frames?.sessionCadenceCoverage)}。`)}
+                {text(`最近窗口超过显示刷新周期：${count(frames?.recentBeyondDisplayInterval)} / ${count(frames?.recentCadenceFrames)}（${percent(frames?.recentBeyondDisplayIntervalRatio)}）；覆盖 ${percent(frames?.recentCadenceCoverage)}。`)}
+                {text('显示刷新周期按当时观测的刷新模式计算。窗口帧耗时超周期、系统截止超限均不等于物理掉帧率，完成帧报告数也不是显示帧率。')}
+            </>}
             {device && data && text(`设备分档 ${({low:'低',balanced:'均衡',high:'高'} as Record<string,string>)[String(device.performanceTier)]??'待测'} · ${typeof device.lastDisplayRefreshHz==='number'?device.lastDisplayRefreshHz.toFixed(1)+' Hz':'刷新率待测'} · WebView ${device.webViewVersion??'版本待测'}`)}
         </>)}
         {section('页面覆盖',<>
             {text(`登记 ${registeredPerformanceSurfaces.size} · 访问 ${current?.visited??0} · 已测量 ${current?.measured??0} · 有有效帧预算 ${current?.pages.filter(page=>page.budgetFrames>0).length??0}`)}
+            {Boolean(frames?.observedFrames) && text(`页面归属 ${count(current?.attributedFrames)} 个完成帧；未归属 ${count(current?.unattributedFrames)} 个（含跨页延迟和无法关联的时钟样本）。`)}
+            {cadenceRank.slice(0,3).map(row=><div key={'rank-'+row.id}>{text(`${label(row.id)}：超过刷新周期 ${count(row.cadenceOver)} / ${count(row.cadenceFrames)}（${percent(row.cadenceOverrunRatio)}），最高 ${ms(row.maxMs)}`)}</div>)}
             {button(detail==='coverage'?'收起页面列表':'查看页面列表',()=>toggle('coverage'))}
             {detail==='coverage' && [...registeredPerformanceSurfaces].map(id=>{
                 const row = current?.pages.find(page=>page.id===id);
-                return <div key={id}>{text(`${label(id)} · ${row?.frames?`已测量 ${row.frames} 帧 · ${rendererLabels[row.renderer]??'架构待确认'} · ${row.budgetFrames?`有效帧预算 ${row.budgetFrames} 帧`:'帧预算样本不足'}`:row?'已访问，暂无有效窗口帧':'未访问'}`)}</div>;
+                return <div key={id}>{text(row?.frames
+                    ? `${label(id)} · ${row.frames} 个完成帧 · ${rendererLabels[row.renderer]??'架构待确认'}；系统截止覆盖 ${count(row.budgetFrames)} / ${row.frames}，超限率 ${percent(row.deadlineOverrunRatio)}；刷新周期 ${count(row.cadenceOver)} / ${count(row.cadenceFrames)}（${percent(row.cadenceOverrunRatio)}）；首帧 ${ms(row.firstFrameMeanMs)}，模型交接 ${ms(row.readyMeanMs)}，内容绘制 ${ms(row.contentDrawnMeanMs)}`
+                    : `${label(id)} · ${row?'已访问，尚无有效窗口帧':'未访问'}`)}</div>;
+
             })}
         </>)}
         {section('性能异常',<>
@@ -175,8 +192,11 @@ export default function StartupDiagnosticsControl() {
         {section('报告管理',<>
             {button('查看完整统计',()=>toggle('report'),!data)}
             {detail==='report' && <>
-                {text(`最近窗口 P50 ${ms(frames?.p50Ms)} · P90 ${ms(frames?.p90Ms)} · P99 ${ms(frames?.p99Ms)} · 最大 ${ms(frames?.maxMs)}`)}
-                {text(`全会话丢失回调 ${frames?.callbackReportsLost??'—'} · 重复报告 ${frames?.duplicateReports??'—'} · 跨周期预算 ${frames?.extendedSystemDeadlines??'—'} · 时钟异常 ${frames?.invalidDeadlineClock??'—'}`)}
+                {text(`最近窗口耗时：P50 ${ms(frames?.p50Ms)} · P90 ${ms(frames?.p90Ms)} · P99 ${ms(frames?.p99Ms)} · 最高 ${ms(frames?.maxMs)}`)}
+                {text(`全会话耗时上界（1 ms 分桶）：P50 ${fullBound(frames?.sessionP50MsUpperBound)} · P90 ${fullBound(frames?.sessionP90MsUpperBound)} · P99 ${fullBound(frames?.sessionP99MsUpperBound)} · 最高 ${ms(frames?.sessionMaxMs)}`)}
+                {text(`超过两个显示刷新周期：全会话 ${count(frames?.sessionBeyondTwoDisplayIntervals)}，最近窗 ${count(frames?.recentBeyondTwoDisplayIntervals)}；超过 2000 ms 的报告 ${count(frames?.sessionDurationOver2000MsCount)}。`)}
+                {text(`全会话丢失回调 ${count(frames?.callbackReportsLost)} · 重复报告 ${count(frames?.duplicateReports)} · 共享 VSync 提交 ${count(frames?.sharedVsyncSubmissions)} · 延长截止 ${count(frames?.extendedSystemDeadlines)} · 时钟异常 ${count(frames?.invalidDeadlineClock)}。回调丢失不是屏幕掉帧。`)}
+                {text(`原始截止最大值 ${ms(frames?.rawDeadlineMaxMs)}，异常或缺失的系统截止未纳入有效预算。模型交接、内容绘制及首个应用完成帧分别统计，均不是实测交互就绪或物理呈现。`)}
             </>}
             {button('导出脱敏报告',report,!data)}
             {button('清空诊断记录',()=>setConfirm('clear'),!data||snapshot?.recording)}

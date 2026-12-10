@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { UnifiedSong } from '../../../types';
 import type { MediaId } from '../../../types/onlineMusic';
 import { formatSongName } from '../../../utils/songNameFormatter';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
+import { coverForScene } from '../../../utils/coverUrl';
 import { getSongUnavailableLabel, isSongUnavailable } from '../../../services/onlineMusic/songAvailability';
 import { canResolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
 import { getProviderSongMetadata } from '../../../services/onlineMusic/songMetadata';
@@ -30,7 +30,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
     const [menu, setMenu] = useState(false);
     const isUnavailable = isSongUnavailable(track);
     const metadata = getProviderSongMetadata(track);
-    const coverUrl = getSizedCoverUrl(metadata.coverUrl, 96);
+    const coverUrl = coverForScene(metadata.coverUrl, 'list');
     const active = usePlaybackStore(state => {
         const song = selectDisplaySong(state);
         return Boolean(song && getPlaybackSongKey(song) === getPlaybackSongKey(track));

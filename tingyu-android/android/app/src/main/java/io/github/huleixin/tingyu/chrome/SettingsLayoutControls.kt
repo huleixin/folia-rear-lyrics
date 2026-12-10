@@ -24,7 +24,7 @@ import coil.compose.AsyncImage
 // Inline controls occupy their declared position; they never add a second title or row.
 @Composable
 internal fun SettingsLayoutControl(node:TySettingNode,layout:SettingsLayoutNode,controls:Map<String,TySettingNode>,theme:TyPanelTheme,
-    action:PageAction,modifier:Modifier,compact:Boolean){
+    action:PageAction,modifier:Modifier,compact:Boolean,segmentOption:Boolean=false){
     val s=layout.style
     val enabled=!node.disabled
     val palette = LocalInterfacePalette.current
@@ -90,14 +90,14 @@ internal fun SettingsLayoutControl(node:TySettingNode,layout:SettingsLayoutNode,
                 val labelWeight = if (selected || primaryTone) FontWeight.SemiBold else LocalTextStyle.current.fontWeight
                 CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(color=labelColor, fontWeight=labelWeight)){
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
-                        if (selected) {
+                        if (selected && !segmentOption) {
                             PageIcon("check", labelColor, Modifier.size(16.dp).clearAndSetSemantics {})
-                        } else if (choice) {
+                        } else if (choice && !segmentOption) {
                             Spacer(Modifier.size(16.dp))
                         }
                         Column(Modifier.weight(1f,fill=false)){
                             if(layout.children.isNotEmpty()){
-                                layout.children.forEach { child->SettingsLayoutView(child,controls,theme,action,compact=true) }
+                                layout.children.forEach { child->SettingsLayoutView(child,controls,theme,action,compact=true,segmentOption=segmentOption) }
                             }else if(layout.text.isBlank())Text(node.title)
                         }
                     }

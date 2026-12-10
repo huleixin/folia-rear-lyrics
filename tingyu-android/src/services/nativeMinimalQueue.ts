@@ -1,3 +1,4 @@
+import {coverForScene} from '../utils/coverUrl';
 import { endDiscoveryRoaming, isDiscoveryRoamingActive } from './discovery/roaming';
 import type { SongResult } from '../types';
 import { createProviderSongMetadata } from '../utils/songMetadata';
@@ -193,7 +194,7 @@ export function readNativeQueue(currentKey: string): NativeQueueSnapshot | null 
     const items = queue.map((song, index) => {
         const k = getPlaybackSongKey(song);
         // 播放队列抽屉**不显示音质标签**（用户明确要求）；标签只在歌单/搜索/播放页。
-        return { u: uidFor(queue, index, k), k, t: song.name ?? '', a: songSubtitleWithSource(song, getSongArtistLabel(song)), c: resolveNativePlayerArtwork(createProviderSongMetadata(song).coverUrl) };
+        return { u: uidFor(queue, index, k), k, t: song.name ?? '', a: songSubtitleWithSource(song, getSongArtistLabel(song)), c: resolveNativePlayerArtwork(coverForScene(createProviderSongMetadata(song).coverUrl,'list')) };
     });
     const index = items.findIndex(item => item.k === currentKey);
     return { v: version, i: index, ck: currentKey, mode: currentQueueMode(), n: items.length, items };

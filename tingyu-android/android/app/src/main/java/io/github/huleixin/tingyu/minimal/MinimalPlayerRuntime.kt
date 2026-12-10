@@ -105,6 +105,7 @@ data class MinimalArtwork(
     val bitmap: android.graphics.Bitmap? = null,
     val colors: CoverColors? = null,
     val settled: Boolean = false,
+    val requestedEdge: Int = 0,
 )
 
 /**
@@ -254,9 +255,14 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
         Thread(runnable, "minimal-player-lyrics").apply { isDaemon = true }
     }
     private val lyricProjection = MinimalLyricsProjection()
-    private val artworkIo = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "minimal-player-artwork").apply { isDaemon = true }
-    }
+    // One running decode + one latest demand; rapid skipping must not build a queue of original covers.
+    private val artworkIo = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
+        java.util.concurrent.ThreadFactory { r -> Thread(r, "minimal-player-artwork").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
+    private var displayedEdge = 0
     private val store = UnifiedLyricsStore.get(appContext)
     private val revisionCounter = AtomicInteger(0)
 
@@ -668,67 +674,69 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
      * 阻塞读放在后台线程（仓库内部是内存 LRU + 磁盘 + 受控下载），解码完再回主线程发布 ——
      * 封面页的交叉淡化要的正是"图已经在了"这个时刻。
      */
+    fun coverDisplayBucket(edge: Int): Int =
+        if (edge <= 0) 0 else ((edge.coerceAtMost(2048) + 63) / 64 * 64).coerceAtLeast(128)
+
+    fun setCoverDisplayEdge(edge: Int) {
+        val next = coverDisplayBucket(edge)
+        if (displayedEdge == next) return
+        val old = displayedEdge
+        displayedEdge = next
+        if (next <= old || next <= 256) return
+        val t = _state.value.playback.track
+        if (t.key.isNotEmpty()) requestArtwork(t.key, t.artwork)
+    }
+
     fun requestArtwork(songKey: String, url: String) {
+        val wanted = maxOf(256, displayedEdge)
+        val previous = _artwork.value
+        val sameSong = previous.songKey == songKey
+        if (sameSong && previous.url == url && previous.settled &&
+            previous.requestedEdge >= wanted && previous.bitmap != null) return
         val token = ++artworkRequestToken
         if (songKey.isEmpty()) {
             _artwork.value = MinimalArtwork(settled = true)
             return
         }
-        val previous = _artwork.value
-        // 同一首歌、同一张图：已经有结论就不重复读（列表滚动或状态刷新会反复经过这里）。
-        if (previous.songKey == songKey && previous.url == url && previous.settled) return
+        if (!sameSong) _artwork.value = MinimalArtwork(songKey = songKey, url = url)
         artworkIo.execute {
-            val bitmap = try {
-                loadArtworkBitmap(songKey, url)
-            } catch (_: Throwable) {
-                null
-            }
-            val colors = coverColorsOf(bitmap)
+            if (token != artworkRequestToken) return@execute
+            val startedAt = SystemClock.elapsedRealtime()
+            val result = runCatching {
+                io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(appContext)
+                    .load(songKey, url, true, wanted)
+            }.getOrNull()
+            val bitmap = result?.bitmap
+            if (token != artworkRequestToken) return@execute
+            val colors = if (sameSong && previous.url == url && previous.colors != null) previous.colors
+                else coverColorsOf(bitmap)
             main.post {
-                if (token != artworkRequestToken) return@post
-                if (_state.value.playback.track.key != songKey) return@post
-                _artwork.value = MinimalArtwork(
-                    songKey = songKey,
-                    url = url,
-                    bitmap = bitmap,
-                    colors = colors,
-                    settled = true,
+                val live = _state.value.playback.track
+                if (token != artworkRequestToken || live.key != songKey || live.artwork != url) return@post
+                // Keep a valid preview for this song on a weak network. Never carry one across identities.
+                val preview = result?.status == io.github.huleixin.tingyu.playback.NativeArtworkRepository.Status.PREVIEW
+                val keep = sameSong && previous.bitmap != null && (bitmap == null ||
+                    ((previous.url == url || preview) && maxOf(previous.bitmap.width, previous.bitmap.height) > maxOf(bitmap.width, bitmap.height)))
+                _artwork.value = if (keep) previous else MinimalArtwork(
+                    songKey = songKey, url = url, bitmap = bitmap, colors = colors,
+                    settled = true, requestedEdge = if (preview) 0 else wanted,
                 )
-            }
-        }
-    }
-
-    private fun loadArtworkBitmap(songKey: String, url: String): android.graphics.Bitmap? {
-        if (url.isBlank()) return null
-        val lower = url.lowercase(java.util.Locale.US)
-        if (lower.startsWith("http://") || lower.startsWith("https://")) {
-            return io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(appContext)
-                .load(songKey, url)?.bitmap
-        }
-        // 本地曲库封面由 WebView 侧统一解析成 data:image/jpeg;base64 后过桥：
-        // blob: 和 /__folia_cover/ 都只在 WebView 内有效，原生读不到（那种封面过去一律占位图）。
-        if (lower.startsWith("data:image/") && ";base64," in lower) {
-            return try {
-                val bytes = android.util.Base64.decode(
-                    url.substring(url.indexOf(',') + 1), android.util.Base64.DEFAULT
-                )
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (_: Throwable) {
-                null
-            }
-        }
-        // 本地曲库的封面是 content:// 或 file://；仓库只走网络，这里直接解码。
-        // blob: 是 WebView 内部的临时 URL，原生读不到 —— 那种封面会显示占位图。
-        if (lower.startsWith("content://") || lower.startsWith("file://")) {
-            return try {
-                appContext.contentResolver.openInputStream(android.net.Uri.parse(url))?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream)
+                if (wanted >= 512 && (keep || preview || previous.bitmap !== bitmap)) {
+                    io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("perf", "info", "cover-display",
+                        JSONObject().put("scene","player").put("source", when {
+                            url.startsWith("https:") || url.startsWith("http:") -> "remote"
+                            url.startsWith("content:") || url.startsWith("file:") -> "local"
+                            url.startsWith("data:") -> "inline"
+                            else -> "other"
+                        }).put("requestedEdge", wanted).put("sourceWidth", result?.sourceWidth ?: 0)
+                            .put("sourceHeight", result?.sourceHeight ?: 0).put("decodeWidth", result?.width ?: 0)
+                            .put("decodeHeight", result?.height ?: 0).put("cache", result?.cache ?: "none")
+                            .put("upgrade", when { keep -> "retained"; preview -> "preview"; bitmap == null -> "failed"; else -> "displayed" })
+                            .put("reason", result?.status?.name ?: "unavailable")
+                            .put("durationMs", SystemClock.elapsedRealtime() - startedAt))
                 }
-            } catch (_: Throwable) {
-                null
             }
         }
-        return null
     }
 
     /** 诊断：一眼看清这一页现在读到了什么，不返回歌词正文。 */
@@ -790,9 +798,14 @@ internal fun identitySafeTrack(
         ?: catalogTrack?.album?.takeIf { it.isNotBlank() }
         ?: ""
 
-    val artwork = catalogTrack?.artwork?.takeIf { it.isNotBlank() }
-        ?: (if (bridgeMatchesKey) bridge?.cover?.takeIf { it.isNotBlank() } else null)
-        ?: ""
+    val bridgeCover = if (bridgeMatchesKey) bridge?.cover?.takeIf { it.isNotBlank() } else null
+    // The native queue intentionally keeps its small artwork for notification/lookahead.
+    // Only an identity-matched app-private original is allowed to supersede it here.
+    val stagedPrefix = "content://${io.github.huleixin.tingyu.BuildConfig.APPLICATION_ID}.artwork/local/"
+    val staged = bridgeCover?.takeIf { it.length == stagedPrefix.length + 64 && it.startsWith(stagedPrefix)
+        && it.substring(stagedPrefix.length).all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    val artwork = staged ?: catalogTrack?.takeIf { it.songKey == key }?.artwork?.takeIf { it.isNotBlank() }
+        ?: bridgeCover ?: ""
 
     val nativeDuration = native.optLong("durationMs", 0L)
     val bridgeDuration = if (bridgeMatchesKey && (bridge?.durationSec ?: 0.0) > 0.0) {

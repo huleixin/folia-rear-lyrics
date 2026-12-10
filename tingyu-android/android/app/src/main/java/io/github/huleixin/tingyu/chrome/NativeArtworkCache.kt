@@ -101,11 +101,12 @@ internal object NativeArtworkCache {
     }
 
     /** Decode data:image URIs off the main UI thread on Coil's fetcher dispatcher. */
-    private class DataUriFetcherFactory(private val context: Context) : Fetcher.Factory<Uri> {
+    internal class DataUriFetcherFactory(private val context: Context) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
             if (!"data".equals(data.scheme, ignoreCase = true)) return null
             return Fetcher {
                 val raw = data.toString()
+                if (raw.length > 8 * 1024 * 1024 + 128) return@Fetcher null
                 val comma = raw.indexOf(',')
                 if (comma <= 0 || comma >= raw.length - 1) return@Fetcher null
                 val header = raw.substring(5, comma)
