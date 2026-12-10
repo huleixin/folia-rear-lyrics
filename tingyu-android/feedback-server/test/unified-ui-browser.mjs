@@ -8,7 +8,7 @@ import {pwaIconSvg} from '../src/pwa.mjs';
 const out=process.env.UNIFIED_UI_ARTIFACTS || (process.platform==='win32'?'D:/tingyu/tmp/unified-console-ux/browser':'/tmp/unified-console-ux');
 await mkdir(out,{recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let calls=[], delayAll=0, failTrends=false;
+let calls=[], delayAll=0, failTrends=false, healthyDrive=false;
 const products={
  android:{status:'ok',generatedAt:Date.now(),versions:{latestStableVersionName:'1.TEST',latestStableSharePercent:42,versionDistribution:[{versionName:'1.TEST',channel:'stable',versionCode:527,devices:5735,activeRecent:123,sharePercent:42}]},channels:{stable:{versionName:'1.TEST'},private_beta:{versionName:'1.BETA'}},recentRelease:{versionName:'1.BETA',channel:'private_beta',publishedAt:Date.now()},releaseStatus:'ok'},
  drive:{status:'unavailable',generatedAt:null,releaseStatus:'error'}};
@@ -28,12 +28,13 @@ function overview(product) {
    ['androidActiveProAccounts','Android Pro','账号',32],
    ['activeEntitlements','权益开通','',null],['revenue','实际收入','元',null]
  ];
- const sources=product==='all'?products:{[product]:products[product]};
- return {product,range:{since:'2026-12-04',until:'2026-12-10'},partial:product!=='android',products:sources,metrics:vals.map(([id,label,unit,v])=>({id,label,unit,
-  value:product==='drive'||id==='totalObservedDevices'&&product==='all'?null:v,
+ const current={...products,android:{...products.android,serviceStatus:{status:'available',checks:[{id:'source',label:'运营统计读取',status:'available',checkedAt:Date.now()}]}},drive:healthyDrive?{status:'ok',releaseStatus:'ok',channels:{stable:null,private_beta:{versionName:'0.FIXTURE'}},serviceStatus:{status:'available',checks:[{id:'stable-publication',label:'正式版发布状态',status:'not_published',checkedAt:null},{id:'private_beta-cnb',label:'私有内测 CNB 发布校验',status:'verified',checkedAt:Date.now()}]}}:products.drive};
+ const sources=product==='all'?current:{[product]:current[product]};
+ return {product,range:{since:'2026-12-04',until:'2026-12-10'},partial:product!=='android'&&!healthyDrive,products:sources,metrics:vals.map(([id,label,unit,v])=>({id,label,unit,
+  value:product!=='android'?null:v,aggregation:product==='all'?'separate':'single',
   status:id==='totalObservedDevices'&&product==='all'?'incomparable':product==='drive'||v==null?'unavailable':product==='all'?'partial':'available',
   note:'INTERNAL ENGLISH TECHNICAL DETAIL',
-  contributions:{...(product!=='drive'?{android:{value:v,status:v==null?'unavailable':'available',reason:v==null?'not_collected':null}}:{}),...(product!=='android'?{drive:{value:null,status:'unavailable',reason:'source_error'}}:{})}
+  contributions:{...(product!=='drive'?{android:{value:v,status:v==null?'unavailable':'available',reason:v==null?'not_collected':null}}:{}),...(product!=='android'?{drive:{value:healthyDrive&&id==='dauToday'?4:null,status:healthyDrive&&id==='dauToday'?'available':'unavailable',reason:healthyDrive?'no_records':'source_error'}}:{})}
  }))};
 }
 function trends(product) {
@@ -81,17 +82,17 @@ try {
     assert.match(await page.title(),/听屿开发者管理中心/);
     assert.equal(await page.locator('[data-console-product=all]').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#view-unified .workbench-notice').count(),1);
-    assert.equal(await page.locator('#view-unified .workbench-core-grid .workbench-kpi').count(),6);
-    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('分别统计',{exact:true}).count(),1);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid .workbench-kpi').count(),7);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('分别统计',{exact:true}).count(),0);
     assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('5,735',{exact:true}).count(),1);
     assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('0',{exact:true}).count(),1);
     assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('12,755',{exact:true}).count(),1);
     assert.equal(await page.locator('#dashboard-title-actions #refresh').count(),1);
     assert.doesNotMatch(await page.locator('#view-unified').innerText(),/INTERNAL ENGLISH TECHNICAL DETAIL/);
     const columns=await page.locator('.workbench-core-grid').evaluate(g=>getComputedStyle(g).gridTemplateColumns.split(' ').length);
-    assert.equal(columns,width>=1920?6:width>=1440?3:2);
+    assert.equal(columns,width>=1920?4:width>=1440?3:2);
     assert.equal(await page.locator('.workbench-value:not(.unavailable)').evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).whiteSpace==='nowrap'&&n.scrollWidth<=n.clientWidth+1)),true);
-    await page.getByRole('button',{name:'查看数据接入情况',exact:true}).click();
+    await page.getByRole('button',{name:'统计口径',exact:true}).click();
     await page.getByRole('dialog',{name:'统计口径与数据接入情况'}).waitFor();
     assert.match(await page.getByRole('dialog').innerText(),/不等于真实用户/);
     await page.getByRole('dialog').getByRole('button',{name:'关闭'}).click();
@@ -117,7 +118,7 @@ try {
       await page.locator('#refresh').click();
       await page.locator('#view-unified .workbench-core-grid').waitFor();
       await page.locator('.workbench-trend-preview').getByText('运营趋势暂时无法读取').waitFor();
-      assert.equal(await page.locator('#view-unified .workbench-kpi').count(),6);
+      assert.equal(await page.locator('#view-unified .workbench-kpi').count(),7);
       assert.deepEqual(calls.slice(next).map(x=>x.module),['overview','trends']);
       const retry=calls.length;failTrends=false;
       await page.locator('.workbench-trend-preview').getByRole('button',{name:'重试'}).click();
@@ -160,15 +161,20 @@ try {
     // Enter actual scoped Drive release UI in same document.
     if(width<768)await page.locator('[data-mgroup=releases]').click();
     else await page.locator('.nav-item[data-view=releases]').click();
-    await page.locator('#view-unified').getByRole('button',{name:'听屿 Drive · 管理版本',exact:true}).click();
-    await page.locator('#view-unified .drive-embedded').getByText('版本与下载',{exact:true}).waitFor();
-    assert.match(await page.locator('#scoped-operation-banner').innerText(),/操作目标：听屿 Drive/);
-    assert.match(await page.locator('#scoped-operation-banner').innerText(),/本机验签 CLI/);
+    await page.locator('#view-unified').getByText('查看实际版本、安装包和发布状态。',{exact:true}).waitFor();
+    assert.match(await page.locator('#view-unified').innerText(),/听屿 Drive/);
+    assert.match(await page.locator('#view-unified').innerText(),/正式渠道尚未发布正式版本/);
     assert.ok(page.url().endsWith('/admin'));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:out+'/'+name+'-drive-scope.png'});
-    await page.getByRole('button',{name:'返回统一列表'}).click();
-    await page.locator('#view-unified').getByRole('button',{name:'听屿 Drive · 管理版本',exact:true}).waitFor();
+    assert.equal(await page.locator('[data-console-product=drive]').getAttribute('aria-pressed'),'true');
+    if(width===1920){
+      await page.locator('.nav-item[data-view=publish]').click();
+      await page.locator('#view-unified').getByText('创建版本草稿',{exact:false}).first().waitFor();
+      assert.match(await page.locator('#view-unified').innerText(),/发布渠道/);
+      assert.match(await page.locator('#view-unified').innerText(),/APK 文件/);
+      assert.equal(await page.locator('[data-console-product=drive]').getAttribute('aria-pressed'),'true');
+    }
     // Slow old all response must not overwrite the current Android scope.
     if(width<768)await page.locator('[data-mgroup=workbench]').click();
     else await page.locator('.nav-item[data-view=overview]').click();
@@ -185,6 +191,25 @@ try {
     console.log('PASS '+name+' actual shell: all default, partial/noncomparable, scope saved across reload, same-document Drive forms, stale request rejected, no overflow/JS errors');
     await context.close();
   }
+  healthyDrive=true;
+  const statusContext=await browser.newContext({viewport:{width:360,height:900},serviceWorkers:'block'});
+  await statusContext.route('**/*',async route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  const statusPage=await statusContext.newPage();await statusPage.goto(origin+'/admin');
+  await statusPage.locator('.workbench-core-grid').waitFor();
+  assert.equal(await statusPage.locator('.workbench-notice').count(),0);
+  assert.match(await statusPage.locator('.workbench-neutral-note').innerText(),/Drive 尚未发布正式版/);
+  const dau=statusPage.locator('.workbench-kpi[data-metric=dauToday]');
+  assert.match(await dau.locator('[data-product=android]').innerText(),/312/);assert.match(await dau.locator('[data-product=drive]').innerText(),/4/);
+  assert.doesNotMatch(await dau.innerText(),/316/);
+  assert.match(await statusPage.locator('.workbench-kpi[data-metric=newToday] [data-product=android]').innerText(),/0\s*台/);
+  assert.match(await statusPage.locator('.workbench-kpi[data-metric=newToday] [data-product=drive]').innerText(),/暂无有效记录/);
+  await statusPage.locator('.workbench-action-card').filter({hasText:'数据服务关注'}).click();
+  await statusPage.locator('.workbench-service-row').first().waitFor();
+  assert.match(await statusPage.locator('#view-unified').innerText(),/正式版发布状态[\s\S]*尚未发布/);
+  assert.match(await statusPage.locator('#view-unified').innerText(),/发布校验通过/);
+  assert.ok(await statusPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await statusContext.close();healthyDrive=false;console.log('PASS healthy unlaunched Drive: real values on seven KPIs, omission vs zero, explicit stored service observations through actual health route');
+  const beforeAndroidOnly=calls.length;
   const c=await browser.newContext({serviceWorkers:'block'});
   await c.addCookies([{name:'mode',value:'android',url:origin}]);
   const page=await c.newPage();await page.goto(origin+'/admin');
@@ -192,8 +217,10 @@ try {
   assert.equal(await page.locator('[data-console-product=android]').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('[data-console-product=drive]').isVisible(),false);
   assert.equal(await page.locator('[data-console-product=all]').isVisible(),false);
-  assert.equal(await page.locator('#view-unified').isVisible(),false);
-  console.log('PASS Android-only session retains original native management sections and no scope expansion');
+  await page.locator('.workbench-core-grid').waitFor();
+  assert.equal(await page.locator('.workbench-product[data-product=drive]').count(),0);
+  assert.ok(calls.slice(beforeAndroidOnly).every(c=>c.product==='android'));
+  console.log('PASS Android-only actual overview and unavailable product switches preserve product authorization');
   assert.equal(calls.filter(x=>x.method!=='GET').length,0);
   await c.close();
 } finally {await browser?.close();await new Promise(r=>server.close(r));}
