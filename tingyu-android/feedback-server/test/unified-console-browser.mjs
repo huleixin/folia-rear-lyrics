@@ -29,6 +29,12 @@ let broken=false;
 const binding=android.env.DRIVE_CONSOLE.fetch;
 android.env.DRIVE_CONSOLE.fetch=req=>broken?Promise.resolve(Response.json({error:'fixture_unavailable'},{status:503})):binding(req);
 const now=Date.now();
+// Isolated actual beta policy/release and invite. No signing or real production action.
+if(!drive.sql.prepare("SELECT name FROM pragma_table_info('drive_product_feedback') WHERE name='version_name'").get())drive.sql.exec(await readFile(resolve(driveRoot,'migrations/0027_drive_feedback_v2.sql'),'utf8'));
+if(!drive.sql.prepare("SELECT name FROM pragma_table_info('drive_product_announcements') WHERE name='presentation'").get())drive.sql.exec(await readFile(resolve(driveRoot,'migrations/0028_drive_announcement_presentation.sql'),'utf8'));
+drive.sql.prepare("INSERT INTO drive_product_releases(id,status,channel,version_name,version_code,git_commit,release_notes,apk_sha256,apk_cert_sha256,apk_size_bytes,download_url,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run('fixture-beta-release','published','private_beta','0.5.77-fixture',77,'fixture-sha','fixture notes','a'.repeat(64),'b'.repeat(64),4096,null,now-2000);
+drive.sql.prepare("INSERT INTO drive_product_policies(channel,revision,release_id,reason,confirm_nonce,manifest_json,created_at) VALUES(?,?,?,?,?,?,?)").run('private_beta',5,'fixture-beta-release','fixture','fixture-nonce',JSON.stringify({latestVersionName:'0.5.77-fixture',latestVersionCode:77,updateEnabled:true,forceUpdate:false,minSupportedVersionCode:1,policyAction:'activate'}),now-1000);
+drive.sql.prepare("INSERT INTO drive_product_beta_grants(id,token_hash,label,created_at,expires_at) VALUES(?,?,?,?,?)").run('fixture-grant','fixture-only-hash','fixture invite',now,now+86400000);
 // Isolated opted-in telemetry fixtures, not recovered or fabricated production history.
 const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
 const observed='synthetic-drive-observed-install';
@@ -136,9 +142,49 @@ try {
    await page.locator('.nav-item[data-view='+view+']').click();
    await page.locator('#view-unified').getByText('听屿 Drive',{exact:true}).first().waitFor();
    assert.ok(await page.locator('#view-'+view).isVisible());
+   if(view==='beta'){
+     await root.getByText('版本：0.5.77-fixture (77)',{exact:true}).waitFor();
+     await root.getByText('有效邀请授权：1',{exact:true}).waitFor();
+     assert.ok(await root.getByText('当前渠道：已发布，渠道可用',{exact:true}).isVisible());
+     assert.equal(await root.getByText(/当前私有内测渠道暂时无法读取/).count(),0);
+     assert.match(await root.getByText(/最近发布时间：/).innerText(),/\d{4}/);
+   }
  }
+ await page.locator('.nav-item[data-view=announcements]').click();
+ await root.getByLabel('产品发布范围').selectOption('both');
+ await root.getByLabel('Android 接收范围').selectOption('private_beta');
+ await root.getByLabel('公告标题',{exact:true}).fill('隔离双产品公告');
+ await root.getByLabel('公告正文',{exact:true}).fill('仅自动化隔离测试数据');
+ page.once('dialog',d=>d.accept());await root.getByRole('button',{name:'创建产品草稿'}).click();
+ await root.getByText('听屿 Android · 草稿已保存（尚未发布）',{exact:true}).waitFor();
+ await root.getByText('听屿 Drive · 草稿已保存（尚未发布）',{exact:true}).waitFor();
+ await root.getByRole('button',{name:'核对发布目标'}).waitFor();
+ assert.equal(drive.sql.prepare("SELECT COUNT(*) n FROM drive_product_announcements WHERE title=? AND state='draft'").get('隔离双产品公告').n,1);
+ await root.getByRole('button',{name:'核对发布目标'}).click();
+ const batch=page.getByRole('dialog',{name:'确认公告发布'});
+ await batch.getByRole('button',{name:'取消'}).click();
+ assert.equal(drive.sql.prepare("SELECT COUNT(*) n FROM drive_product_announcements WHERE title=? AND state='published'").get('隔离双产品公告').n,0);
+ // Real dual Worker on isolated temporary SQLite: publish each private test draft, never contact a live service.
+ await root.getByRole('button',{name:'核对发布目标'}).click();
+ await batch.getByRole('button',{name:'确认发布这些公告'}).click();
+ await root.getByText(/听屿 Android.*公告记录已保存，分发失败；客户端送达未确认/).waitFor();
+ await root.getByText(/听屿 Drive.*发布成功/).waitFor();
+ assert.equal(drive.sql.prepare("SELECT COUNT(*) n FROM drive_product_announcements WHERE title=? AND state='published'").get('隔离双产品公告').n,1);
+ assert.equal(android.sql.prepare("SELECT COUNT(*) n FROM announcements WHERE title=? AND status='active'").get('隔离双产品公告').n,1);
+ await page.locator('#refresh').click();
+ await root.getByText('隔离双产品公告',{exact:true}).first().waitFor();
+ const driveAnn=root.locator('article').filter({has:page.locator('[data-product=drive]')}).filter({hasText:'隔离双产品公告'});
+ await driveAnn.locator('summary').click();await driveAnn.getByRole('button',{name:'听屿 Drive · 独立编辑与详情'}).click();
+ await root.getByRole('button',{name:'编辑 Drive 公告'}).click();const edit=page.getByRole('dialog',{name:'编辑 Drive 公告'});
+ await edit.getByLabel('标题',{exact:true}).fill('隔离已编辑公告');page.once('dialog',d=>d.accept());await edit.getByRole('button',{name:'保存 Drive 公告'}).click();
+ await root.getByText('隔离已编辑公告',{exact:true}).waitFor();
+ assert.equal(drive.sql.prepare("SELECT COUNT(*) n FROM drive_product_announcements WHERE title=? AND state='published'").get('隔离已编辑公告').n,1);
+ await root.getByRole('button',{name:'撤回公告'}).click();await page.getByRole('dialog',{name:'撤回已发布公告？'}).getByRole('button',{name:'确认操作'}).click();
+ await root.getByText('已撤回',{exact:true}).waitFor();
+ assert.equal(drive.sql.prepare("SELECT COUNT(*) n FROM drive_product_announcements WHERE title=? AND state='withdrawn'").get('隔离已编辑公告').n,1);
+ assert.equal(android.sql.prepare("SELECT COUNT(*) n FROM announcements WHERE title=? AND status='active'").get('隔离双产品公告').n,1);
  await page.locator('.nav-item[data-view=pro]').click();
- await page.locator('#view-unified').getByRole('button',{name:'Drive · 生成卡密'}).waitFor();
+ await page.locator('#view-unified').getByRole('button',{name:'生成 Drive 卡密'}).waitFor();
  assert.ok(await page.locator('#view-pro [data-propane=cards]').isVisible());
  await page.locator('#view-pro #pro-cards-list').getByText('暂无符合条件的卡密记录',{exact:true}).waitFor();
  assert.equal(await page.locator('#view-unified').getByLabel('授权渠道',{exact:true}).inputValue(),'formal');

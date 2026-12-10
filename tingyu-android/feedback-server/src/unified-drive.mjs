@@ -40,7 +40,7 @@ export const productStyle = `
 :is(.drive-console,.drive-embedded) small{display:block}:is(.drive-console,.drive-embedded) .bar-row,:is(.drive-console,.drive-embedded) details{margin-block:8px}
 :is(.drive-console,.drive-embedded) button[aria-current=page]{background:var(--sel);color:var(--accent);font-weight:600}
 :is(.drive-console,.drive-embedded) dialog textarea{width:100%}:is(.drive-console,.drive-embedded) .record-list{min-width:0}
-.android-console[data-operation-product=android] :is(#dashboard,dialog) :is(.btn-danger,[type=submit].btn-primary)::before{content:"Android · ";font-weight:600}
+/* Product is stated in the actual controls and ownership cards; never prepend another product globally. */
 :is(.drive-console,.drive-embedded) .event-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(35px,3fr) auto;align-items:center;gap:12px}
 :is(.drive-console,.drive-embedded) .event-track{background:var(--line);height:5px}:is(.drive-console,.drive-embedded) .event-bar{background:var(--accent);height:100%}
 :is(.drive-console,.drive-embedded) .trend-plot{height:100px;display:flex;gap:3px;margin-block:12px}

@@ -31,8 +31,9 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
   const more=elem(form,'details',null,'span-full');elem(more,'summary','更多条件');const extra=elem(more,'div',null,'form-grid');
   field(extra,'版本','input','version','text').placeholder='版本名称或版本码';
   field(extra,'设备型号','input','model','text').placeholder='按已登记型号筛选';
+  if(!issues)field(extra,'系统版本','input','os','text').placeholder='按已登记 Android 版本筛选';
   const since=field(extra,'开始日期','input','since','date'),until=field(extra,'截止日期','input','until','date');
-  if(logs)elem(extra,'p','Drive 报告尚未结构化记录设备型号或系统版本；筛选这些字段时会明确标记不可用。','muted span-full');
+  if(logs)elem(extra,'p','仅按已登记真实版本与环境字段筛选。旧版 Drive 记录可能缺少元信息；无字段不会被推断。','muted span-full');
   const actions=elem(form,'div',null,'action-row span-full');const submit=elem(actions,'button','查询','btn-primary');submit.type='submit';
   button(actions,'清除',()=>{form.reset();apply();});
   const msg=elem(root,'p',null,'muted');msg.setAttribute('role','status');const trend=elem(root,'section');const box=card(root),pager=elem(root,'div',null,'action-row');
@@ -54,7 +55,7 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
       if(gen!==generation||signal.aborted)return;
       if(!Array.isArray(result?.items)||result.product!==product)throw Error();
       const rows=result.items.filter(r=>Object.prototype.hasOwnProperty.call(names,r.product)&&(product==='all'||r.product===product));
-      const failures=Object.entries(result.products||{}).filter(([p,v])=>Object.prototype.hasOwnProperty.call(names,p)&&v?.status&&!['ok','ready','success','available','not_requested'].includes(v.status)).map(([p])=>names[p]);
+      const failures=Object.entries(result.products||{}).filter(([p,v])=>Object.prototype.hasOwnProperty.call(names,p)&&v?.status&&!['ok','ready','success','available','not_requested'].includes(v.status)).map(([p,v])=>names[p]+(v.status==='unsupported'?'（尚未接入可靠的问题关联数据）':''));
       const total=Number.isSafeInteger(result.total)?result.total:null;
       msg.textContent=(result.partial?'部分数据暂不可用'+(failures.length?'：'+failures.join('、'):'')+'。':'')+(total==null?'总数暂不可用':(result.partial?'已返回来源：':'共 ')+total+' 条');
       for(const [p,source] of Object.entries(result.products||{}))if(names[p]&&source?.note&&source.status!=='ok'){
@@ -74,13 +75,13 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
           elem(top,'strong',r.reportKind==='crash'?'闪退关联报告':r.reportKind==='performance'?'卡顿与性能关联报告':'诊断附件（未细分）');
           elem(top,'span','已上传','badge badge-ok');
           const grid=elem(row,'dl',null,'support-detail-grid');
-          for(const [label,value] of [['报告编号',r.id],['报告大小',numberBytes(r.logBytes)],['版本',r.versionName||r.versionCode],['设备型号',r.deviceModel],['上传时间',timestamp(r.createdAt)],['关联反馈类型',caseType(r.category)]]){elem(grid,'dt',label);elem(grid,'dd',display(value));}
+          for(const [label,value] of [['报告编号',r.id],['报告大小',numberBytes(r.logBytes)],['版本',[r.versionName,r.versionCode!=null?'('+r.versionCode+')':null].filter(Boolean).join(' ')],['设备型号',r.deviceModel],['系统版本',r.os],['车机环境',r.vehicleEnvironment],['上传时间',timestamp(r.createdAt)],['关联反馈类型',caseType(r.category)]]){elem(grid,'dt',label);elem(grid,'dd',display(value));}
           const footer=elem(row,'div',null,'action-row');button(footer,'查看报告详情',()=>show(r));
           const link=elem(footer,'a','下载原始报告','btn-secondary');link.href=feedbackBase(r)+'/log';link.download=r.id+'.json';
         }else{
           elem(top,'strong',caseType(r.category));elem(top,'span',states(r.status),stateTag(r.status));
           elem(row,'p',r.description||'未填写描述');
-          elem(row,'p',[(r.versionName||r.versionCode!=null)?'版本 '+[r.versionName,r.versionCode].filter(x=>x!=null&&x!=='').join(' / '):'版本未提供',r.deviceModel||'',timestamp(r.createdAt)].filter(Boolean).join(' · '),'muted');
+          elem(row,'p',[(r.versionName||r.versionCode!=null)?'版本 '+[r.versionName,r.versionCode].filter(x=>x!=null&&x!=='').join(' / '):'版本未提供',r.deviceModel||'设备型号未提供',r.os?'Android '+r.os:'系统版本未提供',r.vehicleEnvironment||'',timestamp(r.createdAt)].filter(Boolean).join(' · '),'muted');
           const footer=elem(row,'div',null,'row-top');elem(footer,'small',r.id,'muted');if(r.hasLog)elem(footer,'span','附诊断报告','badge');button(footer,'查看并处理',()=>show(r));
         }
       }
@@ -154,7 +155,14 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
     try{
       const r=await api(base,{signal:abort.signal});if(!active())return;if(r?.id!==id)throw Error();
       body.replaceChildren();if(reportView){elem(body,'h3','诊断报告');elem(body,'p','实际上传时间：'+timestamp(row.createdAt)+' · '+numberBytes(row.logBytes||r.log_bytes||r.log_size),'muted');elem(body,'h3','关联反馈');}elem(body,'p',r.description||'未填写描述');if(r.steps){elem(body,'h3','复现步骤');elem(body,'p',r.steps);}
-      elem(body,'p',[caseType(r.category),states(r.status),r.version||row.versionName,r.version_code!=null?'版本码 '+r.version_code:null,r.model,r.os&&'Android '+r.os,({stable:'正式版',private_beta:'私有内测',testing:'公开测试'})[r.channel]||null].filter(Boolean).join(' · '),'muted');
+      elem(body,'p',[caseType(r.category),states(r.status),r.version||r.version_name||r.versionName||row.versionName||'版本未提供',(r.version_code??r.versionCode??row.versionCode)!=null?'版本码 '+(r.version_code??r.versionCode??row.versionCode):null,r.model||r.device_model||r.deviceModel||row.deviceModel||'设备型号未提供',(r.os||row.os)?'Android '+(r.os||row.os):'系统版本未提供',({stable:'正式版',private_beta:'私有内测',testing:'公开测试'})[r.channel]||null].filter(Boolean).join(' · '),'muted');
+      if(row.product==='drive'){
+        const context=r.vehicle_environment??r.vehicleEnvironment??row.vehicleEnvironment;
+        const consent=r.diagnostics_consent??r.diagnosticsConsent??row.diagnosticsConsent;
+        elem(body,'p','车机环境：'+display(context),'muted');
+        if(consent!=null)elem(body,'p','诊断授权：'+(consent===true||consent===1?'已选择附带诊断报告':'未选择附带诊断报告'),'muted');
+        if(role==='admin'&&r.contact)elem(body,'p','用户自愿提供的联系信息：'+String(r.contact),'muted');
+      }
       if(r.metadata){const d=elem(body,'details');elem(d,'summary','设备与环境元数据');let v=r.metadata;try{if(typeof v==='string')v=JSON.parse(v);}catch{}elem(d,'pre',typeof v==='string'?v:JSON.stringify(v,null,2));}
       if(r.history?.length){const h=elem(body,'details');elem(h,'summary','处理记录（'+r.history.length+'）');for(const v of r.history)elem(h,'p',[timestamp(v.at),states(v.status),v.git_commit,v.note].filter(Boolean).join(' · '));}
       if(row.hasLog||r.log_bytes||r.log_size){const a=elem(body,'div',null,'action-row'); const b=button(a,'查看原始报告',async()=>{b.disabled=true;try{const data=await api(base+'/log',{signal:abort.signal});if(active())elem(body,'pre',JSON.stringify(data,null,2));}catch{if(active()){b.disabled=false;info.textContent='报告未读取，请重试。';}}});

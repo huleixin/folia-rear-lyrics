@@ -236,7 +236,7 @@ export async function driveApplication(embedded = null) {
       ...((embedded && (!opts.method || opts.method === "GET")) ? {signal:embedded.signal} : {}),
       credentials: "same-origin",
       headers: {
-        "X-Tingyu-Product": "drive",
+        ...(String(path).startsWith("drive/")?{"X-Tingyu-Product":"drive"}:{}),
         ...(opts.body instanceof ArrayBuffer
           ? {}
           : { "Content-Type": "application/json" }),
@@ -525,6 +525,9 @@ export async function driveApplication(embedded = null) {
       if(beta)validity.value="limited";
       days.disabled = validity.value === "permanent";
       days.required = !days.disabled;
+      days.closest(".field").hidden=days.disabled;
+      if(days.disabled)days.value="";
+      else if(!days.value)days.value="30";
       explanation.textContent=beta?"现行内测卡仅支持限时授权，不等同私有内测升级邀请。":"正式卡可以是永久或限时授权；既有授权规则与卡密格式不变。";
     };
     auth.addEventListener("change", updateDuration);
@@ -533,7 +536,7 @@ export async function driveApplication(embedded = null) {
     const actions = make("div", undefined, form, "form-actions");
     const submit = make(
       "button",
-      "Drive · 生成卡密",
+      "生成 Drive 卡密",
       actions,
       "button button-primary"
     );
@@ -548,6 +551,7 @@ export async function driveApplication(embedded = null) {
       "submit",
       guard(async (e) => {
         e.preventDefault();
+        if(!Number.isInteger(Number(qty.value))||Number(qty.value)<1||Number(qty.value)>200||!Number.isInteger(Number(cap.value))||Number(cap.value)<1||Number(cap.value)>100||(!days.disabled&&(!Number.isInteger(Number(days.value))||Number(days.value)<1||Number(days.value)>36500)))throw Error("请核对卡密数量、设备上限以及真实有效天数。");
         if (!confirm("听屿 Drive：确认生成 "+qty.value+" 张 "+(auth.value==="beta"?"内测":"正式")+" / "+(validity.value==="permanent"?"永久":days.value+"天")+" 授权卡密，设备上限 "+cap.value+" 台？")) return;
         submit.disabled = true;
         try {
@@ -556,8 +560,7 @@ export async function driveApplication(embedded = null) {
             body: JSON.stringify({
               product:'drive',kind: kind(),authorizationChannel:auth.value,validityType:validity.value,
               quantity: Number(qty.value),
-              durationDays:
-                kind() === "permanent" ? null : Number(days.value),
+              ...(kind()==="permanent"?{}:{durationDays:Number(days.value)}),
               deviceCap: Number(cap.value),
               note: note.value,
             }),
@@ -1227,6 +1230,7 @@ export async function driveApplication(embedded = null) {
         "private_beta"
       )
     );
+    const presentation=field(grid,"展示方式",select([["banner","横幅"],["dialog","弹窗"]],"banner"));
     const title = field(grid, "公告标题", input("填写简短明确的标题"));
     title.required = true;
     title.maxLength = 120;
@@ -1259,6 +1263,7 @@ export async function driveApplication(embedded = null) {
             method: "POST",
             body: JSON.stringify({
               channel: channel.value,
+              presentation:presentation.value,
               title: title.value,
               body: body.value,
             }),
@@ -1282,6 +1287,7 @@ export async function driveApplication(embedded = null) {
         const head = make("div", undefined, rec, "record-title");
         make("strong", x.title, head);
         head.append(badge(x.channel === "stable" ? "正式版" : "内测"));
+        head.append(badge(x.presentation==="dialog"?"弹窗":"横幅"));
         head.append(
           badge(
             { draft: "草稿", published: "已发布", withdrawn: "已撤回" }[
@@ -1297,6 +1303,19 @@ export async function driveApplication(embedded = null) {
         make("p", x.body, rec, "record-meta");
         make("div", formatDate(x.updated_at), rec, "record-meta");
         const rowActions = make("div", undefined, rec, "record-actions");
+        btn("编辑 Drive 公告",rowActions,()=>{
+          const editor=document.createElement("div");editor.className="field-grid";
+          const newTitle=field(editor,"标题",input());newTitle.value=x.title;newTitle.maxLength=120;
+          const content=field(editor,"正文",document.createElement("textarea"));content.value=x.body;content.maxLength=5000;
+          const display=field(editor,"展示方式",select([["banner","横幅"],["dialog","弹窗"]],x.presentation||"banner"));
+          const target=field(editor,"接收范围",select([["stable","正式版"],["private_beta","私有内测"]],x.channel));target.disabled=x.state!=="draft";
+          dialog("编辑 Drive 公告",editor,[["取消",null,""],["保存 Drive 公告",guard(async()=>{
+            if(!newTitle.value.trim()||!content.value.trim())throw Error("标题与正文不能为空");
+            if(x.state==="published"&&!confirm("修改已发布 Drive 公告后将在现有受众中生效。确认修改？"))return false;
+            await api("drive/announcements/"+x.id,{method:"PATCH",body:JSON.stringify({title:newTitle.value.trim(),body:content.value.trim(),presentation:display.value,...(x.state==="draft"?{channel:target.value}:{}),expectedUpdatedAt:x.updated_at})});
+            await loadList();
+          }),"button-primary"]]);
+        });
         if (x.state !== "published")
           btn(
             x.state === "withdrawn" ? "重新发布" : "发布公告",
@@ -1310,7 +1329,7 @@ export async function driveApplication(embedded = null) {
                 guard(async () => {
                   await api("drive/announcements/" + x.id, {
                     method: "PATCH",
-                    body: JSON.stringify({ state: "published" }),
+                    body: JSON.stringify({ state: "published",expectedUpdatedAt:x.updated_at }),
                   });
                   showMessage("公告已发布");
                   await loadList();
@@ -1330,7 +1349,7 @@ export async function driveApplication(embedded = null) {
                 guard(async () => {
                   await api("drive/announcements/" + x.id, {
                     method: "PATCH",
-                    body: JSON.stringify({ state: "withdrawn" }),
+                    body: JSON.stringify({ state: "withdrawn",expectedUpdatedAt:x.updated_at }),
                   });
                   await loadList();
                 }),
@@ -1370,7 +1389,7 @@ export async function driveApplication(embedded = null) {
           make("strong","听屿 Drive · "+channelLabel(row.channel),head);
           const kv=(k,v)=>make("p",k+"："+safe(v),rec,"record-meta");
           if(row.versionName!=null||row.versionCode!=null)kv("版本",safe(row.versionName)+" ("+safe(row.versionCode)+")");
-          if(key==="policies"||key==="beta"){kv("更新开关",yn(row.updateEnabled));kv("强制更新",yn(row.forceUpdate));kv("最低支持版本",row.minSupportedVersionCode);kv("策略修订",row.policyRevision);if(row.policyAction)kv("策略操作",stateLabel(row.policyAction));if(key==="beta"){kv("当前内测策略",row.policyAvailable===false?"尚无可用策略":row.policyAvailable===true?"已配置":"未提供");kv("有效设备绑定",row.eligibleBindings);kv("有效邀请授权",row.activeGrants);kv("显式绑定授权",row.explicitBindingGrants);}}
+          if(key==="policies"||key==="beta"){kv("更新开关",yn(row.updateEnabled));kv("强制更新",yn(row.forceUpdate));kv("最低支持版本",row.minSupportedVersionCode);kv("策略修订",row.policyRevision);if(row.policyAction)kv("策略操作",stateLabel(row.policyAction));if(key==="beta"){kv("当前渠道",row.policyAvailable===false?"尚未发布":row.policyAvailable===true?(row.updateEnabled===false?"已发布，更新关闭":"已发布，渠道可用"):"状态未能确认");kv("最近发布时间",row.publishedAt?formatDate(row.publishedAt):null);kv("策略更新时间",row.updatedAt?formatDate(row.updatedAt):null);kv("有效设备绑定",row.eligibleBindings);kv("有效邀请授权",row.activeGrants);kv("显式绑定授权",row.explicitBindingGrants);}}
           if(key==="nodes"){kv("节点",row.label||row.nodeType);kv("下载地址",row.address);kv("状态",stateLabel(row.status));kv("验证",yn(row.verified));kv("验证时间",row.verifiedAt?formatDate(row.verifiedAt):null);if(row.sizeBytes!=null)kv("APK 大小",Math.round(row.sizeBytes/1024/1024)+" MB");if(row.sha256)kv("SHA-256",row.sha256);if(row.httpStatus!=null)kv("最后记录 HTTP 状态",row.httpStatus);if(row.addressRedacted)kv("地址说明","签名参数和凭据已隐藏");}
           if(key==="history"){kv("操作",stateLabel(row.action));kv("时间",row.createdAt||row.timestamp?formatDate(row.createdAt||row.timestamp):null);kv("结果",stateLabel(row.result));kv("策略修订",row.revision??row.policyRevision);if(row.actorRole)kv("操作者角色",row.actorRole);}
         }

@@ -14,7 +14,7 @@ try{
   await p.evaluate(async theme=>{
     document.documentElement.dataset.theme=theme;window.calls=[];window.records=[
       {product:'android',id:'TY-test',description:'<img src=x onerror=alert(1)>',status:'pending',hasLog:true},
-      {product:'drive',id:'DR-test',description:'Drive sample',status:'open',hasLog:true}];
+      {product:'drive',id:'DR-test',description:'Drive sample',status:'open',category:'bug',versionName:'0.5.fixture',versionCode:88,deviceModel:'fixture car',os:'10',vehicleEnvironment:'车机环境样本',contact:'fixture-contact-only',diagnosticsConsent:true,hasLog:true}];
     window.start=async(product='all',view='feedback',role='admin')=>{
       window.controller?.abort();window.controller=new AbortController();
       await renderSupport({root:document.querySelector('main'),product,view,role,signal:controller.signal,openScoped:()=>{},api:async(path,opts={})=>{
@@ -30,7 +30,7 @@ try{
       }});
     };await start();
   },theme);
-  assert.equal(await p.locator('article').count(),2);assert.equal(await p.locator('main img').count(),0);
+  assert.equal(await p.locator('article').count(),2);assert.match(await p.locator('article').last().innerText(),/0.5.fixture.*fixture car.*Android 10/);assert.doesNotMatch(await p.locator('main').innerText(),/fixture-contact-only/);assert.equal(await p.locator('main img').count(),0);
   assert.match(await p.getByRole('status').textContent(),/部分数据暂不可用.*Drive/);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   const click=n=>p.getByRole('button',{name:n,exact:true}).click();
@@ -40,7 +40,7 @@ try{
   assert.equal(await p.locator('article p').first().textContent(),'new query');
   assert.ok((await p.evaluate(()=>calls.at(-1).path)).includes('page=1'));
   await p.locator('article').last().getByRole('button').click();
-  const dialog=p.getByRole('dialog');await dialog.getByRole('button',{name:'查看原始报告'}).click();
+  const dialog=p.getByRole('dialog');await dialog.getByText('车机环境：车机环境样本',{exact:true}).waitFor();assert.ok(await dialog.getByText('用户自愿提供的联系信息：fixture-contact-only',{exact:true}).isVisible());await dialog.getByRole('button',{name:'查看原始报告'}).click();
   await dialog.getByText(/fixture-74/).waitFor();assert.equal(await dialog.getByRole('link').getAttribute('href'),'/api/admin/drive/feedback/DR-test/log');
   await dialog.getByRole('textbox',{name:'处理备注（不主动通知用户）'}).fill('车机测试内部记录');
   await click('保存到听屿 Drive');

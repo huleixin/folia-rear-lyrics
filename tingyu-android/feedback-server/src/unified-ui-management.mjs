@@ -38,6 +38,53 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
     if(cards&&p==='drive')btn(actionbar,'Drive · 激活与首发运营',()=>target(p,'activationOps'));
     if(cards&&p==='drive'&&view!=='devices')btn(actionbar,'Drive · 激活设备与记录',()=>target(p,'devices'));
   }
+  if(ann&&(role==='admin'||role==null)){
+    const composer=el(area,'details');composer.open=true;el(composer,'summary','新建公告 · 选择接收产品');
+    const form=el(composer,'form',null,'form-grid');form.style.marginBlock='12px';
+    const choose=(name,label,opts)=>{const l=el(form,'label',label),n=el(l,'select');n.name=name;for(const [v,t] of opts){const o=el(n,'option',t);o.value=v}return n};
+    const targetProduct=choose('announcementProduct','产品发布范围',[['android','仅听屿 Android'],['drive','仅听屿 Drive'],['both','同时发布到两个产品']].filter(([v])=>product==='all'||v===product));
+    const andAudience=choose('androidAudience','Android 接收范围',[['all','全部 Android 用户'],['stable','仅正式版用户'],['private_beta','仅私有内测设备']]);
+    const driveAudience=choose('driveAudience','Drive 接收范围',[['stable','正式版'],['private_beta','私有内测']]);driveAudience.value='private_beta';
+    const drivePresentation=choose('drivePresentation','Drive 展示方式',[['banner','横幅'],['dialog','弹窗']]);
+    const tl=el(form,'label','公告标题'),title=el(tl,'input');title.required=true;title.maxLength=120;
+    const bl=el(form,'label','公告正文','span-full'),body=el(bl,'textarea');body.required=true;body.maxLength=5000;body.rows=5;
+    el(form,'p','此快速入口使用共同纯文本内容。如需 Android 富文本、定向设备、定时发布或弹窗频控，请使用上方 Android 独立编辑器；Drive 独立编辑和撤回保留。','muted span-full');
+    const notice=el(form,'p',null,'muted span-full');notice.setAttribute('role','status');
+    const result=el(form,'div',null,'span-full');const act=flex(form);act.classList.add('span-full');
+    const save=el(act,'button','创建产品草稿','btn-primary');save.type='submit';
+    const chosenTargets=()=>targetProduct.value==='both'?['android','drive']:[targetProduct.value];
+    const scopeLabel=p=>p==='android'?andAudience.selectedOptions[0]?.textContent:driveAudience.selectedOptions[0]?.textContent;
+    function scopeVisible(){const now=chosenTargets();andAudience.parentElement.hidden=!now.includes('android');driveAudience.parentElement.hidden=!now.includes('drive');drivePresentation.parentElement.hidden=!now.includes('drive')}
+    targetProduct.onchange=scopeVisible;scopeVisible();
+    let creating=false;
+    form.onsubmit=async e=>{
+      e.preventDefault();if(creating||skip()||!form.reportValidity())return;
+      const targets=chosenTargets();if(!targets.every(p=>sources.includes(p)))return;
+      const snapshot={title:title.value.trim(),body:body.value.trim(),androidAudience:andAudience.value,driveAudience:driveAudience.value,presentation:drivePresentation.value};
+      if(!snapshot.title||!snapshot.body){notice.textContent='请填写公告标题和正文。';return}
+      if(!winConfirm('确认分别为 '+targets.map(p=>names[p]+'（'+scopeLabel(p)+'）').join('、')+' 创建草稿？此操作不会向用户发布。'))return;
+      creating=true;save.disabled=true;form.inert=true;result.replaceChildren();notice.textContent='正在分别创建产品草稿…';
+      const completed=[];
+      for(const p of targets){
+        if(skip())break;
+        const line=el(result,'p',names[p]+' · 创建中');
+        try{
+          const payload=p==='android'?{requestId:doc.defaultView.crypto.randomUUID(),title:snapshot.title,kind:'notice',scope:snapshot.androidAudience,frequencyCap:'once_per_device',priority:100,richContent:{schemaVersion:1,blocks:snapshot.body.split(/\r?\n/).filter(Boolean).map(text=>({type:'paragraph',runs:[{text}]}))},publishNow:false}:{title:snapshot.title,body:snapshot.body,channel:snapshot.driveAudience,presentation:snapshot.presentation};
+          const response=await api(p==='android'?'/api/admin/announcements':'/api/admin/drive/announcements',{method:'POST',headers:{'X-Tingyu-Product':p,'Content-Type':'application/json'},body:JSON.stringify(payload),signal});
+          const rec=response.item||response.announcement||response;if(!rec?.id)throw Error('missing receipt');
+          line.textContent=names[p]+' · 草稿已保存（尚未发布）';completed.push({product:p,id:rec.id});
+        }catch{line.textContent=names[p]+' · 创建结果未确认；先刷新列表核对，勿重复创建。'}
+      }
+      if(skip())return;creating=false;form.inert=false;save.disabled=false;notice.textContent='创建结果已分别显示。选择下方真实草稿后，可分别或同时核对发布。';await load(1);
+      if(completed.length){
+        const byProduct=new Map();for(const c of completed){try{const r=await api('/api/admin/unified/announcements?'+new URLSearchParams({product:c.product,q:c.id,page:'1',pageSize:'10'}),{signal});const item=r.items?.find(x=>x.product===c.product&&x.id===c.id&&x.status==='draft');if(item&&!r.partial)byProduct.set(c.product,item)}catch{}}
+        if(skip())return;
+        for(const c of byProduct.values())chosen.set(c.product,{...c});
+        if(byProduct.size){batchView();for(const checkbox of list.querySelectorAll('input[type=checkbox]'))checkbox.checked=byProduct.has(checkbox.dataset.source)&&checkbox.dataset.recordId===byProduct.get(checkbox.dataset.source).id;}
+      }
+    };
+    function winConfirm(message){return doc.defaultView.confirm(message)}
+  }
   if(!module)return;
   const filters=el(area,'form',null,'filter-grid');Object.assign(filters.style,{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,145px),1fr))',gap:'8px',marginBlock:'16px'});
   const fields={};
@@ -85,16 +132,16 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
           const current=exact.items?.find(x=>x.product===r.product&&x.id===r.id);
           if(exact.partial||!current){r._result='无法核实当前草稿，未重复发布';return}
           if(['active','published','scheduled'].includes(current.status)){
-            success.add(key(r));r._result='已确认当前已发布／生效，未重复操作';return;
+            success.add(key(r));r._result='已确认当前已发布／生效，未重复操作；不代表客户端已送达';return;
           }
           if(current.status!=='draft'||current.updatedAt!==r.updatedAt||current.revision!==r.revision||current.title!==r.title||current.channel!==r.channel){
             r._result='草稿已变化，请取消选择并刷新后重新核对';return;
           }
           const id=encodeURIComponent(r.id);const isDrive=r.product==='drive';
           const result=await api(isDrive?'/api/admin/drive/announcements/'+id:'/api/admin/announcements/'+id+'/publish',{
-            method:isDrive?'PATCH':'POST',headers:{'X-Tingyu-Product':r.product,'Content-Type':'application/json'},body:isDrive?'{"state":"published"}':'{}',signal});
-          if(result?.distribution?.cloudflare==='failed'){r._result='草稿已保存，分发失败';return}
-          success.add(key(r));r._result=result?.distribution?.cnb==='failed'?'已发布，镜像同步异常':'发布成功';
+            method:isDrive?'PATCH':'POST',headers:{'X-Tingyu-Product':r.product,'Content-Type':'application/json'},body:isDrive?JSON.stringify({state:'published',expectedUpdatedAt:r.updatedAt}):'{}',signal});
+          if(result?.distribution?.cloudflare==='failed'){r._result='公告记录已保存，分发失败；客户端送达未确认';return}
+          success.add(key(r));r._result=result?.distribution?.cnb==='failed'?'已发布，镜像同步异常（送达未确认）':'发布成功';
         }catch{r._result='发布未确认；请先核对产品记录再重试'}
       }));
       publishing=false;if(!skip())batchView();
@@ -122,10 +169,15 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
       if(ann&&r.body){const text=el(row,'p',String(r.body).slice(0,200)+(String(r.body).length>200?'…':''));text.style.whiteSpace='pre-wrap'}
       const detail=el(row,'details');el(detail,'summary','记录详情');if(ann&&r.body){const body=el(detail,'p',r.body);body.style.whiteSpace='pre-wrap'}
       facts(detail,[['记录编号',r.id],['原始状态',r.status],['原始类型',r.kind],['原始文件大小',releases&&r.apkSizeBytes!=null?Number(r.apkSizeBytes).toLocaleString('zh-CN')+' 字节':null]]);
-      btn(detail,names[r.product]+' · 管理详情',()=>target(r.product,scopedId(r.product)));
+      btn(detail,names[r.product]+' · 独立编辑与详情',()=>target(r.product,scopedId(r.product)));
+      if(ann&&(role==='admin'||role==null)&&['active','published','scheduled'].includes(r.status))btn(detail,'撤回 '+names[r.product]+' 公告',async()=>{
+        if(skip()||!doc.defaultView.confirm('仅撤回 '+names[r.product]+' 的「'+label(r)+'」？另一产品的公告不受影响。'))return;
+        try{await api(r.product==='drive'?'/api/admin/drive/announcements/'+encodeURIComponent(r.id):'/api/admin/announcements/'+encodeURIComponent(r.id)+'/withdraw',{method:r.product==='drive'?'PATCH':'POST',headers:{'X-Tingyu-Product':r.product,'Content-Type':'application/json'},body:r.product==='drive'?JSON.stringify({state:'withdrawn',expectedUpdatedAt:r.updatedAt}):'{}',signal});await load(page)}
+        catch{if(!skip())msg.textContent=names[r.product]+' 撤回结果未确认，请刷新核对后再操作。'}
+      },'btn-danger');
       if(selectable(r)){const l=el(row,'label');const cb=el(l,'input');cb.type='checkbox';cb.checked=key(chosen.get(r.product)||{})===key(r);cb.disabled=publishing||success.has(key(r));l.append(doc.createTextNode(' 选择 '+names[r.product]+' 草稿'));cb.onchange=()=>{
         if(publishing)return;if(cb.checked)chosen.set(r.product,{...r});else chosen.delete(r.product);for(const other of list.querySelectorAll('input[type=checkbox]'))if(other!==cb&&other.dataset.source===r.product)other.checked=false;batchView()
-      };cb.dataset.source=r.product}
+      };cb.dataset.source=r.product;cb.dataset.recordId=r.id}
     }
     const total=Number.isFinite(data.total)?data.total:null,n=Math.max(1,Math.ceil((total||0)/(data.pageSize||20)));
     const prev=btn(pager,'上一页',()=>load(page-1));prev.disabled=page<=1;

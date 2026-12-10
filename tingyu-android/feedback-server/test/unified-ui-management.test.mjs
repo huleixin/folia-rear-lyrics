@@ -38,15 +38,15 @@ test('release channels, missing statistics, source failure never rendered as zer
   await render(h.args);assert.match(h.root.textContent,/部分数据不可用：听屿 Drive/);assert.match(h.root.textContent,/1.0 \(22\)/);
   h.button('下一页').click();await tick();assert.match(h.calls.at(-1)[0],/page=2/);
   h.root.querySelector('[name=from]').value='2026-12-01';h.root.querySelector('[name=channel]').value='private_beta';
-  h.root.querySelector('form').requestSubmit();await tick();const u=new URL(h.calls.at(-1)[0],'http://local');
+  h.root.querySelector('form.filter-grid').requestSubmit();await tick();const u=new URL(h.calls.at(-1)[0],'http://local');
   assert.equal(u.searchParams.get('page'),'1');assert.equal(u.searchParams.get('channel'),'private_beta');assert.equal(+u.searchParams.get('from'),Date.parse('2026-12-01T00:00:00+08:00'));
 });
 test('late reads ignored after newer filter or product route',async()=>{
   const resolving=[];const h=setup('announcements','all',()=>new Promise(done=>resolving.push(done)));
-  const first=render(h.args);h.root.querySelector('[name=q]').value='search';h.root.querySelector('form').requestSubmit();assert.equal(h.calls[0][1].signal.aborted,true);
+  const first=render(h.args);h.root.querySelector('[name=q]').value='search';h.root.querySelector('form.filter-grid').requestSubmit();assert.equal(h.calls[0][1].signal.aborted,true);
   resolving[1](list([{...rows[0],title:'new-result'}]));await tick();resolving[0](list([{...rows[0],title:'old-result'}]));await first;
   assert.match(h.root.textContent,/new-result/);assert.doesNotMatch(h.root.textContent,/old-result/);
-  h.root.querySelector('form').requestSubmit();h.ctrl.abort();resolving[2](list([{...rows[0],title:'after-route'}]));await tick();assert.doesNotMatch(h.root.textContent,/after-route/);
+  h.root.querySelector('form.filter-grid').requestSubmit();h.ctrl.abort();resolving[2](list([{...rows[0],title:'after-route'}]));await tick();assert.doesNotMatch(h.root.textContent,/after-route/);
 });
 
 test('unknown publish receipt does not repeat an already committed announcement; edited draft is not published',async()=>{

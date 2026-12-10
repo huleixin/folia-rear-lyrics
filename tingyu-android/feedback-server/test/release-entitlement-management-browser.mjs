@@ -7,12 +7,12 @@ const browser=await chromium.launch({headless:true});
 try{
 for(const [width,height,colorScheme] of [[360,800,'dark'],[390,844,'light'],[1440,900,'dark']]){
 const ctx=await browser.newContext({viewport:{width,height},colorScheme,serviceWorkers:'block'});
-let gets=[];
+let gets=[],submitted=[];
 const product='drive',channel='private_beta',versionName='0.5.fixture',versionCode=59;
 await ctx.route('**/*',async route=>{
  const req=route.request(),u=new URL(req.url()),p=u.pathname;
  assert.equal(u.origin,'http://127.0.0.1:48728');
- assert.equal(req.method(),'GET');gets.push(u.pathname+u.search);
+ if(req.method()!=='GET'){assert.equal(p,'/api/admin/drive/licenses');assert.equal(req.method(),'POST');submitted.push(req.postDataJSON());await route.fulfill({contentType:'application/json',body:'{"codes":[]}'});return}gets.push(u.pathname+u.search);
  let body={},contentType='application/json',status=200;
  if(p==='/admin/drive'){body=drivePage;contentType='text/html'}
  else if(p==='/admin/drive.js'){body=driveScript;contentType='application/javascript'}
@@ -32,7 +32,12 @@ const nav=v=>p.locator('[data-drive-view='+v+']').filter({visible:true});
 const main=p.locator('#drive-content');
 await nav('licenses').click();const auth=main.getByLabel('授权渠道',{exact:true}),duration=main.getByLabel('有效期限',{exact:true});
 try{assert.equal(await auth.inputValue(),'formal')}catch(e){console.log(await main.innerText(),errors);throw e};assert.equal(await duration.inputValue(),'permanent');
-assert.equal(await main.getByLabel('设备上限').inputValue(),'1');await auth.selectOption('beta');assert.equal(await duration.inputValue(),'limited');assert.ok(await duration.locator('option[value=permanent]').evaluate(o=>o.disabled));await auth.selectOption('formal');await duration.selectOption('permanent');
+assert.equal(await main.getByLabel('设备上限').inputValue(),'1');assert.equal(await main.getByLabel('有效天数',{exact:true}).isVisible(),false);await auth.selectOption('beta');assert.equal(await duration.inputValue(),'limited');assert.ok(await duration.locator('option[value=permanent]').evaluate(o=>o.disabled));
+assert.equal(await main.getByLabel('有效天数',{exact:true}).isVisible(),true);
+await auth.selectOption('formal');await duration.selectOption('permanent');
+assert.equal(await main.getByLabel('有效天数',{exact:true}).isVisible(),false);
+p.once('dialog',d=>d.accept());await main.getByRole('button',{name:'生成 Drive 卡密'}).click();
+await p.getByRole('dialog').getByRole('button',{name:'完成'}).click();assert.equal(submitted.length,1);assert.equal(Object.hasOwn(submitted[0],'durationDays'),false);assert.equal(submitted[0].authorizationChannel,'formal');assert.equal(submitted[0].validityType,'permanent');
 await nav('releases').click();await main.getByText('听屿 Drive '+versionName).waitFor();assert.equal(await main.getByText('创建版本草稿').isVisible(),false);
 await nav('publish').click();await main.getByText('创建版本草稿').waitFor();
 await nav('policy').click();await main.getByText('强制更新：否').waitFor();assert.equal(await main.getByText('创建版本草稿').count(),0);

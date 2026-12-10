@@ -925,7 +925,7 @@ export const adminPage = `<!doctype html>
 
               <div id="pro-card-preview-box" class="sub-card preview-summary-card" aria-live="polite"></div>
 
-              <button type="submit" id="btn-submit-create-cards" class="btn-primary builder-submit">生成卡密（仅显示一次明文）</button>
+              <button type="submit" id="btn-submit-create-cards" class="btn-primary builder-submit">生成 Android 卡密（仅显示一次明文）</button>
             </form>
             <div id="pro-generated-box" class="sub-card space-before" hidden>
               <div class="row-top">
@@ -1539,6 +1539,7 @@ for (const inpId of ['pro-card-days', 'pro-card-ai-calls', 'pro-card-max-devices
 
 if ($('pro-card-batch-form')) $('pro-card-batch-form').onsubmit = guarded(async () => {
   const spec = resolveCardBuilderSpec();
+  if (!Number.isInteger(spec.quantity)||spec.quantity<1||!Number.isInteger(spec.maxDevices)||spec.maxDevices<1||(spec.mode==='entitlement'&&spec.cardType!=='rear_quality_lifetime'&&spec.validity!=='lifetime'&&(!Number.isInteger(spec.durationDays)||spec.durationDays<1))) throw Error('请核对生成数量、设备上限与真实有效天数。');
   if (spec.mode === 'ai_topup' && spec.aiCallsGrant <= 0) {
     throw Error('AI 额度补充卡的附赠次数必须大于 0');
   }
@@ -1555,7 +1556,7 @@ if ($('pro-card-batch-form')) $('pro-card-batch-form').onsubmit = guarded(async 
       rearQualityIncluded: spec.rearQualityIncluded,
       validity: spec.validity,
       quantity: spec.quantity,
-      durationDays: spec.durationDays,
+      ...(spec.mode==="ai_topup"||Number(spec.durationDays||0)===0?{}:{durationDays:spec.durationDays}),
       aiCallsGrant: spec.aiCallsGrant,
       maxDevices: spec.maxDevices,
       note: spec.note,
