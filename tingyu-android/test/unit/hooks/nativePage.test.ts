@@ -96,6 +96,24 @@ it('republishes the same document when the native route token changes',async()=>
     expect(bridge.update.mock.calls.at(-1)![0].navigation).toBe('route:new');
     delete document.documentElement.dataset.nativeNavigation;
 });
+it('coalesces route and DOM geometry invalidations into one measurement', async () => {
+    await act(async () => root.render(h(Probe)));
+    const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    measure.mockClear();
+    bridge.update.mockClear();
+    await act(async () => {
+        document.documentElement.dataset.nativeNavigation = 'route:coalesced';
+        document.dispatchEvent(new Event('tingyu-native-navigation'));
+        host.setAttribute('inert', '');
+        await Promise.resolve();
+        host.removeAttribute('inert');
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(bridge.update).toHaveBeenCalledTimes(1);
+    expect(bridge.update.mock.calls[0][0]).toMatchObject({ enabled: true, navigation: 'route:coalesced' });
+    delete document.documentElement.dataset.nativeNavigation;
+});
 it('keeps one search bridge over 20 player visits and does no covered layouts or page sends',async()=>{
     const view=useAppViewStore.getState().view;
     const measure=vi.mocked(HTMLElement.prototype.getBoundingClientRect);

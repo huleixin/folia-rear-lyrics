@@ -8,7 +8,7 @@ import {useNativeSettingsDocument} from '@/hooks/useNativeSettingsDocument';
 const state=vi.hoisted(()=>({capture:vi.fn(),models:[] as any[]}));
 vi.mock('@/services/nativePages',()=>({NATIVE_FIRST:true}));
 vi.mock('@/hooks/useNativePage',()=>({useNativePage:(_ref:any,_id:any,_enabled:any,model:any,actions:any)=>{state.models.push({model,actions});}}));
-vi.mock('@/services/nativeSettingsSemantic',()=>({captureSemanticSettings:state.capture}));
+vi.mock('@/services/nativeSettingsSemantic',()=>({captureSemanticSettings:state.capture,settingsPortalSelector:'[role="dialog"]'}));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let root:Root,host:HTMLDivElement;
 function Probe({pageKey='options:playback'}:{pageKey?:string}){
@@ -66,4 +66,37 @@ it('publishes document identity and handlers together and refreshes retired cont
  await act(async()=>vi.advanceTimersByTimeAsync(48));expect(state.capture).toHaveBeenCalledTimes(3);
  await act(async()=>root.unmount());
  expect(document.documentElement.dataset.nativeSettingsDocument).toBeUndefined();
+});
+it('keeps a matching document and replaces the action handlers',async()=>{
+ const first=vi.fn(),second=vi.fn();
+ const document={flow:{key:'qa',title:'Same',nodes:[]},paints:[],controls:[],areas:[],live:[]};
+ state.capture.mockReturnValueOnce({document,actions:{open:first}})
+  .mockReturnValueOnce({document:{...document},actions:{open:second}});
+ await act(async()=>root.render(h(Probe)));
+ const {actions}=state.models.at(-1),renders=state.models.length;
+ globalThis.document.dispatchEvent(new Event('tingyu-native-settings-refresh'));
+ await act(async()=>vi.advanceTimersByTimeAsync(48));
+ expect(state.capture).toHaveBeenCalledTimes(2);
+ expect(state.models).toHaveLength(renders);
+ actions.open({});
+ expect(first).not.toHaveBeenCalled();expect(second).toHaveBeenCalledOnce();
+});
+it('captures external portals without observing unrelated page text or styles',async()=>{
+ await act(async()=>root.render(h(Probe)));
+ const other=document.createElement('div'), portal=document.createElement('div');
+ portal.setAttribute('role','dialog');
+ try {
+  await act(async()=>{document.body.append(other);other.textContent='player';other.className='playing';});
+  await act(async()=>vi.advanceTimersByTimeAsync(48));
+  expect(state.capture).toHaveBeenCalledTimes(1);
+  await act(async()=>other.append(portal));
+  await act(async()=>vi.advanceTimersByTimeAsync(48));
+  expect(state.capture).toHaveBeenCalledTimes(2);
+  await act(async()=>{portal.textContent='new editor state';});
+  await act(async()=>vi.advanceTimersByTimeAsync(48));
+  expect(state.capture).toHaveBeenCalledTimes(3);
+  await act(async()=>portal.remove());
+  await act(async()=>vi.advanceTimersByTimeAsync(48));
+  expect(state.capture).toHaveBeenCalledTimes(4);
+ } finally {other.remove();}
 });

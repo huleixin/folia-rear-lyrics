@@ -24,4 +24,12 @@ class NativePacketPreparationTest {
     @Test(expected=IllegalArgumentException::class) fun workerPreparationStillRejectsInvalidPackets(){
         PreparedNativePage.parse(frame("settings:index").put("viewportWidth",900000))
     }
+    @Test fun normalPageAcknowledgementHasOnlyTheConsumerFields() {
+        for (accepted in listOf(false,true)) {
+            val result=pageAcknowledgement(accepted,"session-1",if(accepted) "" else "navigation-mismatch")
+            assertEquals(setOf("accepted","session","reason"),result.keys().asSequence().toSet())
+            assertEquals(accepted,result.getBoolean("accepted"))
+            assertEquals("session-1",result.getString("session"))
+        }
+    }
 }

@@ -81,4 +81,20 @@ class StageSettingsHandoffTest {
         posted.single().invoke()
         assertEquals(1,replies)
     }
+
+    @Test fun aShellOnlyRevisionKeepsTheWaitingModelAndAcknowledgesTheLatestDraw() {
+        fun packet(nav:String, revision:Int) = JSONObject().put("route","settings")
+            .put("pageTarget","settings:document:options:appearance:").put("navigation",nav).put("revision",revision)
+        val replies=mutableListOf<Int>()
+        val posted=mutableListOf<()->Unit>()
+        val handoff=StageSettingsHandoff(packet("nav:2",1)){replies.add(1)}
+        assertFalse(handoff.updateWaitingRoute(packet("nav:3",2)){replies.add(2)})
+        assertTrue(handoff.updateWaitingRoute(packet("nav:2",3)){replies.add(3)})
+        assertEquals(listOf(1),replies)
+        assertEquals(3,handoff.shell.getInt("revision"))
+        val appearance=page("appearance")
+        handoff.pageDrawn(appearance,appearance,"nav:2",posted::add)
+        posted.single().invoke()
+        assertEquals(listOf(1,3),replies)
+    }
 }

@@ -15,7 +15,6 @@ import { fetchNavidromeServerPreset, markNavidromeConfigAsPresetIfMatching, rest
 import { NavidromeConfig, NavidromeServerProfile } from '../../types/navidrome';
 import VisPlayground from '../visualizer/VisPlayground';
 import FrontStageAppearancePage from './settings/FrontStageAppearancePage';
-import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../visualizer/registry';
 import ThemePark from './ThemePark';
 import LyricFilterSettingsModal from './LyricFilterSettingsModal';
 import type { LyricFilterDraft } from './LyricFilterSettingsModal';
@@ -36,6 +35,8 @@ import StorageSettingsSection from './settings/StorageSettingsSection';
 import AndroidCategoryQuickAnchors from './settings/AndroidCategoryQuickAnchors';
 import { AiHelpPromptModal } from './AiHelpPromptModal';
 import SettingsHelpActions from './SettingsHelpActions';
+import StartupDiagnosticsControl from './StartupDiagnosticsControl';
+import { navigationDiagnosticsEnabled, recordPerformanceWork } from '../../services/navigationTiming';
 import { buildDiagnosticReport } from '../../utils/buildDiagnosticReport';
 import { openPonderNavigation } from '../../services/ponder/pagePonderTarget';
 import ReleaseNotesDialog from './ReleaseNotesDialog';
@@ -52,7 +53,8 @@ import MobileSettingsHeader from './settings/MobileSettingsHeader';
 import RearLyricsGuide from './settings/RearLyricsGuide';
 import { useActiveLibrarySuiteId } from '../../library/app/librarySuiteChoice';
 import SettingsSidebarWide from './settings/navigation/SettingsSidebarWide';
-import { isSettingsAnchorAvailable, settingsAnchorSubview } from './settings/navigation/settingsAnchorModel';
+import { settingsAnchorSubview } from './settings/navigation/settingsAnchorModel';
+import { lyricAnimationEditorScope, settingsDocumentDestinationKey, settingsDocumentScopes } from './settings/navigation/settingsCatalogRoute';
 import SettingsSectionHeader from './settings/SettingsSectionHeader';
 import MobilePlaybackHelp from './help/MobilePlaybackHelp';
 import { buildSettingsNavGroups, findSettingsNavItem, type SettingsSectionId } from './settings/navigation/settingsNavModel';
@@ -64,6 +66,7 @@ import { useSettingsInitialAnchor } from '../../hooks/useSettingsInitialAnchor';
 import { useShallow } from 'zustand/react/shallow';
 import type { ObsBrowserSourceStatus } from '../../types/obsBrowserSource';
 import { getWebAiProvider } from '../../services/runtimeConfig';
+import { AI_SETTINGS_CHANGED_EVENT, isAiConfigured } from '../../services/aiSettings';
 import type { LyricApiStatus } from '../../types/lyricApi';
 import type { SongResult } from '../../types';
 import type { ThemeCacheSongKey } from '../../services/themeCache';
@@ -163,6 +166,8 @@ const DEFAULT_UPDATE_CHANNEL: 'realeco' | 'limo' | 'cielo' | 'internal' = __APP_
 
 // Synchronous on purpose: the first render has to know which sections exist before the isElectron state below settles.
 const hasElectronBridge = () => typeof window !== 'undefined' && Boolean((window as any).electron);
+
+let cachedNativeBuildIdentity: { versionName: string; versionCode: number } | null = null;
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose,
@@ -286,8 +291,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const {
         lyricsCustomFontFamily,
         lyricsCustomFontLabel,
-    } = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
-    const {
         hidePlayerTranslationSubtitle,
         showSubtitleTranslation,
         subtitleContentMode,
@@ -388,8 +391,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         handleClearCustomCappellaEmojiPack: onClearCappellaCustomEmojiPack,
         handleImportCustomCappellaAvatar: onImportCappellaCustomAvatar,
         handleClearCustomCappellaAvatar: onClearCappellaCustomAvatar,
-    } = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
-    const {
         disableVisualizerVignette,
         disableVisualizerGeometricBackground,
         backgroundOpacity,
@@ -428,21 +429,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     } = useVisualizerAssetStore(useShallow(selectVisualizerAssetSnapshot));
     const resolvedToggleTransparentPlayerBackground = onToggleTransparentPlayerBackground ?? onToggleTransparentPlayerBackgroundFromStore;
     const setIsSubSettingsViewOpen = useSettingsModalStore(state => state.setIsSubSettingsViewOpen);
-    const [nativeBuildIdentity, setNativeBuildIdentity] = useState<{ versionName: string; versionCode: number } | null>(null);
-    useEffect(() => {
-        if (!isAndroidNativeRuntime()) return;
-        const plugin = (window as unknown as {
-            Capacitor?: { Plugins?: { FoliaNative?: { getAppUpdateStatus?: () => Promise<{ currentVersionName?: string; currentVersionCode?: number }> } } };
-        }).Capacitor?.Plugins?.FoliaNative;
-        plugin?.getAppUpdateStatus?.().then(res => {
-            if (res?.currentVersionName || res?.currentVersionCode) {
-                setNativeBuildIdentity({
-                    versionName: res.currentVersionName || __APP_VERSION__,
-                    versionCode: Number(res.currentVersionCode || (typeof __ANDROID_VERSION_CODE__ !== 'undefined' ? __ANDROID_VERSION_CODE__ : 0)),
-                });
-            }
-        }).catch(() => {});
-    }, []);
+    const [nativeBuildIdentity, setNativeBuildIdentity] = useState<{ versionName: string; versionCode: number } | null>(cachedNativeBuildIdentity);
     const [activeTab, setActiveTab] = useState<'help' | 'options'>(initialTab);
     const [tabDirection, setTabDirection] = useState<'left' | 'right'>('right');
     const handleTabChange = (tab: 'help' | 'options') => {
@@ -472,9 +459,31 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const catalogScopes = useSettingsModalStore(state => state.settingsModalState.catalogScopes);
     const catalogFocusScope = useSettingsModalStore(state => state.settingsModalState.catalogFocusScope);
     const catalogTitle = useSettingsModalStore(state => state.settingsModalState.catalogTitle);
-    const documentScopes = useMemo(() => catalogScopes ??
-        (NATIVE_FIRST && initialAnchor && isSettingsAnchorAvailable(initialAnchor.id) ? [initialAnchor.id] : undefined),
+    const documentScopes = useMemo(() => settingsDocumentScopes(catalogScopes, initialAnchor, NATIVE_FIRST),
     [catalogScopes, initialAnchor]);
+    const showsBuildIdentity = activeTab === 'help' || Boolean(documentScopes?.includes('helpVersion'));
+    useEffect(() => {
+        if (!showsBuildIdentity || !isAndroidNativeRuntime()) return;
+        if (cachedNativeBuildIdentity !== null) {
+            setNativeBuildIdentity(cachedNativeBuildIdentity);
+            return;
+        }
+        let active = true;
+        const plugin = (window as unknown as {
+            Capacitor?: { Plugins?: { FoliaNative?: { getAppUpdateStatus?: () => Promise<{ currentVersionName?: string; currentVersionCode?: number }> } } };
+        }).Capacitor?.Plugins?.FoliaNative;
+        plugin?.getAppUpdateStatus?.().then(res => {
+            if (res?.currentVersionName || res?.currentVersionCode) {
+                const resolved = {
+                    versionName: res.currentVersionName || __APP_VERSION__,
+                    versionCode: Number(res.currentVersionCode || (typeof __ANDROID_VERSION_CODE__ !== 'undefined' ? __ANDROID_VERSION_CODE__ : 0)),
+                };
+                cachedNativeBuildIdentity = resolved;
+                if (active) setNativeBuildIdentity(resolved);
+            }
+        }).catch(() => {});
+        return () => { active = false; };
+    }, [showsBuildIdentity]);
     const returnFromMobileSection = () => {
         handleSettingsPaneBack(useSettingsModalStore.getState().settingsModalState.returnToIndex, onClose);
     };
@@ -573,11 +582,23 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const configuredAiProvider = isElectron ? electronSettings.AI_PROVIDER : getWebAiProvider();
     const aiServiceLabel = configuredAiProvider === 'openai' ? t('options.otherCompatibleApi') : 'Google Gemini';
     const isElectronRuntime = typeof window !== 'undefined' && Boolean(window.electron);
+    const [webAiConfigured, setWebAiConfigured] = useState(() => isAiConfigured());
+    useEffect(() => {
+        if (isElectronRuntime || typeof window === 'undefined') return;
+        const sync = () => setWebAiConfigured(isAiConfigured());
+        sync();
+        window.addEventListener(AI_SETTINGS_CHANGED_EVENT, sync);
+        window.addEventListener('storage', sync);
+        return () => {
+            window.removeEventListener(AI_SETTINGS_CHANGED_EVENT, sync);
+            window.removeEventListener('storage', sync);
+        };
+    }, [isElectronRuntime]);
     const savedAiApiKey = savedElectronAiCredentials.AI_PROVIDER === 'openai'
         ? savedElectronAiCredentials.OPENAI_API_KEY
         : savedElectronAiCredentials.GEMINI_API_KEY;
     const aiApiKeyStatus: 'loading' | 'configured' | 'missing' = !isElectronRuntime
-        ? 'configured'
+        ? (webAiConfigured ? 'configured' : 'missing')
         : !electronSettingsLoaded
             ? 'loading'
             : savedAiApiKey
@@ -882,9 +903,17 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         }
 
         let cancelled = false;
-        void fetchNavidromeServerPreset().then((preset) => {
-            if (!cancelled) setNavidromePresetAvailable(Boolean(preset));
-        });
+        const needNavidromePreset = !NATIVE_FIRST ||
+            activeTab === 'options' && (
+                activeSettingsSection === 'integration' ||
+                !documentScopes?.length ||
+                documentScopes.includes('navidrome')
+            );
+        if (needNavidromePreset) {
+            void fetchNavidromeServerPreset().then((preset) => {
+                if (!cancelled) setNavidromePresetAvailable(Boolean(preset));
+            });
+        }
         return () => {
             cancelled = true;
         };
@@ -979,9 +1008,13 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
     };
 
-    const fetchCacheUsage = useCallback(async (isCurrent: () => boolean = () => true) => {
-        const usage = await getCacheUsageByCategory();
-        if (!isCurrent()) return;
+    const fetchCacheUsage = useCallback(async (signal?: AbortSignal) => {
+        const started = navigationDiagnosticsEnabled() ? performance.now() : undefined;
+        const usage = await getCacheUsageByCategory(signal).catch(error => {
+            if (!signal?.aborted) throw error;
+        });
+        if (!usage || signal?.aborted) return;
+        if (started !== undefined) recordPerformanceWork('cache-usage-scan',performance.now()-started);
         setCacheSizes({
             playlist: formatBytes(usage.playlist),
             lyrics: formatBytes(usage.lyrics),
@@ -995,14 +1028,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // Counting usage reads all cache tables and serializes their contents, then
     // walks cover files. The index and unrelated settings do not need this work.
     const cacheStatsVisible = activeTab === 'options' && activeSettingsSection === 'storage'
-        && (!isMobileSettings || !mobileSettingsIndex);
-    useEffect(() => {
-        if (!cacheStatsVisible) return;
-        let active = true;
-        // Yield the mount commit and cancel StrictMode's discarded effect pass.
-        const timer = window.setTimeout(() => { void fetchCacheUsage(() => active); }, 0);
-        return () => { active = false; window.clearTimeout(timer); };
-    }, [cacheStatsVisible, fetchCacheUsage]);
+        && (!isMobileSettings || !mobileSettingsIndex)
+        && (!NATIVE_FIRST || !documentScopes?.length || documentScopes.includes('cacheDetails'));
     useOfflineCacheUsage(cacheStatsVisible,fetchCacheUsage);
 
     const handleClear = async (category: 'playlist' | 'lyrics' | 'cover' | 'media' | 'analysis') => {
@@ -1260,11 +1287,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setIsSubSettingsViewOpen(!isSettingsIndexRoot);
     }, [isSettingsIndexRoot, setIsSubSettingsViewOpen]);
 
-    const visualizerModeOptions = VISUALIZER_REGISTRY.map(entry => ({
-        mode: entry.mode,
-        label: getVisualizerModeLabel(entry.mode, t),
-    }));
-
     const renderToggle = (checked: boolean, onChange: () => void, disabled?: boolean) => {
         return (
             <button
@@ -1459,13 +1481,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // All categories and nested editors now expose semantic forms through the shared hook.
     // Their mounted React components retain the existing handlers, not browser placement.
     useNativeSettingsDocument(nativeDocumentRef,NATIVE_FIRST,
-        `${activeTab}:${activeSettingsSection}:${showVisPlayground}:${showStageTheme}:${showThemePark}:${showLyricFilterSettings}:${showGlobalLyricOffset}:${showAiHelpPrompt}:${showReleaseNotes}:${subviewBackStackLen > 0}:${documentScopes?.join('.') ?? ''}:${catalogFocusScope ?? ''}`,
+        `${settingsDocumentDestinationKey(activeTab, activeSettingsSection, documentScopes, catalogFocusScope)}editor:${showVisPlayground}:${showStageTheme}:${showThemePark}:${showLyricFilterSettings}:${showGlobalLyricOffset}:${showAiHelpPrompt}:${showReleaseNotes}:${subviewBackStackLen > 0}`,
         showVisPlayground?t(showStageTheme?'rearAppearance.theme':'rearAppearance.edit'):activeTab==='help'?t('mobileSettings.about'):activeSettingsNavItem?.label??t('ui.options'),
         undefined, undefined, undefined, documentScopes, catalogTitle, catalogFocusScope);
 
 
+    const ShellSurface = (NATIVE_FIRST ? 'div' : motion.div) as React.ComponentType<Record<string, unknown>>;
+
     return (
-        <motion.div
+        <ShellSurface
             ref={nativeDocumentRef}
             {...(NATIVE_FIRST ? {} : {
                 initial: { opacity: 0 },
@@ -1478,23 +1502,25 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             data-mobile-settings={isMobileSettings || undefined}
             data-ponder-page-scope={activeTab === 'help' ? 'help-page' : 'settings-page'}
             className="fixed inset-0 z-[100] flex items-center justify-center px-4 py-8 sm:px-5 sm:py-12"
-            style={{ backgroundColor: overlayBackground, ...(isMobileSettings ? {
+            style={{ backgroundColor: NATIVE_FIRST ? 'transparent' : overlayBackground, ...(isMobileSettings ? {
                 '--bg-color': isDaylight ? '#f4f5ee' : '#031510',
                 '--text-primary': isDaylight ? '#213e34' : '#edf5f1',
                 '--text-secondary': isDaylight ? '#536d61' : '#a2b8af',
                 color: isDaylight ? '#213e34' : '#edf5f1',
             } : {}) } as React.CSSProperties}
             onMouseDown={handleOverlayMouseDown}
-            onClick={(event) => handleBackdropClose(event, onClose)}
+            onClick={(event: React.MouseEvent<HTMLDivElement>) => handleBackdropClose(event, onClose)}
          data-settings-style='{"align":"center","center":true,"padding":[16,32,16,32]}' data-settings-layout="row">
-            <motion.div
-                {...(NATIVE_FIRST?{}:panelMotion)}
-                transition={shellTransition}
-                className={`${glassBg} border ${borderColor} p-6 md:p-8 rounded-3xl ${activeTab === 'options' ? 'w-full md:max-w-4xl md:w-[900px] h-[90vh] md:h-[85vh]' : 'w-full md:max-w-lg'} relative shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-all duration-300`}
-                onClick={(event) => event.stopPropagation()}
+            {!(NATIVE_FIRST && showVisPlayground && documentScopes?.includes(lyricAnimationEditorScope)) && <ShellSurface
+                {...(NATIVE_FIRST ? {} : { ...panelMotion, transition: shellTransition })}
+                className={NATIVE_FIRST
+                    ? 'w-full relative flex flex-col max-h-[90vh] overflow-hidden'
+                    : `${glassBg} border ${borderColor} p-6 md:p-8 rounded-3xl ${activeTab === 'options' ? 'w-full md:max-w-4xl md:w-[900px] h-[90vh] md:h-[85vh]' : 'w-full md:max-w-lg'} relative shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-all duration-300`}
+                onClick={(event: React.MouseEvent<HTMLDivElement>) => event.stopPropagation()}
                 data-folia-settings-panel="true"
              data-settings-style='{"border":true,"radius":24,"padding":[24,24,24,24]}' data-settings-layout="card">
-                {/* Decorative background blobs */}
+                {/* Decorative background blobs (skipped under NATIVE_FIRST since Compose renders native surfaces) */}
+                {!NATIVE_FIRST && (
                 <div className="absolute inset-0 pointer-events-none z-0" data-settings-layout="column">
                     <div
                         className={`absolute -top-24 -right-24 w-64 h-64 rounded-full blur-[80px] ${isDaylight ? 'opacity-20' : 'opacity-10'}`}
@@ -1505,6 +1531,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                         style={{ backgroundColor: theme?.secondaryColor || theme?.accentColor || (isDaylight ? '#c084fc' : '#a855f7') }}
                      data-settings-style='{"width":256,"height":256,"radius":64}' data-settings-layout="column" data-settings-swatch={theme?.secondaryColor || theme?.accentColor || (isDaylight ? '#c084fc' : '#a855f7')}/>
                 </div>
+                )}
 
                 {!isMobileSettings && <button
                     onClick={onClose}
@@ -1561,15 +1588,17 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative z-10" data-settings-style='{"grow":true,"minHeight":0}' data-settings-layout="column">
                     <SettingsPresence mode="popLayout" initial={false}>
                         {activeTab === 'help' ? (
-                            <motion.div
+                            <ShellSurface
                                 key="help-tab"
                                 data-folia-settings-help="true" data-settings-page-body
-                                custom={tabDirection}
-                                variants={tabVariants}
-                                initial="enter"
-                                animate="center"
-                                exit="exit"
-                                transition={shellTransition}
+                                {...(NATIVE_FIRST ? {} : {
+                                    custom: tabDirection,
+                                    variants: tabVariants,
+                                    initial: "enter",
+                                    animate: "center",
+                                    exit: "exit",
+                                    transition: shellTransition,
+                                })}
                                 className="space-y-6 select-none flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-2 pb-4"
                              data-settings-style='{"gap":24,"padding":[22,0,22,0]}' data-settings-layout="column">
                                 <SettingsHelpActions
@@ -1870,16 +1899,18 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                         )}
                                     </div>
                                 </div>}
-                            </motion.div>
+                            </ShellSurface>
                         ) : (
-                            <motion.div
+                            <ShellSurface
                                 key="options-tab"
-                                custom={tabDirection}
-                                variants={tabVariants}
-                                initial="enter"
-                                animate="center"
-                                exit="exit"
-                                transition={shellTransition}
+                                {...(NATIVE_FIRST ? {} : {
+                                    custom: tabDirection,
+                                    variants: tabVariants,
+                                    initial: "enter",
+                                    animate: "center",
+                                    exit: "exit",
+                                    transition: shellTransition,
+                                })}
                                 className={`flex flex-col gap-4 h-full min-h-0 ${isWideSettingsLayout ? 'md:flex-row md:gap-6' : ''}`}
                                 data-mobile-settings-options={isMobileSettings || undefined}
                              data-settings-style='{"gap":16,"minHeight":0}' data-settings-layout="column">
@@ -1931,11 +1962,14 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                         {(() => {
                                             const scopedSet = new Set(documentScopes ?? []);
                                             const hasScoped = NATIVE_FIRST && scopedSet.size > 0;
+                                            if (hasScoped && scopedSet.has('performanceDiagnostics')) {
+                                                return <StartupDiagnosticsControl />;
+                                            }
                                             const shouldMountSection = (section: SettingsSectionId, sectionAnchors: readonly string[]) => (
                                                 activeSettingsSection === section || (hasScoped && sectionAnchors.some(anchor => scopedSet.has(anchor)))
                                             );
-                                            const shouldMountHelp = hasScoped && ['helpCurrentVersion', 'helpUpdates', 'helpReleaseNotes', 'helpAttribution', 'helpAnonymousTelemetry', 'helpDiagnostics', 'helpVersion', 'mobilePlaybackHelp'].some(anchor => scopedSet.has(anchor));
-                                            const shouldMountQuickAnchors = hasScoped && ['sleepTimerQuick', 'audioQualityQuick', 'audioEffectsQuick', 'lyricsGroupDisplay', 'lyricsGroupBasics', 'lyricsGroupStageMinimal', 'lyricsStageQuick', 'stageBehaviorQuick', 'stageKeepScreenOnQuick', 'stageImmersiveQuick', 'lyricsGroupSystem', 'minimalLyricsKeepOnQuick', 'rearLyricsQuick', 'externalLyricsQuick', 'themeEditorQuick', 'accountsQuick', 'localMusicQuick', 'discoveryQuick', 'searchQuick', 'announcementsQuick'].some(anchor => scopedSet.has(anchor));
+                                            const shouldMountHelp = hasScoped && ['helpCurrentVersion', 'helpUpdates', 'helpReleaseNotes', 'helpAttribution', 'helpAnonymousTelemetry', 'helpDiagnostics', 'helpVersion', 'mobilePlaybackHelp', 'performanceEntry'].some(anchor => scopedSet.has(anchor));
+                                            const shouldMountQuickAnchors = hasScoped && ['sleepTimerQuick', 'audioQualityQuick', 'audioEffectsQuick', 'lyricsGroupDisplay', 'lyricsGroupBasics', 'lyricsGroupStageMinimal', 'lyricsStageQuick', 'stageBehaviorQuick', 'stageKeepScreenOnQuick', 'stageImmersiveQuick', 'lyricsGroupSystem', 'minimalLyricsKeepOnQuick', 'rearLyricsQuick', 'externalLyricsQuick', 'randomStyleRange', 'sourceRelayQuick', 'musicSourceOrderQuick', 'themeEditorQuick', 'accountsQuick', 'localMusicQuick', 'discoveryQuick', 'searchQuick', 'announcementsQuick'].some(anchor => scopedSet.has(anchor));
                                             return (
                                                 <>
                                                     {shouldMountSection('appearance', ['interfaceAppearance', 'dockStyle', 'androidImmersive', 'mobilePlayerDisplay', 'randomStyleRange', 'lyricsRenderer', 'themePresets', 'mobileAiProvider', 'videoLayerSettings', 'importExportTitle']) && (
@@ -1957,7 +1991,23 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                                             themeGenerationSource={themeGenerationSource}
                                                             onChangeThemeGenerationSource={onChangeThemeGenerationSource}
                                                             aiApiKeyStatus={aiApiKeyStatus}
-                                                            onOpenAiSettings={() => useSettingsModalStore.getState().openSettings('options', 'desktop', null, 'electronSettings')}
+                                                            onOpenAiSettings={() => {
+                                                                if (isElectronRuntime) {
+                                                                    useSettingsModalStore.getState().openSettings('options', 'desktop', null, 'electronSettings');
+                                                                    return;
+                                                                }
+                                                                if (documentScopes?.includes('mobileAiProvider')) {
+                                                                    useSettingsModalStore.setState(state => ({
+                                                                        settingsModalState: {
+                                                                            ...state.settingsModalState,
+                                                                            catalogFocusScope: 'mobileAiProvider',
+                                                                        },
+                                                                    }));
+                                                                    scrollToAnchor('mobileAiProvider');
+                                                                    return;
+                                                                }
+                                                                useSettingsModalStore.getState().openSettings('options', 'appearance', null, 'mobileAiProvider');
+                                                            }}
                                                             onToggleTransparentPlayerBackground={resolvedToggleTransparentPlayerBackground}
                                                             onToggleAutoHidePlayerChrome={onToggleAutoHidePlayerChrome}
                                                             onToggleAutoHideCursorWithPlayerChrome={onToggleAutoHideCursorWithPlayerChrome}
@@ -1984,7 +2034,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                                             customTheme={customTheme}
                                                         />
                                                     )}
-                                                    {shouldMountSection('general', ['languageSettings', 'homeTabsVisibility', 'playbackEntryView', 'librarySuite', 'bravaisSettings', 'androidKeepScreenOn', 'globalKeepScreenOn', 'minimalLyricsKeepOn', 'androidPhoneFit']) && (
+                                                    {shouldMountSection('general', ['languageSettings', 'homeTabsVisibility', 'ownedPlaylists', 'playbackEntryView', 'librarySuite', 'bravaisSettings', 'androidKeepScreenOn', 'globalKeepScreenOn', 'minimalLyricsKeepOn', 'androidPhoneFit']) && (
                                                         <GeneralSettingsSubview
                                                             isDaylight={isDaylight}
                                                             settingsCardClass={settingsCardClass}
@@ -1992,8 +2042,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                                             utilityGhostButtonClass={utilityGhostButtonClass}
                                                         />
                                                     )}
-                                                    {shouldMountSection('playback', ['playbackStartup', 'queueSettings', 'queueAddition', 'autoSkipUnplayable', 'allowSimultaneousPlayback', 'scrobbleSettings', 'transitionSettings', 'replayGainSettings', 'lyrics', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority', 'lyricFormatOrder', 'lyricMatchPriority', 'globalLyricOffset', 'lyricFilter', 'audioOutputSettings', 'playbackFade', 'audioOutputDevice', 'audioOutputSelection']) && (
+                                                    {shouldMountSection('playback', ['sourceRelay', 'playbackStartup', 'queueSettings', 'queueAddition', 'autoSkipUnplayable', 'allowSimultaneousPlayback', 'scrobbleSettings', 'transitionSettings', 'replayGainSettings', 'lyrics', 'autoUseBestLyric', 'lyricVariantSimplified', 'localLyricPriority', 'lyricFormatOrder', 'lyricMatchPriority', 'globalLyricOffset', 'lyricFilter', 'audioOutputSettings', 'usbAudioOutput', 'playbackFade', 'audioOutputDevice', 'audioOutputSelection']) && (
                                                         <PlaybackSettingsSubview
+                                                            scopes={hasScoped ? documentScopes : undefined}
                                                             isDaylight={isDaylight}
                                                             onAudioOutputDeviceChange={onAudioOutputDeviceChange}
                                                             onOpenGlobalLyricOffsetSettings={() => setShowGlobalLyricOffset(true)}
@@ -2270,7 +2321,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                     </>}
                                 </div>
                                 </SettingsAnchorProvider>
-                            </motion.div>
+                            </ShellSurface>
 
                         )}
                     </SettingsPresence>
@@ -2296,7 +2347,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                          data-settings-style='{"width":112}' data-settings-layout="column"/>
                     )}
                 </SettingsPresence>
-            </motion.div>
+            </ShellSurface>}
             <SettingsPresence>
                 {showVisPlayground && (
                     <FrontStageAppearancePage page={isMobileSettings} editingTheme={showStageTheme}
@@ -2563,7 +2614,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 theme={theme}
                 onClose={() => setShowReleaseNotes(false)}
             />
-        </motion.div>
+        </ShellSurface>
     );
 };
 

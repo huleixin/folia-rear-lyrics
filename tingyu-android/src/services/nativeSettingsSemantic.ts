@@ -4,21 +4,32 @@ import { semanticControl, settingControlSelector, settingId, settingText } from 
 import { bindSemanticPreview } from './settingsSemanticPreview';
 import { absolutePageImage } from './nativePages';
 import { captureSettingsPageLayout } from './settingsPageLayout';
+import { scopedSettingsPageStyle } from '../types/settingsLayout';
 
 // src/services/nativeSettingsSemantic.ts
 // Shared settings state hosts expose semantic forms; Compose owns every row, scroll and modal.
 // No getBoundingClientRect, Range, computed font, paint list or browser scroll offset is exported.
 const excluded = 'script,style,svg,[hidden],[aria-hidden="true"],[data-native-decoration],input[type="hidden"]';
-const visible = (element: HTMLElement) => !element.matches('[hidden],[aria-hidden="true"]') && getComputedStyle(element).display !== 'none';
+export const settingsPortalSelector = '[data-folia-themed-dialog],[role="dialog"][aria-modal="true"],[role="menu"]';
 const navigationButton = (element: Element) => element.matches('button') && Boolean(element.querySelector('svg.lucide-chevron-left,svg.lucide-arrow-left,svg.lucide-x'));
 
 /** Capture the active editor and modal, retaining the original callbacks and current values. */
 export function captureSemanticSettings(root: HTMLElement, key: string, fallbackTitle: string,
     scopes?: readonly string[], catalogTitle?: string, focusScope?: string) {
     const actions: PageActions = {};
+    const display = new WeakMap<Element, boolean>();
+    const displayed = (element: Element) => {
+        let result = display.get(element);
+        if (result === undefined) {
+            result = getComputedStyle(element).display !== 'none';
+            display.set(element, result);
+        }
+        return result;
+    };
+    const visible = (element: HTMLElement) => !element.matches('[hidden],[aria-hidden="true"]') && displayed(element);
     const editors = [...root.querySelectorAll<HTMLElement>('[data-native-settings-editor], [data-front-stage-settings]')].filter(visible);
     const active = editors.at(-1) ?? root;
-    const portals = [...document.querySelectorAll<HTMLElement>('[data-folia-themed-dialog],[role="dialog"][aria-modal="true"],[role="menu"]')]
+    const portals = [...document.querySelectorAll<HTMLElement>(settingsPortalSelector)]
         .filter(node => node !== root && node !== active && !node.contains(active) && visible(node)
             && !node.matches('[data-folia-settings-panel]') && !node.parentElement?.closest('[data-folia-themed-dialog]'));
     const modal = portals.at(-1);
@@ -31,9 +42,15 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         ? anchors.find(node => node.dataset.settingsAnchor === focusScope && visible(node))
             ?? root.querySelector<HTMLElement>(`[data-settings-anchor="${focusScope}"]`)
         : null;
-    if (focusElement) focusElement.dataset.settingsFocusTarget = 'true';
     const read = (source: HTMLElement, modalPage = false): NativeSettingsFlow => {
         const nodes: NativeSettingsFlowNode[] = [];
+        // Reuse controls within a capture only; a new capture always binds live handlers.
+        const controls = new WeakMap<HTMLElement, NativeSettingsFlowNode>();
+        const readControl = (element: HTMLElement) => {
+            let node = controls.get(element);
+            if (!node) { node = semanticControl(element, actions); controls.set(element, node); }
+            return node;
+        };
         const header = source.querySelector<HTMLElement>('[data-native-settings-header],header');
         const titleNode = header?.querySelector('h1,h2,[data-settings-page-title]') ?? source.querySelector('h1,h2');
         const scoped = !modalPage && scopeRoots.length > 0;
@@ -45,33 +62,40 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
             if (element.matches(excluded) || !visible(element) || element === modal && element !== source || (element !== source && element.matches('[data-folia-themed-dialog]'))) return;
             if (element === titleNode || element === back && navigationButton(element)) return;
             if (element instanceof HTMLLabelElement && element.control?.matches('input[type="checkbox"],input[type="radio"]')) {
-                nodes.push(semanticControl(element.control as HTMLElement, actions));
-                element.querySelectorAll<HTMLElement>(settingControlSelector).forEach(control => { if (control !== element.control) nodes.push(semanticControl(control, actions)); });
+                nodes.push(readControl(element.control as HTMLElement));
+                element.querySelectorAll<HTMLElement>(settingControlSelector).forEach(control => { if (control !== element.control) nodes.push(readControl(control)); });
                 return;
             }
             if (element.matches('[data-native-live="true"]')) {
                 const id = settingId(element);
                 bindSemanticPreview(element, id, actions);
-                nodes.push({ id, kind: 'preview', title: '', min: element.hasAttribute('data-folia-stage-preview') ? 240 : 160 });
+                nodes.push({ id, kind: 'preview', title: '', min: element.hasAttribute('data-folia-stage-preview') ? 240 : 160,
+                    ...(element.dataset.previewDrag === 'true' && { inputType: 'preview-drag' }) });
                 // Preview pixels remain Folia; pause, section hotspots and any form controls
                 // inside its old chrome are native rows too, never a second WebView UI.
                 element.querySelectorAll<HTMLElement>(settingControlSelector).forEach(control => {
-                    if (visible(control) && !control.closest(excluded)) nodes.push(semanticControl(control, actions));
+                    if (visible(control) && !control.closest(excluded)) nodes.push(readControl(control));
                 }); return;
             }
             if (element.matches(settingControlSelector) || element instanceof HTMLLabelElement && element.control?.matches('input[type="file"],input[type="checkbox"],input[type="radio"]')) {
                 // File inputs are reached through their visible label/button and the existing SAF bridge.
-                if (element.matches('input[type="file"]') && (element.hidden || getComputedStyle(element).display === 'none')) return;
-                nodes.push(semanticControl(element, actions)); return;
+                if (element.matches('input[type="file"]') && (element.hidden || !displayed(element))) return;
+                nodes.push(readControl(element)); return;
             }
             if (element instanceof HTMLImageElement) {
                 nodes.push({ id: settingId(element), kind: 'image', title: element.alt, value: absolutePageImage(element.currentSrc || element.src) }); return;
             }
             if (element.hasAttribute('data-settings-title')) return; // Carried by its form control.
             if (element.matches('h1,h2,h3,h4')) {
-                const copy = element.cloneNode(true) as HTMLElement; copy.querySelectorAll(settingControlSelector).forEach(node => node.remove());
-                if (settingText(copy)) nodes.push({ id: settingId(element), kind: 'group', title: settingText(copy) });
-                element.querySelectorAll<HTMLElement>(settingControlSelector).forEach(control => nodes.push(semanticControl(control, actions))); return;
+                const controls = element.querySelectorAll<HTMLElement>(settingControlSelector);
+                let heading: Element = element;
+                if (controls.length) {
+                    heading = element.cloneNode(true) as Element;
+                    heading.querySelectorAll(settingControlSelector).forEach(node => node.remove());
+                }
+                const title = settingText(heading);
+                if (title) nodes.push({ id: settingId(element), kind: 'group', title });
+                controls.forEach(control => nodes.push(readControl(control))); return;
             }
             if (element.matches('[data-settings-description],[data-settings-note]')) return; // The native form row carries its hint.
             const summary = element instanceof HTMLDetailsElement && !element.open ? element.querySelector('summary') : null;
@@ -84,18 +108,17 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
         if (scoped) scopeRoots.forEach(visit);
         else visit(source);
         const headerActions=header?[...header.querySelectorAll<HTMLElement>(settingControlSelector)].filter(control=>control!==back&&!control.closest('[data-settings-toolbar]')).map(control=>{
-            const node=semanticControl(control,actions);node.icon=[...(control.querySelector('svg')?.classList??[])].find(name=>name.startsWith('lucide-')&&!name.endsWith('-icon'))?.slice(7);
+            const node=readControl(control);node.icon=[...(control.querySelector('svg')?.classList??[])].find(name=>name.startsWith('lucide-')&&!name.endsWith('-icon'))?.slice(7);
             const existing=nodes.find(item=>item.id===node.id);if(existing)existing.icon=node.icon;else nodes.push(node);return node.id;
         }):[];
         const excludedLayout = [...excludedSetForLayout(source,header,titleNode),...(modal?[modal]:[]),...(back&&navigationButton(back)?[back]:[])];
         const layout = scoped
-            ? { id: `catalog:${key}`, kind: 'column' as const, style: {gap: 14,padding:[14,0,18,0]}, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true)) }
-            : captureSettingsPageLayout(source,nodes,actions,excludedLayout);
+            ? { id: `catalog:${key}`, kind: 'column' as const, style: scopedSettingsPageStyle, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true,focusElement,displayed,readControl)) }
+            : captureSettingsPageLayout(source,nodes,actions,excludedLayout,false,focusElement,displayed,readControl);
         if(modalPage)layout.style={gap:layout.style?.gap,padding:[0,0,0,0]};
-        return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}`, title, nodes, layout, headerActions };
+        return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}`, title, nodes, layout, headerActions, backPreview:source.dataset.nativeInternalBack!=='true' };
     };
     const flow = read(active);
-    if (focusElement) delete focusElement.dataset.settingsFocusTarget;
     if (modal) { modal.dataset.nativeSettingsPortal = 'true'; modal.dataset.nativePage = 'true'; flow.modal = read(modal, true); }
     if (!actions.back) actions.back = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     if (!actions.dismiss) actions.dismiss = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

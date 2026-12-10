@@ -8,8 +8,8 @@
     "email": "chthollyphile@users.noreply.github.com"
   },
   "private": true,
-  "version": "1.5.175",
-  "androidVersionCode": 391,
+  "version": "1.5.318",
+  "androidVersionCode": 534,
   "playbackTestRevision": 3,
   "motionTestRevision": 1,
   "license": "AGPL-3.0",
@@ -63,7 +63,8 @@
     "check:android-ui": "vitest run test/unit/architecture/androidPageOwnership.test.ts",
     "theme:generate": "node dev/build/generateInterfaceThemes.mjs",
     "theme:check": "node dev/build/generateInterfaceThemes.mjs --check",
-    "audit:motion": "node dev/build/auditLiquidMotion.mjs"
+    "audit:motion": "node dev/build/auditLiquidMotion.mjs",
+    "theme:rear": "node dev/build/buildThemePackage.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.4.2",
