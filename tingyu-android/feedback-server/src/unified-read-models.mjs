@@ -142,7 +142,7 @@ const definitions=[
  ['activeRecentDevices','近20分钟活跃设备','台',false],['dauToday','今日活跃设备','台',false],['dauYesterday','昨日活跃设备','台',false],['newToday','今日新增设备','台',false],
  ['totalObservedDevices','累计观测设备','台',false],['cumulativeDownloads','累计下载','次',false],['cumulativePlays','累计有效播放','次',false],['cumulativeListeningSeconds','累计有效播放时长','秒',false],
  ['pendingFeedback','待处理反馈','条',true],['pendingIssues','待处理异常问题','条',true],['diagnosticReports','附日志诊断报告','条',true],['activatedCards','曾兑换/激活卡密','张',true],['activeEntitlements','权益开通','',false],['revenue','实际收入','元',false],
- ['androidActiveProAccounts','Android 有效Pro账号','账号',false],['driveActiveBindings','Drive 有效设备绑定','绑定',false],['driveLaunchTodayUtc','Drive 今日UTC启动观测','ID',false],['driveLaunchYesterdayUtc','Drive 昨日UTC启动观测','ID',false],['driveObservedLaunchIds','Drive 累计启动观测ID','ID',false],['driveDownloadIdDayEvents','Drive 下载去重观测事件','事件',false],
+ ['androidActiveProAccounts','Android 有效Pro账号','账号',false],['driveActiveBindings','Drive 有效设备绑定','绑定',false],['driveLaunchTodayUtc','Drive 今日UTC启动观测','ID',false],['driveLaunchYesterdayUtc','Drive 昨日UTC启动观测','ID',false],['driveObservedLaunchIds','Drive 累计启动观测ID','ID',false],['driveDownloadIdDayEvents','Drive 下载去重观测事件','事件',false],['driveVerifiedUpdateEvents','Drive 应用内更新成功观测','次',false],
 ];
 export function aggregateMetrics(product,source){
  const selected=product==='all'?['android','drive']:[product];
