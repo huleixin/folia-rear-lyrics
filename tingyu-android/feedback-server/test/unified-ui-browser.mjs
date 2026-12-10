@@ -5,16 +5,41 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {adminPage,adminStyle,adminScript} from '../src/ui.mjs';
 import {pwaIconSvg} from '../src/pwa.mjs';
-const out=process.env.UNIFIED_UI_ARTIFACTS || (process.platform==='win32'?'D:/tingyu/tmp/unified-console-ui/browser':'/tmp/unified-console-ui');
+const out=process.env.UNIFIED_UI_ARTIFACTS || (process.platform==='win32'?'D:/tingyu/tmp/unified-console-ux/browser':'/tmp/unified-console-ux');
 await mkdir(out,{recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let calls=[], delayAll=0;
-const products={android:{status:'ok',generatedAt:Date.now(),versions:{stable:{versionName:'1.TEST'},latestSharePercent:42}},drive:{status:'unavailable',generatedAt:null}};
+const products={
+ android:{status:'ok',generatedAt:Date.now(),versions:{latestStableVersionName:'1.TEST',latestStableSharePercent:42,versionDistribution:[{versionName:'1.TEST',channel:'stable',versionCode:527,devices:5735,activeRecent:123,sharePercent:42}]},channels:{stable:{versionName:'1.TEST'},private_beta:{versionName:'1.BETA'}},recentRelease:{versionName:'1.BETA',channel:'private_beta',publishedAt:Date.now()},releaseStatus:'ok'},
+ drive:{status:'unavailable',generatedAt:null,releaseStatus:'error'}};
 function overview(product) {
-  return {product,partial:product==='all',products,metrics:[
-    {id:'feedback',label:'待处理反馈',unit:'count',value:product==='android'?11:product==='drive'?null:11,status:product==='all'?'partial':product==='drive'?'unavailable':'available',note:'按产品处理状态统计',contributions:{android:{status:'available',value:11},drive:{status:'unavailable',value:null}}},
-    {id:'active',label:'活跃设备',unit:'count',value:null,status:'incomparable',note:'各产品独立统计，不合计',contributions:{android:{status:'available',value:23},drive:{status:'unavailable',value:null}}}
-  ]};
+ const vals=[
+   ['activeRecentDevices','近20分钟活跃设备','ID',5735],
+   ['dauToday','今日活跃设备','ID',312],
+   ['dauYesterday','昨日活跃设备','ID',621],
+   ['newToday','今日新增设备','ID',0],
+   ['totalObservedDevices','累计观测设备','ID',88888],
+   ['cumulativeDownloads','累计下载次数','次',12755],
+   ['cumulativePlays','累计有效播放次数','次',9876543],
+   ['cumulativeListeningSeconds','累计有效播放时长','秒',3200000],
+   ['pendingFeedback','待处理反馈','条',11],
+   ['diagnosticReports','附日志诊断报告','条',19],
+   ['activatedCards','曾兑换卡密','张',49],
+   ['androidActiveProAccounts','Android Pro','账号',32],
+   ['activeEntitlements','权益开通','',null],['revenue','实际收入','元',null]
+ ];
+ const sources=product==='all'?products:{[product]:products[product]};
+ return {product,partial:product!=='android',products:sources,metrics:vals.map(([id,label,unit,v])=>({id,label,unit,
+  value:product==='drive'||id==='totalObservedDevices'&&product==='all'?null:v,
+  status:id==='totalObservedDevices'&&product==='all'?'incomparable':product==='drive'||v==null?'unavailable':product==='all'?'partial':'available',
+  note:'INTERNAL ENGLISH TECHNICAL DETAIL',
+  contributions:{...(product!=='drive'?{android:{value:v,status:v==null?'unavailable':'available',reason:v==null?'not_collected':null}}:{}),...(product!=='android'?{drive:{value:null,status:'unavailable',reason:'source_error'}}:{})}
+ }))};
+}
+function trends(product) {
+ const dates=['2026-12-08','2026-12-09','2026-12-10'];
+ return {product,partial:product!=='android',products:product==='all'?products:{[product]:products[product]},series:product==='drive'?[]:
+  ['dau','newDevices','listeningSeconds','dailyDownloads'].map((id,i)=>({id,label:['每日活跃设备','每日新增设备','有效播放时长','下载次数'][i],unit:id==='listeningSeconds'?'秒':id==='dailyDownloads'?'次':'ID',timezone:'Asia/Shanghai',product:'android',comparableGroup:null,points:dates.map((day,j)=>({day,value:j===1?null:j===0?0:30+i*300,todayPartial:j===2}))}))};
 }
 const server=createServer(async(req,res)=>{
   const u=new URL(req.url,'http://127.0.0.1');
@@ -28,10 +53,10 @@ const server=createServer(async(req,res)=>{
   else if(path==='/api/admin/session')data={role:'admin',driveAccess:req.headers.cookie!=='mode=android',remotePublishReady:false};
   else if(path.startsWith('/api/admin/unified/')){
     const product=u.searchParams.get('product'),module=path.split('/').at(-1);
-    calls.push({module,product,method:req.method});
+    calls.push({module,product,range:u.searchParams.get('range'),method:req.method});
     if(product==='all'&&delayAll&&module==='overview')await sleep(delayAll);
     if(module==='overview')data=overview(product);
-    else if(module==='trends')data={product,partial:false,products,series:[{id:'daily',label:'日活跃（Android）',unit:'count',timezone:'Asia/Shanghai',product:'android',points:[{day:'2026-12-01',value:0},{day:'2026-12-02',value:null},{day:'2026-12-03',value:30}]}]};
+    else if(module==='trends')data=trends(product);
     else data={product,partial:false,products:{android:{status:'ok'},drive:{status:'ok'}},items:[],page:1,pageSize:20,total:0};
   }else if(path==='/api/admin/drive/releases')data={items:[]};
   else if(path.startsWith('/api/admin/'))data={items:[],overview:{},summary:{}};
@@ -44,26 +69,64 @@ const origin='http://127.0.0.1:'+server.address().port;
 let browser;
 try {
   browser=await chromium.launch({headless:true});
-  for (const [name,width,height,colorScheme] of [['mobile360-dark',360,800,'dark'],['mobile390-light',390,844,'light'],['desktop1440-dark',1440,900,'dark']]) {
+  for (const [name,width,height,colorScheme] of [['mobile360-dark',360,800,'dark'],['mobile390-light',390,844,'light'],['desktop1440-dark',1440,900,'dark'],['desktop1920-light',1920,1080,'light']]) {
     const context=await browser.newContext({viewport:{width,height},colorScheme,serviceWorkers:'block'});
     await context.route('**/*',async route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     const page=await context.newPage();let errors=[];
     page.on('pageerror',e=>{errors.push(e.message);console.error('PAGEERR',e.message)});page.setDefaultTimeout(8000);
     await page.goto(origin+'/admin');
     console.log('loaded',name,await page.title());
-    await page.locator('#view-unified .unified-kpis').waitFor();
+    await page.locator('#view-unified .workbench-core-grid').waitFor();
     assert.match(await page.title(),/听屿开发者管理中心/);
     assert.equal(await page.locator('[data-console-product=all]').getAttribute('aria-pressed'),'true');
-    assert.equal(await page.locator('#view-unified').getByText('当前仅显示部分产品数据').count(),1);
-    assert.equal(await page.locator('#view-unified .unified-kpis').getByText('不合计',{exact:true}).count(),1);
-    assert.equal(await page.locator('#view-unified .unified-kpis').getByText('11',{exact:true}).count(),2);
+    assert.equal(await page.locator('#view-unified .workbench-notice').count(),1);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid .workbench-kpi').count(),6);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('分别统计',{exact:true}).count(),1);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('5,735',{exact:true}).count(),1);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('0',{exact:true}).count(),1);
+    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('12,755',{exact:true}).count(),1);
+    assert.equal(await page.locator('#dashboard-title-actions #refresh').count(),1);
+    assert.doesNotMatch(await page.locator('#view-unified').innerText(),/INTERNAL ENGLISH TECHNICAL DETAIL/);
+    const columns=await page.locator('.workbench-core-grid').evaluate(g=>getComputedStyle(g).gridTemplateColumns.split(' ').length);
+    assert.equal(columns,width>=1920?6:width>=1440?3:2);
+    assert.equal(await page.locator('.workbench-value:not(.unavailable)').evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).whiteSpace==='nowrap'&&n.scrollWidth<=n.clientWidth+1)),true);
+    await page.getByRole('button',{name:'查看数据接入情况',exact:true}).click();
+    await page.getByRole('dialog',{name:'统计口径与数据接入情况'}).waitFor();
+    assert.match(await page.getByRole('dialog').innerText(),/不等于真实用户/);
+    await page.getByRole('dialog').getByRole('button',{name:'关闭'}).click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:out+'/'+name+'-overview.png'});
+    await page.locator('#view-unified .unified-chart').first().waitFor();
+    assert.equal(await page.locator('#view-unified .unified-chart').count(),2);
+    await page.getByRole('button',{name:'查看完整趋势',exact:true}).click();
+    await page.locator('#view-unified .unified-chart').first().waitFor();
+    assert.equal(await page.locator('#view-unified .unified-chart').count(),4);
+    assert.equal(await page.locator('#view-unified .unified-chart svg').count(),4);
+    assert.equal(await page.locator('#view-unified .unified-chart svg').evaluateAll(svgs=>svgs.every(svg=>{
+      const unit=svg.querySelector('[data-axis-unit]').getBoundingClientRect(),ticks=[...svg.querySelectorAll('[data-axis-tick]')].map(x=>x.getBoundingClientRect());
+      return ticks.every(t=>unit.bottom<=t.top||unit.top>=t.bottom||unit.right<=t.left||unit.left>=t.right);
+    })),true);
+    assert.match(await page.locator('#view-unified').innerText(),/今日截至当前/);
+    await page.locator('#dashboard-title-actions select').selectOption('90d');
+    await page.locator('#view-unified .unified-chart').first().waitFor();
+    assert.ok(calls.some(c=>c.module==='trends'&&c.product==='all'&&c.range==='90d'));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:out+'/'+name+'-trends.png'});
+    if(width<768)await page.locator('[data-mgroup=workbench]').click();
+    else await page.locator('.nav-item[data-view=overview]').click();
+    await page.locator('#view-unified .workbench-core-grid').waitFor();
+    // The comparison/deep links inherit the current global scope.
+    await page.locator('#view-unified .workbench-action-card').filter({hasText:'待处理用户反馈'}).click();
+    assert.equal(await page.locator('[data-console-product=all]').getAttribute('aria-pressed'),'true');
+    await page.locator('#view-unified').getByLabel('关键词').waitFor();
+    if(width<768)await page.locator('[data-mgroup=workbench]').click();
+    else await page.locator('.nav-item[data-view=overview]').click();
+    await page.locator('#view-unified .workbench-core-grid').waitFor();
     await page.locator('[data-console-product=drive]').click();
-    await page.locator('#view-unified .unified-kpis').waitFor();
-    assert.equal(await page.locator('#view-unified .unified-kpis').getByText('11',{exact:true}).count(),0);
+    await page.locator('#view-unified .workbench-core-grid').waitFor();
+    assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('5,735',{exact:true}).count(),0);
     await page.reload();
-    await page.locator('#view-unified .unified-kpis').waitFor();
+    await page.locator('#view-unified .workbench-core-grid').waitFor();
     assert.equal(await page.locator('[data-console-product=drive]').getAttribute('aria-pressed'),'true');
     assert.ok(page.url().endsWith('/admin'));
     // Enter actual scoped Drive release UI in same document.
@@ -86,10 +149,10 @@ try {
     await page.locator('#refresh').click();
     await sleep(25);
     await page.locator('[data-console-product=android]').click();
-    await page.locator('#view-unified .unified-kpis').waitFor();
+    await page.locator('#view-unified .workbench-core-grid').waitFor();
     await sleep(550);delayAll=0;
     assert.equal(await page.locator('[data-console-product=android]').getAttribute('aria-pressed'),'true');
-    assert.equal(await page.locator('#view-unified').getByText('当前仅显示部分产品数据').count(),0);
+    assert.equal(await page.locator('#view-unified .workbench-notice').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS '+name+' actual shell: all default, partial/noncomparable, scope saved across reload, same-document Drive forms, stale request rejected, no overflow/JS errors');
     await context.close();

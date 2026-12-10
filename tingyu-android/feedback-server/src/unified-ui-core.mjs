@@ -1,5 +1,5 @@
 // The two product services remain independent. This controller owns only browser presentation.
-export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, driveRenderer}) {
+export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, driveRenderer, renderOverview, renderCharts, renderVersionBars}) {
   const get = id => document.getElementById(id);
   const titles = {android:'听屿 Android', drive:'听屿 Drive', all:'全部产品'};
   const uniqueAndroid = new Set(['community','ai','health','security','settings','audit','policy','nodes','issues']);
@@ -46,8 +46,19 @@ export function createUnifiedController({session, navigate, message, renderSuppo
   }
   setSelection();
 
+  function navigateProduct(target,view){
+    if(access&&['android','drive'].includes(target)){
+      product=target;
+      try{sessionStorage.setItem('ty_console_product',product);}catch{}
+      setSelection();
+    }
+    navigate(view);
+  }
   function cancel() {
     controller?.abort();
+    const titleActions=get('dashboard-title-actions'),refresh=get('refresh'),logout=get('logout');
+    if(refresh&&logout&&refresh.parentElement!==logout.parentElement)logout.parentElement.insertBefore(refresh,logout);
+    if(titleActions){titleActions.replaceChildren();titleActions.hidden=true;}
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
     if (activeRoot) activeRoot.remove();
     activeRoot = null;
@@ -142,139 +153,84 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     if(note) el('p',note,box,'muted');
     return box;
   }
-  const metricState = {available:'',partial:'部分数据',incomparable:'口径不同，不合计',unavailable:'暂无数据',unsupported:'暂未接入'};
-  function metrics(root,response) {
-    statusNotice(root,response);
-    const board = section(root,'运营概览','仅汇总同口径指标。产品内独立设备数不等于跨产品去重人数。');
-    const grid=el('div',undefined,board,'kpi-grid unified-kpis');
-    for (const m of response.metrics||[]) {
-      const c=el('article',undefined,grid,'kpi-card');
-      el('span',m.label,c,'muted');
-      el('strong',m.status==='incomparable'?'不合计':format(m.value,m.unit),c,
-        m.value==null?'unavailable':'');
-      if (metricState[m.status]) el('span',metricState[m.status],c,'badge badge-warn');
-      if (m.note) el('p',m.note,c,'muted');
-      const detail=el('div',undefined,c,'unified-contributions');
-      for (const p of ['android','drive']) {
-        const part=m.contributions?.[p];
-        if (!part || (product!=='all' && p!==product)) continue;
-        const row=el('div',undefined,detail,'unified-contribution');
-        productTag(p,row);
-        el('span',part.value==null?(metricState[part.status]||'暂无数据'):format(part.value,m.unit),row);
-        if(part.note)el('small',part.note,row,'muted');
-      }
+  function trendDataNotice(root,response,scope){
+    const selected=scope==='all'?['android','drive']:[scope];
+    const series=Array.isArray(response?.series)?response.series:[];
+    const missing=selected.filter(p=>['dau','newDevices'].some(id=>!series.some(s=>s.product===p&&s.id===id&&s.points?.some(x=>x.value!=null))));
+    const failed=selected.filter(p=>!response.products?.[p]||['error','unavailable','partial'].includes(response.products[p].status));
+    const legacy=series.some(s=>s.product==='android'&&/旧版车机/.test(s.note||''));
+    if(missing.length||failed.length||response.partial){
+      const box=el('section',undefined,root,'workbench-notice');
+      const copy=el('div',undefined,box);
+      if(failed.length||response.partial)el('strong','部分来源数据暂不可用',copy);
+      if(missing.length)el('p',missing.map(p=>titles[p]).join('、')+' 部分日活或新增趋势尚未接入／暂无有效记录。',copy,'muted');
+      button('查看数据接入情况',box,()=>{
+        const dialog=el('dialog',undefined,root,'workbench-data-dialog');
+        dialog.setAttribute('aria-label','趋势数据接入情况');
+        const head=el('header',undefined,dialog,'workbench-section-head');
+        el('h2','趋势数据接入情况',head);button('关闭',head,()=>dialog.close());
+        const status={available:'已接入',partial:'部分数据',error:'接口异常',unavailable:'暂无数据'};
+        const reason={no_records:'暂无有效记录',not_collected:'尚未接入',source_error:'接口异常',incomparable:'口径不同',partial_scope:'部分数据'};
+        for(const p of selected){
+          const block=el('section',undefined,dialog,'workbench-data-row');productTag(p,block);
+          const list=series.filter(s=>s.product===p);
+          if(!list.length)el('p',failed.includes(p)?'暂时无法读取该来源':'该范围暂无有效趋势',block,'muted');
+          for(const x of list){
+            const row=el('div',undefined,block,'workbench-data-row');
+            const label=typeof x.label==='string'&&/[\u3400-\u9fff]/.test(x.label)?x.label:'运营趋势';
+            el('strong',label+' · '+(reason[x.reason]||status[x.status]||(x.points?.some(v=>v.value!=null)?'已获得记录':'暂无有效记录')),row);
+            if(typeof x.note==='string'&&/[\u3400-\u9fff]/.test(x.note))el('p',x.note,row,'muted');
+          }
+        }
+        dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
+      },'btn-secondary compact-btn');
     }
-    if (!(response.metrics||[]).length) el('p','本次没有可展示的指标。',board,'muted');
-    const compare=section(root,'产品运营对比','各产品保留原生统计口径、版本和服务状态。');
-    const list=el('div',undefined,compare,'unified-product-grid');
-    for(const p of ['android','drive']){
-      if(product!=='all' && p!==product)continue;
-      const info=response.products?.[p];
-      if(!info)continue;
-      const c=el('article',undefined,list,'unified-product-card');
-      productTag(p,c);
-      const ok=['ok','available','ready'].includes(info.status);
-      el('span',ok?'数据已返回':'暂不可用',c,'badge '+(ok?'badge-ok':'badge-warn'));
-      if(info.generatedAt)el('p','数据时间：'+new Date(info.generatedAt).toLocaleString('zh-CN'),c,'muted');
-      const versions=info.versions;
-      if(versions && typeof versions==='object') {
-        el('p','最新正式版 · '+(versions.latestStableVersionName||'暂无记录'),c);
-        el('p','最新正式版使用率 · '+format(versions.latestStableSharePercent,'%'),c);
-        if(versions.note)el('p',versions.note,c,'muted');
-      }
-      button('查看'+titles[p]+'详细统计',c,()=>openScoped(p,p==='android'?'operations':'overview'));
-    }
+    if(legacy)el('p','Android 历史匿名统计可能包含旧版车机观测，不与车机新统计合计。',root,'muted');
   }
   function analytics(root,response) {
     statusNotice(root,response);
-    const box=section(root,'版本分析','两个产品的版本号、观测设备与最新正式版采用率分别计算，不合并版本序列。');
+    const box=el('section',undefined,root,'workbench-section');
+    const head=el('header',undefined,box,'workbench-section-head');
+    el('h2','独立产品版本分析',head);
+    el('p','近30日观测版本分布与正式版采用率分开计算，不混用版本号。'+(/旧版车机/.test(response.products?.android?.versions?.note||'')?' Android 历史记录可能包含旧版车机观测。':''),box,'muted');
+    const grid=el('div',undefined,box,'workbench-compare-grid');
     for(const p of ['android','drive']){
       if(product!=='all'&&product!==p)continue;
       const info=response.products?.[p];
       if(!info)continue;
-      const card=section(box,titles[p],info.versions?.note||'尚无独立版本观测口径');
-      productTag(p,card);
+      const card=el('article',undefined,grid,'workbench-product');card.dataset.product=p;
+      const header=el('header',undefined,card,'workbench-section-head');productTag(p,header);
+      button('版本管理',header,()=>openScoped(p,'releases'),'btn-secondary compact-btn');
       const version=info.versions||{};
-      const grid=el('div',undefined,card,'kpi-grid unified-kpis');
-      for(const [label,value] of [['最新正式版',version.latestStableVersionName||'暂无记录'],['最新正式版使用率',format(version.latestStableSharePercent,'%')]]){
-        const c=el('article',undefined,grid,'kpi-card');el('span',label,c,'muted');el('strong',value,c,value.startsWith('暂无')?'unavailable':'');
-      }
+      const known=version.latestStableSharePercent!=null&&Number.isFinite(Number(version.latestStableSharePercent));
+      const meta=el('dl',undefined,card,'workbench-compare-rows');
+      el('dt','当前正式版',meta);el('dd',info.channels?.stable?.versionName||version.latestStableVersionName||'暂无记录',meta);
+      el('dt','当前内测版',meta);el('dd',info.channels?.private_beta?.versionName||'暂无记录',meta);
+      el('dt','最新正式版使用率',meta);el('dd',known?format(version.latestStableSharePercent,'%'):'暂无有效记录',meta);
       const rows=Array.isArray(version.versionDistribution)?version.versionDistribution:[];
-      if(!rows.length)el('p','暂无可用版本分布；不将未统计设备视为零。',card,'muted');
+      if(!rows.length)el('p','暂无可用版本分布，尚未接入或未获得有效观测。',card,'muted');
       else {
-        const wrap=el('div',undefined,card,'table-scroll');
+        renderVersionBars({root:card,rows:rows.map(r=>({...r,product:p})),product:p});
+        const details=el('details',undefined,card);
+        el('summary','查看完整版本分布（'+rows.length+' 条）',details);
+        const wrap=el('div',undefined,details,'table-scroll');
         const table=el('table',undefined,wrap,'data-table');
         const headers=['版本','渠道','观测设备','近20分钟活跃','占比'];
         const heading=el('tr',undefined,el('thead',undefined,table));for(const h of headers)el('th',h,heading);
         const body=el('tbody',undefined,table);
+        const channel={stable:'正式版',private_beta:'私有内测',testing:'旧测试',archive:'历史归档'};
         for(const row of rows){
           const tr=el('tr',undefined,body);
-          const vals=[row.versionName||'暂无记录',row.channelLabel||row.channel||'暂无记录',format(row.devices),format(row.activeRecent),format(row.sharePercent,'%')];
+          const vals=[row.versionName||'暂无记录',channel[row.channel]||'其他渠道',format(row.devices,'台'),format(row.activeRecent,'台'),format(row.sharePercent,'%')];
           vals.forEach((v,i)=>{el('td',v,tr).dataset.label=headers[i];});
         }
       }
-      button('管理'+titles[p]+'版本',card,()=>openScoped(p,'releases'));
+      const note=el('details',undefined,card);
+      el('summary','统计口径',note);
+      el('p',typeof version.note==='string'&&/[\u3400-\u9fff]/.test(version.note)?version.note:'采用率使用该产品实际观测样本的相应分母，不与其他产品平均。',note,'muted');
     }
   }
-  function trendCharts(root,response) {
-    statusNotice(root,response);
-    const series=Array.isArray(response.series)?response.series:[];
-    if (!series.length) el('p','该时间范围暂无可展示趋势。',root,'muted');
-    // Group only series with identically stated metric/units/timezone. Distinct
-    // IDs and timezones keep unlike definitions on separate charts.
-    const groups=new Map();
-    for(const s of series){
-      if(!Array.isArray(s.points))continue;
-      const k=JSON.stringify([s.id,s.label,s.unit,s.timezone]);
-      if(!groups.has(k))groups.set(k,[]);
-      groups.get(k).push(s);
-    }
-    for(const list of groups.values()){
-      const first=list[0];
-      const box=section(root,first.label, (first.timezone||'时间口径未声明')+' · '+(first.unit||'原始单位'));
-      const legend=el('div',undefined,box,'unified-legend');
-      for(const s of list) productTag(s.product,legend);
-      const days=[...new Set(list.flatMap(s=>s.points.map(x=>x.day)))].filter(Boolean).sort();
-      if(!days.length){el('p','暂无趋势记录',box,'muted');continue;}
-      let top=0;
-      for(const s of list)for(const v of s.points)if(v.value!=null&&Number.isFinite(Number(v.value)))top=Math.max(top,Number(v.value));
-      const graph=el('div',undefined,box,'unified-plot');
-      graph.setAttribute('aria-label',first.label+'按日趋势图');
-      const values = list.map(s=>new Map(s.points.map(x=>[x.day,x.value])));
-      for(const day of days) {
-        const slot=el('div',undefined,graph,'unified-plot-slot');
-        for(let i=0;i<list.length;i++){
-          const s=list[i],value=values[i].get(day),valid=value!=null&&Number.isFinite(Number(value));
-          const bar=el('div',undefined,slot,'unified-bar product-'+s.product+(valid?'':' missing'));
-          bar.style.height=valid ? Math.max(Number(value)>0?2:0,100*Number(value)/Math.max(1,top))+'%' : '100%';
-          bar.title=day+' · '+titles[s.product]+' · '+(valid?format(value,s.unit):'暂无数据');
-        }
-      }
-      const ends=el('div',undefined,box,'unified-plot-ends muted');el('span',days[0],ends);el('span',days[days.length-1],ends);
-      const details=el('details',undefined,box);
-      el('summary','查看每日数值',details);
-      const wrap=el('div',undefined,details,'table-scroll');
-      const table=el('table',undefined,wrap,'data-table');
-      const tr=el('tr',undefined,el('thead',undefined,table));
-      el('th','日期',tr);
-      for(const s of list)el('th',titles[s.product],tr);
-      const tbody=el('tbody',undefined,table);
-      for(const day of days){
-        const r=el('tr',undefined,tbody);el('td',day,r).dataset.label='日期';
-        for(let i=0;i<list.length;i++)el('td',format(values[i].get(day),first.unit),r).dataset.label=titles[list[i].product];
-      }
-    }
-    const monthly=response.products?.android?.monthly;
-    if(Array.isArray(monthly)&&monthly.length){
-      const card=section(root,'听屿 Android · 月度观测','源站提供的独立安装 ID 月活与新增记录；Drive 暂无可比月活，日活不能相加。');
-      const wrap=el('div',undefined,card,'table-scroll'),table=el('table',undefined,wrap,'data-table');
-      const headers=['月份','月活跃观测设备','新增观测设备'];
-      const h=el('tr',undefined,el('thead',undefined,table));for(const n of headers)el('th',n,h);
-      const body=el('tbody',undefined,table);
-      for(const m of monthly){const tr=el('tr',undefined,body);[m.month,format(m.mau),format(m.newDevices)].forEach((v,i)=>{el('td',v,tr).dataset.label=headers[i];});}
-    }
-  }
-  let range='7d' ,since='',until='';
+  const ranges={overview:{range:'7d',since:'',until:''},operations:{range:'7d',since:'',until:''}};
   const cache=new Map(); // short-lived operational summaries only, never feedback, credentials or mutations.
   async function getStats(ctx,module,query,force=false) {
     const key=module+'?'+query;
@@ -289,46 +245,76 @@ export function createUnifiedController({session, navigate, message, renderSuppo
   }
   async function renderDashboard(ctx,force=false) {
     const root=ctx.root;
-    const controls=section(root,'统计时间范围');
+    const controls=get('dashboard-title-actions');
+    controls.hidden=false;
     const toolbar=el('div',undefined,controls,'action-row unified-range');
-    const display=el('div',undefined,root,'view-pane');
+    const rangeState=ranges[ctx.view]||{range:'30d',since:'',until:''};
+    const display=el('div',undefined,root,'view-pane workbench-body');
     let sub=null,seq=0;
-    const query=()=>new URLSearchParams({product:ctx.product,range,...(range==='custom'?{since,until}:{})});
-    let applyCustom=null;
-    const select=el('select',undefined,toolbar);
-    select.setAttribute('aria-label','统计时间范围');
-    for(const [id,label] of [['today','今日'],['7d','近 7 天'],['30d','近 30 天'],['custom','自定义']])el('option',label,select).value=id;
-    select.value=range;
-    applyCustom=el('div',undefined,controls,'action-row unified-range');
-    const d1=el('input',undefined,applyCustom),d2=el('input',undefined,applyCustom);d1.type=d2.type='date';
-    d1.setAttribute('aria-label','开始日期');d2.setAttribute('aria-label','结束日期');d1.value=since;d2.value=until;
-    applyCustom.hidden=range!=='custom';
+    const query=()=>new URLSearchParams({product:ctx.product,range:rangeState.range,...(rangeState.range==='custom'?{since:rangeState.since,until:rangeState.until}:{})});
+    let select=null,applyCustom=null;
+    if(ctx.view==='analytics')el('span','近30日版本观测',toolbar,'muted');
+    else{
+      select=el('select',undefined,toolbar);
+      select.setAttribute('aria-label','统计时间范围');
+      for(const [id,label] of [['today','今日'],['7d','近 7 天'],['30d','近 30 天'],['90d','近 90 天'],['custom','自定义']])el('option',label,select).value=id;
+      select.value=rangeState.range;
+    }
+    const refresh=get('refresh');toolbar.append(refresh);
+    if(select){
+      applyCustom=el('div',undefined,controls,'action-row unified-range unified-custom-range');
+      const d1=el('input',undefined,applyCustom),d2=el('input',undefined,applyCustom);d1.type=d2.type='date';
+      d1.setAttribute('aria-label','开始日期');d2.setAttribute('aria-label','结束日期');d1.value=rangeState.since;d2.value=rangeState.until;
+      applyCustom.hidden=rangeState.range!=='custom';
+      select.onchange=()=>{rangeState.range=select.value;applyCustom.hidden=rangeState.range!=='custom';if(rangeState.range!=='custom')void load();};
+      button('应用日期',applyCustom,()=>{
+        if(!d1.value||!d2.value||d1.value>d2.value||Date.parse(d2.value)-Date.parse(d1.value)>89*86400000){message('请选择有效开始/结束日期（最长90天）','error');return;}
+        rangeState.since=d1.value;rangeState.until=d2.value;void load();
+      },'btn-primary');
+    }
+    function loadError(host,retry,label='统计暂时无法读取') {
+      host.replaceChildren();el('p',label,host,'muted');
+      button('重试',host,retry,'btn-secondary');
+    }
     async function load(fresh=false) {
       sub?.abort(); sub=new AbortController();
       const number=++seq,signal=sub.signal;
       const abort=()=>sub?.abort();ctx.signal.addEventListener('abort',abort,{once:true});
+      const valid=()=>!signal.aborted&&!ctx.signal.aborted&&number===seq;
       const scoped={...ctx,signal,api:(path,opt={})=>ctx.api(path,{...opt,signal})};
       const q=query();
-      display.replaceChildren();el('p','正在读取统计…',display,'muted');
+      display.replaceChildren();
+      const loading=el('p','正在读取统计…',display,'muted');
       try {
-        if(ctx.view==='overview' || ctx.view==='analytics') {
+        if(ctx.view==='overview'){
+          // The summary and trends are independent. A slow or failed chart query
+          // must not withhold the first meaningful workbench screen.
+          const trendPromise=getStats(scoped,'trends',q,fresh).then(data=>({data}),()=>({error:true}));
           const result=await getStats(scoped,'overview',q,fresh);
-          if (signal.aborted||ctx.signal.aborted||number!==seq)return;
-          display.replaceChildren();if(ctx.view==='analytics')analytics(display,result);else metrics(display,result);
-        } else {
+          if(!valid())return;
+          loading.remove();
+          const rendered=renderOverview({root:display,response:result,product:ctx.product,navigate,navigateProduct,openScoped});
+          const trend=await trendPromise;
+          if(!valid())return;
+          rendered.trendHost.replaceChildren();
+          if(trend.error)loadError(rendered.trendHost,()=>load(true),'运营趋势暂时无法读取');
+          else renderCharts({root:rendered.trendHost,response:trend.data,compact:true,product:ctx.product,signal});
+        }else if(ctx.view==='analytics'){
+          const result=await getStats(scoped,'overview',q,fresh);
+          if(!valid())return;
+          loading.remove();analytics(display,result);
+        }else{
           const result=await getStats(scoped,'trends',q,fresh);
-          if (signal.aborted||ctx.signal.aborted||number!==seq)return;
-          display.replaceChildren();trendCharts(display,result);
+          if(!valid())return;
+          loading.remove();trendDataNotice(display,result,ctx.product);
+          renderCharts({root:display,response:result,compact:false,product:ctx.product,signal});
         }
-      } catch(e){
-        if(signal.aborted||ctx.signal.aborted||number!==seq)return;
-        display.replaceChildren();el('p',e.message||'统计请求失败',display,'muted');
-        button('重试',display,()=>load(true));
-      } finally{ctx.signal.removeEventListener('abort',abort);}
+      }catch(e){
+        if(!valid())return;
+        loadError(display,()=>load(true),e.status===401?'登录已过期，请重新登录':'统计暂时无法读取');
+      }finally{ctx.signal.removeEventListener('abort',abort);}
     }
-    select.onchange=()=>{range=select.value;applyCustom.hidden=range!=='custom';if(range!=='custom')void load();};
-    button('应用日期',applyCustom,()=>{if(!d1.value||!d2.value||d1.value>d2.value||Date.parse(d2.value)-Date.parse(d1.value)>89*86400000){message('请选择有效开始/结束日期（最长90天）','error');return;}since=d1.value;until=d2.value;void load();},'btn-primary');
-    if(range==='custom'&&(!since||!until)){el('p','请选择开始日期和结束日期。',display,'muted');return;}
+    if(rangeState.range==='custom'&&(!rangeState.since||!rangeState.until)){el('p','请选择开始日期和结束日期。',display,'muted');return;}
     await load(force);
   }
   const driveView={overview:'overview',operations:'overview',analytics:'overview',feedback:'feedback',logs:'feedback',releases:'releases',publish:'releases',policy:'releases',nodes:'releases',announcements:'announcements',pro:'licenses',licenses:'licenses',devices:'devices',beta:'grants',grants:'grants'};
@@ -396,6 +382,16 @@ export const unifiedConsoleStyle = `
 .unified-bar.missing{background:repeating-linear-gradient(135deg,transparent,transparent 3px,var(--line) 3px,var(--line) 4px);opacity:.5}
 .unified-plot-ends{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px}
 .drive-embedded .view{display:grid;gap:var(--gap);min-width:0}
+
+.dashboard-title-actions{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-left:auto;min-width:0}
+.dashboard-title-actions .unified-range{margin:0;gap:6px}
+.dashboard-title-actions .unified-custom-range{flex-basis:100%;justify-content:flex-end}
+.workbench-body{gap:24px}
+.page-heading{flex-wrap:wrap;min-width:0}
+.row-top,.section-head,.dialog-head{flex-wrap:wrap}
+.row-top>*{min-width:0;overflow-wrap:anywhere}
+#view-unified dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(min-width:768px){.content{max-width:1824px;padding-inline:clamp(24px,2vw,32px)}}
 @media(max-width:767px){
  .topbar{flex-wrap:wrap;gap:4px;padding-top:6px;padding-bottom:6px}
  .topbar-left:has(.product-choice.segmented){flex:1 1 100%;min-width:0}
@@ -404,5 +400,7 @@ export const unifiedConsoleStyle = `
  .topbar-actions{margin-left:auto}
  .scoped-operation-banner{flex-wrap:wrap}
  .unified-range input{flex:1 1 105px}
+ .dashboard-title-actions{margin-left:auto;gap:4px}
+ .workbench-body{gap:20px}
 }
 `;

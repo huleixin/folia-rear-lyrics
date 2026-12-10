@@ -8,7 +8,10 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
   const button = (p,txt,fn,cls='btn-secondary') => {const n=elem(p,'button',txt,cls);n.type='button';n.onclick=fn;return n;};
   const field = (p,txt,tag,name,kind) => {const l=elem(p,'label',txt);const n=elem(l,tag);n.name=name;if(kind)n.type=kind;return n;};
   const choices = (el, opts) => {for(const [v,l] of opts){const o=elem(el,'option',l);o.value=v;}};
-  const badge = (p,id) => {const b=elem(p,'span',names[id],'badge');b.dataset.product=id;return b;};
+  const badge = (p,id) => {const b=elem(p,'span',names[id],'badge product-badge product-'+id);b.dataset.product=id;return b;};
+  const states = s => statuses[s]||'其他状态';
+  const caseType = s => types[s]||'其他类型';
+  const stateTag = s=>['fixed','resolved','closed','ignored'].includes(s)?'badge badge-ok':['pending','open','verification','triaged','investigating'].includes(s)?'badge badge-warn':'badge';
   const display = v => v==null || v===''?'未提供':String(v);
   const timestamp = v => {if(!v)return '未提供';const dt=new Date(v);return Number.isNaN(dt.getTime())?'未提供':dt.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});};
   function card(parent){return elem(parent,'section',null,'card');}
@@ -21,7 +24,7 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
   }
   const logs=view==='logs', module=logs?'diagnostics':'feedback';
   const header=card(root);elem(header,'h2',logs?'性能与诊断':'用户反馈');
-  elem(header,'p',logs?'仅列出附带原始报告的工单；报告数量不等于异常次数。':'两端工单统一排序；处理记录始终写回工单所属产品。','muted');
+  if(logs)elem(header,'p','报告数不代表故障次数。','muted');
   const form=elem(header,'form',null,'form-grid');
   const q=field(form,'关键词','input','q','search');q.placeholder='反馈编号或描述';q.maxLength=100;
   const state=field(form,'处理状态','select','status');choices(state,[['','全部状态'],['open','待处理'],['processing','处理中'],['closed','已结束']]);
@@ -57,10 +60,10 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
       if(!rows.length)elem(box,'p',result.partial?'已返回的数据中没有匹配记录；不可用来源未计入。':'没有符合条件的记录。','muted');
       for(const r of rows){
         const row=elem(box,'article',null,'row-item');const top=elem(row,'div',null,'row-top');badge(top,r.product);
-        elem(top,'strong',r.id);elem(top,'span',statuses[r.status]||display(r.status),'badge');
+        elem(top,'strong',caseType(r.category));elem(top,'span',states(r.status),stateTag(r.status));
         elem(row,'p',r.description||'未填写描述');
-        elem(row,'p',[types[r.category]||display(r.category),(r.versionName||r.versionCode!=null)?'版本 '+[r.versionName,r.versionCode].filter(x=>x!=null&&x!=='').join(' / '):'版本未提供',r.deviceModel||'',timestamp(r.createdAt)].filter(Boolean).join(' · '),'muted');
-        button(row,logs?'查看报告详情':'查看并处理',()=>show(r));
+        elem(row,'p',[(r.versionName||r.versionCode!=null)?'版本 '+[r.versionName,r.versionCode].filter(x=>x!=null&&x!=='').join(' / '):'版本未提供',r.deviceModel||'',timestamp(r.createdAt)].filter(Boolean).join(' · '),'muted');
+        const footer=elem(row,'div',null,'row-top');elem(footer,'small',r.id,'muted');button(footer,logs?'查看报告详情':'查看并处理',()=>show(r));
       }
       if(logs)renderTrend(result);
       const prev=button(pager,'上一页',()=>{--page;return load();});prev.disabled=page<=1;elem(pager,'span','第 '+page+' 页');
@@ -70,8 +73,12 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
   }
   function renderTrend(result){
     const series=result.trend;if(!Array.isArray(series)||!series.length)return;
-    const d=elem(trend,'details',null,'card');elem(d,'summary','附报告工单趋势');elem(d,'p','按日期统计，不根据单页记录推算。','muted');
-    for(const v of series)elem(d,'p',String(v.date||v.day||'')+'　'+Object.entries(names).filter(([p])=>product==='all'||product===p).map(([p,n])=>n+'：'+display(v[p])).join(' · '),'muted');
+    const d=elem(trend,'details',null,'card');elem(d,'summary','附报告工单趋势');
+    const table=elem(d,'table',null,'data-table');table.style.tableLayout='fixed';table.style.width='100%';
+    const columns=Object.entries(names).filter(([p])=>product==='all'||p===product);
+    const head=elem(elem(table,'thead'),'tr');elem(head,'th','日期');for(const [p,n] of columns)elem(head,'th',n.replace('听屿 ',''));
+    const tbody=elem(table,'tbody');
+    for(const v of series){const row=elem(tbody,'tr');elem(row,'td',String(v.date||v.day||''));for(const [p] of columns)elem(row,'td',v[p]==null?'未提供':Number(v[p]).toLocaleString('zh-CN')+' 条');}
   }
   async function show(row){
     if(signal.aborted || !Object.prototype.hasOwnProperty.call(names,row.product) || (product!=='all'&&row.product!==product))return;
@@ -85,9 +92,9 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
     try{
       const r=await api(base,{signal:abort.signal});if(!active())return;if(r?.id!==id)throw Error();
       body.replaceChildren();elem(body,'p',r.description||'未填写描述');if(r.steps){elem(body,'h3','复现步骤');elem(body,'p',r.steps);}
-      elem(body,'p',[types[r.category]||r.category,statuses[r.status]||r.status,r.version||row.versionName,r.version_code!=null?'版本码 '+r.version_code:null,r.model,r.os&&'Android '+r.os,r.channel].filter(Boolean).join(' · '),'muted');
+      elem(body,'p',[caseType(r.category),states(r.status),r.version||row.versionName,r.version_code!=null?'版本码 '+r.version_code:null,r.model,r.os&&'Android '+r.os,({stable:'正式版',private_beta:'私有内测',testing:'公开测试'})[r.channel]||null].filter(Boolean).join(' · '),'muted');
       if(r.metadata){const d=elem(body,'details');elem(d,'summary','设备与环境元数据');let v=r.metadata;try{if(typeof v==='string')v=JSON.parse(v);}catch{}elem(d,'pre',typeof v==='string'?v:JSON.stringify(v,null,2));}
-      if(r.history?.length){const h=elem(body,'details');elem(h,'summary','处理记录（'+r.history.length+'）');for(const v of r.history)elem(h,'p',[timestamp(v.at),statuses[v.status]||v.status,v.git_commit,v.note].filter(Boolean).join(' · '));}
+      if(r.history?.length){const h=elem(body,'details');elem(h,'summary','处理记录（'+r.history.length+'）');for(const v of r.history)elem(h,'p',[timestamp(v.at),states(v.status),v.git_commit,v.note].filter(Boolean).join(' · '));}
       if(row.hasLog||r.log_bytes||r.log_size){const a=elem(body,'div',null,'action-row'); const b=button(a,'查看原始报告',async()=>{b.disabled=true;try{const data=await api(base+'/log',{signal:abort.signal});if(active())elem(body,'pre',JSON.stringify(data,null,2));}catch{if(active()){b.disabled=false;info.textContent='报告未读取，请重试。';}}});
         const link=elem(a,'a','下载原始报告','btn-secondary');link.href=base+'/log';link.download=id+'.json';}
       const info=elem(body,'p',null,'muted');info.setAttribute('role','status');
@@ -96,7 +103,7 @@ export async function renderUnifiedSupport({root, view, product, signal, api, op
         try{management=await api(base+'/management',{signal:abort.signal});if(!active())return;
           if(!management||management.id!==id)throw Error();
           if(management.history?.length){const d=elem(body,'details');elem(d,'summary','内部处理记录（'+management.history.length+'）');
-            for(const v of management.history)elem(d,'p',[timestamp(v.createdAt),statuses[v.status]||v.status,v.note].filter(Boolean).join(' · '));}
+            for(const v of management.history)elem(d,'p',[timestamp(v.createdAt),states(v.status),v.note].filter(Boolean).join(' · '));}
         }catch{if(!active())return;management=null;info.textContent='此工单的处理记录暂不可用；仍可查看工单及原始报告。';}
       }
       const canWrite=role==='admin'&&(row.product==='android'||management!=null);

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { adminStyle } from '../src/ui.mjs';
+import { renderUnifiedManagement } from '../src/unified-ui-management.mjs';
 import { renderUnifiedSupport } from '../src/unified-ui-support.mjs';
 // Isolated browser contract test. All request/response values below are synthetic.
 const b=await chromium.launch({headless:true,executablePath:chromium.executablePath()});
 try{
- for(const [width,theme] of [[360,'dark'],[390,'light'],[1360,'dark']]){
+ for(const [width,theme] of [[360,'dark'],[390,'light'],[1440,'dark'],[1920,'light']]){
   const p=await b.newPage({viewport:{width,height:800}});p.setDefaultTimeout(3500);
   await p.route('**/*',r=>r.abort());
   await p.setContent('<meta name="viewport" content="width=device-width"><main class="content" id="root"></main>');
@@ -48,8 +49,20 @@ try{
   await p.locator('article').first().getByRole('button').click();await dialog.getByLabel('处理状态').selectOption('verification');
   await click('保存到听屿 Android');
   const aw=await p.evaluate(()=>calls.filter(c=>c.method==='PATCH').at(-1));assert.equal(aw.path,'/api/admin/feedback/TY-test');assert.equal(aw.headers['X-Tingyu-Product'],'android');assert.equal(JSON.parse(aw.body).status,'verification');
-  await p.evaluate(()=>start('android','logs','reader'));await p.getByText('附报告工单趋势').click();assert.match(await p.locator('main').innerText(),/Android：0/);assert.equal(await p.locator('article').count(),1);
-  await click('查看报告详情');assert.equal(await p.getByRole('dialog').locator('form').count(),0);await p.evaluate(()=>controller.abort());assert.equal(await p.getByRole('dialog').count(),0);
+  await p.evaluate(()=>start('android','logs','reader'));await p.getByText('附报告工单趋势').click();assert.equal(await p.locator('main table tbody td').nth(1).textContent(),'0 条');assert.equal(await p.locator('article').count(),1);
+  await click('查看报告详情');assert.equal(await p.getByRole('dialog').locator('form').count(),0);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.evaluate(()=>controller.abort());assert.equal(await p.getByRole('dialog').count(),0);
+  await p.addScriptTag({content:'window.renderManagement='+renderUnifiedManagement.toString()});
+  await p.evaluate(async()=>{
+    const root=document.querySelector('main');window.controller=new AbortController();
+    await renderManagement({root,product:'all',view:'releases',role:'admin',signal:controller.signal,openScoped:()=>{},api:async()=>({product:'all',items:[{product:'android',id:'apk-example',versionName:'1.5.311',versionCode:527,channel:'stable',status:'published',apkSizeBytes:62922029},{product:'drive',id:'apk-drive',versionName:'0.5.20',versionCode:44,channel:'private_beta',status:'draft',apkSizeBytes:0}],total:2,pageSize:20,products:{android:{status:'ok',channels:{stable:{versionName:'1.5.311',versionCode:527}}},drive:{status:'ok'}}})})
+  });
+  assert.match(await p.locator('main').innerText(),/60.01 MB/);assert.match(await p.locator('main').innerText(),/0 B/);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await p.evaluate(async()=>{
+    await renderManagement({root:document.querySelector('main'),product:'all',view:'pro',role:'admin',signal:controller.signal,openScoped:()=>{},api:async()=>({product:'all',items:[{product:'android',id:'fixture',kind:'rear_quality_lifetime',status:'active',normalizedStatus:'unused',activatedCount:0},{product:'drive',id:'fixture-drive',kind:'limited',status:'active',normalizedStatus:'used',activatedCount:1}],total:2,pageSize:20,products:{android:{status:'ok'},drive:{status:'ok'}}})});
+  });
+  assert.match(await p.locator('main').innerText(),/画质永久卡/);assert.match(await p.locator('main').innerText(),/限时授权/);assert.equal(await p.locator('main article .badge').getByText('未使用').count(),1);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await p.close();console.log('PASS support UI '+width+'px '+theme+' / merged read, filtering, stale response, two routed writes, diagnostic detail, read-only role');
  }
 }finally{await b.close();}

@@ -12,16 +12,19 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
   function btn(parent,label,action,cls='btn-secondary') {const n=el(parent,'button',label,cls);n.type='button';n.addEventListener('click',action);return n}
   function flex(parent){const n=el(parent,'div',null,'actions');Object.assign(n.style,{display:'flex',gap:'8px',flexWrap:'wrap',alignItems:'center'});return n}
   function target(p,id){if(!signal.aborted&&sources.includes(p))openScoped(p,id)}
-  function tag(parent,p){const n=el(parent,'span',names[p],'badge');n.dataset.product=p;return n}
+  function tag(parent,p){const n=el(parent,'span',names[p],'badge product-badge product-'+p);n.dataset.product=p;return n}
   const fmtDate=v=>{const m=typeof v==='number'?v:Date.parse(v);return Number.isFinite(m)&&m>0?new Date(m).toLocaleString('zh-CN',{hour12:false}):'未记录'};
   const statuses={draft:'草稿',active:'有效',published:'已发布',scheduled:'定时生效',withdrawn:'已撤回',expired:'已过期',disabled:'已停用',revoked:'已撤销',redeemed:'已兑换',unused:'未使用',used:'已使用',invalid:'失效',ready:'待发布',verified:'已验证',pending:'待审核',reviewed:'已审核',approved:'已批准',rejected:'已拒绝',archived:'已归档',failed:'失败',candidate:'候选',testing:'公开测试'};
   const channels={all:'全部用户',public:'公开',stable:'正式版',private_beta:'私有内测',testing:'公开测试',version_range:'指定版本',specific_beta_devices:'指定内测设备'};
-  const translate=(dict,key)=>Object.prototype.hasOwnProperty.call(dict,key)?dict[key]:String(key??'未记录');
+  const kinds={notice:'普通公告',update:'版本更新',maintenance:'维护公告',activity:'活动公告',warning:'重要提醒',trial:'音效试用',monthly:'音效月卡',yearly:'音效年卡',lifetime:'音效永久卡',ai_topup:'AI 次数卡',internal_test:'内部测试卡',hifi_trial:'Hi-Fi 试用',hifi_monthly:'Hi-Fi 月卡',hifi_yearly:'Hi-Fi 年卡',hifi_lifetime:'Hi-Fi 永久卡',full_trial:'全功能试用',full_monthly:'全功能月卡',full_yearly:'全功能年卡',full_lifetime:'全功能永久卡',rear_quality_lifetime:'画质永久卡',permanent:'永久授权',limited:'限时授权',beta:'内测授权'};
+  const translate=(dict,key)=>Object.prototype.hasOwnProperty.call(dict,key)?dict[key]:key?'其他（未识别）':'未记录';
+  const formatSize=value=>{if(value==null||!Number.isFinite(Number(value))||Number(value)<0)return '未记录';const n=Number(value);return n>=1048576?(n/1048576).toLocaleString('zh-CN',{maximumFractionDigits:2})+' MB':n>=1024?(n/1024).toLocaleString('zh-CN',{maximumFractionDigits:1})+' KB':n.toLocaleString('zh-CN')+' B'};
+  const stateClass=s=>['active','published','redeemed','used','verified','approved'].includes(s)?'badge badge-ok':['failed','rejected','revoked','invalid','disabled'].includes(s)?'badge badge-danger':['draft','scheduled','pending','ready','candidate'].includes(s)?'badge badge-warn':'badge';
   function skip(){return signal.aborted}
   if(skip())return;root.replaceChildren();
   const area=el(root,'section',null,'card');area.style.minWidth='0';
   el(area,'h2',ann?'公告管理':cards?'卡密与权益':releases?'版本与发布':'内测授权');
-  el(area,'p',ann?'每条公告保留原产品的生效范围、发布时间和展示规则。':cards?'卡密和授权只属于指定产品，不跨产品兑换或合并。':releases?'版本号、使用率与发布渠道按产品分别计算。上传和发布必须指定目标产品。网页登记、上传草稿、审核；最终发布必须通过本机 CLI 核验实际 APK 包名、签名、版本及 SHA-256。':'内测授权按产品管理，互不通用。','muted');
+  el(area,'p',ann?'每条公告保留原产品的生效范围、发布时间和展示规则。':cards?'卡密和授权只属于指定产品，不跨产品兑换或合并。':releases?'版本号、使用率与发布渠道按产品分别计算。上传和发布必须指定目标产品。最终发布须经本机安装包核验。':'内测授权按产品管理，互不通用。','muted');
   const actionbar=flex(area);
   function scopedId(p){
     if(ann)return 'announcements';
@@ -45,7 +48,7 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
   const statusOpts=ann?['draft','published','active','scheduled','withdrawn','expired']:cards?['unused','used','invalid','expired','disabled','redeemed','active','revoked']:['draft','candidate','pending','reviewed','approved','ready','verified','published','withdrawn','rejected','archived','failed'];
   field('status','状态',[['','全部状态'],...statusOpts.map(k=>[k,statuses[k]])]);
   if(releases)field('channel','渠道',[['','全部渠道'],...['stable','private_beta','testing'].map(k=>[k,channels[k]])]);
-  if(cards)field('kind','权益类型').placeholder='输入权益类型';
+  if(cards)field('kind','权益类型',[['','全部权益'],...Object.entries(kinds).filter(([k])=>!['notice','update','maintenance','activity','warning'].includes(k)&&(product==='all'||(product==='drive'?['permanent','limited','beta'].includes(k):!['permanent','limited','beta'].includes(k))))]);
   field(releases?'from':'since','开始日期',null,'date');field(releases?'to':'until','结束日期',null,'date');
   const search=el(filters,'button','应用筛选','btn-primary');search.type='submit';
   btn(filters,'清除',()=>{filters.reset();applied={};load(1)});
@@ -54,8 +57,8 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
   const chosen=new Map();const success=new Set();let cycle=0,controller=null,applied={},page=1,publishing=false;
   signal.addEventListener('abort',()=>{controller?.abort();chosen.clear();success.clear()},{once:true});
   function key(r){return r.product+':'+r.id}
-  function label(r){return String(r.title||r.versionName||r.codeHint||r.kind||'未命名记录')}
-  const selectable=r=>ann&&(role==null||role==='admin')&&r.status==='draft'&&/^[a-zA-Z0-9_-]{4,80}$/.test(r.id)&&sources.includes(r.product);
+  function label(r){return String(r.title||r.versionName||r.codeHint||(r.kind&&translate(kinds,r.kind))||'未命名记录')}
+  const selectable=r=>ann&&(role==='admin'||role==null)&&r.status==='draft'&&/^[a-zA-Z0-9_-]{4,80}$/.test(r.id)&&sources.includes(r.product);
   const batch=ann?el(area,'section'):null;
   function batchView(){
     if(!batch||skip())return;batch.replaceChildren();if(!chosen.size)return;
@@ -101,9 +104,9 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
     for(const [k,v] of pairs){if(v==null||v==='')continue;el(dl,'dt',k,'muted');const dd=el(dl,'dd',v);dd.style.margin='0';dd.style.overflowWrap='anywhere'}
   }
   function paint(data){
-    const per=data.products||{};const omissions=sources.filter(p=>per[p]&&per[p].status!=='ok'&&per[p].status!=='available'&&per[p].status!=='success');
-    msg.textContent=data.partial||omissions.length?'部分数据不可用：'+(omissions.map(p=>names[p]+'（'+(per[p].status==='unsupported'?'未接入':'未能获取')+'）').join('、')||'请稍后重试')+'。下面仅显示已返回的记录。':'';
-    if(releases){el(active,'h3','当前渠道版本');const grid=el(active,'div',null,'kpi-grid');for(const p of sources){const card=el(grid,'article',null,'kpi-card');tag(card,p);const ch=per[p]?.channels;
+    const per=data.products||{};const omissions=sources.filter(p=>!per[p]||!['ok','available','success'].includes(per[p].status));
+    msg.textContent=data.partial||omissions.length?'部分数据不可用：'+(omissions.map(p=>names[p]+'（'+(per[p]?.status==='unsupported'?'未接入':'未能获取')+'）').join('、')||'请稍后重试')+'。下面仅显示已返回的记录。':'';
+    if(releases){el(active,'h3','当前渠道版本');const grid=el(active,'div',null,'kpi-grid kpi-grid-2');for(const p of sources){const card=el(grid,'article',null,'kpi-card');tag(card,p);const ch=per[p]?.channels;
       if(!ch){el(card,'p','渠道状态未提供','muted');continue}
       for(const c of (p==='android'?['stable','private_beta','testing']:['stable','private_beta'])){const v=ch[c];el(card,'p',channels[c]+'：'+(v?[v.versionName,v.versionCode!=null?'('+v.versionCode+')':'',v.updateEnabled===false?' · 未启用更新':''].join(' '):'未提供'))}
     }}
@@ -111,11 +114,14 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
     if(!rows.length)el(list,'p',data.partial?'可用来源没有匹配记录。':'没有匹配记录。','muted');
     for(const r of rows){
       const row=el(list,'article');Object.assign(row.style,{borderBottom:'1px solid var(--line)',paddingBlock:'12px',overflowWrap:'anywhere'});
-      const head=flex(row);tag(head,r.product);el(head,'strong',label(r));el(head,'span',translate(statuses,r.status),'badge');
-      if(releases)facts(row,[['版本号',r.versionCode],['渠道',translate(channels,r.channel)],['发布时间',r.publishedAt?fmtDate(r.publishedAt):'尚未发布'],['创建时间',fmtDate(r.createdAt)],['APK 大小',r.apkSizeBytes!=null?Number(r.apkSizeBytes).toLocaleString('zh-CN')+' 字节':null],['下载渠道',Array.isArray(r.downloadChannels)&&r.downloadChannels.length?r.downloadChannels.join('、'):'未提供'],['更新要求',typeof r.forceUpdate==='boolean'?(r.forceUpdate?'强制':'可选'):null]]);
-      else if(ann)facts(row,[['发布范围',translate(channels,r.channel||r.scope)],['类型',r.kind],['更新时间',fmtDate(r.updatedAt)],['开始时间',(r.startsAt??r.startsAtEpochMs)?fmtDate(r.startsAt??r.startsAtEpochMs):null],['结束时间',(r.endsAt??r.endsAtEpochMs)?fmtDate(r.endsAt??r.endsAtEpochMs):null]]);
-      else facts(row,[['权益类型',r.kind],['卡号提示',r.codeHint],['激活记录',r.activatedCount],['创建时间',fmtDate(r.createdAt)]]);
-      if(ann&&r.body){const text=el(row,'p',String(r.body).slice(0,200));text.style.whiteSpace='pre-wrap'}
+      const head=flex(row);tag(head,r.product);el(head,'strong',label(r));el(head,'span',translate(statuses,cards?(r.normalizedStatus||r.status):r.status),stateClass(cards?(r.normalizedStatus||r.status):r.status));
+      if(releases)facts(row,[['版本号',r.versionCode],['渠道',translate(channels,r.channel)],['发布时间',r.publishedAt?fmtDate(r.publishedAt):'尚未发布'],['创建时间',fmtDate(r.createdAt)],['APK 大小',formatSize(r.apkSizeBytes)],['下载渠道',Array.isArray(r.downloadChannels)&&r.downloadChannels.length?r.downloadChannels.join('、'):'未提供'],['更新要求',typeof r.forceUpdate==='boolean'?(r.forceUpdate?'强制':'可选'):null]]);
+      else if(ann)facts(row,[['发布范围',translate(channels,r.channel||r.scope)],['类型',translate(kinds,r.kind)],['更新时间',fmtDate(r.updatedAt)],['开始时间',(r.startsAt??r.startsAtEpochMs)?fmtDate(r.startsAt??r.startsAtEpochMs):null],['结束时间',(r.endsAt??r.endsAtEpochMs)?fmtDate(r.endsAt??r.endsAtEpochMs):null]]);
+      else facts(row,[['权益类型',translate(kinds,r.kind)],['卡号提示',r.codeHint],['激活记录',r.activatedCount],['创建时间',fmtDate(r.createdAt)]]);
+      if(ann&&r.body){const text=el(row,'p',String(r.body).slice(0,200)+(String(r.body).length>200?'…':''));text.style.whiteSpace='pre-wrap'}
+      const detail=el(row,'details');el(detail,'summary','记录详情');if(ann&&r.body){const body=el(detail,'p',r.body);body.style.whiteSpace='pre-wrap'}
+      facts(detail,[['记录编号',r.id],['原始状态',r.status],['原始类型',r.kind],['原始文件大小',releases&&r.apkSizeBytes!=null?Number(r.apkSizeBytes).toLocaleString('zh-CN')+' 字节':null]]);
+      btn(detail,names[r.product]+' · 管理详情',()=>target(r.product,scopedId(r.product)));
       if(selectable(r)){const l=el(row,'label');const cb=el(l,'input');cb.type='checkbox';cb.checked=key(chosen.get(r.product)||{})===key(r);cb.disabled=publishing||success.has(key(r));l.append(doc.createTextNode(' 选择 '+names[r.product]+' 草稿'));cb.onchange=()=>{
         if(publishing)return;if(cb.checked)chosen.set(r.product,{...r});else chosen.delete(r.product);for(const other of list.querySelectorAll('input[type=checkbox]'))if(other!==cb&&other.dataset.source===r.product)other.checked=false;batchView()
       };cb.dataset.source=r.product}

@@ -19,6 +19,9 @@ const android=fixture(),drive=driveFixture();
 if(!drive.sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='drive_feedback_admin_history'").get()){
   drive.sql.exec(await readFile(resolve(driveRoot,'migrations/0021_drive_feedback_admin_history.sql'),'utf8'));
 }
+if(!drive.sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='drive_telemetry_devices'").get()){
+  drive.sql.exec(await readFile(resolve(driveRoot,'migrations/0022_drive_telemetry.sql'),'utf8'));
+}
 const owner='isolated-test-console-owner';
 android.env.CONSOLE_OWNER_VERIFIER=await hash(owner);
 android.env.DRIVE_CONSOLE={fetch:req=>driveConsoleRequest(req,drive.env,driveLicenseRoute,driveProductRoute)};
@@ -26,6 +29,13 @@ let broken=false;
 const binding=android.env.DRIVE_CONSOLE.fetch;
 android.env.DRIVE_CONSOLE.fetch=req=>broken?Promise.resolve(Response.json({error:'fixture_unavailable'},{status:503})):binding(req);
 const now=Date.now();
+// Isolated opted-in telemetry fixtures, not recovered or fabricated production history.
+const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+const observed='synthetic-drive-observed-install';
+drive.sql.prepare('INSERT INTO drive_telemetry_devices(install_hash,first_seen_at,first_day,last_seen_at,version_name,version_code,channel) VALUES(?,?,?,?,?,?,?)').run(observed,now,day,now,'0.0.TEST',902,'private_beta');
+drive.sql.prepare('INSERT INTO drive_telemetry_daily(install_hash,day,first_seen_at,last_seen_at,version_name,version_code,channel,foreground,playing) VALUES(?,?,?,?,?,?,?,?,?)').run(observed,day,now,now,'0.0.TEST',902,'private_beta',1,1);
+drive.sql.prepare('INSERT INTO drive_telemetry_listening_daily(install_hash,day,seconds,plays,updated_at) VALUES(?,?,?,?,?)').run(observed,day,3600,2,now);
+
 const ty='TY-e8575ade-3b2b-401b-bcab-063c5c451003',dr='DR-af964bf2-adf9-4ca8-859c-45738ea2bb42';
 android.sql.prepare(`INSERT INTO feedback(id,created_at,expires_at,idempotency_hash,status_hash,payload_hash,category,version,version_code,git_commit,model,os,severity,issue_id,description,steps,metadata,log_key,log_hash,log_bytes,phase,updated_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(ty,now-1000,now+86400000,'fixture-id','fixture-status','fixture-payload','playback','1.5.TEST',901,'fixture-commit','fixture-phone','14','low','fixture-issue','Android 本地合成反馈','点击播放','{}','',null,0,'ready',now);
@@ -55,10 +65,22 @@ try {
  await page.goto(origin+'/admin');
  await page.locator('#token').fill(owner);
  await page.getByRole('button',{name:'登录',exact:true}).click();
- await page.locator('#view-unified .unified-kpis').waitFor();
+ await page.locator('#view-unified .workbench-core-grid').waitFor();
  assert.equal(await page.locator('[data-console-product=all]').getAttribute('aria-pressed'),'true');
- const metric=page.locator('#view-unified .kpi-card').filter({has:page.getByText('待处理反馈',{exact:true})});
+ const metric=page.locator('#view-unified .workbench-action-card').filter({has:page.getByText('待处理用户反馈',{exact:true})});
  assert.match(await metric.innerText(),/2 条/);
+ // Product-specific link must apply the actual global scope rather than quietly
+ // opening all data again. Drive's genuine new metrics come only from its own DB.
+ await page.locator('#view-unified .workbench-product[data-product=drive]').first().getByRole('button',{name:'详细运营统计',exact:true}).click();
+ assert.equal(await page.locator('[data-console-product=drive]').getAttribute('aria-pressed'),'true');
+ await page.locator('#view-unified .unified-chart').first().waitFor();
+ await page.locator('.nav-item[data-view=overview]').click();
+ await page.locator('#view-unified .workbench-core-grid').waitFor();
+ assert.match(await page.locator('#view-unified [data-metric=dauToday]').innerText(),/1\s*台/);
+ assert.match(await page.locator('#view-unified [data-metric=cumulativePlays]').innerText(),/2\s*次/);
+ await page.locator('[data-console-product=all]').click();
+ await page.locator('#view-unified .workbench-core-grid').waitFor();
+
  // Filter real server-side rows and save actual Drive handling note on its own SQLite.
  await page.locator('.nav-item[data-view=feedback]').click();
  await page.getByText('Drive 本地合成反馈',{exact:true}).waitFor();
@@ -107,7 +129,7 @@ try {
  await page.locator('#view-unified').getByText('0.0.901-test',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- console.log('PASS actual two Worker integration: owner login, real SQLite sum, merged/filter feedback, Drive-only note/status audited, partial fault retains Android, Drive draft only and unified listing, browser publish blocked');
+ console.log('PASS actual two Worker integration: owner login, real SQLite sum, independent Drive opt-in telemetry + product-scoped trend link, merged/filter feedback, Drive-only note/status audited, partial fault retains Android, Drive draft only and unified listing, browser publish blocked');
  await ctx.close();
 }finally{
  await browser?.close();await new Promise(r=>server.close(r));globalThis.fetch=originalFetch;android.sql.close();drive.sql.close();
