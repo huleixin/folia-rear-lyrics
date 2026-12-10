@@ -36,6 +36,11 @@ class ProRecoveryClientTest {
                     .put("entitlement", JSONObject().put("accountId", "fixture-account").put("tier", "pro")
                         .put("isPro", true).put("isLifetime", true).put("hifiProActive", true).put("hifiIsLifetime", true)
                         .put("rearQualitySource", "legacy_sound_pro").put("paidAiCallsRemaining", 4).put("aiCallsRemaining", 4))
+            } else if (req.url.encodedPath == "/api/pro/unbind") {
+                val buffer = Buffer(); req.body!!.writeTo(buffer)
+                assertEquals(200L, JSONObject(buffer.readUtf8()).optLong("expectedRecoveryRevision"))
+                assertTrue(!req.header("X-Pro-Signature").isNullOrBlank())
+                409 to JSONObject().put("ok", false).put("code", "recovery_conflict")
             } else 200 to JSONObject().put("ok", true).put("remoteEnabled", false).put("entitled", false)
             Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(http).message("fixture")
                 .body(response.toString().toResponseBody("application/json".toMediaType())).build()
@@ -55,6 +60,8 @@ class ProRecoveryClientTest {
         assertTrue(recovered.hasRearQuality())
         assertEquals(200L, recovered.recoveryRevision)
         assertEquals("TYR-SYNTHETIC-NEW", result.optString("recoveryCode"))
+        assertFalse(manager.unbindCurrentDevice(expectedRecoveryRevision = 200L).optBoolean("ok"))
+        assertTrue(store.loadEntitlement().isCurrentlyPro())
         // JVM lacks a real AndroidKeyStore. It must not create a plaintext recovery cache.
         val prefs = context.getSharedPreferences("tingyu_pro_entitlement_v1" + BetaShop.storageSuffix, Context.MODE_PRIVATE)
         assertFalse(prefs.all.values.any { it.toString().contains("TYR-SYNTHETIC-") })

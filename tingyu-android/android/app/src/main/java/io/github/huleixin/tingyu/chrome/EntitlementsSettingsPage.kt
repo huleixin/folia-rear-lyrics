@@ -334,6 +334,8 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
             }, onGoRedeem = { purchaseId = null; redeemFocus = true })
         }
         if (accountAction.isNotBlank()) {
+            // Bind the user's saved-code acknowledgement to the revision shown when the dialog opens.
+            val confirmedRecoveryRevision = remember(accountAction) { account.recoveryRevision }
             EntitlementAccountDialog(accountAction, account.deviceToken.isNotBlank(),
                 busy = busy, error = notice.takeIf { isError }.orEmpty(), knownRecovery = recovery.isNotBlank(),
                 onCopyRecovery = { if (recovery.isNotBlank()) copyRecoveryCode(context, recovery) },
@@ -343,7 +345,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                     perform({
                         when (action) {
                             "reset" -> manager.resetRecoveryCode()
-                            "unbind" -> manager.unbindCurrentDevice()
+                            "unbind" -> manager.unbindCurrentDevice(expectedRecoveryRevision = confirmedRecoveryRevision)
                             else -> manager.recoverAccount(input)
                         }
                     }, accountOperation = true) { reply ->

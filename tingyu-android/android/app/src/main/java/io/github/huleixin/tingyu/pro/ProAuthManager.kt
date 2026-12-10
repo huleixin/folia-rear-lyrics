@@ -214,9 +214,13 @@ class ProAuthManager(
 
     suspend fun unbindCurrentDevice(
         baseUrls: List<String> = entitlementOrigins,
+        expectedRecoveryRevision: Long? = null,
     ): JSONObject = withContext(Dispatchers.IO) {
         sharedAiLock.withLock {
-            val res = postSigned("/api/pro/unbind", JSONObject(), baseUrls)
+            val payload = JSONObject()
+            val revision = expectedRecoveryRevision ?: store.loadEntitlement().recoveryRevision
+            if (revision > 0L) payload.put("expectedRecoveryRevision", revision)
+            val res = postSigned("/api/pro/unbind", payload, baseUrls)
             if (res.optBoolean("ok", false)) {
                 val epoch = authEpoch.incrementAndGet()
                 store.clearDeviceBinding()
