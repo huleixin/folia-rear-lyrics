@@ -61,7 +61,7 @@ test('scoped dashboard reuses telemetry caches, never writes D1, and keeps filte
   const l=f.sql.prepare('INSERT INTO telemetry_listening_devices(device_hash,day,effective_seconds,valid_plays,updated_at) VALUES(?,?,?,?,?)');
   for(let i=0;i<100;i++){d.run('fixture-'+i,'1.5.311',527,now,today,now,today);dd.run('fixture-'+i,today,1,527);l.run('fixture-'+i,today,120,3,now);}
   const auth=await signed({kind:'session',role:'admin',scope:'android+drive',exp:now+60000},f.env.FEEDBACK_ADMIN_TOKEN);
-  let calls=0; f.env.DRIVE_CONSOLE={async fetch(){calls++;return Response.json({status:'ok',metrics:{},series:[]})}};
+  let calls=0,driveFresh=false; f.env.DRIVE_CONSOLE={async fetch(request){calls++;driveFresh=new URL(request.url).searchParams.get('fresh')==='1';return Response.json({status:'ok',metrics:{},series:[]})}};
   let r2get=0,r2put=0;const get=f.bucket.get.bind(f.bucket),put=f.bucket.put.bind(f.bucket);f.bucket.get=async(...a)=>{r2get++;return get(...a)};f.bucket.put=async(...a)=>{r2put++;return put(...a)};
   const snapshots=[];const getRequest=async(module,scope,role='admin',extra='')=>{
     f.env.DB.queries.length=0;calls=0;r2get=0;r2put=0;const before=f.sql.prepare('SELECT total_changes() AS n').get().n;
@@ -77,6 +77,7 @@ test('scoped dashboard reuses telemetry caches, never writes D1, and keeps filte
   const drive=await getRequest('overview','drive');assert.equal(drive.row.driveForwards,1);assert.equal(drive.row.sql,0);
   const read=await getRequest('overview','android','read');assert.equal(read.body.products.android.metrics.activatedCards.value,null);assert.equal(read.row.sql,1);
   const trend=await getRequest('trends','all');assert.equal(trend.row.sql,0);assert.equal(trend.row.driveForwards,1);
+  const selective=await getRequest('trends','all','admin','&freshDrive=1');assert.equal(selective.row.sql,0);assert.equal(driveFresh,true);
   await getRequest('trends','android','admin','&range=today');
   await getRequest('feedback','all','admin','&status=open');
   await getRequest('feedback','android','admin','&status=closed');

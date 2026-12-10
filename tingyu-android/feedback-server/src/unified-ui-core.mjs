@@ -6,7 +6,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
   const management = new Set(['releases','announcements','pro','publish','policy','nodes','audit','beta','licenses','devices']);
   const support = new Set(['feedback','logs','issues']);
   const dashboard = new Set(['overview','operations','analytics']);
-  let product = 'all', route = null, controller = null, activeRoot = null;
+  let product = 'all', route = null, controller = null, activeRoot = null, explicitDashboardRefresh = false;
   const access = Boolean(session.driveAccess);
   try {
     const saved = sessionStorage.getItem('ty_console_product');
@@ -232,18 +232,21 @@ export function createUnifiedController({session, navigate, message, renderSuppo
   }
   const ranges={overview:{range:'7d',since:'',until:''},operations:{range:'7d',since:'',until:''}};
   const cache=new Map(); // short-lived operational summaries only, never feedback, credentials or mutations.
-  async function getStats(ctx,module,query,force=false) {
+  async function getStats(ctx,module,query,force=false,{serverFresh=false,freshDrive=false}={}) {
     const key=module+'?'+query;
     const old=cache.get(key);
     if (!force && old && Date.now()-old.at<15000) return old.data;
-    const data=await ctx.api('unified/'+key);
+    const params=new URLSearchParams(query);
+    if(serverFresh)params.set('fresh','1');
+    else if(freshDrive)params.set('freshDrive','1');
+    const data=await ctx.api('unified/'+module+'?'+params);
     if (!ctx.signal.aborted && !data.partial) {
       if(cache.size>=12)cache.delete(cache.keys().next().value);
       cache.set(key,{at:Date.now(),data});
     }
     return data;
   }
-  async function renderDashboard(ctx,force=false) {
+  async function renderDashboard(ctx,force=false,backendFresh=false) {
     const root=ctx.root;
     const controls=get('dashboard-title-actions');
     controls.hidden=false;
@@ -276,7 +279,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
       host.replaceChildren();el('p',label,host,'muted');
       button('重试',host,retry,'btn-secondary');
     }
-    async function load(fresh=false) {
+    async function load(fresh=false,serverFresh=fresh) {
       sub?.abort(); sub=new AbortController();
       const number=++seq,signal=sub.signal;
       const abort=()=>sub?.abort();ctx.signal.addEventListener('abort',abort,{once:true});
@@ -287,24 +290,47 @@ export function createUnifiedController({session, navigate, message, renderSuppo
       const loading=el('p','正在读取统计…',display,'muted');
       try {
         if(ctx.view==='overview'){
-          // The summary and trends are independent. A slow or failed chart query
-          // must not withhold the first meaningful workbench screen.
-          const trendPromise=getStats(scoped,'trends',q,fresh).then(data=>({data}),()=>({error:true}));
-          const result=await getStats(scoped,'overview',q,fresh);
+          // Overview and trends share Android summary/listening queries. Let
+          // overview finish and populate the server cache before requesting the
+          // below-fold chart, so a cold parallel pair cannot run both SELECT sets.
+          const result=await getStats(scoped,'overview',q,fresh,{serverFresh});
           if(!valid())return;
           loading.remove();
           const rendered=renderOverview({root:display,response:result,product:ctx.product,navigate,navigateProduct,openScoped});
-          const trend=await trendPromise;
-          if(!valid())return;
-          rendered.trendHost.replaceChildren();
-          if(trend.error)loadError(rendered.trendHost,()=>load(true),'运营趋势暂时无法读取');
-          else renderCharts({root:rendered.trendHost,response:trend.data,compact:true,product:ctx.product,signal});
+          const normalized=new URLSearchParams(q);
+          const range=result?.range;
+          if(/^\d{4}-\d{2}-\d{2}$/.test(range?.since||'')&&/^\d{4}-\d{2}-\d{2}$/.test(range?.until||'')){
+            normalized.set('since',range.since);normalized.set('until',range.until);
+          }
+          async function loadPreview(retry=false){
+            if(!valid())return;
+            if(retry){rendered.trendHost.replaceChildren();el('p','正在读取趋势…',rendered.trendHost,'muted');}
+            try{
+              // On manual workbench refresh, bypass the old browser chart but
+              // reuse the just-warmed Android response. Drive's independent
+              // trend cache alone receives freshDrive. A chart-only retry
+              // never remounts or re-fetches the successful overview.
+              const trend=await getStats(scoped,'trends',normalized,fresh||retry,{
+                serverFresh:retry,
+                freshDrive:serverFresh&&ctx.product!=='android'&&!retry
+              });
+              if(!valid())return;
+              rendered.trendHost.replaceChildren();
+              renderCharts({root:rendered.trendHost,response:trend,compact:true,product:ctx.product,signal});
+            }catch{
+              if(!valid())return;
+              loadError(rendered.trendHost,()=>loadPreview(true),'运营趋势暂时无法读取');
+            }
+          }
+          // Yield one task so the now-visible summary can paint before I/O.
+          await new Promise(resolve=>setTimeout(resolve,0));
+          if(valid())await loadPreview();
         }else if(ctx.view==='analytics'){
-          const result=await getStats(scoped,'overview',q,fresh);
+          const result=await getStats(scoped,'overview',q,fresh,{serverFresh});
           if(!valid())return;
           loading.remove();analytics(display,result);
         }else{
-          const result=await getStats(scoped,'trends',q,fresh);
+          const result=await getStats(scoped,'trends',q,fresh,{serverFresh});
           if(!valid())return;
           loading.remove();trendDataNotice(display,result,ctx.product);
           renderCharts({root:display,response:result,compact:false,product:ctx.product,signal});
@@ -315,7 +341,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
       }finally{ctx.signal.removeEventListener('abort',abort);}
     }
     if(rangeState.range==='custom'&&(!rangeState.since||!rangeState.until)){el('p','请选择开始日期和结束日期。',display,'muted');return;}
-    await load(force);
+    await load(force,backendFresh);
   }
   const driveView={overview:'overview',operations:'overview',analytics:'overview',feedback:'feedback',logs:'feedback',releases:'releases',publish:'releases',policy:'releases',nodes:'releases',announcements:'announcements',pro:'licenses',licenses:'licenses',devices:'devices',beta:'grants',grants:'grants'};
   function scopedEntries(ctx){
@@ -332,6 +358,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     const active=route;
     if(!active||active.mode==='legacy')return;
     const signal=controller.signal;
+    const serverFresh=explicitDashboardRefresh;explicitDashboardRefresh=false;
     const root=el('div',undefined,get('view-unified'),'view-pane unified-content');
     activeRoot=root;
     const ctx={root,view:active.view,product,signal,api:initApi(signal),openScoped,role:session.role,force};
@@ -340,7 +367,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
         if(!driveView[active.view]){scopedEntries(ctx);return;}
         root.classList.add('drive-embedded');
         await driveRenderer({root,view:driveView[active.view],signal,onMessage:message});
-      }else if(dashboard.has(active.view))await renderDashboard(ctx,force);
+      }else if(dashboard.has(active.view))await renderDashboard(ctx,force,serverFresh);
       else if(support.has(active.view))await renderSupport(ctx);
       else if(management.has(active.view))await renderManagement(ctx);
       else scopedEntries(ctx);
@@ -350,7 +377,10 @@ export function createUnifiedController({session, navigate, message, renderSuppo
       button('重试',root,()=>navigate(active.view,{scoped:active.target,force:true}));
     }
   }
-  return {plan,mount,refresh:()=>navigate(route?.view||'overview',{scoped:route?.target,returnView:route?.returnView,force:true}),scope:()=>product};
+  return {plan,mount,refresh:()=>{
+    explicitDashboardRefresh=route?.mode==='unified'&&dashboard.has(route.view);
+    navigate(route?.view||'overview',{scoped:route?.target,returnView:route?.returnView,force:true});
+  },scope:()=>product};
 }
 
 export const unifiedConsoleStyle = `

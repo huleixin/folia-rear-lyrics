@@ -8,7 +8,7 @@ import {pwaIconSvg} from '../src/pwa.mjs';
 const out=process.env.UNIFIED_UI_ARTIFACTS || (process.platform==='win32'?'D:/tingyu/tmp/unified-console-ux/browser':'/tmp/unified-console-ux');
 await mkdir(out,{recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let calls=[], delayAll=0;
+let calls=[], delayAll=0, failTrends=false;
 const products={
  android:{status:'ok',generatedAt:Date.now(),versions:{latestStableVersionName:'1.TEST',latestStableSharePercent:42,versionDistribution:[{versionName:'1.TEST',channel:'stable',versionCode:527,devices:5735,activeRecent:123,sharePercent:42}]},channels:{stable:{versionName:'1.TEST'},private_beta:{versionName:'1.BETA'}},recentRelease:{versionName:'1.BETA',channel:'private_beta',publishedAt:Date.now()},releaseStatus:'ok'},
  drive:{status:'unavailable',generatedAt:null,releaseStatus:'error'}};
@@ -29,7 +29,7 @@ function overview(product) {
    ['activeEntitlements','权益开通','',null],['revenue','实际收入','元',null]
  ];
  const sources=product==='all'?products:{[product]:products[product]};
- return {product,partial:product!=='android',products:sources,metrics:vals.map(([id,label,unit,v])=>({id,label,unit,
+ return {product,range:{since:'2026-12-04',until:'2026-12-10'},partial:product!=='android',products:sources,metrics:vals.map(([id,label,unit,v])=>({id,label,unit,
   value:product==='drive'||id==='totalObservedDevices'&&product==='all'?null:v,
   status:id==='totalObservedDevices'&&product==='all'?'incomparable':product==='drive'||v==null?'unavailable':product==='all'?'partial':'available',
   note:'INTERNAL ENGLISH TECHNICAL DETAIL',
@@ -53,11 +53,12 @@ const server=createServer(async(req,res)=>{
   else if(path==='/api/admin/session')data={role:'admin',driveAccess:req.headers.cookie!=='mode=android',remotePublishReady:false};
   else if(path.startsWith('/api/admin/unified/')){
     const product=u.searchParams.get('product'),module=path.split('/').at(-1);
-    calls.push({module,product,range:u.searchParams.get('range'),method:req.method});
+    const call={module,product,range:u.searchParams.get('range'),since:u.searchParams.get('since'),until:u.searchParams.get('until'),fresh:u.searchParams.get('fresh'),freshDrive:u.searchParams.get('freshDrive'),method:req.method,startedAt:Date.now()};calls.push(call);
     if(product==='all'&&delayAll&&module==='overview')await sleep(delayAll);
     if(module==='overview')data=overview(product);
-    else if(module==='trends')data=trends(product);
+    else if(module==='trends'){if(failTrends){code=503;data={error:'fixture_trend_failure'}}else data=trends(product);}
     else data={product,partial:false,products:{android:{status:'ok'},drive:{status:'ok'}},items:[],page:1,pageSize:20,total:0};
+    call.finishedAt=Date.now();
   }else if(path==='/api/admin/drive/releases')data={items:[]};
   else if(path.startsWith('/api/admin/'))data={items:[],overview:{},summary:{}};
   else {code=404;data={error:'not_found'}}
@@ -98,6 +99,33 @@ try {
     await page.screenshot({path:out+'/'+name+'-overview.png'});
     await page.locator('#view-unified .unified-chart').first().waitFor();
     assert.equal(await page.locator('#view-unified .unified-chart').count(),2);
+    if(width===360){
+      const boot=calls.slice(0,2);
+      assert.deepEqual(boot.map(x=>x.module),['overview','trends']);
+      assert.equal(boot[0].fresh,null);assert.equal(boot[1].fresh,null);
+      assert.ok(boot[0].finishedAt<=boot[1].startedAt);
+      assert.equal(boot[1].since,'2026-12-04');assert.equal(boot[1].until,'2026-12-10');
+      const before=calls.length;
+      await page.locator('#refresh').click();
+      await page.locator('#view-unified .workbench-core-grid').waitFor();
+      await page.locator('#view-unified .unified-chart').first().waitFor();
+      const refresh=calls.slice(before).filter(c=>c.module==='overview'||c.module==='trends');
+      assert.deepEqual(refresh.map(x=>x.module),['overview','trends']);
+      assert.equal(refresh[0].fresh,'1');assert.equal(refresh[1].fresh,null);assert.equal(refresh[1].freshDrive,'1');
+      assert.ok(refresh[0].finishedAt<=refresh[1].startedAt);
+      const next=calls.length;failTrends=true;
+      await page.locator('#refresh').click();
+      await page.locator('#view-unified .workbench-core-grid').waitFor();
+      await page.locator('.workbench-trend-preview').getByText('运营趋势暂时无法读取').waitFor();
+      assert.equal(await page.locator('#view-unified .workbench-kpi').count(),6);
+      assert.deepEqual(calls.slice(next).map(x=>x.module),['overview','trends']);
+      const retry=calls.length;failTrends=false;
+      await page.locator('.workbench-trend-preview').getByRole('button',{name:'重试'}).click();
+      await page.locator('#view-unified .unified-chart').first().waitFor();
+      assert.deepEqual(calls.slice(retry).map(x=>x.module),['trends']);
+      assert.equal(calls.at(-1).fresh,'1');
+      console.log('PASS overview-first request chronology, normalized range, selective manual freshness and chart-only retry');
+    }
     await page.getByRole('button',{name:'查看完整趋势',exact:true}).click();
     await page.locator('#view-unified .unified-chart').first().waitFor();
     assert.equal(await page.locator('#view-unified .unified-chart').count(),4);

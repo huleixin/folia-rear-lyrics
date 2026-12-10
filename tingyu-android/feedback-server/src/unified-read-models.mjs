@@ -162,6 +162,9 @@ export function aggregateMetrics(product,source){
 async function driveRead(req,env,module,limit){
  const u=new URL(req.url);u.pathname='/api/admin/drive/unified-read/'+module;
  if(limit)u.searchParams.set('limit',String(limit));
+ // Only the Drive trend refresh needs a new source query after the Android summary warmed its shared cache.
+ if((module==='overview'||module==='trends')&&u.searchParams.get('freshDrive')==='1')u.searchParams.set('fresh','1');
+ u.searchParams.delete('freshDrive');
  return payload(forwardDrive(new Request(u,{method:'GET',headers:req.headers}),env));
 }
 const errors={status:'error',note:'数据源暂不可用'};
