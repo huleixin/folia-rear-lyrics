@@ -154,24 +154,45 @@ class ProAuthManager(
         baseUrls: List<String> = entitlementOrigins,
     ): JSONObject = withContext(Dispatchers.IO) {
         val trimmed = recoveryCode.trim()
-        if (trimmed.length < 10) {
-            return@withContext JSONObject().put("ok", false).put("code", "invalid_recovery_input").put("message", "请输入有效的账户恢复码")
+        val normalized = canonicalRecoveryInput(trimmed)
+        if (normalized.length !in 10..64 || trimmed.length > 128) {
+            return@withContext recoveryFailure("invalid_recovery_input")
         }
         sharedAiLock.withLock {
+            val fingerprint = sha256Hex(normalized)
+            val retryKey = "recover_" + fingerprint
+            val requestId = redemptionRequests.getString(retryKey, null) ?: UUID.randomUUID().toString().also {
+                if (!redemptionRequests.edit().putString(retryKey, it).commit()) {
+                    return@withLock recoveryFailure("local_storage_error")
+                }
+            }
+            val installId = store.getOrCreateProInstallId().lowercase(Locale.ROOT)
             val payload = JSONObject().apply {
                 put("recoveryCode", trimmed)
-                put("installId", store.getOrCreateProInstallId())
+                put("installId", installId)
                 put("publicKeySpki", store.getOrCreateDevicePublicKeySpki())
                 put("deviceModel", Build.MODEL ?: "Android")
                 put("appVersionName", BuildConfig.VERSION_NAME)
                 put("appVersionCode", BuildConfig.VERSION_CODE)
+                put("recoverRequestId", requestId)
+                put("recoverProof", store.signPopPayload("recover|$installId|$normalized|$requestId"))
             }
             val res = postUnsigned("/api/pro/recover", payload.toString(), baseUrls)
             if (res.optBoolean("ok", false)) {
+                if (res.optJSONObject("entitlement")?.optString("accountId").isNullOrBlank() || res.optString("deviceToken").isBlank()) {
+                    return@withLock recoveryFailure("recovery_response_invalid")
+                }
                 val epoch = authEpoch.incrementAndGet()
                 persistServerEntitlement(res)
                 inheritBetaRearQuality(res, baseUrls)
                 fetchSharedAiStatusLocked(baseUrls, epoch, invalidateCacheOnError = true)
+                // Keep retry identity if local secure persistence failed after the server issued a replacement.
+                if (!res.has("recoveryCode") || res.optBoolean("recoverySavedLocally")) {
+                    redemptionRequests.edit().remove(retryKey).apply()
+                }
+            } else {
+                if (res.optString("code") in recoveryTerminalCodes) redemptionRequests.edit().remove(retryKey).apply()
+                res.put("message", recoveryErrorMessage(res.optString("code")))
             }
             res
         }
@@ -227,7 +248,18 @@ class ProAuthManager(
     suspend fun resetRecoveryCode(
         baseUrls: List<String> = entitlementOrigins,
     ): JSONObject = withContext(Dispatchers.IO) {
-        postSigned("/api/pro/reset-recovery", JSONObject(), baseUrls)
+        sharedAiLock.withLock {
+            val res = postSigned("/api/pro/reset-recovery", JSONObject(), baseUrls)
+            if (res.optBoolean("ok")) {
+                val issued = res.optString("recoveryCode")
+                if (issued.isBlank()) return@withLock recoveryFailure("recovery_response_invalid")
+                val existing = store.loadEntitlement()
+                val updated = existing.copy(recoveryRevision = res.optLong("recoveryRevision", 0L))
+                res.put("recoverySavedLocally", store.saveEntitlement(updated, issued))
+                publishEntitlement(updated)
+            } else res.put("message", recoveryErrorMessage(res.optString("code")))
+            res
+        }
     }
 
     suspend fun getPromoStatus(
@@ -831,8 +863,13 @@ class ProAuthManager(
             hifiExpiresAtMs = hifiExpires,
             hifiSource = hifiSource,
             lastVerifiedAtMs = System.currentTimeMillis(),
+            recoveryRevision = if (ent.has("recoveryRevision") || res.has("recoveryRevision"))
+                ent.optLong("recoveryRevision", res.optLong("recoveryRevision", 0L))
+                else if (accountId == existing.accountId) existing.recoveryRevision else 0L,
         )
-        store.saveEntitlement(record)
+        val issuedRecovery = res.optString("recoveryCode").takeIf { it.isNotBlank() }
+        val saved = store.saveEntitlement(record, issuedRecovery)
+        if (issuedRecovery != null) res.put("recoverySavedLocally", saved)
         publishEntitlement(record)
         res.put("entitlement", record.toJson())
     }

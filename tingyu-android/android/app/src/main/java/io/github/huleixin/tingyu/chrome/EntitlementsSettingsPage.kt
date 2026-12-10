@@ -18,13 +18,21 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.AnnotatedString
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.PersistableBundle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.huleixin.tingyu.pro.ProAuthManager
+import io.github.huleixin.tingyu.pro.canonicalRecoveryInput
+import io.github.huleixin.tingyu.pro.recoveryErrorMessage
 import io.github.huleixin.tingyu.pro.ProAuthStore
 import io.github.huleixin.tingyu.pro.ProEntitlementRecord
 import io.github.huleixin.tingyu.pro.SharedAiQuotaSnapshot
@@ -92,6 +100,19 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     var isError by remember { mutableStateOf(false) }
     var rearQualityConfirmed by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf("") }
+    var recoveryAccount by remember { mutableStateOf("") }
+    var recoveryRevision by remember { mutableLongStateOf(0L) }
+    var recoveryVisible by remember { mutableStateOf(false) }
+    var recoverySavedLocally by remember { mutableStateOf(false) }
+    LaunchedEffect(account.accountId, account.recoveryRevision, account.deviceToken.isNotBlank()) {
+        if (account.accountId != recoveryAccount || account.recoveryRevision != recoveryRevision || account.deviceToken.isBlank()) {
+            recovery = store.loadSavedRecovery(account).orEmpty()
+            recoverySavedLocally = recovery.isNotBlank()
+            recoveryAccount = account.accountId
+            recoveryRevision = account.recoveryRevision
+            recoveryVisible = false
+        }
+    }
     var accountAction by remember { mutableStateOf("") }
     var historyBusy by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf(false) }
@@ -157,7 +178,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
         syncAll()
     }
 
-    fun perform(action: suspend () -> JSONObject, onSuccess: suspend (JSONObject) -> Unit) {
+    fun perform(action: suspend () -> JSONObject, accountOperation: Boolean = false, onSuccess: suspend (JSONObject) -> Unit) {
         if (busy) return
         busy = true
         isError = false
@@ -170,7 +191,16 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                     val previousAccount = account.accountId
                     account = store.loadEntitlement()
                     val issuedRecovery = reply.optString("recoveryCode")
-                    if (issuedRecovery.isNotBlank() || previousAccount != account.accountId) recovery = issuedRecovery
+                    if (issuedRecovery.isNotBlank()) {
+                        recovery = issuedRecovery
+                        recoveryAccount = account.accountId
+                        recoveryRevision = account.recoveryRevision
+                        recoverySavedLocally = reply.optBoolean("recoverySavedLocally", false)
+                        recoveryVisible = false
+                    } else if (previousAccount != account.accountId || account.deviceToken.isBlank()) {
+                        recovery = ""
+                        recoveryVisible = false
+                    }
                     if (!before && account.hasRearQuality() && onRearQualityAcquired != null &&
                         reply.has("entitlement") && reply.optString("cardType") in setOf("", "rear_quality_lifetime", "full_yearly", "full_lifetime")) {
                         if (recovery.isBlank()) {
@@ -182,7 +212,8 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                     onSuccess(reply)
                 } else {
                     isError = true
-                    notice = reply.optString("message").ifBlank { "操作失败，请稍后重试" }
+                    notice = if (accountOperation) recoveryErrorMessage(reply.optString("code"))
+                    else reply.optString("message").ifBlank { "操作失败，请稍后重试" }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -255,14 +286,17 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                         }
                         if (notice.isNotBlank()) Text(notice, color = if (isError) theme.danger else theme.text, fontSize = 13.sp)
                         if (recovery.isNotBlank()) {
-                            Text("请保存换机恢复码", color = theme.muted, fontSize = 12.sp)
-                            Text(recovery, color = theme.text, fontSize = 15.sp)
-                            TextButton(onClick = { clipboard.setText(AnnotatedString(recovery)) }) { Text("复制恢复码") }
+                            Text(if (recoverySavedLocally) "本设备最近保存的恢复码（其他设备重置后可能失效）" else "请立即保存新恢复码；暂未能安全保存在本机", color = theme.muted, fontSize = 12.sp)
+                            Text(if (recoveryVisible) recovery else "••••••••••••••••", color = theme.text, fontSize = 15.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { recoveryVisible = !recoveryVisible }) { Text(if (recoveryVisible) "隐藏" else "显示") }
+                                TextButton(onClick = { copyRecoveryCode(context, recovery) }) { Text("复制恢复码") }
+                            }
                             if (rearQualityConfirmed && onRearQualityAcquired != null) {
                                 TextButton(onClick = onRearQualityAcquired) { Text("已保存恢复码，使用背屏画质") }
                             }
                         }
-                        TextButton(enabled = !busy, onClick = { accountAction = "manage" }) {
+                        TextButton(enabled = !busy, onClick = { notice = ""; isError = false; accountAction = "manage" }) {
                             Text(if (account.deviceToken.isBlank()) "使用恢复码找回权益" else "管理设备及恢复码")
                         }
                     }
@@ -301,20 +335,24 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
         }
         if (accountAction.isNotBlank()) {
             EntitlementAccountDialog(accountAction, account.deviceToken.isNotBlank(),
-                onDismiss = { accountAction = "" }, onChoose = { accountAction = it },
+                busy = busy, error = notice.takeIf { isError }.orEmpty(), knownRecovery = recovery.isNotBlank(),
+                onCopyRecovery = { if (recovery.isNotBlank()) copyRecoveryCode(context, recovery) },
+                onDismiss = { if (!busy) { accountAction = ""; notice = ""; isError = false } },
+                onChoose = { accountAction = it; notice = ""; isError = false },
                 onConfirm = { action, input ->
-                    accountAction = ""
                     perform({
                         when (action) {
                             "reset" -> manager.resetRecoveryCode()
                             "unbind" -> manager.unbindCurrentDevice()
                             else -> manager.recoverAccount(input)
                         }
-                    }) {
+                    }, accountOperation = true) { reply ->
+                        accountAction = ""
                         notice = when (action) {
                             "reset" -> "已生成新的恢复码"
                             "unbind" -> "本设备已解绑"
-                            else -> "已恢复已有权益"
+                            else -> if (reply.optString("recoveryCode").isNotBlank()) "已恢复已有权益，请保存新的恢复码"
+                                else "已恢复已有权益"
                         }
                         refreshQuota()
                         loadHistory()
@@ -366,10 +404,26 @@ private fun EntitlementLine(title: String, subtitle: String, status: String, the
     }
 }
 
+private fun copyRecoveryCode(context: Context, code: String) {
+    if (code.isBlank()) return
+    val clip = ClipData.newPlainText("听屿恢复码", code)
+    if (android.os.Build.VERSION.SDK_INT >= 24) {
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    }
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+}
+
 @Composable
-private fun EntitlementAccountDialog(action: String, bound: Boolean, onDismiss: () -> Unit,
+internal fun EntitlementAccountDialog(action: String, bound: Boolean,
+                                     busy: Boolean = false, error: String = "", knownRecovery: Boolean = false,
+                                     onCopyRecovery: () -> Unit = {}, onDismiss: () -> Unit,
                                      onChoose: (String) -> Unit, onConfirm: (String, String) -> Unit) {
     var input by remember(action) { mutableStateOf("") }
+    var visible by remember(action) { mutableStateOf(false) }
+    var saved by remember(action) { mutableStateOf(false) }
+    var submitting by remember(action) { mutableStateOf(false) }
+    // Busy is set synchronously at the actual host entry; guard any repeated callback before recomposition.
+    LaunchedEffect(busy, error) { if (!busy) submitting = false }
     if (action == "manage" && bound) {
         AlertDialog(onDismissRequest = onDismiss, title = { Text("设备及恢复码") }, text = {
             Column {
@@ -382,15 +436,44 @@ private fun EntitlementAccountDialog(action: String, bound: Boolean, onDismiss: 
     }
     val mode = if (action == "manage") "recover" else action
     val title = when (mode) { "reset" -> "重置恢复码"; "unbind" -> "解绑本设备"; else -> "使用恢复码找回权益" }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
-        when (mode) {
-            "reset" -> Text("生成新的恢复码后，旧恢复码将失效。")
-            "unbind" -> Text("解绑后，本设备需要恢复码才能重新使用已有权益。")
-            else -> OutlinedTextField(input, { input = it.take(64) }, singleLine = true, label = { Text("恢复码") })
+    val enabled = !busy && !submitting && when (mode) {
+        "recover" -> canonicalRecoveryInput(input).length in 10..64
+        "unbind" -> saved
+        else -> true
+    }
+    val submit = {
+        if (enabled && !submitting) {
+            submitting = true
+            onConfirm(mode, input.trim())
+        }
+    }
+    AlertDialog(onDismissRequest = { if (!busy && !submitting) onDismiss() }, title = { Text(title) }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (mode) {
+                "reset" -> Text("生成新的恢复码后，旧恢复码将失效。请妥善保存新码。")
+                "unbind" -> {
+                    Text("解绑后，本设备需要有效恢复码才能重新使用已有权益。")
+                    if (knownRecovery) TextButton(enabled = !busy, onClick = onCopyRecovery) { Text("复制本设备最近保存的恢复码") }
+                    else Text("本机没有保存的恢复码。如果没有在别处保存最新恢复码，请先返回重置并复制。")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = saved, onCheckedChange = { saved = it }, enabled = !busy)
+                        Text("我已妥善保存当前有效恢复码")
+                    }
+                }
+                else -> {
+                    OutlinedTextField(input, { input = it.take(128) }, enabled = !busy && !submitting,
+                        singleLine = true, label = { Text("恢复码") },
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        trailingIcon = { TextButton(enabled = !busy, onClick = { visible = !visible }) { Text(if (visible) "隐藏" else "显示") } })
+                }
+            }
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
         }
     }, confirmButton = {
-        Button(enabled = mode != "recover" || input.trim().length >= 10, onClick = { onConfirm(mode, input.trim()) }) { Text("确认") }
-    }, dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
+        Button(enabled = enabled, onClick = submit) { Text(if (busy || submitting) "处理中…" else "确认") }
+    }, dismissButton = { TextButton(enabled = !busy && !submitting, onClick = onDismiss) { Text("取消") } })
 }
 
 @Composable

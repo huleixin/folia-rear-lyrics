@@ -52,6 +52,7 @@ data class ProEntitlementRecord(
     val lastVerifiedAtMs: Long = 0L,
     val rearQualitySource: String = "",
     val rearQualityExpiresAtMs: Long = 0L,
+    val recoveryRevision: Long = 0L,
 ) {
     fun hasRearQuality(now: Long = System.currentTimeMillis()): Boolean =
         accountId.isNotBlank() && deviceToken.isNotBlank() && rearQualitySource.isNotBlank() &&
@@ -227,7 +228,7 @@ class ProAuthStore(context: Context) {
     }
 
     @Synchronized
-    fun saveEntitlement(record: ProEntitlementRecord) {
+    fun saveEntitlement(record: ProEntitlementRecord, issuedRecovery: String? = null): Boolean {
         val obj = JSONObject().apply {
             put("accountId", record.accountId)
             put("tier", record.tier)
@@ -251,16 +252,42 @@ class ProAuthStore(context: Context) {
             put("hifiExpiresAtMs", record.hifiExpiresAtMs)
             put("hifiSource", record.hifiSource)
             put("lastVerifiedAtMs", record.lastVerifiedAtMs)
+            put("recoveryRevision", record.recoveryRevision)
         }
         val rawObj = obj.toString()
         val encToken = if (record.deviceToken.isNotBlank()) encryptSecret(record.deviceToken) else ""
         cachedRawJson = rawObj
         cachedEncToken = encToken
         cachedEntitlement = record
-        prefs.edit()
-            .putString(KEY_ENTITLEMENT_JSON, rawObj)
-            .putString(KEY_ENC_DEVICE_TOKEN, encToken)
-            .apply()
+        val previous = loadSavedRecovery(record)
+        val editor = prefs.edit().putString(KEY_ENTITLEMENT_JSON, rawObj).putString(KEY_ENC_DEVICE_TOKEN, encToken)
+        if (!issuedRecovery.isNullOrBlank() && record.accountId.isNotBlank() && record.deviceToken.isNotBlank()) {
+            // Recovery secrets are persisted only with real Android Keystore encryption, not the JVM fallback.
+            val encrypted = runCatching {
+                encryptSecret(JSONObject().put("accountId", record.accountId)
+                    .put("revision", record.recoveryRevision).put("code", issuedRecovery).toString(), allowFallback = false)
+            }.getOrNull()
+            if (encrypted != null) editor.putString(KEY_ENC_RECOVERY, encrypted) else editor.remove(KEY_ENC_RECOVERY)
+            val committed = editor.commit()
+            return committed && encrypted != null
+        }
+        if (previous == null) editor.remove(KEY_ENC_RECOVERY)
+        editor.apply()
+        return true
+    }
+
+    /** Only an issued code of the same bound account and known revision may be shown again. */
+    @Synchronized
+    fun loadSavedRecovery(record: ProEntitlementRecord = loadEntitlement()): String? {
+        if (record.accountId.isBlank() || record.deviceToken.isBlank()) return null
+        val encoded = prefs.getString(KEY_ENC_RECOVERY, null) ?: return null
+        val raw = decryptSecret(encoded, allowFallback = false) ?: return null
+        return runCatching {
+            val data = JSONObject(raw)
+            val revision = data.optLong("revision")
+            data.optString("code").takeIf { it.isNotBlank() && data.optString("accountId") == record.accountId &&
+                (record.recoveryRevision == 0L || revision == record.recoveryRevision) }
+        }.getOrNull()
     }
 
     /** Observe server refresh/revocation without exposing the encrypted device token. */
@@ -318,6 +345,7 @@ class ProAuthStore(context: Context) {
                 hifiExpiresAtMs = obj.optLong("hifiExpiresAtMs", 0L),
                 hifiSource = obj.optString("hifiSource", "free"),
                 lastVerifiedAtMs = obj.optLong("lastVerifiedAtMs", 0L),
+                recoveryRevision = obj.optLong("recoveryRevision", 0L),
             ).also {
                 cachedRawJson = rawJson
                 cachedEncToken = encTok
@@ -333,7 +361,7 @@ class ProAuthStore(context: Context) {
         cachedRawJson = null
         cachedEncToken = null
         cachedEntitlement = null
-        prefs.edit().remove(KEY_ENTITLEMENT_JSON).remove(KEY_ENC_DEVICE_TOKEN).apply()
+        prefs.edit().remove(KEY_ENTITLEMENT_JSON).remove(KEY_ENC_DEVICE_TOKEN).remove(KEY_ENC_RECOVERY).apply()
     }
 
     @Synchronized
@@ -433,7 +461,7 @@ class ProAuthStore(context: Context) {
         }
     }
 
-    private fun getOrCreateAesKey(): SecretKey {
+    private fun getOrCreateAesKey(allowFallback: Boolean = true): SecretKey {
         return try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val existing = ks.getKey(aesKeyAlias, null) as? SecretKey
@@ -447,7 +475,8 @@ class ProAuthStore(context: Context) {
                     .build(),
             )
             kg.generateKey()
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            if (!allowFallback) throw failure
             val saved = prefs.getString(KEY_FALLBACK_AES, null)
             if (!saved.isNullOrBlank()) {
                 return javax.crypto.spec.SecretKeySpec(Base64.decode(saved, Base64.NO_WRAP), "AES")
@@ -460,22 +489,22 @@ class ProAuthStore(context: Context) {
         }
     }
 
-    private fun encryptSecret(plain: String): String {
+    private fun encryptSecret(plain: String, allowFallback: Boolean = true): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey(allowFallback))
         val iv = cipher.iv
         val ct = cipher.doFinal(plain.toByteArray(StandardCharsets.UTF_8))
         return Base64.encodeToString(iv, Base64.NO_WRAP) + "." + Base64.encodeToString(ct, Base64.NO_WRAP)
     }
 
-    private fun decryptSecret(encoded: String): String? = try {
+    private fun decryptSecret(encoded: String, allowFallback: Boolean = true): String? = try {
         val parts = encoded.split(".")
         if (parts.size != 2) null
         else {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val ct = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(allowFallback), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ct), StandardCharsets.UTF_8)
         }
     } catch (_: Throwable) {
@@ -487,6 +516,7 @@ class ProAuthStore(context: Context) {
         private const val KEY_PRO_INSTALL_ID = "pro_install_id"
         private const val KEY_ENTITLEMENT_JSON = "entitlement_json"
         private const val KEY_ENC_DEVICE_TOKEN = "enc_device_token"
+        private const val KEY_ENC_RECOVERY = "enc_recovery_code"
         private const val KEY_SHARED_AI_QUOTA_JSON = "shared_ai_quota_json"
         private const val KEY_FALLBACK_EC_PRIV = "fallback_ec_priv"
         private const val KEY_FALLBACK_EC_PUB = "fallback_ec_pub"
