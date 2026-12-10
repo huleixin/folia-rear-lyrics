@@ -1,3 +1,4 @@
+import { readProProducts } from './proProducts.mjs';
 import { json, limitedJson } from './security.mjs';
 import { appendAuditLog } from './releases.mjs';
 import { readAiConfig, runAdminConnectivityTest } from './aiTuner.mjs';
@@ -53,13 +54,13 @@ export async function getAdminProOverview(env, url) {
         env.DB.prepare(
             `SELECT COUNT(*) AS total_accounts,
                     SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
-                              AND EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
+                              AND EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime','full_monthly','full_yearly','full_lifetime'))
                         THEN 1 ELSE 0 END) AS paid_pro,
                     SUM(CASE WHEN status='active' AND promo_expires_at>? AND is_internal_tester=0
                               AND NOT (tier='pro' AND (pro_expires_at=0 OR pro_expires_at>?))
                         THEN 1 ELSE 0 END) AS promo_trial,
                     SUM(CASE WHEN status='active' AND tier='pro' AND is_internal_tester=0 AND (pro_expires_at=0 OR pro_expires_at>?)
-                              AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime'))
+                              AND NOT EXISTS (SELECT 1 FROM pro_cards c WHERE c.redeemed_account_id = pro_accounts.id AND c.card_type IN ('monthly','yearly','lifetime','full_monthly','full_yearly','full_lifetime'))
                         THEN 1 ELSE 0 END) AS trial_pro,
                     SUM(CASE WHEN status='active' AND (is_internal_tester=1 OR (COALESCE(hifi_pro_active,0)=1 AND (COALESCE(hifi_expires_at,0)=0 OR COALESCE(hifi_expires_at,0)>?)))
                         THEN 1 ELSE 0 END) AS hifi_pro,
@@ -90,6 +91,7 @@ export async function getAdminProOverview(env, url) {
             serviceMode: config.serviceMode,
             publicProEnabled: config.publicProEnabled,
             promoAiEnabled: config.promoAiEnabled,
+            rearQualityPriceCents: config.rearQualityPriceCents,
             hifiProEnabled: config.hifiProEnabled,
             usbExclusiveDefaultEnabled: config.usbExclusiveDefaultEnabled,
             doubaoModelId: config.doubaoModelId || '未配置',
@@ -167,6 +169,7 @@ export async function updateAdminProAiConfig(req, env, role) {
     if (typeof body.aiEnabled === 'boolean') setCfg('ai_enabled', body.aiEnabled);
     if (typeof body.publicProEnabled === 'boolean') setCfg('public_pro_ai_enabled', body.publicProEnabled);
     if (typeof body.promoAiEnabled === 'boolean') setCfg('promo_ai_enabled', body.promoAiEnabled);
+    if (Number.isSafeInteger(body.rearQualityPriceCents) && body.rearQualityPriceCents > 0) setCfg('rear_quality_price_cents', body.rearQualityPriceCents);
     if (typeof body.hifiProEnabled === 'boolean') setCfg('hifi_pro_enabled', body.hifiProEnabled);
     if (typeof body.usbExclusiveDefaultEnabled === 'boolean') setCfg('usb_exclusive_default_enabled', body.usbExclusiveDefaultEnabled);
     if (['local_only', 'internal_test', 'public_pro'].includes(body.serviceMode)) setCfg('ai_service_mode', body.serviceMode);
@@ -196,43 +199,51 @@ export async function updateAdminProAiConfig(req, env, role) {
 export async function createAdminProCardsBatch(req, env, role) {
     if (role !== 'admin') return json({ error: 'admin_required' }, 403);
     const body = await limitedJson(req, 4096);
-    const cardType = String(body.cardType || '');
+    const productId = String(body.productId || '');
+    const product = productId ? (await readProProducts(env)).products.find(item => item.id === productId) : null;
+    if (productId && !product) return json({ error: 'invalid_product' }, 400);
+    const cardType = product?.cardType ?? String(body.cardType || '');
     if (!PRO_CARD_TYPES.has(cardType)) return json({ error: 'invalid_card_type' }, 400);
-    const entitlementScope = resolveCardEntitlementScope(cardType, String(body.entitlementScope || ''));
+    const isTopup = cardType === 'ai_topup';
+    const rearOnly = cardType === 'rear_quality_lifetime';
+    const rearQualityIncluded = rearOnly || product?.group === 'full' ||
+        (!product && !isTopup && cardType !== 'internal_test' && body.rearQualityIncluded === true);
+    const entitlementScope = isTopup ? 'sound_pro' : resolveCardEntitlementScope(cardType, product ? '' : String(body.entitlementScope || ''));
 
     const quantity = Math.max(1, Math.min(100, Math.floor(Number(body.quantity || 1))));
     const isLifetimeType =
-        cardType === 'lifetime' ||
+        rearOnly || cardType === 'lifetime' ||
         cardType === 'hifi_lifetime' ||
         cardType === 'full_lifetime' ||
         cardType === 'ai_topup' ||
-        cardType === 'internal_test';
+        cardType === 'internal_test' ||
+        body.validity === 'lifetime';
     const defaultDays =
         cardType === 'trial' || cardType === 'hifi_trial' || cardType === 'full_trial'
             ? 7
-            : cardType === 'monthly'
+            : cardType === 'monthly' || cardType === 'hifi_monthly' || cardType === 'full_monthly'
                 ? 30
                 : 365;
-    const durationDays = isLifetimeType
+    const durationDays = product?.durationDays ?? (isLifetimeType
         ? 0
-        : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || defaultDays))));
+        : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || defaultDays)))));
     // 商业权益红线：默认不赠送任何免费 AI 额度，Hi-Fi Pro 独立卡密强制 0 次 AI
     const defaultAiCalls = 0;
     const rawAiCalls = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? defaultAiCalls))));
-    const aiCallsGrant = entitlementScope === 'hifi_pro' ? 0 : rawAiCalls;
-    const aiTokensGrant = entitlementScope === 'hifi_pro'
+    const aiCallsGrant = product?.aiCalls ?? ((rearOnly || entitlementScope === 'hifi_pro' && !isTopup) ? 0 : rawAiCalls);
+    const aiTokensGrant = rearOnly || entitlementScope === 'hifi_pro' && !isTopup
         ? 0
-        : Math.max(0, Math.min(10_000_000, Math.floor(Number(body.aiTokensGrant ?? aiCallsGrant * 900))));
+        : Math.max(0, Math.min(10_000_000, Math.floor(Number(product ? aiCallsGrant * 900 : body.aiTokensGrant ?? aiCallsGrant * 900))));
     const maxDevices = Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
-    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 80) : '';
+    const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 80) : product?.note ?? '';
     const now = Date.now();
     const batchId = `batch_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
-    const codePrefix = entitlementScope === 'hifi_pro' ? 'TYH' : entitlementScope === 'full_pro' ? 'TYF' : 'TYP';
+    const codePrefix = rearOnly ? 'TYQ' : isTopup ? 'TYP' : entitlementScope === 'hifi_pro' ? 'TYH' : entitlementScope === 'full_pro' ? 'TYF' : 'TYP';
 
     const stmts = [
         env.DB.prepare(
-            'INSERT INTO pro_card_batches(id, card_type, entitlement_scope, quantity, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, note, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        ).bind(batchId, cardType, entitlementScope, quantity, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, note, now),
+            'INSERT INTO pro_card_batches(id, card_type, entitlement_scope, quantity, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, note, created_at, product_id, rear_quality_included) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).bind(batchId, cardType, entitlementScope, quantity, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, note, now, productId, Number(rearQualityIncluded)),
     ];
 
     const plainCodes = [];
@@ -245,16 +256,16 @@ export async function createAdminProCardsBatch(req, env, role) {
         plainCodes.push(rawCode);
         stmts.push(
             env.DB.prepare(
-                "INSERT INTO pro_cards(id, batch_id, code_hash, code_hint, card_type, entitlement_scope, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'active','',0,0,?)",
-            ).bind(cardId, batchId, codeHash, codeHint, cardType, entitlementScope, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, now),
+                "INSERT INTO pro_cards(id, batch_id, code_hash, code_hint, card_type, entitlement_scope, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at, product_id, rear_quality_included) VALUES(?,?,?,?,?,?,?,?,?,?,'active','',0,0,?,?,?)",
+            ).bind(cardId, batchId, codeHash, codeHint, cardType, entitlementScope, durationDays, aiCallsGrant, aiTokensGrant, maxDevices, now, productId, Number(rearQualityIncluded)),
         );
     }
 
     await env.DB.batch(stmts);
     await env.DB.prepare("DELETE FROM pro_stats_cache WHERE key='pro_overview'").run();
-    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', channel: entitlementScope, releaseId: batchId, detail: { cardType, entitlementScope, quantity, durationDays, aiCallsGrant } });
+    await appendAuditLog(env, { actorRole: role, action: 'pro_cards_generated', channel: entitlementScope, releaseId: batchId, detail: { cardType, entitlementScope, rearQualityIncluded, quantity, durationDays, aiCallsGrant, maxDevices } });
 
-    return json({ ok: true, batchId, cardType, entitlementScope, quantity, codes: plainCodes }, 201);
+    return json({ ok: true, batchId, cardType, entitlementScope, rearQualityIncluded, quantity, durationDays, aiCallsGrant, maxDevices, note, productId, priceCents: product?.priceCents, codes: plainCodes }, 201);
 }
 
 /** GET /api/admin/pro/cards — 分页查询卡密列表（脱敏，不含明文卡密） */
@@ -270,26 +281,28 @@ export async function listAdminProCards(env, url) {
     const clauses = [];
     const params = [];
     if (status && ['active', 'redeemed', 'disabled', 'revoked', 'expired'].includes(status)) {
-        clauses.push('status = ?');
+        clauses.push('c.status = ?');
         params.push(status);
     }
     if (cardType && PRO_CARD_TYPES.has(cardType)) {
-        clauses.push('card_type = ?');
+        clauses.push('c.card_type = ?');
         params.push(cardType);
     }
-    if (scope && PRO_ENTITLEMENT_SCOPES.has(scope)) {
-        clauses.push('entitlement_scope = ?');
+    if (scope === 'rear_quality') {
+        clauses.push("c.rear_quality_included=1");
+    } else if (scope && PRO_ENTITLEMENT_SCOPES.has(scope)) {
+        clauses.push('c.entitlement_scope = ?');
         params.push(scope);
     }
     if (hint) {
-        clauses.push('(code_hint LIKE ? OR batch_id LIKE ? OR redeemed_account_id LIKE ?)');
-        params.push(`%${hint}%`, `%${hint.toLowerCase()}%`, `%${hint.toLowerCase()}%`);
+        clauses.push("(c.code_hint LIKE ? OR c.batch_id LIKE ? OR c.redeemed_account_id LIKE ? OR COALESCE(b.note, '') LIKE ?)");
+        params.push(`%${hint}%`, `%${hint.toLowerCase()}%`, `%${hint.toLowerCase()}%`, `%${hint}%`);
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM pro_cards ${where}`).bind(...params).first();
+    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM pro_cards c LEFT JOIN pro_card_batches b ON b.id = c.batch_id ${where}`).bind(...params).first();
     const rows = await env.DB.prepare(
-        `SELECT id, batch_id, code_hint, card_type, COALESCE(entitlement_scope, 'sound_pro') AS entitlement_scope, duration_days, ai_calls_grant, ai_tokens_grant, max_devices, status, redeemed_account_id, redeemed_at, expires_at, created_at
-         FROM pro_cards ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        `SELECT c.id, c.batch_id, c.code_hint, c.card_type, c.product_id, c.rear_quality_included, COALESCE(c.entitlement_scope, 'sound_pro') AS entitlement_scope, c.duration_days, c.ai_calls_grant, c.ai_tokens_grant, c.max_devices, c.status, c.redeemed_account_id, c.redeemed_at, c.expires_at, c.created_at, COALESCE(b.note, '') AS note
+         FROM pro_cards c LEFT JOIN pro_card_batches b ON b.id = c.batch_id ${where} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`,
     ).bind(...params, pageSize, offset).all();
     return json({ ok: true, items: rows?.results || [], total: Number(countRow?.total || 0), page, pageSize });
 }
@@ -367,7 +380,7 @@ export async function listAdminProAccounts(env, url) {
                 COALESCE(a.hifi_pro_active, 0) AS hifi_pro_active,
                 COALESCE(a.hifi_expires_at, 0) AS hifi_expires_at,
                 COALESCE(a.hifi_source, 'free') AS hifi_source,
-                a.max_devices, a.is_internal_tester, a.status, a.created_at, a.updated_at,
+                a.rear_quality_source, a.rear_quality_expires_at, a.rear_quality_granted_at, a.max_devices, a.is_internal_tester, a.status, a.created_at, a.updated_at,
                 (SELECT COUNT(*) FROM pro_devices d WHERE d.account_id = a.id AND d.status = 'active') AS active_device_count,
                 (SELECT GROUP_CONCAT(DISTINCT c.card_type) FROM pro_cards c WHERE c.redeemed_account_id = a.id) AS card_types
          FROM pro_accounts a ${where} ORDER BY a.updated_at DESC LIMIT ? OFFSET ?`,
@@ -529,6 +542,7 @@ export async function adminUnbindProDevice(env, deviceId, role) {
 export async function listAdminProRequests(env, url) {
     const status = url.searchParams.get('status') || '';
     const actorType = url.searchParams.get('actorType') || '';
+    const feature = url.searchParams.get('feature') || '';
     const q = (url.searchParams.get('q') || '').trim().slice(0, 48);
     const page = Math.max(1, Math.floor(Number(url.searchParams.get('page') || 1)));
     const pageSize = Math.max(5, Math.min(100, Math.floor(Number(url.searchParams.get('pageSize') || 20))));
@@ -536,7 +550,7 @@ export async function listAdminProRequests(env, url) {
 
     const clauses = [];
     const params = [];
-    if (status && ['completed', 'denied', 'uncertain_billed', 'refunded', 'failed', 'reserved'].includes(status)) {
+    if (status && ['completed', 'denied', 'uncertain_billed', 'refunded', 'failed', 'reserved', 'palette_failed'].includes(status)) {
         clauses.push('status = ?');
         params.push(status);
     }
@@ -544,6 +558,8 @@ export async function listAdminProRequests(env, url) {
         clauses.push('actor_type = ?');
         params.push(actorType);
     }
+    if (feature === 'palette') clauses.push("idempotency_key LIKE 'palette:%'");
+    if (feature === 'tuner') clauses.push("idempotency_key NOT LIKE 'palette:%'");
     if (q) {
         clauses.push('(device_id LIKE ? OR error_code LIKE ?)');
         params.push(`%${q}%`, `%${q}%`);
@@ -559,6 +575,7 @@ export async function listAdminProRequests(env, url) {
     const USD_TO_RMB = 7.25;
     const items = (rows?.results || []).map(r => ({
         ...r,
+        feature: r.idempotency_key.startsWith('palette:') ? 'palette' : 'tuner',
         estimated_cost_rmb: Number((Number(r.estimated_cost_usd || 0) * USD_TO_RMB).toFixed(4)),
     }));
     return json({ ok: true, items, total: Number(countRow?.total || 0), page, pageSize });
