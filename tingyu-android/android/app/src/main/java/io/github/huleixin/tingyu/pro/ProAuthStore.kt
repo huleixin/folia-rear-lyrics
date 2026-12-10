@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import io.github.huleixin.tingyu.update.BetaAuthStore
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
@@ -49,7 +50,15 @@ data class ProEntitlementRecord(
     val hifiExpiresAtMs: Long = 0L,
     val hifiSource: String = "free", // "free" | "hifi_card" | "full_pro" | "internal_test"
     val lastVerifiedAtMs: Long = 0L,
+    val rearQualitySource: String = "",
+    val rearQualityExpiresAtMs: Long = 0L,
 ) {
+    fun hasRearQuality(now: Long = System.currentTimeMillis()): Boolean =
+        accountId.isNotBlank() && deviceToken.isNotBlank() && rearQualitySource.isNotBlank() &&
+            (rearQualityExpiresAtMs == 0L || rearQualityExpiresAtMs > now)
+
+    fun hasPermanentRearQuality() = hasRearQuality() && rearQualityExpiresAtMs == 0L
+
     fun isCurrentlyPro(nowMs: Long = System.currentTimeMillis()): Boolean =
         isPro && tier == "pro" && (isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs || promoExpiresAtMs > nowMs)
 
@@ -118,6 +127,9 @@ data class ProEntitlementRecord(
         put("maxDevices", maxDevices)
         put("isInternalTester", isInternalTester)
         put("workshopAccess", active && src != "promo_trial" && (workshopAccess || isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs))
+        put("rearQualityEntitled", hasRearQuality())
+        put("rearQualitySource", rearQualitySource)
+        put("rearQualityExpiresAt", rearQualityExpiresAtMs)
         put("hifiProActive", hifiActive)
         put("hifiIsLifetime", hifiIsLifetime || (hifiActive && hifiExpiresAtMs == 0L))
         put("hifiExpiresAt", hifiExpiresAtMs)
@@ -128,9 +140,68 @@ data class ProEntitlementRecord(
     }
 }
 
+enum class SharedAiQuotaStatus {
+    UNCONFIRMED,
+    READY,
+    STALE_SYNC_ERROR,
+    UNAVAILABLE,
+}
+
+/** 唯一权威的 AI 通用权益额度快照（由 ProAuthManager 维护、ProAuthStore 持久化，供权益页/AI调音/AI配色共用）。 */
+data class SharedAiQuotaSnapshot(
+    val actorKey: String = "",
+    val status: SharedAiQuotaStatus = SharedAiQuotaStatus.UNCONFIRMED,
+    val availableQuota: Int? = null,
+    val accountTotalQuota: Int = 0,
+    val promoRemaining: Int = 0,
+    val promoExpiresAtMs: Long = 0L,
+    val dailyRemaining: Int? = null,
+    val monthlyRemaining: Int? = null,
+    val entitled: Boolean = false,
+    val remoteEnabled: Boolean = false,
+    val paletteSupported: Boolean = true,
+    val entitlementSource: String = "free",
+    val verifiedAtMs: Long = 0L,
+    val syncError: String = "",
+    val revision: Long = 0L,
+) {
+    val hasConfirmedQuota: Boolean
+        get() = (status == SharedAiQuotaStatus.READY || status == SharedAiQuotaStatus.STALE_SYNC_ERROR) &&
+            availableQuota != null && entitled && remoteEnabled
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("actorKey", actorKey)
+        put("status", status.name.lowercase(java.util.Locale.ROOT))
+        put("hasConfirmedQuota", hasConfirmedQuota)
+        if (availableQuota != null) {
+            put("availableQuota", availableQuota)
+            put("remainingQuota", availableQuota)
+        }
+        put("accountTotalQuota", accountTotalQuota)
+        put("accountAiCallsRemaining", accountTotalQuota)
+        put("promoAiCallsRemaining", promoRemaining)
+        put("promoExpiresAt", promoExpiresAtMs)
+        if (dailyRemaining != null) put("remainingDailyQuota", dailyRemaining)
+        if (monthlyRemaining != null) put("remainingMonthlyQuota", monthlyRemaining)
+        put("entitled", entitled)
+        put("remoteEnabled", remoteEnabled)
+        put("paletteSupported", paletteSupported)
+        put("entitlementSource", entitlementSource)
+        put("verifiedAt", verifiedAtMs)
+        put("syncError", syncError)
+        put("revision", revision)
+    }
+}
+
 class ProAuthStore(context: Context) {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS_NAME + BetaShop.storageSuffix, Context.MODE_PRIVATE)
+    private val betaStore = if (BetaShop.enabled) BetaAuthStore(context.applicationContext) else null
+    private val popKeyAlias = KEYSTORE_EC_ALIAS + BetaShop.storageSuffix
+    private val aesKeyAlias = KEYSTORE_AES_ALIAS + BetaShop.storageSuffix
+    @Volatile private var cachedRawJson: String? = null
+    @Volatile private var cachedEncToken: String? = null
+    @Volatile private var cachedEntitlement: ProEntitlementRecord? = null
 
     @Synchronized
     fun getOrCreateProInstallId(): String {
@@ -173,31 +244,53 @@ class ProAuthStore(context: Context) {
             put("maxDevices", record.maxDevices)
             put("isInternalTester", record.isInternalTester)
             put("workshopAccess", record.workshopAccess)
+            put("rearQualitySource", record.rearQualitySource)
+            put("rearQualityExpiresAt", record.rearQualityExpiresAtMs)
             put("hifiProActive", record.hifiProActive)
             put("hifiIsLifetime", record.hifiIsLifetime)
             put("hifiExpiresAtMs", record.hifiExpiresAtMs)
             put("hifiSource", record.hifiSource)
             put("lastVerifiedAtMs", record.lastVerifiedAtMs)
         }
+        val rawObj = obj.toString()
+        val encToken = if (record.deviceToken.isNotBlank()) encryptSecret(record.deviceToken) else ""
+        cachedRawJson = rawObj
+        cachedEncToken = encToken
+        cachedEntitlement = record
         prefs.edit()
-            .putString(KEY_ENTITLEMENT_JSON, obj.toString())
-            .putString(KEY_ENC_DEVICE_TOKEN, if (record.deviceToken.isNotBlank()) encryptSecret(record.deviceToken) else "")
+            .putString(KEY_ENTITLEMENT_JSON, rawObj)
+            .putString(KEY_ENC_DEVICE_TOKEN, encToken)
             .apply()
     }
 
     /** Observe server refresh/revocation without exposing the encrypted device token. */
     fun observeEntitlement(onChanged: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_ENTITLEMENT_JSON) onChanged()
+            if (key == KEY_ENTITLEMENT_JSON || key == null) onChanged()
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         return listener
     }
 
+    fun stopObservingEntitlement(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
     @Synchronized
     fun loadEntitlement(): ProEntitlementRecord {
-        val rawJson = prefs.getString(KEY_ENTITLEMENT_JSON, null) ?: return ProEntitlementRecord()
+        if (betaStore != null && betaStore.loadAuthorization()?.isCurrentlyValid() != true) {
+            return ProEntitlementRecord()
+        }
+        val rawJson = prefs.getString(KEY_ENTITLEMENT_JSON, null) ?: run {
+            cachedRawJson = null
+            cachedEncToken = null
+            cachedEntitlement = null
+            return ProEntitlementRecord()
+        }
         val encTok = prefs.getString(KEY_ENC_DEVICE_TOKEN, null).orEmpty()
+        cachedEntitlement?.let { cached ->
+            if (rawJson == cachedRawJson && encTok == cachedEncToken) return cached
+        }
         val token = if (encTok.isNotBlank()) decryptSecret(encTok).orEmpty() else ""
         return try {
             val obj = JSONObject(rawJson)
@@ -218,12 +311,18 @@ class ProAuthStore(context: Context) {
                 maxDevices = obj.optInt("maxDevices", 2),
                 isInternalTester = obj.optBoolean("isInternalTester", false),
                 workshopAccess = obj.optBoolean("workshopAccess", false),
+                rearQualitySource = obj.optString("rearQualitySource"),
+                rearQualityExpiresAtMs = obj.optLong("rearQualityExpiresAt"),
                 hifiProActive = obj.optBoolean("hifiProActive", false),
                 hifiIsLifetime = obj.optBoolean("hifiIsLifetime", false),
                 hifiExpiresAtMs = obj.optLong("hifiExpiresAtMs", 0L),
                 hifiSource = obj.optString("hifiSource", "free"),
                 lastVerifiedAtMs = obj.optLong("lastVerifiedAtMs", 0L),
-            )
+            ).also {
+                cachedRawJson = rawJson
+                cachedEncToken = encTok
+                cachedEntitlement = it
+            }
         } catch (_: Throwable) {
             ProEntitlementRecord()
         }
@@ -231,7 +330,70 @@ class ProAuthStore(context: Context) {
 
     @Synchronized
     fun clearDeviceBinding() {
+        cachedRawJson = null
+        cachedEncToken = null
+        cachedEntitlement = null
         prefs.edit().remove(KEY_ENTITLEMENT_JSON).remove(KEY_ENC_DEVICE_TOKEN).apply()
+    }
+
+    @Synchronized
+    fun saveSharedAiQuota(snapshot: SharedAiQuotaSnapshot) {
+        val statusToStore = when (snapshot.status) {
+            SharedAiQuotaStatus.STALE_SYNC_ERROR -> SharedAiQuotaStatus.READY
+            else -> snapshot.status
+        }
+        val obj = JSONObject().apply {
+            put("actorKey", snapshot.actorKey)
+            put("status", statusToStore.name)
+            if (snapshot.availableQuota != null) put("availableQuota", snapshot.availableQuota)
+            put("accountTotalQuota", snapshot.accountTotalQuota)
+            put("promoRemaining", snapshot.promoRemaining)
+            put("promoExpiresAtMs", snapshot.promoExpiresAtMs)
+            if (snapshot.dailyRemaining != null) put("dailyRemaining", snapshot.dailyRemaining)
+            if (snapshot.monthlyRemaining != null) put("monthlyRemaining", snapshot.monthlyRemaining)
+            put("entitled", snapshot.entitled)
+            put("remoteEnabled", snapshot.remoteEnabled)
+            put("paletteSupported", snapshot.paletteSupported)
+            put("entitlementSource", snapshot.entitlementSource)
+            put("verifiedAtMs", snapshot.verifiedAtMs)
+            put("revision", snapshot.revision)
+        }
+        prefs.edit().putString(KEY_SHARED_AI_QUOTA_JSON, obj.toString()).apply()
+    }
+
+    @Synchronized
+    fun loadSharedAiQuota(): SharedAiQuotaSnapshot? {
+        val raw = prefs.getString(KEY_SHARED_AI_QUOTA_JSON, null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            val status = runCatching {
+                SharedAiQuotaStatus.valueOf(obj.optString("status", SharedAiQuotaStatus.UNCONFIRMED.name))
+            }.getOrDefault(SharedAiQuotaStatus.UNCONFIRMED)
+            SharedAiQuotaSnapshot(
+                actorKey = obj.optString("actorKey", ""),
+                status = status,
+                availableQuota = if (obj.has("availableQuota")) obj.optInt("availableQuota").coerceAtLeast(0) else null,
+                accountTotalQuota = obj.optInt("accountTotalQuota", 0).coerceAtLeast(0),
+                promoRemaining = obj.optInt("promoRemaining", 0).coerceAtLeast(0),
+                promoExpiresAtMs = obj.optLong("promoExpiresAtMs", 0L),
+                dailyRemaining = if (obj.has("dailyRemaining")) obj.optInt("dailyRemaining").coerceAtLeast(0) else null,
+                monthlyRemaining = if (obj.has("monthlyRemaining")) obj.optInt("monthlyRemaining").coerceAtLeast(0) else null,
+                entitled = obj.optBoolean("entitled", false),
+                remoteEnabled = obj.optBoolean("remoteEnabled", false),
+                paletteSupported = obj.optBoolean("paletteSupported", true),
+                entitlementSource = obj.optString("entitlementSource", "free"),
+                verifiedAtMs = obj.optLong("verifiedAtMs", 0L),
+                syncError = "",
+                revision = obj.optLong("revision", 0L),
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun clearSharedAiQuota() {
+        prefs.edit().remove(KEY_SHARED_AI_QUOTA_JSON).apply()
     }
 
     private data class EcKeyMaterial(val privateKey: PrivateKey, val spkiBase64: String)
@@ -239,13 +401,13 @@ class ProAuthStore(context: Context) {
     private fun getOrCreateEcKeyPair(): EcKeyMaterial {
         try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existingPriv = ks.getKey(KEYSTORE_EC_ALIAS, null) as? PrivateKey
-            val existingCert = ks.getCertificate(KEYSTORE_EC_ALIAS)
+            val existingPriv = ks.getKey(popKeyAlias, null) as? PrivateKey
+            val existingCert = ks.getCertificate(popKeyAlias)
             if (existingPriv != null && existingCert != null) {
                 return EcKeyMaterial(existingPriv, Base64.encodeToString(existingCert.publicKey.encoded, Base64.NO_WRAP))
             }
             val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
-            val spec = KeyGenParameterSpec.Builder(KEYSTORE_EC_ALIAS, KeyProperties.PURPOSE_SIGN)
+            val spec = KeyGenParameterSpec.Builder(popKeyAlias, KeyProperties.PURPOSE_SIGN)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_SHA256)
                 .build()
@@ -274,11 +436,11 @@ class ProAuthStore(context: Context) {
     private fun getOrCreateAesKey(): SecretKey {
         return try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = ks.getKey(KEYSTORE_AES_ALIAS, null) as? SecretKey
+            val existing = ks.getKey(aesKeyAlias, null) as? SecretKey
             if (existing != null) return existing
             val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             kg.init(
-                KeyGenParameterSpec.Builder(KEYSTORE_AES_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec.Builder(aesKeyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
@@ -325,6 +487,7 @@ class ProAuthStore(context: Context) {
         private const val KEY_PRO_INSTALL_ID = "pro_install_id"
         private const val KEY_ENTITLEMENT_JSON = "entitlement_json"
         private const val KEY_ENC_DEVICE_TOKEN = "enc_device_token"
+        private const val KEY_SHARED_AI_QUOTA_JSON = "shared_ai_quota_json"
         private const val KEY_FALLBACK_EC_PRIV = "fallback_ec_priv"
         private const val KEY_FALLBACK_EC_PUB = "fallback_ec_pub"
         private const val KEY_FALLBACK_AES = "fallback_aes"
