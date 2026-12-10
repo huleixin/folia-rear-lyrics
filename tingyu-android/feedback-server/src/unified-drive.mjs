@@ -4,7 +4,7 @@ import { driveApplication } from './unified-drive-client.mjs';
 
 const pages = [
   ['overview','运营概览','overview'],['licenses','卡密管理','security'],['devices','激活设备','nodes'],
-  ['releases','版本与下载','releases'],['feedback','用户反馈','feedback'],['announcements','公告管理','announcements'],
+  ['releases','版本管理','releases'],['publish','版本发布','releases'],['policy','更新策略','security'],['nodes','下载节点','nodes'],['audit','发布记录','releases'],['feedback','用户反馈','feedback'],['announcements','公告管理','announcements'],
   ['grants','内测授权','beta']
 ];
 const links = (mobile=false) => pages.map(([id,title,icon]) =>

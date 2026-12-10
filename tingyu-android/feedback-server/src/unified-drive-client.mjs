@@ -82,7 +82,11 @@ export async function driveApplication(embedded = null) {
     ["overview", "运营概览"],
     ["licenses", "卡密管理"],
     ["devices", "激活设备"],
-    ["releases", "版本与下载"],
+    ["releases", "版本管理"],
+    ["publish", "版本发布"],
+    ["policy", "更新策略"],
+    ["nodes", "下载节点"],
+    ["audit", "发布记录"],
     ["feedback", "用户反馈"],
     ["announcements", "公告管理"],
     ["grants", "内测授权"],
@@ -93,6 +97,8 @@ export async function driveApplication(embedded = null) {
     licensePage: 1,
     licenseQuery: "",
     licenseKind: "",
+    authorizationChannel: "",
+    validityType: "",
     licenseStatus: "",
     feedbackQuery: "",
     feedbackChannel: "",
@@ -293,12 +299,16 @@ export async function driveApplication(embedded = null) {
     content.replaceChildren();
     content.setAttribute("aria-busy", "true");
     heading(
-      labels[id],
+      embedded ? "听屿 Drive" : labels[id],
       {
         overview: "基于 Drive 现有服务数据，按接口统计口径汇总。",
         devices: "查看 Drive 授权设备、绑定历史和占用状态。",
         licenses: "管理授权卡密、有效期、设备上限与授权记录。",
-        releases: "创建 Drive 版本草稿，并查看发布与下载状态。",
+        releases: "查看实际版本、安装包和发布状态。",
+        publish: "登记正式或内测候选，上传校验后由本机可信工具发布。",
+        policy: "查看当前有效的独立更新渠道与真实规则。",
+        nodes: "按版本和渠道查看实际下载节点及验证结果。",
+        audit: "查看已记录的版本发布、撤回及审核操作。",
         feedback: "查看用户反馈及随反馈提交的诊断日志。",
         announcements: "编辑公告草稿、预览内容并单独确认发布。",
         grants: "管理 Drive 私有内测访问授权。",
@@ -311,7 +321,8 @@ export async function driveApplication(embedded = null) {
       if (id === "overview") await overview(pane);
       else if (id === "licenses") await licenses(pane);
       else if (id === "devices") await devices(pane);
-      else if (id === "releases") await releases(pane);
+      else if (id === "releases" || id === "publish") await releases(pane,id);
+      else if (["policy","nodes","audit"].includes(id)) await releaseOps(pane,id);
       else if (id === "feedback") await feedback(pane);
       else if (id === "announcements") await announcements(pane);
       else await grants(pane);
@@ -488,18 +499,12 @@ export async function driveApplication(embedded = null) {
     make("h2", "生成卡密", formPanel);
     const form = make("form", undefined, formPanel);
     const grid = make("div", undefined, form, "field-grid");
-    const kind = field(
-      grid,
-      "卡密类型",
-      select(
-        [
-          ["permanent", "永久"],
-          ["limited", "限时"],
-          ["beta", "内测"],
-        ],
-        "permanent"
-      )
-    );
+    make("p", "产品：听屿 Drive · 权益：车机版单设备授权默认永久。正式授权和应用内测升级资格分别管理。",formPanel,"help");
+    const auth = field(grid,"授权渠道",select([["formal","正式授权"],["beta","内测授权"]],"formal"));
+    const validity = field(grid,"有效期限",select([["permanent","永久"],["limited","限时"]],"permanent"));
+    auth.setAttribute("aria-label","授权渠道");validity.setAttribute("aria-label","有效期限");
+    const kind=()=>auth.value==="beta"?"beta":validity.value==="permanent"?"permanent":"limited";
+    const explanation=make("p","",form,"help");
     const qty = field(grid, "生成数量（1–200）", input("1", "number"));
     qty.min = "1";
     qty.max = "200";
@@ -515,10 +520,15 @@ export async function driveApplication(embedded = null) {
     const note = field(grid, "备注", input("批次用途或领取人"));
     note.maxLength = 500;
     const updateDuration = () => {
-      days.disabled = kind.value === "permanent";
+      const beta=auth.value==="beta";
+      validity.options[0].disabled=beta;
+      if(beta)validity.value="limited";
+      days.disabled = validity.value === "permanent";
       days.required = !days.disabled;
+      explanation.textContent=beta?"现行内测卡仅支持限时授权，不等同私有内测升级邀请。":"正式卡可以是永久或限时授权；既有授权规则与卡密格式不变。";
     };
-    kind.addEventListener("change", updateDuration);
+    auth.addEventListener("change", updateDuration);
+    validity.addEventListener("change", updateDuration);
     updateDuration();
     const actions = make("div", undefined, form, "form-actions");
     const submit = make(
@@ -538,16 +548,16 @@ export async function driveApplication(embedded = null) {
       "submit",
       guard(async (e) => {
         e.preventDefault();
-        if (!confirm("听屿 Drive：确认生成 "+qty.value+" 张 "+(kind.selectedOptions[0]?.textContent||kind.value)+" 授权卡密？请核对有效期和设备上限。")) return;
+        if (!confirm("听屿 Drive：确认生成 "+qty.value+" 张 "+(auth.value==="beta"?"内测":"正式")+" / "+(validity.value==="permanent"?"永久":days.value+"天")+" 授权卡密，设备上限 "+cap.value+" 台？")) return;
         submit.disabled = true;
         try {
           const result = await api("drive/licenses", {
             method: "POST",
             body: JSON.stringify({
-              kind: kind.value,
+              product:'drive',kind: kind(),authorizationChannel:auth.value,validityType:validity.value,
               quantity: Number(qty.value),
               durationDays:
-                kind.value === "permanent" ? null : Number(days.value),
+                kind() === "permanent" ? null : Number(days.value),
               deviceCap: Number(cap.value),
               note: note.value,
             }),
@@ -609,6 +619,9 @@ export async function driveApplication(embedded = null) {
       ],
       state.licenseStatus
     );
+    const filterAuth=select([["","全部授权渠道"],["formal","正式授权"],["beta","内测授权"]],state.authorizationChannel);
+    const filterValidity=select([["","全部期限"],["permanent","永久"],["limited","限时"]],state.validityType);
+    filterAuth.setAttribute("aria-label","授权渠道筛选");filterValidity.setAttribute("aria-label","授权期限筛选");
     filterKind.setAttribute("aria-label", "卡密类型筛选");
     filterStatus.setAttribute("aria-label", "卡密状态筛选");
     const searchBtn = btn(
@@ -616,7 +629,7 @@ export async function driveApplication(embedded = null) {
       toolbar,
       guard(async () => {
         state.licenseQuery = query.value.trim();
-        state.licenseKind = filterKind.value;
+        state.licenseKind = filterKind.value;state.authorizationChannel=filterAuth.value;state.validityType=filterValidity.value;
         state.licenseStatus = filterStatus.value;
         state.licensePage = 1;
         await loadRows();
@@ -629,7 +642,7 @@ export async function driveApplication(embedded = null) {
         searchBtn.click();
       }
     });
-    toolbar.prepend(query, filterKind, filterStatus);
+    toolbar.prepend(query, filterAuth, filterValidity, filterKind, filterStatus);
     const tableHost = make("div", undefined, listPanel);
     const pager = make("div", undefined, listPanel, "pager");
     let rowRequest = 0;
@@ -641,6 +654,7 @@ export async function driveApplication(embedded = null) {
       });
       if (state.licenseQuery) q.set("q", state.licenseQuery);
       if (state.licenseKind) q.set("kind", state.licenseKind);
+      if(state.authorizationChannel)q.set("authorizationChannel",state.authorizationChannel);if(state.validityType)q.set("validityType",state.validityType);
       if (state.licenseStatus) q.set("status", state.licenseStatus);
       const d = await api("drive/licenses?" + q);
       if (request !== rowRequest) return;
@@ -737,7 +751,7 @@ export async function driveApplication(embedded = null) {
           x.kind;
         const ident = document.createElement("div");
         make("strong", "尾号 " + x.code_hint, ident, "license-hint");
-        make("small", kindName, ident, "section-note");
+        make("small", "听屿 Drive · "+(x.kind==="beta"?"内测授权":"正式授权")+" · "+kindName, ident, "section-note");
         ident.append(driveRecoverySummary(x));
         const batch = document.createElement("span");
         batch.textContent = x.batch_id?.slice(0, 8) || "—";
@@ -910,9 +924,10 @@ export async function driveApplication(embedded = null) {
     });
     await load();
   }
-  async function releases(host) {
+  async function releases(host,view=state.view) {
     const formPanel = panel(host, "panel form-panel");
-    make("h2", "创建 Drive 版本草稿", formPanel);
+    formPanel.hidden=view!=="publish";
+    make("h2", "创建版本草稿", formPanel);
     const form = make("form", undefined, formPanel);
     const grid = make("div", undefined, form, "field-grid");
     const channel = field(
@@ -1011,21 +1026,25 @@ export async function driveApplication(embedded = null) {
               ? "Drive APK 已上传并校验"
               : "Drive 正式渠道草稿已登记"
           );
-          if (state.view === "releases") await render("releases");
+          if (state.view === "publish") await render("publish");
         } finally {
           submit.disabled = false;
         }
       })
     );
-    const data = await api("drive/releases"),
-      list = panel(host, "panel record-list");
-    if (!data.items?.length) empty(list, "暂无 Drive 版本记录");
-    for (const x of data.items || []) {
-      const rec = make("article", undefined, list, "record");
+    const data = await api("drive/releases"), list = panel(host, "panel record-list");
+    const filters=make("div",undefined,list,"toolbar");
+    const channelFilter=select([["","全部渠道"],["stable","正式版"],["private_beta","私有内测"]],"");channelFilter.setAttribute("aria-label","版本发布渠道筛选");filters.append(channelFilter);
+    const records=make("div",undefined,list);channelFilter.onchange=()=>{Array.from(records.children).forEach(row=>row.hidden=!!channelFilter.value&&!!row.dataset.channel&&row.dataset.channel!==channelFilter.value)};
+    const items=(data.items||[]).filter(x=>view!=="publish"||x.status!=="published");
+    if (!items.length) empty(records, view==="publish"?"暂无待处理版本草稿":"暂无 Drive 版本记录");
+    if(view==="releases"&&!items.some(x=>x.channel==="stable"&&x.status==="published"))make("p","正式渠道尚未发布正式版本。内测发布不影响正式渠道。",list,"help");
+    for (const x of items) {
+      const rec = make("article", undefined, records, "record");rec.dataset.channel=x.channel;
       const title = make("div", undefined, rec, "record-title");
-      make("strong", "Drive " + x.version_name, title);
+      make("strong", "听屿 Drive " + x.version_name, title);
       title.append(badge(x.channel === "private_beta" ? "私有内测" : "正式"));
-      title.append(badge(x.status, x.status === "published" ? "good" : "warn"));
+      title.append(badge(({draft:"草稿",published:"已发布",withdrawn:"已撤回",verified:"已验证",ready:"待发布"})[x.status]||"状态未识别", x.status === "published" ? "good" : "warn"));
       make(
         "div",
         `versionCode ${x.version_code} · ${formatDate(x.created_at)} · ${
@@ -1038,7 +1057,7 @@ export async function driveApplication(embedded = null) {
       );
       make("div", "SHA-256 · " + (x.apk_sha256 || "—"), rec, "record-meta");
       const actions = make("div", undefined, rec, "record-actions");
-      if (x.channel === "private_beta" && x.status !== "published") {
+      if (view==="publish" && x.channel === "private_beta" && x.status !== "published") {
         btn("重新上传 Drive APK",actions,()=>{
           const apk=input("","file");apk.accept=".apk";apk.setAttribute("aria-label","Drive APK");
           dialog("补传 APK · "+x.version_name,apk,[["取消",null,""],["上传并校验",guard(async()=>{
@@ -1050,7 +1069,7 @@ export async function driveApplication(embedded = null) {
         });
       }
       if (x.status !== "published") make("p", "最终发布需使用本机 Drive CLI 验签实际 APK 后签发策略。", actions, "muted");
-      if (x.channel === "private_beta" && x.status === "published")
+      if (view==="releases" && x.channel === "private_beta" && x.status === "published")
         btn(
           "生成 15 分钟下载链接",
           actions,
@@ -1324,7 +1343,46 @@ export async function driveApplication(embedded = null) {
     await loadList();
   }
 
+  async function releaseOps(host,view) {
+    const key={policy:"policies",nodes:"nodes",audit:"history",grants:"beta"}[view],title={policy:"更新策略",nodes:"下载节点",audit:"操作与发布记录",grants:"当前私有内测渠道"}[view];
+    const wrap=panel(host), toolbar=make("div",undefined,wrap,"toolbar");
+    make("h2",title,toolbar);
+    const channel=select([["","全部渠道"],["stable","正式版"],["private_beta","私有内测"]],view==="grants"?"private_beta":"");
+    channel.setAttribute("aria-label","Drive 更新渠道");if(view!=="grants")toolbar.append(channel);
+    const content=make("div",undefined,wrap), pager=make("div",undefined,wrap,"pager");
+    const channelLabel=x=>({stable:"正式版",private_beta:"私有内测"}[x]||"未记录渠道");
+    const safe=v=>v===null||v===undefined||v===""?"未提供":String(v);
+    const stateLabel=x=>({published:"已发布",withdrawn:"已撤回",active:"生效",verified:"已验证",available:"可用",missing:"暂无",unavailable:"无法读取",success:"成功",failed:"失败",draft:"草稿",ready:"待发布",ok:"正常",pending:"待处理",activate_policy:"激活更新策略",recorded:"已记录",publish:"发布",withdraw:"撤回",revoked:"已撤销",not_published:"尚未发布",configured:"已配置"}[x]||safe(x));
+    const yn=x=>x==null?"未提供":x===true||x===1?"是":"否";
+    let page=1,seq=0;const load=async()=>{
+      const ticket=++seq;content.replaceChildren();make("p","正在读取…",content,"help");
+      try{
+        const d=await api("unified/release-ops?"+new URLSearchParams({product:"drive",view:key,page:String(page),pageSize:"20",channel:channel.value}));
+        if(ticket!==seq||embedded?.signal.aborted)return;content.replaceChildren();pager.replaceChildren();
+        const source=d.sources?.drive;
+        if(source?.channelStates?.stable==="not_published"&&view!=="grants")make("p","正式渠道尚未发布，不代表服务异常。",content,"help");
+        if(source?.note)make("p",String(source.note),content,"help");
+        if(source&&!["ok","available","success"].includes(source.status))make("p","Drive 数据暂无法读取；不会将缺失值显示为 0。",content,"help");
+        const items=(d.items||[]).filter(r=>r.product==="drive");
+        if(!items.length)empty(content,source&&!["ok","available","success"].includes(source.status)?"暂无法读取数据":channel.value==="stable"?"正式渠道尚无相关记录":"暂无相关记录");
+        for(const row of items){
+          const rec=make("article",undefined,content,"record"),head=make("div",undefined,rec,"record-title");
+          make("strong","听屿 Drive · "+channelLabel(row.channel),head);
+          const kv=(k,v)=>make("p",k+"："+safe(v),rec,"record-meta");
+          if(row.versionName!=null||row.versionCode!=null)kv("版本",safe(row.versionName)+" ("+safe(row.versionCode)+")");
+          if(key==="policies"||key==="beta"){kv("更新开关",yn(row.updateEnabled));kv("强制更新",yn(row.forceUpdate));kv("最低支持版本",row.minSupportedVersionCode);kv("策略修订",row.policyRevision);if(row.policyAction)kv("策略操作",stateLabel(row.policyAction));if(key==="beta"){kv("当前内测策略",row.policyAvailable===false?"尚无可用策略":row.policyAvailable===true?"已配置":"未提供");kv("有效设备绑定",row.eligibleBindings);kv("有效邀请授权",row.activeGrants);kv("显式绑定授权",row.explicitBindingGrants);}}
+          if(key==="nodes"){kv("节点",row.label||row.nodeType);kv("下载地址",row.address);kv("状态",stateLabel(row.status));kv("验证",yn(row.verified));kv("验证时间",row.verifiedAt?formatDate(row.verifiedAt):null);if(row.sizeBytes!=null)kv("APK 大小",Math.round(row.sizeBytes/1024/1024)+" MB");if(row.sha256)kv("SHA-256",row.sha256);if(row.httpStatus!=null)kv("最后记录 HTTP 状态",row.httpStatus);if(row.addressRedacted)kv("地址说明","签名参数和凭据已隐藏");}
+          if(key==="history"){kv("操作",stateLabel(row.action));kv("时间",row.createdAt||row.timestamp?formatDate(row.createdAt||row.timestamp):null);kv("结果",stateLabel(row.result));kv("策略修订",row.revision??row.policyRevision);if(row.actorRole)kv("操作者角色",row.actorRole);}
+        }
+        const total=d.total;if(Number.isFinite(total)){make("span","第 "+page+" 页 · 共 "+total+" 条",pager);btn("上一页",pager,()=>{page--;load()}).disabled=page<=1;btn("下一页",pager,()=>{page++;load()}).disabled=page*20>=total}
+      }catch(e){if(ticket!==seq||embedded?.signal.aborted)return;content.replaceChildren();make("p","Drive "+title+"暂时无法读取。",content,"help");btn("重试",content,load)}
+    };
+    channel.onchange=()=>{page=1;load()};btn("刷新",toolbar,load);
+    if(view==="policy"||view==="nodes")make("p","变更更新策略、正式下载分发或最终发布仍须遵守现有可信本机验签与管理流程，页面不绕过签名校验。",wrap,"help");
+    await load();
+  }
   async function grants(host) {
+    await releaseOps(host,"grants");
     const formPanel = panel(host, "panel form-panel");
     make("h2", "创建私有内测授权", formPanel);
     const form = make("form", undefined, formPanel);
