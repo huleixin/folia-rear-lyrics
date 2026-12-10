@@ -23,3 +23,11 @@
 
 - 使用实际用户入口的 Compose host 状态、WebView visual-state 拦截、实际设置导航与原有动画测试，以及原生播放队列；Web 定向已通过 61 条，诊断真实 React UI 3 条；完整 TypeScript + theme check 通过。Android 12 类 82 项通过；首轮 81/82，新增宿主测试在 Robolectric LEGACY 中不能产生真实 draw 回执，改用仓库既有 NATIVE 图形模式并绘制整个 Activity decor（而非 WebView interop holder），只重跑该项通过。证明实际 Appearance 页面 draw 后才确认最新修订。
 - 原报告为异常设备实测，当前新版本没有同机 120 Hz 的等长记录；不能宣称真实帧率提高或低端机功耗改善。需要用户在相同设备演练设置目录/外观/歌词舞台进入返回、切歌和滚动，收集 schema5 报告；全局/页面/最近窗口和原始样本比例应一起判断。
+
+## 发布验收（2026-12-10）
+
+- 原签名 Release 构建成功，包名 io.github.huleixin.tingyu，minSdk 24，ABI 保留 arm64-v8a、armeabi-v7a、x86、x86_64。APK 56,267,755 bytes；SHA-256 `0f15d59b748a06e5e95e4045716935dd41453f9c3acc285ca3657c3c29d8714a`；证书 `a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d` 与原签相同。
+- 2047 份 dist 资源逐 SHA-256 核对完全相同，额外仅 Capacitor 生成的两个文件；未发现敏感文件名。
+- 测试 AVD Tingyu_UI_35 533→535 原签覆盖安装成功，firstInstallTime 不变。官方启动栅栏实际观测 34.318 秒（3次同PID，无致命启动异常）；打开真实 Settings 根目录可见 Appearance & interaction / Lyrics & stage。继续外观抽查时 Windows AVD ADB 断开，未完成真实设备上的后续细分操作；对应 Compose 路由真实 draw 及回执已在定向测试通过。
+- 仅 private_beta 发布与双节点验证成功，policy rev215，minSupportedVersionCode=1，可选更新，匿名访问401。两节点完整下载均 56,267,755 bytes 且 SHA-256 相同。stable 1.5.311 (527)/rev27、testing 1.5.84(300)/rev10 保持原策略；未发布正式版或主题包，未修改 Drive。
+- AVD 启动/覆盖安装不是高刷真机性能对比；尚待同机 API37/120Hz 真机报告和实际功耗验收。
