@@ -106,10 +106,15 @@ try {
  // Actual product-scoped legacy Drive draft (stable candidate only, synthetic bytes;
  // no upload, distribution or policy signature). Browser final publish stays unavailable.
  await page.locator('.nav-item[data-view=releases]').click();
- await page.locator('#view-unified').getByRole('button',{name:'听屿 Drive · 管理版本',exact:true}).click();
  const root=page.locator('#view-unified');
- await root.getByText('创建 Drive 版本草稿',{exact:true}).waitFor();
- await root.getByLabel('发布渠道').selectOption('stable');
+ await root.getByText('正式渠道尚未发布正式版本。内测发布不影响正式渠道。',{exact:true}).waitFor();
+ assert.ok(await page.locator('#view-releases').isVisible());
+ assert.equal(await root.getByText('创建版本草稿',{exact:true}).isVisible(),false);
+ // Separate publish entry shows both real product modules; no handoff screen.
+ await page.locator('.nav-item[data-view=publish]').click();
+ await root.getByText('创建版本草稿',{exact:true}).waitFor();
+ assert.ok(await page.locator('#view-publish').isVisible());
+ await root.locator('form').getByLabel('发布渠道').selectOption('stable');
  await root.getByLabel('正式 APK 下载地址').fill('https://fixture.invalid/isolated.apk');
  await root.getByLabel('版本号',{exact:true}).fill('0.0.901-test');
  await root.getByLabel('versionCode',{exact:true}).fill('90123');
@@ -125,8 +130,27 @@ try {
  assert.equal(android.sql.prepare('SELECT COUNT(*) count FROM releases WHERE version_code=?').get(90123).count,0);
  assert.equal(await root.getByRole('button',{name:/发布到正式渠道/}).count(),0);
  assert.ok(page.url().endsWith('/admin'));
- await page.getByRole('button',{name:'返回统一列表'}).click();
- await page.locator('#view-unified').getByText('0.0.901-test',{exact:true}).waitFor();
+ await page.locator('.nav-item[data-view=releases]').click();
+ await page.locator('#view-unified').getByText('听屿 Drive 0.0.901-test',{exact:true}).waitFor();
+ for(const view of ['policy','nodes','audit','beta']){
+   await page.locator('.nav-item[data-view='+view+']').click();
+   await page.locator('#view-unified').getByText('听屿 Drive',{exact:true}).first().waitFor();
+   assert.ok(await page.locator('#view-'+view).isVisible());
+ }
+ await page.locator('.nav-item[data-view=pro]').click();
+ await page.locator('#view-unified').getByRole('button',{name:'Drive · 生成卡密'}).waitFor();
+ assert.ok(await page.locator('#view-pro [data-propane=cards]').isVisible());
+ await page.locator('#view-pro #pro-cards-list').getByText('暂无符合条件的卡密记录',{exact:true}).waitFor();
+ assert.equal(await page.locator('#view-unified').getByLabel('授权渠道',{exact:true}).inputValue(),'formal');
+ assert.equal(await page.locator('#view-unified').getByLabel('有效期限',{exact:true}).inputValue(),'permanent');
+ await page.locator('[data-console-product=drive]').click();
+ await page.locator('.nav-item[data-view=releases]').click();
+ await root.getByText('听屿 Drive 0.0.901-test',{exact:true}).waitFor();
+ assert.equal(await page.locator('#view-releases').isVisible(),false);
+ await page.locator('[data-console-product=android]').click();
+ await page.locator('.nav-item[data-view=releases]').click();
+ assert.ok(await page.locator('#view-releases').isVisible());
+ assert.equal(await root.isVisible(),false);
  assert.deepEqual(errors,[]);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  console.log('PASS actual two Worker integration: owner login, real SQLite sum, independent Drive opt-in telemetry + product-scoped trend link, merged/filter feedback, Drive-only note/status audited, partial fault retains Android, Drive draft only and unified listing, browser publish blocked');
