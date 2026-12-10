@@ -38,3 +38,13 @@ Representative fixture: 100 Android install IDs with current heartbeat/day/liste
 | all diagnostics filtered | 3 | 3 | 1 |
 
 Counts are isolated fixture query statements, not D1 billed rows, actual daily traffic or dollar savings. Android cold overview incurred 2 R2 GET + 4 conditional R2 PUT for existing cache snapshots/leases, warm 0; no D1 writes, public telemetry submit, cleanup, rollup mutation, or app/client requests. Read role does not query rights and does not inherit admin results. Fresh feedback status is observed on immediately following reads; cached anonymous launch aggregates alone may lag up to 30s. No production data/cache/usage metrics were changed or queried by this isolated test.
+
+## 2026-12-10 第二轮：独立 Drive 统计与总览趋势
+
+上一节保留为第一轮基线。现已核实 Drive 旧客户端继承 Android 匿名遥测地址，而旧 Drive 独立 UTC 事件表生产无有效记录。Android 现有遥测中有6条版本名符合 0.5.* 模式，不能可靠归因为具体车机或完整拆分历史；因此旧 Android 来源及新版 Drive 独立数据明确标注口径，不跨产品加总，不迁移或回填历史。
+
+Drive 新增独立匿名心跳、按北京时间自然日的活跃/新增/观测、有效播放次数及时间、已核验应用内更新下载观测和近30日版本分布，仅在新客户端明确同意后上报，默认关闭。一安装有独立随机 ID，服务端只存域分离散列；应用内更新观测与全渠道实际下载量不同，后者仍是未接入。用户关闭后停发并清除待发送匿名数据，听歌统计仅从同意后的下一完整北京时间自然日开始，避免把同意前听歌总量回传。首次合法记录之前是暂无有效记录，不自动显示0。旧 UTC 数据不与新北京时间数据相加。
+
+Android 90日趋势使用真实已有自然日聚合；下载图由已有快照日增量生成，缺失保留空值、国内镜像官方计数缺失时标部分数据；单日当前未完整标明「截至当前」，昨日只是独立数，不计算误导的跌幅。版本元数据来自当前渠道策略及真实第一发布时间，版本采用率按各自原生观察分母。
+
+第二轮真实隔离成本测试：总览同时请求 overview/trends 冷缓存 Android D1 prepare 51 条；改为总览先加载显示、下屏趋势复用共享缓存后，30条（overview30，trend0；29种SQL），节省21条重复查询。正常刷新只强制刷新一次共享统计；独立 Drive 趋势必要时通过 selective refresh，未强制重算 Android。Drive独立统计+渠道元数据：overview cold7/warm2 SELECT，trend cold3/warm0；统计源未缓存时的实际账单行数仍未测。勿把 SQL 次数等同生产 D1 计费或费用。
