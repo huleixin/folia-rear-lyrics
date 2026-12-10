@@ -13,7 +13,21 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
   
   const fmt=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false}):'—';
   const money=c=>Number.isInteger(c)?'¥'+(c/100).toFixed(2).replace(/0$/,'').replace(/\.0$/,''):'价格待填写';
-  const validHref=s=>{try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.hash&&['afdian.com','www.afdian.com','afdian.net','www.afdian.net'].includes(u.hostname)&&u.pathname!=='/'}catch{return false}};
+  const providerHosts=new Set(['afdian.com','www.afdian.com','afdian.net','www.afdian.net','ifdian.net','www.ifdian.net']);
+  function purchaseUrlError(s){
+    if(typeof s!=='string'||!s.trim())return '尚未填写爱发电商品链接。';
+    if(s.length>512)return '商品链接不能超过 512 字符。';
+    if(/[\\\x00-\x1f\x7f]/.test(s))return '链接不能包含反斜杠或控制字符。';
+    let u;try{u=new URL(s);}catch{return '商品链接格式无效，请粘贴完整的 https:// 商品地址。'}
+    if(u.protocol!=='https:')return '仅支持 HTTPS 爱发电商品链接。';
+    const authority=/^https:\/\/([^/?#]+)(?:[/?#]|$)/i.exec(s)?.[1];
+    if(!authority||/[<>:@]/.test(authority))return '商品链接不得包含账号凭据、自定义端口或无效主机地址。';
+    if(!providerHosts.has(u.hostname))return '仅支持爱发电官方 afdian.com、afdian.net 或 ifdian.net 域名及其 www 地址。';
+    if(u.username||u.password||u.port||u.hash)return '链接不得包含账号凭据、自定义端口或页面片段（#）。';
+    if(u.pathname==='/')return '请填写具体商品地址，不使用平台首页。';
+    return '';
+  }
+  const validHref=s=>!purchaseUrlError(s);
   const icons={music:'音乐',lyrics:'歌词',car:'车机',offline:'离线',settings:'设置',shield:'保障',star:'推荐',check:'勾选'};
   const styles=['车机横屏','车机竖屏','手机激活页'];
   let pair=await api(base), draft, dirty=false,busy=false, mode=0, tab=0, tick=0, page=1,status='', assets=[],events=[];
@@ -89,8 +103,8 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     }
     if(!Number.isSafeInteger(draft.launchPriceCents)||draft.launchPriceCents<=0||draft.launchPriceCents>999999)invalid('price','展示售价必须在 0.01 至 9999.99 元之间，最多两位小数。');
     if(!Number.isInteger(draft.sessionTtlMinutes)||draft.sessionTtlMinutes<5||draft.sessionTtlMinutes>120)invalid('sessionTtlMinutes','二维码有效期须为 5 至 120 分钟。');
-    if(draft.purchaseEnabled&&draft.purchaseUrl&&(!validHref(draft.purchaseUrl)||draft.purchaseUrl.length>512))invalid('purchaseUrl','请填写有效 HTTPS 爱发电车机专属商品链接，不能使用首页。');
-    if(draft.purchaseEnabled&&!validHref(draft.purchaseUrl))invalid('purchaseUrl','购买入口需要有效的爱发电专属商品链接。');
+    if(draft.purchaseUrl){const reason=purchaseUrlError(draft.purchaseUrl);if(reason)invalid('purchaseUrl',reason);}
+    if(draft.purchaseEnabled&&!validHref(draft.purchaseUrl))invalid('purchaseUrl','开放购买入口需要填写有效的爱发电专属商品链接；也可以先关闭入口并保存草稿。');
     if(draft.features.length>12||draft.features.some(x=>!x.name.trim()||x.name.length>80||/[<>]/.test(x.name)||!icons[x.icon]))invalid('featureName','请填写权益名称（最多80字）及合法图标，或移除空白权益。');
     if(draft.steps.length>8||draft.steps.some(x=>x.length>160||/[<>]/.test(x)))invalid('steps','激活步骤最多 8 条，每条不超过160字。');
     if(draft.images.length>6||draft.images.some(x=>String(x.alt||'').length>120||/[<>]/.test(x.alt||'')))invalid('imageAlt','最多配置 6 张宣传图，每张说明最多120字。');
@@ -103,9 +117,17 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     const f=(area,k,t,type='text',attrs={})=>field(area,t+(rules[k]?.[1]?'（可选）':''),k,draft[k],v=>mutate(k,v),type,{...(rules[k]?{maxLength:rules[k][0]}:{}),...attrs});
     f(g,'productName','商品名称');field(g,'展示售价（元）','price',draft.launchPriceCents!=null?(draft.launchPriceCents/100).toFixed(2):'',v=>mutate('launchPriceCents',cleanPrice(v)),'text',{inputMode:'decimal'});
     f(g,'activityLabel','活动标签');f(g,'entitlementText','授权说明');checked(p,'显示首发活动标签',draft.showActivityLabel,v=>mutate('showActivityLabel',v));
-    link=field(p,'爱发电车机专属商品链接','purchaseUrl',draft.purchaseUrl,v=>{const url=v.trim();draft.purchaseUrl=url;if(!validHref(url)){draft.purchaseEnabled=false;purchase.checked=false}purchase.disabled=!validHref(url);touch()},'url');
-    purchase=checked(p,'开放购买入口',draft.purchaseEnabled,v=>mutate('purchaseEnabled',v));purchase.disabled=!validHref(draft.purchaseUrl);
-    hint(p,'未配置或未核实专属商品时保持关闭。已有卡密可照常兑换。关闭购买时，无效商品链接在保存后将被清除。');
+    // Link and enable switch are separate persistent draft fields. Never auto-toggle or silently clear the user's input.
+    const status=hint(p,'');status.setAttribute('aria-live','polite');
+    function purchaseHint(){
+      const reason=draft.purchaseUrl?purchaseUrlError(draft.purchaseUrl):'';
+      status.textContent=reason?reason+(draft.purchaseEnabled?' 请修正链接后保存，开关选择不会被自动改动。':' 关闭购买也需填写合法链接，或主动清空后保存。'):draft.purchaseUrl?(draft.purchaseEnabled?'链接格式有效，发布前还需核实真实商品、售价及发码。':'链接已填写；关闭购买入口也可保存该链接。'):(draft.purchaseEnabled?'开放购买前，请填写有效商品链接。':'当前无商品链接，购买入口关闭，已有卡密照常兑换。');
+      status.classList.toggle('ao-field-error',!!reason);
+    }
+    link=field(p,'爱发电车机专属商品链接','purchaseUrl',draft.purchaseUrl,v=>{draft.purchaseUrl=v.trim();touch();purchaseHint()},'url');
+    purchase=checked(p,'开放购买入口',draft.purchaseEnabled,v=>{mutate('purchaseEnabled',v);purchaseHint()});
+    purchaseHint();
+    hint(p,'链接和购买入口独立保存。关闭入口只隐藏购买按钮；清空链接并保存才会删除链接。官网、车机与购买页仅使用已正式发布的配置。已有卡密始终可兑换。');
     const p2=panel(body,'宣传内容','车机与手机读取同一份已发布配置。');const grid=el(p2,'div',null,'ao-grid');
     for(const [k,t] of [['title','主标题'],['subtitle','副标题'],['purchaseButtonText','购买按钮文案'],['redeemButtonText','兑换入口文案'],['redeemHelp','卡密兑换说明'],['successText','激活成功提示'],['helpText','售后说明'],['supportContact','售后联系方式'],['notice','补充说明']])f(grid,k,t);
     field(grid,'二维码有效期（分钟）','sessionTtlMinutes',draft.sessionTtlMinutes,v=>mutate('sessionTtlMinutes',Number(v)),'number',{min:'5',max:'120',step:'1'});
