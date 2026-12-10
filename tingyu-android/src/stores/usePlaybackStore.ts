@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type React from 'react';
-import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type PlaybackContext, type ReplayGainMode, type SongResult } from '../types';
+import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type PlaybackContext, type ReplayGainInfo, type ReplayGainMode, type SongResult } from '../types';
 import type { PlaybackRoute } from '../types/hifi';
 import { createCoverUrlResolver } from '../components/app/playback/createCoverUrlResolver';
 import { describeLyricsShape, noteLyricsDiagnostic } from '../utils/lyricsDiagnostics';
@@ -52,6 +52,7 @@ type PlaybackStoreState = {
     isFmMode: boolean;
     playbackRoute: PlaybackRoute;
     replayGainMode: ReplayGainMode;
+    resolvedReplayGain: { songKey: string; info?: ReplayGainInfo } | null;
     lyricTimelineOffsetMs: number;
     /**
      * The picture frozen on the outgoing track for the length of a blend.
@@ -77,6 +78,7 @@ type PlaybackStoreState = {
     setIsFmMode: SetState<boolean>;
     setPlaybackRoute: SetState<PlaybackRoute>;
     setReplayGainMode: SetState<ReplayGainMode>;
+    setResolvedReplayGain: (resolved: { songKey: string; info?: ReplayGainInfo } | null) => void;
     setLyricTimelineOffsetMs: SetState<number>;
     setTransitionDisplay: SetState<TransitionDisplay | null>;
 };
@@ -107,6 +109,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     isFmMode: false,
     playbackRoute: 'web',
     replayGainMode: readStoredReplayGainMode(),
+    resolvedReplayGain: null,
     lyricTimelineOffsetMs: 0,
     transitionDisplay: null,
 
@@ -150,6 +153,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     },
     setPlaybackRoute: (next) => set({ playbackRoute: resolve(next, get().playbackRoute) }),
     setReplayGainMode: (next) => set({ replayGainMode: resolve(next, get().replayGainMode) }),
+    setResolvedReplayGain: (resolved) => set({ resolvedReplayGain: resolved }),
     setLyricTimelineOffsetMs: (next) => set({ lyricTimelineOffsetMs: resolve(next, get().lyricTimelineOffsetMs) }),
     setTransitionDisplay: (next) => set({ transitionDisplay: resolve(next, get().transitionDisplay) }),
 }));

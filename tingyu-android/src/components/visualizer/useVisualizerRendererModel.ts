@@ -1,3 +1,4 @@
+import { useVisibleCoverArtwork } from '../../hooks/useVisibleCoverArtwork';
 import { useMemo } from 'react';
 import { useStageIdleWarmup } from '../../hooks/useStageIdleWarmup';
 import { useShallow } from 'zustand/react/shallow';
@@ -103,9 +104,12 @@ export const useVisualizerRendererModel = ({
     // whole length of a blend.
     const displaySong = usePlaybackStore(selectDisplaySong);
     const displayLyrics = usePlaybackStore(selectDisplayLyrics);
-    const displayCoverUrl = usePlaybackStore(selectDisplayCoverUrl);
+    const fallbackCoverUrl = usePlaybackStore(selectDisplayCoverUrl);
     const displayPlayerState = usePlaybackStore(selectDisplayPlayerState);
     const backgroundConfig = useVisualizerBackgroundConfig();
+    const stageArtworkVisible=currentView==='player'&&!isObsBrowserSourceRendering&&!isSettingsModalOpen
+        &&(['monet','nomand'].includes(backgroundConfig.mode??'')||['monet','pendolo'].includes(visualizerMode));
+    const displayCoverUrl=useVisibleCoverArtwork(fallbackCoverUrl,displaySong,stageArtworkVisible,'stage');
     const visualizerTunings = useVisualizerTunings();
 
     const songArtist = useMemo(

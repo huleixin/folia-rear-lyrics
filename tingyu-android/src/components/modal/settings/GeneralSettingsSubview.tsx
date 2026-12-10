@@ -1,5 +1,7 @@
 import { isAndroidNativeRuntime } from '../../../utils/platform';
 import React from 'react';
+import SettingsRow, { SettingsToggle } from './SettingsRow';
+import { useOwnedPlaylistSettings } from '../../../services/ownedPlaylistService';
 import { Languages, LayoutList, Move } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -17,6 +19,7 @@ import AndroidKeepScreenOnSetting from './AndroidKeepScreenOnSetting';
 import AndroidPhoneFitSetting from './AndroidPhoneFitSetting';
 import CommandPaletteButtonSetting from './CommandPaletteButtonSetting';
 import HomeCardPositionSection from './HomeCardPositionSection';
+import { LibraryDisplayGroupRows } from '../../../library/suites/mobile/native/LibraryDisplaySettingsSheet';
 import { SettingsAnchor } from './navigation/SettingsAnchorContext';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { settingsDividerClassFor } from './settingsCardClasses';
@@ -40,6 +43,8 @@ const GeneralSettingsSubview: React.FC<GeneralSettingsSubviewProps> = ({
     utilityGhostButtonClass,
 }) => {
     const { t, i18n } = useTranslation();
+    const ownedEnabled = useOwnedPlaylistSettings(state => state.enabled);
+    const setOwnedEnabled = useOwnedPlaylistSettings(state => state.setEnabled);
     const {
         appLanguagePreference,
         onAppLanguagePreferenceChange,
@@ -78,6 +83,7 @@ const GeneralSettingsSubview: React.FC<GeneralSettingsSubviewProps> = ({
     };
 
     const currentResolvedLanguage = getResolvedLanguageLabel();
+    const ownedTitle = t('libraryV2.ownedPlaylistSetting', { defaultValue: '听屿自建歌单' });
 
     const languageOptions: Array<{ value: AppLanguagePreference; label: string; }> = [
         { value: 'system', label: t('options.appLanguageSystem') },
@@ -128,6 +134,11 @@ const GeneralSettingsSubview: React.FC<GeneralSettingsSubviewProps> = ({
                 </div>
             </SettingsAnchor>
 
+            <SettingsAnchor anchorId="ownedPlaylists" label={ownedTitle} nativeLayout={{ kind: 'column' }}>
+                <SettingsRow title={ownedTitle} description="创建属于自己的歌单，自由导入、收藏和混合播放不同音乐平台的歌曲。"
+                    dividerClass="" isLast control={<SettingsToggle checked={ownedEnabled} onChange={() => setOwnedEnabled(!ownedEnabled)}
+                        ariaLabel={ownedTitle} offClass={isDaylight ? 'bg-black/15' : 'bg-white/15'} onColor="var(--ty-accent)" />} />
+            </SettingsAnchor>
             <SettingsAnchor anchorId="homeTabsVisibility" label={t(isAndroidNativeRuntime() ? 'mobileSettings.libraryCategories' : 'options.homeTabsVisibility')} nativeLayout={{"kind":"column"}}>
                 <SettingsSectionHeading icon={LayoutList} label={t(isAndroidNativeRuntime() ? 'mobileSettings.libraryCategories' : 'options.homeTabsVisibility')} />
                 <div className={`rounded-xl border ${settingsCardClass} overflow-hidden`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
@@ -190,6 +201,9 @@ const GeneralSettingsSubview: React.FC<GeneralSettingsSubviewProps> = ({
                             <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${showHomeTabLocal ? 'translate-x-6' : 'translate-x-0'}`}  data-settings-style='{"width":16,"height":16,"radius":64}' data-settings-layout="column"/>
                         </button>
                     </div>
+                </div>
+                <div className="mt-4" data-settings-layout="column">
+                    <LibraryDisplayGroupRows />
                 </div>
             </SettingsAnchor>
 

@@ -13,7 +13,7 @@ test('footer optical silhouette and single-channel diagnostic', async ({ page },
     await page.locator('.ml-home-scroll').evaluate((el) => {el.scrollTop = el.scrollHeight;});
     await page.evaluate(() => {
         const backdrop = document.createElement('img');
-        backdrop.src = '/assets/mobile-home/guess-you-like.png';
+        backdrop.src = '/assets/mobile-home/guess-you-like.webp';
         backdrop.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:104;pointer-events:none';
         document.querySelector('.ml-footer')!.before(backdrop);
     });

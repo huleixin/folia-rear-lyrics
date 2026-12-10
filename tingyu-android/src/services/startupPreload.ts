@@ -5,6 +5,8 @@ import { canUseNativePages } from './nativePages';
 import { canUseNativePanels } from './nativePanels';
 import { prewarmNativePlayerArtwork } from './nativeCoverThumbnail';
 import { usePlaybackStore, selectDisplayCoverUrl } from '../stores/usePlaybackStore';
+import { isAndroidNativeRuntime } from '../utils/platform';
+import { scheduleUiWarmup } from './uiWarmup';
 
 // src/services/startupPreload.ts
 // Preloads interactive surfaces during startup and unwraps their default exports
@@ -58,11 +60,18 @@ export function preloadStartupInteractiveSurfaces(timeoutMs = 420): Promise<void
         if (coverUrl) {
             void prewarmNativePlayerArtwork(coverUrl);
         }
+        const moduleTasks = Array.from(tasks);
+        const android = isAndroidNativeRuntime();
+        if (android) {
+            // Capacitor capabilities still preflight. Speculative imports share the
+            // post-handoff idle queue with page and stage warmup.
+            moduleTasks.forEach(task => scheduleUiWarmup(task));
+        }
         const all = Promise.allSettled([
             canUseComposeChrome(),
             canUseNativePages(),
             canUseNativePanels(),
-            ...Array.from(tasks, task => {
+            ...(android ? [] : moduleTasks).map(task => {
                 try {
                     return Promise.resolve(task());
                 } catch (error) {

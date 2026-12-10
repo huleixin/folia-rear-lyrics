@@ -25,11 +25,13 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -159,7 +162,8 @@ fun MinimalPlayerScreen(
     onOpenStage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val padSplit=io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer
+    val lyricScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val lyricsSideBySide = io.github.huleixin.tingyu.chrome.LocalPadWindow.current.landscape
     // 顺访舞台时保留同一份 pager/封面控制器，由宿主把它放在 WebView 舞台下面。
 
     val playback = state.playback
@@ -173,6 +177,12 @@ fun MinimalPlayerScreen(
     }
     val palette = state.palette ?: local
     val clock = rememberMinimalClock(playback,!detour)
+    val liveLyrics by rememberUpdatedState<@Composable (Boolean, Boolean) -> Unit> { visible, pagerBusy ->
+        MinimalLyricsPage(state, artwork, palette, ink, clock, active = visible && !detour,
+            pagerBusy = pagerBusy, onSeek = { commands.seekTo(it) }, scroll = lyricScroll)
+    }
+    // Keep manual scroll hold and the lyric timeline while moving out of the portrait pager.
+    val lyrics = remember { movableContentOf<Boolean, Boolean> { visible, busy -> liveLyrics(visible, busy) } }
     // 系统关闭动画时不跑背景漂移与封面浮动；页面仍然完整可读（与 prefers-reduced-motion 对齐）。
     val context = androidx.compose.ui.platform.LocalContext.current
     // 与导航、迷你播放器共用已解析的偏好，开关及系统变化均可即时生效。
@@ -252,7 +262,7 @@ fun MinimalPlayerScreen(
         rememberPagerState(initialPage = initialPage.coerceIn(0, PAGE_COUNT - 1)) { PAGE_COUNT }
     }
     val pageForScroll by rememberUpdatedState(pagerState.currentPage)
-    val panelScroll = remember(panel, detour, interactiveRange) {
+    val panelScroll = remember(panel, detour, interactiveRange, lyricsSideBySide) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (panel == null || detour || source != NestedScrollSource.UserInput || !panel.dragging) return Offset.Zero
@@ -260,7 +270,7 @@ fun MinimalPlayerScreen(
             }
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (panel == null || detour || source != NestedScrollSource.UserInput ||
-                    pageForScroll != 1 || available.y <= 0f || consumed.y > 0f) return Offset.Zero
+                    (!lyricsSideBySide && pageForScroll != 1) || available.y <= 0f || consumed.y > 0f) return Offset.Zero
                 if (!panel.dragging) beginPanelDrag()
                 dragPanel(available.y); return Offset(0f, available.y)
             }
@@ -297,8 +307,8 @@ fun MinimalPlayerScreen(
     }
 
     // 停留页由宿主持有（进出设置不丢）；这里只在重建时读一次初值，之后随滑动上报。
-    LaunchedEffect(pagerState,padSplit) {
-        snapshotFlow { if(padSplit)1 else pagerState.currentPage }.collect { page -> onPageChanged(page) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { page -> onPageChanged(page) }
     }
     val scope = rememberCoroutineScope()
     val page = pagerState.currentPage
@@ -314,7 +324,7 @@ fun MinimalPlayerScreen(
     // 全部走同一个 controller，所以不会出现两套手感，也不会一次切歌发两条命令。
     val coverCaches = remember(context, coverArtwork) { coverArtwork ?: CoverStackArtwork(context) }
     DisposableEffect(coverCaches, coverArtwork) { onDispose { if (coverArtwork == null) coverCaches.release() } }
-    coverCaches.seed(artwork.songKey, artwork.bitmap)
+    SideEffect { coverCaches.seed(artwork.songKey, artwork.bitmap, artwork.url) }
     val coverStackState = remember(coverStack) { coverStack ?: CoverStackState() }
     // 控制器**必须**跨重组保持同一个实例：它持有"这次切歌等的是哪一首"这类动画状态，
     // 一旦被重建就会忘掉，动画跑到终点时找不到该推进哪张卡片。
@@ -400,112 +410,150 @@ fun MinimalPlayerScreen(
             modifier = Modifier.fillMaxSize().minimalBackground().background(Color(palette.base)),
         )
 
-        Column(Modifier.fillMaxSize().padding(top = topInset.dp, bottom = safeBottom.dp)) {
-            TopBar(
-                ink = ink,
-                liked = state.controls.liked,
-                likeDisabled = state.controls.likeDisabled,
-                onLyricsPage = padSplit || page == 1,
-                commands = commands,
-                onCollapse = onCollapse,
-                onOpenStage = onOpenStage,
-                modifier = Modifier.minimalSection("header"),
-            )
-
-            if(padSplit) {
-                Row(Modifier.fillMaxWidth().weight(1f)){
-                    Column(Modifier.weight(1f)){
-                        MinimalCoverPage(state,artwork,palette,ink,!dark,clock,!detour,still,coverStackState,coverCaches,
-                            skipTransaction=skipTransaction,onOpenLyrics={},
-                            onOpenArtist={commands.openArtist(it)},coverGesture=Modifier.coverStackDrag(coverStackState,coverController),modifier=Modifier.weight(1f),visiblePage=true)
-                        MinimalTransport(playback=playback,controls=state.controls,clock=clock,ink=ink,accent=Color(palette.accent),commands=sheetCommands,light=!dark,
-                            onOpenQuality={onOpenTools("quality")},
-                            onOpenSleep=onOpenSleep,sleepActive=sleepActive,sleepLabel=sleepLabel,onSleepAnchor=onSleepAnchor,
-                            onOpenMore={menuOpen=true;menuClosing=false},onMoreAnchor={moreAnchor=it},moreMenu={},onPrevious={coverController.skip(DragDirection.PREV)},onNext={coverController.skip(DragDirection.NEXT)})
-                    }
-                    Box(Modifier.weight(1.3f).padding(horizontal=22.dp)){
-                        MinimalLyricsPage(state,artwork,palette,ink,clock,active=!detour,pagerBusy=false,onSeek={commands.seekTo(it)})
-                    }
-                }
-            } else HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .then(if(page==1)Modifier.minimalSection("lyrics")else Modifier)
-                    // 封面拖动 / 切歌动画期间，把 pager 提到共用底栏之上 ——
-                    // 正在移动的封面拖进进度条、播放按钮区域时能自然遮挡它们。
-                    // 只影响绘制顺序；pager 内容都在自身边界内，实际越界的只有移动中的封面。
-                    .zIndex(if (coverStackState.phase != StackPhase.IDLE) 1f else 0f),
-                beyondViewportPageCount = 1,
-                key = { it },
-                // 固定一版 280ms 的吸附曲线（不再是平台默认弹黄）：拖动跟手不变，
-                // 松手后的归位节奏稳定在 260~300ms —— 掉帧的"快慢不一"从根上消掉。
-                flingBehavior = PagerDefaults.flingBehavior(
-                    pagerState,
-                    snapAnimationSpec = tween(280, easing = CubicBezierEasing(0.2f, 0.72f, 0.16f, 1f)),
-                ),
-            ) { index ->
-                if (index == 0) {
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (lyricsSideBySide) {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                } else Modifier)
+                .padding(top = topInset.dp, bottom = safeBottom.dp)
+        ) {
+            // Cover and lyrics share the same column widths, but the cover centers in the
+            // full safe height while the right column starts below its own header.
+            if (lyricsSideBySide) {
+                Row(Modifier.fillMaxSize()) {
                     MinimalCoverPage(
-                        state = state,
-                        artwork = artwork,
-                        palette = palette,
-                        ink = ink,
-                        light = !dark,
-                        clock = clock,
-                        active = page == 0 && !detour,
-                        visiblePage = page == 0,
-                        still = still,
-                        stack = coverStackState,
-                        covers = coverCaches,
-                        skipTransaction = skipTransaction,
-                        onOpenLyrics = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        // 歌手名点击 → 动作总线 artistOpen（value = 歌手串里的序号），由 JS 开歌手页。
-                        onOpenArtist = { index -> commands.openArtist(index) },
-                        // 拖动时封面向反方向漂一点点（CSS 的 parallax），只动图层不重画。
-                        parallax = {
-                            if (pagerState.currentPage == 0) -pagerState.currentPageOffsetFraction * 22f else 0f
-                        },
-                        // 只有这块封面在手势里：从别处开始的滑动仍归 pager。
+                        state, artwork, palette, ink, !dark, clock, !detour, still, coverStackState, coverCaches,
+                        onOpenLyrics = {},
                         coverGesture = Modifier.coverStackDrag(coverStackState, coverController),
+                        modifier = Modifier.weight(1f),
+                        visiblePage = true,
+                        coverOnly = true,
                     )
-                } else {
-                    MinimalLyricsPage(
-                        state = state,
-                        artwork = artwork,
-                        palette = palette,
-                        ink = ink,
-                        clock = clock,
-                        active = page == 1 && !detour,
-                        // 跟手/吸附期间不抢滚动：歌词页的自动平滑滚动等 pager 落定后再启动，
-                        // 不和切页动画抢同一根帧预算线（这就是切到歌词页那一下卡顿的主因之一）。
-                        pagerBusy = pagerState.isScrollInProgress,
-                        onSeek = { seconds -> commands.seekTo(seconds) },
-                    )
+                    Spacer(Modifier.weight(1.3f))
                 }
             }
 
-            if(!padSplit)MinimalTransport(
-                playback = playback,
-                controls = state.controls,
-                clock = clock,
-                ink = ink,
-                accent = Color(palette.accent),
-                commands = sheetCommands,
-                light = !dark,
-                onOpenQuality = { onOpenTools("quality") },
-                onOpenSleep = onOpenSleep,
-                sleepActive = sleepActive,
-                sleepLabel = sleepLabel,
-                onSleepAnchor = onSleepAnchor,
-                onOpenMore = { menuOpen = true; menuClosing = false },
-                moreMenu = {},
-                // 与手势共用同一个过渡控制器：先跑封面动画，动画里的那一次命令由它发。
-                onPrevious = { coverController.skip(DragDirection.PREV) },
-                onNext = { coverController.skip(DragDirection.NEXT) },
-                modifier = Modifier.padding(top = 2.dp).minimalSection("controls"),
-            )
+            Column(Modifier.fillMaxSize()) {
+                TopBar(
+                    ink = ink,
+                    liked = state.controls.liked,
+                    likeDisabled = state.controls.likeDisabled,
+                    trackKey = playback.track.key,
+                    onLyricsPage = lyricsSideBySide || page == 1,
+                    commands = commands,
+                    onCollapse = onCollapse,
+                    onOpenStage = onOpenStage,
+                    modifier = Modifier.minimalSection("header"),
+                    landscapeMetadata = if (lyricsSideBySide) {
+                        {
+                            MinimalSongMetadata(
+                                state, coverStackState, skipTransaction, ink, 20.sp, still,
+                                onOpenArtist = { commands.openArtist(it) },
+                                onOpenSource = { onOpenTools("quality") },
+                                compact = true,
+                            )
+                        }
+                    } else null,
+                )
+
+                if (lyricsSideBySide) {
+                    Row(Modifier.fillMaxWidth().weight(1f)) {
+                        Spacer(Modifier.weight(1f))
+                        MinimalLandscapeLyrics(
+                            trackKey = playback.track.key,
+                            active = !detour,
+                            playing = playback.playing,
+                            keepControls = playback.buffering || state.controls.disabled || menuOpen || menuClosing,
+                            reducedMotion = still,
+                            modifier = Modifier.weight(1.3f).fillMaxHeight(),
+                            lyrics = { lyrics(true, false) },
+                        ) { controlModifier ->
+                            MinimalTransport(
+                                playback = playback, controls = state.controls, clock = clock, ink = ink,
+                                accent = Color(palette.accent), commands = sheetCommands, light = !dark,
+                                onOpenQuality = { onOpenTools("quality") },
+                                onOpenSleep = onOpenSleep, sleepActive = sleepActive, sleepLabel = sleepLabel,
+                                onSleepAnchor = onSleepAnchor, onMoreAnchor = { moreAnchor = it },
+                                onOpenMore = { menuOpen = true; menuClosing = false },
+                                onPrevious = { coverController.skip(DragDirection.PREV) },
+                                onNext = { coverController.skip(DragDirection.NEXT) },
+                                modifier = controlModifier.minimalSection("controls"),
+                                compact = true,
+                            )
+                        }
+                    }
+                } else HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .then(if(page==1)Modifier.minimalSection("lyrics")else Modifier)
+                        // 封面拖动 / 切歌动画期间，把 pager 提到共用底栏之上 ——
+                        // 正在移动的封面拖进进度条、播放按钮区域时能自然遮挡它们。
+                        // 只影响绘制顺序；pager 内容都在自身边界内，实际越界的只有移动中的封面。
+                        .zIndex(if (coverStackState.phase != StackPhase.IDLE) 1f else 0f),
+                    beyondViewportPageCount = 1,
+                    key = { it },
+                    // 固定一版 280ms 的吸附曲线（不再是平台默认弹黄）：拖动跟手不变，
+                    // 松手后的归位节奏稳定在 260~300ms —— 掉帧的"快慢不一"从根上消掉。
+                    flingBehavior = PagerDefaults.flingBehavior(
+                        pagerState,
+                        snapAnimationSpec = tween(280, easing = CubicBezierEasing(0.2f, 0.72f, 0.16f, 1f)),
+                    ),
+                ) { index ->
+                    if (index == 0) {
+                        MinimalCoverPage(
+                            state = state,
+                            artwork = artwork,
+                            palette = palette,
+                            ink = ink,
+                            light = !dark,
+                            clock = clock,
+                            active = page == 0 && !detour,
+                            visiblePage = page == 0,
+                            still = still,
+                            stack = coverStackState,
+                            covers = coverCaches,
+                            skipTransaction = skipTransaction,
+                            onOpenLyrics = { scope.launch { pagerState.animateScrollToPage(1) } },
+                            // 歌手名点击 → 动作总线 artistOpen（value = 歌手串里的序号），由 JS 开歌手页。
+                            onOpenArtist = { index -> commands.openArtist(index) },
+                            onOpenSource = { onOpenTools("quality") },
+                            // 拖动时封面向反方向漂一点点（CSS 的 parallax），只动图层不重画。
+                            parallax = {
+                                if (pagerState.currentPage == 0) -pagerState.currentPageOffsetFraction * 22f else 0f
+                            },
+                            // 只有这块封面在手势里：从别处开始的滑动仍归 pager。
+                            coverGesture = Modifier.coverStackDrag(coverStackState, coverController),
+                        )
+                    } else {
+                        // Smooth lyric follow waits for the horizontal pager to settle.
+                        lyrics(page == 1, pagerState.isScrollInProgress)
+                    }
+                }
+
+                if (!lyricsSideBySide) MinimalTransport(
+                    playback = playback,
+                    controls = state.controls,
+                    clock = clock,
+                    ink = ink,
+                    accent = Color(palette.accent),
+                    commands = sheetCommands,
+                    light = !dark,
+                    onOpenQuality = { onOpenTools("quality") },
+                    onOpenSleep = onOpenSleep,
+                    sleepActive = sleepActive,
+                    sleepLabel = sleepLabel,
+                    onSleepAnchor = onSleepAnchor,
+                    onMoreAnchor = { moreAnchor = it },
+                    onOpenMore = { menuOpen = true; menuClosing = false },
+                    moreMenu = {},
+                    // 与手势共用同一个过渡控制器：先跑封面动画，动画里的那一次命令由它发。
+                    onPrevious = { coverController.skip(DragDirection.PREV) },
+                    onNext = { coverController.skip(DragDirection.NEXT) },
+                    modifier = Modifier.padding(top = 2.dp).minimalSection("controls"),
+                )
+            }
         }
         if (menuOpen || menuClosing) {
             MoreMenu(
@@ -514,7 +562,9 @@ fun MinimalPlayerScreen(
                 shown = menuOpen,
                 safeBottom = safeBottom,
                 safeTop = safeTop,
-                anchor = moreAnchor.takeIf{padSplit&&it.width>0f},
+                anchor = moreAnchor.takeIf { it.width > 0f },
+                backdrop = Color(palette.base),
+                sleepStatus = sleepLabel.takeIf { sleepActive }.orEmpty(),
                 onExited = { menuClosing = false },
                 onDismiss = dismissMenu,
                 onPick = { pick ->
@@ -525,6 +575,7 @@ fun MinimalPlayerScreen(
                         1 -> sheetCommands.openAudioEffects()
                         2 -> sheetCommands.openLyricsPanel()
                         3 -> onOpenSleep?.invoke()
+                        5 -> commands.songOperations(playback.track.key)
                         else -> commands.openPlaybackSettings()
                     }
                 },
@@ -560,17 +611,15 @@ private fun TopBar(
     ink: MinimalInk,
     liked: Boolean,
     likeDisabled: Boolean,
+    trackKey: String,
     onLyricsPage: Boolean,
     commands: MinimalPlayerCommands,
     onCollapse: () -> Unit,
     onOpenStage: () -> Unit,
     modifier: Modifier = Modifier,
+    landscapeMetadata: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    val collapse: @Composable () -> Unit = {
         TopIcon("收起播放页", onClick = onCollapse) {
             Canvas(Modifier.size(23.dp)) {
                 val u = size.minDimension / 23f
@@ -579,7 +628,12 @@ private fun TopBar(
                 drawLine(ink.ink, Offset(11.5f * u, 16f * u), Offset(18f * u, 9.5f * u), w, StrokeCap.Round)
             }
         }
+    }
+    val actions: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (trackKey.isNotBlank()) TopIcon("添加到歌单", onClick = { commands.addToPlaylist(trackKey) }) {
+                PlaylistAddGlyph(ink.ink, Modifier.size(21.dp))
+            }
             TopIcon(
                 label = if (liked) "取消喜欢" else "喜欢",
                 enabled = true,
@@ -601,22 +655,26 @@ private fun TopBar(
             }
         }
     }
+    Row(
+        modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        if (landscapeMetadata != null) {
+            Box(Modifier.weight(1f).padding(start = 10.dp)) { collapse() }
+            Row(Modifier.weight(1.3f).padding(start = 26.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(end = 8.dp)) { landscapeMetadata() }
+                actions()
+            }
+        } else {
+            Box(Modifier.padding(start = 10.dp)) { collapse() }
+            Box(Modifier.padding(end = 10.dp)) { actions() }
+        }
+    }
 }
 
-/**
- * 更多菜单：条目、名称、图标与动作和 `MobileStageMenu` 完全一致（第 12 轮统一）。
- *
- * 五项名称固定为：音质选择 / 均衡器与音效 / 歌词工具 / 播放队列 / 播放设置，
- * 与 WebView 舞台菜单同一组 i18n 词。几何也照抄 `mobileStageMenu.css`：
- * 210dp 玻璃卡、17dp 圆角、7dp 内衬、47dp 行高、18dp 图标 + 标签 + 右侧淡色值。
- *
- * 不套 MaterialTheme。配色与 WebView 舞台菜单同一套：奶油底卡 + 深墨字 + 淡灰值，
- * 舞台菜单本身就是这一套固定表面（深色舞台上也是奶油卡），这里逐像素对齐。
- *
- * 开合动画（第 15 轮，与 WebView 菜单同一节奏）：打开 160ms 轻微下移 + 淡入 +
- * 0.97→1；关闭 120ms 反向淡出。`shown=false` 时弹窗还挂着，播完退场才由
- * `onExited` 摘除。
- */
+/** Anchored menu; lets the existing player own entry, exit and back. */
 @Composable
 internal fun MoreMenu(
     qualityMode: String,
@@ -625,12 +683,15 @@ internal fun MoreMenu(
     safeBottom: Float,
     safeTop: Float = 0f,
     anchor: Rect? = null,
+    backdrop: Color? = null,
+    sleepStatus: String = "",
     onExited: () -> Unit,
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
 ) {
     val reduced = io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current
     val progress = remember { Animatable(0f) }
+    val openingBackdrop = remember { backdrop }
     BackHandler(enabled = shown) { onDismiss() }
     LaunchedEffect(shown, reduced) {
         if (shown) {
@@ -680,128 +741,49 @@ internal fun MoreMenu(
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.92f, 1f)
                 },
         ) {
-            Box(if(anchor!=null)Modifier.verticalScroll(rememberScrollState())else Modifier){MoreMenuPanel(qualityMode, effectsOn, onPick)}
+            Box(if(anchor!=null)Modifier.verticalScroll(rememberScrollState())else Modifier){MoreMenuPanel(qualityMode, effectsOn, openingBackdrop, sleepStatus) { if (shown) onPick(it) }}
         }
     }
 }
 
-/** 菜单自己的墨色（与 WebView 舞台菜单同一套：奶油底 + 深墨字 + 淡灰值），不随页面取色。 */
-// Classic retains those exact menu colors; other styles use the global ordinary-menu roles.
-private val MenuSurface @Composable get() = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.menuSurface
-private val MenuInkColor @Composable get() = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.menuInk
-private val MenuMutedColor @Composable get() = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current.menuMuted
-
-/** 更多菜单的可视面板（不含 Popup 外壳）：奶油卡 + 五个带图标条目。 */
 @Composable
 internal fun MoreMenuPanel(
     qualityMode: String,
     effectsOn: Boolean,
+    backdrop: Color? = null,
+    sleepStatus: String = "",
     onPick: (Int) -> Unit,
 ) {
     val radius = RoundedCornerShape(17.dp)
-    Column(
-        Modifier
-            .width(210.dp)
-            .clip(radius)
-            .background(MenuSurface.copy(alpha = 0.97f))
-            .border(1.dp, MenuInkColor.copy(alpha = 0.10f), radius)
-            .padding(7.dp),
-    ) {
-        listOf(
-            Triple("音质选择", qualityMode, MenuGlyph.AudioLines),
-            Triple("听屿音效", if (effectsOn) "已开启" else "已关闭", MenuGlyph.Sliders),
-            Triple("播放器风格", "当前：经典极简", MenuGlyph.Tune),
-            Triple("歌词工具", "", MenuGlyph.Captions),
-            Triple("睡眠定时", "", MenuGlyph.Tune),
-            Triple("播放设置", "", MenuGlyph.Tune),
-        ).forEachIndexed { index, (label, value, glyph) ->
-            if (index == 2 || index == 4) Spacer(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 3.dp)
-                .height(1.dp).background(MenuInkColor.copy(alpha = 0.10f)))
-            // 按压反馈（第 15 轮，与 WebView 菜单的 :active 同一语言）：淡墨底 + 微缩 + 微降透明度。
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 47.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (pressed) MenuInkColor.copy(alpha = 0.07f) else Color.Transparent)
-                    .clickable(interactionSource = interaction, indication = null) { onPick(listOf(0, 1, -1, 2, 3, 4)[index]) }
-                    .graphicsLayer {
-                        val scale = if (pressed) 0.98f else 1f
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = if (pressed) 0.86f else 1f
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MenuGlyphIcon(glyph, MenuInkColor, Modifier.size(18.dp))
-                Text(label, color = MenuInkColor, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                if (value.isNotBlank()) {
-                    Text(value, color = MenuMutedColor, fontSize = 12.sp, maxLines = 1)
-                }
-            }
-        }
+    val theme = io.github.huleixin.tingyu.chrome.playerPanelTheme(backdrop)
+    val fontScale = LocalDensity.current.fontScale
+    Column(Modifier.width((252f + (fontScale - 1f).coerceAtLeast(0f) * 68f).dp)
+        .clip(radius).background(theme.surface).border(1.dp, theme.line, radius).padding(6.dp)) {
+        PlayerOverlayRows(theme, listOf(
+            PlayerOverlayItem(0, "音质选择", "audio-lines", qualityMode),
+            PlayerOverlayItem(1, "听屿音效", "sliders-horizontal", if (effectsOn) "已开启" else "已关闭"),
+            PlayerOverlayItem(-1, "播放器风格", "panels-top-left", "经典极简", divider = true),
+            PlayerOverlayItem(2, "歌词工具", "captions"),
+            PlayerOverlayItem(3, "睡眠定时", "timer", sleepStatus, divider = true),
+            PlayerOverlayItem(4, "播放设置", "settings-2"),
+            PlayerOverlayItem(5, "歌曲操作", "music2", divider = true),
+        ), onPick = onPick)
     }
 }
 
-/** 与 `MobileStageMenu` 同一套 lucide 图标的最小手绘等价。 */
-private enum class MenuGlyph { AudioLines, Sliders, Captions, Queue, Tune }
-
 @Composable
-private fun MenuGlyphIcon(glyph: MenuGlyph, color: Color, modifier: Modifier) {
+internal fun HeartGlyph(liked: Boolean, color: Color, modifier: Modifier) {
     Canvas(modifier) {
-        val u = size.minDimension / 18f
-        val w = 1.7f * u
-        when (glyph) {
-            // AudioLines：五根高低起伏的竖条。
-            MenuGlyph.AudioLines -> {
-                val bars = listOf(6f to 12f, 3f to 9f, 8f to 15f, 4f to 10f, 7f to 13f)
-                bars.forEachIndexed { index, (top, bottom) ->
-                    val x = (2.2f + index * 3.4f) * u
-                    drawLine(color, Offset(x, top * u), Offset(x, bottom * u), w, StrokeCap.Round)
-                }
-            }
-            // SlidersHorizontal：三条横轨 + 错位旋钮。
-            MenuGlyph.Sliders -> {
-                listOf(4.5f, 9f, 13.5f).forEachIndexed { index, y ->
-                    drawLine(color, Offset(2f * u, y * u), Offset(16f * u, y * u), w, StrokeCap.Round)
-                    val knob = listOf(11.5f, 5.5f, 9f)[index]
-                    drawCircle(color, 1.9f * u, Offset(knob * u, y * u), style = Stroke(w))
-                }
-            }
-            // Captions：圆角对话框 + 两短横。
-            MenuGlyph.Captions -> {
-                drawRoundRect(
-                    color,
-                    topLeft = Offset(2f * u, 4f * u),
-                    size = androidx.compose.ui.geometry.Size(14f * u, 10f * u),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f * u),
-                    style = Stroke(w, cap = StrokeCap.Round),
-                )
-                drawLine(color, Offset(5f * u, 9f * u), Offset(9f * u, 9f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(11f * u, 9f * u), Offset(13f * u, 9f * u), w, StrokeCap.Round)
-            }
-            // ListMusic：三行列表 + 音符。
-            MenuGlyph.Queue -> {
-                drawLine(color, Offset(3f * u, 5f * u), Offset(10f * u, 5f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(3f * u, 9f * u), Offset(10f * u, 9f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(3f * u, 13f * u), Offset(7f * u, 13f * u), w, StrokeCap.Round)
-                drawCircle(color, 1.8f * u, Offset(13.2f * u, 13.5f * u))
-                drawLine(color, Offset(15f * u, 13.5f * u), Offset(15f * u, 5.5f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(15f * u, 5.5f * u), Offset(17f * u, 7f * u), w, StrokeCap.Round)
-            }
-            // Settings2：齿轮 = 外齿 + 内圆。
-            // Tune（Settings2 的 lucide 造型）：两根横轨 + 错位旋钮，与舞台菜单"播放设置"同款。
-            MenuGlyph.Tune -> {
-                drawLine(color, Offset(2f * u, 6f * u), Offset(16f * u, 6f * u), w, StrokeCap.Round)
-                drawLine(color, Offset(2f * u, 12f * u), Offset(16f * u, 12f * u), w, StrokeCap.Round)
-                drawCircle(color, 1.9f * u, Offset(11.5f * u, 6f * u))
-                drawCircle(color, 1.9f * u, Offset(5.5f * u, 12f * u))
-            }
+        val u = size.minDimension / 21f
+        val path = Path().apply {
+            moveTo(10.5f * u, 17.6f * u)
+            cubicTo(3.2f * u, 12.4f * u, 2.2f * u, 8.6f * u, 4.4f * u, 6.3f * u)
+            cubicTo(6.4f * u, 4.2f * u, 9.6f * u, 4.9f * u, 10.5f * u, 7.1f * u)
+            cubicTo(11.4f * u, 4.9f * u, 14.6f * u, 4.2f * u, 16.6f * u, 6.3f * u)
+            cubicTo(18.8f * u, 8.6f * u, 17.8f * u, 12.4f * u, 10.5f * u, 17.6f * u)
+            close()
         }
+        if (liked) drawPath(path, color) else drawPath(path, color, style = Stroke(1.8f * u, cap = StrokeCap.Round))
     }
 }
 
@@ -814,29 +796,20 @@ private fun TopIcon(
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 950f),
+        label = "minimal-top-icon-press",
+    )
     Box(
         Modifier
             .size(44.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .semantics { contentDescription = label }
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.35f }) { content() }
-    }
-}
-
-@Composable
-private fun HeartGlyph(liked: Boolean, color: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val u = size.minDimension / 21f
-        val path = Path().apply {
-            moveTo(10.5f * u, 17.6f * u)
-            cubicTo(3.2f * u, 12.4f * u, 2.2f * u, 8.6f * u, 4.4f * u, 6.3f * u)
-            cubicTo(6.4f * u, 4.2f * u, 9.6f * u, 4.9f * u, 10.5f * u, 7.1f * u)
-            cubicTo(11.4f * u, 4.9f * u, 14.6f * u, 4.2f * u, 16.6f * u, 6.3f * u)
-            cubicTo(18.8f * u, 8.6f * u, 17.8f * u, 12.4f * u, 10.5f * u, 17.6f * u)
-            close()
-        }
-        if (liked) drawPath(path, color) else drawPath(path, color, style = Stroke(1.8f * u, cap = StrokeCap.Round))
     }
 }

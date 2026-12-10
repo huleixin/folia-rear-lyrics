@@ -75,6 +75,37 @@ describe('provider account snapshot cache', () => {
         expect(removeFromCache).toHaveBeenCalledWith(getProviderAccountSnapshotCacheKey('netease'));
     });
 
+    it('merges overlapping disk reads for one provider without merging different providers', async () => {
+        let finish!: (value: null) => void;
+        vi.mocked(getFromCache).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        vi.mocked(getFromCache).mockResolvedValue(null);
+        const first = loadProviderAccountSnapshot('qq');
+        const duplicate = loadProviderAccountSnapshot('qq');
+        const other = loadProviderAccountSnapshot('netease');
+        await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+        finish(null);
+        await Promise.all([first, duplicate, other]);
+        const qqKey = getProviderAccountSnapshotCacheKey('qq');
+        expect(vi.mocked(getFromCache).mock.calls.filter(([key]) => key === qqKey)).toHaveLength(1);
+        expect(getFromCache).toHaveBeenCalledWith(getProviderAccountSnapshotCacheKey('netease'));
+    });
+
+    it('discards a snapshot read overtaken by logout', async () => {
+        const old = { version: 1, savedAt: 1, user: { id: 'old' }, collections: [], likedSongIds: [] };
+        let finish!: (value: typeof old) => void;
+        vi.mocked(getFromCache).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        vi.mocked(getFromCache).mockResolvedValue(null);
+        vi.mocked(removeFromCache).mockResolvedValue(undefined);
+        const beforeLogout = loadProviderAccountSnapshot('qq');
+        await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+        const logout = clearProviderAccountSnapshot('qq');
+        const afterLogout = loadProviderAccountSnapshot('qq');
+        await logout;
+        finish(old);
+        await expect(afterLogout).resolves.toBeNull();
+        await expect(beforeLogout).resolves.toBeNull();
+    });
+
     it('finishes an older disk write before logout removes the snapshot', async () => {
         let finish!: () => void;
         vi.mocked(saveToCache).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));

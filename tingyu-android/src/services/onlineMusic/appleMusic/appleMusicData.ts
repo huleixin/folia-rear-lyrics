@@ -137,6 +137,19 @@ export async function searchAppleMusic(query: string, limit: number, offset: num
     return readPage('search', { query }, page.limit, page.offset, normalizeAppleMusicSong, isSongResource);
 }
 
+export async function getAppleMusicChartSongs(limit: number, offset = 0): Promise<UnifiedSong[]> {
+    const page = await readPage('catalogCharts', {}, limit, offset, normalizeAppleMusicSong, isSongResource);
+    return page.items.filter(isAppleMusicSongPlayable);
+}
+
+export async function getAppleMusicRecommendedCollections(limit: number): Promise<ProviderCollection[]> {
+    const data = await requestAppleMusic('personalRecommendations');
+    const page = pageOf(data, 0, item => (item as { type?: string }).type === 'playlists'
+        ? normalizeAppleMusicPlaylist(item) : normalizeAppleMusicCatalogCollection(item));
+    const unique = new Map(page.items.map(item => [item.type + ':' + item.id, item]));
+    return [...unique.values()].slice(0, limit);
+}
+
 // Apple's personal station supplies each new batch; never replace it with another provider's radio.
 export async function getAppleMusicPersonalFm(): Promise<UnifiedSong[]> {
     const data = await requestAppleMusic('personalFm');
@@ -222,15 +235,28 @@ export async function getAppleMusicTtml(song: SongResult): Promise<string | null
 
 // Read the tagged system playlist, not a user playlist with a translated or matching name.
 export async function getAppleMusicLikedSongIds(): Promise<ProviderLikedSongIds> {
-    const playlists = await getAppleMusicPlaylists(10000, 0, false);
-    const favorites = playlists.items.find(item => item.isLiked === true);
-    if (!favorites) return { ids: [], whole: false };
-    const tracks = await getAppleMusicPlaylistTracks(String(favorites.id), 10000, 0);
-    const ids = new Set<string>();
-    for (const song of tracks.items) {
-        ids.add(String(appleMusicSongLikeId(song)));
+    let favorites: ProviderCollection | undefined;
+    let offset = 0;
+    for (;;) {
+        const page = await getAppleMusicPlaylists(100, offset, false);
+        favorites = page.items.find(item => item.isLiked === true);
+        if (favorites || !page.hasMore) break;
+        if (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset) break;
+        offset = page.nextOffset;
     }
-    return { ids: [...ids], whole: !tracks.hasMore };
+    if (!favorites) return { ids: [], whole: false };
+    const ids = new Set<string>();
+    offset = 0;
+    for (;;) {
+        const page = await getAppleMusicPlaylistTracks(String(favorites.id), 100, offset);
+        const size = ids.size;
+        for (const song of page.items) ids.add(String(appleMusicSongLikeId(song)));
+        if (!page.hasMore) return { ids: [...ids], whole: page.total === undefined || page.nextOffset >= page.total };
+        if (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset || (ids.size === size && page.total === undefined)) {
+            return { ids: [...ids], whole: false };
+        }
+        offset = page.nextOffset;
+    }
 }
 
 // The id a like or playlist addition sends: the catalog id, or an upload's library id (see appleMusicPlaybackSongId).

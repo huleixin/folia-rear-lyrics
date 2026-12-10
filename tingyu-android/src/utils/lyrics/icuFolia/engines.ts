@@ -1,5 +1,6 @@
 import type { IcuFoliaEngines } from './segmenter';
 import { createJieba } from './jieba';
+import { loadDict, loadHmm } from 'virtual:icu-folia-loaders';
 import { CHINESE_DEMOTED_WORDS, CHINESE_EXTRA_WORDS } from './jiebaLexicon';
 
 // src/utils/lyrics/icuFolia/engines.ts
@@ -7,7 +8,8 @@ import { CHINESE_DEMOTED_WORDS, CHINESE_EXTRA_WORDS } from './jiebaLexicon';
 // BudouX for Japanese, with a traditional -> simplified character map in front of jieba.
 //
 // All of it arrives in lazy chunks, off the startup bundle: the dictionary and the HMM tables are
-// Vite virtual modules built by dev/icuFolia/icuFoliaDataPlugin.mjs. Building the engines is a few
+// Vite-generated modules built by dev/icuFolia/icuFoliaDataPlugin.mjs (one shared offline asset
+// per table on Capacitor, conventional lazy chunks elsewhere). Building the engines is a few
 // single passes over that data (~10 ms), so it does not stall a frame the way a dictionary built in
 // one long call would.
 
@@ -27,8 +29,8 @@ const createSimplifier = (pairs: string) => {
 
 export const loadIcuFoliaEngines = async (): Promise<IcuFoliaEngines> => {
     const [dict, hmm, { createJapaneseParser }] = await Promise.all([
-        import('virtual:icu-folia-dict'),
-        import('virtual:icu-folia-hmm'),
+        loadDict(),
+        loadHmm(),
         import('./budouxJapanese'),
     ]);
 

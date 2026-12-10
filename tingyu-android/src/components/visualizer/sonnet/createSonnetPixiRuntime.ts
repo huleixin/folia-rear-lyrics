@@ -1,5 +1,5 @@
 import { getStageAntialias, getStageAntialiasMode } from '../../../utils/stageQualityRuntime';
-import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
+import { resolveSceneResolution } from '../../../utils/stageRenderBudget';
 import { getRearSafeInset, resolveVisualizerDimension } from '../../../utils/visualizerSurface';
 import type { RearRect } from '../../../utils/rearCameraSafeArea';
 import { resolveSonnetRearReadingArea } from './sonnetRearReadingArea';
@@ -8,7 +8,7 @@ import type { AudioBands, SonnetTuning, Theme } from '../../../types';
 import type { SonnetProgram } from './types';
 import { findSonnetParagraphIndexAtTime } from './sonnetProgram';
 import { buildSonnetScene, type SceneView } from './sonnetSceneBuilder';
-import { snapResolutionToTexturePool, texturePoolAxis } from '../pixiTextureBudget';
+import { texturePoolAxis } from '../pixiTextureBudget';
 import {
     destroySonnetContainerChildren,
     destroySonnetDisplayTree,
@@ -151,7 +151,7 @@ export class SonnetPixiRuntime {
             backgroundAlpha: 0,
             antialias: getStageAntialias('sonnet', true),
             autoDensity: true,
-            resolution: snapResolutionToTexturePool(width, height, resolveStageRenderRatio(options.tuning.textureResolution, options.tuning.textureResolution, 'sonnet')),
+            resolution: resolveSceneResolution(width, height, options.tuning.textureResolution, 'sonnet'),
             autoStart: false,
             sharedTicker: false,
             preference: 'webgl',
@@ -194,7 +194,7 @@ export class SonnetPixiRuntime {
     /** Resize only the backing target; preserve lyric program and GPU scene caches. */
     refreshRenderQuality() {
         if (this.destroyed || !this.app?.renderer || !this.lastWidth) return;
-        const resolution = snapResolutionToTexturePool(this.lastWidth, this.lastHeight, resolveStageRenderRatio(this.options.tuning.textureResolution, this.options.tuning.textureResolution, 'sonnet'));
+        const resolution = resolveSceneResolution(this.lastWidth, this.lastHeight, this.options.tuning.textureResolution, 'sonnet');
         if (this.app.renderer.resolution === resolution) return;
         this.app.renderer.resize(this.lastWidth, this.lastHeight, resolution);
         this.app.canvas.style.width = '100%'; this.app.canvas.style.height = '100%';
@@ -217,7 +217,7 @@ export class SonnetPixiRuntime {
         this.app.renderer.resize(
             width,
             height,
-            snapResolutionToTexturePool(width, height, resolveStageRenderRatio(this.options.tuning.textureResolution, this.options.tuning.textureResolution, 'sonnet')),
+            resolveSceneResolution(width, height, this.options.tuning.textureResolution, 'sonnet'),
         );
         // autoDensity rounds the backing store; keep its CSS box fitted to the entire panel after every resize.
         this.app.canvas.style.width = '100%';

@@ -12,6 +12,14 @@ const loadLyricsStateMock = vi.hoisted(() => vi.fn());
 const saveLyricsStateMock = vi.hoisted(() => vi.fn());
 const isUrlValidMock = vi.hoisted(() => vi.fn(() => true));
 const updatePrefetchedAudioUrlMock = vi.hoisted(() => vi.fn());
+const runtime = vi.hoisted(() => ({ android: false, probe: vi.fn() }));
+vi.mock('@/platform/runtime', async importOriginal => ({
+    ...(await importOriginal<typeof import('@/platform/runtime')>()),
+    isCapacitorAndroid: () => runtime.android,
+}));
+vi.mock('@/services/probeAudioSource', () => ({
+    probeNativePlaybackSource: runtime.probe,
+}));
 
 vi.mock('@/services/onlineMusic/resourceCache', () => ({
     getCachedSongAudioBlob: cachedAudioMock,
@@ -81,6 +89,7 @@ const song: SongResult = {
 describe('online audio ReplayGain plumbing', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        runtime.android = false;
         cachedAudioMock.mockResolvedValue(null);
         persistentMock.mockResolvedValue(null);
         isUrlValidMock.mockReturnValue(true);
@@ -93,6 +102,40 @@ describe('online audio ReplayGain plumbing', () => {
         const original={...song,replayGain:{trackGain:-7}};
         expect(await loadOnlineSongAudioSource(original,'high',null)).toMatchObject({kind:'ok',audioSrc:'http://127.0.0.1:1234/offline-audio/fixture',replayGain:original.replayGain});
         expect(sourceMock).not.toHaveBeenCalled();expect(cachedAudioMock).not.toHaveBeenCalled();
+    });
+
+    it('bypasses old lower quality bytes and refuses a newly returned other tier on a manual selection', async () => {
+        const qqSong: SongResult = { ...song, sourceRef: { kind: 'online', providerId: 'qq', mediaId: '001Zkjpc1ROQ5O' } };
+        persistentMock.mockResolvedValue({ url: 'http://127.0.0.1:1234/offline-audio/fixture', originalRecording: true });
+        sourceMock.mockResolvedValueOnce({ url:'https://stream.example/sq.flac', reportedQuality: 'lossless',
+            qualityFallbackReason: 'different-tier' });
+        await expect(loadOnlineSongAudioSource(qqSong, 'dolby', null, { exactQuality: true, sameProvider: true }))
+            .resolves.toMatchObject({ kind: 'failed', failure: { qualityFallbackReason: 'different-tier' } });
+        expect(persistentMock).not.toHaveBeenCalled();
+        expect(cachedAudioMock).not.toHaveBeenCalled();
+        expect(updatePrefetchedAudioUrlMock).not.toHaveBeenCalled();
+        expect(sourceMock).toHaveBeenCalledWith(qqSong, 'dolby', expect.objectContaining({ exactQuality:true, sameProvider:true }));
+    });
+
+    it('rejects an adapter that silently rewrites a manual spatial request', async () => {
+        sourceMock.mockResolvedValueOnce({ url: 'https://stream.example/wrong.flac', requestedQuality: 'hires' });
+        await expect(loadOnlineSongAudioSource(song, 'sky', null, { exactQuality: true, sameProvider: true }))
+            .resolves.toMatchObject({ kind: 'failed', failure: { qualityFallbackReason: 'different-tier' } });
+        expect(runtime.probe).not.toHaveBeenCalled();
+    });
+
+    it('rejects a short stream even when the provider reports the requested tier', async () => {
+        runtime.android = true;
+        runtime.probe.mockResolvedValueOnce({
+            duration: 30,
+            format: { mime: 'audio/flac', sampleRate: 96000, bitsPerSample: 24, channels: 2 },
+        });
+        sourceMock.mockResolvedValueOnce({ url: 'https://stream.example/clip.flac', reportedQuality: 'hires' });
+        await expect(loadOnlineSongAudioSource({ ...song, durationMs: 270000 }, 'hires', null,
+            { exactQuality: true, sameProvider: true })).resolves.toMatchObject({
+            kind: 'failed', failure: { reason: 'preview-only' },
+        });
+        expect(updatePrefetchedAudioUrlMock).not.toHaveBeenCalled();
     });
     it('does not apply original mastering gain to a cached LX or cross-platform backup',async()=>{
         persistentMock.mockResolvedValue({url:'http://127.0.0.1:1234/offline-audio/fixture',originalRecording:false});

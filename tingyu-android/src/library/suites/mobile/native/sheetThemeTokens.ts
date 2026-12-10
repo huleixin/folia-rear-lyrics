@@ -1,6 +1,7 @@
 import { useInterfaceLight } from '../../../../hooks/useInterfaceAppearance';
 import { useThemeSettingsStore } from '../../../../stores/useThemeSettingsStore';
 import { resolveInterfaceTheme } from '../../../../theme/interfaceThemes.generated';
+import { isAndroidNativeRuntime } from '../../../../utils/platform';
 
 // src/library/suites/mobile/native/sheetThemeTokens.ts
 export interface SheetThemeTokens {
@@ -23,7 +24,24 @@ export interface SheetThemeTokens {
 export function useSheetThemeTokens(): SheetThemeTokens {
     const isLight = useInterfaceLight();
     const theme = resolveInterfaceTheme(useThemeSettingsStore(s => s.interfaceTheme));
+    const custom = useThemeSettingsStore(s => s.customInterfaceTheme);
     const isGlacier = theme !== 'classic';
+    if (isAndroidNativeRuntime()) {
+        return {
+            isLight, isGlacier,
+            pageBg: 'var(--ty-ui-page)', cardBg: 'var(--ty-ui-card)', elevatedBg: 'var(--ty-ui-sheet)',
+            text: 'var(--ty-ui-ink)', muted: 'var(--ty-ui-muted)', border: 'var(--ty-ui-line)',
+            accent: 'var(--ty-ui-accent)', accentSoft: 'var(--ty-ui-selected)',
+            primaryBtnBg: 'var(--ty-ui-button)', primaryBtnText: 'var(--ty-ui-on-button)',
+            secondaryBtnBg: 'var(--ty-ui-pressed)', secondaryBtnText: 'var(--ty-ui-ink)',
+        };
+    }
+    if (theme === 'custom' && custom) {
+        const p = custom[isLight?'light':'dark'];
+        return {isLight,isGlacier,pageBg:p.background,cardBg:p.surface,elevatedBg:p.sheet,
+            text:p.ink,muted:p.muted,border:p.border+'40',accent:p.accent,accentSoft:p.accent+'26',
+            primaryBtnBg:p.button,primaryBtnText:p.onAccent,secondaryBtnBg:p.accent+'20',secondaryBtnText:p.ink};
+    }
 
     if (isGlacier) {
         return isLight

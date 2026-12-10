@@ -24,6 +24,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildStableFromSource, readStableBuildReceipt, checkPublicStableSource } from './stable-release-source.mjs';
+import { stableSourceLocation } from '../shared/stableReleaseSource.mjs';
 import {
     TINGYU_APP_ID,
     ALLOWED_CHANNELS,
@@ -345,11 +347,18 @@ function pushStaticManifestsToCnbGit(manifestsByRelPath, commitMessage) {
         }
         return { changed: true };
     } finally {
-        try { rmSync(tmpRepo, { recursive: true, force: true }); } catch { /* ignore */ }
+        try { if(path.dirname(path.resolve(tmpRepo))===path.resolve(tmpdir())&&path.basename(tmpRepo).startsWith('tingyu-cnb-sync-'))rmSync(tmpRepo, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 }
 
-async function cmdBuild() {
+async function cmdBuild(flags) {
+    if (flags.channel === 'stable') {
+        const output = await buildStableFromSource({
+            projectRoot: PROJECT_ROOT, workDir: WORK_DIR, ref: flags['source-ref'], inspectApk: inspectLocalApk,
+        });
+        console.log(JSON.stringify({ ok: true, stage: 'frozen_stable_build', ...output }, null, 2));
+        return;
+    }
     console.log('▶ 开始本地构建正式签名 APK（不修改版本号、不上传、不触发任何线上推送）...');
     const isWin = process.platform === 'win32';
     const build = isWin
@@ -376,8 +385,11 @@ async function cmdPrepare(flags) {
     const apkPath = flags.apk ? path.resolve(flags.apk) : defaultApkPath(pkg);
     const apk = inspectLocalApk(apkPath);
     const { gitCommit, commits } = collectRecentGitNotes();
+    const correspondingSource = channel === 'stable'
+        ? await readStableBuildReceipt(flags['source-receipt'], apk)
+        : null;
 
-    const forceUpdate = flags['optional-update'] ? false : true;
+    const forceUpdate = Boolean(flags['force-update']);
     const minSupportedVersionCode = flags['min-supported']
         ? Number(flags['min-supported'])
         : (forceUpdate ? apk.versionCode : 1);
@@ -429,13 +441,14 @@ async function cmdPrepare(flags) {
         apkCertSha256: apk.apkCertSha256,
         minSdk: apk.minSdk,
         supportedAbis: apk.supportedAbis,
-        gitCommit,
+        gitCommit: correspondingSource?.commit ?? gitCommit,
         cnbTag,
         releaseNotes,
         ...(richNotes ? { richNotes } : {}),
         apkLocalPath: apk.apkPath,
         downloadUrls,
         preparedAt: new Date().toISOString(),
+        ...(correspondingSource ? { verification: { correspondingSource } } : {}),
     };
 
     mkdirSync(WORK_DIR, { recursive: true });
@@ -607,17 +620,38 @@ async function cmdUpload(flags) {
     }
 
     const tag = String(flags.tag || draft.cnbTag || `candidate-${draft.versionName}-${draft.versionCode}`);
+    let sourceNotes = '';
+    if (channel === 'stable') {
+        const apk = inspectLocalApk(apkPath);
+        const source = draft.verification?.correspondingSource;
+        const location = stableSourceLocation(draft.versionName);
+        if (apk.sha256 !== draft.sha256 || tag !== location.tag) {
+            throw new Error('正式候选 APK 哈希或标签与已准备的候选不一致');
+        }
+        const refs = spawnSync('git', ['ls-remote', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`], {
+            cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 25_000,
+        });
+        const tagRefs = new Map((refs.stdout || '').trim().split(/\r?\n/).map(line => line.split('\t').reverse()));
+        const tagCommit = tagRefs.get(`refs/tags/${tag}^{}`) || tagRefs.get(`refs/tags/${tag}`);
+        if (refs.status !== 0 || !tagCommit || tagCommit !== source?.commit) {
+            throw new Error('正式发布标签必须指向实际构建使用的提交');
+        }
+        const sourceUrl = await checkPublicStableSource(source, apk);
+        sourceNotes = `\n\n## 对应源码\n\n[下载 AGPL-3.0 对应源码归档](${sourceUrl})\n\n源码归档 SHA-256 \`${source.archiveSha256}\`\n`;
+    }
     const assetName = `tingyu-${draft.versionName}-release.apk`;
     const isFormalRelease = Boolean(flags['formal-release']);
     const releaseTitle = isFormalRelease
         ? `听屿 v${draft.versionName}`
         : `听屿 v${draft.versionName} (${channel === 'stable' ? '正式候选' : '测试通道'})`;
-    const cnbBody = flags['cnb-notes-file']
+    const cnbNotes = flags['cnb-notes-file']
         ? readFileSync(path.resolve(String(flags['cnb-notes-file'])), 'utf8').trim()
         : draft.releaseNotes;
-    const githubBody = flags['github-notes-file']
+    const githubNotes = flags['github-notes-file']
         ? readFileSync(path.resolve(String(flags['github-notes-file'])), 'utf8').trim()
-        : cnbBody;
+        : cnbNotes;
+    const cnbBody = cnbNotes + sourceNotes;
+    const githubBody = githubNotes + sourceNotes;
 
     let releaseObj = null;
     try {
@@ -836,6 +870,9 @@ async function cmdVerify(flags) {
     }
 
     draft.verification = {
+        ...(draft.verification?.correspondingSource
+            ? { correspondingSource: draft.verification.correspondingSource }
+            : {}),
         verifiedAt: new Date().toISOString(),
         localApkOk: Boolean(localCheck),
         nodes,
@@ -1268,7 +1305,7 @@ async function cmdApprove(flags) {
     }
     const id = String(flags.id || '');
     if (!id) throw new Error('请通过 --id <releaseId> 指定候选版本 ID');
-    const forceUpdate = flags['optional-update'] ? false : true;
+    const forceUpdate = Boolean(flags['force-update']);
     const body = {
         reviewAction: 'approve',
         forceUpdate,
@@ -1315,7 +1352,7 @@ async function cmdUploadExtraAsset(flags) {
     const putRes = await fetch(uploadMeta.upload_url, {
         method: 'PUT',
         headers: {
-            'Content-Type': 'application/vnd.android.package-archive',
+            'Content-Type': assetName.endsWith('.zip')?'application/zip':'application/vnd.android.package-archive',
             'Content-Length': String(bytes.byteLength),
         },
         body: bytes,
@@ -1355,6 +1392,14 @@ async function cmdPublish(flags) {
     if (!target) throw new Error(`未找到候选版本: ${id}`);
     if (target.status !== 'approved' || !target.approved_digest) {
         throw new Error(`候选版本 ${id} 当前状态为 ${target.status}，请先在后台审核确认！`);
+    }
+    if (target.channel === 'stable') {
+        const file = path.join(WORK_DIR, 'candidate-stable.json');
+        const candidate = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+        const source = candidate?.id === target.id ? candidate.verification?.correspondingSource : null;
+        await checkPublicStableSource(source, {
+            versionName: target.version_name, versionCode: target.version_code, sha256: target.sha256,
+        });
     }
     if (target.channel === 'private_beta') {
         const file = path.join(WORK_DIR, 'candidate-private_beta.json');
@@ -1467,6 +1512,23 @@ async function cmdStatus() {
 }
 
 async function cmdReleasePrivateBeta(flags) {
+    if (flags['perf-baseline'] || flags['perf-current']) {
+        if (typeof flags['perf-baseline'] !== 'string' || typeof flags['perf-current'] !== 'string') {
+            throw new Error('性能门禁需要同时提供 --perf-baseline 和 --perf-current');
+        }
+        const pkg = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+        const apk = inspectLocalApk(flags.apk || defaultApkPath(pkg));
+        const report = JSON.parse(readFileSync(flags['perf-current'], 'utf8'));
+        if (Number(report.versionCode) !== apk.versionCode || report.version !== apk.versionName
+            || report.apkSha256?.toLowerCase() !== apk.sha256.toLowerCase()) {
+            throw new Error('性能报告的版本或 APK SHA-256 与内测 APK 不一致');
+        }
+        const selected = String(flags['perf-paths'] || '').split(',').filter(Boolean);
+        const check = spawnSync('python', ['dev/build/androidPerformanceBaseline.py','compare',
+            path.resolve(flags['perf-baseline']),path.resolve(flags['perf-current']),'--strict',
+            ...(selected.length ? ['--paths',...selected] : [])],{cwd:PROJECT_ROOT,stdio:'inherit'});
+        if (check.status !== 0) throw new Error('性能回归门禁未通过，请核对退化或未验证项');
+    }
     const prepFlags = { ...flags, channel: 'private_beta', register: true };
     await cmdPrepare(prepFlags);
     const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
@@ -1519,6 +1581,8 @@ function printHelp() {
 
 命令列表：
   build                          仅本地构建签名 Release APK（不升版本号、不上传、不改线上策略）
+  build --channel stable --source-ref <commit>  从冻结源码归档构建，生成对应源码 ZIP 与构建回执
+  prepare --channel stable --apk <apk> --source-receipt <json>  准备与同批源码绑定的正式候选
   prepare [--channel testing]    校验本地 APK 签名/包名/ABI/SHA256 并生成候选草稿（加 --register 写入后台待审池）
   upload  [--channel testing]    上传候选 APK 至 CNB 预发布附件（--prerelease，不触发正式更新）
   verify  [--channel testing]    从远程下载直链完整拉取二进制 APK 并校验字节长度与完整 SHA-256
@@ -1536,7 +1600,7 @@ function printHelp() {
 async function main() {
     const { command, flags } = parseArgs(process.argv.slice(2));
     switch (command) {
-        case 'build': await cmdBuild(); break;
+        case 'build': await cmdBuild(flags); break;
         case 'prepare': await cmdPrepare(flags); break;
         case 'upload': await cmdUpload(flags); break;
         case 'verify': await cmdVerify(flags); break;
@@ -1547,6 +1611,7 @@ async function main() {
         case 'approve': await cmdApprove(flags); break;
         case 'release-private-beta': await cmdReleasePrivateBeta(flags); break;
         case 'upload-extra': await cmdUploadExtraAsset(flags); break;
+        case 'release-theme': await (await import('./releaseTheme.mjs')).publishTheme(flags); break;
         case 'publish': await cmdPublish(flags); break;
         case 'pause': await cmdPolicyAction('pause', flags); break;
         case 'unlock': await cmdPolicyAction('unlock', flags); break;
@@ -1563,3 +1628,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         process.exitCode = 1;
     });
 }
+
+export {runCnbJson,cmdUploadExtraAsset,pushStaticManifestsToCnbGit,fullDownloadAndVerifyUrl,consoleRequest};

@@ -1,0 +1,57 @@
+html, body, #root, .widget, .widget-stage {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+.widget { position: fixed; inset: 0; background: #100b08; font-family: system-ui, sans-serif; }
+.widget-stage { position: absolute; inset: 0; }
+.widget-next {
+    position: absolute;
+    z-index: 1000;
+    right: 4px;
+    bottom: 1px;
+    min-height: 44px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 12px;
+    color: #fff;
+    background: transparent;
+    text-shadow: 0 1px 5px #000, 0 0 5px #000;
+    font: 12px system-ui, sans-serif;
+}
+.widget-next:active { background: #0007; }
+.widget-next:disabled { opacity: .45; }
+.widget-label, .widget-note {
+    position: absolute;
+    z-index: 1001;
+    left: 8px;
+    bottom: 8px;
+    pointer-events: none;
+    border-radius: 8px;
+    padding: 4px 7px;
+    margin: 0;
+    background: #100b08dc;
+    color: #ffefcc;
+    font: 12px system-ui, sans-serif;
+}
+.widget-label { animation: stage-name 1.65s both; }
+.widget-note { top: 8px; bottom: auto; right: 8px; width: fit-content; }
+.widget-status {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: 12px;
+    color: #ffefcc;
+    background: #100b08;
+    font: 12px system-ui, sans-serif;
+    text-align: center;
+    pointer-events: none;
+    overflow-wrap: anywhere;
+    z-index: 900;
+}
+@keyframes stage-name {
+    0%, 70% { opacity: 1; }
+    100% { opacity: 0; }
+}

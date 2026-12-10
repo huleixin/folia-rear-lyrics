@@ -25,3 +25,20 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
             -fsanitize=memtag -fsanitize-memtag-mode=sync -march=armv8-a+memtag)
 endif()
+
+# The ALAC decoder is isolated from the USB JNI library and uses a pinned
+# ALAC-only LGPL FFmpeg static build. No compressed-audio path is added for
+# AAC, FLAC, MP3, WAV, etc.; existing platform renderers keep precedence.
+set(ALAC_FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/alac_ffmpeg/prebuilt/${ANDROID_ABI}")
+if(NOT EXISTS "${ALAC_FFMPEG_DIR}/lib/libavcodec.a" OR NOT EXISTS "${ALAC_FFMPEG_DIR}/lib/libavutil.a")
+    message(FATAL_ERROR "Missing reproducible ALAC FFmpeg build for ${ANDROID_ABI}")
+endif()
+add_library(tingyu_avcodec STATIC IMPORTED)
+set_target_properties(tingyu_avcodec PROPERTIES IMPORTED_LOCATION "${ALAC_FFMPEG_DIR}/lib/libavcodec.a")
+add_library(tingyu_avutil STATIC IMPORTED)
+set_target_properties(tingyu_avutil PROPERTIES IMPORTED_LOCATION "${ALAC_FFMPEG_DIR}/lib/libavutil.a")
+add_library(tingyu_alac SHARED tingyu_alac.cpp)
+target_include_directories(tingyu_alac PRIVATE "${ALAC_FFMPEG_DIR}/include")
+target_link_libraries(tingyu_alac PRIVATE tingyu_avcodec tingyu_avutil log m)
+# Prevent exporting vendored symbols or interposing the platform codec libraries.
+target_link_options(tingyu_alac PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")

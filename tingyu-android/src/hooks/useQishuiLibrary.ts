@@ -19,23 +19,27 @@ export type QishuiRecoveryPhase =
 const qishuiRecoveryDiagnostics = {
     recoveryStarted: false,
     phase: 'idle' as QishuiRecoveryPhase,
+    failureStage: 'none' as 'none' | 'unavailable' | 'login' | 'playlists' | 'likes' | 'snapshot',
+    upstreamCode: '',
     finalStatus: 'unknown',
 };
 
 export function formatQishuiRecoveryDiagnosticLines(): string[] {
     const auth = getQishuiAuthDiagnostics();
+    const effectiveUpstream = qishuiRecoveryDiagnostics.upstreamCode || auth.upstreamCode || '(none)';
     return [
         '',
         'qishui auth recovery:',
         `  recoveryStarted: ${qishuiRecoveryDiagnostics.recoveryStarted}`,
         `  phase: ${qishuiRecoveryDiagnostics.phase}`,
+        `  failureStage: ${qishuiRecoveryDiagnostics.failureStage}`,
         `  hasPersistedSession: ${auth.hasPersistedSession}`,
         `  sessionSchemaValid: ${auth.sessionSchemaValid}`,
         `  deviceIdChanged: ${auth.deviceIdChanged}`,
         `  expiresRemainingMs: ${auth.expiresRemainingMs == null ? 'none' : auth.expiresRemainingMs}`,
         `  renewAttempted: ${auth.renewAttempted}`,
         `  loginCheckResult: ${auth.loginCheckResult}`,
-        `  upstreamCode: ${auth.upstreamCode || '(none)'}`,
+        `  upstreamCode: ${effectiveUpstream}`,
         `  sessionClearedReason: ${auth.sessionClearedReason || '(none)'}`,
         `  finalStatus: ${qishuiRecoveryDiagnostics.finalStatus}`,
     ];
@@ -61,11 +65,14 @@ export type QishuiLibraryRefreshDeps = {
 export async function recoverQishuiLibraryAccount(deps: QishuiLibraryRefreshDeps): Promise<boolean> {
     qishuiRecoveryDiagnostics.recoveryStarted = true;
     qishuiRecoveryDiagnostics.phase = 'verifying-session';
+    qishuiRecoveryDiagnostics.failureStage = 'none';
+    qishuiRecoveryDiagnostics.upstreamCode = '';
 
     if (!deps.availability.configured || !deps.capabilities.auth) {
         deps.clearAccount(deps.availability.reason);
         await deps.clearSnapshot();
         qishuiRecoveryDiagnostics.phase = 'complete';
+        qishuiRecoveryDiagnostics.failureStage = 'unavailable';
         qishuiRecoveryDiagnostics.finalStatus = deps.availability.configured ? 'error' : 'anonymous';
         return false;
     }
@@ -82,6 +89,7 @@ export async function recoverQishuiLibraryAccount(deps: QishuiLibraryRefreshDeps
     if (!user) {
         const current = useOnlineProviderAccountStore.getState().accounts.qishui;
         qishuiRecoveryDiagnostics.phase = 'failed';
+        qishuiRecoveryDiagnostics.failureStage = 'login';
         qishuiRecoveryDiagnostics.finalStatus = current?.status || 'anonymous';
         return false;
     }
@@ -107,6 +115,7 @@ export async function recoverQishuiLibraryAccount(deps: QishuiLibraryRefreshDeps
     qishuiRecoveryDiagnostics.phase = 'syncing-library';
     const collections: ProviderCollection[] = [];
     let likedSongIds: MediaId[] = deps.cachedLikes;
+    let activeStep: 'playlists' | 'likes' | 'snapshot' = 'playlists';
     try {
         if (deps.capabilities.userLibrary) {
             let offset = 0;
@@ -118,11 +127,13 @@ export async function recoverQishuiLibraryAccount(deps: QishuiLibraryRefreshDeps
                 offset = page.nextOffset;
             }
         }
+        activeStep = 'likes';
         const fetchedLikes = deps.capabilities.likes ? await deps.loadLikedSongIds(user.id) : [];
         if (deps.isStale?.()) return false;
         const latestLikes = deps.getLatestLikes();
         likedSongIds = latestLikes === deps.cachedLikes ? fetchedLikes : latestLikes;
 
+        activeStep = 'snapshot';
         deps.updateAccount({
             status: 'authenticated',
             user,
@@ -135,19 +146,26 @@ export async function recoverQishuiLibraryAccount(deps: QishuiLibraryRefreshDeps
         if (deps.isStale?.()) return false;
         deps.updateAccount({ freshness: 'fresh', lastUpdatedAt: savedAt });
         qishuiRecoveryDiagnostics.phase = 'complete';
+        qishuiRecoveryDiagnostics.failureStage = 'none';
+        qishuiRecoveryDiagnostics.upstreamCode = '';
         qishuiRecoveryDiagnostics.finalStatus = 'authenticated';
         return true;
-    } catch {
+    } catch (error) {
         if (deps.isStale?.()) return false;
+        const details = (error as { details?: { upstreamCode?: unknown } } | null)?.details;
+        const upstream = typeof details?.upstreamCode === 'string' ? details.upstreamCode : '';
         // A single playlist/likes endpoint failure must never drop the authenticated session.
         deps.updateAccount({
             status: 'authenticated',
             user,
+            ...(collections.length > 0 ? { collections } : {}),
             hydration: 'ready',
             freshness: 'error',
             error: 'qishui-refresh-failed',
         });
         qishuiRecoveryDiagnostics.phase = 'failed';
+        qishuiRecoveryDiagnostics.failureStage = activeStep;
+        qishuiRecoveryDiagnostics.upstreamCode = upstream;
         qishuiRecoveryDiagnostics.finalStatus = 'authenticated';
         return false;
     }

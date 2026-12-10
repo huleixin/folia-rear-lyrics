@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as OpenCC from 'opencc-js';
 
@@ -19,7 +20,8 @@ import * as OpenCC from 'opencc-js';
 
 export const DICT_MODULE_ID = 'virtual:icu-folia-dict';
 export const HMM_MODULE_ID = 'virtual:icu-folia-hmm';
-const RESOLVED = new Map([DICT_MODULE_ID, HMM_MODULE_ID].map(id => [id, `\0${id}`]));
+const LOADERS_MODULE_ID = 'virtual:icu-folia-loaders';
+const RESOLVED = new Map([DICT_MODULE_ID, HMM_MODULE_ID, LOADERS_MODULE_ID].map(id => [id, `\0${id}`]));
 
 const JIEBA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'jieba');
 
@@ -46,6 +48,11 @@ const encodeVarints = (values) => {
     return Buffer.from(bytes).toString('base64');
 };
 
+// Preserve actual LF separators in the emitted ESM rather than doubling each with "\n".
+// Escape the syntax-specific characters so the module's string value stays byte-for-byte
+// identical to the previous JSON-generated virtual module.
+const quoteTemplate = value => '`' + value.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${').replace(/\r/g, '\\r') + '`';
+
 const buildDictModule = () => {
     const entries = new Map();
     for (const line of readData('dict.txt').split('\n')) {
@@ -61,7 +68,7 @@ const buildDictModule = () => {
     const words = [...entries.keys()].sort(compareCodeUnits);
     if (words.some(word => word.includes('\n'))) throw new Error('jieba dict: a word contains a newline');
     return [
-        `export const DICT_WORDS = ${JSON.stringify(words.join('\n'))};`,
+        `export const DICT_WORDS = ${quoteTemplate(words.join('\n'))};`,
         `export const DICT_FREQS = ${JSON.stringify(encodeVarints(words.map(word => entries.get(word))))};`,
         `export const DICT_TOTAL = ${total};`,
     ].join('\n');
@@ -107,12 +114,42 @@ const buildHmmModule = () => {
     ].join('\n');
 };
 
-export const icuFoliaDataPlugin = () => ({
+// Vite builds ES workers in their own module graph. For Capacitor only, emit the exact same
+// content-addressed data asset from either graph and import it lazily by URL. Both graphs
+// reference one offline APK file; their separate JS realms still own their own normal engine
+// state. This avoids a 4.2 MiB duplicate without changing the tables or startup work.
+const emitDataAsset = (context, name, source) => {
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
+    return context.emitFile({
+        type: 'asset',
+        fileName: `assets/icu-folia-${name}-${hash}.js`,
+        source,
+    });
+};
+
+export const icuFoliaDataPlugin = ({ sharedAssets = false } = {}) => ({
     name: 'icu-folia-data',
     resolveId(id) {
         return RESOLVED.get(id) ?? null;
     },
     load(id) {
+        if (id === RESOLVED.get(LOADERS_MODULE_ID)) {
+            if (!sharedAssets) return [
+                `export const loadDict = () => import(${JSON.stringify(DICT_MODULE_ID)});`,
+                `export const loadHmm = () => import(${JSON.stringify(HMM_MODULE_ID)});`,
+            ].join('\n');
+            ['dict.txt', 'prob_start.py', 'prob_trans.py', 'prob_emit.py'].forEach(file => this.addWatchFile(dataPath(file)));
+            const dict = emitDataAsset(this, 'dict', buildDictModule());
+            const hmm = emitDataAsset(this, 'hmm', buildHmmModule());
+            // Rollup's file URL works with either graph. Ignore Vite's dynamic-import analysis:
+            // the emitted ESM is data, not a module to pull back into either bundle.
+            return [
+                `const dictUrl = import.meta.ROLLUP_FILE_URL_${dict};`,
+                `const hmmUrl = import.meta.ROLLUP_FILE_URL_${hmm};`,
+                'export const loadDict = () => import(/* @vite-ignore */ dictUrl);',
+                'export const loadHmm = () => import(/* @vite-ignore */ hmmUrl);',
+            ].join('\n');
+        }
         if (id === RESOLVED.get(DICT_MODULE_ID)) {
             this.addWatchFile(dataPath('dict.txt'));
             return buildDictModule();

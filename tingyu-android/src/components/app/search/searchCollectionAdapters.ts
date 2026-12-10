@@ -1,11 +1,26 @@
-import type { UnifiedSong } from '../../../types';
+import type { SongResult, UnifiedSong } from '../../../types';
 import type { MediaId } from '../../../types/onlineMusic';
 import type { GridViewCollectionDescriptor } from '../home/gridViewCollectionAdapters';
-import { getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
-import { resolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
+import { getPlaybackSourceRef, resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
+import { resolveTrackAlbumLink, resolveTrackArtistLinks } from '../../../library/core/model/trackLinks';
+import { canResolveSongCatalogRef, resolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
 import { getSongCoverUrl } from '../../../services/onlineMusic/songMetadata';
 
 // src/components/app/search/searchCollectionAdapters.ts
+
+export function songDetailOptions(song: SongResult) {
+    const track = song as UnifiedSong;
+    const album = resolveTrackAlbumLink(song, canResolveSongCatalogRef);
+    const artists = resolveTrackArtistLinks(song, canResolveSongCatalogRef);
+    return [
+        ...(album ? [{ row: { id: 'openAlbum', label: '查看专辑', icon: 'disc-2' },
+            resolve: () => createSearchAlbumCollection(track, album.album.name, album.album.id, album.album.entityId) }] : []),
+        ...artists.flatMap(({ artist, targetId }, index) => targetId === undefined ? [] : [{
+            row: { id: 'openArtist:' + index, label: '查看歌手 · ' + artist.name, icon: 'user-round' },
+            resolve: () => createSearchArtistCollection(track, artist.name, artist.id, artist.entityId),
+        }]),
+    ];
+}
 
 const getTrackCoverUrl = (track: UnifiedSong) => getSongCoverUrl(track);
 
@@ -16,9 +31,10 @@ export const createSearchArtistCollection = (
     entityId?: string,
 ): Promise<GridViewCollectionDescriptor | null> => {
     const coverUrl = getTrackCoverUrl(track);
+    const sourceRef = getPlaybackSourceRef(track);
 
-    if (track.isLocal) {
-        const songId = track.localRef?.songId;
+    if (sourceRef.kind === 'local') {
+        const songId = track.localRef?.songId ?? sourceRef.mediaId;
         if (!songId || !entityId) return Promise.resolve(null);
         return Promise.resolve({
             source: 'local',
@@ -31,8 +47,9 @@ export const createSearchArtistCollection = (
         });
     }
 
-    if (track.isNavidrome) {
-        const navidromeArtistId = track.navidromeData?.artistId;
+    if (sourceRef.kind === 'navidrome') {
+        const navidromeArtistId = resolveNavidromePlaybackCarrier(track)?.navidromeData?.artistId ?? track.navidromeData?.artistId;
+        if (track.artists?.[0]?.name !== artistName) return Promise.resolve(null);
         if (!navidromeArtistId) return Promise.resolve(null);
         return Promise.resolve({
             source: 'navidrome',
@@ -43,9 +60,11 @@ export const createSearchArtistCollection = (
         });
     }
 
-    const sourceRef = getPlaybackSourceRef(track);
     if (sourceRef.kind !== 'online') return Promise.resolve(null);
-    return resolveSongCatalogRef(track, 'artist', {
+    const matches = track.artists?.filter(artist => artist.id === artistId && artist.name === artistName);
+    if (matches && matches.length > 1) return Promise.resolve(null);
+    const metadata = matches?.[0];
+    return resolveSongCatalogRef(track, 'artist', metadata ?? {
         id: artistId ?? '',
         name: artistName,
         ...(entityId ? { entityId } : {}),
@@ -66,9 +85,10 @@ export const createSearchAlbumCollection = (
     entityId?: string,
 ): Promise<GridViewCollectionDescriptor | null> => {
     const coverUrl = getTrackCoverUrl(track);
+    const sourceRef = getPlaybackSourceRef(track);
 
-    if (track.isLocal) {
-        const songId = track.localRef?.songId;
+    if (sourceRef.kind === 'local') {
+        const songId = track.localRef?.songId ?? sourceRef.mediaId;
         if (!songId || !entityId) return Promise.resolve(null);
         return Promise.resolve({
             source: 'local',
@@ -81,8 +101,8 @@ export const createSearchAlbumCollection = (
         });
     }
 
-    if (track.isNavidrome) {
-        const navidromeAlbumId = track.navidromeData?.albumId;
+    if (sourceRef.kind === 'navidrome') {
+        const navidromeAlbumId = resolveNavidromePlaybackCarrier(track)?.navidromeData?.albumId ?? track.navidromeData?.albumId;
         if (!navidromeAlbumId) return Promise.resolve(null);
         return Promise.resolve({
             source: 'navidrome',
@@ -93,9 +113,9 @@ export const createSearchAlbumCollection = (
         });
     }
 
-    const sourceRef = getPlaybackSourceRef(track);
     if (sourceRef.kind !== 'online') return Promise.resolve(null);
-    return resolveSongCatalogRef(track, 'album', {
+    const metadata = track.album?.id === albumId && track.album?.name === albumName ? track.album : undefined;
+    return resolveSongCatalogRef(track, 'album', metadata ?? {
         id: albumId ?? '',
         name: albumName,
         coverUrl,

@@ -194,7 +194,11 @@ data class UacPlaybackTopology(
      */
     val clockSelectorId: Int = -1,
     val clockSelectorPin: Int = 0,
-)
+    val declaredVolumeChannels: List<Int> = emptyList(),
+) {
+    // Master gain already affects every channel. Applying the same attenuation twice compounds it.
+    val volumeChannels: List<Int> get() = if (0 in declaredVolumeChannels) listOf(0) else declaredVolumeChannels
+}
 
 /**
  * One USB interface number on the device's selected configuration, independent of whether it's

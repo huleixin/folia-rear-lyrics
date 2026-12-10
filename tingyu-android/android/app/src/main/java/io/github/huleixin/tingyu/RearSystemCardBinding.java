@@ -77,7 +77,9 @@ final class RearSystemCardBinding {
                 Object slot=XposedHelpers.getObjectField(holder,profile.holderSlotField);
                 if(!(slot instanceof FrameLayout)||content.getParent()!=slot||XposedHelpers.getObjectField(widget,"p")!=slot){evidence="system slot/content parent mismatch";return null;}
                 RearSystemCardBinding result=new RearSystemCardBinding(panel,holder,widget,(FrameLayout)slot,content,profile);
-                if(requireVisible?result.current():result.associated()){
+                // 绑定只要求 associated（中央槽 + 结构一致），不要求 x(activated)。
+                // 滑下手势结束前就先接管，避免原生卡片先出一帧。
+                if(result.associated()){
                     evidence="system music entry verified; version="+version+"; profile="+profile.version+"; match="+(version==profile.version?"exact-and-structural":"structural")+"; panel="+profile.panelClass+"; bind="+profile.bindMethod+"; visibleRequired="+requireVisible+"; centerSlot="+(requireVisible?"1":"prepared-only")+"; selected=Tingyu; native parent and outline retained; "+parents(content);
                     return result;
                 }

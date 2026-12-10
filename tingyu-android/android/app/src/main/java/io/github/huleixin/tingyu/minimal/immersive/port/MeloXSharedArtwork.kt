@@ -1,5 +1,5 @@
 package io.github.huleixin.tingyu.minimal.immersive.port
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import android.content.Context
 import android.os.Build
 import androidx.compose.ui.platform.testTag
@@ -280,12 +280,12 @@ internal fun SharedArtworkDestination(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = 16.dp)
+            .padding(bottom = if (isLandscape && !twoPane) 0.dp else 16.dp)
             .meloXPlayerStatusBarsPadding()
             // 与场景层用**同一份**挖孔内边距，保证封面左列与右侧信息列仍严格对齐。
             .meloXPlayerDisplayCutoutPadding()
             // Reserve the same action bar as the landscape scene, including play-scale artwork.
-            .padding(top = if (isLandscape) ImmersiveTopBarHeight else 0.dp)
+            .then(if (isLandscape) Modifier.meloXLandscapePlayerBodyPadding(twoPane) else Modifier)
             .padding(horizontal = if (isLandscape) 20.dp else 32.dp),
     ) {
         val contentTop = 30.dp

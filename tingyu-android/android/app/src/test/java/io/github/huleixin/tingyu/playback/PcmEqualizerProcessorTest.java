@@ -51,7 +51,19 @@ public final class PcmEqualizerProcessorTest {
         JSONObject status=p.statusSnapshot();
         assertTrue(status.getBoolean("supported"));
         assertTrue(status.getBoolean("bypassed"));
-        assertEquals("bit_perfect_or_user_bypass",status.getString("bypassReason"));
+        assertEquals("user_bypass",status.getString("bypassReason"));
+    }
+    @Test public void actualBitPerfectBypassPreservesAllHighDepthSamples()throws Exception {
+        JSONObject eq=new JSONObject().put("enabled",true).put("gains",new JSONArray(new double[]{12,12,0,0,0,0,0,0,0,0}));
+        PcmEqualizerProcessor p=new PcmEqualizerProcessor();p.configure(eq,0.5);
+        p.configure(new AudioProcessor.AudioFormat(96000,2,C.ENCODING_PCM_24BIT));p.flush();
+        p.setBitPerfectBypass(true);
+        assertFalse(p.needed());
+        ByteBuffer input=ByteBuffer.allocateDirect(6*128);
+        for(int i=0;i<256;i++){int sample=(i*91317)&0xffffff;input.put((byte)sample).put((byte)(sample>>>8)).put((byte)(sample>>>16));}
+        input.flip();ByteBuffer copy=input.duplicate();
+        p.queueInput(input);assertEquals(copy,p.getOutput());
+        assertEquals("bit_perfect",p.statusSnapshot().getString("bypassReason"));
     }
     @Test public void headroomAndSoftClipPreventHarshOverflowUnderStackedBoosts()throws Exception{
         JSONObject eq=new JSONObject().put("enabled",true).put("headroomDb",-6.0).put("gains",new JSONArray(new double[]{0,0,0,0,0,12,0,0,0,0}));

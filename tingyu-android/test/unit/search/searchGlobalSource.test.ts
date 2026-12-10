@@ -54,7 +54,7 @@ it('does not request a global account switch and retains the keyword and chosen 
         expect(resolveHomeSearchSource()).toBe('lx-test');
         expect(useOnlineProviderAccountStore.getState().activeProviderId).toBe('qq');
         expect(useSearchNavigationStore.getState().searchQuery).toBe('许嵩');
-        expect(value.onSubmitSearch).toHaveBeenCalledExactlyOnceWith('lx-test');
+        expect(value.onSubmitSearch).toHaveBeenCalledExactlyOnceWith('lx-test', true);
     }finally{await act(()=>root.unmount())}
 });
 it('keeps all search sources available even if legacy local state was present',async()=>{

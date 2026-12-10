@@ -48,7 +48,6 @@ import kotlin.math.ceil
     val isDiscovery=page.key.startsWith("home:discovery:")
     val sourcesSection=if(isDiscovery)page.sections.firstOrNull{it.id=="discovery-sources"}else null
     val discoveryHero=if(isDiscovery)page.sections.firstOrNull{it.layout=="discoveryHero"&&it.items.isNotEmpty()}else null
-    val roamModes=if(isDiscovery)page.sections.firstOrNull{it.id=="discovery-roam-modes"}else null
     val shortcuts=if(isDiscovery)page.sections.firstOrNull{it.id=="shortcuts"&&it.layout=="quickLinks"}else null
     val hero=if(isDiscovery)discoveryHero else page.sections.firstOrNull{it.layout=="hero"}
     val recent=page.sections.firstOrNull{it.id=="recent"}
@@ -62,6 +61,7 @@ import kotlin.math.ceil
     Box(modifier.padding(start=startInset,end=endInset,top=(page.safeTop+if(window.shortWindow)10 else 16).dp,bottom=bottom),contentAlignment=Alignment.TopCenter){
         Column(Modifier.fillMaxSize().widthIn(max=window.homeMaxWidth.dp)){
             PageHeading(page,large=!window.shortWindow,action=action)
+            HomeUpdateBanner()
             if(sourcesSection!=null){
                 Spacer(Modifier.height(6.dp))
                 NativeSourceTabs(sourcesSection,Modifier.padding(bottom=4.dp),action=action)
@@ -88,21 +88,18 @@ import kotlin.math.ceil
                     onRefresh={action(page.refreshAction,"",0.0)},
                     modifier=Modifier.fillMaxSize().testTag("pad-pull-refresh-box"),
                 ) { pullOffsetPx ->
+                val roamHeroHeight = discoveryHeroHeight()
                 LazyColumn(Modifier.fillMaxSize().graphicsLayer{translationY=pullOffsetPx}.clipToBounds().testTag("pad-home-list"),
                     contentPadding=PaddingValues(bottom=12.dp),verticalArrangement=Arrangement.spacedBy(if(window.shortWindow)10.dp else if(isDiscovery)18.dp else 12.dp)){
                     if(hasDualDiscoveryBand&&discoveryHero!=null&&recent!=null)item(key="discovery-top-band"){
-                        val hasRoamModes = roamModes != null && roamModes.items.isNotEmpty()
                         val quickTwoByTwo = paneWidth < 380.dp
-                        val leftBandHeightDp = 148f + (if (hasRoamModes) 44f else 0f) + 12f + (if (quickTwoByTwo) 138f else 68f)
+                        val leftBandHeightDp = roamHeroHeight.value + 12f + (if (quickTwoByTwo) 138f else 68f)
                         val recentHeaderHeightDp = 34f
                         val recentRowLimit = (((leftBandHeightDp - recentHeaderHeightDp + 4f) / 60f).toInt()).coerceIn(2, 4)
                         val recentPairs = recent.items.take(recentRowLimit * 2).chunked(2)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(paneGap),verticalAlignment=Alignment.Top){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)){
                                 DiscoveryHero(discoveryHero,action=action)
-                                if(hasRoamModes){
-                                    NativeSourceTabs(roamModes,action=action)
-                                }
                                 if(shortcuts!=null&&shortcuts.items.isNotEmpty()){
                                     HomeQuickLinks(shortcuts,availableWidth=paneWidth,action=action)
                                 }
@@ -176,7 +173,7 @@ import kotlin.math.ceil
                     page.sections.filter{section->
                         when{
                             section===sourcesSection -> false
-                            hasDualDiscoveryBand -> section!==discoveryHero&&section!==roamModes&&section!==shortcuts&&section!==recent
+                            hasDualDiscoveryBand -> section!==discoveryHero&&section!==shortcuts&&section!==recent
                             hasLegacyDualHero -> section!==hero&&section!==recent
                             else -> true
                         }
@@ -224,19 +221,19 @@ import kotlin.math.ceil
                             }
                             else if(section.layout=="rows"&&section.items.isNotEmpty()){
                                 if(maxWidth>=820.dp&&section.items.size>=4){
-                                    items(section.items.chunked(2),key={"${section.id}:2col:${it.first().id}"}){pair->
+                                    items(section.items.chunked(2),key={"${section.id}:2col:${it.first().id}"},contentType={"pad-row-2col"}){pair->
                                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)){
                                             pair.forEach{rowItem->Box(Modifier.weight(1f)){NativePageRow(rowItem,action={action(it,"",0.0)})}}
                                             if(pair.size==1)Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }else{
-                                    items(section.items,key={"${section.id}:${it.id}"}){item->
+                                    items(section.items,key={"${section.id}:${it.id}"},contentType={"pad-row"}){item->
                                         NativePageRow(item,action={action(it,"",0.0)})
                                     }
                                 }
                                 if(section.footerAction.isNotBlank()){
-                                    item(key="${section.id}:footer"){
+                                    item(key="${section.id}:footer",contentType="section-footer"){
                                         Row(Modifier.fillMaxWidth().padding(top=4.dp),horizontalArrangement=Arrangement.End){
                                             Row(
                                                 Modifier.heightIn(min=44.dp).chromeClickable(corner=10.dp){action(section.footerAction,"",0.0)}.padding(horizontal=6.dp),
@@ -251,7 +248,7 @@ import kotlin.math.ceil
                                 }
                             }else if(section.items.isNotEmpty()){
                                 val previewItems=if(isDiscovery)section.items.take(gridColumns*2)else section.items
-                                items(previewItems.chunked(gridColumns),key={"${section.id}:${it.first().id}"}){row->
+                                items(previewItems.chunked(gridColumns),key={"${section.id}:${it.first().id}"},contentType={"pad-card-row"}){row->
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)){
                                         row.forEach{PadArtworkCard(it,Modifier.weight(1f),action,ratio=1f,completeCover=true)}
                                         repeat(gridColumns-row.size){Spacer(Modifier.weight(1f))}
@@ -274,7 +271,7 @@ import kotlin.math.ceil
 @Composable internal fun PadArtworkCard(item:NativePageItem,modifier:Modifier,action:PageAction,ratio:Float=1.5f,imageHeight:Dp?=null,completeCover:Boolean=false){
     Column(modifier.testTag("pad-card:${item.id}")){
         Box(Modifier.fillMaxWidth().then(if(imageHeight!=null)Modifier.height(imageHeight)else Modifier.aspectRatio(ratio)).testTag("pad-cover:${item.id}").clip(RoundedCornerShape(14.dp)).chromeClickable(enabled=!item.disabled,corner=14.dp){action(item.action,"",0.0)}){
-            PageArtwork(item.image,Modifier.fillMaxSize(),14.dp,contentScale=if(completeCover)ContentScale.Fit else ContentScale.Crop)
+            PageArtwork(item.image,Modifier.fillMaxSize(),14.dp,resourceKey=item.id,contentScale=if(completeCover)ContentScale.Fit else ContentScale.Crop)
         }
         val captionStyle=if(completeCover)TextStyle(platformStyle=PlatformTextStyle(includeFontPadding=false))else TextStyle.Default
         Row(Modifier.fillMaxWidth().then(if(completeCover)Modifier.height(44.dp)else Modifier).padding(top=8.dp),verticalAlignment=Alignment.CenterVertically){

@@ -9,8 +9,8 @@ class InterfacePaletteTest {
     @Test fun glacierKeepsOpticsAndStageWhileReplacingOrdinaryHue(){
         for(light in listOf(false,true)){
             val p=InterfacePalette(light,"glacier")
-            assertEquals(if(light)Color(0xFFE3ECF5)else Color(0xFF101A28),p.launch)
-            assertEquals(if(light)Color(0xFF172A38)else Color(0xFFE8F1F9),p.ink)
+            assertEquals(if(light)Color(0xFFE8EFF5)else Color(0xFF101A28),p.launch)
+            assertEquals(if(light)Color(0xFF192E3B)else Color(0xFFE8F1F9),p.ink)
             val stage=ChromeSurface.parse(org.json.JSONObject("""{"id":"stage","session":"s","generation":1,"revision":1,"viewportWidth":393,"data":{"light":false}}"""))
             assertSame(stage,stage.interfacePaint(p))
             for(spec in ChromeGlassPresets.all){

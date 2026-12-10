@@ -3,7 +3,7 @@ package io.github.huleixin.tingyu.chrome
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -75,7 +75,7 @@ internal fun DiscoveryCoverSettingsPage(
     var statusMessage by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = pendingCropKind == null) { onClose() }
+    SettingsBackHandler(enabled = pendingCropKind == null && !LocalWebOverlayActive.current) { onClose() }
 
     val topInset = (safe?.top ?: 0f).dp
     val bottomInset = (safe?.bottom ?: 0f).dp

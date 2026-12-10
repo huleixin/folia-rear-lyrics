@@ -7,6 +7,7 @@ import {
     type LyricStaffPolicy,
 } from '../../../utils/lyrics/staffCreditsPolicy';
 import { LYRIC_STAFF_PATTERN_EXAMPLE, getLyricStaffPatternError } from '../../../utils/lyrics/staffCredits';
+import SafeRangeInput from '../../shared/SafeRangeInput';
 
 // src/components/modal/lyric-filter/LyricStaffSection.tsx
 
@@ -77,7 +78,7 @@ const LyricStaffSection: React.FC<LyricStaffSectionProps> = ({
             <div
                 data-staff-policy-group=""
                 className={`mt-4 grid grid-cols-3 gap-1 rounded-2xl border p-1 ${borderColor} ${trackBg}`}
-             data-settings-style='{"columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,16,0,0],"fill":true}' data-settings-layout="grid">
+             data-settings-style='{"columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,16,0,0],"fill":true}' data-settings-layout="segment">
                 {POLICY_ORDER.map((option) => {
                     const isSelected = policy === option;
 
@@ -87,13 +88,13 @@ const LyricStaffSection: React.FC<LyricStaffSectionProps> = ({
                             type="button"
                             aria-pressed={isSelected}
                             onClick={() => onPolicyChange(option)}
-                            className={`rounded-xl px-3 py-2 text-xs font-medium transition-all duration-200 ${
+                            className={`min-w-0 whitespace-nowrap rounded-xl px-1 py-2 text-xs font-medium transition-all duration-200 ${
                                 isSelected
                                     ? (isDaylight ? 'bg-white text-zinc-900 shadow-sm' : 'bg-white/10 shadow-sm')
                                     : 'opacity-50 hover:opacity-100'
                             }`}
                             style={{ color: isSelected && isDaylight ? undefined : 'var(--text-primary)' }}
-                         data-settings-style='{"radius":12,"font":12,"weight":500,"padding":[12,8,12,8]}' data-settings-layout="row">
+                         data-settings-style='{"radius":12,"font":12,"weight":500,"padding":[4,8,4,8],"tone":"choice","center":true,"minHeight":44}' data-settings-layout="row">
                             {t(POLICY_LABEL_KEYS[option].label)}
                         </button>
                     );
@@ -107,16 +108,18 @@ const LyricStaffSection: React.FC<LyricStaffSectionProps> = ({
                         <span data-settings-style='{"grow":true}' data-settings-layout="wrap">{t('lyricStaff.minDwell')}</span>
                         <span data-settings-layout="wrap">{t('lyricStaff.minDwellValue', { seconds: formatSeconds(minDwellSeconds) })}</span>
                     </div>
-                    <input
-                        type="range"
+                    <SafeRangeInput
                         min={LYRIC_STAFF_MIN_DWELL_RANGE.min}
                         max={LYRIC_STAFF_MIN_DWELL_RANGE.max}
                         step={0.1}
                         value={minDwellSeconds}
-                        onChange={(event) => onMinDwellChange(Number.parseFloat(event.target.value))}
+                        valueText={t('lyricStaff.minDwellValue', { seconds: formatSeconds(minDwellSeconds) })}
+                        onValueChange={onMinDwellChange}
                         className={`mt-2 w-full accent-current ${isDaylight ? 'text-zinc-900' : 'text-white'}`}
                         aria-label={t('lyricStaff.minDwell')}
-                     data-settings-style='{"margin":[0,8,0,0]}' data-settings-layout="column"/>
+                        data-settings-style='{"margin":[0,8,0,0]}'
+                        data-settings-layout="column"
+                    />
                     <div className={`mt-1 text-xs ${mutedText}`} data-settings-style='{"font":12,"margin":[0,4,0,0]}' data-settings-layout="column">{t('lyricStaff.minDwellDesc')}</div>
                 </div>
             )}
@@ -129,7 +132,7 @@ const LyricStaffSection: React.FC<LyricStaffSectionProps> = ({
                     <div
                         data-staff-absorb-group=""
                         className={`mt-2 grid grid-cols-3 gap-1 rounded-2xl border p-1 ${borderColor} ${trackBg}`}
-                     data-settings-style='{"columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,8,0,0],"fill":true}' data-settings-layout="grid">
+                     data-settings-style='{"columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,8,0,0],"fill":true}' data-settings-layout="segment">
                         {ABSORB_ORDER.map((option) => {
                             const isSelected = absorbMode === option;
 
@@ -139,13 +142,13 @@ const LyricStaffSection: React.FC<LyricStaffSectionProps> = ({
                                     type="button"
                                     aria-pressed={isSelected}
                                     onClick={() => onAbsorbModeChange(option)}
-                                    className={`rounded-xl px-3 py-2 text-xs font-medium transition-all duration-200 ${
+                                    className={`min-w-0 whitespace-nowrap rounded-xl px-1 py-2 text-xs font-medium transition-all duration-200 ${
                                         isSelected
                                             ? (isDaylight ? 'bg-white text-zinc-900 shadow-sm' : 'bg-white/10 shadow-sm')
                                             : 'opacity-50 hover:opacity-100'
                                     }`}
                                     style={{ color: isSelected && isDaylight ? undefined : 'var(--text-primary)' }}
-                                 data-settings-style='{"radius":12,"font":12,"weight":500,"padding":[12,8,12,8]}' data-settings-layout="row">
+                                 data-settings-style='{"radius":12,"font":12,"weight":500,"padding":[4,8,4,8],"tone":"choice","center":true,"minHeight":44}' data-settings-layout="row">
                                     {t(ABSORB_LABEL_KEYS[option].label)}
                                 </button>
                             );
@@ -170,7 +173,7 @@ const LyricStaffSection: React.FC<LyricStaffSectionProps> = ({
                         style={{ color: 'var(--text-primary)' }}
                      data-settings-style='{"radius":16,"border":true,"font":14,"padding":[16,12,16,12],"margin":[0,12,0,0],"tone":"text","minHeight":81}' data-settings-layout="column"/>
                     <div className="mt-2 px-1 text-xs" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"padding":[4,0,4,0],"margin":[0,8,0,0],"tone":"muted"}' data-settings-layout="column">
-                        {t('lyricFilter.example')} <code data-settings-layout="column">{LYRIC_STAFF_PATTERN_EXAMPLE}</code>
+                        {t('lyricFilter.example')} <code className="break-all whitespace-pre-wrap" data-settings-layout="wrap">{LYRIC_STAFF_PATTERN_EXAMPLE}</code>
                     </div>
                     {patternError && (
                         <div className={`mt-2 text-xs ${dangerText}`} data-settings-style='{"font":12,"margin":[0,8,0,0]}' data-settings-layout="column">

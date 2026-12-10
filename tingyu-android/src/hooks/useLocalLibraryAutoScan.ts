@@ -22,3 +22,6 @@ export const useLocalLibraryAutoScan = (): void => {
 export const useLocalLibraryAutoScanState = (): LocalLibraryAutoScanState => (
     useSyncExternalStore(subscribeLocalLibraryAutoScan, getLocalLibraryAutoScanState, getLocalLibraryAutoScanState)
 );
+
+const getSupport = () => getLocalLibraryAutoScanState().supported;
+export const useLocalLibraryAutoScanSupport = () => useSyncExternalStore(subscribeLocalLibraryAutoScan, getSupport, getSupport);

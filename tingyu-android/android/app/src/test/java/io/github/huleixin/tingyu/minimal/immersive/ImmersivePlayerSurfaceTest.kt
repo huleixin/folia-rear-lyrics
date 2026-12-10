@@ -63,6 +63,10 @@ class ImmersivePlayerSurfaceTest {
     @Config(sdk = [34], qualifiers = "w885dp-h407dp-480dpi")
     fun landscapeCoverLyricsQueueKeepActionsClear() = exerciseSurface("landscape")
 
+    @Test
+    @Config(sdk = [34], qualifiers = "w700dp-h290dp-land-420dpi")
+    fun shortLandscapeLeavesRoomForVolumeAndUntimedLyrics() = exerciseSurface("short-landscape")
+
     @Test fun actualHostDragHoldsReversesAndReturnsWithoutPlaybackCommands(){
         lateinit var panel: PlayerPanelState
         val actions=mutableListOf<String>()
@@ -178,6 +182,12 @@ class ImmersivePlayerSurfaceTest {
         compose.mainClock.advanceTimeBy(1500)
         visible(hasText("Surface song")).assertIsDisplayed()
         assertArtworkBelowActions()
+        if (orientation != "portrait") {
+            val transport = compose.onNodeWithTag("immersive-transport-row").fetchSemanticsNode().boundsInRoot
+            val volume = compose.onNodeWithTag("immersive-volume-row").fetchSemanticsNode().boundsInRoot
+            assertTrue("Volume must have a distinct row below transport: $transport / $volume",
+                volume.top > transport.bottom && volume.height >= 20f)
+        }
         capture("${orientation}-cover")
         visible(hasContentDescription("歌词舞台")).performClick()
         assertEquals(listOf(MinimalActions.OPEN_STAGE), actions)
@@ -186,6 +196,11 @@ class ImmersivePlayerSurfaceTest {
         visible(hasContentDescription("歌词")).assertIsSelected()
         compose.onNodeWithText("Surface lyrics", useUnmergedTree = true).assertExists()
         assertArtworkBelowActions()
+        if (orientation != "portrait") {
+            val artist = visible(hasText("Surface artist")).fetchSemanticsNode().boundsInRoot
+            val hint = visible(hasText("歌词暂无时间轴 · 可手动滚动")).fetchSemanticsNode().boundsInRoot
+            assertTrue("Untimed lyrics must start below the artist: $artist / $hint", hint.top >= artist.bottom)
+        }
         capture("${orientation}-lyrics")
         visible(hasContentDescription("播放队列")).performClick()
         compose.mainClock.advanceTimeBy(1500)

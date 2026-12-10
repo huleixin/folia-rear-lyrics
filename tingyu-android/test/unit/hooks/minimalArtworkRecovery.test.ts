@@ -2,6 +2,7 @@
 import React, {act} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {useVisibleCoverArtwork} from '@/hooks/useVisibleCoverArtwork';
 import {useMinimalArtwork} from '@/components/app/overlays/minimal-stage/useMinimalArtwork';
 import type {SongResult} from '@/types';
 
@@ -12,7 +13,8 @@ vi.mock('@/services/onlineMusic/songMetadata',()=>({getSongCoverUrl:(song:any)=>
 vi.mock('@/utils/appPlaybackGuards',()=>({getPlaybackSongKey:(song:any)=>String(song.id)}));
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 class FakeImage {
-    src=''; decoding=''; complete=false; naturalWidth=0;
+    src=''; decoding=''; complete=false; naturalWidth=0; naturalHeight=0;
+    removeAttribute(){this.src=''}
     onload:((e:Event)=>void)|null=null; onerror:((e:Event)=>void)|null=null;
     decode=()=>Promise.resolve();
     constructor(){images.push(this);}
@@ -72,4 +74,20 @@ it('never inherits a previous song failure flag',async()=>{
 });
 it('returns the exact image object that finished decoding for DOM reuse',async()=>{
     render('reuse-node',song('reuse'));await success(0);expect(state.image).toBe(images[0]);
+});
+
+it('visible original upgrade cannot paint previous-song artwork even when decoding finishes late',async()=>{
+    let visible:string|null=null;
+    const Whole=({track,preview}:{track:SongResult;preview:string})=>{visible=useVisibleCoverArtwork(preview,track,true,'stage');return null;};
+    const a='https://y.gtimg.cn/music/photo_new/T002R300x300M000song-a.jpg';
+    const b='https://y.gtimg.cn/music/photo_new/T002R300x300M000song-b.jpg';
+    act(()=>root.render(React.createElement(Whole,{track:song('a',a),preview:'blob:small-a'})));
+    expect(visible).toBe('blob:small-a');
+    expect(images[0].src).toContain('T002M000song-a');
+    act(()=>root.render(React.createElement(Whole,{track:song('b',b),preview:'blob:small-a'})));
+    expect(visible).toContain('song-b');expect(visible).not.toBe('blob:small-a');
+    await act(async()=>{images[0].naturalWidth=1500;images[0].naturalHeight=1500;images[0].onload?.(new Event('load'));});
+    expect(visible).not.toContain('song-a');
+    await act(async()=>{images[1].naturalWidth=2000;images[1].naturalHeight=2000;images[1].onload?.(new Event('load'));});
+    expect(visible).toContain('T002M000song-b');expect(visible).not.toContain('song-a');
 });

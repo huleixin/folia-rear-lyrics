@@ -19,21 +19,34 @@ export function useNativeStageSubtitleBottom(stageRef: RefObject<HTMLDivElement 
         let layout: NativeStageLayout | undefined;
         let remove: (() => Promise<void>) | undefined;
         let animation: ReturnType<typeof animate> | undefined;
+        let resizeFrame: number | undefined;
         const presence = motionValue(1);
         const publish = () => {
-            nativeLandscapeSubtitleBottom.set(layout && window.innerWidth > window.innerHeight
-                ? resolveNativeStageSubtitleBottom(layout, presence.get(), window.innerWidth) : -1);
+            const width = window.innerWidth;
+            const landscape = width > window.innerHeight;
+            // Native bounds and Chromium's viewport can arrive in either order on rotation.
+            if (landscape && layout?.active && layout.width <= layout.height) return;
+            const bottom = layout && landscape ? resolveNativeStageSubtitleBottom(layout, presence.get(), width) : -1;
+            if (nativeLandscapeSubtitleBottom.get() !== bottom) nativeLandscapeSubtitleBottom.set(bottom);
+        };
+        const scheduleResize = () => {
+            if (resizeFrame !== undefined) return;
+            resizeFrame = requestAnimationFrame(() => {
+                resizeFrame = undefined;
+                publish();
+            });
         };
         const unsubscribe = presence.on('change', publish);
         const accept = (next: NativeStageLayout) => {
             if (disposed) return;
             const previous = layout;
             layout = next;
-            animation?.stop();
             const shown = next.shown ? 1 : 0;
             if (!previous || previous.width !== next.width || previous.height !== next.height || !previous.active || !next.active) {
+                animation?.stop();
                 presence.set(shown);
-            } else {
+            } else if (previous.shown !== next.shown) {
+                animation?.stop();
                 animation = animate(presence, shown, {duration: Math.max(0, next.durationMs || 0) / 1000, ease: [0.4, 0, 0.2, 1]});
             }
             publish();
@@ -44,10 +57,11 @@ export function useNativeStageSubtitleBottom(stageRef: RefObject<HTMLDivElement 
             // 注册后再读初值，防止进场时错过首次布局事件；较晚回执不能覆盖事件。
             void chromeNative.getStageLayout().then(next => {if (!received) accept(next);}).catch(() => {});
         }).catch(() => {});
-        window.addEventListener('resize', publish);
+        window.addEventListener('resize', scheduleResize);
         return () => {
             disposed = true; animation?.stop(); unsubscribe(); void remove?.();
-            window.removeEventListener('resize', publish);
+            window.removeEventListener('resize', scheduleResize);
+            if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
             nativeLandscapeSubtitleBottom.set(-1);
         };
     }, [stageRef]);

@@ -94,6 +94,16 @@ import rikka.shizuku.Shizuku;
 public class FoliaNativePlugin extends Plugin {
     private static volatile FoliaNativePlugin instance;
     private static final NativeHttpDispatcher HTTP_WORK=new NativeHttpDispatcher(2,64);
+    // One current artwork decoder/writer and one pending request: no whole-queue original
+    // fetch/decode or unbounded Base64 string retention on rapid track transitions.
+    private static final java.util.concurrent.ThreadPoolExecutor ORIGINAL_ARTWORK_WORK =
+        new java.util.concurrent.ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(1), task -> {
+                Thread thread = new Thread(task, "tingyu-original-artwork");
+                thread.setDaemon(true);
+                return thread;
+            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    static { ORIGINAL_ARTWORK_WORK.allowCoreThreadTimeOut(true); }
     private static final java.util.concurrent.atomic.AtomicLong HTTP_IDS=new java.util.concurrent.atomic.AtomicLong();
     private static final class HttpJob {
         volatile boolean cancelled;
@@ -133,6 +143,7 @@ public class FoliaNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        audioSourceProbe.close();
         if (instance == this) instance = null;
         super.handleOnDestroy();
     }
@@ -141,16 +152,19 @@ public class FoliaNativePlugin extends Plugin {
         emitMediaAction(action);
     }
 
-    static void emitMediaAction(String action) {
+    static void emitMediaAction(String action) { emitMediaAction(action, "native-control"); }
+
+    static void emitMediaAction(String action, String origin) {
         // WebView request and provider callbacks run on workers. Media3 queue access requires main.
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> emitMediaAction(action));
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> emitMediaAction(action, origin));
             return;
         }
-        boolean nativeHandled = io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaAction(action);
+        long commandId = android.os.SystemClock.elapsedRealtimeNanos();
+        boolean nativeHandled = io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaAction(action, origin, commandId);
         if (java.util.Arrays.asList("previous", "next", "play", "pause", "toggle", "stop").contains(action))
             io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("media-control-dispatch",
-                new JSObject().put("action", action).put("native", nativeHandled).put("webAvailable", instance != null));
+                new JSObject().put("id", commandId).put("source", origin).put("receivedAt", android.os.SystemClock.elapsedRealtime()).put("action", action).put("native", nativeHandled).put("reason", nativeHandled ? "native-owner" : "native-inactive-or-unsupported").put("webAvailable", instance != null));
         if (nativeHandled) return;
         FoliaNativePlugin plugin = instance;
         if (plugin == null) return;
@@ -239,7 +253,8 @@ public class FoliaNativePlugin extends Plugin {
     private static final java.util.concurrent.atomic.AtomicLong backEventSerial = new java.util.concurrent.atomic.AtomicLong();
 
     @PluginMethod public void setBackHandlerState(PluginCall call) {
-        mainBackPolicy.update(call.getBoolean("handledInWeb", true), call.getData().optLong("revision", 0));
+        mainBackPolicy.update(call.getBoolean("handledInWeb", true), call.getBoolean("overlayInWeb", false),
+            call.getData().optLong("revision", 0));
         call.resolve();
     }
 
@@ -324,14 +339,53 @@ public class FoliaNativePlugin extends Plugin {
             boolean ok;
             synchronized (SECURE_AUTH_LOCK) {
                 ok = writeSecureAuthItem(context, key, value);
-                if (ok && "qishuiSessionV1".equals(key))
-                    io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+                if (ok && "qishuiSessionV1".equals(key)) {
+                    syncQishuiMemoryCredentials(context, value);
+                } else if (ok && "qishuiDeviceId".equals(key)) {
+                    String currentSession = readSecureAuthItem(context, "qishuiSessionV1");
+                    if (currentSession != null && !currentSession.isEmpty()) {
+                        syncQishuiMemoryCredentials(context, currentSession);
+                    }
+                }
             }
             if (ok && "qishuiSessionV1".equals(key))
                 io.github.huleixin.tingyu.playback.NativeAudioEngine.recheckContinuationAfterLogin("qishui");
             call.resolve(new JSObject().put("ok", ok));
         } catch (Exception error) {
             call.reject("Failed to persist secure item");
+        }
+    }
+
+    private static void syncQishuiMemoryCredentials(Context context, String rawSession) {
+        try {
+            org.json.JSONObject parsed = new org.json.JSONObject(rawSession);
+            String ticket = parsed.optString("ticket", "");
+            String guardKey = parsed.optString("guardKey", "");
+            String guardCert = parsed.optString("guardCert", "");
+            String guardTsSign = parsed.optString("guardTsSign", "");
+            if (ticket.isEmpty() || guardKey.isEmpty() || guardCert.isEmpty() || guardTsSign.isEmpty()) {
+                io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+                return;
+            }
+            String deviceId = parsed.optString("deviceId", "");
+            if (deviceId.isEmpty()) {
+                String storedDevice = readSecureAuthItem(context, "qishuiDeviceId");
+                if (storedDevice != null) deviceId = storedDevice;
+            }
+            org.json.JSONObject trimmed = new org.json.JSONObject()
+                .put("userId", parsed.optString("userId", ""))
+                .put("ticket", ticket)
+                .put("guardKey", guardKey)
+                .put("guardCert", guardCert)
+                .put("guardTsSign", guardTsSign)
+                .put("deviceId", deviceId)
+                .put("expiresAt", parsed.opt("expiresAt"));
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.configure(
+                "qishui", java.util.Collections.singletonMap("session", trimmed.toString()));
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
+            io.github.huleixin.tingyu.resolver.ResolverRegistry.get().refresh();
+        } catch (Exception ignored) {
+            io.github.huleixin.tingyu.resolver.ResolverCredentials.noteSecureSessionChanged();
         }
     }
 
@@ -353,7 +407,9 @@ public class FoliaNativePlugin extends Plugin {
         synchronized (SECURE_AUTH_LOCK) {
             if (!expected.equals(readSecureAuthItem(context, "qishuiSessionV1"))) return false;
             try {
-                return writeSecureAuthItem(context, "qishuiSessionV1", replacement);
+                boolean ok = writeSecureAuthItem(context, "qishuiSessionV1", replacement);
+                if (ok) syncQishuiMemoryCredentials(context, replacement);
+                return ok;
             } catch (Exception unavailable) {
                 return false;
             }
@@ -593,7 +649,16 @@ public class FoliaNativePlugin extends Plugin {
         return emitBackPressed(false);
     }
     static boolean emitBackPressed(boolean forceWeb) {
+        return emitBackPressed(forceWeb, false);
+    }
+
+    static boolean emitOverlayBackPressed() {
+        return emitBackPressed(true, true);
+    }
+
+    private static boolean emitBackPressed(boolean forceWeb, boolean overlayOnly) {
         FoliaNativePlugin plugin = instance;
+        if (overlayOnly && (plugin == null || !plugin.mainBackPolicy.hasWebOverlay())) return false;
         if (!forceWeb && plugin != null && !plugin.mainBackPolicy.needsWebHandler()) return false;
         if (plugin == null || !plugin.hasListeners("backButton")) {
             if (plugin != null) {
@@ -610,16 +675,18 @@ public class FoliaNativePlugin extends Plugin {
         }
         Activity activity = plugin.getActivity();
         if (activity == null) return false;
+        long eventId = backEventSerial.incrementAndGet();
         CrashDiagnostics.recordText(
             plugin.getContext(),
             "back-press",
             "main",
             "native-emit",
-            "Forwarding Back to the WebView listener",
+            "Forwarding Back to the WebView listener eventId=" + eventId + " overlayOnly=" + overlayOnly,
             "FoliaNativePlugin.emitBackPressed"
         );
         JSObject payload = new JSObject();
-        payload.put("eventId", backEventSerial.incrementAndGet());
+        payload.put("eventId", eventId);
+        if (overlayOnly) payload.put("overlayOnly", true);
         activity.runOnUiThread(() -> plugin.notifyListeners("backButton", payload));
         return true;
     }
@@ -812,12 +879,19 @@ public class FoliaNativePlugin extends Plugin {
                     && call.getObject("headers")!=null && "1".equals(call.getObject("headers").optString("X-Tingyu-Artwork"))))) {
             try {
                 File file = io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(getContext()).ensureFile(url);
-                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                // Higher resolution encoded source can be streamed via the shared WebView
+                // interceptor/provider, but keep the existing Base64 bridge memory budget.
+                final int limit = io.github.huleixin.tingyu.playback.LocalArtworkStore.MAX_ENCODED_BYTES;
+                if (file.length() > limit) { call.reject("Shared artwork exceeds bridge limit"); return; }
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream((int) file.length());
                 try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
                     byte[] buffer = new byte[8192]; int count;
-                    while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                    while ((count = in.read(buffer)) != -1) {
+                        if (bytes.size() + count > limit) throw new IOException("artwork bridge limit");
+                        bytes.write(buffer, 0, count);
+                    }
                 }
-                call.resolve(new JSObject().put("status", 200).put("headers", new JSObject().put("content-type", "image/jpeg"))
+                call.resolve(new JSObject().put("status", 200).put("headers", new JSObject().put("content-type", io.github.huleixin.tingyu.playback.NativeArtworkRepository.mimeType(file)))
                     .put("bodyBase64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)));
             } catch (Exception error) { call.reject("Shared artwork unavailable"); }
             return;
@@ -1290,6 +1364,14 @@ public class FoliaNativePlugin extends Plugin {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         isAudioPickerOpen = true;
         startActivityForResult(call, intent, "handlePickedAudioFolder");
+    }
+
+    private final io.github.huleixin.tingyu.playback.AudioSourceProbe audioSourceProbe =
+        new io.github.huleixin.tingyu.playback.AudioSourceProbe();
+
+    @PluginMethod
+    public void probePlaybackSource(PluginCall call) {
+        audioSourceProbe.prepare(getContext().getApplicationContext(), call);
     }
 
     @PluginMethod
@@ -1898,6 +1980,7 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void getRearLyricsRuntimeState(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){call.resolve(ThemeRearRuntime.status(getContext()));return;}
         // Hot-path polling must not assemble diagnostic traces or inspect Shizuku permissions.
         RearLyricsCoordinator coordinator = RearLyricsCoordinator.get(getContext());
         JSObject result = new JSObject();
@@ -1946,12 +2029,14 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void setRearCardAod(PluginCall call){
+        if(ThemeRearRuntime.selected(getContext())){call.reject("主题模式不提供窗口及电源控制");return;}
         getContext().getSharedPreferences("rear-card",0).edit().putBoolean("aod",Boolean.TRUE.equals(call.getBoolean("enabled",true))).apply();
         RearHostUpdates.changed();call.resolve();
     }
 
     @PluginMethod
     public void setRearCardKeepAwake(PluginCall call){
+        if(ThemeRearRuntime.selected(getContext())){call.reject("主题模式不提供窗口及电源控制");return;}
         boolean enabled=Boolean.TRUE.equals(call.getBoolean("enabled",false));
         if(enabled&&(!LspRearBridge.selected(getContext())||LspRearBridge.get()==null)){
             LspRearBridge.request(getContext());
@@ -1966,8 +2051,22 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     @PluginMethod
-    public void getRearLyricsStatus(PluginCall call) {
+    public void getSettingsDeviceCapabilities(PluginCall call) {
         JSObject result = new JSObject();
+        Boolean rearSupport = SettingsDeviceCapabilities.rearSupport(getContext());
+        if (rearSupport != null) result.put("rearHardwareSupported", rearSupport);
+        SettingsDeviceCapabilities.appendDeviceFacts(getContext(), result);
+        result.put("performanceTier", DevicePerformanceTierResolver.INSTANCE.resolve(getContext()).getKey());
+        int totalRamMb = DevicePerformanceTierResolver.INSTANCE.totalMemoryMb(getContext());
+        if (totalRamMb > 0) result.put("totalRamMb", totalRamMb);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getRearLyricsStatus(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){call.resolve(ThemeRearRuntime.status(getContext()));return;}
+        JSObject result = new JSObject();
+        boolean includeDiagnostics = !Boolean.FALSE.equals(call.getBoolean("includeDiagnostics", true));
         if (LspRearBridge.selected(getContext())) LspRearBridge.request(getContext());
         result.put("backendMode", LspRearBridge.selected(getContext()) ? "lsp" : "shizuku");
         result.put("nativeCardKeepAwake",RearCardKeepAwake.requested(getContext()));
@@ -1986,13 +2085,23 @@ public class FoliaNativePlugin extends Plugin {
         // id keeps the settings page usable and lets recovery wake it again.
         int rear = RearHostBridge.display()>0?RearHostBridge.display():RearLyricsCoordinator.rearDisplayForShell(getContext());
         result.put("rearDisplayId", rear);
-        result.put("rearHardwareSupported", RearLyricsCoordinator.hasRearDisplayHardware(getContext()));
+        Boolean rearSupport = SettingsDeviceCapabilities.rearSupport(getContext());
+        if (rearSupport != null) result.put("rearHardwareSupported", rearSupport);
+        if (!LspRearBridge.selected(getContext())) {
+            var display = ShizukuRearDisplaySettings.read(getContext());
+            result.put("shizukuBrightness", display.brightness());
+            result.put("shizukuIdleSeconds", display.idleEnabled() ? display.idleDelaySeconds() : 0);
+            result.put("shizukuDimBrightness", display.dimBrightness());
+            result.put("shizukuBrightnessDetail", RearLyricsActivity.shizukuBrightnessDetail());
+        }
         result.put("yieldingToCamera", RearLyricsActivity.isYieldingToCamera());
         // 「背屏故障诊断」：锁屏前后 0/5/60 秒的状态快照（JSON lines），以及最近一次背屏唤醒
         // 的完整结果（含执行后的真实面板状态）。两者都随「导出诊断数据」一起带走。
-        result.put("faultLog", RearFaultDiagnostics.read(getContext()));
-        result.put("faultCount", RearFaultDiagnostics.count(getContext()));
-        result.put("lastWake", RearLyricsLauncher.lastWake());
+        if (includeDiagnostics) {
+            result.put("faultLog", RearFaultDiagnostics.read(getContext()));
+            result.put("faultCount", RearFaultDiagnostics.count(getContext()));
+            result.put("lastWake", RearLyricsLauncher.lastWake());
+        }
         boolean active = rear >= 0 && (RearHostBridge.active() || RearLyricsActivity.isShowingOnDisplay(rear))
             && RearLyricsLauncher.displayState(getContext(), rear) == Display.STATE_ON;
         boolean starting = coordinator.isStarting();
@@ -2003,12 +2112,14 @@ public class FoliaNativePlugin extends Plugin {
         result.put("userDismissed",coordinator.userDismissed());result.put("rendererFailed",coordinator.rendererFailed());
         result.put("hostConnected",RearHostBridge.connected());result.put("hostActive",RearHostBridge.active());result.put("hostDetail",RearHostBridge.detail());
         // 宿主握手证据：没有这几项时，「hostConnected=false」只能靠猜。
-        result.put("build", BuildConfig.BUILD_ID);
-        result.put("handshakeSeen", RearHostBridge.handshakeSeen());
-        result.put("hostStage", RearHostBridge.hostStage());
-        result.put("hostProcess", RearHostBridge.hostProcess());
-        result.put("hostBuild", RearHostBridge.hostBuild());
-        result.put("hostPing", RearHostBridge.pingData());
+        if (includeDiagnostics) {
+            result.put("handshakeSeen", RearHostBridge.handshakeSeen());
+            result.put("hostStage", RearHostBridge.hostStage());
+            result.put("hostProcess", RearHostBridge.hostProcess());
+            result.put("hostBuild", RearHostBridge.hostBuild());
+            result.put("hostPing", RearHostBridge.pingData());
+            result.put("sleepDiagnostics", coordinator.sleepDiagnostics());
+        }
         result.put("displayMode",RearHostBridge.hasSession()?"system-card":"independent");
         result.put("pauseReturnSeconds", RearPlaybackHandoff.PAUSE_DELAY_MS / 1000);
         result.put("coverSleepEnabled", coordinator.coverSleepEnabled());
@@ -2016,7 +2127,6 @@ public class FoliaNativePlugin extends Plugin {
         result.put("sleepUnsupported", coordinator.sleepUnsupported());
         result.put("sensorAvailable", coordinator.sensorAvailable());
         result.put("cameraSuspended", coordinator.cameraSuspended());
-        result.put("sleepDiagnostics", coordinator.sleepDiagnostics());
         String message = RearLyricsLauncher.message(getContext());
         if (!active && !starting && coordinator.isEnabled() && (message.isEmpty() || message.startsWith("已确认背屏")))
             message = "背屏歌词已启用，播放音乐时自动显示；锁屏后按需恢复";
@@ -2024,19 +2134,22 @@ public class FoliaNativePlugin extends Plugin {
         if (coordinator.rendererFailed())message="背屏渲染恢复失败，已让回系统；可点击重新显示";
         if (coordinator.isEnabled() && coordinator.cameraSuspended()) message = "等待相机空闲／状态稳定，随后自动恢复背屏歌词";
         result.put("message", message);
-        RearLyricsActivity.WindowState window = RearLyricsActivity.windowState();
-        result.put("diagnostics", RearLyricsLauncher.diagnostics(getContext()) + "\nCurrent window: " + window
-            + "\nCurrent rear power: " + RearLyricsLauncher.displayState(getContext(), rear)
-            + "\nKeeper: " + coordinator.diagnostics()
-            + "\n" + RearLyricsViewportMetrics.diagnostics()
-            + "\nLock history:\n" + RearLyricsTrace.read(getContext())
-            + "\nWindow event: " + getContext().getSharedPreferences("rear_lyrics", Context.MODE_PRIVATE).getString("last_window_event", ""));
+        if (includeDiagnostics) {
+            RearLyricsActivity.WindowState window = RearLyricsActivity.windowState();
+            result.put("diagnostics", RearLyricsLauncher.diagnostics(getContext()) + "\nCurrent window: " + window
+                + "\nCurrent rear power: " + RearLyricsLauncher.displayState(getContext(), rear)
+                + "\nKeeper: " + coordinator.diagnostics()
+                + "\n" + RearLyricsViewportMetrics.diagnostics()
+                + "\nLock history:\n" + RearLyricsTrace.read(getContext())
+                + "\nWindow event: " + getContext().getSharedPreferences("rear_lyrics", Context.MODE_PRIVATE).getString("last_window_event", ""));
+        }
         result.put("build", ShellUserService.VERSION);
         call.resolve(result);
     }
 
     @PluginMethod
     public void setRearCoverSleep(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){call.reject("主题模式不提供窗口及电源控制");return;}
         RearLyricsCoordinator.get(getContext()).setCoverSleep(Boolean.TRUE.equals(call.getBoolean("enabled")));
         call.resolve();
     }
@@ -2044,9 +2157,11 @@ public class FoliaNativePlugin extends Plugin {
     @PluginMethod
     public void setRearLyricsBackend(PluginCall call) {
         String mode = call.getString("mode");
-        if (!"lsp".equals(mode) && !"shizuku".equals(mode)) { call.reject("未知背屏模式"); return; }
+        if (!"theme".equals(mode) && !"lsp".equals(mode) && !"shizuku".equals(mode)) { call.reject("未知背屏模式"); return; }
+        if("theme".equals(mode)&&!Boolean.TRUE.equals(SettingsDeviceCapabilities.rearSupport(getContext()))){call.reject("此设备不支持小米背屏主题");return;}
         RearLyricsCoordinator coordinator = RearLyricsCoordinator.get(getContext());
-        if (!coordinator.canChangeBackend()) { call.reject("请先关闭背屏歌词，等待背屏电源恢复后再切换模式"); return; }
+        if (ThemeRearRuntime.enabled(getContext()) || !coordinator.canChangeBackend()) { call.reject("请先关闭背屏歌词，等待背屏电源恢复后再切换模式"); return; }
+        if(ThemeRearRuntime.selected(getContext()))ThemeRearRuntime.enable(getContext(),false);
         getContext().getSharedPreferences("rear_lyrics", 0).edit().putString("backend", mode).apply();
         coordinator.backendChanged();
         if ("lsp".equals(mode)) LspRearBridge.request(getContext());
@@ -2054,7 +2169,41 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setThemeRearOptions(PluginCall call){
+        if(!ThemeRearRuntime.selected(getContext())){call.reject("请先选择主题模式");return;}
+        try{call.resolve(ThemeRearOptions.update(getContext(),call.getData()));}
+        catch(Exception e){call.reject(e.getMessage(),e);}
+    }
+    @PluginMethod
+    public void checkThemeRearPackage(PluginCall call){ThemeRearPackageSaver.execute(()->{try{ThemeRearPackages.check(getContext());themePackageFeedback("主题更新检查完成，请查看最新兼容主题版本");call.resolve();}catch(Exception e){themePackageFeedback("检查主题更新失败："+e.getMessage());call.reject(e.getMessage(),e);}});}
+    @PluginMethod
+    public void downloadThemeRearPackage(PluginCall call){chooseThemePackageDestination(call,true);}
+    @PluginMethod
+    public void exportThemeRearPackage(PluginCall call){
+        chooseThemePackageDestination(call,false);
+    }
+    private void chooseThemePackageDestination(PluginCall call,boolean download){
+        try{String title="听屿背屏主题.zip";
+        if(!download){org.json.JSONObject meta=ThemeRearPackages.exportMeta(getContext(),Boolean.TRUE.equals(call.getBoolean("rollback",false)));title="听屿背屏主题-"+meta.optString("themeVersion")+".zip";}
+        call.getData().put("_themeDownload",download);
+        Intent intent=ThemeRearPackageSaver.destination(title);
+        getActivity().runOnUiThread(()->{try{startActivityForResult(call,intent,"themeRearExported");}catch(Exception e){themePackageFeedback("无法选择保存位置："+e.getMessage());call.reject(e.getMessage(),e);}});
+        }catch(Exception e){themePackageFeedback(e.getMessage());call.reject(e.getMessage(),e);}
+    }
+    private void themePackageFeedback(String message){
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(()->android.widget.Toast.makeText(getContext(),message,android.widget.Toast.LENGTH_LONG).show());
+    }
+    @ActivityCallback
+    private void themeRearExported(PluginCall call,ActivityResult result){
+        if(call==null)return;if(result.getResultCode()!=Activity.RESULT_OK||result.getData()==null){themePackageFeedback("已取消保存；已下载缓存保留");call.resolve(new JSObject().put("cancelled",true));return;}
+        Uri uri=result.getData().getData();boolean download=Boolean.TRUE.equals(call.getBoolean("_themeDownload",false));
+        themePackageFeedback(download?"正在下载并校验主题包…":"正在校验并保存主题包…");
+        ThemeRearPackageSaver.execute(()->{try{JSObject saved=ThemeRearPackageSaver.save(getContext(),uri,download,Boolean.TRUE.equals(call.getBoolean("rollback",false)));themePackageFeedback("主题包已保存，请按教程手动替换安装");call.resolve(saved);}catch(Exception e){themePackageFeedback("主题包保存失败："+e.getMessage());call.reject("主题包保存失败："+e.getMessage(),e);}});
+    }
+
+    @PluginMethod
     public void setRearControlEngine(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){call.reject("主题模式不提供窗口及电源控制");return;}
         // One-tap rollback: both engines stay compiled in, only the command channel moves.
         String engine = call.getString("engine");
         if (!RearPlanA.ENGINE_PLAN_A.equals(engine) && !RearPlanA.ENGINE_LEGACY.equals(engine)) {
@@ -2081,6 +2230,7 @@ public class FoliaNativePlugin extends Plugin {
      */
     @PluginMethod
     public void setRearLockedRoute(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){call.reject("主题模式不提供窗口及电源控制");return;}
         String mode = call.getString("mode");
         RearLaunchRoute.Mode parsed = RearLaunchRoute.Mode.of(mode);
         if (mode == null || !parsed.value.equals(mode)) { call.reject("未知锁屏启动路线"); return; }
@@ -2092,6 +2242,10 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void startRearLyrics(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){
+            if(!Boolean.TRUE.equals(SettingsDeviceCapabilities.rearSupport(getContext()))){call.reject("主题模式需要支持MAML背屏的小米设备");return;}
+            ThemeRearRuntime.enable(getContext(),true);call.resolve(new JSObject().put("enabled",true).put("verified",false));return;
+        }
         boolean lsp = LspRearBridge.selected(getContext());
         if (lsp) LspRearBridge.request(getContext());
         if (!lsp && !Shizuku.pingBinder()) {
@@ -2119,13 +2273,21 @@ public class FoliaNativePlugin extends Plugin {
 
     @PluginMethod
     public void returnFromRearLyrics(PluginCall call) {
+        if(ThemeRearRuntime.selected(getContext())){ThemeRearRuntime.enable(getContext(),false);call.resolve();return;}
         RearLyricsCoordinator.get(getContext()).disable();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void rearQueueCleared(PluginCall call) {
+        RearNativeTrack.markStandby(call.getString("songKey", ""));
         call.resolve();
     }
 
     @PluginMethod
     public void publishRearLyricsSnapshot(PluginCall call) {
         RearLyricsState.update(call.getData());
+        if(ThemeRearRuntime.selected(getContext())){if(call.getData().has("config"))ThemeRearRuntime.changed();call.resolve();return;}
         JSONObject clock = call.getData().optJSONObject("clock");
         if (clock != null) RearLyricsCoordinator.get(getContext()).playback("PLAYING".equals(clock.optString("playerState")));
         call.resolve();
@@ -2660,6 +2822,53 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     /**
+     * Stage immutable original bytes of a WebView-managed artwork (blob/OPFS). Return only
+     * an app-private content URI. Validation and IO are bounded/off-thread; neither source
+     * URL nor Base64 nor digest appears in diagnostics.
+     */
+    @PluginMethod
+    public void stageNativeArtwork(PluginCall call) {
+        final String encoded = call.getString("bytesBase64", "");
+        final int max = io.github.huleixin.tingyu.playback.LocalArtworkStore.MAX_ENCODED_BYTES;
+        final long started = android.os.SystemClock.elapsedRealtime();
+        final long generation = io.github.huleixin.tingyu.playback.LocalArtworkStore.generation();
+        if (encoded == null || encoded.isEmpty() || encoded.length() > ((max + 2L) / 3L) * 4L) {
+            noteArtworkStage(started, "encoded-size", null);
+            call.reject("Artwork encoded size unavailable");
+            return;
+        }
+        try {
+            ORIGINAL_ARTWORK_WORK.execute(() -> {
+                try {
+                    byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
+                    io.github.huleixin.tingyu.playback.LocalArtworkStore.StageResult staged =
+                        io.github.huleixin.tingyu.playback.LocalArtworkStore.stageIfCurrent(getContext(), bytes, generation);
+                    noteArtworkStage(started, "ready", staged);
+                    resolveOnUi(call, new JSObject().put("url", staged.uri.toString())
+                        .put("width", staged.width).put("height", staged.height));
+                } catch (Exception | OutOfMemoryError error) {
+                    noteArtworkStage(started, "stage-failed", null);
+                    call.reject("Artwork staging unavailable");
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            noteArtworkStage(started, "busy", null);
+            call.reject("Artwork staging busy");
+        }
+    }
+
+    private static void noteArtworkStage(long started, String reason,
+            io.github.huleixin.tingyu.playback.LocalArtworkStore.StageResult staged) {
+        // All string values are fixed enums. Never report inputs, URI, filename or image bytes.
+        io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("perf", "info", "cover-stage-local",
+            new JSObject().put("source", "local-original").put("reason", reason)
+                .put("sourceWidth", staged == null ? 0 : staged.width)
+                .put("sourceHeight", staged == null ? 0 : staged.height)
+                .put("cache", staged == null ? "none" : staged.cacheHit ? "disk" : "staged")
+                .put("durationMs", Math.max(0, android.os.SystemClock.elapsedRealtime() - started)));
+    }
+
+    /**
      * 用系统解码器抽内嵌封面。
      *
      * JS 侧的 music-metadata 已经能从 ID3v2 / FLAC / MP4 标签里取封面，这里只是兜底：
@@ -2923,6 +3132,40 @@ public class FoliaNativePlugin extends Plugin {
             call.getString("stack", "")
         );
         call.resolve();
+    }
+
+    @PluginMethod
+    public void canDeleteDeviceAudio(PluginCall call) {
+        call.resolve(new JSObject().put("supported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && getActivity() instanceof MainActivity));
+    }
+
+    @PluginMethod
+    public void deleteDeviceAudio(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !(getActivity() instanceof MainActivity)) {
+            call.reject("系统暂不支持确认删除此文件", "UNSUPPORTED");
+            return;
+        }
+        try {
+            android.net.Uri target = LocalAudioAccess.mediaStoreDeletionTarget(getContext(), call.getString("ref"),
+                call.getString("source"), call.getString("name", ""), call.getLong("size", 0L), call.getLong("modifiedMs", 0L));
+            if (target == null) {
+                call.reject("文件已变化，请重新扫描后再试", "STALE_FILE");
+                return;
+            }
+            android.app.PendingIntent request = android.provider.MediaStore.createDeleteRequest(getContext().getContentResolver(), java.util.Collections.singletonList(target));
+            MainActivity activity = (MainActivity) getActivity();
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.confirmAudioDeletion(request, accepted -> call.resolve(new JSObject().put("deleted", accepted)));
+                } catch (RuntimeException error) {
+                    call.reject("无法打开系统删除确认，请稍后重试", "CONFIRM_UNAVAILABLE", error);
+                }
+            });
+        } catch (SecurityException error) {
+            call.reject("没有访问这个音频文件的权限", "PERMISSION", error);
+        } catch (RuntimeException error) {
+            call.reject("无法请求删除这个音频文件", "DELETE_FAILED", error);
+        }
     }
 
     @PluginMethod

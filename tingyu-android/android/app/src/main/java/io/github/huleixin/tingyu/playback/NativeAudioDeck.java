@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient;
 // android/app/src/main/java/io/github/huleixin/tingyu/playback/NativeAudioDeck.java
 /** Every decoder owns its processors; no PCM state is shared across the two audio threads. */
 final class NativeAudioDeck {
+    static final String STREAM_USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     static final AudioAttributes ATTRIBUTES=new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build();
     final ExoPlayer player;
@@ -52,6 +53,31 @@ final class NativeAudioDeck {
         processing.setBitPerfectBypass(false);
         usbProcessing.setBitPerfectBypass(io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired());
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(context){
+            @Override protected void buildAudioRenderers(Context context,int mode,
+                    androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean enableDecoderFallback,
+                    AudioSink audioSink,android.os.Handler handler,
+                    androidx.media3.exoplayer.audio.AudioRendererEventListener listener,
+                    java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+                super.buildAudioRenderers(context,mode,selector,enableDecoderFallback,audioSink,handler,listener,out);
+                // Only ALAC is claimed. Prefer the platform decoder when the device handles it.
+                if(AlacDecoder.available())out.add(new AlacAudioRenderer(handler,listener,audioSink));
+            }
+            @Override protected androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory getCodecAdapterFactory() {
+                androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory factory = super.getCodecAdapterFactory();
+                return config -> {
+                    // Android's FLAC codec can truncate packed 24-bit output to 16 significant bits.
+                    // Float PCM represents every signed 24-bit source sample exactly.
+                    int encoding = config.format.pcmEncoding;
+                    if (usbOwner
+                            && androidx.media3.common.MimeTypes.AUDIO_FLAC.equals(config.format.sampleMimeType)
+                            && (encoding == C.ENCODING_PCM_16BIT || encoding == C.ENCODING_PCM_24BIT)
+                            && io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).wantsExclusivePcm()) {
+                        config.mediaFormat.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING,
+                                encoding == C.ENCODING_PCM_24BIT ? C.ENCODING_PCM_FLOAT : encoding);
+                    }
+                    return factory.createAdapter(config);
+                };
+            }
             @Override protected AudioSink buildAudioSink(Context context,boolean floating,boolean params){
                 return io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context)
                     .buildDeckAudioSink(context,new AudioProcessor[]{processing,spectrum},new AudioProcessor[]{usbProcessing,usbSpectrum},()->usbOwner);
@@ -60,7 +86,7 @@ final class NativeAudioDeck {
         OkHttpClient http=new OkHttpClient.Builder().connectTimeout(15,TimeUnit.SECONDS).readTimeout(30,TimeUnit.SECONDS).build();
         player=new ExoPlayer.Builder(context,renderers).setMediaSourceFactory(new DefaultMediaSourceFactory(
             new DefaultDataSource.Factory(context,()->new AudioCacheDataSource(new OkHttpDataSource.Factory(http)
-                .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                .setUserAgent(STREAM_USER_AGENT)
                 .setDefaultRequestProperties(java.util.Collections.singletonMap("Referer","https://y.qq.com/")).createDataSource(),AudioCacheStore.get(context)))))
             .setAudioAttributes(ATTRIBUTES,focus).setHandleAudioBecomingNoisy(focus).setWakeMode(C.WAKE_MODE_LOCAL).build();
         focusManaged = focus;

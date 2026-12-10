@@ -41,7 +41,7 @@ const PAGE_LIMIT = 500;
 const MAX_BATCH = 100;
 const RETRYABLE_READS = new Set(['/search/', '/playlist/detail/', '/media/mget/', '/media/mcheck/',
   '/artist/detail/', '/artist/tracks/', '/feed/mode/', '/feed/song-tab/']);
-const AUTH_CODES = [28001003, 28001007, 28001008, 10007];
+const AUTH_CODES = [28001003, 28001007, 28001008, 28003003, 10007];
 const QISHUI_HOSTS = ['365yg.com', 'douyinvod.com', 'douyinscdn.com', 'bytefcdn.com', 'bytecdn.cn', 'byteicdn.com', 'ibytedtos.com',
   'pstatp.com', 'snssdk.com', 'bytedance.com', 'bytetos.com', 'volcvideo.com', 'volccdn.com', 'volces.com',
   'volcengineapi.com', 'douyin.com', 'qishui.com', 'zijieapi.com', 'zjcdn.com'];
@@ -326,15 +326,23 @@ function createSessionRepository() {
     deviceId = createQishuiDeviceId();
     storage.set(DEVICE_KEY, deviceId);
   }
+  let lastMirror = Promise.resolve();
+  const trackMirror = (task) => {
+    const settled = Promise.resolve(task).catch(() => {});
+    lastMirror = lastMirror.then(() => settled, () => settled);
+    return settled;
+  };
   const mirrorSet = (key, value) => {
     const native = getNativeSecureAuth();
-    if (native) void native.setSecureItem({ key, value }).catch(() => {});
+    if (native) return trackMirror(native.setSecureItem({ key, value }));
+    return Promise.resolve();
   };
   const mirrorRemove = (key, manualLogout) => {
     const native = getNativeSecureAuth();
     if (native && typeof native.removeSecureItem === 'function') {
-      void native.removeSecureItem({ key, manualLogout }).catch(() => {});
+      return trackMirror(native.removeSecureItem({ key, manualLogout }));
     }
+    return Promise.resolve();
   };
   const hydrate = () => {
     if (hydratedPromise) return hydratedPromise;
@@ -353,18 +361,21 @@ function createSessionRepository() {
               storage.set(DEVICE_KEY, deviceId);
             }
           } else {
-            mirrorSet(DEVICE_KEY, deviceId);
+            await mirrorSet(DEVICE_KEY, deviceId);
           }
           const sessRes = await native.getSecureItem({ key: SESSION_KEY });
           const nativeRaw = sessRes?.value;
           const nativeParsed = readSessionRecord(nativeRaw);
+          const nativeUpdatedAt = Math.max(Number(nativeParsed?.nativeRenewedAt || 0), Number(nativeParsed?.issuedAt || 0));
+          const localUpdatedAt = Math.max(Number(localParsed?.nativeRenewedAt || 0), Number(localParsed?.issuedAt || 0));
           if (nativeParsed && (!localParsed || (nativeParsed.userId === localParsed.userId
-              && Number(nativeParsed.nativeRenewedAt || 0) > Number(localParsed.nativeRenewedAt || 0)))) {
+              && (nativeUpdatedAt > localUpdatedAt || Number(nativeParsed.expiresAt || 0) > Number(localParsed.expiresAt || 0))))) {
             current = nativeParsed;
             loaded = true;
             storage.set(SESSION_KEY, serializeSession(nativeParsed));
-          } else if (localParsed && !nativeParsed) {
-            mirrorSet(SESSION_KEY, serializeSession(localParsed));
+          } else if (localParsed && (!nativeParsed || nativeParsed.userId !== localParsed.userId
+              || localUpdatedAt > nativeUpdatedAt || Number(localParsed.expiresAt || 0) > Number(nativeParsed.expiresAt || 0))) {
+            await mirrorSet(SESSION_KEY, serializeSession(localParsed));
           }
         } catch {
           // Keep localStorage/memory session if native bridge is temporarily unavailable.
@@ -384,6 +395,7 @@ function createSessionRepository() {
     get deviceId() { return deviceId; },
     get revision() { return revision; },
     hydrate,
+    flush() { return lastMirror; },
     async readNativeRenewal() {
       const native = getNativeSecureAuth();
       if (!native || !current) return;
@@ -444,7 +456,14 @@ export class QishuiError extends Error {
     this.code = code;
     this.upstreamCode = upstreamCode;
     /** @type {string | undefined} */
-    this.stage = undefined;
+    this.stage = options?.stage;
+    /** @type {number | undefined} */
+    this.httpStatus = options?.httpStatus;
+    /** @type {'membership' | 'region' | undefined} */
+    this.likelyCause = options?.likelyCause;
+    /** @type {boolean | undefined} */
+    this.signInMayHelp = options?.signInMayHelp;
+    this.qualityFallbackReason = options?.qualityFallbackReason;
   }
 }
 
@@ -456,6 +475,10 @@ export function toBridgeError(error) {
       message: error.message,
       ...(error.upstreamCode === undefined ? {} : { upstreamCode: error.upstreamCode }),
       ...(error.stage === undefined ? {} : { stage: error.stage }),
+      ...(typeof error.httpStatus === 'number' ? { httpStatus: error.httpStatus } : {}),
+      ...(error.likelyCause === undefined ? {} : { likelyCause: error.likelyCause }),
+      ...(typeof error.signInMayHelp === 'boolean' ? { signInMayHelp: error.signInMayHelp } : {}),
+      ...(error.qualityFallbackReason ? { qualityFallbackReason: error.qualityFallbackReason } : {}),
     };
   }
   return { code: 'invalid-response', message: 'Qishui operation failed' };
@@ -474,10 +497,21 @@ const timeoutSignal = () => {
   return controller.signal;
 };
 
+function safeUpstreamMessage(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned || /https?:\/\/|access[_-]?token|ticket=|bearer\s/i.test(cleaned)) return '';
+  return cleaned.slice(0, 48);
+}
+
 function checked(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new QishuiError('invalid-response', 'Invalid Qishui response');
   const code = Number(data.err_no ?? data.data?.error_code ?? 0);
-  if (code) throw new QishuiError(AUTH_CODES.includes(code) ? 'auth-required' : 'unavailable', 'Qishui rejected the request', String(code));
+  if (code) {
+    const detail = safeUpstreamMessage(data.err_msg ?? data.data?.err_msg);
+    const message = detail ? `Qishui rejected the request (${detail})` : 'Qishui rejected the request';
+    throw new QishuiError(AUTH_CODES.includes(code) ? 'auth-required' : 'unavailable', message, String(code));
+  }
   return data;
 }
 
@@ -516,11 +550,24 @@ function createClient({ sessions }) {
         foliaTimeoutMs: REQUEST_TIMEOUT_MS,
       });
     } catch (cause) {
-      throw new QishuiError('network', 'Qishui service could not be reached', undefined, { cause });
+      const isTimeout = cause?.name === 'TimeoutError' || cause?.name === 'AbortError';
+      throw new QishuiError(
+        isTimeout ? 'timeout' : 'network',
+        isTimeout ? 'Qishui request timed out' : 'Qishui service could not be reached',
+        undefined,
+        { cause },
+      );
     }
     if (!response.ok) {
-      throw new QishuiError(response.status === 429 ? 'unavailable' : [401, 403].includes(response.status) ? 'auth-required' : 'network',
-        `Qishui HTTP ${response.status}`);
+      const status = response.status;
+      const code = status === 429
+        ? 'rate-limited'
+        : [401, 403].includes(status)
+          ? 'auth-required'
+          : status >= 500
+            ? 'service-unavailable'
+            : 'invalid-response';
+      throw new QishuiError(code, `Qishui HTTP ${status}`, undefined, { httpStatus: status });
     }
     try {
       return { data: checked(await response.json()), headers: response.headers };
@@ -553,23 +600,85 @@ function createClient({ sessions }) {
     return tokenEntry;
   };
 
-  async function platform(path, body = {}, credential) {
-    if (credential === true) {
-      credential = sessions.get();
-      if (!credential) throw new QishuiError('auth-required', 'Sign in to Qishui first');
+  const playerCache = new Map();
+  const rememberPlayer = (raw, explicitUserId) => {
+    const track = raw?.track_entity || raw?.entity?.media?.track_entity || raw?.entity?.track || raw?.track || raw;
+    const id = track?.base_info?.id || track?.id;
+    if (!id || !track?.player_info) return;
+    const owner = explicitUserId ?? (sessions.get()?.userId || 'guest');
+    const key = `${owner}:${String(id)}`;
+    const fullExpire = Number(track.player_info?.full?.video_model_info?.expire_at || 0);
+    const previewExpire = Number(track.player_info?.preview?.video_model_info?.expire_at || 0);
+    const upstreamExpireMs = Math.max(fullExpire, previewExpire) > 1e9 ? Math.max(fullExpire, previewExpire) * 1000 : Infinity;
+    playerCache.delete(key);
+    playerCache.set(key, {
+      player_info: track.player_info,
+      commerce_info: track.commerce_info,
+      risk_info: track.risk_info,
+      expiresAt: Math.min(Date.now() + 20 * 60 * 1000, upstreamExpireMs - 60 * 1000),
+    });
+    while (playerCache.size > 150) playerCache.delete(playerCache.keys().next().value);
+  };
+  const getRememberedPlayer = (id, explicitUserId) => {
+    const owner = explicitUserId ?? (sessions.get()?.userId || 'guest');
+    const keys = owner === 'guest' ? [`guest:${String(id)}`] : [`${owner}:${String(id)}`, `guest:${String(id)}`];
+    for (const key of keys) {
+      const entry = playerCache.get(key);
+      if (!entry) continue;
+      if (entry.expiresAt <= Date.now()) {
+        playerCache.delete(key);
+        continue;
+      }
+      return entry;
     }
-    const account = credential || sessions.get();
+    return null;
+  };
+  const clearPlayerCache = () => { playerCache.clear(); };
+  let accountTicketRefresher = null;
+  const setAccountTicketRefresher = (fn) => {
+    accountTicketRefresher = typeof fn === 'function' ? fn : null;
+  };
+
+  // Car HTTP client: public catalog/media reads use client_token (+ common_params.user_id when signed in);
+  // account endpoints (/me/*, /media/collect/, etc.) require ticket-guard headers. Douyin rejects ticket on
+  // /media/mget/ and /playlist/detail/ with 28001003 ("access_token无效").
+  async function platform(path, body = {}, credential) {
+    const explicitCredential = credential && typeof credential === 'object' ? credential : null;
+    const requiresGuard = credential === true;
+    const forcePublic = credential === false;
+    let activeCredential = null;
+    if (requiresGuard) {
+      activeCredential = sessions.get();
+      if (!activeCredential) throw new QishuiError('auth-required', 'Sign in to Qishui first');
+    } else if (explicitCredential) {
+      activeCredential = explicitCredential;
+    }
+    const account = activeCredential || sessions.get();
     const revision = sessions.revision;
     const request = async (headers) => {
-      const { data } = await http(query(`https://open.douyin.com${QISHUI_PREFIX}${path}`, {}, account?.deviceId), {
-        body: { ...body, common_params: { ...(account?.userId ? { user_id: account.userId } : {}) } },
+      const currentAccount = explicitCredential || sessions.get();
+      const { data } = await http(query(`https://open.douyin.com${QISHUI_PREFIX}${path}`, {}, currentAccount?.deviceId || account?.deviceId), {
+        body: { ...body, common_params: { ...(currentAccount?.userId ? { user_id: currentAccount.userId } : {}) } },
         headers,
       });
       if (!data.data || typeof data.data !== 'object') throw new QishuiError('invalid-response', 'Qishui data is missing');
       return data.data;
     };
-    // Ticket-guard failures belong to the account flow, not the public client token.
-    if (credential) return request(await qishuiGuardHeaders(credential, path));
+    if (activeCredential) {
+      try {
+        return await request(await qishuiGuardHeaders(activeCredential, path));
+      } catch (error) {
+        if (requiresGuard && error instanceof QishuiError && error.code === 'auth-required' && accountTicketRefresher) {
+          const refreshed = await accountTicketRefresher();
+          if (refreshed) {
+            const renewedCredential = sessions.get();
+            if (!renewedCredential) throw new QishuiError('auth-required', 'Sign in to Qishui first');
+            return await request(await qishuiGuardHeaders(renewedCredential, path));
+          }
+        }
+        throw error;
+      }
+    }
     let token = clientToken();
     for (let attempt = 0; ; attempt += 1) {
       const headers = { 'access-token': await token.task };
@@ -577,26 +686,59 @@ function createClient({ sessions }) {
       try {
         return await request(headers);
       } catch (error) {
-        if (!(error instanceof QishuiError) || error.upstreamCode !== '28001008') throw error;
-        if (tokenEntry === token) tokenEntry = undefined;
-        if (attempt || !RETRYABLE_READS.has(path)) throw error;
-        token = tokenEntry || (token.replacement ||= clientToken());
+        if (!(error instanceof QishuiError)) throw error;
+        // 28003003 means this endpoint specifically demands ticket-guard headers; try signed-in ticket only then.
+        if (error.upstreamCode === '28003003' && !forcePublic) {
+          const signedIn = sessions.get();
+          if (signedIn) {
+            return await request(await qishuiGuardHeaders(signedIn, path));
+          }
+        }
+        const expiredClientToken = error.upstreamCode === '28001008' || error.upstreamCode === '28001003';
+        if (expiredClientToken && tokenEntry === token) tokenEntry = undefined;
+        if (expiredClientToken && !attempt && RETRYABLE_READS.has(path)) {
+          token = tokenEntry || (token.replacement ||= clientToken());
+          continue;
+        }
+        // Public client_token failures must never masquerade as expired user sign-in.
+        if (error.code === 'auth-required') {
+          throw new QishuiError('unavailable', error.message, error.upstreamCode, {
+            stage: error.stage,
+            httpStatus: error.httpStatus,
+          });
+        }
+        throw error;
       }
     }
   }
 
   // Account writes (collect/playlist/dislike) use the ticket-guard credential and may answer without data.
   async function command(path, body = {}) {
+    const send = async (credential) => {
+      const { data } = await http(query(`https://open.douyin.com${QISHUI_PREFIX}${path}`, {}, credential.deviceId), {
+        body: { ...body, common_params: { ...(credential.userId ? { user_id: credential.userId } : {}) } },
+        headers: await qishuiGuardHeaders(credential, path),
+      });
+      return data.data && typeof data.data === 'object' ? data.data : {};
+    };
     const credential = sessions.get();
     if (!credential) throw new QishuiError('auth-required', 'Sign in to Qishui first');
-    const { data } = await http(query(`https://open.douyin.com${QISHUI_PREFIX}${path}`, {}, credential.deviceId), {
-      body: { ...body, common_params: { ...(credential.userId ? { user_id: credential.userId } : {}) } },
-      headers: await qishuiGuardHeaders(credential, path),
-    });
-    return data.data && typeof data.data === 'object' ? data.data : {};
+    try {
+      return await send(credential);
+    } catch (error) {
+      if (error instanceof QishuiError && error.code === 'auth-required' && accountTicketRefresher) {
+        const refreshed = await accountTicketRefresher();
+        if (refreshed) {
+          const next = sessions.get();
+          if (!next) throw new QishuiError('auth-required', 'Sign in to Qishui first');
+          return await send(next);
+        }
+      }
+      throw error;
+    }
   }
 
-  return { http, query, platform, command, sessions, log, warn };
+  return { http, query, platform, command, sessions, log, warn, rememberPlayer, getRememberedPlayer, clearPlayerCache, setAccountTicketRefresher };
 }
 
 // ── catalogue ────────────────────────────────────────────────────────────────
@@ -616,10 +758,11 @@ const publicTrack = (raw) => {
     related_info: track.related_info,
     display_info: track.display_info,
     commerce_info: track.commerce_info,
+    quality_hints: qishuiQualityHints(track),
   };
 };
 
-async function search(platform, query, type, limit, offset) {
+async function search(platform, query, type, limit, offset, remember) {
   const items = [];
   const searchId = randomUuid();
   let cursor = offset;
@@ -649,6 +792,7 @@ async function search(platform, query, type, limit, offset) {
     if (!Number.isSafeInteger(next) || next <= cursor) throw new QishuiError('invalid-response', 'Search cursor did not advance');
     cursor = next;
   }
+  if (type === 'track') items.forEach(item => remember?.(item));
   return { items: type === 'track' ? items.map(publicTrack) : items, hasMore: more && items.length > 0, nextOffset: offset + items.length };
 }
 
@@ -665,9 +809,7 @@ async function playlistPage(platform, id, ownerId, limit, offset, marks, types =
   const items = [];
   let collection = consumed ? marks.collection : undefined;
   let hasMore = false;
-  let pages = 0;
-  while (items.length < limit && pages < PAGE_LIMIT) {
-    pages += 1;
+  while (items.length < limit) {
     seen.add(cursor);
     const data = await platform('/playlist/detail/', { playlist_id: id, owner_id: ownerId || '', count: PAGE_SIZE, cursor, type: types });
     collection ||= data.playlist;
@@ -681,16 +823,14 @@ async function playlistPage(platform, id, ownerId, limit, offset, marks, types =
     const upstreamMore = data.has_more === true;
     const unused = consumed > offset + items.length;
     hasMore = unused || upstreamMore;
-    if (upstreamMore && seen.has(next)) throw new QishuiError('invalid-response', 'Playlist cursor did not advance');
+    if (upstreamMore && (!batch.length || !next || seen.has(next))) throw new QishuiError('invalid-response', 'Playlist cursor did not advance');
     if (marks && upstreamMore && batch.length && next) {
       lineage = { cursor: next, previous: lineage };
       marks.positions.set(consumed, lineage);
     }
     if (!upstreamMore || items.length === limit) break;
-    if (!batch.length || !next || seen.has(next)) throw new QishuiError('invalid-response', 'Playlist cursor did not advance');
     cursor = next;
   }
-  if (pages >= PAGE_LIMIT && items.length < limit && hasMore) throw new QishuiError('invalid-response', 'Playlist page limit reached');
   return { items, collection, hasMore: hasMore && items.length > 0, nextOffset: offset + items.length };
 }
 
@@ -715,17 +855,73 @@ function createPlaylistCursors(sessions, now = Date.now) {
   };
 }
 
-function createCatalog({ platform, sessions }, { now } = {}) {
+function createCatalog({ platform, sessions, rememberPlayer, getRememberedPlayer }, { now } = {}) {
   const cursors = createPlaylistCursors(sessions, now);
+  const extractTrackId = (raw) => {
+    const t = raw?.track_entity || raw?.entity?.media?.track_entity || raw?.entity?.track || raw?.track || raw;
+    return String(t?.base_info?.id || t?.id || '');
+  };
+  const extractRawTrack = (raw) => raw?.track_entity || raw?.entity?.media?.track_entity || raw?.entity?.track || raw?.track || raw;
   return {
     forgetPlaylist: id => cursors.forget(id),
-    search: ({ query, limit, offset }) => search(platform, query, 'track', limit, offset),
+    search: ({ query, limit, offset }) => search(platform, query, 'track', limit, offset, rememberPlayer),
     search_playlists: ({ query, limit, offset }) => search(platform, query, 'playlist', limit, offset),
-    async track(id) {
+    async track(id, { queryHint = '', allowPlayerFallback = false, freshPlayer = false } = {}) {
+      const authMode = sessions.get() ? 'user' : 'anon';
       const data = await platform('/media/mget/', { media_list: [{ id, type: 'track' }], card_context: {} });
       const media = arrayOf(data.media_list, 'media list').find(item => String(item.media_id || item.track_entity?.base_info?.id) === id);
       if (!media?.track_entity) throw new QishuiError('not-playable', 'Qishui did not return the track');
-      return media.track_entity;
+      const track = media.track_entity;
+      const mgetHasPlayer = Boolean(track.player_info);
+      let fallbackUsed = 'none';
+      if (allowPlayerFallback && !track.player_info) {
+        const cached = freshPlayer ? null : getRememberedPlayer?.(id);
+        if (cached?.player_info) {
+          track.player_info = cached.player_info;
+          if (!track.commerce_info && cached.commerce_info) track.commerce_info = cached.commerce_info;
+          if (!track.risk_info && cached.risk_info) track.risk_info = cached.risk_info;
+          fallbackUsed = 'cache';
+        } else {
+          const title = String(track.base_info?.name || '').trim();
+          const artist = String(track.related_info?.artist_links?.[0]?.name || track.base_info?.song_maker_team?.composers?.[0]?.name || '').trim();
+          const q = [title, artist].filter(Boolean).join(' ') || String(queryHint || '').trim();
+          if (q) {
+            try {
+              const sid = randomUuid();
+              const sData = await platform('/search/', {
+                q,
+                cursor: '0',
+                search_id: sid,
+                from_search_id: sid,
+                search_method: 'input',
+                search_type: 'track',
+                search_scene: 'normal',
+                scene_name: 'search',
+                ab_param: '',
+                last_viewed_media: {},
+              });
+              const group = sData.result_groups?.[0];
+              const rows = Array.isArray(group?.data) ? group.data : [];
+              const hit = rows.map(extractRawTrack).find(item => extractTrackId(item) === id && item?.player_info);
+              if (hit?.player_info) {
+                track.player_info = hit.player_info;
+                if (!track.commerce_info && hit.commerce_info) track.commerce_info = hit.commerce_info;
+                if (!track.risk_info && hit.risk_info) track.risk_info = hit.risk_info;
+                rememberPlayer?.(hit);
+                fallbackUsed = 'search';
+              }
+            } catch {
+              // Preserve primary /media/mget/ diagnosis when optional search fallback fails.
+            }
+          }
+        }
+      }
+      Object.defineProperty(track, '_qishuiDiag', {
+        value: { authMode, mgetHasPlayer, fallbackUsed },
+        enumerable: false,
+        configurable: true,
+      });
+      return track;
     },
     async playlist_tracks({ id, ownerId, limit, offset, liked }) {
       const types = liked === true ? 1 : null;
@@ -737,7 +933,7 @@ function createCatalog({ platform, sessions }, { now } = {}) {
       for (const [path, field, owned] of [['/me/playlist/', 'playlists', true], ['/me/collection/mixed/', 'mixed_collections', false]]) {
         let cursor = '';
         const seen = new Set();
-        for (let page = 0; page < PAGE_LIMIT; page += 1) {
+        for (;;) {
           seen.add(cursor);
           const data = await platform(path, { count: PAGE_SIZE, cursor, item_types: ['playlist'] }, true);
           const rows = data[field] ?? (path === '/me/playlist/' ? data.playlist_list : undefined);
@@ -747,7 +943,7 @@ function createCatalog({ platform, sessions }, { now } = {}) {
           }
           if (!data.has_more) break;
           const next = String(data.next_cursor ?? '');
-          if (!next || seen.has(next) || !rows.length || page === PAGE_LIMIT - 1) throw new QishuiError('invalid-response', 'Account playlist cursor did not advance');
+          if (!next || seen.has(next) || !rows.length) throw new QishuiError('invalid-response', 'Account playlist cursor did not advance');
           cursor = next;
         }
       }
@@ -778,7 +974,7 @@ function createCatalog({ platform, sessions }, { now } = {}) {
 
 // ── recommendation stream ────────────────────────────────────────────────────
 
-function createFeed({ platform }) {
+function createFeed({ platform, rememberPlayer }) {
   const queues = new Map();
   let total = 0;
   let generation = 0;
@@ -827,7 +1023,9 @@ function createFeed({ platform }) {
         activeKeys.set(queue, key);
         state.count += 1;
         queues.set(key, state);
-        return { items: data.items.filter(item => !item.type || item.type === 'track').map(publicTrack), hasMore: data.has_more === true };
+        const trackItems = data.items.filter(item => !item.type || item.type === 'track');
+        trackItems.forEach(item => rememberPlayer?.(item));
+        return { items: trackItems.map(publicTrack), hasMore: data.has_more === true };
       };
       const result = pending.then(run, run);
       pending = result.catch(() => {});
@@ -866,7 +1064,7 @@ const requiredList = (data, fields, label) => {
 async function likedPlaylist(platform) {
   let cursor = '';
   const seen = new Set();
-  for (let count = 0; count < 20; count += 1) {
+  for (;;) {
     seen.add(cursor);
     const data = await platform('/me/playlist/', { count: PAGE_SIZE, cursor }, true);
     const rows = requiredList(data, ['playlists', 'playlist_list'], 'account playlists');
@@ -880,10 +1078,9 @@ async function likedPlaylist(platform) {
     }
     if (data.has_more !== true) return null;
     const next = String(data.next_cursor ?? '');
-    if (!next || seen.has(next)) throw new QishuiError('invalid-response', 'Account playlist cursor did not advance');
+    if (!next || seen.has(next) || !rows.length) throw new QishuiError('invalid-response', 'Account playlist cursor did not advance');
     cursor = next;
   }
-  throw new QishuiError('invalid-response', 'Account playlist page limit reached');
 }
 
 async function likedSongs(platform) {
@@ -896,7 +1093,7 @@ async function likedSongs(platform) {
   let cursor = '';
   let whole = false;
   const seen = new Set();
-  for (let count = 0; count < PAGE_LIMIT; count += 1) {
+  for (;;) {
     seen.add(cursor);
     const data = await platform('/playlist/detail/', {
       playlist_id: liked.id, owner_id: liked.ownerId, count: PAGE_SIZE, cursor, type: 1,
@@ -906,9 +1103,12 @@ async function likedSongs(platform) {
       const id = publicTrack(item).id;
       if (id) ids.add(id);
     }
-    if (data.has_more !== true) { whole = true; break; }
+    if (data.has_more !== true) {
+      whole = liked.tracks < 0 || ids.size >= liked.tracks;
+      break;
+    }
     const next = String(data.next_cursor ?? '');
-    if (!next || seen.has(next)) throw new QishuiError('invalid-response', 'Liked playlist cursor did not advance');
+    if (!media.length || !next || seen.has(next)) throw new QishuiError('invalid-response', 'Liked playlist cursor did not advance');
     cursor = next;
   }
   noteLibraryStep('qishui', 'liked:read', { ids: ids.size, whole, playlistTracks: liked.tracks });
@@ -993,13 +1193,69 @@ function createLibrary(client) {
 
 // ── playback ─────────────────────────────────────────────────────────────────
 
-const LEVELS = { medium: 'standard', higher: 'high', highest: 'high', lossless: 'lossless', hi_res: 'hires' };
+const LEVELS = { medium: 'standard', higher: 'high', highest: 'high', lossless: 'lossless', hi_res: 'hires', hires: 'hires', spatial: 'atmos', atmos: 'atmos' };
+const qualityFor = raw => LEVELS[String(raw || '').toLowerCase()];
 const rank = value => ['standard', 'high', 'lossless', 'hires'].indexOf(value);
 const encrypted = item => Boolean(item.encrypt_info?.encrypt || item.encrypt_info?.spade_a || item.PlayAuth || Number(item.Encrypt || 0));
 
-async function resolveAudio(client, track, requested) {
+function qishuiQualityHints(track) {
+  const label = track?.label_info ?? track?.labelInfo ?? track?.labelinfo;
+  const map = label?.qualitymap ?? label?.qualityMap ?? label?.quality_map ?? track?.commerce_info?.quality_map;
+  if (!map || typeof map !== 'object') return undefined;
+  const result = {};
+  for (const [key, entry] of Object.entries(map)) {
+    const tier = qualityFor(key);
+    const play = entry?.playdetail ?? entry?.play_detail ?? entry?.playDetail;
+    if (!tier || !play || typeof play !== 'object') continue;
+    const needVip = play.needvip ?? play.needVip ?? play.need_vip;
+    result[tier] = needVip === true || needVip === 1 || needVip === '1' || needVip === 'true' ? 'vip' : 'listed';
+  }
+  return result;
+}
+
+function describeQishuiEntitlement(track, requested) {
+  const commerce = track?.commerce_info && typeof track.commerce_info === 'object' ? track.commerce_info : {};
+  const playableCondition = String(commerce.playable_condition || '');
+  const iconType = String(commerce.icon_info?.type || '').toLowerCase();
+  const paymentType = Number(commerce.payment_type || 0);
+  const requiresVip = iconType === 'svip'
+    || iconType === 'vip'
+    || /(?:svip|\bvip\b|membership_type)/i.test(playableCondition)
+    || paymentType === 3;
+  const losslessCondition = String(commerce.quality_map?.lossless?.play_detail?.condition || '');
+  const hiresCondition = String(commerce.quality_map?.hires?.play_detail?.condition || '');
+  const highTierCondition = requested === 'hires' ? (hiresCondition || losslessCondition) : losslessCondition;
+  const losslessRequiresVip = /(?:svip|\bvip\b|membership_type)/i.test(highTierCondition);
+  return {
+    requiresVip,
+    losslessRequiresVip,
+    commerceTag: iconType || (requiresVip ? `pay${paymentType}` : 'free'),
+  };
+}
+
+async function resolveAudio(client, track, requested, exactQuality = false) {
+  const session = client.sessions.get();
+  const isSignedIn = Boolean(session);
+  const isVip = session?.user?.isVip === true;
+  const diag = track?._qishuiDiag || { authMode: isSignedIn ? 'user' : 'anon', mgetHasPlayer: Boolean(track?.player_info), fallbackUsed: 'none' };
+  const entitlement = describeQishuiEntitlement(track, requested);
   const player = track.player_info;
-  if (!player) throw new QishuiError('not-playable', 'Qishui returned no player information');
+  if (!player) {
+    (client.warn || console.warn)(
+      `[Qishui] audio:no-player id=${track.base_info?.id || ''} auth=${diag.authMode} vip=${isVip} commerce=${entitlement.commerceTag} fallback=${diag.fallbackUsed}`,
+    );
+    if (!exactQuality && entitlement.requiresVip && !isVip) {
+      throw new QishuiError('membership-required', 'Qishui track requires VIP membership', undefined, {
+        stage: 'resolve-url',
+        likelyCause: 'membership',
+        signInMayHelp: !isSignedIn,
+      });
+    }
+    throw new QishuiError('invalid-response', 'Qishui returned no player information', undefined, {
+      stage: 'resolve-url',
+      signInMayHelp: !isSignedIn,
+    });
+  }
   const refused = new Set();
   const trusted = (raw) => {
     try { return mediaUrl(raw); } catch { refused.add(mediaHost(raw)); return null; }
@@ -1007,6 +1263,8 @@ async function resolveAudio(client, track, requested) {
   const report = () => {
     if (refused.size) (client.warn || console.warn)(`[Qishui] Skipped untrusted media hosts: ${[...refused].join(', ')}`);
   };
+  let sawEncrypted = false;
+  let sawOtherTier = false;
   for (const variant of ['full', 'preview']) {
     const info = player[variant]?.video_model_info;
     if (!info) continue;
@@ -1014,38 +1272,56 @@ async function resolveAudio(client, track, requested) {
     let skipped = false;
     const add = (raw, quality, bitrate) => {
       const url = trusted(raw);
-      if (url) candidates.push({ url, quality: LEVELS[quality] || 'standard', bitrate: Number(bitrate || 0) });
-      else skipped = true;
+      if (!url) { skipped = true; return; }
+      const tier = qualityFor(quality) ?? (!exactQuality ? 'standard' : undefined);
+      if (tier && (tier !== 'atmos' || requested === 'atmos')) candidates.push({ url, quality: tier, bitrate: Number(bitrate || 0) });
     };
     if (info.video_model) {
       let model;
       try { model = typeof info.video_model === 'string' ? JSON.parse(info.video_model) : info.video_model; }
-      catch { throw new QishuiError('invalid-response', 'Invalid Qishui player model'); }
+      catch { throw new QishuiError('invalid-response', 'Invalid Qishui player model', undefined, { stage: 'resolve-url' }); }
       for (const item of model.video_list || []) {
-        if (encrypted(item) || !item.main_url) continue;
+        if (encrypted(item)) { sawEncrypted = true; continue; }
+        if (!item.main_url) continue;
         add(item.main_url, item.video_meta?.quality, item.video_meta?.bitrate);
       }
     }
-    if (!candidates.length && info.url_player_info) {
+    const needPlayInfo = !candidates.length || !candidates.some(item => exactQuality
+      ? item.quality === requested : rank(item.quality) >= rank(requested));
+    if (needPlayInfo && info.url_player_info) {
       const playInfo = trusted(info.url_player_info);
       if (playInfo) {
         const { data } = await client.http(playInfo);
         const list = data.Result?.Data?.PlayInfoList || data.data?.PlayInfoList || data.PlayInfoList;
-        if (!Array.isArray(list)) throw new QishuiError('invalid-response', 'Qishui PlayInfoList is missing');
+        if (!Array.isArray(list)) throw new QishuiError('invalid-response', 'Qishui PlayInfoList is missing', undefined, { stage: 'resolve-url' });
         for (const item of list) {
-          if (encrypted(item) || !item.MainPlayUrl) continue;
+          if (encrypted(item)) { sawEncrypted = true; continue; }
+          if (!item.MainPlayUrl) continue;
           add(item.MainPlayUrl, item.Quality, item.Bitrate);
         }
       } else skipped = true;
     }
     if (!candidates.length) {
-      if (skipped) { report(); throw new QishuiError('invalid-response', 'Untrusted Qishui media host'); }
+      if (skipped) { report(); throw new QishuiError('invalid-response', 'Untrusted Qishui media host', undefined, { stage: 'resolve-url' }); }
       continue;
     }
     report();
+    if (exactQuality && variant === 'full' && !candidates.some(item => item.quality === requested)) {
+      sawOtherTier = true;
+      continue;
+    }
     const allowed = candidates.filter(item => rank(item.quality) <= rank(requested));
-    const source = (allowed.length ? allowed : candidates).sort((a, b) => rank(b.quality) - rank(a.quality) || b.bitrate - a.bitrate)[0];
-    (client.log || console.info)(`[Qishui] Plaintext audio issued: quality=${source.quality} preview=${variant === 'preview'}`);
+    const source = (exactQuality && variant === 'full' ? candidates.filter(item => item.quality === requested)
+      : allowed.length
+      ? allowed.sort((a, b) => rank(b.quality) - rank(a.quality) || b.bitrate - a.bitrate)
+      : candidates.slice().sort((a, b) => rank(a.quality) - rank(b.quality) || b.bitrate - a.bitrate))[0];
+    const downgraded = rank(source.quality) < rank(requested);
+    const qualityFallbackReason = downgraded
+      ? 'different-tier'
+      : undefined;
+    (client.log || console.info)(
+      `[Qishui] Plaintext audio issued: id=${track.base_info?.id || ''} auth=${diag.authMode} mgetPlayer=${diag.mgetHasPlayer} fallback=${diag.fallbackUsed} requested=${requested} quality=${source.quality} preview=${variant === 'preview'}`,
+    );
     const clipStartMs = variant === 'preview' ? Number(player.preview?.duration?.start_ms) : 0;
     return {
       url: source.url,
@@ -1054,10 +1330,30 @@ async function resolveAudio(client, track, requested) {
       ...(Number(info.expire_at) > Date.now() / 1000 ? { expiresAt: Number(info.expire_at) * 1000 } : {}),
       preview: variant === 'preview',
       ...(Number.isFinite(clipStartMs) && clipStartMs > 0 ? { clipStartMs } : {}),
+      ...(qualityFallbackReason ? { qualityFallbackReason } : {}),
     };
   }
-  // Only encrypted audio came back: there is no address Folia can play, and decryption is disabled.
-  throw new QishuiError('unsupported', 'Qishui returned protected audio only; decryption is disabled');
+  (client.warn || console.warn)(
+    `[Qishui] audio:no-plaintext id=${track.base_info?.id || ''} auth=${diag.authMode} vip=${isVip} commerce=${entitlement.commerceTag} encrypted=${sawEncrypted}`,
+  );
+  if (!exactQuality && entitlement.requiresVip && !isVip) {
+    throw new QishuiError('membership-required', 'Qishui track requires VIP membership', undefined, {
+      stage: 'resolve-url',
+      likelyCause: 'membership',
+      signInMayHelp: !isSignedIn,
+    });
+  }
+  if (sawEncrypted) {
+    throw new QishuiError('unsupported', 'Qishui returned protected audio only', undefined, {
+      stage: 'resolve-url',
+      qualityFallbackReason: 'integration-unsupported',
+    });
+  }
+  throw new QishuiError('not-playable', 'Qishui returned no playable stream', undefined, {
+    stage: 'resolve-url',
+    ...(sawOtherTier ? { qualityFallbackReason: 'different-tier' } : {}),
+    signInMayHelp: !isSignedIn,
+  });
 }
 
 // ── QR sign-in ───────────────────────────────────────────────────────────────
@@ -1119,9 +1415,9 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
       expiresAt: qishuiCredentialExpiry(access.expires_time).getTime(),
     };
   }
-  async function renew() {
+  async function renew({ forceTicketRefresh = false } = {}) {
     await sessions.hydrate();
-    await sessions.readNativeRenewal();
+    await sessions.readNativeRenewal?.();
     const old = sessions.get();
     if (!old) {
       sessionDiagnostics.loginCheckResult = 'anonymous';
@@ -1153,7 +1449,7 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
           try {
             const result = await native.recoverQishuiPlaybackSession();
             if (revision !== sessions.revision) return false;
-            await sessions.readNativeRenewal();
+            await sessions.readNativeRenewal?.();
             if (sessions.get()?.userId !== old.userId) return false;
             const saved = sessions.get();
             if (!result?.recovered && saved?.ticket === candidate.ticket) {
@@ -1179,7 +1475,7 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
         return retain(next);
       };
       let renewed = false;
-      if (candidate.expiresAt < Date.now() + 3600000) {
+      if (forceTicketRefresh || candidate.expiresAt < Date.now() + 3600000) {
         if (!await renewTicket()) return null;
         renewed = true;
       }
@@ -1195,6 +1491,7 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
       if (user.id !== old.userId) { signOut('identity-mismatch'); throw new QishuiError('auth-required', 'Qishui account identity changed'); }
       if (revision !== sessions.revision) return null;
       sessions.set({ ...candidate, userId: user.id, user });
+      await sessions.flush?.();
       sessionDiagnostics.loginCheckResult = 'authenticated';
       sessionDiagnostics.upstreamCode = '';
       return user;
@@ -1203,6 +1500,7 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
       if (error instanceof QishuiError && error.code === 'auth-required' && error.upstreamCode) {
         sessionDiagnostics.loginCheckResult = 'auth-required';
         signOut(`upstream:${error.upstreamCode}`);
+        await sessions.flush?.();
       } else {
         sessionDiagnostics.loginCheckResult = 'network-error';
       }
@@ -1254,7 +1552,8 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
         const credential = await step('ticket', async () => ticket(access.data.data || access.data, await createQishuiGuard(), sessions.deviceId));
         const user = await getUser(credential);
         if (pending.get(key) !== value || sessions.revision !== revision) return { state: 'expired' };
-        sessions.set({ ...credential, userId: user.id, user });
+        sessions.set({ ...credential, userId: user.id, user, issuedAt: Date.now() });
+        await sessions.flush?.();
         pending.delete(key);
         log('[Qishui] Sign-in confirmed; account stored');
         return { state: 'confirmed' };
@@ -1263,8 +1562,19 @@ function createAuth(client, { onSignOut = () => {} } = {}) {
       return value.task;
     },
     cancel(key) { pending.delete(key); },
-    logout() { generation += 1; pending.clear(); sessions.clear('manual-logout'); log('[Qishui] Signed out'); },
-    status() {
+    async logout() { generation += 1; pending.clear(); sessions.clear('manual-logout'); await sessions.flush?.(); log('[Qishui] Signed out'); },
+    status(options = {}) {
+      if (options?.forceTicketRefresh) {
+        if (!refreshing) {
+          refreshing = renew({ forceTicketRefresh: true }).finally(() => { refreshing = undefined; });
+          return refreshing;
+        }
+        return refreshing.catch(() => null).then(() => {
+          if (!sessions.get()) return null;
+          if (!refreshing) refreshing = renew({ forceTicketRefresh: true }).finally(() => { refreshing = undefined; });
+          return refreshing;
+        });
+      }
       if (!refreshing) refreshing = renew().finally(() => { refreshing = undefined; });
       return refreshing;
     },
@@ -1319,11 +1629,15 @@ const noteQishuiTrace = (operation, data) => {
   }
 };
 
-function createQishuiApi(sessions) {
+export function createQishuiApi(sessions) {
   const client = createClient({ sessions });
   const catalog = createCatalog(client);
   const feed = createFeed(client);
   const auth = createAuth(client, { onSignOut: () => feed.clear() });
+  client.setAccountTicketRefresher?.(async () => {
+    const user = await auth.status({ forceTicketRefresh: true });
+    return Boolean(user);
+  });
   const library = createLibrary(client);
   let observedRevision = sessions.revision;
   const nowUser = () => sessions.get()?.userId || null;
@@ -1333,10 +1647,14 @@ function createQishuiApi(sessions) {
     observedRevision = sessions.revision;
     feed.clear();
     catalog.forgetPlaylist();
+    client.clearPlayerCache();
   };
   return {
     async request(operation, raw = {}) {
       try {
+        if (operation !== 'login_status' && typeof sessions.hydrate === 'function') {
+          await sessions.hydrate();
+        }
         syncCaches();
         noteLibraryStep('qishui', 'bridge:request', { operation });
         if (!QISHUI_OPERATIONS.includes(operation)) throw new QishuiError('unsupported', 'Unsupported Qishui operation');
@@ -1364,14 +1682,15 @@ function createQishuiApi(sessions) {
             if (data.state === 'confirmed') feed.clear();
             break;
           case 'login_qr_cancel': auth.cancel(raw.key); data = null; break;
-          case 'login_status': data = await auth.status(); break;
-          case 'logout': auth.logout(); feed.clear(); data = null; break;
+          case 'login_status': data = await auth.status(raw.renew === true ? { forceTicketRefresh: true } : undefined); break;
+          case 'logout': await auth.logout(); feed.clear(); data = null; break;
           case 'song_detail': data = publicTrack(await catalog.track(p.id)); break;
           case 'lyrics': data = (await catalog.track(p.id)).display_info?.lyric_info || {}; break;
           case 'audio': {
-            if (!['standard', 'high', 'lossless', 'hires'].includes(raw.quality)) throw new QishuiError('invalid-response', 'Invalid Qishui audio quality');
+            if (!['standard', 'high', 'lossless', 'hires', 'atmos'].includes(raw.quality)) throw new QishuiError('invalid-response', 'Invalid Qishui audio quality');
             await client.sessions.readNativeRenewal();
-            data = await resolveAudio(client, await catalog.track(p.id), raw.quality);
+            const queryHint = typeof raw.queryHint === 'string' && raw.queryHint.length <= 200 ? raw.queryHint : '';
+            data = await resolveAudio(client, await catalog.track(p.id, { queryHint, allowPlayerFallback: true, freshPlayer: raw.exactQuality === true }), raw.quality, raw.exactQuality === true);
             break;
           }
           case 'playlist_detail': case 'playlist_tracks':

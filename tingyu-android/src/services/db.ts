@@ -165,7 +165,7 @@ export const getCacheUsage = async (): Promise<number> => {
   }
 };
 
-export const getCacheUsageByCategory = async (): Promise<{
+export const getCacheUsageByCategory = async (signal?: AbortSignal): Promise<{
   playlist: number;
   lyrics: number;
   cover: number;
@@ -174,7 +174,9 @@ export const getCacheUsageByCategory = async (): Promise<{
   mediaCount: number;
 }> => {
   try {
-    const usage = await getBrowserCacheUsageByCategory();
+    // The browser scan can have multiple callers. Native and asset totals belong to this result only.
+    const usage = { ...await getBrowserCacheUsageByCategory(signal) };
+    signal?.throwIfAborted();
     if (hasElectronAudioCacheStatsBridge()) {
       const stats = await window.electron!.getAudioCacheStats();
       usage.media += stats.size;
@@ -183,14 +185,17 @@ export const getCacheUsageByCategory = async (): Promise<{
       usage.media += await window.electron!.getAudioCacheUsage();
     }
     usage.cover += await getCoverAssetUsage();
+    signal?.throwIfAborted();
     if(isCapacitorAndroid()){
       const native=getTingyuPlayback<{audioOffline(o:object):Promise<{bytes:number;cached:number}>;resourceCache(o:object):Promise<{lyricsBytes:number;artworkBytes:number}>}>();
       const [audio,resources]=await Promise.allSettled([native.audioOffline({}),native.resourceCache({})]);
       if(audio.status==='fulfilled'){usage.media+=audio.value.bytes;usage.mediaCount+=audio.value.cached;}
       if(resources.status==='fulfilled'){usage.lyrics+=resources.value.lyricsBytes;usage.cover+=resources.value.artworkBytes;}
     }
+    signal?.throwIfAborted();
     return usage;
   } catch {
+    signal?.throwIfAborted();
     return { playlist: 0, lyrics: 0, cover: 0, media: 0, analysis: 0, mediaCount: 0 };
   }
 };

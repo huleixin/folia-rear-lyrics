@@ -111,9 +111,8 @@ fun MinimalArtworkView(
     }
 
     // 当前曲的封面 runtime 已经解码过了：先塞进堆叠的缓存，起播那一帧就不会空
-    covers.seed(artwork.songKey, artwork.bitmap)
-    LaunchedEffect(artwork.songKey, artwork.bitmap) {
-        covers.seed(artwork.songKey, artwork.bitmap)
+    LaunchedEffect(artwork.songKey, artwork.url, artwork.bitmap) {
+        covers.seed(artwork.songKey, artwork.bitmap, artwork.url)
     }
 
     val cards = stack.cards

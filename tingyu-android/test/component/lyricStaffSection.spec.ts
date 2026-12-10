@@ -54,6 +54,28 @@ test.describe('lyric staff section', () => {
 });
 
 test.describe('lyric filter modal', () => {
+    test.beforeEach(async ({ page }) => {
+        // Load the real target probe without eagerly importing every unrelated app probe.
+        await page.route('**/dev/probes/registry.ts', route => route.fulfill({
+            contentType: 'application/javascript',
+            body: `import probe from '/dev/probes/lyricFilterModal.probe.tsx';
+                export const PROBES = { [probe.id]: probe };
+                export const PROBE_LIST = [probe];`,
+        }));
+    });
+    test('keeps the inline preview compact and opens the full live result', async ({ mount, page }) => {
+        await mount('lyricFilterModal');
+        const inline = page.locator('[data-settings-page-body]').first();
+        await expect(inline.locator('.text-center .px-3').first()).toBeVisible();
+        const count = await inline.locator('.text-center .px-3').count();
+        expect(count).toBeGreaterThan(0);
+        expect(count).toBeLessThanOrEqual(5);
+        await page.getByRole('button', { name: '查看完整歌词' }).click();
+        const full = page.locator('[data-folia-themed-dialog]');
+        await expect(full).toBeVisible();
+        expect(await full.locator('.text-center .px-3').count()).toBeGreaterThan(count);
+    });
+
     test('re-enables saving once the invalid staff pattern is off screen', async ({ mount, page }) => {
         await mount('lyricFilterModal');
 

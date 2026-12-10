@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import type { SongResult } from '../types';
 import { selectDisplaySong, usePlaybackStore } from './usePlaybackStore';
 import { captureSongAction, type SongActionTarget } from '../services/library/songActions';
@@ -38,24 +39,41 @@ type AddToPlaylistState = {
      */
     targetSong: SongResult | null;
     actionTarget: SongActionTarget | null;
-    open: (target?: SongResult) => void;
+    batch: SongResult[] | null;
+    openBatch: (tracks: SongResult[]) => void;
+    open: (target?: SongResult, captured?: SongActionTarget) => void;
     close: () => void;
     setAvailability: (availability: AddToPlaylistAvailability) => void;
 };
 
-export const useAddToPlaylistStore = create<AddToPlaylistState>((set) => ({
+export const useAddToPlaylistStore = create<AddToPlaylistState>((set, get) => ({
     isOpen: false,
     availability: UNAVAILABLE,
     targetSong: null,
     actionTarget: null,
-    // Freeze the displayed song at the explicit action, including the player's current-song entry.
-    open: (target) => {
-        const song = target ?? selectDisplaySong(usePlaybackStore.getState()) ?? null;
-        set({ isOpen: true, targetSong: song, actionTarget: song ? captureSongAction(song) : null });
+    batch: null,
+    openBatch: tracks => {
+        if (!get().isOpen && tracks.length) set({ isOpen: true, targetSong: tracks[0], actionTarget: null, batch: tracks });
     },
-    close: () => set({ isOpen: false, targetSong: null, actionTarget: null }),
+    // Freeze the displayed song at the explicit action, including the player's current-song entry.
+    open: (target, captured) => {
+        const song = target ?? selectDisplaySong(usePlaybackStore.getState()) ?? null;
+        if (!song || get().isOpen) return;
+        set({ isOpen: true, targetSong: song, batch: null, actionTarget: captured ?? captureSongAction(song) });
+    },
+    close: () => set({ isOpen: false, targetSong: null, actionTarget: null, batch: null }),
     setAvailability: (availability) => set({ availability }),
 }));
+
+/** A Compose tap must still point to the song projected to its control. */
+export function openAddToPlaylistForTrackKey(trackKey: string): boolean {
+    const song = selectDisplaySong(usePlaybackStore.getState());
+    if (!trackKey || !song || useAddToPlaylistStore.getState().isOpen || getPlaybackSongKey(song) !== trackKey) return false;
+    openAddToPlaylistForSong(song);
+    return true;
+}
+
+export const openCapturedAddToPlaylist = (target: SongActionTarget) => useAddToPlaylistStore.getState().open(target.song, target);
 
 export const openAddToPlaylist = () => useAddToPlaylistStore.getState().open();
 

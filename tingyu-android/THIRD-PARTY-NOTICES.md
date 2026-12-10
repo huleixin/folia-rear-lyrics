@@ -66,3 +66,7 @@ App 中播放、展示的在线音乐音频、歌词、专辑封面等内容的�
 ## USB Audio Class (UAC 1.0/2.0/3.0) 独占音频驱动
 
 集成自 [ostrichbat2k/libusbdac](https://github.com/ostrichbat2k/libusbdac) `v0.3.0`（GPL-3.0），固定 commit `2c1adebf8e7baa3760ebbfa6d3d449bfad1b1187`；包含 Kotlin UAC 1.0/2.0/3.0 描述符解析、异步时钟反馈、Media3 `AudioOutputProvider` 桥接及 C++ JNI `usbdevfs` 等时 URB 传输引擎。来源、选型审计与听屿适配改动说明见 [移植声明](third_party/libusbdac/PROVENANCE.md)，完整许可证正文见 [许可证](third_party/libusbdac/LICENSE)。
+
+## ALAC-only 软件音频解码（FFmpeg 6.1.7）
+
+引入 [FFmpeg 6.1.7 官方源码](https://ffmpeg.org/releases/ffmpeg-6.1.7.tar.xz) 的 ALAC 解码器及必要库，按 LGPL-2.1-or-later 配置（禁用 GPL、nonfree、其他解码器/编码器、网络等模块）。官方源码签名及 SHA256、四 ABI 可复现编译指令、完整源压缩包、许可证及静态库构建记录保存在 android/app/src/main/cpp/third_party/alac_ffmpeg/。JNI 适配独立于 USB 驱动，Media3 仍负责容器解析、时间轴与音频输出。允许用户通过公开完整对应源码替换 FFmpeg、重新构建和调试；不限制 LGPL 权利。

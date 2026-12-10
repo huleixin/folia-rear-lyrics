@@ -63,7 +63,7 @@ const LyricFilterRuleSection: React.FC<LyricFilterRuleSectionProps> = ({
                 style={{ color: 'var(--text-primary)' }}
              data-settings-style='{"radius":16,"border":true,"font":14,"padding":[16,12,16,12],"margin":[0,16,0,0],"tone":"text","minHeight":81}' data-settings-layout="column"/>
             <div className="mt-3 px-1 text-xs" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"padding":[4,0,4,0],"margin":[0,12,0,0],"tone":"muted"}' data-settings-layout="column">
-                {t('lyricFilter.example')} <code data-settings-layout="column">{LYRIC_FILTER_REGEX_EXAMPLE}</code>
+                {t('lyricFilter.example')} <code className="break-all whitespace-pre-wrap" data-settings-layout="wrap">{LYRIC_FILTER_REGEX_EXAMPLE}</code>
             </div>
             {error && (
                 <div className={`mt-3 text-xs ${dangerText}`} data-settings-style='{"font":12,"margin":[0,12,0,0]}' data-settings-layout="column">

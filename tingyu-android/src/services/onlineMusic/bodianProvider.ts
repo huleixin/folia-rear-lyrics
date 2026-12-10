@@ -70,25 +70,30 @@ export const bodianProvider: OnlineMusicProvider = {
     },
     playback: {
         async getSongDetail(id) { return normalizeBodianSong(await requestBodian('song_detail', { id })); },
-        async getAudioSource(song, quality) {
+        async getAudioSource(song, quality, exactQuality = false) {
             const source = song.sourceRef;
             if (source?.kind !== 'online' || source.providerId !== 'bodian') {
                 throw new OnlineProviderError('unsupported', 'Song does not belong to Bodian', 'bodian');
             }
-            const targetQuality = resolvePlatformTargetQuality('bodian', quality);
+            if (exactQuality && !['standard', 'high', 'lossless'].includes(quality)) {
+                throw new OnlineProviderError('unsupported', '波点当前接入只提供标准、高品和无损', 'bodian', undefined, undefined, undefined, {
+                    qualityFallbackReason: 'integration-unsupported',
+                });
+            }
+            const targetQuality = exactQuality ? quality : resolvePlatformTargetQuality('bodian', quality);
             const audio = await requestBodian<ProviderAudioSource & { preview?: { startTime: number; endTime: number } }>('audio', {
                 id: source.mediaId, quality: targetQuality, freeSign: typeof source.providerData?.freeSign === 'string' ? source.providerData.freeSign : '',
             });
             // Full-track caches and timing must never ingest a 30-second preview as the complete song.
             if (audio.preview) throw new OnlineProviderError('preview-only', 'Bodian only offers a preview; sign in with an eligible account', 'bodian');
-            const reportedQuality = audio.quality;
+            const reportedQuality = audio.reportedQuality ?? (audio.requestedQuality ? undefined : audio.quality);
             const downgraded = targetQuality !== quality || isQualityDowngraded(quality, reportedQuality);
             return {
                 ...audio,
                 url: await proxyNativeRemoteAudioUrl(audio.url),
                 requestedQuality: targetQuality,
                 ...(reportedQuality ? { reportedQuality } : {}),
-                ...(downgraded ? { qualityFallbackReason: 'unsupported' as const } : {}),
+                ...(downgraded ? { qualityFallbackReason: targetQuality !== quality ? 'integration-unsupported' as const : 'different-tier' as const } : {}),
             };
         },
         // 只有下架信号会给 unavailable / taken-down；播放限制交给运行时。缓存里旧的布尔 `unavailable`

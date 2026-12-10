@@ -20,6 +20,7 @@ package org.ostrichbat2k.usbdac.protocol
 
 import org.ostrichbat2k.usbdac.UsbAudioManager
 import org.ostrichbat2k.usbdac.streaming.UsbAudioOutput
+import org.ostrichbat2k.usbdac.streaming.UsbIsoStreamEngine
 import org.ostrichbat2k.usbdac.streaming.UsbNativeBridgeImpl
 import android.content.Context
 import android.hardware.usb.UsbConstants
@@ -27,6 +28,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import io.github.huleixin.tingyu.playback.usb.UsbExclusiveDiagnostics as D
 import java.util.concurrent.locks.ReentrantLock
 import org.ostrichbat2k.usbdac.quirks.UsbDeviceQuirk
 import org.ostrichbat2k.usbdac.quirks.UsbDeviceQuirks
@@ -65,7 +67,51 @@ data class UsbAudioSession(
      * of equals/hashCode; a [copy] gets its own, which is fine since copies are only made while
      * activating, before any output sees the session.
      */
+    val isAtx001: Boolean get() = topology.uacVersion == 1 && device.vendorId == 0x0a12 && device.productId == 0x4007
+    val volumeKey get() = "${device.vendorId}_${device.productId}_${topology.outputFeatureUnitId}"
     val deviceSequenceLock = ReentrantLock()
+
+    @Volatile internal var diagnosticAttemptId: String? = null
+    private var isoStream: UsbIsoStreamEngine? = null
+    @Volatile internal var needsInterfaceRestart = false
+        private set
+    private var retired = false
+
+    // A usbfs connection has one completion queue. At most one engine may reap it.
+    @Synchronized
+    internal fun attachIsoStream(engine: UsbIsoStreamEngine): Boolean {
+        if (retired || isoStream != null) return false
+        isoStream = engine
+        return true
+    }
+
+    @Synchronized
+    internal fun detachIsoStream(engine: UsbIsoStreamEngine) {
+        if (isoStream === engine) {
+            isoStream = null
+            needsInterfaceRestart = isAtx001
+        }
+    }
+
+    // The ATX001 keeps accepting OUT packets after the host cancels an old
+    // stream. Signal the end and start to the interface before setting its rate.
+    @Synchronized
+    internal fun prepareAtxRestart(beforeSelection: () -> Unit = {}, selectIdleAndFormat: () -> Boolean): Boolean {
+        if (retired || isoStream != null) return false
+        beforeSelection()
+        if (!needsInterfaceRestart) return true
+        if (!selectIdleAndFormat()) return false
+        needsInterfaceRestart = false
+        return true
+    }
+
+    internal fun retireIsoStream() {
+        val engine = synchronized(this) {
+            retired = true
+            isoStream
+        }
+        engine?.stop()
+    }
 }
 
 /**
@@ -186,109 +232,147 @@ internal object UsbAudioController {
     fun activate(context: Context, device: UsbDevice, topology: UacPlaybackTopology): UsbAudioSession? {
         val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
         val connection = usbManager.openDevice(device)
+        D.step("usb-connection-open", "connection", connection != null, "UsbManager.openDevice=${connection != null}", mapOf("phase" to "session"))
         if (connection == null) {
             L.w("Could not open USB connection to ${device.deviceName}")
             return null
         }
 
-        // The kernel's USBDEVFS_SETCONFIGURATION handler (proc_setconfig) refuses the switch if
-        // *any* interface of the device is claimed by *anyone* -- including us. claimInterface
-        // (force=true) evicts a kernel driver but then claims the interface for the caller,
-        // which satisfies proc_setconfig's check just as much as the driver it replaced did.
-        // UsbNative.disconnectKernelDriver issues the raw USBDEVFS_DISCONNECT ioctl directly,
-        // without claiming anything afterward, leaving the interface in the "nothing claimed"
-        // state the kernel actually requires.
-        val fd = connection.fileDescriptor
-        val defaultConfig = device.getConfiguration(0)
-        var disconnected = 0
-        for (i in 0 until defaultConfig.interfaceCount) {
-            if (UsbNativeBridgeImpl.disconnectKernelDriver(fd, defaultConfig.getInterface(i).id)) disconnected++
-        }
-        L.i("Disconnected $disconnected/${defaultConfig.interfaceCount} default-configuration interfaces")
-
-        val targetConfig =
-            (0 until device.configurationCount)
-                .map { device.getConfiguration(it) }
-                .firstOrNull { it.id == topology.configurationValue }
-        if (targetConfig == null) {
-            L.w("Could not find UsbConfiguration matching value ${topology.configurationValue}")
-            connection.close()
-            return null
-        }
-
-        if (!connection.setConfiguration(targetConfig)) {
-            L.w("setConfiguration(${targetConfig.id}) failed")
-            connection.close()
-            return null
-        }
-
-        var controlInterface: UsbInterface? = null
-        val streamingAlts = mutableMapOf<Int, UsbInterface>()
-        for (i in 0 until targetConfig.interfaceCount) {
-            val iface = targetConfig.getInterface(i)
-            if (iface.id == topology.controlInterfaceNumber && iface.alternateSetting == 0) {
-                controlInterface = iface
-            } else if (iface.id == topology.streamingInterfaceNumber) {
-                streamingAlts[iface.alternateSetting] = iface
+        var handedOff = false
+        try {
+            // The kernel's USBDEVFS_SETCONFIGURATION handler (proc_setconfig) refuses the switch if
+            // *any* interface of the device is claimed by *anyone* -- including us. claimInterface
+            // (force=true) evicts a kernel driver but then claims the interface for the caller,
+            // which satisfies proc_setconfig's check just as much as the driver it replaced did.
+            // UsbNative.disconnectKernelDriver issues the raw USBDEVFS_DISCONNECT ioctl directly,
+            // without claiming anything afterward, leaving the interface in the "nothing claimed"
+            // state the kernel actually requires.
+            val fd = connection.fileDescriptor
+            val defaultConfig = device.getConfiguration(0)
+            var disconnected = 0
+            for (i in 0 until defaultConfig.interfaceCount) {
+                if (UsbNativeBridgeImpl.disconnectKernelDriver(fd, defaultConfig.getInterface(i).id)) disconnected++
             }
-        }
+            L.i("Disconnected $disconnected/${defaultConfig.interfaceCount} default-configuration interfaces")
 
-        val control = controlInterface
-        if (control == null || streamingAlts.isEmpty()) {
-            L.w("Could not locate control/streaming interfaces in target configuration")
-            connection.close()
-            return null
-        }
-
-        if (!connection.claimInterface(control, true)) {
-            L.w("Failed to claim control interface ${control.id}")
-            connection.close()
-            return null
-        }
-        val altZero = streamingAlts[0]
-        if (altZero != null && !connection.claimInterface(altZero, true)) {
-            L.w("Failed to claim streaming interface ${altZero.id}")
-            connection.releaseInterface(control)
-            connection.close()
-            return null
-        }
-
-        L.i(
-            "Activated UAC${topology.uacVersion} session: config=${targetConfig.id} " +
-                "control=${control.id} streaming=${topology.streamingInterfaceNumber} " +
-                "alts=${streamingAlts.keys}")
-
-        // The disconnect-everything sweep above was necessary for setConfiguration() to succeed
-        // (confirmed, reproduced: filtering it down to just audio interfaces makes
-        // setConfiguration() itself fail outright -- proc_setconfig really does require every
-        // interface of the device free, not just the ones we care about), but it leaves every
-        // non-audio interface -- e.g. a composite headset's own inline-remote HID interface(s),
-        // not part of the Audio Interface Collection -- evicted with nothing to ever reclaim it.
-        // Unlike control/streaming (explicitly given back by releaseToKernel), nothing else here
-        // ever reconnects them: confirmed, reproduced, this silently and permanently killed the
-        // kernel's usbhid binding to a real EarPods remote the first time any track ever
-        // streamed (`adb shell getevent -lp` lost the device, button presses stopped doing
-        // anything), for the rest of the session. claimInterface(force=true) followed by an
-        // immediate releaseInterface() is the only tool this codebase has to turn "evicted,
-        // unclaimed" back into a real USBDEVFS_CONNECT/device_attach() (see releaseToKernel's own
-        // doc comment) -- Auxio never wants to hold these, so release happens right away.
-        for (i in 0 until targetConfig.interfaceCount) {
-            val iface = targetConfig.getInterface(i)
-            if (iface.interfaceClass == UsbConstants.USB_CLASS_AUDIO) continue
-            if (connection.claimInterface(iface, true)) {
-                connection.releaseInterface(iface)
-            } else {
-                L.w("Could not give non-audio interface ${iface.id} back to the kernel")
+            val targetConfig =
+                (0 until device.configurationCount)
+                    .map { device.getConfiguration(it) }
+                    .firstOrNull { it.id == topology.configurationValue }
+            D.stage("configuration")
+            if (targetConfig == null) {
+                D.step("usb-configuration-select", "configuration", false, "No configuration matching ${topology.configurationValue}")
+                L.w("Could not find UsbConfiguration matching value ${topology.configurationValue}")
+                return null
             }
-        }
 
-        return UsbAudioSession(
-            device,
-            connection,
-            topology,
-            control,
-            streamingAlts,
-            quirks = UsbDeviceQuirks.quirksFor(device.vendorId, device.productId))
+            // Android may return false when asked to select the configuration that is already
+            // active. Query the opened usbfs fd directly; -1 means the kernel could not report it,
+            // in which case a false SETCONFIGURATION remains a real failure.
+            val activeConfiguration = ByteArray(1)
+            val getConfigurationResult = connection.controlTransfer(
+                0x80,  // USB_DIR_IN | USB_TYPE_STANDARD | USB_RECIP_DEVICE
+                0x08,  // USB_REQ_GET_CONFIGURATION
+                0,
+                0,
+                activeConfiguration,
+                activeConfiguration.size,
+                1000)
+            val activeConfigurationValue = if (getConfigurationResult == 1) {
+                activeConfiguration[0].toInt() and 0xff
+            } else null
+            val alreadySelected = activeConfigurationValue == targetConfig.id
+            val configured = if (alreadySelected) false else connection.setConfiguration(targetConfig)
+            val configurationReady = alreadySelected || configured
+            D.step(
+                "usb-configuration-select", "configuration", configurationReady,
+                if (alreadySelected) "already-current; setConfiguration skipped"
+                else "getConfiguration=$getConfigurationResult; setConfiguration=$configured",
+                mapOf("configurationValue" to targetConfig.id, "activeConfigurationValue" to (activeConfigurationValue ?: -1),
+                    "getConfigurationReturnCode" to getConfigurationResult, "alreadyCurrent" to alreadySelected,
+                    "setConfigurationResult" to if (alreadySelected) "skipped" else configured))
+            if (!configurationReady) {
+                L.w("setConfiguration(${targetConfig.id}) failed")
+                return null
+            }
+
+            var controlInterface: UsbInterface? = null
+            val streamingAlts = mutableMapOf<Int, UsbInterface>()
+            for (i in 0 until targetConfig.interfaceCount) {
+                val iface = targetConfig.getInterface(i)
+                if (iface.id == topology.controlInterfaceNumber && iface.alternateSetting == 0) {
+                    controlInterface = iface
+                } else if (iface.id == topology.streamingInterfaceNumber) {
+                    streamingAlts[iface.alternateSetting] = iface
+                }
+            }
+
+            val control = controlInterface
+            if (control == null || streamingAlts.isEmpty()) {
+                D.step("usb-interface-claim", "interface-lookup", false, "Control or streaming interface missing")
+                L.w("Could not locate control/streaming interfaces in target configuration")
+                return null
+            }
+
+            D.stage("interface-claim")
+            val controlClaimed = connection.claimInterface(control, true)
+            D.step("usb-interface-claim", "interface-claim", controlClaimed, "claimInterface=$controlClaimed",
+                mapOf("interfaceId" to control.id, "phase" to "control", "force" to true))
+            if (!controlClaimed) {
+                L.w("Failed to claim control interface ${control.id}")
+                return null
+            }
+            val altZero = streamingAlts[0]
+            val streamingClaimed = altZero?.let { connection.claimInterface(it, true) }
+            D.step("usb-interface-claim", "interface-claim", streamingClaimed != false,
+                if (altZero == null) "No alt-zero interface; claim not required" else "claimInterface=$streamingClaimed",
+                mapOf("interfaceId" to topology.streamingInterfaceNumber, "phase" to "streaming", "force" to true))
+            if (streamingClaimed == false) {
+                L.w("Failed to claim streaming interface ${altZero.id}")
+                return null
+            }
+
+            L.i(
+                "Activated UAC${topology.uacVersion} session: config=${targetConfig.id} " +
+                    "control=${control.id} streaming=${topology.streamingInterfaceNumber} " +
+                    "alts=${streamingAlts.keys}")
+
+            // The disconnect-everything sweep above was necessary for setConfiguration() to succeed
+            // (confirmed, reproduced: filtering it down to just audio interfaces makes
+            // setConfiguration() itself fail outright -- proc_setconfig really does require every
+            // interface of the device free, not just the ones we care about), but it leaves every
+            // non-audio interface -- e.g. a composite headset's own inline-remote HID interface(s),
+            // not part of the Audio Interface Collection -- evicted with nothing to ever reclaim it.
+            // Unlike control/streaming (explicitly given back by releaseToKernel), nothing else here
+            // ever reconnects them: confirmed, reproduced, this silently and permanently killed the
+            // kernel's usbhid binding to a real EarPods remote the first time any track ever
+            // streamed (`adb shell getevent -lp` lost the device, button presses stopped doing
+            // anything), for the rest of the session. claimInterface(force=true) followed by an
+            // immediate releaseInterface() is the only tool this codebase has to turn "evicted,
+            // unclaimed" back into a real USBDEVFS_CONNECT/device_attach() (see releaseToKernel's own
+            // doc comment) -- Auxio never wants to hold these, so release happens right away.
+            for (i in 0 until targetConfig.interfaceCount) {
+                val iface = targetConfig.getInterface(i)
+                if (iface.interfaceClass == UsbConstants.USB_CLASS_AUDIO) continue
+                if (connection.claimInterface(iface, true)) {
+                    connection.releaseInterface(iface)
+                } else {
+                    L.w("Could not give non-audio interface ${iface.id} back to the kernel")
+                }
+            }
+
+            val session = UsbAudioSession(
+                device,
+                connection,
+                topology,
+                control,
+                streamingAlts,
+                quirks = UsbDeviceQuirks.quirksFor(device.vendorId, device.productId))
+            handedOff = true
+            return session
+        } finally {
+            if (!handedOff) connection.close()
+        }
     }
 
     /**
@@ -427,11 +511,14 @@ internal object UsbAudioController {
         // "pcm device cannot support given format. Supported config are:[]" in an endless retry
         // loop until the device was unplugged. This function used to release control first; that
         // was the bug.
-        for (iface in session.streamingAltSettings.values) {
-            session.connection.releaseInterface(iface)
+        try {
+            for (iface in session.streamingAltSettings.values) {
+                session.connection.releaseInterface(iface)
+            }
+            session.connection.releaseInterface(session.controlInterface)
+        } finally {
+            session.connection.close()
         }
-        session.connection.releaseInterface(session.controlInterface)
-        session.connection.close()
     }
 
     /** Reads the clock source's current sample rate in Hz, or null on failure. Safe/read-only. */
@@ -443,6 +530,7 @@ internal object UsbAudioController {
             session.classControlTransfer(
                 REQ_TYPE_CLASS_INTERFACE_GET, UAC_REQUEST_CUR, wValue, wIndex, buffer, buffer.size, 1000)
         if (result != 4) {
+            D.transfer("usb-sample-rate-transfer", "sample-rate", result, mapOf("phase" to "clock-readback"))
             L.w("GET_CUR clock frequency failed: result=$result (wValue=$wValue wIndex=$wIndex)")
             return null
         }
@@ -502,6 +590,7 @@ internal object UsbAudioController {
         val result =
             session.classControlTransfer(
                 REQ_TYPE_CLASS_INTERFACE_GET, UAC_REQUEST_RANGE, wValue, wIndex, buffer, buffer.size, 1000)
+        D.transfer("usb-clock-range-transfer", "sample-rate", result)
         if (result < 2) {
             L.w("GET_RANGE clock frequency failed: result=$result (wValue=$wValue wIndex=$wIndex)")
             return null
@@ -581,6 +670,7 @@ internal object UsbAudioController {
         val result =
             session.classControlTransfer(
                 REQ_TYPE_CLASS_INTERFACE_SET, UAC_REQUEST_CUR, wValue, wIndex, buffer, buffer.size, 1000)
+        D.transfer("usb-sample-rate-transfer", "sample-rate", result, mapOf("rateHz" to hz))
         if (result < 0) {
             L.w("SET_CUR clock frequency to $hz Hz failed: result=$result")
             return ClockWriteOutcome.TransferFailed
@@ -610,6 +700,7 @@ internal object UsbAudioController {
                 buffer.size,
                 1000)
         if (result != 3) {
+            D.transfer("usb-sample-rate-transfer", "sample-rate", result, mapOf("phase" to "uac1-readback"))
             L.w("GET_CUR UAC1 endpoint sample rate (ep=0x${"%02x".format(endpointAddress)}) failed: result=$result")
             return null
         }
@@ -632,6 +723,7 @@ internal object UsbAudioController {
         // False for a device with UsbDeviceQuirk.SKIP_SAMPLE_RATE_READBACK (#132): the write is
         // reported as Mismatch(hz, null), "not read back", for the caller's UAC 1.0 tolerance.
         readBack: Boolean = true,
+        transferAttempt: Int = 1,
     ): ClockWriteOutcome {
         val wValue = CS_SAM_FREQ_CONTROL shl 8
         val buffer = leBytes(hz, 3)
@@ -644,6 +736,8 @@ internal object UsbAudioController {
                 buffer,
                 buffer.size,
                 1000)
+        D.transfer("usb-sample-rate-transfer", "sample-rate", result,
+            mapOf("rateHz" to hz, "phase" to "uac1", "transferAttempt" to transferAttempt))
         if (result < 0) {
             L.w("SET_CUR UAC1 endpoint sample rate to $hz Hz failed: result=$result")
             return ClockWriteOutcome.TransferFailed
@@ -717,47 +811,76 @@ internal object UsbAudioController {
         return (buffer[0].toInt() and 0xFF) or (buffer[1].toInt() shl 8)
     }
 
-    /**
-     * Reads the Feature Unit's volume MIN/MAX for [channel] via the UAC2/3 RANGE request, or
-     * null on failure. We've been assuming 0 (1/256 dB units, i.e. 0dB/unity) is this device's
-     * loudest setting, per the general UAC convention -- but that's never actually been
-     * confirmed against this specific device's own reported range. If its real MAX is some
-     * other, non-zero value (firmware quirk, or a device that encodes gain rather than
-     * attenuation), writing 0 could be landing well short of audible instead of at unity.
-     */
-    fun getVolumeRange(session: UsbAudioSession, channel: Int): Pair<Int, Int>? {
-        val unitId = session.topology.outputFeatureUnitId
-        if (unitId < 0) return null
-        val buffer = ByteArray(8) // wNumSubRanges(2) + MIN(2) + MAX(2) + RES(2), one subrange
-        val wValue = (FU_VOLUME_CONTROL shl 8) or channel
-        val wIndex = (unitId shl 8) or session.controlInterface.id
-        val result =
-            session.classControlTransfer(
-                REQ_TYPE_CLASS_INTERFACE_GET, UAC_REQUEST_RANGE, wValue, wIndex, buffer, buffer.size, 1000)
-        if (result < 8) {
-            L.w("GET_RANGE volume (unit=$unitId ch=$channel) failed: result=$result")
-            return null
+    internal data class VolumeLimits(val min: Int, val max: Int, val step: Int) {
+        fun target(requested: Int, capPercent: Int): Int {
+            val capped = capToMaxPercent(requested, min to max, capPercent).coerceIn(min, max)
+            return min + (capped - min) / step * step
         }
-        val numSubRanges = (buffer[0].toInt() and 0xFF) or ((buffer[1].toInt() and 0xFF) shl 8)
-        val min = (buffer[2].toInt() and 0xFF) or (buffer[3].toInt() shl 8)
-        val max = (buffer[4].toInt() and 0xFF) or (buffer[5].toInt() shl 8)
-        L.i("Volume range (unit=$unitId ch=$channel): numSubRanges=$numSubRanges min=$min max=$max")
-        return min to max
     }
 
-    /**
-     * The default volume target to request on activation/reconfigure: the midpoint of [range]
-     * rather than its max (unity gain) -- a deliberate safety margin so a freshly (re)activated
-     * DAC doesn't jump straight to its loudest setting. Falls back to 0 (unity, the prior
-     * default) if [range] couldn't be read.
-     */
-    fun defaultVolumeTarget(range: Pair<Int, Int>?): Int = range?.let { (it.first + it.second) / 2 } ?: 0
+    internal fun readVolumeLimits(version: Int, get: (Int, ByteArray) -> Int): VolumeLimits? {
+        fun signed(bytes: ByteArray, offset: Int) = bytes.u8(offset) or (bytes[offset + 1].toInt() shl 8)
+        fun word(request: Int): Int? {
+            val bytes = ByteArray(2)
+            return if (get(request, bytes) == 2) signed(bytes, 0) else null
+        }
+        val limits = if (version == 1) {
+            VolumeLimits(word(0x82) ?: return null, word(0x83) ?: return null, word(0x84) ?: return null)
+        } else {
+            val bytes = ByteArray(8)
+            if (get(UAC_REQUEST_RANGE, bytes) != bytes.size || bytes.u16(0) < 1) return null
+            VolumeLimits(signed(bytes, 2), signed(bytes, 4), signed(bytes, 6))
+        }
+        return limits.takeIf { it.max > it.min && it.step >= 0 }?.let { it.copy(step = it.step.coerceAtLeast(1)) }
+    }
+
+    internal fun volumeLimits(session: UsbAudioSession, channel: Int): VolumeLimits? {
+        if (channel !in session.topology.volumeChannels) return null
+        val index = (session.topology.outputFeatureUnitId shl 8) or session.controlInterface.id
+        return readVolumeLimits(session.topology.uacVersion) { request, bytes ->
+            val count = session.classControlTransfer(REQ_TYPE_CLASS_INTERFACE_GET, request,
+                (FU_VOLUME_CONTROL shl 8) or channel, index, bytes, bytes.size, 1000)
+            L.i("Volume range request=0x${request.toString(16)} unit=${session.topology.outputFeatureUnitId} ch=$channel bytes=$count")
+            count
+        }
+    }
+
+    fun getVolumeRange(session: UsbAudioSession, channel: Int): Pair<Int, Int>? =
+        volumeLimits(session, channel)?.let { it.min to it.max }
+
+    /** Call with the device sequence lock for active streams. All values are signed 1/256 dB. */
+    internal fun adjustVolume(session: UsbAudioSession, channel: Int, requested: Int?, percent: Int, source: String, delta: Int = 0): Int? {
+        val before = getVolume(session, channel)
+        val limits = volumeLimits(session, channel)
+        val wanted = if (before != null && limits != null) {
+            val stepDelta = if (delta == 0) 0 else kotlin.math.sign(delta.toFloat()).toInt() * maxOf(kotlin.math.abs(delta), limits.step)
+            (requested ?: before) + stepDelta
+        } else null
+        val target = if (wanted != null && limits != null) limits.target(wanted, percent) else null
+        val write = if (target != null && target != before) setVolume(session, target, channel) else null
+        val after = if (write != null) getVolume(session, channel) else before
+        val confirmed = target != null && after == target && (write == null || write == ControlWriteOutcome.Success)
+        val result = when {
+            target == null -> "skipped_read_failed"
+            write == null -> "unchanged"
+            else -> write.toString()
+        }
+        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+            "usb-volume", if (confirmed) "INFO" else "WARN",
+            "Volume source=$source unit=${session.topology.outputFeatureUnitId} ch=$channel before=$before requested=${wanted ?: requested} write=$result readback=$after",
+            mapOf("source" to source, "uac" to session.topology.uacVersion, "unit" to session.topology.outputFeatureUnitId,
+                "channel" to channel, "before" to before, "requested" to (wanted ?: requested), "delta" to delta,
+                "min" to limits?.min, "max" to limits?.max, "resolution" to limits?.step, "appliedTarget" to target,
+                "write" to result, "readback" to after, "confirmed" to confirmed))
+        return after.takeIf { confirmed }
+
+    }
 
     /**
      * Caps [value] so it can never request more gain than [maxPercent]% of [range] allows -- the
      * single enforcement point behind [UsbDacPreferences.maxVolumePercent][
      * org.ostrichbat2k.usbdac.UsbDacPreferences.maxVolumePercent]. Same min..max-relative percent
-     * scheme as [defaultVolumeTarget] (0% = [range]'s quietest, 100% = its loudest), and the same
+     * scheme as the hardware slider (0% = [range]'s quietest, 100% = its loudest), and the same
      * "can't clamp against a range we don't have" fallback: a null [range] returns [value]
      * unchanged, since this only ever runs once the range has actually been read back.
      */
@@ -770,7 +893,7 @@ internal object UsbAudioController {
     /** Sets the Feature Unit's volume for [channel] (0=master, 1=left, 2=right), in 1/256 dB. */
     fun setVolume(session: UsbAudioSession, value: Int, channel: Int): ControlWriteOutcome {
         val unitId = session.topology.outputFeatureUnitId
-        if (unitId < 0) return ControlWriteOutcome.Unsupported
+        if (channel !in session.topology.volumeChannels) return ControlWriteOutcome.Unsupported
         val wValue = (FU_VOLUME_CONTROL shl 8) or channel
         val wIndex = (unitId shl 8) or session.controlInterface.id
         val buffer = byteArrayOf((value and 0xFF).toByte(), ((value shr 8) and 0xFF).toByte())
@@ -778,7 +901,7 @@ internal object UsbAudioController {
             session.classControlTransfer(
                 REQ_TYPE_CLASS_INTERFACE_SET, UAC_REQUEST_CUR, wValue, wIndex, buffer, buffer.size, 1000)
         L.i("SET_CUR volume (unit=$unitId ch=$channel) to $value: result=$result")
-        return if (result >= 0) ControlWriteOutcome.Success else ControlWriteOutcome.TransferFailed
+        return if (result == buffer.size) ControlWriteOutcome.Success else ControlWriteOutcome.TransferFailed
     }
 
     /**

@@ -40,6 +40,9 @@ export interface ObsBrowserSourceStatus {
 export interface ObsBrowserSourceConfig {
     /** Provider-aware identity for native rear handoff; raw song.id is not globally unique. */
     visualAssetsReady?:boolean;
+    rearQualityLimited?: boolean;
+    rearQuality?:import('../utils/stagePowerPolicy').RearQuality;
+    rearPerformanceTier?:import('../services/rearLyricsControl').DevicePerformanceTier;
     rearTapControls?:boolean;
     playbackSongKey?: string;
     playbackSessionId?: string;

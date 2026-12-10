@@ -40,6 +40,7 @@ public class FoliaPlaybackService extends Service {
     private static final int NOTIFICATION_ID = 31009;
     public static final String ACTION_REFRESH_METADATA = "io.github.huleixin.tingyu.action.REFRESH_METADATA";
     private MediaSession mediaSession;
+    private io.github.huleixin.tingyu.playback.usb.UsbMediaSessionVolume usbSessionVolume;
     private final ExecutorService artworkExecutor = Executors.newSingleThreadExecutor();
     // 封面下载统一走 NativeArtworkRepository（songKey 键，内存 LRU + 磁盘缓存）。
     // 此前服务这里自建 OkHttp、以 URL 为键独立下载独立缓存 —— 与 SongInfoLoader 的
@@ -294,6 +295,8 @@ public class FoliaPlaybackService extends Service {
         mediaSession = new MediaSession(this, "FoliaPlayback");
         mediaSession.setPlaybackToLocal(new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        usbSessionVolume = new io.github.huleixin.tingyu.playback.usb.UsbMediaSessionVolume(mediaSession,
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(this));
         mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         mediaSession.setSessionActivity(PendingIntent.getActivity(this, 0,
             new Intent(this, MainActivity.class)
@@ -941,7 +944,9 @@ public class FoliaPlaybackService extends Service {
         // The track being published is the one the player is on: priming the next window must
         // not be able to evict its timeline, or the boundary publishes an empty lyric field.
         ColorOsLyricBridge.pin(songKey);
-        ColorOsLyricBridge.attach(metadata, songKey);
+        boolean colorOsEnabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(this)
+                .getState().getValue().getColorOsLyrics();
+        ColorOsLyricBridge.attach(metadata, songKey, colorOsEnabled);
         MediaMetadata built = metadata.build();
         // Read the payload back out of the object that is about to reach the session, instead of
         // trusting that "we asked for lyrics for this songKey". songKey equality says nothing
@@ -1125,7 +1130,9 @@ public class FoliaPlaybackService extends Service {
             .setState(state, position, playing ? io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaSpeed(songKey) : 0f);
         if (continuationUnavailable) builder.setErrorMessage("暂时无法加载下一首，可重试播放");
         else if (playbackFailure) builder.setErrorMessage("播放中断，可重试播放");
-        if (ColorOsLyricBridge.isSupported() && ColorOsLyricBridge.hasTranslationFor(songKey)) {
+        boolean colorOsEnabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(this)
+                .getState().getValue().getColorOsLyrics();
+        if (ColorOsLyricBridge.isSupported() && colorOsEnabled && ColorOsLyricBridge.hasTranslationFor(songKey)) {
             builder.addCustomAction(new PlaybackState.CustomAction.Builder(
                 ColorOsLyricBridge.ACTION_TOGGLE_TRANSLATION,
                 "翻译",
@@ -1310,7 +1317,7 @@ public class FoliaPlaybackService extends Service {
 
     private void emit(String action) {
         io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.noteTransport("media-session", action);
-        FoliaNativePlugin.emitMediaAction(action);
+        FoliaNativePlugin.emitMediaAction(action, "media-session");
     }
 
     private void recordServiceLifecycle(String type, String message) {
@@ -1446,6 +1453,7 @@ public class FoliaPlaybackService extends Service {
 
     private void ensureLyricPublished(String trigger, int round) {
         if (mediaSession == null) return;
+        if (!io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(this).getState().getValue().getColorOsLyrics()) return;
         String songKey = cachedSongKey;
         if (songKey == null || songKey.isEmpty()) return;
         long generation = lyricGeneration;
@@ -1620,6 +1628,7 @@ public class FoliaPlaybackService extends Service {
         artworkExecutor.shutdownNow();
         // No callback was ever registered; the controller was only a read-back handle.
         selfController = null;
+        if (usbSessionVolume != null) usbSessionVolume.close();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();

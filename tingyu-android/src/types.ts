@@ -983,7 +983,17 @@ export interface UrlBackgroundItem {
   note: string;
 }
 
+export type MonetImageOrientation = 'portrait' | 'landscape';
+export interface MonetImageFraming {
+  fit: 'contain' | 'cover';
+  zoom: number;
+  x: number;
+  y: number;
+}
+export type MonetImageFramings = Record<MonetImageOrientation, MonetImageFraming>;
+
 export interface MonetBackgroundTuning {
+  customImageFraming?: MonetImageFramings;
   backgroundSource: MonetBackgroundSource;
   backgroundLayout: MonetBackgroundLayout;
   backgroundBlurPx: number;

@@ -28,6 +28,7 @@ object UsbDiagnosticsLedger {
     private const val PREFS_NAME = "tingyu_usb_diagnostics_ledger_v1"
     private const val KEY_EVENTS = "events"
     private const val KEY_EPOCH = "epoch"
+    private const val KEY_LAST_EXCLUSIVE_ATTEMPT = "last_exclusive_attempt"
     private const val MAX_EVENTS = 120
     private const val RATE_LIMIT_WINDOW_MS = 1000L
 
@@ -118,6 +119,7 @@ object UsbDiagnosticsLedger {
     private var prefs: SharedPreferences? = null
     private var initialized = false
     private var currentEpoch = 0
+    private var lastExclusiveAttempt: JSONObject? = null
     private var lastEventKey: String = ""
     private var lastEventAtMs: Long = 0L
 
@@ -148,6 +150,7 @@ object UsbDiagnosticsLedger {
             val preInitEntries = entries.toList()
             entries.clear()
             loadPersistedLocked(sp)
+            lastExclusiveAttempt = runCatching { JSONObject(sp.getString(KEY_LAST_EXCLUSIVE_ATTEMPT, "")!!) }.getOrNull()
             for (early in preInitEntries) {
                 appendLocked(early.copy(epoch = if (early.epoch > 0) early.epoch else currentEpoch))
             }
@@ -185,7 +188,7 @@ object UsbDiagnosticsLedger {
             "$category|$level|$message"
         }
         synchronized(lock) {
-            if (category !in setOf("pcm_buffer", "player_error", "permission") &&
+            if (!category.startsWith("usb-") && category !in setOf("pcm_buffer", "player_error", "permission") &&
                 dedupKey == lastEventKey &&
                 now - lastEventAtMs < RATE_LIMIT_WINDOW_MS
             ) {
@@ -193,6 +196,20 @@ object UsbDiagnosticsLedger {
             }
             lastEventKey = dedupKey
             lastEventAtMs = now
+            val attemptId = fields["attemptId"] as? String
+            if (attemptId != null && (category == "usb-exclusive-init" && fields["status"] == "started" ||
+                    lastExclusiveAttempt?.optString("attemptId") == attemptId)) {
+                val summary = lastExclusiveAttempt?.takeIf { it.optString("attemptId") == attemptId } ?: JSONObject().put("startedAtMs", now)
+                for ((key, value) in sanitizeFields(fields)) summary.put(key, value)
+                summary.put("updatedAtMs", now)
+                if (fields["status"] == "failed") {
+                    summary.put("failureStage", fields["stage"]).put("failureReason", fields["reason"])
+                } else if (category == "usb-exclusive-init" && fields["stage"] == "ready" && fields["status"] == "success") {
+                    summary.remove("failureStage")
+                    summary.remove("failureReason")
+                }
+                lastExclusiveAttempt = summary
+            }
             appendLocked(
                 Entry(
                     atMs = now,
@@ -205,7 +222,7 @@ object UsbDiagnosticsLedger {
                 )
             )
             prefs?.let { sp ->
-                val isCritical = level == "ERROR" || level == "WARN" || category in criticalCategories
+                val isCritical = level == "ERROR" || level == "WARN" || category in criticalCategories || category == "usb-exclusive-init"
                 persistLocked(sp, synchronous = isCritical, saveEpoch = false)
             }
         }
@@ -224,12 +241,25 @@ object UsbDiagnosticsLedger {
     }
 
     @JvmStatic
+    fun lastExclusiveAttemptJson(): JSONObject? = synchronized(lock) {
+        lastExclusiveAttempt?.let { JSONObject(it.toString()) }
+    }
+
+    /** Cloud event shape; export the structured ledger even if the live event ring has moved on. */
+    @JvmStatic
+    fun exclusiveEventsJsonl(): String = snapshotEntries().filter { it.category.startsWith("usb-") }.joinToString("\n") {
+        JSONObject().put("t", it.atMs).put("m", "audio").put("l", it.level.lowercase())
+            .put("e", it.category).put("f", it.toJson().optJSONObject("fields") ?: JSONObject()).toString()
+    }
+
+    @JvmStatic
     fun clear() {
         synchronized(lock) {
             entries.clear()
+            lastExclusiveAttempt = null
             lastEventKey = ""
             lastEventAtMs = 0L
-            prefs?.edit()?.putString(KEY_EVENTS, "[]")?.commit()
+            prefs?.edit()?.putString(KEY_EVENTS, "[]")?.remove(KEY_LAST_EXCLUSIVE_ATTEMPT)?.commit()
         }
     }
 
@@ -241,6 +271,7 @@ object UsbDiagnosticsLedger {
             prefs = null
             initialized = false
             currentEpoch = 0
+            lastExclusiveAttempt = null
             lastEventKey = ""
             lastEventAtMs = 0L
         }
@@ -273,6 +304,7 @@ object UsbDiagnosticsLedger {
                 arr.put(entry.toJson())
             }
             val editor = sp.edit().putString(KEY_EVENTS, arr.toString())
+            lastExclusiveAttempt?.let { editor.putString(KEY_LAST_EXCLUSIVE_ATTEMPT, it.toString()) }
             if (saveEpoch) {
                 editor.putInt(KEY_EPOCH, currentEpoch)
             }

@@ -72,7 +72,7 @@ describe('search collection adapters', () => {
         }));
     });
 
-    it('uses canonical KuGou catalog references instead of display ids', async () => {
+    it('uses canonical KuGou catalog references instead of discovery display ids', async () => {
         const track: UnifiedSong = {
             ...baseTrack(),
             id: 'HASH',
@@ -86,7 +86,7 @@ describe('search collection adapters', () => {
                 name: 'Album',
                 catalogRef: { providerId: 'kugou', kind: 'album', id: 10729818 },
             },
-            sourceRef: { kind: 'online', providerId: 'kugou', mediaId: 'HASH' },
+            sourceRef: { kind: 'online', providerId: 'discovery', mediaId: 'HASH' },
         };
 
         await expect(createSearchArtistCollection(track, 'Artist', 'display-artist')).resolves.toMatchObject({

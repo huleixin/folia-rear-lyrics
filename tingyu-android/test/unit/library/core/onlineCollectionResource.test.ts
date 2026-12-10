@@ -116,7 +116,7 @@ describe('online collection resource: loading', () => {
         resource.ensure(playlist(), {});
         await settle();
 
-        expect(h.pages).toEqual([{ offset: 200, limit: 1000 }]);
+        expect(h.pages).toEqual([{ offset: 200, limit: 300 }]);
         expect(ids(resource.getSnapshot().tracks)).toEqual(ids(all));
         expect(resource.getSnapshot().status).toBe('ready');
         expect(resource.getSnapshot().sync).toEqual({ status: 'none' });
@@ -169,7 +169,7 @@ describe('online collection resource: loading', () => {
         resource.ensure(playlist({ trackCount: raw.length }), {});
         await settle();
 
-        expect(h.pages).toEqual([{ offset: 0, limit: 150 }, { offset: 150, limit: 1000 }]);
+        expect(h.pages).toEqual([{ offset: 0, limit: 150 }, { offset: 150, limit: 300 }]);
         expect(resource.getSnapshot().tracks).toHaveLength(210);
         expect(h.writes.at(-1)?.snapshotTime).toBe(TARGET_TIME);
     });
@@ -230,7 +230,7 @@ describe('online collection resource: loading', () => {
         fail = true;
         resource.reload();
         await settle();
-        expect(resource.getSnapshot()).toMatchObject({ status: 'error', error: { kind: 'generic', message: 'boom' } });
+        expect(resource.getSnapshot()).toMatchObject({ status: 'ready', error: { kind: 'generic', message: 'boom' }, sync: { status: 'interrupted', offset: 0 } });
         expect(resource.getSnapshot().tracks).toHaveLength(10);
     });
 });

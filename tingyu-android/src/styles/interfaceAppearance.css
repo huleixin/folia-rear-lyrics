@@ -1,6 +1,6 @@
 /* Ordinary phone UI only. No selector targets the Folia visualizer or rear display. */
 .ty-interface-setting{padding:16px;color:var(--text-primary);}
-.ty-interface-setting h3{font-size:15px;font-weight:650;line-height:1.5;}
+.ty-interface-setting h3{font-size:15px;font-weight:600;line-height:1.5;}
 .ty-interface-setting p{font-size:12px;line-height:1.65;color:var(--text-secondary);margin:5px 0 14px;}
 .ty-interface-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:4px;border:1px solid color-mix(in srgb,currentColor 12%,transparent);border-radius:16px;}
 .ty-interface-choices button{display:flex;min-width:0;min-height:52px;padding:9px 3px;gap:6px;align-items:center;justify-content:center;border:1px solid transparent;border-radius:12px;font-size:13px;line-height:1.4;}

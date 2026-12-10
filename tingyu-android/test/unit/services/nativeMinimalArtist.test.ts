@@ -6,7 +6,6 @@ const state=vi.hoisted(()=>({song:null as SongResult|null,lookup:vi.fn(),status:
 vi.mock('../../../src/stores/usePlaybackStore',()=>({usePlaybackStore:{getState:()=>({currentSong:state.song})}}));
 vi.mock('../../../src/components/app/search/searchCollectionAdapters',()=>({createSearchArtistCollection:(...args:unknown[])=>state.lookup(...args)}));
 vi.mock('../../../src/services/onlineMusic/catalogRefs',()=>({canResolveSongCatalogRef:()=>true}));
-vi.mock('../../../src/utils/appPlaybackGuards',()=>({getPlaybackSongKey:(song:SongResult)=>String(song.id),resolveNavidromePlaybackCarrier:()=>undefined}));
 vi.mock('../../../src/stores/useStatusMessageStore',()=>({setStatusMessage:(...args:unknown[])=>state.status(...args)}));
 vi.mock('../../../src/i18n/config',()=>({default:{t:(key:string)=>key}}));
 import { openNativeMinimalArtist, registerNativeArtistOpener } from '../../../src/services/nativeMinimalArtist';

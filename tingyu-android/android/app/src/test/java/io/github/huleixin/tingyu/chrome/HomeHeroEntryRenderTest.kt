@@ -26,7 +26,7 @@ class HomeHeroEntryRenderTest {
             "id":"home","session":"hero-test","viewportWidth":375,
             "model":{"key":"hero-test","sections":[{"id":"hero","layout":"hero","items":[
                 {"id":"guess-you-like","title":"猜你\n喜欢","subtitle":"为你而来的\n私人电台",
-                 "image":"file:///android_asset/public/assets/mobile-home/guess-you-like.png",
+                 "image":"file:///android_asset/public/assets/mobile-home/guess-you-like.webp",
                  "secondaryLabel":"查看歌曲","action":"browse-fm"}]}]}
         }"""))
         var clicked = 0

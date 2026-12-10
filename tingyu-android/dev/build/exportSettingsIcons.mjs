@@ -18,7 +18,7 @@ function scan(directory) {
 }
 for (const directory of ['src/components/modal', 'src/components/visualizer', 'src/components/shared']) scan(directory);
 files.push('src/components/panelTab/ThemeQuickEditor.tsx');
-const names = new Set(['Layers', 'Shuffle', 'CircleCheck', 'LocateFixed', 'MessageSquareQuote', 'ListMusic', 'Calendar', 'Radio', 'Heart', 'ChartNoAxesColumn', 'GripVertical', 'RefreshCw', 'Compass', 'FolderCog', 'Monitor', 'Car', 'ArrowUpDown', 'LayoutGrid', 'List', 'Captions', 'Search', 'SlidersHorizontal', 'Settings', 'Blocks', 'Plug', 'FileText', 'History', 'ShieldCheck', 'Clock', 'Smartphone', 'ChevronUp', 'ChevronDown', 'ChevronRight']);
+const names = new Set(['Layers', 'Shuffle', 'CircleCheck', 'LocateFixed', 'MessageSquareQuote', 'ListMusic', 'ListPlus', 'ListChecks', 'ListFilter', 'FolderPlus', 'ChevronsUpDown', 'Pencil', 'Download', 'Upload', 'Copy', 'Trash2', 'Check', 'Plus', 'EllipsisVertical', 'CheckCircle2', 'AlertCircle', 'AlertTriangle', 'Image', 'Calendar', 'Radio', 'Heart', 'ChartNoAxesColumn', 'GripVertical', 'RefreshCw', 'Compass', 'FolderCog', 'Monitor', 'Car', 'ArrowUpDown', 'LayoutGrid', 'List', 'Captions', 'Search', 'SlidersHorizontal', 'Settings', 'Blocks', 'Plug', 'FileText', 'History', 'ShieldCheck', 'Clock', 'Smartphone', 'ChevronUp', 'ChevronDown', 'ChevronRight']);
 for (const file of files) {
     const ast = parse(fs.readFileSync(path.join(root, file), 'utf8'), { sourceType: 'module', plugins: ['typescript', 'jsx'] });
     for (const item of ast.program.body) if (item.type === 'ImportDeclaration' && item.source.value === 'lucide-react') {

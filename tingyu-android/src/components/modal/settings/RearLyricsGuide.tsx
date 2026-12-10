@@ -4,7 +4,7 @@ import { rearLyricsPlugin, type RearLyricsStatus } from '../../../services/rearL
 import RearLspGuide from './RearLspGuide';
 
 // src/components/modal/settings/RearLyricsGuide.tsx
-export default function RearLyricsGuide({backend='shizuku',diagnosticsOnly=false}:{backend?:'lsp'|'shizuku';diagnosticsOnly?:boolean}={}) {
+export default function RearLyricsGuide({backend='shizuku',diagnosticsOnly=false}:{backend?:'lsp'|'shizuku'|'theme';diagnosticsOnly?:boolean}={}) {
     const { t } = useTranslation();
     const [diagnostics, setDiagnostics] = useState('');
     const [status, setStatus] = useState<RearLyricsStatus | null>(null);
@@ -40,18 +40,18 @@ export default function RearLyricsGuide({backend='shizuku',diagnosticsOnly=false
     };
     useEffect(()=>{if(diagnosticsOnly)void loadDiagnostics();},[diagnosticsOnly]);
     return <article className="ty-rear-guide" data-settings-style='{"gap":16}' data-settings-layout="column">
-        {!diagnosticsOnly&&(backend==='lsp'?<RearLspGuide/>:<aside className="ty-settings-card" data-settings-style='{"border":true,"radius":14,"padding":[16,16,16,16],"gap":12}' data-settings-layout="card"><h2 data-settings-style='{"font":20,"weight":600}' data-settings-layout="wrap">{t('rearControl.authorizationGuide')}</h2><ol className="list-decimal pl-5 space-y-2" data-settings-style='{"gap":8,"padding":[20,0,0,0]}' data-settings-layout="column" data-settings-list="ordered">{['serviceStep','permissionStep','startStep'].map(key=><li key={key} data-settings-layout="column">{t(`rearControl.${key}`)}</li>)}</ol><p data-settings-layout="wrap">{t('rearControl.lockedBrief')}</p></aside>)}
-        {!diagnosticsOnly&&['requirements', 'synchronization', 'recovery', 'troubleshooting'].map(topic => <div className="ty-settings-card" key={topic} data-settings-style='{"border":true,"radius":14,"padding":[16,16,16,16],"gap":12}' data-settings-layout="card">
+        {!diagnosticsOnly&&(backend==='theme'?<section data-settings-layout="column"><h2 data-settings-layout="wrap">{t('rearTheme.guide')}</h2>{['guideBackup','guideExport','guideReplace','guideVerify','guideRestore'].map(key=><p key={key} data-settings-layout="wrap">{t('rearTheme.'+key)}</p>)}</section>:backend==='lsp'?<RearLspGuide/>:<aside className="ty-settings-card" data-settings-style='{"border":true,"radius":14,"padding":[16,16,16,16],"gap":12}' data-settings-layout="card"><h2 data-settings-style='{"font":20,"weight":600}' data-settings-layout="wrap">{t('rearControl.authorizationGuide')}</h2><ol className="list-decimal pl-5 space-y-2" data-settings-style='{"gap":8,"padding":[20,0,0,0]}' data-settings-layout="column" data-settings-list="ordered">{['serviceStep','permissionStep','startStep'].map(key=><li key={key} data-settings-layout="column">{t(`rearControl.${key}`)}</li>)}</ol><p data-settings-layout="wrap">{t('rearControl.lockedBrief')}</p></aside>)}
+        {!diagnosticsOnly&&backend!=='theme'&&['requirements', 'synchronization', 'recovery', 'troubleshooting'].map(topic => <div className="ty-settings-card" key={topic} data-settings-style='{"border":true,"radius":14,"padding":[16,16,16,16],"gap":12}' data-settings-layout="card">
             <h2 data-settings-style='{"font":20,"weight":600}' data-settings-layout="wrap">{t(`mobileSettings.guide.${topic}Title`)}</h2><p data-settings-layout="wrap">{t(`mobileSettings.guide.${topic}`)}</p>
         </div>)}
-        {!diagnosticsOnly&&<details data-settings-layout="column"><summary data-settings-layout="column">{t('rearBridge.help')}</summary><p data-settings-layout="wrap">{t('rearBridge.behavior')}</p><p data-settings-layout="wrap">{t('rearBridge.lyricInfo')}</p></details>}
+        {!diagnosticsOnly&&backend!=='theme'&&<details data-settings-layout="column"><summary data-settings-layout="column">{t('rearBridge.help')}</summary><p data-settings-layout="wrap">{t('rearBridge.behavior')}</p><p data-settings-layout="wrap">{t('rearBridge.lyricInfo')}</p></details>}
         {diagnosticsOnly&&<><section className="ty-settings-card" data-settings-layout="card" data-settings-style='{"gap":12,"border":true,"radius":14,"padding":[16,16,16,16]}'>
             <h2 data-settings-layout="column" data-settings-style='{"font":14,"weight":600}'>{t('rearControl.status')}</h2>
             <p data-settings-layout="column" data-settings-style='{"font":13,"tone":"muted"}'>
                 {busy ? t('mobileSettings.rearState.detecting') : status
                     ? (status.backendMode === 'lsp' ? 'LSP · ' + t(typeof status.lspConnected === 'boolean' ? (status.lspConnected ? 'rearControl.connected' : 'rearControl.disconnected') : 'mobileSettings.diagnosticsUnavailable')
                         : status.backendMode === 'shizuku' ? 'Shizuku · ' + t(typeof status.shizukuAvailable === 'boolean' ? (status.shizukuAvailable ? 'rearControl.serviceStarted' : 'rearControl.serviceStopped') : 'mobileSettings.diagnosticsUnavailable')
-                        : t('mobileSettings.diagnosticsUnavailable'))
+                        : status.backendMode==='theme' ? t('rearTheme.mode')+' · '+status.message : t('mobileSettings.diagnosticsUnavailable'))
                     : t('mobileSettings.diagnosticsUnavailable')}
             </p>
             {typeof status?.enabled === 'boolean' && <p data-settings-layout="column" data-settings-style='{"font":12,"tone":"muted"}'>

@@ -17,13 +17,28 @@ public class ResourceCachePolicyTest {
             assertEquals(1,urgent); assertEquals(10,soon); assertEquals(size-11,rest);
         }
     }
-    @Test public void albumArtworkIdentityIgnoresOnlyKnownCdnSizes() {
-        assertEquals(ResourceCachePolicy.artworkIdentity("https://y.gtimg.cn/music/photo_new/T002R300x300M000abc.jpg"),
+    @Test public void artworkCacheSeparatesSizesAndPreservesOpaqueUrls() {
+        assertNotEquals(ResourceCachePolicy.artworkIdentity("https://y.gtimg.cn/music/photo_new/T002R300x300M000abc.jpg"),
             ResourceCachePolicy.artworkIdentity("https://y.gtimg.cn/music/photo_new/T002R800x800M000abc.jpg"));
         assertNotEquals(ResourceCachePolicy.artworkIdentity("https://example.org/cover?id=1"),
             ResourceCachePolicy.artworkIdentity("https://example.org/cover?id=2"));
         assertNotEquals(ResourceCachePolicy.artworkIdentity("https://p1.music.126.net/album1.jpg"),
             ResourceCachePolicy.artworkIdentity("https://p2.music.126.net/album2.jpg"));
+    }
+    @Test public void coverRenditionsAreChosenOnlyForVerifiedCleanCdnUrls() {
+        String qq="https://y.gtimg.cn/music/photo_new/T002R300x300M000abc.jpg";
+        assertEquals(qq.replace("300x300","800x800"),ResourceCachePolicy.sizedArtworkUrl(qq,720));
+        assertEquals(qq.replace("R300x300",""),ResourceCachePolicy.sizedArtworkUrl(qq,1440));
+        assertEquals(qq+"?sig=abc",ResourceCachePolicy.sizedArtworkUrl(qq+"?sig=abc",1440));
+        String n="https://p2.music.126.net/hash/1.jpg?param=300y300";
+        assertEquals(n.replace("300y300","800y800"),ResourceCachePolicy.sizedArtworkUrl(n,640));
+        assertEquals(n+"&tk=x",ResourceCachePolicy.sizedArtworkUrl(n+"&tk=x",1440));
+        assertEquals(n,ResourceCachePolicy.artworkDownloadUrl(n));
+        String k="https://c1.kgimg.com/stdmusic/300/abc.jpg";
+        assertEquals(k.replace("/300/","/1024/"),ResourceCachePolicy.sizedArtworkUrl(k,930));
+        String w="https://img1.kuwo.cn/star/albumcover/500/xyz.jpg";
+        assertEquals(w.replace("/500/","/240/"),ResourceCachePolicy.sizedArtworkUrl(w,150));
+        assertEquals("https://other.test/500x500/xx?param=x",ResourceCachePolicy.sizedArtworkUrl("https://other.test/500x500/xx?param=x",1080));
     }
     @Test public void loginAndFilesAreNeverArtworkProxyTargets() {
         assertFalse(ResourceCachePolicy.sharedArtworkUrl("https://y.qq.com/portal/profile.html"));

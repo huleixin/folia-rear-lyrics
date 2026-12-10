@@ -1,6 +1,6 @@
 import { getFoliaNative } from '../../platform/foliaNative';
 import { isAndroidNativeRuntime } from '../../utils/platform';
-import { parseLxScript } from './contract';
+import { LX_MAX_SCRIPT_BYTES, parseLxScript } from './contract';
 
 // src/services/lxSource/importFile.ts
 const native = getFoliaNative<{pickLxSourceFile(): Promise<{cancelled?: boolean; name?: string; text?: string}>}>();
@@ -44,6 +44,6 @@ export async function pickLxScript(options?: PickLxScriptOptions) {
     if (!file) return null;
     options?.onPicked?.();
     if (!file.name.toLowerCase().endsWith('.js')) throw new Error('请选择 .js 音源文件');
-    if (file.size > 1048576) throw new Error('音源脚本不能超过 1 MB');
+    if (file.size > LX_MAX_SCRIPT_BYTES) throw new Error('音源脚本不能超过 5 MiB');
     return parseLxScript(await file.text());
 }

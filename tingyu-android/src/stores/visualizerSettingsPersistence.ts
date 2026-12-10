@@ -28,6 +28,7 @@ import { resolveDioramaMoteCircumference, resolveDioramaMoteRadial } from '../co
 import { parseVisualizerFrameRate, VISUALIZER_FRAME_RATE_STORAGE_KEY } from '../utils/frameRateLimiter';
 import { sanitizeUrlBackgroundList } from '../utils/urlBackground';
 import { normalizeLumiereTuning } from '../utils/lumiereTuning';
+import { normalizeMonetImageFramings } from '../components/visualizer/backgrounds/monet/monetImageFraming';
 
 export const VISUALIZER_OPACITY_STORAGE_KEY = 'visualizer_opacity';
 
@@ -844,6 +845,7 @@ export const resolveStoredMonetBackgroundTuning = (parsed: StoredMonetBackground
         DEFAULT_MONET_BACKGROUND_TUNING.backgroundDriftStrength,
     ),
     backgroundStreaksEnabled: parsed.backgroundStreaksEnabled ?? DEFAULT_MONET_BACKGROUND_TUNING.backgroundStreaksEnabled,
+    ...(parsed.customImageFraming != null && { customImageFraming: normalizeMonetImageFramings(parsed.customImageFraming) }),
 });
 
 export const resolveNomandBackgroundSource = (value: NomandBackgroundSource | undefined): NomandBackgroundSource => (

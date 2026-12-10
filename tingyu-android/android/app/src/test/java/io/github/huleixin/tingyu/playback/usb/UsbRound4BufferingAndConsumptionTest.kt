@@ -69,7 +69,7 @@ import java.util.concurrent.atomic.AtomicLong
 class UsbRound4BufferingAndConsumptionTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private class ContinuousSimulatedUsbBridge(
+    internal class ContinuousSimulatedUsbBridge(
         private val bytesPerFrame: Int,
         private val usbSpeed: Int = 3, // HIGH speed -> 8000 pkts/s, 64 pkts/urb (~8ms/URB)
     ) : UsbNativeBridge {
@@ -80,6 +80,8 @@ class UsbRound4BufferingAndConsumptionTest {
         val silenceUrbsDuringPause = AtomicInteger(0)
         val nonZeroUrbsSeen = AtomicInteger(0)
         val firstAudioUrbLatch = CountDownLatch(1)
+        val firstCompletedAudioUrb = CountDownLatch(1)
+        private val audioSlots = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
         val reapedSinceResume = AtomicInteger(0)
         @Volatile var captureSilenceChecks = false
         @Volatile var canceled = false
@@ -112,6 +114,7 @@ class UsbRound4BufferingAndConsumptionTest {
                     if (captureSilenceChecks) silenceUrbsDuringPause.incrementAndGet()
                 } else {
                     nonZeroUrbsSeen.incrementAndGet()
+                    audioSlots.add(slot)
                     firstAudioUrbLatch.countDown()
                 }
                 synchronized(capturedOut) {
@@ -125,6 +128,7 @@ class UsbRound4BufferingAndConsumptionTest {
             if (canceled) return UsbNativeBridge.REAP_ERROR_TRANSIENT.toLong()
             Thread.sleep(2)
             val slot = nextSlot.getAndIncrement() % 4
+            if (audioSlots.remove(slot)) firstCompletedAudioUrb.countDown()
             reapedSinceResume.incrementAndGet()
             return UsbNativeBridge.reapResult(handle, slot)
         }
@@ -163,7 +167,7 @@ class UsbRound4BufferingAndConsumptionTest {
         fun rawCapturedSize(): Int = synchronized(capturedOut) { capturedOut.size() }
     }
 
-    private class RecordingFakeUsbAudioManager : UsbAudioManager {
+    internal class RecordingFakeUsbAudioManager : UsbAudioManager {
         override val devices = MutableStateFlow<List<UsbAudioDevice>>(emptyList())
         override val capabilities = MutableStateFlow<UsbDeviceCapabilities?>(null)
         override val controlState = MutableStateFlow<UsbControlState?>(null)
@@ -236,12 +240,12 @@ class UsbRound4BufferingAndConsumptionTest {
         override fun unregisterListener(listener: UsbDacPreferences.Listener) {}
     }
 
-    private fun mockDeviceAndSession(formats: List<UacStreamFormat>, uacVersion: Int = 2): UsbAudioSession {
+    private fun mockDeviceAndSession(formats: List<UacStreamFormat>, uacVersion: Int = 2, atx: Boolean = false): UsbAudioSession {
         val readerType = Class.forName("android.hardware.usb.IUsbSerialReader")
         val reader = Proxy.newProxyInstance(readerType.classLoader, arrayOf(readerType)) { _, _, _ -> null }
         val ctor = UsbDevice::class.java.declaredConstructors.first { it.parameterCount == 16 }.apply { isAccessible = true }
         val dev = ctor.newInstance(
-            "/dev/bus/usb/001/009", 0x3302, 0x3347, 1, 0, 0, "NICEHCK", "NICEHCK NK1 MAX", "1.0",
+            "/dev/bus/usb/001/009", if (atx) 0x0a12 else 0x3302, if (atx) 0x4007 else 0x3347, 1, 0, 0, "NICEHCK", "NICEHCK NK1 MAX", "1.0",
             emptyArray<android.hardware.usb.UsbConfiguration>(), reader, true, false, false, false, false,
         ) as UsbDevice
         val iface = android.hardware.usb.UsbInterface::class.java.getDeclaredConstructor(
@@ -252,10 +256,10 @@ class UsbRound4BufferingAndConsumptionTest {
             .getDeclaredConstructor(UsbDevice::class.java)
             .newInstance(dev)
         val topology = UacPlaybackTopology(
-            uacVersion,
+            1,
             0,
             1,
-            1,
+            uacVersion,
             -1,
             2,
             -1,
@@ -295,6 +299,142 @@ class UsbRound4BufferingAndConsumptionTest {
     // -------------------------------------------------------------------------
     // 1. Transient STATE_BUFFERING pause keeps stream warm with 0 handle churn
     // -------------------------------------------------------------------------
+
+    @Test
+    fun routingWrites16Packed24Then16AndReapsAudioForEachTrack() = verifyPcmTransfers(atx = false)
+
+    @Test
+    fun atx001Writes16And24BitSourcesOverPacked24() = verifyPcmTransfers(atx = true)
+
+    @Test
+    fun atx001KeepsNative16ForOtherRatesOrInsufficient24BitBandwidth() {
+        val rates = listOf(44100, 48000)
+        val native = UacStreamFormat(2, 16, 2, -1, 2, 200, sampleRates = rates)
+        for ((rate, packetBytes) in listOf(48000 to 300, 44100 to 128)) {
+            val wide = UacStreamFormat(1, 24, 3, -1, 1, packetBytes, sampleRates = rates)
+            val session = mockDeviceAndSession(listOf(native, wide), uacVersion = 1, atx = true)
+            val driver = RecordingFakeUsbAudioManager()
+            val provider = UsbAudioOutputProvider(driver, session, testPrefs(), usbSpeed = 2)
+            val format = Format.Builder().setSampleMimeType("audio/raw").setChannelCount(2)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT).setSampleRate(rate).build()
+            val config = provider.getOutputConfig(AudioOutputProvider.FormatConfig.Builder(format).build())
+            val output = provider.getAudioOutput(config)
+            try {
+                val route = driver.playbackRoute.value as UsbAudioManager.PlaybackRoute.Direct
+                assertEquals("rate=$rate packetBytes=$packetBytes", 16, route.bitDepth)
+            } finally {
+                output.release()
+            }
+        }
+    }
+
+    @Test
+    fun atxRestartRunsOncePerClosedStreamAndRetriesAnIncompleteSelection() {
+        val format = UacStreamFormat(1, 24, 3, -1, 2, 576, sampleRates = listOf(44100))
+        val session = mockDeviceAndSession(listOf(format), uacVersion = 1, atx = true)
+        val provider = UsbAudioOutputProvider(RecordingFakeUsbAudioManager(), session, testPrefs(), usbSpeed = 2)
+        val pcm = Format.Builder().setSampleMimeType("audio/raw").setChannelCount(2)
+            .setPcmEncoding(C.ENCODING_PCM_24BIT).setSampleRate(44100).build()
+        val config = provider.getOutputConfig(AudioOutputProvider.FormatConfig.Builder(pcm).build())
+        val output = provider.getAudioOutput(config) as UsbAudioOutput
+        val engine = org.robolectric.util.ReflectionHelpers.getField<UsbIsoStreamEngine>(output, "streamEngine")
+        try {
+            assertTrue(session.prepareAtxRestart { error("cold start") })
+            repeat(4) {
+                assertTrue(session.attachIsoStream(engine))
+                assertFalse(session.prepareAtxRestart({ error("muting running stream") }) { error("running stream") })
+                session.detachIsoStream(engine)
+                assertFalse(session.prepareAtxRestart { false })
+                assertTrue(session.needsInterfaceRestart)
+                assertTrue(session.prepareAtxRestart { true })
+                assertFalse(session.needsInterfaceRestart)
+            }
+        } finally {
+            output.release()
+        }
+    }
+
+    private fun verifyPcmTransfers(atx: Boolean) {
+        val formats = listOf(2,3).map { width ->
+            UacStreamFormat(width, width * 8, width, -1, 1, 300, syncType = SyncType.SYNCHRONOUS, bInterval = 1, sampleRates = listOf(44100))
+        }
+        val session = mockDeviceAndSession(formats, uacVersion = if (atx) 1 else 2, atx = atx)
+        val driver = RecordingFakeUsbAudioManager()
+        val provider = UsbAudioOutputProvider(driver, session, testPrefs(), usbSpeed = 3)
+        val bridges = mutableListOf<ContinuousSimulatedUsbBridge>()
+        val simulated = object : AudioOutputProvider by provider {
+            override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
+                val output = provider.getAudioOutput(config) as UsbAudioOutput
+                val width = (driver.playbackRoute.value as UsbAudioManager.PlaybackRoute.Direct).bitDepth!! / 8
+                val bridge = ContinuousSimulatedUsbBridge(width * 2)
+                bridges.add(bridge)
+                val engine = org.robolectric.util.ReflectionHelpers.getField<UsbIsoStreamEngine>(output, "streamEngine")
+                org.robolectric.util.ReflectionHelpers.setField(engine, "nativeBridge", bridge)
+                org.robolectric.util.ReflectionHelpers.setField(engine, "fileDescriptorOverride", 77)
+                return output.also {
+                    check(it.onActivationAttemptFinished(succeeded = true, holdSilence = true))
+                    it.onSettleFinished(settled = true)
+                }
+            }
+        }
+        val usb = UsbPcmAudioSink.Builder(context).setAudioOutputProvider(simulated).build()
+        val manager = object : UsbAudioManager by driver {
+            override fun resolveActiveSink(trigger: Boolean): AudioSink = usb
+        }
+        val routing = org.ostrichbat2k.usbdac.streaming.RoutingAudioSink(manager,
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).build(), preferDecodedPcm = { true })
+        try {
+            val flac = Format.Builder().setSampleMimeType("audio/flac").setPcmEncoding(C.ENCODING_PCM_24BIT)
+                .setChannelCount(2).setSampleRate(44100).build()
+            assertFalse(routing.supportsFormat(flac))
+            assertEquals(AudioOutputProvider.FORMAT_UNSUPPORTED,
+                provider.getFormatSupport(AudioOutputProvider.FormatConfig.Builder(flac).build()).supportLevel)
+            val sequence = listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_16BIT,
+                C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_16BIT)
+            for ((i, encoding) in sequence.withIndex()) {
+                val width = if (encoding == C.ENCODING_PCM_16BIT) 2 else 3
+                val format = flac.buildUpon().setSampleMimeType("audio/raw").setPcmEncoding(encoding).build()
+                routing.configure(format, 0, null)
+                routing.play()
+                val pcm = pcmBytes(2048,width,2,seedOffset = i * 1000 + 1)
+                if (atx) for (j in width - 1 until pcm.size step 2 * width) pcm[j] = (pcm[j].toInt() or 128).toByte()
+                val expected = if (atx && width == 2) ByteArray(pcm.size / 2 * 3).apply {
+                    for (sample in 0 until pcm.size / 2) {
+                        this[sample * 3 + 1] = pcm[sample * 2]
+                        this[sample * 3 + 2] = pcm[sample * 2 + 1]
+                    }
+                } else pcm
+                val outputWidth = if (atx) 3 else width
+                val buffer = if (encoding == C.ENCODING_PCM_FLOAT) {
+                    ByteBuffer.allocate(pcm.size / 3 * 4).order(ByteOrder.LITTLE_ENDIAN).apply {
+                        for (j in pcm.indices step 3) {
+                            val value = (pcm[j + 2].toInt() shl 16) or
+                                ((pcm[j + 1].toInt() and 255) shl 8) or (pcm[j].toInt() and 255)
+                            putFloat(value / 8388608f)
+                        }
+                        flip()
+                    }
+                } else ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (!routing.handleBuffer(buffer,i * 50000L,1)) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(2)
+                }
+                val bridge = bridges[i]
+                assertTrue("track $i must reap a submitted audio slot",bridge.firstCompletedAudioUrb.await(2,TimeUnit.SECONDS))
+                assertEquals(outputWidth * 8,(driver.playbackRoute.value as UsbAudioManager.PlaybackRoute.Direct).bitDepth)
+                // The transport intentionally fades the first/last 32 frames at a silence boundary.
+                val start = org.ostrichbat2k.usbdac.UsbAudioTuning.UNDERRUN_FADE_FRAMES * outputWidth * 2
+                val end = expected.size - start
+                while (bridge.capturedNonZeroFrames().size < end) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(2)
+                }
+                assertArrayEquals("track $i, PCM encoding $encoding", expected.copyOfRange(start, end),
+                    bridge.capturedNonZeroFrames().copyOfRange(start, end))
+            }
+        } finally { routing.release() }
+    }
 
     @Test
     fun transientBufferingPause_retainsWarmUsbStreamAndResumesZeroHandleChurn() {

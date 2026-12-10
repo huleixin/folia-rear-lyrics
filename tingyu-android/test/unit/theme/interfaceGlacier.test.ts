@@ -37,7 +37,7 @@ it('synchronous startup '+[style,mode,system].join('/'),()=>{
     });
     const resolved=resolveInterfaceTheme(style),light=mode==='light'||mode==='system'&&system;
     expect(dataset).toMatchObject({interfaceTheme:resolved,launchLight:String(light)});
-    expect(vars['--ty-launch-bg']).toBe('#'+interfaceThemes[resolved][light?'light':'dark'].native.launch.hex.slice(2));
+    expect(vars['--ty-launch-bg']).toBe('#'+interfaceThemes[resolved==='custom'?'glacier':resolved][light?'light':'dark'].native.launch.hex.slice(2));
 });
 it('blocked startup storage uses the safe classic dark first frame',()=>{
     const vars:Record<string,string>={};

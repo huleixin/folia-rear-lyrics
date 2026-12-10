@@ -3,6 +3,8 @@ import { PlayerState, type SongResult } from '../../types';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { useDiscoveryPreferences } from './preferences';
+import { groupMusicSources } from '../musicIdentity';
+import { isSongKnownStaticallyUnplayable } from './accountFilter';
 import { mixRoaming, type RoamingMode } from './ranking';
 
 export const ROAM_INITIAL_TARGET = 20;
@@ -14,11 +16,14 @@ export const ROAM_MAX_QUEUE_LENGTH = 120;
 export const ROAM_KEEP_HISTORY_TRACKS = 20;
 
 export type RoamingStatus = 'idle' | 'active' | 'replenishing' | 'error' | 'exhausted';
+export type DiscoverySessionKind = 'roaming' | 'heart';
 
 export interface DiscoveryRoamingState {
     active: boolean;
     mode: RoamingMode;
     status: RoamingStatus;
+    kind?: DiscoverySessionKind;
+    providerScope?: string;
     exhausted: boolean;
     remainingUpcoming: number;
     notice: string;
@@ -28,18 +33,23 @@ export type RoamingFetchMore = (context: {
     mode: RoamingMode;
     seenKeys: ReadonlySet<string>;
     round: number;
+    signal: AbortSignal;
 }) => Promise<SongResult[]>;
 
 export interface StartDiscoveryRoamingOptions {
+    kind?: DiscoverySessionKind;
     mode?: RoamingMode;
     fetchMore?: RoamingFetchMore;
     seed?: string;
+    providerScope?: string;
 }
 
 const DEFAULT_STATE: DiscoveryRoamingState = {
     active: false,
     mode: 'balanced',
     status: 'idle',
+    kind: undefined,
+    providerScope: undefined,
     exhausted: false,
     remainingUpcoming: 0,
     notice: '',
@@ -59,13 +69,43 @@ let activeSeed = '';
 let sessionGeneration = 0;
 let replenishRound = 0;
 let appending = false;
-let fetchingMore = false;
+let fetchTask: Promise<void> | undefined;
+let request: AbortController | undefined;
+let emptyRounds = 0;
+let played: SongResult[] = [];
+const recentlyPlayed = new Map<string, { song: SongResult; at: number }>();
+
+function rememberPlayed(song: SongResult) {
+    const key = getPlaybackSongKey(song);
+    if (played.length && getPlaybackSongKey(played.at(-1)!) === key) return;
+    played.push(song);
+    if (played.length > 600) played.shift();
+    recentlyPlayed.delete(key);
+    recentlyPlayed.set(key, { song, at: Date.now() });
+    while (recentlyPlayed.size > 80) recentlyPlayed.delete(recentlyPlayed.keys().next().value!);
+}
+
+function cancelRefill() {
+    request?.abort();
+    request = undefined;
+    fetchTask = undefined;
+    emptyRounds = 0;
+}
+
+export function isDiscoveryRoamingActive() {
+    return useDiscoveryRoaming.getState().active;
+}
+
+export function isRoamingSessionForScope(state: DiscoveryRoamingState, providerScope?: string) {
+    return state.active && state.kind === 'roaming' && state.providerScope === providerScope;
+}
+
 let nextRetryAt = 0;
 let consecutiveErrors = 0;
 
 function isBlockedOrFailed(song: SongResult): boolean {
     const key = getPlaybackSongKey(song);
-    if (failedKeys.has(key)) return true;
+    if (failedKeys.has(key) || isSongKnownStaticallyUnplayable(song)) return true;
     const prefs = useDiscoveryPreferences.getState().values;
     return Boolean(prefs[key]?.blocked);
 }
@@ -77,7 +117,11 @@ function dedupeFilterCandidates(songs: SongResult[], exclude: ReadonlySet<string
         if (!key || exclude.has(key) || isBlockedOrFailed(song) || map.has(key)) continue;
         map.set(key, song);
     }
-    return [...map.values()];
+    const prior = [...played, ...remainingPool.filter(song => exclude.has(getPlaybackSongKey(song))),
+        ...usePlaybackStore.getState().playQueue.filter(song => exclude.has(getPlaybackSongKey(song)))];
+    const priorKeys = new Set(prior.map(getPlaybackSongKey));
+    return groupMusicSources([...map.values(), ...prior]).flatMap(group =>
+        group.sources.some(song => priorKeys.has(getPlaybackSongKey(song))) ? [] : group.sources.slice(0, 1));
 }
 
 function trimPlayedHistoryIfNeeded(state: ReturnType<typeof usePlaybackStore.getState>, currentIndex: number) {
@@ -140,19 +184,35 @@ function commitAppendBatch(batch: SongResult[]) {
     });
 }
 
-async function triggerAsyncFetchAndReplenish(generation: number) {
-    if (fetchingMore || !activeFetchMore) return;
-    const now = Date.now();
-    if (now < nextRetryAt) return;
-    fetchingMore = true;
-    const mode = useDiscoveryRoaming.getState().mode;
-    useDiscoveryRoaming.setState({ status: 'replenishing', notice: '正在补充漫游歌曲…' });
+function triggerAsyncFetchAndReplenish(generation: number): Promise<void> | undefined {
+    if (fetchTask) return fetchTask;
+    if (!activeFetchMore || emptyRounds >= 3 || consecutiveErrors >= 3) return;
+    if (Date.now() < nextRetryAt) return;
+    const controller = new AbortController();
+    request = controller;
+    const load = activeFetchMore;
+    const task = Promise.resolve().then(() => runFetch(generation, controller.signal, load));
+    fetchTask = task;
+    void task.finally(() => {
+        if (fetchTask === task) {
+            fetchTask = undefined;
+            request = undefined;
+        }
+    });
+    return task;
+}
+
+async function runFetch(generation: number, signal: AbortSignal, load: RoamingFetchMore) {
+    if (signal.aborted) return;
+    const { mode, kind } = useDiscoveryRoaming.getState();
+    useDiscoveryRoaming.setState({ status: 'replenishing', notice: kind === 'heart' ? '正在补充推荐歌曲…' : '正在补充漫游歌曲…' });
     try {
         replenishRound += 1;
-        const fetched = await activeFetchMore({
+        const fetched = await load({
             mode,
             seenKeys: new Set(seenKeys),
-            round: replenishRound,
+            round: replenishRound - 1,
+            signal,
         });
         if (generation !== sessionGeneration || !useDiscoveryRoaming.getState().active) return;
 
@@ -165,6 +225,7 @@ async function triggerAsyncFetchAndReplenish(generation: number) {
         const freshUnique = dedupeFilterCandidates(fetched, exclude);
 
         if (freshUnique.length) {
+            emptyRounds = 0;
             const prefs = useDiscoveryPreferences.getState().values;
             const mixed = mixRoaming(
                 freshUnique,
@@ -188,10 +249,12 @@ async function triggerAsyncFetchAndReplenish(generation: number) {
         }
 
         if (!remainingPool.length) {
+            emptyRounds += 1;
+            nextRetryAt = Date.now() + 8_000;
             useDiscoveryRoaming.setState({
                 status: 'exhausted',
                 exhausted: true,
-                notice: '当前曲库已全部漫游完毕',
+                notice: '当前来源暂无新的推荐歌曲',
             });
         } else {
             useDiscoveryRoaming.setState({ status: 'active', exhausted: false, notice: '' });
@@ -203,10 +266,8 @@ async function triggerAsyncFetchAndReplenish(generation: number) {
         nextRetryAt = Date.now() + backoffMs;
         useDiscoveryRoaming.setState({
             status: 'error',
-            notice: '网络波动，稍后自动重试补充歌曲',
+            notice: '暂时无法获取推荐歌曲，请稍后重试',
         });
-    } finally {
-        fetchingMore = false;
     }
 }
 
@@ -225,6 +286,7 @@ function evaluateQueueAndReplenish(forceCheck = false) {
     const index = state.playQueue.findIndex(song => getPlaybackSongKey(song) === key);
     if (index < 0) return;
 
+    if (state.playerState === PlayerState.PLAYING) rememberPlayed(state.currentSong);
     const remainingUpcoming = Math.max(0, state.playQueue.length - 1 - index);
     if (roamState.remainingUpcoming !== remainingUpcoming) {
         useDiscoveryRoaming.setState({ remainingUpcoming });
@@ -245,7 +307,7 @@ function evaluateQueueAndReplenish(forceCheck = false) {
     if (batch.length) {
         commitAppendBatch(batch);
         // Proactively top up candidate pool in background if it's getting low
-        if (remainingPool.length < ROAM_REPLENISH_BATCH_MIN && activeFetchMore && !fetchingMore) {
+        if (remainingPool.length < ROAM_REPLENISH_BATCH_MIN && activeFetchMore && !fetchTask) {
             void triggerAsyncFetchAndReplenish(sessionGeneration);
         }
         return;
@@ -257,7 +319,7 @@ function evaluateQueueAndReplenish(forceCheck = false) {
         useDiscoveryRoaming.setState({
             status: 'exhausted',
             exhausted: true,
-            notice: '当前曲库已全部漫游完毕',
+            notice: roamState.kind === 'heart' ? '当前曲库暂无新的推荐歌曲' : '当前曲库已全部漫游完毕',
         });
     }
 }
@@ -269,7 +331,19 @@ export function startDiscoveryRoaming(
     append?: (songs: SongResult[]) => void,
     options: StartDiscoveryRoamingOptions = {},
 ) {
-    const unique = dedupeFilterCandidates(candidates);
+    played = [];
+    failedKeys.clear();
+    const recent = [...recentlyPlayed.values()].filter(item => Date.now() - item.at < 6 * 3600_000).map(item => item.song);
+    const recentKeys = new Set(recent.map(getPlaybackSongKey));
+    const eligible = candidates.filter(song => !isBlockedOrFailed(song));
+    const eligibleKeys = new Set(eligible.map(getPlaybackSongKey));
+    const unique = groupMusicSources([...eligible, ...recent])
+        .flatMap(group => {
+            const song = group.sources.find(song => eligibleKeys.has(getPlaybackSongKey(song)));
+            return song ? [{ song, recent: group.sources.some(item => recentKeys.has(getPlaybackSongKey(item))) }] : [];
+        })
+        .sort((a, b) => Number(a.recent) - Number(b.recent))
+        .map(item => item.song);
     if (!unique.length) return;
 
     if (!useDiscoveryRoaming.getState().active) {
@@ -278,7 +352,7 @@ export function startDiscoveryRoaming(
     stop?.();
     sessionGeneration += 1;
     replenishRound = 0;
-    fetchingMore = false;
+    cancelRefill();
     nextRetryAt = 0;
     consecutiveErrors = 0;
 
@@ -294,6 +368,8 @@ export function startDiscoveryRoaming(
 
     useDiscoveryRoaming.setState({
         active: true,
+        kind: options.kind ?? 'roaming',
+        providerScope: options.providerScope,
         mode,
         status: 'active',
         exhausted: false,
@@ -301,6 +377,7 @@ export function startDiscoveryRoaming(
         notice: '',
     });
 
+    const queuedBeforeStart = usePlaybackStore.getState().playQueue;
     play(initial[0], initial);
 
     const onWakeOrTrack = () => evaluateQueueAndReplenish(true);
@@ -309,7 +386,13 @@ export function startDiscoveryRoaming(
             evaluateQueueAndReplenish(true);
         }
     };
-    const unsubscribeStore = usePlaybackStore.subscribe(() => evaluateQueueAndReplenish(false));
+    const unsubscribeStore = usePlaybackStore.subscribe((state, prev) => {
+        if (state.isFmMode && !prev.isFmMode) { endDiscoveryRoaming(false); return; }
+        if (state.playQueue === queuedBeforeStart && state.currentSong && !owned.has(getPlaybackSongKey(state.currentSong))) return;
+        if (state.currentSong !== prev.currentSong || state.playQueue !== prev.playQueue || state.playerState !== prev.playerState) {
+            evaluateQueueAndReplenish(false);
+        }
+    });
     if (typeof window !== 'undefined') {
         window.addEventListener('tingyu-native-queue-track', onWakeOrTrack);
     }
@@ -327,25 +410,22 @@ export function startDiscoveryRoaming(
         }
     };
 
-    if (initial.length <= ROAM_REPLENISH_THRESHOLD && activeFetchMore) {
-        void triggerAsyncFetchAndReplenish(sessionGeneration);
-    }
+    if (usePlaybackStore.getState().playQueue !== queuedBeforeStart) evaluateQueueAndReplenish();
 }
 
 /**
  * Switch roaming mode directly without exiting roaming or interrupting the current song.
  * Replaces upcoming unplayed tracks with the newly mixed batch for the target mode.
  */
-export function switchRoamingMode(mode: RoamingMode, extraCandidates: SongResult[] = []): boolean {
-    const roamState = useDiscoveryRoaming.getState();
-    if (!roamState.active) return false;
+export function switchRoamingMode(mode: RoamingMode, extraCandidates: SongResult[] = [], providerScope?: string): boolean {
+    if (!isRoamingSessionForScope(useDiscoveryRoaming.getState(), providerScope)) return false;
 
     const state = usePlaybackStore.getState();
     const currentSong = state.currentSong;
     if (!currentSong) return false;
 
     sessionGeneration += 1;
-    fetchingMore = false;
+    cancelRefill();
     nextRetryAt = 0;
     consecutiveErrors = 0;
 
@@ -353,7 +433,7 @@ export function switchRoamingMode(mode: RoamingMode, extraCandidates: SongResult
     const currentIndex = state.playQueue.findIndex(song => getPlaybackSongKey(song) === currentKey);
     const historyAndCurrent = currentIndex >= 0 ? state.playQueue.slice(0, currentIndex + 1) : [currentSong];
     const oldUpcoming = currentIndex >= 0 ? state.playQueue.slice(currentIndex + 1) : [];
-    const historyKeys = new Set(historyAndCurrent.map(getPlaybackSongKey));
+    const historyKeys = new Set([...historyAndCurrent, ...played].map(getPlaybackSongKey));
 
     const combinedPool = dedupeFilterCandidates(
         [...oldUpcoming, ...remainingPool, ...extraCandidates],
@@ -399,6 +479,17 @@ export function switchRoamingMode(mode: RoamingMode, extraCandidates: SongResult
     return true;
 }
 
+export async function ensureDiscoveryRoamingNext(retry = false) {
+    if (!isDiscoveryRoamingActive()) return;
+    if (retry && !fetchTask) {
+        emptyRounds = 0;
+        consecutiveErrors = 0;
+        nextRetryAt = 0;
+    }
+    evaluateQueueAndReplenish(true);
+    await fetchTask;
+}
+
 export function markRoamingSongFailed(song: SongResult) {
     const key = getPlaybackSongKey(song);
     if (key) failedKeys.add(key);
@@ -406,7 +497,7 @@ export function markRoamingSongFailed(song: SongResult) {
 
 export function endDiscoveryRoaming(restore = true) {
     sessionGeneration += 1;
-    fetchingMore = false;
+    cancelRefill();
     stop?.();
     stop = undefined;
     if (restore && useDiscoveryRoaming.getState().active) {
@@ -422,6 +513,7 @@ export function endDiscoveryRoaming(restore = true) {
     owned.clear();
     seenKeys.clear();
     failedKeys.clear();
+    played = [];
     remainingPool = [];
     activeFetchMore = undefined;
     activeAppend = undefined;

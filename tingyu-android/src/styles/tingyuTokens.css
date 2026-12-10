@@ -1,7 +1,7 @@
 /* ============================================================================
  * TingYu Design Tokens — 语义化设计令牌（单一事实源）
  * ----------------------------------------------------------------------------
- * 规则（详见 docs/ui-system/DESIGN_SYSTEM.md）：
+ * 规则（详见 docs/ui-system/TINGYU_DESIGN_SYSTEM.md）：
  *  1. 新代码一律引用本文件的 var(--ty-*) 语义令牌，禁止再造新颜色/圆角/时长魔数。
  *  2. 深色值定义在 :root（听屿默认深色），浅色值在 html[data-interface-appearance='light'] 覆盖。
  *  3. 本文件是既有视觉的「收编」而非「重设计」：每个数值都取自 1.3.182 基线的真实值。
@@ -79,7 +79,9 @@
     --ty-duration-popup-exit: 160ms;
     --ty-ease-emphasized: cubic-bezier(.16, 1, .3, 1);
     /* Spring uses native/Motion clocks: stiffness 420, damping ratio .92 (JS damping 37.71). */
-    --ty-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);   /* 位移类通用 */
+    --ty-ease-standard: cubic-bezier(0.2, 0, 0, 1);       /* 页面级标准减速 */
+    --ty-ease-quick: cubic-bezier(0.2, 0.8, 0.2, 1);      /* 短距离控件 */
+    --ty-ease-soft: cubic-bezier(0.22, 1, 0.36, 1);       /* 大型共享转场 */
     --ty-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);      /* 进入（减速收尾） */
     --ty-ease-exit: cubic-bezier(0.42, 0, 0.74, 0.3);     /* 退出（加速离场） */
 

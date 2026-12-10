@@ -16,7 +16,7 @@ const settingsFiles = fs.readdirSync(SETTINGS_DIR)
 
 // Android-only leaf cards have no desktop table-of-contents entry. They were already
 // plain sections before the rear control center; keep testing every desktop section.
-const androidLeafCards = new Set(['RearLyricsGuide.tsx', 'GraphicsDiagnosticsSettings.tsx', 'InterfaceAppearanceSetting.tsx', 'SmartResourceCacheSettings.tsx', 'AndroidCategoryQuickAnchors.tsx']);
+const androidLeafCards = new Set(['RearLyricsGuide.tsx', 'GraphicsDiagnosticsSettings.tsx', 'InterfaceAppearanceSetting.tsx', 'SmartResourceCacheSettings.tsx', 'AndroidCategoryQuickAnchors.tsx', 'DockStyleSetting.tsx']);
 
 describe('settings section anchors', () => {
     it.each(settingsFiles.filter(file => !androidLeafCards.has(path.basename(file))).map(file => [path.basename(file), file]))('uses SettingsAnchor instead of a bare section in %s', (_name, file) => {
@@ -53,6 +53,7 @@ describe('settings section anchors', () => {
         const renderedOrder = [
             ['playbackStartup', '<MobilePlaybackStartupSetting'],
             ['queueSettings', 'anchorId="queueSettings"'],
+            ['sourceRelay', 'anchorId="sourceRelay"'],
             ['scrobbleSettings', 'anchorId="scrobbleSettings"'],
             ['transitionSettings', '<TransitionSettingsSection'],
             ['replayGainSettings', 'anchorId="replayGainSettings"'],

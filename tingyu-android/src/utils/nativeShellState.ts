@@ -1,7 +1,7 @@
 import { rearPageKey } from '../components/modal/settings/rearControlModel';
 import { resolveInitialSettingsSection } from '../components/modal/settings/navigation/settingsLastSection';
 import type { SettingsModalState } from '../stores/useSettingsModalStore';
-import { settingsCatalogKey } from '../components/modal/settings/navigation/settingsCatalogRoute';
+import { explicitLyricsSettingsKey, settingsAccountsParent, settingsCatalogKey, settingsDocumentDestinationKey, settingsDocumentScopes } from '../components/modal/settings/navigation/settingsCatalogRoute';
 
 // src/utils/nativeShellState.ts
 export function isTabletSettingsDualPane(): boolean {
@@ -20,6 +20,7 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
     if (!settings.isOpen) {
         return { settingsOwnsRoute: false, settingsIndex: false, pageTarget: '' };
     }
+    if (settings.initialSubview === 'lxSources') return {settingsOwnsRoute:true, settingsIndex:false, pageTarget:'settings:document:lxSources'};
     if (settings.catalogPage) {
         return { settingsOwnsRoute: true, settingsIndex: false, pageTarget: settingsCatalogKey(settings.catalogPage) };
     }
@@ -27,52 +28,15 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
     // 「音乐平台账号」在手机端或无设置上下文时为 WebView 覆盖层：底板保持来源页；
     // 平板分栏（dualPane=true）下在右侧设置容器内以原生详情页直接呈现。
     if (settings.initialSubview === 'accounts') {
-        const parent = settings.subviewBackStack?.at(-1);
-        if (parent?.catalogPage || parent?.catalogCategory || dualPane && (settings.returnToIndex || Boolean(parent))) {
-            return {
-                settingsOwnsRoute: true,
-                settingsIndex: false,
-                pageTarget: 'settings:document:accounts',
-            };
-        }
-        if (!parent) {
-            if (settings.returnToIndex) {
-                return {
-                    settingsOwnsRoute: true,
-                    settingsIndex: true,
-                    pageTarget: rearPageKey(settings.rearPage ?? 'index'),
-                };
-            }
-            // 从推荐页 / 资料库等非设置入口直达账号页时，保持原一级浏览路由在底板不变
-            return { settingsOwnsRoute: false, settingsIndex: false, pageTarget: '' };
-        }
-        const parentIsIndex = parent.initialTab === 'options' && !parent.initialSubview;
-        if (parentIsIndex) {
-            return {
-                settingsOwnsRoute: true,
-                settingsIndex: !parent.catalogPage,
-                pageTarget: parent.catalogPage ? settingsCatalogKey(parent.catalogPage) : rearPageKey(settings.rearPage ?? 'index'),
-            };
-        }
-        if (parent.initialSubview === 'discovery' || parent.initialSubview === 'search' || parent.initialSubview === 'localMusicScan') {
-            return {
-                settingsOwnsRoute: true,
-                settingsIndex: false,
-                pageTarget: `settings:document:${parent.initialSubview}`,
-            };
-        }
-        const sec = resolveInitialSettingsSection({
-            initialSubview: parent.initialSubview ?? null,
-            hasInitialAnchor: false,
-            isElectron: false,
-        });
-        return {
-            settingsOwnsRoute: true,
-            settingsIndex: false,
-            pageTarget: `settings:document:${parent.initialTab}:${sec}:`,
-        };
+        const stack = settings.subviewBackStack ?? [];
+        const parent = settingsAccountsParent(settings);
+        if (parent) return resolveSettingsOverlayBacking({...settings, ...parent, isOpen:true, subviewBackStack:stack.slice(0,-1)}, dualPane);
+        return settings.returnToIndex ? {settingsOwnsRoute:true,settingsIndex:true,pageTarget:'settings:index'}
+            : {settingsOwnsRoute:false,settingsIndex:false,pageTarget:''};
     }
 
+    const lyricsSettings = explicitLyricsSettingsKey(settings);
+    if (lyricsSettings) return { settingsOwnsRoute: true, settingsIndex: false, pageTarget: `settings:document:${lyricsSettings}` };
     const index = settings.initialTab === 'options'
         && !settings.initialSubview
         && !settings.initialAnchor
@@ -99,7 +63,8 @@ export function resolveSettingsOverlayBacking(settings: SettingsModalState, dual
     return {
         settingsOwnsRoute: true,
         settingsIndex: false,
-        pageTarget: `settings:document:${settings.initialTab}:${sec}:`,
+        pageTarget: `settings:document:${settingsDocumentDestinationKey(settings.initialTab, sec,
+            settingsDocumentScopes(settings.catalogScopes, settings.initialAnchor, true), settings.catalogFocusScope)}`,
     };
 }
 
@@ -114,7 +79,17 @@ export function nativeShellRoute(state: {
         selectedTab:state.libraryPage==='library'?1:0,
     };
 }
-export function nativeShellHasWebOverlay(nodes:Iterable<HTMLElement>) {
-    return [...nodes].some(node=>node.dataset.nativePage!=='true'
-        &&!node.querySelector('[data-native-page="true"]')&&node.dataset.nativeChromeOverlay!=='nonblocking');
+export function nativeShellWebOverlay(nodes: Iterable<HTMLElement>): 'none' | 'sheet' | 'blocking' {
+    let overlay: 'none' | 'sheet' = 'none';
+    for (const node of nodes) {
+        if (node.dataset.nativePage === 'true' || node.querySelector('[data-native-page="true"]') ||
+            node.dataset.nativeChromeOverlay === 'nonblocking') continue;
+        if (node.dataset.nativeChromeOverlay !== 'sheet') return 'blocking';
+        overlay = 'sheet';
+    }
+    return overlay;
+}
+
+export function nativeShellHasWebOverlay(nodes: Iterable<HTMLElement>) {
+    return nativeShellWebOverlay(nodes) !== 'none';
 }

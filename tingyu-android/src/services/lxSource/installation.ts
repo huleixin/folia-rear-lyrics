@@ -3,6 +3,7 @@ import { omni } from '../onlineMusic/omni';
 import { checkLxScript } from './management';
 import { classifyLx, noteLx, redactLx } from './diagnostics';
 import type { LxScript } from './contract';
+import { storeLxScriptCode } from './scriptFiles';
 
 // src/services/lxSource/installation.ts
 export type LxImportStage = 'consent' | 'picking' | 'reading' | 'downloading' | 'validating' | 'saving';
@@ -10,6 +11,7 @@ export interface InstallLxOptions {
     sourceKind?: 'file' | 'url' | 'update';
     signal?: AbortSignal;
     onStage?: (stage: LxImportStage) => void;
+    replaceId?: string;
 }
 export function isLxAbortError(error: unknown): boolean {
     if (!error || typeof error !== 'object') return false;
@@ -37,19 +39,28 @@ export async function installLxSource(
         if (options?.signal?.aborted) throw new DOMException('已取消导入', 'AbortError');
         assertLxImportPermit(permit);
         setStage(kind === 'url' ? 'downloading' : kind === 'update' ? 'reading' : 'picking');
-        const script = await load();
+        let script = await load();
         if (!script) {
             noteLx('import', 'import', `kind=${kind} stage=${stage} ms=${Date.now() - startedAt} result=cancelled`);
             return null;
         }
         if (options?.signal?.aborted) throw new DOMException('已取消导入', 'AbortError');
+        if(options?.replaceId){
+            const current=useLxSourceStore.getState().scripts.find(s=>s.id===options.replaceId);
+            if(!current)throw Error('待替换的音源已被删除');
+            script={...script,id:current.id,importUrl:current.importUrl};
+        }
         assertLxImportPermit(permit);
         setStage('validating');
         const result = await checkLxScript(script, permit, { signal: options?.signal });
         if (options?.signal?.aborted) throw new DOMException('已取消导入', 'AbortError');
         assertLxImportPermit(permit);
         setStage('saving');
-        const id = state.save({ ...script, capabilities: result.capabilities }, permit);
+        const codeRef = typeof indexedDB === 'undefined' ? undefined : await storeLxScriptCode(script.code);
+        if (options?.signal?.aborted) throw new DOMException('已取消导入', 'AbortError');
+        assertLxImportPermit(permit);
+        if(options?.replaceId&&!useLxSourceStore.getState().scripts.some(s=>s.id===options.replaceId))throw Error('待替换的音源已被删除');
+        const id = state.save({ ...script, importKind:kind==='update'?useLxSourceStore.getState().scripts.find(s=>s.id===script.id)?.importKind:kind, code: codeRef ? '' : script.code, codeRef, capabilities: result.capabilities }, permit);
         if (activate) omni.activateLxSource(id);
         noteLx('import', 'init', `kind=${kind} stage=done ms=${Date.now() - startedAt} result=success`);
         return result;

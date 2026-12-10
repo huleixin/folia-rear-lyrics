@@ -32,7 +32,7 @@ const VisualizerPresetGroup = <T,>({
             {label}
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label={label}
-            data-settings-layout="wrap" data-settings-style='{"gap":8}'>
+            data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}'>
             {options.map(option => {
                 const isActive = option.value === value;
 
@@ -42,9 +42,9 @@ const VisualizerPresetGroup = <T,>({
                         type="button"
                         aria-pressed={isActive}
                         onClick={() => onChange(option.value)}
-                        className="px-3 py-2 rounded-full text-sm transition-all border"
+                        className="min-w-0 flex-1 px-1 py-2 rounded-xl text-xs transition-colors"
                         data-settings-layout="row"
-                        data-settings-style='{"radius":64,"border":true,"font":14,"padding":[12,8,12,8],"center":true}'
+                        data-settings-style='{"radius":12,"tone":"choice","font":12,"padding":[4,8,4,8],"center":true,"minHeight":44}'
                         style={{
                             color: theme.primaryColor,
                             borderColor: isActive ? theme.accentColor : colorWithAlpha(theme.secondaryColor, isDaylight ? 0.18 : 0.14),

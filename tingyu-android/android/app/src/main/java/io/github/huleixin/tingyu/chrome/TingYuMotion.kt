@@ -17,6 +17,11 @@ import androidx.compose.animation.core.CubicBezierEasing
 // 并调整页面 Emphasized 曲线。原导航流动弹簧、舞台收起节奏不变。
 internal object TingYuMotion {
     // ---- Easing ----
+    val Soft = CubicBezierEasing(.22f, 1f, .36f, 1f)
+    val Standard = CubicBezierEasing(.2f, 0f, 0f, 1f)
+    val Quick = CubicBezierEasing(.2f, .8f, .2f, 1f)
+    const val MicroDamping = .9f
+    const val MicroStiffness = 1100f
 
     /** 标准转场曲线：PUSH/POP/TAB 页面进出场（原 ComposeChromeHost 内联值）。 */
     val Emphasized = CubicBezierEasing(.16f, 1f, .3f, 1f)
@@ -37,6 +42,8 @@ internal object TingYuMotion {
 
     /** 二级页推进/返回时长。 */
     const val PushMs = 240
+    /** 设置整页推进/返回，复用 TS TY_DURATION.slow / CSS --ty-duration-slow。 */
+    const val SettingsPageMs = 280
     /** 一级页签进入时长。 */
     const val TabInMs = 200
     /** 一级页签退出时长。 */

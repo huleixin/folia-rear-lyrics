@@ -32,6 +32,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import io.github.huleixin.tingyu.playback.usb.UsbExclusiveDiagnostics as D
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -97,6 +98,7 @@ internal class UsbDeviceDiscoveryImpl(
                         refresh()
                     }
                     UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                        D.deviceEvent(intentDevice(intent), "usb-device-detached", "success", "Device detached")
                         L.i("USB device detached: ${intentDevice(intent)?.deviceName}")
                         onDeviceDetached()
                         refresh()
@@ -113,6 +115,9 @@ internal class UsbDeviceDiscoveryImpl(
         val hasDeviceExtra = device != null
         val hasGrantedExtra = intent.hasExtra(UsbManager.EXTRA_PERMISSION_GRANTED)
         val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+        D.deviceEvent(device, "usb-permission-result", if (granted && device != null) "success" else "failed",
+            if (granted && device != null) "System permission granted" else "Permission denied, cancelled or missing device extra",
+            mapOf("granted" to granted, "hasDeviceExtra" to hasDeviceExtra, "hasGrantedExtra" to hasGrantedExtra))
         L.i(
             "USB permission result for ${device?.deviceName ?: "null"}: " +
                 "granted=$granted hasDeviceExtra=$hasDeviceExtra hasGrantedExtra=$hasGrantedExtra"
@@ -174,6 +179,7 @@ internal class UsbDeviceDiscoveryImpl(
 
     /** Requests permission to use [device]. The result arrives asynchronously via broadcast. */
     override fun requestPermission(device: UsbDevice) {
+        D.deviceEvent(device, "usb-permission-request", "started", fields = mapOf("granted" to usbManager.hasPermission(device)))
         io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
             category = "permission",
             level = "INFO",
@@ -193,7 +199,12 @@ internal class UsbDeviceDiscoveryImpl(
             PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         val permissionIntent = PendingIntent.getBroadcast(context, device.deviceId, explicitIntent, flags)
-        usbManager.requestPermission(device, permissionIntent)
+        try {
+            usbManager.requestPermission(device, permissionIntent)
+        } catch (error: RuntimeException) {
+            D.deviceEvent(device, "usb-permission-result", "failed", "${error.javaClass.simpleName}: ${error.message}")
+            throw error
+        }
     }
 
     internal fun refresh() {
@@ -203,6 +214,10 @@ internal class UsbDeviceDiscoveryImpl(
             }
 
         val newNames = found.map { it.displayName }.toSet()
+        for (audio in found) {
+            D.deviceEvent(audio.device, "usb-device-enumerate", "success", fields = mapOf("granted" to audio.hasPermission))
+        }
+        if (found.isEmpty()) D.deviceEvent(null, "usb-device-enumerate", "success", "No audio device", mapOf("count" to 0))
         for (name in newNames - knownDeviceNames) {
             log("USB Audio Device detected: $name")
         }

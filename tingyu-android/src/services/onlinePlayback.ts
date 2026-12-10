@@ -1,6 +1,6 @@
 import { readPersistentAudio } from './persistentAudioCache';
 import { readSharedLyricRecord } from './sharedSongResources';
-import { registerCachedAudioFormat, registerPlaybackResolution } from './playingAudioFormat';
+import { registerCachedAudioFormat, registerPlaybackResolution, sourceMatchesRequestedQuality } from './playingAudioFormat';
 import { fileAudioFormat } from '../utils/actualAudioFormat';
 import { parseEmbeddedMetadataAsync } from '../utils/localMetadataWorkerClient';
 import { selectedLxScript } from './lxSource/selection';
@@ -29,11 +29,19 @@ import { resolvePlaybackFailurePolicy, sleepForPlaybackRetry } from './playbackR
 import { getProviderPlaybackCooldown, noteProviderFailure } from './playbackRecovery/providerPlaybackCooldown';
 import { noteOnlinePlaybackOutcome } from '../utils/onlinePlaybackDiagnostics';
 import { isCachedSongAudioDistrusted } from './playbackRecovery/mediaCacheGuard';
+import { diagnosticEvent } from './diagnostics/diagnosticLog';
+import { isCapacitorAndroid } from '../platform/runtime';
+import { probeNativePlaybackSource } from './probeAudioSource';
 
 export interface LoadOnlineAudioSourceOptions {
     stage?: 'resolve-url' | 'refresh' | 'restore';
     bypassMediaCache?: boolean;
     sameProvider?: boolean;
+    exactQuality?: boolean;
+    playbackCandidate?: SongResult;
+    playbackMediaId?: string;
+    requestId?: number;
+    sourceChoice?: import('./onlineMusic/playbackFallback').SourceRelayChoice;
     excludedUrls?: ReadonlySet<string>;
     isCurrent?: () => boolean;
     retry?: {
@@ -58,7 +66,8 @@ export async function loadOnlineSongAudioSource(
     // 缓存 blob 解码失败过（distrust）或调用方要求绕过时不读缓存；读缓存出错只记日志，继续走 provider。
     // resourceKeys scopes custom audio by script id + quality + provider-aware song key;
     // that path explicitly excludes legacy/platform entries when a custom source is selected.
-    if (!options.excludedUrls?.size && !options.bypassMediaCache && !isCachedSongAudioDistrusted(song)) {
+    const useMediaCache = !options.excludedUrls?.size && !options.bypassMediaCache && !options.exactQuality;
+    if (useMediaCache && !isCachedSongAudioDistrusted(song)) {
         const persistent=await readPersistentAudio(song,audioQuality);
         if (!(options.isCurrent?.() ?? options.retry?.isCurrent?.() ?? true)) return {kind:'failed',failure:{reason:'unknown',stage:options.stage??'resolve-url'}};
         if(persistent){
@@ -67,6 +76,9 @@ export async function loadOnlineSongAudioSource(
                 url:persistent.url,
                 fetchedAt:Date.now(),
                 quality:persistent.reportedQuality??audioQuality,
+                provenance:persistent.provenance,
+                ...(persistent.providerId&&!persistent.originalRecording&&!persistent.provenance
+                    ? {backupSource:{providerId:persistent.providerId,mediaId:persistent.actualMediaId??''}} : {}),
                 ...(persistent.reportedQuality?{reportedQuality:persistent.reportedQuality}:{}),
                 ...(persistent.qualityFallbackReason?{qualityFallbackReason:persistent.qualityFallbackReason}:{}),
             },true,persistent.providerId);
@@ -102,7 +114,7 @@ export async function loadOnlineSongAudioSource(
         }
     }
 
-    if (!options.excludedUrls?.size && !options.bypassMediaCache && prefetched?.audioUrlQuality === audioQuality && prefetched.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
+    if (useMediaCache && prefetched?.audioUrlQuality === audioQuality && prefetched.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
         return {
             kind: 'ok',
             audioSrc: prefetched.audioUrl,
@@ -133,7 +145,8 @@ export async function loadOnlineSongAudioSource(
         }
 
         // 必须在请求之前读：鉴权失败后 transport 可能已经清理了会话，事后读会把“已失效”误判成“未登录”。
-        const account = providerId ? useOnlineProviderAccountStore.getState().accounts[providerId] : undefined;
+        const requestProvider = options.sourceChoice?.kind === 'official' ? options.sourceChoice.id : providerId;
+        const account = requestProvider ? useOnlineProviderAccountStore.getState().accounts[requestProvider] : undefined;
 
         let source: OmniAudioSource | null = null;
         let failure: PlaybackFailure | null = null;
@@ -143,13 +156,17 @@ export async function loadOnlineSongAudioSource(
                 isCurrent: options.isCurrent ?? options.retry?.isCurrent,
                 skipPrimary: !!cooldown && !lxSelected,
                 ...(options.sameProvider ? {sameProvider:true} : {}),
+                ...(options.exactQuality ? {exactQuality:true} : {}),
+                ...(options.playbackCandidate ? {playbackCandidate:options.playbackCandidate} : {}),
+                ...(options.playbackMediaId ? {playbackMediaId:options.playbackMediaId} : {}),
+                ...(options.sourceChoice ? {sourceChoice:options.sourceChoice} : {}),
             });
             if (!source && cooldown && !lxSelected) failure = { reason: 'rate-limited', stage: 'cooldown', providerId, retryAfterMs: cooldown.remainingMs };
         } catch (error) {
             console.warn('[OnlinePlayback] Provider audio source is temporarily unavailable', error);
             failure = classifyPlaybackError(error, {
                 stage,
-                providerId,
+                providerId: requestProvider,
                 account: { status: account?.status, error: account?.error },
             });
         }
@@ -160,10 +177,57 @@ export async function loadOnlineSongAudioSource(
         if (!failure) {
             const url = toPlayableAudioUrl(source?.url);
             if (url) {
-                registerPlaybackResolution(song, url, source);
+                const actualProvider = source?.backupSource?.providerId ?? source?.provenance?.providerId ?? requestProvider;
+                const actualMediaId = source?.backupSource?.mediaId ?? source?.provenance?.mediaId
+                    ?? options.playbackMediaId ?? (sourceRef.kind === 'online' ? sourceRef.mediaId : undefined);
+                if (options.requestId) diagnosticEvent('audio', 'info', 'quality-switch-resolved', {
+                    requestId: options.requestId, providerId: actualProvider, mediaId: actualMediaId,
+                    target: audioQuality, requested: source?.requestedQuality, wire: source?.requestedQualityCode,
+                    returned: source?.reportedQuality, fallback: source?.qualityFallbackReason, source: 'non-preview',
+                });
+                if (options.exactQuality && source) {
+                    const target = audioQuality;
+                    if (source.qualityFallbackReason || (source.requestedQuality && source.requestedQuality !== target)
+                        || (source.reportedQuality && source.reportedQuality !== target)) {
+                        return { kind: 'failed', failure: { reason: 'unknown', stage, providerId: actualProvider,
+                            reportedQuality: source.reportedQuality,
+                            qualityFallbackReason: source.qualityFallbackReason ?? 'different-tier' } };
+                    }
+                    if (isCapacitorAndroid()) {
+                        let probe: Awaited<ReturnType<typeof probeNativePlaybackSource>>;
+                        try { probe = await probeNativePlaybackSource(url); } catch { probe = { error: 'request' }; }
+                        if (!(options.isCurrent?.() ?? true)) return { kind: 'failed', failure: { reason: 'unknown', stage } };
+                        const reportedTier = source.provenance?.scriptId ? undefined : source.reportedQuality;
+                        const mismatch = 'format' in probe && !sourceMatchesRequestedQuality(target, reportedTier, probe.format);
+                        const fullDurationMs = source.playbackCandidate?.durationMs ?? song.durationMs;
+                        const probablePreview = 'format' in probe && !!probe.duration && fullDurationMs >= 90000
+                            && probe.duration <= 45 && probe.duration * 2000 < fullDurationMs;
+                        if (options.requestId) diagnosticEvent('audio', 'info', 'quality-switch-probed', {
+                            requestId: options.requestId, providerId: actualProvider, mediaId: actualMediaId,
+                            outcome: 'error' in probe ? probe.error : probablePreview ? 'short-clip' : mismatch ? 'mismatch' : 'ready',
+                            ...('format' in probe ? { mime: probe.format.mime, sampleRate: probe.format.sampleRate,
+                                bits: probe.format.bitsPerSample, channels: probe.format.channels } : {}),
+                        });
+                        if (probablePreview) return { kind: 'failed', failure: { reason: 'preview-only', stage, providerId: actualProvider } };
+                        if ('error' in probe || mismatch) {
+                            const qualityFallbackReason = 'error' in probe
+                                ? probe.error === 'format' ? 'decode-failed' : 'request-failed'
+                                : 'format-mismatch';
+                            noteOnlinePlaybackOutcome({ stage: 'resolve', outcome: 'error', providerId: actualProvider ?? 'unknown',
+                                quality: target, kind: 'quality-probe', detail: qualityFallbackReason });
+                            return { kind: 'failed', failure: { reason: 'unknown', stage, providerId: actualProvider, qualityFallbackReason } };
+                        }
+                    }
+                }
+                registerPlaybackResolution(song, url, source, false, undefined, undefined, {
+                    id: options.requestId,
+                    manualQuality: options.exactQuality ? audioQuality : undefined,
+                });
                 const replayGain = applyOnlineAudioSourceMetadata(song, source?.replayGain).replayGain;
                 // 预取条目只在成功时更新；失败永不回写。
-                updatePrefetchedAudioUrl(song, url, audioQuality, replayGain);
+                if(!options.exactQuality && !options.sourceChoice && !source?.backupSource && !source?.provenance && !source?.qualityFallbackReason) {
+                    updatePrefetchedAudioUrl(song, url, audioQuality, replayGain);
+                }
                 return {
                     kind: 'ok',
                     audioSrc: url,
@@ -171,6 +235,9 @@ export async function loadOnlineSongAudioSource(
                     reportedQuality: source?.reportedQuality,
                     returnedQualityLabel: source?.returnedQualityLabel,
                     qualityFallbackReason: source?.qualityFallbackReason,
+                    playbackCandidate: source?.playbackCandidate,
+                    backupSource: source?.backupSource,
+                    provenance: source?.provenance,
                 };
             }
             failure = classifyMissingAudioUrl(source?.url, { stage, providerId });
@@ -178,6 +245,11 @@ export async function loadOnlineSongAudioSource(
         }
 
         if(!lxSelected)noteProviderFailure(failure);
+        if (options.requestId) diagnosticEvent('audio', 'warn', 'quality-switch-refused', {
+            requestId: options.requestId, providerId: requestProvider, mediaId: options.playbackMediaId,
+            target: audioQuality, wire: failure.requestedQualityCode, upstream: failure.upstreamCode,
+            cause: failure.qualityFallbackReason ?? failure.reason,
+        });
         // 「暂时无法播放这首歌」来自 invalid-response / unknown 两档；这里把它们真正的原因
         // （stage、reason、上游码、是否拿到了地址）记下来，否则报告里只有一条 ok 记录、对不上。
         noteOnlinePlaybackOutcome({
@@ -192,7 +264,7 @@ export async function loadOnlineSongAudioSource(
             elapsedMs: 0,
         });
 
-        const delays = resolvePlaybackFailurePolicy(failure, 'play').autoRetryDelaysMs;
+        const delays = options.sourceChoice ? [] : resolvePlaybackFailurePolicy(failure, 'play').autoRetryDelaysMs;
         const retry = options.retry;
         if (retry && attempt < delays.length && retry.isCurrent()) {
             retry.onRetrying?.(failure, attempt + 1);

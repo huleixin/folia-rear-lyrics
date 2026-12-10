@@ -2,7 +2,7 @@ package io.github.huleixin.tingyu.chrome
 
 import android.graphics.Paint
 import android.graphics.Path
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -196,7 +196,7 @@ internal fun NativeLocalMusicPage(
                 }
                 items(
                     count = localSongsSection.total,
-                    key = { idx -> "local-song-row:${localSongsSection.dataKey}:$idx" },
+                    key = { idx -> "local-song-row:${localSongsSection.dataKey}:${localSongsSection.rowKeys.getOrNull(idx) ?: idx}" },
                 ) { index ->
                     val item = songsCache.get(localSongsSection, index)
                     if (item != null) {
@@ -319,7 +319,7 @@ private fun LocalMusicTopBar(
                 text = title,
                 color = PageInk,
                 fontSize = 22.sp,
-                fontWeight = FontWeight(650),
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -429,6 +429,7 @@ private fun LocalMusicOverviewCard(
     action: PageAction,
 ) {
     val palette = LocalInterfacePalette.current
+    val audio = palette.ordinary.function(PageFunctionColor.AUDIO)
     val playAllItem = section.items.firstOrNull { it.id == "play-all" }
     val shuffleItem = section.items.firstOrNull { it.id == "shuffle-all" }
     val manageItem = section.items.firstOrNull { it.id == "manage" }
@@ -442,7 +443,7 @@ private fun LocalMusicOverviewCard(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(palette.subtle)
+                .background(audio.surface)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -459,18 +460,18 @@ private fun LocalMusicOverviewCard(
                         text = "${section.total} 首本机歌曲",
                         color = PageInk,
                         fontSize = 17.sp,
-                        fontWeight = FontWeight(650),
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(palette.selected)
+                            .background(audio.highlight)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = "离线直连",
-                            color = PageAccent,
+                            color = audio.ink,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -512,7 +513,7 @@ private fun LocalMusicOverviewCard(
                         text = playAllItem.title,
                         color = palette.onAccent,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight(650),
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                 }
@@ -521,16 +522,16 @@ private fun LocalMusicOverviewCard(
                         .weight(1f)
                         .height(42.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(palette.mediaSubtle)
+                        .background(audio.surface)
                         .clickable(enabled = !shuffleItem.disabled) { action(shuffleItem.action, "", 0.0) }
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
-                    LocalShuffleIcon(color = PageInk, modifier = Modifier.size(17.dp))
+                    LocalShuffleIcon(color = audio.ink, modifier = Modifier.size(17.dp))
                     Text(
                         text = shuffleItem.title,
-                        color = PageInk,
+                        color = audio.ink,
                         fontSize = 14.sp,
                         fontWeight = FontWeight(600),
                         maxLines = 1,
@@ -554,7 +555,7 @@ private fun LocalMusicOverviewCard(
                     text = "扫描 / 导入本地音乐",
                     color = palette.onAccent,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight(650),
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -733,8 +734,9 @@ private fun LocalMusicSongRow(
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val lowTier = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
             Box(Modifier.size(52.dp)) {
-                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp)
+                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp, allowRgb565 = lowTier, resourceKey = item.id)
                 if (item.selected) {
                     Box(
                         Modifier
@@ -824,7 +826,8 @@ private fun LocalMusicEntityRow(
                     PageIcon(glyphName, PageAccent, Modifier.size(22.dp))
                 }
             } else {
-                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp)
+                val lowTier = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
+                PageArtwork(item.image, Modifier.size(52.dp), radius = 10.dp, allowRgb565 = lowTier, resourceKey = item.id)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -862,6 +865,7 @@ private fun LocalMusicEmptyCard(
     action: PageAction,
 ) {
     val palette = LocalInterfacePalette.current
+    val notice = palette.ordinary.info
     val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
@@ -869,7 +873,6 @@ private fun LocalMusicEmptyCard(
             .padding(horizontal = horizontalMargin, vertical = 16.dp)
             .clip(shape)
             .background(palette.card)
-            .border(1.dp, palette.border, shape)
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -878,10 +881,10 @@ private fun LocalMusicEmptyCard(
             Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.selected),
+                .background(notice.surface),
             contentAlignment = Alignment.Center,
         ) {
-            PageIcon("music2", PageAccent, Modifier.size(22.dp))
+            PageIcon("music2", notice.ink, Modifier.size(InterfaceDesign.Icon.dp))
         }
         if (section.title.isNotBlank()) {
             Text(
@@ -923,7 +926,7 @@ private fun LocalMusicEmptyCard(
 
 @Composable
 private fun LocalNowPlayingEqualizer(playing: Boolean) {
-    if (!playing || LocalLiquidReduced.current) {
+    if (!playing || LocalLiquidReduced.current || !LocalChromeRendering.current) {
         ChromeGlyph(if (playing) "play" else "pause", Color.White, Modifier.size(13.dp))
         return
     }

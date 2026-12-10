@@ -67,6 +67,14 @@ const { syncNativePlaylist, syncNativePlaylistMode, resetNativePlaylistSyncForTe
 );
 
 describe('nativePlaylistSync', () => {
+    it('retries an identical foreground queue after native discarded its earlier stale anchor',async()=>{
+        const queue=[song('a'),song('b'),song('c')];
+        const request={song:queue[1],queue,loop:'all' as const,shuffle:false,quality:'high' as const};
+        setNativePlaylist.mockImplementationOnce(async payload=>({generation:1,size:payload.tracks.length,stale:true}));
+        await syncNativePlaylist(request);await syncNativePlaylist(request);
+        expect(setNativePlaylist).toHaveBeenCalledTimes(2);
+        expect(lastPlaylist()).toMatchObject({currentKey:'online:qq:b'});
+    });
     it('keeps matching IDs on different providers distinct in the native queue', async () => {
         const queue = [song('same', 'qq'), song('same', 'netease')];
         await syncNativePlaylist({ song: queue[0], queue, loop: 'all', shuffle: false, quality: 'high' });
@@ -82,6 +90,7 @@ describe('nativePlaylistSync', () => {
             const keys=lastPlaylist().tracks.map(item=>item.songKey);
             expect(keys).toEqual(shufflePlayback.recoveryOrder());expect(new Set(keys).size).toBe(10);
             expect(keys.indexOf(getPlaybackSongKey(current))).toBe(7);
+            expect(lastPlaylist()).toMatchObject({currentKey:getPlaybackSongKey(current),historyKeys:keys.slice(0,8),historyCursor:7});
         }finally{shufflePlayback.setEnabled(false)}
     });
     beforeEach(() => {
@@ -239,17 +248,17 @@ describe('bounded playlist artwork updates',()=>{
         const options={song:queue[0],queue,loop:'all' as const,shuffle:false,quality:'high' as const};
         await syncNativePlaylist(options);
         expect(lastPlaylist().tracks).toHaveLength(400);
-        expect(new Set(artwork.resolve.mock.calls.map(call=>call[0]))).toEqual(new Set(['/__folia_cover/0','/__folia_cover/1','/__folia_cover/2','/__folia_cover/399']));
-        artwork.ready.set('/__folia_cover/0','data:image/jpeg;base64,ready');
+        expect(new Set(artwork.resolve.mock.calls.map(call=>call[0]))).toEqual(new Set(['/__folia_cover/0?size=512','/__folia_cover/1?size=512','/__folia_cover/2?size=512','/__folia_cover/399?size=512']));
+        artwork.ready.set('/__folia_cover/0?size=512','data:image/jpeg;base64,ready');
         await syncNativePlaylist(options);await syncNativePlaylist(options);
         expect(setNativePlaylist).toHaveBeenCalledTimes(2);
         expect(lastPlaylist().tracks[0].artwork).toBe('data:image/jpeg;base64,ready');
-        expect(lastPlaylist().tracks[50].artwork).toBe('/__folia_cover/50');
+        expect(lastPlaylist().tracks[50].artwork).toBe('/__folia_cover/50?size=512');
     });
     it('ignores completed artwork outside the active window and coalesces adjacent updates',async()=>{
         vi.useFakeTimers();
         try{
-            const queue=[{...song('coalesce') as object,album:{id:1,name:'album',coverUrl:'/__folia_cover/coalesce'}}] as never[];
+            const queue=[{...song('coalesce') as object,album:{id:1,name:'album',coverUrl:'/__folia_cover/coalesce?size=512'}}] as never[];
             const {usePlaybackStore}=await import('../../../src/stores/usePlaybackStore');
             usePlaybackStore.setState({activePlaybackContext:'main',currentSong:queue[0],playQueue:queue});
             await syncNativePlaylist({song:queue[0],queue,loop:'off',shuffle:false,quality:'high'});
@@ -257,8 +266,8 @@ describe('bounded playlist artwork updates',()=>{
             artwork.listener?.('/__folia_cover/unrelated');
             await vi.advanceTimersByTimeAsync(150);
             expect(setNativePlaylist).toHaveBeenCalledTimes(before);
-            artwork.ready.set('/__folia_cover/coalesce','data:image/jpeg;base64,next');
-            artwork.listener?.('/__folia_cover/coalesce');artwork.listener?.('/__folia_cover/coalesce');
+            artwork.ready.set('/__folia_cover/coalesce?size=512','data:image/jpeg;base64,next');
+            artwork.listener?.('/__folia_cover/coalesce?size=512');artwork.listener?.('/__folia_cover/coalesce?size=512');
             await vi.advanceTimersByTimeAsync(150);
             expect(setNativePlaylist).toHaveBeenCalledTimes(before+1);
             usePlaybackStore.setState({currentSong:null,playQueue:[]});

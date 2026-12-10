@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import {isAndroidNativeRuntime} from '../utils/platform';
 import {INTERFACE_THEME_KEY,INTERFACE_APPEARANCE_KEY,INTERFACE_DOCK_KEY,migrateInterfaceAppearance,validInterfaceAppearance,migrateDockStyle,validDockStyle,type InterfaceAppearance,type DockStyle} from '../services/interfaceAppearance';
 import {resolveInterfaceTheme,type InterfaceThemeId} from '../theme/interfaceThemes.generated';
+import { startupCustomTheme, type CustomThemeSnapshot } from '../theme/customInterfaceTheme';
 import i18n from '../i18n/config';
 
 import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
@@ -53,6 +54,8 @@ const readStoredDisableHomeDynamicBackground = (): boolean => {
 export type ThemeSettingsState = {
     interfaceTheme: InterfaceThemeId;
     setInterfaceTheme: (theme: InterfaceThemeId) => void;
+    customInterfaceTheme: CustomThemeSnapshot | null;
+    setCustomInterfaceTheme: (theme: CustomThemeSnapshot | null, style?: InterfaceThemeId) => void;
     interfaceAppearance: InterfaceAppearance;
     interfaceSystemLight: boolean;
     setInterfaceAppearance: (mode: InterfaceAppearance) => void;
@@ -75,6 +78,15 @@ export type ThemeSettingsState = {
 export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
     interfaceAppearance: migrateInterfaceAppearance(typeof localStorage === 'undefined' ? null : localStorage.getItem(INTERFACE_APPEARANCE_KEY), isAndroidNativeRuntime(), initialDaylight),
     interfaceTheme: resolveInterfaceTheme(typeof localStorage === 'undefined' ? null : localStorage.getItem(INTERFACE_THEME_KEY)),
+    customInterfaceTheme: startupCustomTheme(),
+    setCustomInterfaceTheme: (theme, style) => {
+        const before = get().customInterfaceTheme;
+        const changed = JSON.stringify(before?.seed) !== JSON.stringify(theme?.seed);
+        if (style && style !== get().interfaceTheme) {
+            localStorage.setItem(INTERFACE_THEME_KEY, style);
+            set({ customInterfaceTheme: changed ? theme : before, interfaceTheme: style });
+        } else if (changed) set({ customInterfaceTheme: theme });
+    },
     setInterfaceTheme: (value) => {
         const theme=resolveInterfaceTheme(value);
         localStorage.setItem(INTERFACE_THEME_KEY,theme);

@@ -44,6 +44,27 @@ class MiniSleepPresentationTest {
         assertEquals(0,state.remainingAt(9999999));assertTrue(state.active);assertEquals(21,state.generation)
         assertEquals(1800000,state.remainingAt(0))
     }
+    @Test fun sharedStatusRoundsUpAtMinuteBoundariesAndClearsAfterCancellation() {
+        val state = MiniSleepSnapshot(active = true, remaining = 30 * 60_000L, sampledAt = 100)
+        assertEquals("剩余 30 分钟", state.statusAt(100))
+        assertEquals("剩余 30 分钟", state.statusAt(60_099))
+        assertEquals("剩余 29 分钟", state.statusAt(60_100))
+        assertEquals("剩余 1 分钟", state.statusAt(1_800_099))
+        assertEquals("定时已到", state.statusAt(1_800_100))
+        assertNull(state.copy(active = false).statusAt(100))
+        assertEquals("剩余 1 小时 12 分", state.copy(remaining = 72 * 60_000L).statusAt(100))
+        assertEquals("剩余 1 小时", state.copy(remaining = 60 * 60_000L).statusAt(100))
+    }
+
+    @Test fun trackAndPausePendingStatusesFollowTheControllerSnapshot() {
+        val track = MiniSleepSnapshot(active = true, mode = "track", waiting = true)
+        assertEquals("本曲结束后关闭", track.statusAt(8000))
+        assertEquals("本曲结束后关闭", track.copy(mode = "deadline_track").statusAt(9000))
+        val pending = MiniSleepSnapshot.from(JSONObject().put("active", true).put("pausePending", true), 9000)
+        assertEquals("定时已到，等待暂停", pending.statusAt(9000))
+        assertNull(pending.copy(active = false, pausePending = false).statusAt(9100))
+    }
+
     @Test fun reopeningTakesTheNativeRemainingPositionInsteadOfRestartingTheConfiguredDuration(){
         val value=JSONObject().put("generation",8).put("active",true).put("mode","deadline").put("durationMs",1800000).put("remainingMs",818000)
         val state=MiniSleepSnapshot.from(value,100)

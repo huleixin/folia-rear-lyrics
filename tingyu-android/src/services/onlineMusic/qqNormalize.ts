@@ -7,7 +7,7 @@ import type {
     ProviderUser,
 } from '../../types/onlineMusic';
 import { getOriginalCoverUrl } from '../../utils/coverUrl';
-import { qqCatalogAudioFields } from './catalogAudioSpecs';
+import { normalizeCatalogFileSize, qqCatalogAudioFields } from './catalogAudioSpecs';
 
 // src/services/onlineMusic/qqNormalize.ts
 
@@ -103,6 +103,12 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
     // plain string instead of an object, so read that form too.
     const albumText = typeof item.album === 'string' ? text(item.album) : '';
     const file = record(item.file);
+    const hiresFileSize = normalizeCatalogFileSize(item.file !== undefined
+        ? file.size_hires
+        : providerData.hiresFileSize ?? providerData.file?.size_hires);
+    const dolbyFileSize = normalizeCatalogFileSize(item.file !== undefined
+        ? file.size_dolby
+        : providerData.dolbyFileSize ?? providerData.file?.size_dolby);
 
     // songmid is the stable playback identity; the numeric song id is only a lyric/detail request parameter.
     const songMid = text(pick(item, 'qqMid', 'mid', 'songmid') ?? sourceRef?.mediaId ?? pick(providerData, 'songMid'));
@@ -163,6 +169,8 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
                 ['songMid', songMid],
                 ['albumMid', albumMid],
                 ['mediaMid', mediaMid],
+                ['hiresFileSize', hiresFileSize],
+                ['dolbyFileSize', dolbyFileSize],
             ]),
         },
     };

@@ -29,7 +29,7 @@ export const isLocalCoverAssetUrl = (url: string | null | undefined): url is str
 );
 
 export const getPreferredLocalSongCoverUrl = (song: LocalSong): string | null => {
-  const localCoverUrl = getLocalCoverAssetUrl(song.localCoverAssetId, 1024);
+  const localCoverUrl = getLocalCoverAssetUrl(song.localCoverAssetId);
   return song.useOnlineCover
     ? song.onlineMetadata?.coverUrl || localCoverUrl
     : localCoverUrl || song.onlineMetadata?.coverUrl || null;

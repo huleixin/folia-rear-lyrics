@@ -1,4 +1,43 @@
 {
+  "designSystem": {
+    "tintWeights": {
+      "surface": 0.20,
+      "highlight": 0.29,
+      "selected": 0.35,
+      "pressed": 0.41,
+      "darkScale": 0.72,
+      "themeSelection": 0.23
+    },
+    "functions": {
+      "playback": { "light": "#23588F", "dark": "#A9D2FF", "tint": "#64A8E8" },
+      "favorite": { "light": "#943257", "dark": "#FFADCA", "tint": "#E482A6" },
+      "audio": { "light": "#12665A", "dark": "#93DAC9", "tint": "#58BAA3" },
+      "lyrics": { "light": "#634295", "dark": "#D9BFFF", "tint": "#AD8BD9" },
+      "trending": { "light": "#944619", "dark": "#FFC18F", "tint": "#EAA267" },
+      "utility": { "light": "#745415", "dark": "#F6D585", "tint": "#D9B563" }
+    },
+    "dimensions": {
+      "fieldHeight": 48,
+      "fieldRadius": 16,
+      "cardRadius": 12,
+      "coverRadius": 10,
+      "icon": 22,
+      "smallIcon": 18,
+      "touchTarget": 44,
+      "body": 15,
+      "supporting": 12,
+      "sectionTitle": 18,
+      "pageInset": 22,
+      "groupGap": 16,
+      "sheetRadius": 22,
+      "dialogRadius": 20,
+      "sheetInset": 20,
+      "sheetBottom": 22,
+      "actionRow": 48,
+      "handleWidth": 36,
+      "handleHeight": 4
+    }
+  },
   "version": 1,
   "roles": [
     "background",
@@ -464,6 +503,16 @@
       "role": "shadow",
       "light": "FF000000",
       "dark": "FF000000"
+    },
+    "statusSuccess": {
+      "role": "success",
+      "light": "FF286348",
+      "dark": "FFA0DFC0"
+    },
+    "statusWarning": {
+      "role": "warning",
+      "light": "FF885113",
+      "dark": "FFF3CA89"
     }
   },
   "gradients": {
@@ -3083,18 +3132,18 @@
       "label": "冰川",
       "labelKey": "interfaceThemeGlacier",
       "light": {
-        "background": "#E3ECF5",
-        "backgroundEnd": "#F1F6FA",
-        "surface": "#F5F9FC",
-        "sheet": "#F5F9FC",
-        "ink": "#172A38",
-        "muted": "#526C80",
-        "accent": "#496B83",
-        "border": "#526C80",
-        "button": "#496B83",
+        "background": "#E8EFF5",
+        "backgroundEnd": "#F2F5F8",
+        "surface": "#F9FBFD",
+        "sheet": "#FFFFFF",
+        "ink": "#192E3B",
+        "muted": "#526D7D",
+        "accent": "#286695",
+        "border": "#596E7D",
+        "button": "#26648F",
         "onAccent": "#FFFFFF",
         "danger": "#AC343D",
-        "glass": "#F0F6FB",
+        "glass": "#F2F7FB",
         "reflection": "#FFFFFF",
         "shadow": "#142D42",
         "disabled": "#788B9C",

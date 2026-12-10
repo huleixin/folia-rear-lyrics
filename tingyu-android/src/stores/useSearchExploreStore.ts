@@ -1,6 +1,7 @@
 import { searchSources, appendSourceResults, type SourcePages } from '../services/search/aggregateSearch';
 import { aggregateSearchSources } from './useSearchSettingsStore';
 import { providerSearchScopeKey } from '../services/onlineMusic/providerResourceScope';
+import { searchCacheScope, searchDataIdentity } from '../services/search/searchCacheScope';
 import { useOnlineProviderAccountStore } from './useOnlineProviderAccountStore';
 import { create } from 'zustand';
 import type { OnlineProviderId } from '../types/onlineMusic';
@@ -43,12 +44,13 @@ const idleCategory = <T>(): ExploreCategory<T> => ({ items: [], status: 'idle', 
 interface ExploreState {
     query: string;
     source: SearchSource | null;
+    activeSearchKey: string | null;
     artists: ExploreCategory<SearchArtistHit>;
     albums: ExploreCategory<SearchAlbumHit>;
     playlists: ExploreCategory<SearchPlaylistHit>;
     generation: number;
     reset: () => void;
-    submit: (payload: { query: string; source: SearchSource; deps: ExploreDeps }) => Promise<void>;
+    submit: (payload: { query: string; source: SearchSource; deps: ExploreDeps; reuse?: boolean }) => Promise<void>;
     loadMore: (kind: ExploreKind, deps: ExploreDeps) => Promise<void>;
 }
 
@@ -81,6 +83,13 @@ const fetchCategory = async (
 };
 
 const isExploreKind = (value: string): value is ExploreKind => value === 'artist' || value === 'album' || value === 'playlist';
+const exploreFields = { artist: 'artists', album: 'albums', playlist: 'playlists' } as const;
+const exploreScope = (query: string, source: SearchSource, deps: ExploreDeps) => searchCacheScope(query, source,
+    source === 'aggregate' ? aggregateSearchSources() : [source], [searchDataIdentity(deps.localSongs), searchDataIdentity(deps.localPlaylists),
+        searchDataIdentity(deps.localLibraryCatalog.entities), searchDataIdentity(deps.localLibraryCatalog.assignments)]);
+type ExploreSnapshot = Pick<ExploreState, 'artists' | 'albums' | 'playlists'>;
+const exploreCache = new Map<string, { value: ExploreSnapshot; at: number }>();
+const EXPLORE_TTL = 5 * 60_000;
 
 export const useSearchExploreStore = create<ExploreState>((set, get) => {
     let controller = new AbortController();
@@ -121,35 +130,59 @@ export const useSearchExploreStore = create<ExploreState>((set, get) => {
     return {
         query: '',
         source: null,
+        activeSearchKey: null,
         artists: idleCategory<SearchArtistHit>(),
         albums: idleCategory<SearchAlbumHit>(),
         playlists: idleCategory<SearchPlaylistHit>(),
         generation: 0,
         reset: () => { controller.abort(); controller = new AbortController(); set(state => ({
-            query: '', source: null, generation: state.generation + 1,
+            query: '', source: null, activeSearchKey: null, generation: state.generation + 1,
             artists: idleCategory<SearchArtistHit>(), albums: idleCategory<SearchAlbumHit>(), playlists: idleCategory<SearchPlaylistHit>(),
         })); },
-        submit: async ({ query, source, deps }) => {
+        submit: async ({ query, source, deps, reuse = false }) => {
             controller.abort(); controller = new AbortController();
             const trimmed = query.trim();
             const generation = get().generation + 1;
+            const key = exploreScope(trimmed, source, deps);
+            const entry = exploreCache.get(key);
+            const cached = reuse && entry && Date.now() - entry.at < EXPLORE_TTL ? entry.value : undefined;
             set({
-                query: trimmed, source, generation,
-                artists: idleCategory<SearchArtistHit>(), albums: idleCategory<SearchAlbumHit>(), playlists: idleCategory<SearchPlaylistHit>(),
+                query: trimmed, source, generation, activeSearchKey: key,
+                artists: cached?.artists ?? idleCategory<SearchArtistHit>(), albums: cached?.albums ?? idleCategory<SearchAlbumHit>(),
+                playlists: cached?.playlists ?? idleCategory<SearchPlaylistHit>(),
             });
             if (!trimmed) return;
             const capabilities = exploreCapabilities(source);
             // 三类并发，但各自独立结算：一类失败不影响另外两类。
             await Promise.allSettled((['artist', 'album', 'playlist'] as const)
-                .filter(kind => capabilities[kind])
+                .filter(kind => capabilities[kind] && get()[exploreFields[kind]].status !== 'ready')
                 .map(kind => run(kind, trimmed, source, deps, false)));
+            if (!cached || (['artist', 'album', 'playlist'] as const).some(kind => capabilities[kind] && cached[exploreFields[kind]].status !== 'ready')) {
+                saveSnapshot(key, generation);
+            }
         },
         loadMore: async (kind, deps) => {
             const state = get();
             if (!state.query || !state.source || !isExploreKind(kind) || !exploreCapabilities(state.source)[kind]) return;
+            const key = exploreScope(state.query, state.source, deps);
+            if (state.activeSearchKey !== key) {
+                await state.submit({ query: state.query, source: state.source, deps });
+                return;
+            }
             await run(kind, state.query, state.source, deps, true);
+            saveSnapshot(key, state.generation);
         },
     };
+
+    function saveSnapshot(key: string, generation: number) {
+        const { generation: current, artists, albums, playlists } = get();
+        const categories = [artists, albums, playlists];
+        if (generation !== current || categories.some(category => category.status === 'loading')
+            || !categories.some(category => category.status === 'ready')) return;
+        exploreCache.delete(key);
+        exploreCache.set(key, { value: { artists, albums, playlists }, at: Date.now() });
+        if (exploreCache.size > 20) exploreCache.delete(exploreCache.keys().next().value!);
+    }
 });
 
 /** 每个来源在当前实现里真实支持哪些分类，供分类栏与空状态使用。 */
@@ -170,6 +203,8 @@ export const sourceSupportsSuggestions = (source: SearchSource): boolean => (
 );
 
 useOnlineProviderAccountStore.subscribe((state, before) => {
+    const known = [...new Set([...Object.keys(state.accounts), ...Object.keys(before.accounts)])];
+    if (providerSearchScopeKey(known, state.accounts) !== providerSearchScopeKey(known, before.accounts)) exploreCache.clear();
     const source = useSearchExploreStore.getState().source;
     if (!source) return;
     const sources = source === 'aggregate' ? aggregateSearchSources() : [source];

@@ -22,7 +22,8 @@ export function migrateInterfaceAppearance(stored: unknown, native: boolean, leg
 
 // src/services/interfaceAppearance.ts — semantic bridge values, resolved from the shared registry.
 export function interfaceUiTokens(style: InterfaceThemeId = 'classic', light = true) {
-    const web = interfaceThemes[resolveInterfaceTheme(style)][light ? 'light' : 'dark'].web;
+    const id = resolveInterfaceTheme(style);
+    const web = interfaceThemes[id === 'custom' ? 'glacier' : id][light ? 'light' : 'dark'].web;
     return {
         '--ui-bg': web['--it-ui-bg'],
         '--ui-surface': web['--it-ui-surface'],

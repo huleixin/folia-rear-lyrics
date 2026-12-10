@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearSuggestionCache, useSearchSuggestions, type SuggestionState } from '@/components/app/search/useSearchSuggestions';
 import { useSearchExploreStore } from '@/stores/useSearchExploreStore';
 import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
+import { useSearchSettingsStore } from '@/stores/useSearchSettingsStore';
 import { omni } from '@/services/onlineMusic/omni';
 import type { SearchSuggestions } from '@/types/search';
 
@@ -71,6 +72,32 @@ describe('suggestion ownership, IME gating and cancellation', () => {
 
 describe('formal category retries and in-flight invalidation', () => {
     const deps = { localPlaylists: [], localSongs: [], localLibraryCatalog: { entities: [], assignments: [], ready: true, reload: async () => {} } };
+    it('restores a category with its pagination, but restarts it if the search options change', async () => {
+        const store = useSearchExploreStore;
+        const artists = vi.mocked(omni.searchProviderArtists);
+        const artist = (id: string) => ({ providerId: 'qq', id, name: id });
+        artists.mockResolvedValueOnce({ items: [artist('first')], hasMore: true, nextOffset: 10 })
+            .mockResolvedValueOnce({ items: [artist('next')], hasMore: true, nextOffset: 20 })
+            .mockResolvedValueOnce({ items: [artist('new')], hasMore: false, nextOffset: 1 });
+        vi.mocked(omni.searchProviderAlbums).mockResolvedValue(empty);
+        vi.mocked(omni.searchProviderPlaylists).mockResolvedValue(empty);
+        const request = { query: 'category cache paging', source: 'qq' as const, deps };
+        await store.getState().submit(request);
+        await store.getState().loadMore('artist', deps);
+        store.getState().reset();
+        await store.getState().submit({ ...request, reuse: true });
+        expect(artists.mock.calls.map(call => call[2]?.offset)).toEqual([0, 10]);
+        expect(store.getState().artists.items.map(item => item.id)).toEqual(['first', 'next']);
+        const settings = useSearchSettingsStore.getState();
+        try {
+            settings.setSort('provider');
+            await store.getState().loadMore('artist', deps);
+            expect(artists.mock.calls.map(call => call[2]?.offset)).toEqual([0, 10, 0]);
+            expect(store.getState().artists.items.map(item => item.id)).toEqual(['new']);
+        } finally {
+            settings.setSort(settings.sort);
+        }
+    });
     it('retries a failed initial category even when hasMore is false', async () => {
         vi.spyOn(console, 'warn').mockImplementation(() => {});
         vi.mocked(omni.searchProviderArtists).mockRejectedValueOnce(new Error('timeout')).mockResolvedValue({ items: [{ providerId: 'qq', id: 'real-mid', name: '许嵩' }], hasMore: false, nextOffset: 1 });

@@ -1,3 +1,4 @@
+import {canUseWindowRear,canUseThemeRear,canConfigureThemeRear,exportThemeRearPackage,toggleThemeRearAod,setThemeRearAodDisplay} from '../../../services/rearLyricsControl';
 import { isCapacitorAndroid } from '../../../platform/runtime';
 import { openPlayerStyles } from '../../../stores/usePlayerStyleStore';
 import { isAndroidNativeRuntime } from '../../../utils/platform';
@@ -24,6 +25,17 @@ import { canUseRearCardKeepAwake, toggleRearCardKeepAwake, canUseRearLyrics, tog
 // Commands in the `settings` group: settings subviews, app toggles, theme, sync, and desktop-only switches.
 
 export const settingsCommands: CommandPaletteCommand[] = [
+    defineCommand({
+        id: 'settings-entitlements', group: 'settings', title: 'Entitlements & redemption',
+        description: 'View benefits, shared AI quota and card history',
+        keywords: ['activation code', 'voucher', '权益与兑换', '通用额度', '卡密'],
+        isAvailable: isAndroidNativeRuntime,
+        execute: async () => {
+            const { chromeNative } = await import('../../../services/nativeChrome');
+            try { return (await chromeNative.openEntitlementsSettings()).opened; }
+            catch { return false; }
+        },
+    }),
     createSettingsCommand('settings-search', 'Search settings', 'Configure sources, ranking and search history', ['query preferences','搜索设置','搜索来源'], 'options', 'search', {isAvailable:isAndroidNativeRuntime}),
     defineCommand({id:'search-history-record-toggle',group:'settings',title:'Record search history',description:'Toggle local search history recording',keywords:['query privacy','搜索历史记录','搜索隐私'],isAvailable:isAndroidNativeRuntime,execute:async()=>{const {useSearchHistoryStore}=await import('../../../stores/useSearchHistoryStore');const store=useSearchHistoryStore.getState();store.setRecording(!store.recording);return true;}}),
     createSettingsCommand('settings-discovery', 'Music discovery settings', 'Configure recommendation sources, preferences and layout', ['recommendations', 'radar', '推荐设置', '雷达', '漫游'], 'options', 'discovery', {isAvailable:isAndroidNativeRuntime}),
@@ -38,6 +50,11 @@ export const settingsCommands: CommandPaletteCommand[] = [
     defineCommand({id:'settings-rear',group:'settings',title:'Rear lyrics settings',description:'Open the rear lyrics control center',
         keywords:['rear control','背屏设置','背屏控制中心'],isAvailable:canUseRearLyrics,
         execute:async()=>{const {useSettingsModalStore}=await import('../../../stores/useSettingsModalStore');useSettingsModalStore.getState().openRearSettings();return true;}}),
+    defineCommand({id:'rear-backend-theme',group:'settings',title:'Use theme rear mode',description:'Close rear lyrics before switching to the system theme',keywords:['system theme rear display','背屏主题模式'],isAvailable:canUseThemeRear,execute:()=>setRearLyricsBackend('theme')}),
+    defineCommand({id:'rear-theme-export',group:'settings',title:'Export rear theme package',description:'Save the bundled compatible theme ZIP offline',keywords:['theme package export','导出背屏主题包'],isAvailable:canUseThemeRear,execute:exportThemeRearPackage}),
+    defineCommand({id:'rear-theme-aod-simple',group:'settings',title:'精简息屏歌词',description:'使用原生低功耗歌词',keywords:['AOD','MAML','息屏'],isAvailable:canConfigureThemeRear,execute:()=>setThemeRearAodDisplay('simple')}),
+    defineCommand({id:'rear-theme-aod-stage',group:'settings',title:'息屏跟随歌词舞台',description:'跟随当前舞台，待真机验证',keywords:['AOD','息屏','舞台'],isAvailable:canConfigureThemeRear,execute:()=>setThemeRearAodDisplay('stage')}),
+    defineCommand({id:'rear-theme-aod-toggle',group:'settings',title:'Toggle theme AOD lyrics',description:'Experimental native AOD lyrics in theme mode',keywords:['theme aod lyrics','主题模式息屏歌词'],isAvailable:canConfigureThemeRear,execute:toggleThemeRearAod}),
     ...(['lsp', 'shizuku'] as const).map(mode => defineCommand({
         id: `rear-backend-${mode}`, group: 'settings' as const,
         title: mode === 'lsp' ? 'Use LSP rear mode' : 'Use Shizuku rear mode',
@@ -50,7 +67,7 @@ export const settingsCommands: CommandPaletteCommand[] = [
         id: 'rear-cover-sleep-toggle', group: 'settings', title: 'Rear cover to sleep',
         description: 'Toggle rear-screen cover and tabletop power saving',
         keywords: ['rear cover sleep', 'tabletop', '背屏遮盖息屏', '桌面息屏'],
-        isAvailable: canUseRearLyrics,
+        isAvailable: canUseWindowRear,
         execute: () => toggleRearCoverSleep(),
     }),
     defineCommand({

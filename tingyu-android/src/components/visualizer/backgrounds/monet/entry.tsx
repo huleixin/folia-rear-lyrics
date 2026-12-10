@@ -14,9 +14,10 @@ export default defineVisualizerBackground({
     order: 20,
     labelKey: 'options.visualizerBackgroundModeMonet',
     labelFallback: 'Monet',
-    render: ({ config, coverUrl, theme, isDaylight, staticMode, paused }) => (
+    render: ({ config, coverUrl, sceneCoverSelected, theme, isDaylight, staticMode, paused, monetImageFramingEnabled }) => (
         <MonetBackgroundLayer
-            coverUrl={coverUrl ? getOriginalCoverUrl(coverUrl) : coverUrl}
+            customFramingEnabled={monetImageFramingEnabled}
+            coverUrl={coverUrl && !sceneCoverSelected ? getOriginalCoverUrl(coverUrl) : coverUrl}
             monetBackgroundImage={config?.customImage}
             theme={theme}
             isDaylight={isDaylight}
@@ -36,8 +37,10 @@ export default defineVisualizerBackground({
         rangeInputClass,
         onSliderPointerDown,
         onSliderCommit,
+        monetImageFramingEnabled,
     }) => (
         <MonetBackgroundSettingsCard
+            customFramingEnabled={monetImageFramingEnabled}
             t={t}
             isDaylight={isDaylight}
             theme={theme}

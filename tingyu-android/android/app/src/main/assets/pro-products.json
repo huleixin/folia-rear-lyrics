@@ -1,0 +1,161 @@
+{
+  "contacts": {
+    "qq": "2473297053"
+  },
+  "products": [
+    {
+      "id": "rear-life",
+      "group": "rear",
+      "title": "背屏画质 Pro",
+      "description": "手动锁定原画或省电",
+      "spec": "永久",
+      "priceCents": 390,
+      "aiCalls": 0,
+      "cardType": "rear_quality_lifetime",
+      "durationDays": 0,
+      "note": "听屿背屏画质永久卡"
+    },
+    {
+      "id": "sound-month",
+      "group": "sound",
+      "title": "音效 Pro",
+      "description": "高级音效与个性化调音",
+      "spec": "月卡",
+      "priceCents": 390,
+      "aiCalls": 0,
+      "cardType": "monthly",
+      "durationDays": 30,
+      "note": "听屿音效 Pro 月卡"
+    },
+    {
+      "id": "sound-year",
+      "group": "sound",
+      "title": "音效 Pro",
+      "description": "高级音效与个性化调音",
+      "spec": "年卡",
+      "priceCents": 990,
+      "aiCalls": 0,
+      "cardType": "yearly",
+      "durationDays": 365,
+      "note": "听屿音效 Pro 年卡"
+    },
+    {
+      "id": "sound-life",
+      "group": "sound",
+      "title": "音效 Pro",
+      "description": "高级音效与个性化调音",
+      "spec": "永久",
+      "priceCents": 1290,
+      "aiCalls": 0,
+      "cardType": "lifetime",
+      "durationDays": 0,
+      "note": "听屿音效 Pro 永久卡"
+    },
+    {
+      "id": "hifi-life",
+      "group": "hifi",
+      "title": "Hi-Fi Pro",
+      "description": "USB 独占、Bit-Perfect、原生采样率和硬件音量",
+      "spec": "永久",
+      "priceCents": 1690,
+      "aiCalls": 0,
+      "cardType": "hifi_lifetime",
+      "durationDays": 0,
+      "note": "听屿 Hi-Fi Pro 永久卡"
+    },
+    {
+      "id": "full-year",
+      "group": "full",
+      "title": "全功能 Pro 组合",
+      "description": "包含音效、Hi-Fi 和背屏画质",
+      "spec": "年卡",
+      "priceCents": 1990,
+      "aiCalls": 10,
+      "cardType": "full_yearly",
+      "durationDays": 365,
+      "note": "听屿全功能 Pro 年卡"
+    },
+    {
+      "id": "full-life",
+      "group": "full",
+      "title": "全功能 Pro 组合",
+      "description": "包含音效、Hi-Fi 和背屏画质",
+      "spec": "永久",
+      "priceCents": 2490,
+      "aiCalls": 30,
+      "cardType": "full_lifetime",
+      "durationDays": 0,
+      "note": "听屿全功能 Pro 永久卡"
+    },
+    {
+      "id": "ai-5",
+      "group": "ai",
+      "title": "AI 通用次数",
+      "description": "AI 调音师和 AI 灵感配色共用",
+      "spec": "5 次",
+      "priceCents": 390,
+      "aiCalls": 5,
+      "cardType": "ai_topup",
+      "durationDays": 0,
+      "note": "听屿 AI 通用次数 5 次"
+    },
+    {
+      "id": "ai-20",
+      "group": "ai",
+      "title": "AI 通用次数",
+      "description": "AI 调音师和 AI 灵感配色共用",
+      "spec": "20 次",
+      "priceCents": 990,
+      "aiCalls": 20,
+      "cardType": "ai_topup",
+      "durationDays": 0,
+      "note": "听屿 AI 通用次数 20 次"
+    },
+    {
+      "id": "ai-50",
+      "group": "ai",
+      "title": "AI 通用次数",
+      "description": "AI 调音师和 AI 灵感配色共用",
+      "spec": "50 次",
+      "priceCents": 1990,
+      "aiCalls": 50,
+      "cardType": "ai_topup",
+      "durationDays": 0,
+      "note": "听屿 AI 通用次数 50 次"
+    },
+    {
+      "id": "ai-100",
+      "group": "ai",
+      "title": "AI 通用次数",
+      "description": "AI 调音师和 AI 灵感配色共用",
+      "spec": "100 次",
+      "priceCents": 2990,
+      "aiCalls": 100,
+      "cardType": "ai_topup",
+      "durationDays": 0,
+      "note": "听屿 AI 通用次数 100 次"
+    }
+  ],
+  "groups": {
+    "rear": {
+      "afdianUrl": "https://afdian.com/item/5cda263cf22111f1abbe52540083324c",
+      "enabled": true
+    },
+    "sound": {
+      "afdianUrl": "https://afdian.com/item/362032c8f23711f1b9a4525400c8052f",
+      "enabled": true
+    },
+    "hifi": {
+      "afdianUrl": "https://afdian.com/item/da8c4522f23711f1a8fa52540083324c",
+      "enabled": true
+    },
+    "full": {
+      "afdianUrl": "https://afdian.com/item/79e34418f23811f1b4ae525400c8052f",
+      "enabled": true
+    },
+    "ai": {
+      "afdianUrl": "https://afdian.com/item/2c5a2b20f23911f1a26852540083324c",
+      "enabled": true
+    }
+  }
+}

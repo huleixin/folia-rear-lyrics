@@ -16,7 +16,7 @@ ROOM_ID = 12345
 
 # 请替换为你的本地播放器接口地址和API Token
 BASE_URL = "http://127.0.0.1:32107"
-API_TOKEN = "A4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxs"
+API_TOKEN = os.environ.get("TINGYU_BILI_LIVESONG_API_TOKEN", "")
 
 # B站SESSDATA，从cookie中获取，请不要泄露给他人
 SESSDATA = os.environ.get("BILIBILI_SESSDATA", "c47dxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxEC")
@@ -114,6 +114,8 @@ def init_bili_session():
 
 
 async def main():
+    if not API_TOKEN:
+        raise SystemExit("Set TINGYU_BILI_LIVESONG_API_TOKEN before running this manual test.")
     init_bili_session()
 
     client = blivedm.BLiveClient(ROOM_ID, session=bili_session)

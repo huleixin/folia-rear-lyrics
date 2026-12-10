@@ -125,7 +125,8 @@ final class RearHostView {
             }});
             stage.setTag(TAG);
             stage.setAlpha(1f);
-            stage.setBackgroundColor(Color.TRANSPARENT);
+            // 卡片滑入/首帧到达前露出的是舞台自身背景：必须不透明黑，否则会透出原生卡片控件与底部白边。
+            stage.setBackgroundColor(Color.BLACK);
             stage.setClickable(true);
             stage.setFocusable(false);
             stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -159,7 +160,8 @@ final class RearHostView {
             renderer.getSettings().setTextZoom(100);
             renderer.getSettings().setUseWideViewPort(true);
             renderer.getSettings().setLoadWithOverviewMode(false);
-            renderer.setBackgroundColor(Color.TRANSPARENT);
+            // 与舞台同色：WebView 未出首帧的物理像素行也保持黑，不露宿主底色。
+            renderer.setBackgroundColor(Color.BLACK);
             renderer.setHorizontalScrollBarEnabled(false);
             renderer.setVerticalScrollBarEnabled(false);
             renderer.setOnLongClickListener(view -> true);
@@ -423,8 +425,23 @@ final class RearHostView {
         // Keep valid ownership across power transitions, but never paint while OFF or AOD is disabled.
         int power=panelState();
         boolean systemAod=!preference.enabled()&&(aod||power==Display.STATE_DOZE||power==Display.STATE_DOZE_SUSPEND);
+        // 跨收起保留舞台最后一帧：只要这张卡确实显示过歌词、且仍绑在已验证的系统槽位上，就不释放所有权。
+        // 否则下次滑下会先画出系统原生控件，再被歌词舞台顶掉；保留后滑入的第一帧就是上一帧歌词。
+        // 从未显示过的卡片（首次挂载）仍按原逻辑释放，避免把旁边还没轮到的卡也涂黑。
+        // 卡片刚 attach、滑入手势还没结束（x/activated=false）时，系统会先把原生卡片画出来。
+        // 舞台自身是不透明黑：只要这张卡还是听屿的、歌词开着、屏幕亮着，就一直留在上面当盖板，
+        // 等可见性/选中状态到位再显示歌词。Folia 的 overlay 也是常驻的，不随 active 撤掉。
+        boolean preCover=power==Display.STATE_ON&&!aod&&preference.enabled()
+            &&card.ownMedia()&&card.binding.associated()&&stage.isAttachedToWindow();
+        if(preCover){
+            if(stage.getVisibility()!=View.VISIBLE)stage.setVisibility(View.VISIBLE);
+            shown=false;
+            trace("pre-cover","stage kept visible before system card activation; ownership not claimed");
+            return;
+        }
         boolean retain=RearHostPolicy.retainCardOwnership(events.current(session),card.ownMedia()&&card.binding.associated(),
-            stage.isAttachedToWindow()&&card.sameRoot(),systemAod,card.binding.current()&&card.container.isShown(),power);
+            stage.isAttachedToWindow()&&card.sameRoot(),systemAod,
+            card.binding.associated()&&(shown||card.binding.current()),power);
         boolean retainFrame=retain&&power==Display.STATE_ON&&!aod;
         if(!retain)card.restore();
         boolean was = shown;

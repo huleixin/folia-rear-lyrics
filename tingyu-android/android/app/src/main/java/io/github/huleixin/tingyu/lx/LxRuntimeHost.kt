@@ -88,6 +88,7 @@ object LxRuntimeHost {
 
     fun attach(context: Context) {
         appContext = context.applicationContext
+        LxEgress.attach(context)
         LxScriptChain.attach(context.applicationContext)
         synchronized(lock) {
             if (installed == null) installed = read()
@@ -106,7 +107,7 @@ object LxRuntimeHost {
             clear()
             return false
         }
-        if (code.length > 1_048_576) {
+        if (code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) {
             PlaybackDiagnostics.note("lx-install", JSONObject().put("result", "too-large"))
             return false
         }
@@ -149,6 +150,7 @@ object LxRuntimeHost {
 
     /** 有没有装脚本（不管引擎有没有起来）。用于决定"要不要尝试"，而不是"能不能成功"。 */
     fun autoDowngrade(): Boolean = try { JSONObject(installed?.policy ?: "{}").optBoolean("autoDowngrade", true) } catch (_: Throwable) { true }
+    fun scriptId(): String = installed?.id.orEmpty()
     fun retries(): Int = try { JSONObject(installed?.policy ?: "{}").optInt("retries", 0).coerceIn(0, 1) } catch (_: Throwable) { 0 }
     fun preferredSource(): String = try { JSONObject(installed?.policy ?: "{}").optString("preferredSource", "").let { if (it == "null") "" else it } } catch (_: Throwable) { "" }
 
@@ -162,7 +164,7 @@ object LxRuntimeHost {
     /** Validate a candidate without replacing or stopping the active source. */
     fun validate(context: Context, code: String, metadata: JSONObject, timeoutMs: Long): JSONObject {
         fun failed(reason: String) = JSONObject().put("valid", false).put("reason", reason)
-        if (code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) return failed("音源脚本不能超过 1 MB")
+        if (code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) return failed("音源脚本不能超过 5 MiB")
         val candidate = LxSandboxClient(context, hooks)
         val info = JSONObject().apply { listOf("name","version","description","author","homepage").forEach { put(it, metadata.optString(it).take(160)) } }
         return try {
@@ -224,6 +226,13 @@ object LxRuntimeHost {
         return null
     }
 
+    fun wireQualityFor(providerId: String, canonical: String): String {
+        val source = LxPlatform.sourceFor(providerId) ?: return canonical
+        synchronized(lock) {
+            return LxPlatform.wireTypeFor(canonical, engine?.wireQualities?.get(source))
+        }
+    }
+
     /**
      * 后台取地址。调用方是续播编排器的工作线程，这里阻塞等待是刻意的：
      * 解析跑在引擎自己的守护线程上，不占 Media3 回调线程，也不占主线程。
@@ -244,7 +253,7 @@ object LxRuntimeHost {
         val outcome = try {
             runBlocking { withTimeout(remaining + 5_000) { live.request(payload, remaining) } }
         } catch (failure: Throwable) {
-            LxOutcome(false, null, failure.javaClass.simpleName)
+            LxOutcome(false, null, LxFailureInfo.safeDetail(failure.javaClass.simpleName+": "+failure.message))
         }
         if (installed !== script || engine !== live) return LxOutcome(false, null, "音源已更换，旧解析结果已丢弃")
         if (outcome.ok) successes++ else failures++
@@ -377,7 +386,7 @@ object LxRuntimeHost {
             if (!file.exists()) return null
             val payload = JSONObject(file.readText())
             val code = payload.optString("code", "")
-            if (code.isBlank()) null else Installed(
+            if (code.isBlank() || code.toByteArray(Charsets.UTF_8).size > LxSandboxWire.MAX_SCRIPT) null else Installed(
                 payload.optString("id", ""),
                 payload.optString("name", ""),
                 payload.optString("version", ""),

@@ -7,6 +7,9 @@ import { getPlaybackSongKey as resourceSongKey } from '../../utils/appPlaybackGu
 import { readSharedLyricRecord } from '../sharedSongResources';
 import { captureAudioSourceBinding } from './audioSourceBinding';
 import { playbackUrlIdentity, resolvePlaybackFallback, type PlaybackSourceOptions } from './playbackFallback';
+import { useSourceRelaySettings } from '../../stores/useSourceRelaySettings';
+import { confirmedPlaybackSource } from '../playingAudioFormat';
+import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { toPlayableAudioUrl } from '../../utils/appPlaybackHelpers';
 import { useLxSourceStore } from '../../stores/useLxSourceStore';
 import type { SongResult, UnifiedSong } from '../../types';
@@ -31,6 +34,7 @@ import type {
     ProviderCatalogEntityKind,
     ProviderExternalPlaybackStatus,
     ProviderLoginForm,
+    ProviderLikedSongsOptions,
     LoginSelfCheckResult,
     QrLoginMethod,
     QrLoginState,
@@ -202,8 +206,8 @@ export const omni = {
             const account = accounts[provider.id];
             return {
                 providerId: provider.id,
-                displayName: provider.displayName,
-                shortName: provider.shortName || provider.displayName,
+                displayName: providerLabel(provider.id, false, provider.displayName),
+                shortName: providerLabel(provider.id, true, provider.shortName || provider.displayName),
                 availability: provider.getAvailability?.() ?? { configured: true },
                 requiresAccount: provider.capabilities.auth,
                 status: account?.status || 'unknown',
@@ -255,6 +259,12 @@ export const omni = {
         return requireOnlineMusicProvider(providerId).capabilities;
     },
 
+    supportsPlaylistImport(providerId: OmniProviderId, direct = false): boolean {
+        const provider = getOnlineMusicProvider(providerId);
+        return !!provider?.capabilities.playlists && typeof provider.catalog?.getPlaylistTracks === 'function'
+            && (direct || typeof provider.library?.getUserPlaylists === 'function');
+    },
+
     supportsDailySongs(providerId: OmniProviderId): boolean {
         return typeof requireOnlineMusicProvider(providerId).recommendations?.getDailySongs === 'function';
     },
@@ -275,11 +285,16 @@ export const omni = {
         const recommendations = requireOnlineMusicProvider(providerId).recommendations;
         return {
             daily: typeof recommendations?.getDailySongs === 'function',
+            charts: typeof recommendations?.getChartSongs === 'function',
             fm: typeof recommendations?.getPersonalFm === 'function',
             collections: typeof recommendations?.getRecommendedCollections === 'function',
             history: typeof recommendations?.getHistorySongs === 'function'
                 && (typeof recommendations?.getHistoryEntries === 'function' || typeof recommendations?.getHistoryDates === 'function'),
         };
+    },
+
+    async getProviderChartSongs(providerId: OmniProviderId, limit = 50, offset = 0): Promise<UnifiedSong[]> {
+        return requireOnlineMusicProvider(providerId).recommendations?.getChartSongs?.(limit, offset) ?? [];
     },
 
     async getProviderDailySongs(providerId: OmniProviderId, refresh = false): Promise<UnifiedSong[]> {
@@ -380,7 +395,13 @@ export const omni = {
         }
         const record: { epoch: number; started: number; pending?: Promise<boolean>; active?: boolean } = { epoch, started: Date.now(), active: true };
         const verify = Promise.resolve().then(async () => {
-            const user = await provider.auth!.getLoginStatus();
+            let user: OmniUser | null;
+            if (providerId === 'qishui') {
+                const { renewQishuiAuthSession } = await import('./qishui/qishuiProvider');
+                user = await renewQishuiAuthSession();
+            } else {
+                user = await provider.auth!.getLoginStatus();
+            }
             if (accountActionEpoch(providerId) !== epoch || user?.id !== account.user?.id) return false;
             const { syncNativePlaybackAccount } = await import('../nativePlaylistSync');
             if (accountActionEpoch(providerId) !== epoch) return false;
@@ -513,11 +534,14 @@ export const omni = {
             const limit = 500;
             let offset = 0;
             let hasMore = true;
-            while (hasMore && offset < 1000) {
+            while (hasMore) {
                 const page = await this.getProviderUserPlaylists(providerId, userId, { limit, offset });
                 assertAccount();
                 playlists.push(...page.items.filter(collection => collection.type === 'playlist'));
-                hasMore = page.hasMore && page.nextOffset > offset;
+                if (page.hasMore && (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset)) {
+                    throw new OnlineProviderError('invalid-response', 'Playlist catalog pagination stopped before the last page', providerId);
+                }
+                hasMore = page.hasMore;
                 offset = page.nextOffset;
             }
 
@@ -645,27 +669,38 @@ export const omni = {
         return requireOnlineMusicProvider(providerId).library?.getLikedSongIds?.(userId) ?? [];
     },
 
-    async getProviderLikedSongs(providerId: OmniProviderId, userId: MediaId): Promise<UnifiedSong[]> {
+    async getProviderLikedSongs(providerId: OmniProviderId, userId: MediaId, options: ProviderLikedSongsOptions = {}): Promise<UnifiedSong[]> {
         const provider = requireOnlineMusicProvider(providerId);
         const library = provider.library;
-        if (library?.getLikedSongs) return library.getLikedSongs(userId);
+        if (library?.getLikedSongs) return library.getLikedSongs(userId, options);
         if (!library?.getUserPlaylists || !provider.catalog?.getPlaylistTracks) return [];
 
         let likedCollection: OmniCollection | undefined;
         let plOffset = 0;
-        for (let pageIndex = 0; pageIndex < 10 && !likedCollection; pageIndex += 1) {
+        while (!likedCollection) {
+            options.signal?.throwIfAborted();
             const page = await library.getUserPlaylists(userId, 50, plOffset);
+            options.onProgress?.();
             likedCollection = page.items.find(item => item.isLiked === true);
-            if (!page.hasMore || page.items.length === 0) break;
-            plOffset = page.nextOffset ?? (plOffset + page.items.length);
+            if (likedCollection || !page.hasMore) break;
+            const nextOffset = page.nextOffset ?? (plOffset + page.items.length);
+            if (!Number.isSafeInteger(nextOffset) || nextOffset <= plOffset || page.items.length === 0) {
+                throw new OnlineProviderError('invalid-response', 'Liked playlist could not be found before pagination stopped', providerId);
+            }
+            plOffset = nextOffset;
         }
         if (!likedCollection) return [];
 
         const songs: UnifiedSong[] = [];
         const seen = new Set<string>();
         let offset = 0;
-        while (offset < 10000) {
+        let published = 0;
+        let total = likedCollection.trackCount;
+        for (;;) {
+            options.signal?.throwIfAborted();
             const page = await provider.catalog.getPlaylistTracks(likedCollection.id, 100, offset, likedCollection);
+            options.signal?.throwIfAborted();
+            const previousLength = songs.length;
             for (const song of page.items) {
                 const mediaId = String(song.sourceRef?.kind === 'online' ? song.sourceRef.mediaId : song.id);
                 if (!mediaId || seen.has(mediaId)) continue;
@@ -673,7 +708,17 @@ export const omni = {
                 songs.push(song);
             }
             const nextOffset = page.nextOffset ?? (offset + page.items.length);
-            if (!page.hasMore || page.items.length === 0 || nextOffset <= offset) break;
+            total = page.total ?? total;
+            if (!page.hasMore && (total === undefined || nextOffset >= total)) break;
+            if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || (songs.length === previousLength && total === undefined)) {
+                throw new OnlineProviderError('invalid-response', 'Liked-song pagination stopped before the last page', providerId);
+            }
+            if (songs.length > 0 && (published === 0 || songs.length - published >= 500)) {
+                published = songs.length;
+                options.onProgress?.(songs.slice());
+            } else {
+                options.onProgress?.();
+            }
             offset = nextOffset;
         }
         return songs;
@@ -832,17 +877,58 @@ export const omni = {
     },
 
     async getAudioSource(song: SongResult, quality: AudioQualityPreference, options: PlaybackSourceOptions = {}): Promise<OmniAudioSource | null> {
-        const bind = captureAudioSourceBinding(song, quality);
+        const bind = captureAudioSourceBinding(song, quality, options.exactQuality);
         const revision = useLxSourceStore.getState().revision;
-        const isCurrent = () => useLxSourceStore.getState().revision === revision && (options.isCurrent?.() ?? true);
+        const isCurrent = () => !options.signal?.aborted && useLxSourceStore.getState().revision === revision && (options.isCurrent?.() ?? true);
+        if (options.sourceChoice) {
+            const choice = options.sourceChoice;
+            const original = getPlaybackSourceRef(song);
+            if (!isCurrent() || original.kind !== 'online') return null;
+            if (original.variant && (choice.kind !== 'official' || choice.id !== original.providerId)) return null;
+            if (choice.kind === 'script') {
+                const lx = useLxSourceStore.getState();
+                const script = lx.scripts.find(item => item.id === choice.id && !item.disabled);
+                if (!lx.extensionEnabled || !script) {
+                    throw new OnlineProviderError('unavailable', '所选解析渠道当前未启用或不可用', choice.id);
+                }
+                const recording = options.playbackCandidate ?? song;
+                const recordingRef = getPlaybackSourceRef(recording);
+                if (options.exactQuality && options.playbackMediaId
+                    && (recordingRef.kind !== 'online' || String(recordingRef.mediaId) !== options.playbackMediaId)) {
+                    throw new OnlineProviderError('not-playable', '当前脚本播放的曲目版本无法确认', choice.id);
+                }
+                const { resolveLxSource } = await import('../lxSource/playback');
+                const source = await resolveLxSource(recording, quality, choice.id, isCurrent, undefined, options.exactQuality);
+                if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
+                return bind(source);
+            }
+            const candidate = options.playbackCandidate ?? (options.exactQuality && options.playbackMediaId
+                && (choice.id !== original.providerId || options.playbackMediaId !== String(original.mediaId))
+                ? await this.getSongDetail(choice.id, options.playbackMediaId) : null);
+            const candidateRef = candidate && getPlaybackSourceRef(candidate);
+            if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
+            if (candidate && candidateRef?.kind === 'online' && candidateRef.providerId === choice.id
+                && (!options.playbackMediaId || options.playbackMediaId === String(candidateRef.mediaId))) {
+                const source = await this.getPrimaryAudioSource(candidate, quality, true, isCurrent, true, undefined, options.exactQuality);
+                return bind(source && { ...source, playbackCandidate: candidate,
+                    backupSource: { providerId: choice.id, mediaId: candidateRef.mediaId } });
+            }
+            if (options.exactQuality && options.playbackMediaId
+                && (choice.id !== original.providerId || options.playbackMediaId !== String(original.mediaId))) return null;
+            if (choice.id === original.providerId) return this.getPrimaryAudioSource(song, quality, true, isCurrent, true, undefined, options.exactQuality);
+            const source = await resolvePlaybackFallback(song, quality, { ...options, isCurrent, targetProvider: choice.id });
+            return bind(source);
+        }
         // Custom scripts retain their own routing/auto-switch policy.
         const lx = useLxSourceStore.getState();
-        const customSource = lx.extensionEnabled && !!lx.activeId && lx.policy.routing !== 'original-first';
+        const original = getPlaybackSourceRef(song);
+        const customSource = original.kind==='online' && (original.providerId.startsWith('lx-')
+            || (lx.extensionEnabled && lx.scripts.some(script=>script.id===lx.activeId&&!script.disabled) && lx.policy.routing!=='original-first'));
         let originalError: unknown;
         try {
             const source = options.skipPrimary && (!customSource || options.sameProvider) ? null
-                : options.sameProvider ? await this.getPrimaryAudioSource(song, quality, true)
-                    : await this.getPrimaryAudioSource(song, quality, false, isCurrent);
+                : options.sameProvider ? await this.getPrimaryAudioSource(song, quality, true, isCurrent, false, undefined, options.exactQuality)
+                    : await this.getPrimaryAudioSource(song, quality, false, isCurrent, false, options.excludedUrls);
             if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
             if (customSource || (toPlayableAudioUrl(source?.url) && !options.excludedUrls?.has(playbackUrlIdentity(source!.url)))) return source;
         } catch (error) {
@@ -853,17 +939,22 @@ export const omni = {
             if (originalError) throw originalError;
             return null;
         }
-        if (lx.extensionEnabled && lx.activeId && lx.policy.routing === 'original-first' && canUseLxFallback(originalError)) {
-            const { resolveLxSource } = await import('../lxSource/playback');
-            const rescue = await resolveLxSource(song, quality);
-            if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
-            if (rescue && !options.excludedUrls?.has(playbackUrlIdentity(rescue.url))) return bind(rescue);
-        }
         const backup = await resolvePlaybackFallback(song, quality, { ...options, isCurrent });
         if (backup) {
             noteOnlinePlaybackOutcome({ stage: 'resolve', outcome: 'ok', providerId: backup.backupSource!.providerId,
                 mediaId: backup.backupSource!.mediaId, quality: backup.quality, kind: 'cross-provider-backup' });
-            return bind(backup);
+            const original = getPlaybackSourceRef(song);
+            return bind({ ...backup, relayAttempts: [
+                { source: original.kind === 'online' ? original.providerId : '', result: relayFailureReason(originalError) },
+                ...(backup.relayAttempts ?? []),
+            ] });
+        }
+        if (useSourceRelaySettings.getState().enabled && lx.extensionEnabled && lx.policy.scriptFallback
+            && lx.policy.routing === 'original-first' && canUseLxFallback(originalError)) {
+            const { resolveLxSource } = await import('../lxSource/playback');
+            const rescue = await resolveLxSource(song, quality, undefined, isCurrent, options.excludedUrls);
+            if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
+            if (rescue && !options.excludedUrls?.has(playbackUrlIdentity(rescue.url))) return bind(rescue);
         }
         if (originalError) throw originalError;
         return null;
@@ -871,14 +962,18 @@ export const omni = {
 
     /** Resolve only the song's selected source. Cross-provider callers use this to avoid recursion. */
     async getPrimaryAudioSource(song: SongResult, quality: AudioQualityPreference, sameProvider = false,
-        isCurrent = () => true): Promise<OmniAudioSource | null> {
-        const bind = captureAudioSourceBinding(song, quality);
+        isCurrent = () => true, officialOnly = false, excludedUrls?: ReadonlySet<string>, exactQuality?: boolean): Promise<OmniAudioSource | null> {
+        const bind = captureAudioSourceBinding(song, quality, exactQuality);
         const lxState = useLxSourceStore.getState();
         // 音质切换会传入 sameProvider=true；当自定义源处于主路由时，必须继续走 LX 重新按新档位取链
-        if (lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first') {
+        const ref = getPlaybackSourceRef(song);
+        const directLx = ref.kind==='online' && ref.providerId.startsWith('lx-');
+        if (!officialOnly && lxState.extensionEnabled && (directLx
+            || lxState.scripts.some(script=>script.id===lxState.activeId&&!script.disabled) && lxState.policy.routing!=='original-first')) {
             const { resolveLxSource } = await import('../lxSource/playback');
-            const lxSource = await resolveLxSource(song, quality);
+            const lxSource = await resolveLxSource(song, quality, undefined, isCurrent, excludedUrls);
             if (lxSource) return bind(lxSource);
+            if(directLx)return null;
         }
         const provider = providerForSong(song);
         // 取流是「暂时无法播放这首歌」所有来源里唯一必经的入口：三档结果都留痕，报告才分得清
@@ -887,7 +982,7 @@ export const omni = {
         const mediaId = getPlaybackSourceRef(song)?.kind === 'online' ? getPlaybackSourceRef(song)?.mediaId : undefined;
         let source: OmniAudioSource | null;
         try {
-            const read = () => provider.playback?.getAudioSource(song, quality) ?? null;
+            const read = () => (exactQuality ? provider.playback?.getAudioSource(song, quality, true) : provider.playback?.getAudioSource(song, quality)) ?? null;
             try {
                 source = await read();
             } catch (error) {
@@ -1239,7 +1334,16 @@ export type OmniService = typeof omni;
 
 // Explicit access restrictions must not become an automatic source bypass.
 function canUseLxFallback(error: unknown): boolean {
-    if (!error) return true;
+    if (!error) return false;
     const value=error as {kind?:string;code?:string;message?:string};
-    return !/auth|forbidden|restricted|entitlement|copyright|vip|会员|权限|登录|下架|版权/i.test([value.kind,value.code,value.message].join(' '));
+    return !/auth|forbidden|restricted|entitlement|copyright|vip|会员|权限|登录|下架|版权/i.test([value.kind,value.code,value.message].join(' '))
+        && (value.code === 'network' || value.code === 'timeout' || value.code === 'rate-limited');
+}
+
+function relayFailureReason(error: unknown): string {
+    const evidence = error instanceof OnlineProviderError ? `${error.code} ${error.message}` : '';
+    if (/entitlement|vip|会员|权限|copyright|版权/i.test(evidence)) return '当前账号或地区无播放权益';
+    if (/auth|登录/i.test(evidence)) return '登录状态不可用';
+    if (/network|timeout|rate-limited|网络|超时/i.test(evidence)) return '请求暂时失败';
+    return '未取得可播放资源';
 }

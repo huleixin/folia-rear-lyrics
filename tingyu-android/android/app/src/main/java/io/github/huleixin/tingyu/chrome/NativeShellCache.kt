@@ -24,10 +24,10 @@ internal class NativeShellCache(context: Context) {
         }
         fun preparePage(value:JSONObject):NativeCachedPresentation? {
             val model=value.optJSONObject("model")?:return null;val id=value.optString("id")
-            val blocks=model.optJSONArray("sections")
-            if((0 until (blocks?.length()?:0)).any{blocks!!.getJSONObject(it).optInt("offset")>0})return null
             // Never persist form documents, typed credentials or search queries.
             if(id!="home"&&!(id=="settings"&&model.optString("key")=="settings:index"))return null
+            val blocks=model.optJSONArray("sections")
+            if((0 until (blocks?.length()?:0)).any{blocks!!.getJSONObject(it).optInt("offset")>0})return null
             return snapshot(if(id=="home"&&model.optString("key").startsWith("library:"))"library"else id,model)
         }
         fun prepareChrome(value:JSONObject):NativeCachedPresentation? {
@@ -46,7 +46,7 @@ internal class NativeShellCache(context: Context) {
             .put("subtitle",if(id=="home")"为你发现更多音乐"else"").put("background",if(id=="home")"home"else"dark")
             .put("bottomClearance",if(id=="home")152 else 24).put("sections",if(id=="home")JSONArray().put(JSONObject().put("id","hero").put("layout","hero").put("items",JSONArray().apply{
                 listOf("guess-you-like" to "猜你\n喜欢","daily-30" to "每日\n三十首","new-releases" to "新歌速递").forEach{(key,title)->put(JSONObject().put("id",key).put("title",title)
-                    .put("subtitle","为你发现更多音乐").put("secondaryLabel","正在加载推荐").put("image","file:///android_asset/public/assets/mobile-home/$key.png").put("disabled",true))}
+                    .put("subtitle","为你发现更多音乐").put("secondaryLabel","正在加载推荐").put("image","file:///android_asset/public/assets/mobile-home/$key.webp").put("disabled",true))}
             }))else JSONArray().put(JSONObject().put("id","loading").put("layout","message").put("text","正在读取本机内容…")))
         // Cached controls retain their complete appearance. Boot views have no action
         // listener, so an old presentation can never invoke stale business operations.

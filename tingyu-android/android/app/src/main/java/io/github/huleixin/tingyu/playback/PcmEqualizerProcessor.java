@@ -112,17 +112,22 @@ public final class PcmEqualizerProcessor extends BaseAudioProcessor {
         Settings s=requested;
         JSONObject out=new JSONObject();
         try{
-            boolean effectiveBypass=bitPerfectBypass||s.bypassed||!s.enabled||!supportedFormat;
+            boolean replayActive=!bitPerfectBypass&&Math.abs(s.replay-1.0)>1e-6;
+            boolean eqBypassed=bitPerfectBypass||s.bypassed||!s.enabled;
+            boolean effectiveBypass=!supportedFormat||bitPerfectBypass||(eqBypassed&&!replayActive);
             out.put("supported",supportedFormat);
             out.put("active",supportedFormat&&needed());
+            out.put("replayGainActive",supportedFormat&&replayActive);
+            out.put("eqBypassed",eqBypassed);
             out.put("bitPerfectBypass",bitPerfectBypass);
             out.put("userDspConfigured",hasUserDspConfigured());
             out.put("replayGain",bitPerfectBypass?1.0:s.replay);
             out.put("bypassed",effectiveBypass);
             out.put("bypassReason",
                 !supportedFormat?"unsupported_format":
-                (bitPerfectBypass||s.bypassed)?"bit_perfect_or_user_bypass":
-                !s.enabled?"disabled":"none");
+                bitPerfectBypass?"bit_perfect":
+                !effectiveBypass?"none":
+                s.bypassed?"user_bypass":"disabled");
             out.put("sampleRate",lastSampleRate);
             out.put("channels",lastChannelCount);
             out.put("encoding",lastEncoding);

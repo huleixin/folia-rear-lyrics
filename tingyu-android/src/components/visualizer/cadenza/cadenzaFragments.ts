@@ -1,6 +1,7 @@
 import { layoutWithLines, type LayoutCursor, type PreparedTextWithSegments } from '@chenglou/pretext';
 import { Line, Theme } from '../../../types';
 import { buildWordGraphemeTimings } from '../../../utils/lyrics/graphemeTiming';
+import { resolveRenderableLineWords } from '../../../utils/lyrics/cjkSemanticLayout';
 import { resolveWordColor } from '../wordColoring';
 import type { SegmentMeta, WordRange } from './cadenzaTypes';
 import { clamp, splitGraphemes } from './cadenzaEnvelopes';
@@ -36,11 +37,12 @@ export const buildSegmentMetas = (prepared: PreparedTextWithSegments) => {
 export const findWordRanges = (line: Line, graphemes: string[], theme: Theme) => {
     // We have to remap lyric words back onto the grapheme stream after pretext segmentation.
     // If this goes wrong, glow/highlight gets assigned to the wrong text slice.
+    const words = resolveRenderableLineWords(line);
     const ranges: WordRange[] = [];
     let cursor = 0;
 
-    for (let wordIndex = 0; wordIndex < line.words.length; wordIndex++) {
-        const word = line.words[wordIndex]!;
+    for (let wordIndex = 0; wordIndex < words.length; wordIndex++) {
+        const word = words[wordIndex]!;
         const target = splitGraphemes(word.text);
         let start = -1;
 

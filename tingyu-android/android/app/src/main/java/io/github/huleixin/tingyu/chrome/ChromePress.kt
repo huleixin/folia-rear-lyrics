@@ -62,28 +62,28 @@ internal fun Modifier.chromePressed(
     tint: Color = Color.Unspecified,
     scaleTo: Float = 1f,
 ): Modifier {
-    val pressed by source.collectIsPressedAsState()
     val reduced = LocalLiquidReduced.current
     val tintProgress = remember(source) { Animatable(0f) }
     LaunchedEffect(source, reduced) {
         source.interactions.filter { it is PressInteraction }.collectLatest { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> tintProgress.snapTo(1f)
-                is PressInteraction.Release -> tintProgress.animateTo(0f, tween(if(reduced)0 else 220))
-                is PressInteraction.Cancel -> tintProgress.animateTo(0f, tween(if(reduced)0 else 70))
+                is PressInteraction.Release -> tintProgress.animateTo(0f, tween(if(reduced)0 else 220, easing = TingYuMotion.Quick))
+                is PressInteraction.Cancel -> tintProgress.animateTo(0f, tween(if(reduced)0 else 70, easing = TingYuMotion.Quick))
             }
         }
     }
-    // damping 0.62 / stiffness 1100：按下快、回弹略过冲，和底栏选中项的 press 曲线同一手感。
-    val progress by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 1f else 0f,
-        animationSpec = spring(dampingRatio = .62f, stiffness = 1100f),
-        label = "chrome-pressed",
-    )
     var modifier = this
     if (scaleTo != 1f) {
+        val pressed by source.collectIsPressedAsState()
+        // Preserve amplitude; read the animation value only in the graphics layer.
+        val progress = animateFloatAsState(
+            targetValue = if (pressed && !reduced) 1f else 0f,
+            animationSpec = spring(dampingRatio = TingYuMotion.MicroDamping, stiffness = TingYuMotion.MicroStiffness),
+            label = "chrome-pressed",
+        )
         modifier = modifier.graphicsLayer {
-            val scale = 1f + (scaleTo - 1f) * progress
+            val scale = 1f + (scaleTo - 1f) * progress.value
             scaleX = scale
             scaleY = scale
         }

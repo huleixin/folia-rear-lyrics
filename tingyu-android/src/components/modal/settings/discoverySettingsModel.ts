@@ -107,21 +107,6 @@ export function discoverySettingsModel(settings: DiscoverySettings, sources: Dis
                 hint: '仅恢复平台排序，不重置开关、推荐权重与账号状态',
                 icon: 'rotate-ccw',
             },
-            group('accountsAndExtensions', '账号与音源扩展'),
-            {
-                id: 'openAccounts',
-                kind: 'action',
-                title: '音乐平台账号',
-                hint: '管理各音乐平台的登录与授权状态',
-                icon: 'user-round',
-            },
-            {
-                id: 'manageSources',
-                kind: 'action',
-                title: '自定义音源与扩展',
-                hint: '管理第三方音源脚本与外部音乐服务',
-                icon: 'blocks',
-            },
             group('layout', '页面管理'),
             {
                 id: 'modules',

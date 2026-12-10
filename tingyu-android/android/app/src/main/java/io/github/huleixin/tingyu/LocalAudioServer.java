@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Log;
+import io.github.huleixin.tingyu.playback.AudioCacheStore;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -198,10 +199,25 @@ public final class LocalAudioServer {
 
     /** Only verified cache files are registered; URLs never expose private filesystem paths. */
     public synchronized String registerCachedAudio(File file)throws IOException {
-        if(!io.github.huleixin.tingyu.playback.AudioCacheStore.get(context).containsFile(file))throw new IOException("Not a cached audio file");
+        if(!AudioCacheStore.get(context).containsFile(file))throw new IOException("Not a cached audio file");
+        return registerPrivateAudio(file, "/offline-audio/");
+    }
+
+    public synchronized String registerStagedAudio(File file)throws IOException {
+        if(!isStagedAudio(file))throw new IOException("Not a staged audio file");
+        return registerPrivateAudio(file, "/staged-audio/");
+    }
+
+    private boolean isStagedAudio(File file)throws IOException {
+        File directory=new File(context.getCacheDir(),"audio-bridge-v1").getCanonicalFile();
+        return file!=null&&file.isFile()&&directory.equals(file.getCanonicalFile().getParentFile())
+            &&file.getName().matches("[a-f0-9-]{36}\\.audio");
+    }
+
+    private String registerPrivateAudio(File file, String prefix)throws IOException {
         String token=java.util.UUID.randomUUID().toString();cachedAudioFiles.put(token,file);
         while(cachedAudioFiles.size()>128)cachedAudioFiles.remove(cachedAudioFiles.keySet().iterator().next());
-        return "http://127.0.0.1:"+start()+"/offline-audio/"+token;
+        return "http://127.0.0.1:"+start()+prefix+token;
     }
     /** Bind an already registered proxy to its actual upstream, without persisting its signed URL. */
     public synchronized void bindCacheAlias(String url) {
@@ -228,16 +244,25 @@ public final class LocalAudioServer {
             throw new IOException("Unsupported remote audio host");
         }
         int localPort = start();
-        String token = lxSource ? "lx-" + java.util.UUID.randomUUID() : android.util.Base64.encodeToString(
-            value.getBytes(StandardCharsets.UTF_8),
-            android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP
-        );
+        String token = (lxSource ? "lx-" : "") + java.util.UUID.randomUUID();
+        Map<String,String> upstreamHeaders = headers == null || headers.isEmpty() ? null : headers;
         synchronized (remoteAudioUrls) {
+            if (!lxSource) {
+                // Keep URLs and credentials in memory. Reuse a lease only for the same upstream request.
+                for (Map.Entry<String,String> entry : remoteAudioUrls.entrySet()) {
+                    String existing = entry.getKey();
+                    if (!lxAudioTokens.contains(existing) && value.equals(entry.getValue())
+                        && java.util.Objects.equals(remoteAudioHeaders.get(existing),upstreamHeaders)) {
+                        token = existing;
+                        break;
+                    }
+                }
+            }
             remoteAudioUrls.remove(token);
             remoteAudioUrls.put(token, value);
             if (lxSource) lxAudioTokens.add(token);
             remoteAudioHeaders.remove(token);
-            if (headers != null && !headers.isEmpty()) remoteAudioHeaders.put(token, new HashMap<>(headers));
+            if (upstreamHeaders != null) remoteAudioHeaders.put(token, new HashMap<>(upstreamHeaders));
             while (remoteAudioUrls.size() > 128) {
                 String oldest = remoteAudioUrls.keySet().iterator().next();
                 remoteAudioUrls.remove(oldest);
@@ -313,6 +338,15 @@ public final class LocalAudioServer {
             String path = requestParts[1];
             int query = path.indexOf('?');
             if (query >= 0) path = path.substring(0, query);
+            boolean offline = path.startsWith("/offline-audio/");
+            boolean staged = path.startsWith("/staged-audio/");
+            if (offline || staged) {
+                String origin = headers.get("origin");
+                if (origin != null && !origin.equals("https://localhost") && !origin.equals("http://localhost")) {
+                    writeStatus(output,403,"Forbidden");
+                    return;
+                }
+            }
             /*
              * 预检（OPTIONS）必须自己答。
              *
@@ -333,10 +367,23 @@ public final class LocalAudioServer {
                 output.flush();
                 return;
             }
-            if(path.startsWith("/offline-audio/")) {
-                File file; synchronized(this){file=cachedAudioFiles.get(path.substring("/offline-audio/".length()));}
-                if(file==null||!io.github.huleixin.tingyu.playback.AudioCacheStore.get(context).containsFile(file)){writeStatus(output,404,"Not Found");return;}
-                writeResponse(output,requestParts,headers,file.length(),"application/octet-stream",()->new FileInputStream(file));return;
+            if(offline||staged) {
+                if (!"GET".equals(requestParts[0]) && !"HEAD".equals(requestParts[0])) {
+                    writeStatus(output,405,"Method Not Allowed");
+                    return;
+                }
+                File file;
+                synchronized(this){file=cachedAudioFiles.get(path.substring(path.lastIndexOf('/')+1));}
+                if(file==null||!(offline?AudioCacheStore.get(context).containsFile(file):isStagedAudio(file))){
+                    writeStatus(output,404,"Not Found");return;
+                }
+                AudioCacheStore.OpenAudio opened;
+                try { opened=AudioCacheStore.openEncrypted(file); }
+                catch(IOException unavailable){writeStatus(output,404,"Not Found");return;}
+                try(AudioCacheStore.OpenAudio audio=opened) {
+                    writeResponse(output,requestParts,headers,audio.size,"application/octet-stream",()->audio.stream);
+                }
+                return;
             }
             if (path.startsWith(REMOTE_AUDIO_PATH_PREFIX)) {
                 streamRemoteAudio(output, requestParts, headers, path.substring(REMOTE_AUDIO_PATH_PREFIX.length()));
@@ -378,7 +425,7 @@ public final class LocalAudioServer {
             }
             // 之前这里连日志都没有：流写到一半断掉，WebView 那边只会报一句
             // Format error，原生侧连发生了什么都不知道。
-            Log.w(TAG, "audio request failed", error);
+            Log.w(TAG, "audio request failed: " + error.getClass().getSimpleName());
             // 顺带进崩溃诊断：诊断报告里能直接读到 local-audio-server 这条，
             // 不用再让用户去捞 logcat。
             CrashDiagnostics.record(context, "local-audio-server", "server", error);
@@ -526,7 +573,7 @@ public final class LocalAudioServer {
             lxSource = lxAudioTokens.contains(token);
         }
         if (target == null) {
-            Log.w(TAG, "remote audio token unknown: " + token);
+            Log.w(TAG, "remote audio token unknown");
             writeStatus(output, 404, "Not Found");
             return;
         }
@@ -560,7 +607,7 @@ public final class LocalAudioServer {
             if (!upstream.isSuccessful() || body == null) {
                 String upstreamHost;
                 try { upstreamHost = new URL(target).getHost(); } catch (Exception ignored) { upstreamHost = ""; }
-                Log.w(TAG, "remote audio upstream " + upstream.code() + " for " + (lxSource ? upstreamHost : target));
+                Log.w(TAG, "remote audio upstream " + upstream.code());
                 // 之前这里只进 logcat，诊断包里永远只剩代理自己的 502 —— 上游到底回了
                 // 什么都不知道。现在同步进结构化事件流（只带主机名，不带签名参数）。
                 io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("proxy-upstream-failed",
@@ -584,13 +631,13 @@ public final class LocalAudioServer {
             }
             boolean partial = upstream.code() == 206 || contentRange != null;
 
-            Log.i(TAG, "remote " + (lxSource ? new URL(target).getHost() : target) + " -> " + upstream.code()
-                + " type=" + contentType + " size=" + size + " range=" + (contentRange == null ? "-" : contentRange));
+            Log.i(TAG, "remote audio " + upstream.code() + " size=" + size + " partial=" + partial);
 
             StringBuilder response = new StringBuilder();
             response.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
             response.append("Content-Type: ").append(contentType).append("\r\n");
             response.append("Accept-Ranges: bytes\r\n");
+            response.append("Cache-Control: no-store\r\n");
             // 这一整条链路存在的唯一理由就是同源：没有这两行，<audio crossOrigin="anonymous">
             // 依然会被 CORS 挡在门外，和直连 CDN 没区别。
             response.append("Access-Control-Allow-Origin: *\r\n");
@@ -653,7 +700,7 @@ public final class LocalAudioServer {
         // 空文件喂给 <audio> 只会换来一句莫名的 MEDIA_ELEMENT_ERROR: Format error；
         // 这里直接 404 并把原因写进日志，下次一眼就能看出是"文件是空的"。
         if (size <= 0) {
-            Log.w(TAG, "audio source is empty or unreadable (size=" + size + "): " + requestParts[1]);
+            Log.w(TAG, "audio source is empty or unreadable (size=" + size + ")");
             writeStatus(output, 404, "Empty Audio");
             return;
         }
@@ -664,26 +711,32 @@ public final class LocalAudioServer {
         if (range != null && range.startsWith("bytes=")) {
             String[] parts = range.substring(6).split("-", -1);
             try {
-                if (!parts[0].isEmpty()) start = Long.parseLong(parts[0]);
-                if (parts.length > 1 && !parts[1].isEmpty()) end = Long.parseLong(parts[1]);
+                if (parts.length != 2 || parts[0].isEmpty() && parts[1].isEmpty()) throw new NumberFormatException();
+                if (parts[0].isEmpty()) start = Math.max(0,size-Long.parseLong(parts[1]));
+                else {
+                    start = Long.parseLong(parts[0]);
+                    if (!parts[1].isEmpty()) end = Long.parseLong(parts[1]);
+                }
                 if (size > 0) end = Math.min(end, size - 1);
                 partial = true;
             } catch (NumberFormatException ignored) {
-                start = 0;
-                end = size > 0 ? size - 1 : -1;
-                partial = false;
+                start = size;
             }
         }
 
-        long contentLength = end >= start ? end - start + 1 : -1;
-        Log.i(TAG, requestParts[0] + " " + requestParts[1]
-            + " range=" + (range == null ? "-" : range)
-            + " size=" + size + " partial=" + partial
-            + (partial ? " bytes=" + start + "-" + end : ""));
+        if (start<0||start>=size||end<start) {
+            String response="HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */"+size
+                +"\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            output.write(response.getBytes(StandardCharsets.US_ASCII));
+            output.flush();
+            return;
+        }
+        long contentLength = end - start + 1;
         StringBuilder response = new StringBuilder();
         response.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
         response.append("Content-Type: ").append(mime).append("\r\n");
         response.append("Accept-Ranges: bytes\r\n");
+        response.append("Cache-Control: no-store\r\n");
         response.append("Access-Control-Allow-Origin: *\r\n");
         // crossOrigin="anonymous" 的 <audio> 会带 CORS 语义，把 Range 相关头暴露出来，
         // 拖进度条（发 Range、读 Content-Range）才不会在 CORS 检查上被拦。
@@ -707,11 +760,11 @@ public final class LocalAudioServer {
                     skipFully(audio, start);
                     byte[] buffer = new byte[64 * 1024];
                     long remaining = contentLength;
-                    int read;
-                    while ((read = audio.read(buffer)) != -1 && (remaining < 0 || remaining > 0)) {
-                        int writeLength = remaining < 0 ? read : (int) Math.min(read, remaining);
-                        output.write(buffer, 0, writeLength);
-                        if (remaining > 0) remaining -= writeLength;
+                    while (remaining > 0) {
+                        int read = audio.read(buffer,0,(int)Math.min(buffer.length,remaining));
+                        if (read<0) break;
+                        output.write(buffer,0,read);
+                        remaining-=read;
                     }
                 }
             }

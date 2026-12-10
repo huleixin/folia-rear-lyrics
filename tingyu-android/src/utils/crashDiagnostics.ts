@@ -10,6 +10,7 @@ export type CrashDiagnosticEntry = {
     source: string;
     thread?: string;
     type: string;
+    name?: string;
     message: string;
     stack?: string;
     device?: string;
@@ -38,6 +39,7 @@ const normalizeEntry = (input: Partial<CrashDiagnosticEntry> & { at?: number | s
     source: String(input.source || 'unknown').slice(0, 80),
     thread: input.thread ? String(input.thread).slice(0, 120) : undefined,
     type: String(input.type || 'error').slice(0, 240),
+    name: scrubText(input.name || input.type || 'Error', 240),
     message: scrubText(input.message || '',2000),
     stack: input.stack ? safeStack(input.stack).slice(0, MAX_STACK_CHARS) : undefined,
     device: input.device ? String(input.device).slice(0, 160) : undefined,
@@ -99,6 +101,7 @@ export const recordCrashDiagnostic = (source: string, value: unknown, extra: Par
         source,
         thread: 'webview',
         type: details.type,
+        name: details.type,
         version:typeof __APP_VERSION__==='undefined'?'unknown':__APP_VERSION__,
         message: details.message,
         stack: details.stack,
@@ -115,6 +118,7 @@ export const recordCrashDiagnostic = (source: string, value: unknown, extra: Par
     // 消息里的 URL 一律打码 —— 错误文本偶尔会把带参数的请求地址带出来。
     diagnosticEvent('js', 'error', entry.source, {
         type: entry.type,
+        name: entry.name || entry.type,
         message: entry.message.replace(/https?:\/\/\S+/g, '<url>'),
         stackTop: (entry.stack || '').split('\n').slice(0, 3).join(' | '),
         ...(extra as Record<string, string | number | boolean>),
@@ -126,6 +130,7 @@ export const recordCrashDiagnostic = (source: string, value: unknown, extra: Par
             source: entry.source,
             thread: entry.thread,
             type: entry.type,
+            name: entry.name,
             message: entry.message,
             stack: entry.stack,
         }).catch(() => undefined);
@@ -224,7 +229,8 @@ export const installCrashDiagnostics = (): void => {
     installed = true;
     window.addEventListener('error', event => {
         recordCrashDiagnostic('window-error', event.error ?? event.message, {
-            message: event.message ? `${event.message} @ ${event.filename || 'unknown'}:${event.lineno || 0}:${event.colno || 0}` : undefined,
+            ...(event.error?.message ? { message: event.error.message } : event.message ? { message: event.message } : {}),
+            ...(event.error?.name ? { name: event.error.name } : {}),
         });
     });
     window.addEventListener('unhandledrejection', event => {

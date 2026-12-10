@@ -1,3 +1,4 @@
+import { assertOwnedPlaybackScope, type OwnedPlaybackSong } from '../../../services/ownedPlaylistService';
 import i18n from '../../../i18n/config';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { getCachedCoverUrl, loadCachedOrFetchCover } from '../../../services/coverCache';
@@ -128,6 +129,11 @@ const restoreSource = async (
         hasFallbackSource = false,
     }: RestorePlaybackSourceParams,
 ): Promise<RestorePlaybackSourceOutcome> => {
+    if ((song as Partial<OwnedPlaybackSong>).ownedAccountScope) {
+        try { await assertOwnedPlaybackScope(song); }
+        catch { return 'failed'; }
+        if (!isSamePlaybackSong(usePlaybackStore.getState().currentSong, song)) return 'failed';
+    }
     // Artwork/theme decoding must not delay a user's first Play after startup.
     // 本地 / Navidrome 分支在下面会算出更权威的封面；这个通用缓存回填只作为兜底，
     // 否则它可能在音源解析完成后才到，把刚算出的真实封面盖回旧缓存图。
@@ -233,7 +239,7 @@ const restoreSource = async (
         }
 
         songToRestore = await ensureLocalSongCoverAsset(songToRestore);
-        const localCoverUrl = getLocalCoverAssetUrl(songToRestore.localCoverAssetId, 1024);
+        const localCoverUrl = getLocalCoverAssetUrl(songToRestore.localCoverAssetId);
         const catalog = await getLocalLibraryCatalogSnapshot();
         if (!isCurrent()) {
             URL.revokeObjectURL(blobUrl);

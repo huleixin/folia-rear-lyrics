@@ -4,14 +4,23 @@ import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.media.AudioFormat
 import android.os.Looper
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.runComposeUiTest
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.UsbPcmAudioSink
 import androidx.test.core.app.ApplicationProvider
+import io.github.huleixin.tingyu.chrome.UsbAudioSettingsPage
 import io.github.huleixin.tingyu.playback.PcmEqualizerProcessor
 import io.github.huleixin.tingyu.playback.PlaybackSpectrumProcessor
 import io.github.huleixin.tingyu.pro.ProAuthStore
@@ -23,6 +32,15 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.ostrichbat2k.usbdac.UsbAudioManager
+import org.ostrichbat2k.usbdac.UsbDacPreferences
+import org.ostrichbat2k.usbdac.streaming.UsbAudioOutput
+import org.ostrichbat2k.usbdac.SessionState
+import org.ostrichbat2k.usbdac.activation.UsbDacActivator
+import org.ostrichbat2k.usbdac.claim.UsbClaimController
+import org.ostrichbat2k.usbdac.control.UsbControlWriter
+import org.ostrichbat2k.usbdac.protocol.UacPlaybackTopology
+import org.ostrichbat2k.usbdac.protocol.UacStreamFormat
+import org.ostrichbat2k.usbdac.protocol.UsbAudioSession
 import org.ostrichbat2k.usbdac.discovery.UsbAudioDevice
 import org.ostrichbat2k.usbdac.streaming.RoutingAudioSink
 import org.robolectric.RobolectricTestRunner
@@ -154,6 +172,7 @@ class UsbRoutingAndMedia3RegressionTest {
         } }
         val fallback = proxy<AudioSink> { name, _ -> when (name) {
             "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "isEnded" -> true
             "handleBuffer" -> { systemWrites++; true }
             else -> null
         } }
@@ -171,6 +190,50 @@ class UsbRoutingAndMedia3RegressionTest {
         owner = false
         routing.handleBuffer(ByteBuffer.allocateDirect(16), 0, 1)
         assertEquals(2, systemWrites)
+    }
+
+    @Test fun takeoverFinishesAnOutstandingSystemWriteAndCanBeWithdrawnWhileDraining() {
+        var available = false
+        var pending = true
+        var drained = false
+        var systemWrites = 0
+        var flushes = 0
+        val usb = proxy<AudioSink> { name, _ -> when (name) {
+            "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "handleBuffer" -> fail("Detached DAC received PCM")
+            else -> null
+        } }
+        val system = proxy<AudioSink> { name, args -> when (name) {
+            "handleBuffer" -> {
+                assertFalse("Stopped output was reused without a flush", drained)
+                val pcm = args!![0] as ByteBuffer
+                systemWrites++
+                if (systemWrites == 1) { pcm.position(4); false } else { pcm.position(pcm.limit()); true }
+            }
+            "playToEndOfStream" -> { drained = true; null }
+            "hasPendingData" -> pending
+            "isEnded" -> drained && !pending
+            "flush" -> { drained = false; flushes++; null }
+            else -> null
+        } }
+        val manager = proxy<UsbAudioManager> { name, _ -> if (name == "resolveActiveSink" && available) usb else null }
+        val routing = RoutingAudioSink(manager, system)
+        routing.configure(format(C.ENCODING_PCM_16BIT, 44100), 0, null)
+        routing.play()
+        val old = ByteBuffer.allocateDirect(16)
+        assertFalse(routing.handleBuffer(old, 0, 1))
+        available = true
+        assertTrue(routing.handleBuffer(old, 0, 1))
+        assertEquals(0, old.remaining())
+        val next = ByteBuffer.allocateDirect(16)
+        assertFalse(routing.handleBuffer(next, 90, 1))
+        assertEquals(0, next.position())
+        available = false
+        pending = false
+        assertTrue(routing.handleBuffer(next, 90, 1))
+        assertEquals(1, flushes)
+        assertEquals(3, systemWrites)
+        routing.release()
     }
 
     @Test fun deferredTrackSwitchRechecksRevokedUsbTarget() {
@@ -399,6 +462,218 @@ class UsbRoutingAndMedia3RegressionTest {
     private fun transition(host: AudioOutputManager, devices: List<UsbAudioDevice>) {
         AudioOutputManager::class.java.getDeclaredMethod("handleUsbDeviceListTransition", List::class.java)
             .apply { isAccessible = true }.invoke(host, devices)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun clickActivateInSettings(host: AudioOutputManager, afterFirstClick: () -> Unit) {
+        val previous = ReflectionHelpers.getStaticField<AudioOutputManager?>(AudioOutputManager::class.java, "instance")
+        ReflectionHelpers.setStaticField(AudioOutputManager::class.java, "instance", host)
+        try {
+            runComposeUiTest {
+                setContent { UsbAudioSettingsPage(onBack = {}) }
+                val label = "立即激活 USB 独占"
+                onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+                onNodeWithText(label).performClick()
+                afterFirstClick()
+                repeat(3) { onNodeWithText(label).performClick() }
+            }
+        } finally {
+            ReflectionHelpers.setStaticField(AudioOutputManager::class.java, "instance", previous)
+        }
+    }
+
+    @Test fun activatingFromSettingsDuringSystemPlaybackHandsOverOneSongOnce() = withHost { host, _ ->
+        val manager = host.usbAudioManager
+        val attached = device("/usb/mid-song", true)
+        val discovery = MutableStateFlow(listOf(attached))
+        manager.deviceDiscovery = proxy { method, _ -> if (method == "getDevices") discovery else null }
+        ReflectionHelpers.setField(manager, "devices", discovery)
+        val deviceFormat = UacStreamFormat(1, 16, 2, 0, 1, 192, sampleRates = listOf(44100))
+        val topology = UacPlaybackTopology(1, 0, 1, 1, -1, -1, -1, -1, -1, 0, 0, 2, listOf(deviceFormat))
+        val iface = android.hardware.usb.UsbInterface::class.java.declaredConstructors.first { it.parameterCount == 6 }
+            .apply { isAccessible = true }.newInstance(1, 0, "Audio", 1, 2, 0) as android.hardware.usb.UsbInterface
+        fun openSession(): UsbAudioSession {
+            val connection = android.hardware.usb.UsbDeviceConnection::class.java.getDeclaredConstructor(UsbDevice::class.java)
+                .newInstance(attached.device)
+            connection.claimInterface(iface, true)
+            return UsbAudioSession(attached.device, connection, topology, iface, mapOf(1 to iface))
+        }
+        val session = openSession()
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val activationStarted = java.util.concurrent.CountDownLatch(1)
+        val allowActivation = java.util.concurrent.CountDownLatch(1)
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        val claims = ReflectionHelpers.getField<UsbClaimController>(manager, "claimController")
+        val controls = ReflectionHelpers.getField<UsbControlWriter>(manager, "controlWriter")
+        ReflectionHelpers.setField(manager, "claimController", proxy<UsbClaimController> { name, _ ->
+            if (name == "releaseForDeactivation") closes.incrementAndGet()
+            null
+        })
+        val publishedControl = ReflectionHelpers.getField<MutableStateFlow<org.ostrichbat2k.usbdac.control.UsbControlState?>>(
+            manager, "_controlState")
+        ReflectionHelpers.setField(manager, "controlWriter", proxy<UsbControlWriter> { name, _ ->
+            if (name == "refreshControlState") {
+                publishedControl.value = org.ostrichbat2k.usbdac.control.UsbControlState("DAC", listOf(deviceFormat),
+                    deviceFormat, 44100, null, null, null, emptyList(), emptyMap(), null, emptyList())
+            }
+            null
+        })
+        manager.dacActivator = object : UsbDacActivator {
+            override fun activate(device: UsbDevice): UsbDacActivator.Result {
+                attempts.incrementAndGet()
+                activationStarted.countDown()
+                check(allowActivation.await(25, java.util.concurrent.TimeUnit.SECONDS))
+                return UsbDacActivator.Result(if (attempts.get() == 1) session else openSession(), deviceFormat, 44100)
+            }
+        }
+        class Endpoint {
+            val bytes = ByteArrayOutputStream()
+            var playedUs = 0L
+            var failNextWrite = false
+            var stops = 0
+            var opens = 0
+            val output = proxy<AudioOutput> { name, args -> when (name) {
+                "write" -> {
+                    if (failNextWrite) {
+                        failNextWrite = false
+                        throw IllegalStateException("Injected USB write failure")
+                    }
+                    val pcm = args!![0] as ByteBuffer
+                    while (pcm.hasRemaining()) bytes.write(pcm.get().toInt())
+                    true
+                }
+                "stop" -> { stops++; null }
+                "getPositionUs" -> playedUs
+                "getSampleRate" -> 44100
+                "getAudioSessionId" -> 1
+                "getBufferSizeInFrames" -> 4096L
+                "getPlaybackParameters" -> PlaybackParameters.DEFAULT
+                else -> null
+            } }
+            val provider = proxy<AudioOutputProvider> { name, _ -> when (name) {
+                "getFormatSupport" -> AudioOutputProvider.FormatSupport.Builder()
+                    .setFormatSupportLevel(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY).build()
+                "getOutputConfig" -> AudioOutputProvider.OutputConfig.Builder().setEncoding(C.ENCODING_PCM_16BIT)
+                    .setSampleRate(44100).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setAudioSessionId(1).build()
+                "getAudioOutput" -> { opens++; output }
+                else -> null
+            } }
+        }
+        val hal = Endpoint()
+        val dac = Endpoint()
+        val usb = UsbPcmAudioSink.Builder(context).setAudioOutputProvider(dac.provider).build()
+        val system = DefaultAudioSink.Builder(context).setAudioOutputProvider(hal.provider).build()
+        val recoveredBridge = UsbRound4BufferingAndConsumptionTest.ContinuousSimulatedUsbBridge(4)
+        val prefs = ReflectionHelpers.getField<UsbDacPreferences>(host, "usbPrefs")
+        val recoveredProvider = object : AudioOutputProvider by dac.provider {
+            override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
+                val hardware = UsbRound4BufferingAndConsumptionTest.RecordingFakeUsbAudioManager()
+                return UsbAudioOutput(checkNotNull(manager.activeSessionForTest()), deviceFormat, 2, config.sampleRate, prefs,
+                    UsbAudioOutput.InputConversion.NONE, hardware, recoveredBridge, 77).also {
+                    check(it.onActivationAttemptFinished(succeeded = true, holdSilence = true))
+                    it.onSettleFinished(settled = true)
+                }
+            }
+        }
+        val recovered = UsbPcmAudioSink.Builder(context).setAudioOutputProvider(recoveredProvider).build()
+        val routedManager = object : UsbAudioManager by manager {
+            override fun resolveActiveSink(trigger: Boolean): AudioSink? {
+                val live = manager.resolveActiveSink(trigger) ?: return null
+                return if (attempts.get() > 1) recovered else live
+            }
+        }
+        val routing = RoutingAudioSink(routedManager, system)
+        fun configureTrack(id: String) {
+            val period = androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(id)
+            routing.configure(AudioSink.AudioSinkConfig.Builder(format(C.ENCODING_PCM_16BIT, 44100))
+                .setMediaPeriodId(period).build())
+        }
+        val first = ByteArray(1323 * 4) { (it % 113).toByte() }
+        val second = ByteArray(441 * 4) { (it % 107 + 2).toByte() }
+        val next = ByteBuffer.wrap(second).order(ByteOrder.LITTLE_ENDIAN)
+        val mode = AudioOutputManager.OutputMode.USB_EXCLUSIVE
+        try {
+            configureTrack("track-A")
+            routing.play()
+            assertTrue(routing.handleBuffer(ByteBuffer.wrap(first).order(ByteOrder.LITTLE_ENDIAN), 5_000_000, 1))
+            assertEquals(0, attempts.get())
+            clickActivateInSettings(host) {
+                assertTrue("One tap must start the DAC", activationStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            allowActivation.countDown()
+            manager.joinActivationThreadForTest()
+            assertSame(session, manager.activeSessionForTest())
+            // Supply a recording PCM endpoint for the simulated hardware session.
+            val state = ReflectionHelpers.getField<java.util.concurrent.atomic.AtomicReference<SessionState>>(manager, "sessionStateRef")
+            state.updateAndGet { (it as SessionState.Active).copy(sink = usb) }
+            assertFalse(routing.handleBuffer(next, 5_030_000, 1))
+            assertEquals(0, next.position())
+            hal.playedUs = 6_000
+            assertEquals(5_006_000L, routing.getCurrentPositionUs(false))
+            repeat(3) { host.setOutputMode(mode) }
+            assertFalse(routing.handleBuffer(next, 5_030_000, 1))
+            assertEquals(1, hal.stops)
+            hal.playedUs = 30_000
+            assertEquals(5_030_000L, routing.getCurrentPositionUs(false))
+            assertTrue(routing.handleBuffer(next, 5_030_000, 1))
+            assertEquals(5_030_000L, routing.getCurrentPositionUs(false))
+            repeat(3) { host.setOutputMode(mode) }
+            assertTrue(routing.handleBuffer(ByteBuffer.wrap(second).order(ByteOrder.LITTLE_ENDIAN), 5_040_000, 1))
+            dac.playedUs = 20_000
+            assertEquals(5_050_000L, routing.getCurrentPositionUs(false))
+            assertEquals(first.size, hal.bytes.size())
+            // After the system output's normal 20 ms fade-in, compare the tail byte for byte.
+            assertArrayEquals(first.copyOfRange(882 * 4, first.size), hal.bytes.toByteArray().copyOfRange(882 * 4, first.size))
+            assertArrayEquals(second + second, dac.bytes.toByteArray())
+            assertEquals(1, dac.opens)
+            assertEquals(1, attempts.get())
+            assertEquals(0, closes.get())
+            assertSame(session, manager.activeSessionForTest())
+
+            fun buffer() = ByteBuffer.wrap(second).order(ByteOrder.LITTLE_ENDIAN)
+            dac.failNextWrite = true
+            val failed = buffer()
+            assertFalse(routing.handleBuffer(failed, 5_050_000, 1))
+            assertEquals(0, failed.position())
+            assertTrue(routing.handleBuffer(failed, 5_050_000, 1))
+            assertTrue(manager.playbackRoute.value is UsbAudioManager.PlaybackRoute.Fallback)
+            assertTrue(hal.bytes.size() > first.size)
+            repeat(2) { configureTrack("track-A") }
+            assertEquals(1, attempts.get())
+
+            routing.flush()
+            configureTrack("track-B")
+            assertEquals(2, attempts.get())
+            val recoveredBuffer = buffer()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+            while (!routing.handleBuffer(recoveredBuffer, 0, 1)) {
+                check(System.nanoTime() < deadline)
+                Thread.sleep(2)
+            }
+            assertTrue("Recovered track must complete an audio URB: " +
+                UsbDiagnosticsLedger.snapshotEntries().takeLast(8).joinToString { it.message },
+                recoveredBridge.firstCompletedAudioUrb.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val captured = recoveredBridge.capturedNonZeroFrames()
+            val fade = org.ostrichbat2k.usbdac.UsbAudioTuning.UNDERRUN_FADE_FRAMES * 4
+            val end = minOf(captured.size, second.size - fade)
+            assertTrue(end > fade)
+            assertArrayEquals(second.copyOfRange(fade, end), captured.copyOfRange(fade, end))
+            assertTrue(manager.playbackRoute.value is UsbAudioManager.PlaybackRoute.Direct)
+            assertEquals(2, attempts.get())
+
+            host.setOutputMode(AudioOutputManager.OutputMode.AUTO)
+            routing.flush()
+            configureTrack("track-C")
+            val systemBefore = hal.bytes.size()
+            assertTrue(routing.handleBuffer(buffer(), 0, 1))
+            assertTrue(hal.bytes.size() > systemBefore)
+            assertEquals(2, attempts.get())
+        } finally {
+            allowActivation.countDown()
+            routing.release()
+            ReflectionHelpers.setField(manager, "claimController", claims)
+            ReflectionHelpers.setField(manager, "controlWriter", controls)
+        }
     }
 
     @Test fun hotplugManualPromptAndPermissionDenialNeverArmExclusive() = withHost { host, _ ->

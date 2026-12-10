@@ -16,7 +16,8 @@ import { useAppViewStore } from '../../../../stores/useAppViewStore';
 import { usePlayerViewModeStore } from '../../../../stores/usePlayerViewModeStore';
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import { PlayerState } from '../../../../types';
-import { colorWithAlpha, mixColors, parseColorChannels } from '../../../visualizer/colorMix';
+import { colorWithAlpha, mixColors } from '../../../visualizer/colorMix';
+import { resolveMobileStagePalette } from './mobileStagePalette';
 import ProgressBar from '../../../ProgressBar';
 import type { AppOverlaysModel } from '../buildAppOverlaysModel';
 import MobileStageMenu from './MobileStageMenu';
@@ -38,6 +39,8 @@ import '../../../../styles/mobileGlass.css';
 
 // src/components/app/overlays/mobile-stage/MobileStageChrome.tsx
 // Main-display chrome only: reuse the existing playback/seek actions and MotionValue clock.
+export { resolveMobileStagePalette };
+
 export default function MobileStageChrome({
     chrome,
     controls,
@@ -54,6 +57,7 @@ export default function MobileStageChrome({
     }, [menuOpen]);
     const closeMenu = useCallback(() => setMenuOpen(false), []);
     const stageTransition = usePlayerViewModeStore(state => state.stageTransition);
+    const preparingStage = usePlayerViewModeStore(state => state.preparingStage);
     const visibleLyricStage = useVisibleLyricStage();
     const orientation = useStageOrientation(visibleLyricStage);
     useEffect(() => {
@@ -62,7 +66,7 @@ export default function MobileStageChrome({
     const panelOpen = useAppViewStore((state) => state.isPanelOpen);
     const stageRef = useRef<HTMLDivElement>(null);
     const playerRef = useRef<HTMLElement>(null);
-    const hidden = panelOpen || (chrome.hidden && !menuOpen);
+    const hidden = preparingStage || panelOpen || (chrome.hidden && !menuOpen);
     useEffect(scheduleSettingsWarmup,[]);
 
     useMobileStageSubtitleClearance(stageRef, !!controls && !controls.hideControlBar);
@@ -76,20 +80,15 @@ export default function MobileStageChrome({
             state.setIsPanelOpen(true);
         });
     };
-    const bg = controls?.theme?.backgroundColor || (controls?.isDaylight ? '#f1f3ef' : '#071312');
-    const ink = '#fffdf6';
-    const accent = controls?.theme?.accentColor || '#f3d17e';
-    const channels = parseColorChannels(bg);
-    const lightBackground = channels && channels.r * 0.2126 + channels.g * 0.7152 + channels.b * 0.0722 > 170;
+    const { bg, ink, rawAccent, accent, lightBackground, backdropColor } = resolveMobileStagePalette(controls);
     const style = {
         '--mps-ink': ink,
         '--mps-muted': colorWithAlpha(ink, 0.65),
         '--mps-glass': mixColors('#111a16', bg, 0.22, lightBackground ? 0.7 : 0.56),
         '--mps-border': colorWithAlpha(ink, 0.15),
         '--mps-track': colorWithAlpha(ink, 0.18),
-        '--mps-accent': accent,
-        // 模式按钮激活态的薄荷绿（听屿图标包示例色）；浅背景用加深一档。
-        '--mps-mint': lightBackground ? '#3e9c88' : '#6dbdad',
+        '--mps-accent': rawAccent,
+        '--mps-mint': rawAccent,
     } as React.CSSProperties;
     const disabled = !controls || !!controls.controlsDisabled;
     const song = usePlaybackStore(s=>s.currentSong);
@@ -100,11 +99,11 @@ export default function MobileStageChrome({
     // booleans, so the two views cannot show different modes for the same state.
     const mode = resolvePlaybackMode(controls?.shuffleEnabled, controls?.loopMode);
     const loop = playbackModeLegacyToken(mode);
-    const compose = useComposeChrome(playerRef,'stage',!!controls&&!controls.hideControlBar&&(PREHIDE_COMPOSE_CHROME||!hidden),{
+    const compose = useComposeChrome(playerRef,'stage',!preparingStage&&!!controls&&!controls.hideControlBar&&(PREHIDE_COMPOSE_CHROME||!hidden),{
         controlsHidden:hidden||!!controls?.hideControlBar,
         playerTransition:stageTransition,playing:controls?.playerState===PlayerState.PLAYING,disabled:disabled||moving,duration:controls?.duration||0,
         trackKey:song?getPlaybackSongKey(song):'',canNext:!!controls?.trackNavigation?.canNext,canPrevious:!!controls?.trackNavigation?.canPrev,
-        loop,accent,ink,reducedMotion,labels:{play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileStage.queue'),seek:t('mobileStage.seek'),loop:t('mobileStage.loop'),loopValue:t(playbackModeLabelKey(mode)),
+        loop,light:lightBackground,backdropColor,accent,ink,reducedMotion,labels:{play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileStage.queue'),seek:t('mobileStage.seek'),loop:t('mobileStage.loop'),loopValue:t(playbackModeLabelKey(mode)),
         previous:controls?.trackNavigation?.prevLabel||t('ui.previousTrack'),next:controls?.trackNavigation?.nextLabel||t('ui.nextTrack')},
     },{toggle:controls?.onTogglePlay,previous:controls?.trackNavigation?.onPrev,next:controls?.trackNavigation?.onNext,loop:controls?.onToggleLoop,queue:openQueue,seek:controls?.onSeek},controls?.currentTime);
     useMobileGlass(playerRef,!compose&&!hidden&&!!controls&&!controls.hideControlBar);
@@ -116,7 +115,7 @@ export default function MobileStageChrome({
             data-testid="mobile-stage-chrome"
             data-hidden={hidden || undefined}
             data-stage-landscape={orientation.landscape || undefined}
-            data-stage-motion={stageTransition === 'idle' ? undefined : stageTransition}
+            data-stage-motion={preparingStage || stageTransition === 'idle' ? undefined : stageTransition}
             inert={moving || undefined}
             onClick={event => { event.stopPropagation(); stageControlActivity(); }}
             onPointerDown={() => stageControlHold('web-controls', true)}
@@ -187,6 +186,8 @@ export default function MobileStageChrome({
                 </button>
                 {menuRendered && (
                     <MobileStageMenu
+                        backdrop={backdropColor}
+                        lightBackdrop={lightBackground}
                         closing={!menuOpen}
                         onClosed={() => setMenuRendered(false)}
                         onClose={closeMenu}

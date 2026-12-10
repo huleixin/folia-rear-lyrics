@@ -1,10 +1,11 @@
+import {themeRearIn} from '../themeRearCopy';
 import {audioCacheIn} from '../audioCacheCopy';
 
 
 import {cloudFeedbackId} from '../cloudFeedbackCopy';
 export default {
   searchSettings: {"sourceLoading": "Memuat", "sourceFailed": "Sementara tidak tersedia", "sourceCount": "{{count}} hasil", "title": "Pengaturan pencarian", "sources": "Sumber pencarian gabungan", "scope": "Hanya memengaruhi pencarian gabungan. Pencarian per sumber tetap tersedia.", "priority": "Sumber pilihan", "automatic": "Otomatis", "ranking": "Urutan hasil", "sort": "Urutkan hasil", "relevance": "Relevansi", "local": "Lokal lebih dahulu", "provider": "Sumber pilihan lebih dahulu", "rankingNote": "Kecocokan tepat tetap mendahului hasil yang kurang relevan.", "privacy": "Riwayat dan privasi", "record": "Catat riwayat pencarian", "recordHint": "Disimpan di perangkat ini. Menonaktifkan tidak menghapus riwayat lama.", "clear": "Hapus seluruh riwayat pencarian", "clearHint": "Hanya kata pencarian dihapus. Riwayat dengar, preferensi, daftar putar dan berkas tetap tersimpan.", "confirm": "Hapus", "cancel": "Batal"},
-    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"appleMusic":{"full":"Apple Music","short":"Apple Music"},"local":{"full":"Musik lokal","short":"Lokal"}},
+    musicProviders: {"netease":{"full":"NetEase Cloud Music","short":"NetEase"},"qq":{"full":"QQ Music","short":"QQ Music"},"kugou":{"full":"KuGou Music","short":"KuGou"},"kuwo":{"full":"Kuwo Music","short":"Kuwo"},"bodian":{"full":"Bodian Music","short":"Bodian"},"qishui":{"full":"Qishui Music","short":"Qishui"},"fnmusic":{"full":"fnOS Music","short":"fnOS"},"appleMusic":{"full":"Apple Music","short":"Apple Music"},"local":{"full":"Musik lokal","short":"Lokal"}},
   "appleMusic": {
     "libraryPlaylistName": "Semua lagu"
   },
@@ -45,7 +46,7 @@ export default {
     "applySmoothest": "Gunakan yang paling mulus",
     "appliedRecommended": "Pengaturan disarankan diterapkan",
     "compareTitle": "Perbandingan tiap preset",
-    "compareHint": "Menurunkan beban render bertahap dari pengaturan Anda. Ketuk baris untuk pratinjau; klik Gunakan untuk menyimpan.",
+    "compareHint": "Membandingkan beban render dari pengaturan saat ini. Panggung uji telah dilepas; klik Gunakan untuk menyimpan konfigurasi.",
     "columnSettings": "Preset",
     "columnPicture": "Hanya panggung",
     "columnWithAnalysis": "Dengan beban CPU",
@@ -78,7 +79,7 @@ export default {
     "detailsHow": "Baseline {{hz}} Hz; membedakan refresh layar sistem, jadwal RAF, dan FPS render nyata di Tempera. Keluar akan memulihkan pengaturan awal."
   },
   "mobileStage": {
-    "playbackSettings": "Pengaturan pemutaran", "audioQuality": "Kualitas audio", "audioEffects": "Ekualiser & efek", "lyricsTools": "Alat lirik", "queueMenu": "Antrean putar", "effectsOn": "Aktif", "effectsOff": "Nonaktif" },
+    "playbackSettings": "Pengaturan pemutaran", "audioQuality": "Kualitas audio", "audioEffects": "Efek Tingyu", "lyricsTools": "Alat lirik", "queueMenu": "Antrean putar", "effectsOn": "Aktif", "effectsOff": "Nonaktif" },
   "rearBridge": {
     "tutorialTitle": "Memulai lirik belakang dengan LSP",
     "tutorial": {"install": "Gunakan LSPosed / Vector yang mendukung API Xposed lama. APK Tingyu juga merupakan modulnya.", "scope": "Aktifkan Tingyu di pengelola kerangka dan pilih System Framework (android). SystemUI dan aplikasi lain tidak diperlukan.", "reboot": "Mulai ulang seluruh ponsel agar modul dimuat ke proses sistem. Menutup Tingyu saja tidak cukup.", "select": "Buka Pengaturan → Lirik layar belakang Xiaomi. Matikan lirik belakang sebelum memilih mode LSP / LSPosed.", "start": "Tunggu status LSP tersambung, lalu aktifkan lirik belakang. Uji saat tidak terkunci dahulu; setelah jeda 30 detik kembali ke sistem dan pulih saat memutar."},
@@ -118,7 +119,7 @@ export default {
   "mobileLibrary": {
     "shufflePlay": "Putar acak"
   },
-  "mobileSettings": { "playbackStartup": "Pemutaran saat mulai", "playerDisplay": "Tampilan pemutar", "immersiveTitle": "Bilah kontrol bawah", "immersiveDescription": "Cerdas: sembunyikan setelah 5 detik tanpa interaksi saat memutar; ketuk panggung untuk menampilkan atau menyembunyikan. Tetap terlihat saat dijeda atau gagal. Selalu tampil: bilah selalu terlihat.", "stageControlsSmart": "Cerdas (default)", "stageControlsAlways": "Selalu tampil" },
+  "mobileSettings": { "enterLyricsStage": "Buka lirik", "enterLyricsStageDescription": "Buka halaman lirik otomatis saat pemutaran dimulai.", "stayOnCurrentPage": "Tetap di halaman ini", "stayOnCurrentPageDescription": "Mulai memutar tanpa berpindah halaman.", "playbackDestination": "Setelah mengetuk lagu", "playbackDestinationDescription": "Pilih apakah pemutaran otomatis membuka halaman lirik atau tetap di halaman ini. Antrean tidak berubah.", "stageThemePresetsNote": "Mengatur tema latar panggung lirik dan pergantian otomatis saja; tema aplikasi global ada di Tampilan & interaksi.", "stageImportExportDesc": "Impor/ekspor tema panggung dan animasi lirik melalui JSON atau kode folia-theme. Kunci AI lokal tidak pernah diekspor.", "playbackStartup": "Pemutaran saat mulai", "playerDisplay": "Tampilan pemutar", "immersiveTitle": "Bilah kontrol bawah", "immersiveDescription": "Cerdas: sembunyikan setelah 5 detik tanpa interaksi saat memutar; ketuk panggung untuk menampilkan atau menyembunyikan. Tetap terlihat saat dijeda atau gagal. Selalu tampil: bilah selalu terlihat.", "stageControlsSmart": "Cerdas (default)", "stageControlsAlways": "Selalu tampil" },
   "libraryBravais": {
     "suiteName": "Dinding Bravais",
     "homeTitle": "Pustaka",
@@ -749,6 +750,9 @@ export default {
       "settings-bluetooth-display": {"title": "Tampilan lirik Bluetooth", "description": "Pilih kolom lirik, terjemahan dan interval pembaruan"},
       "settings-bluetooth-lyrics": {"title": "Lirik Bluetooth mobil", "description": "Buka pengaturan lirik A2DP eksperimental"},
       "rear-cover-sleep-toggle": { "title": "Tidur saat layar belakang tertutup", "description": "Alihkan hemat daya layar belakang saat tertutup atau diletakkan terbalik" },
+      "rear-backend-theme": {"title": "Use theme mode", "description": "Disable rear lyrics before switching to the system theme"},
+      "rear-theme-export": {"title": "Export rear theme package", "description": "Save the bundled compatible ZIP offline"},
+      "rear-theme-aod-toggle": {"title": "Toggle theme AOD lyrics", "description": "Enable or disable experimental native AOD lyrics"},
       "rear-backend-lsp": {"title": "Gunakan mode LSP", "description": "Tutup lirik belakang lalu gunakan kerangka"},
       "rear-backend-shizuku": {"title": "Gunakan mode Shizuku", "description": "Tutup lirik belakang lalu gunakan Shizuku"},
       "rear-keep-awake-toggle": {"title": "Lirik belakang tetap menyala", "description": "Alihkan kartu lirik bawaan LSP agar tetap menyala"},
@@ -899,6 +903,7 @@ export default {
       "settings-custom-shortcut": { "title": "Pintasan khusus", "description": "Langsung ke pengaturan pintasan papan ketik khusus" },
       "settings-grid-action-button": { "title": "Tombol aksi kisi", "description": "Langsung ke pengaturan target geser tombol aksi kisi" },
       "settings-pinned-commands": { "title": "Slot perintah tersemat", "description": "Pilih tiga perintah yang disematkan di panel perintah" },
+      "settings-entitlements": { "title": "Manfaat dan penukaran", "description": "Lihat manfaat, kuota AI bersama, dan riwayat penukaran" },
       "settings-home-tabs": { "title": "Tampilan tab beranda", "description": "Pilih tab mana yang ditampilkan di layar beranda" },
       "home-card-position-toggle": { "title": "Ingat posisi kartu beranda", "description": "Aktifkan atau nonaktifkan pemulihan kartu terakhir di setiap bagian beranda" },
       "settings-playback-entry-view": { "title": "Tampilan saat diputar", "description": "Langsung ke pengaturan tampilan yang dibuka saat menekan putar" },
@@ -1914,9 +1919,9 @@ export default {
     "customShortcutClear": "Hapus",
     "customShortcutTaken": "Tombol itu sudah dipakai pintasan lain",
     "customShortcutLettersOnly": "Hanya huruf A\u2013Z",
-    "replayGainSettings": "Penguatan audio",
-    "replayGainMode": "Mode ReplayGain (Penyeimbang Kenyaringan)",
-    "replayGainModeDesc": "Normalisasi kenyaringan pemutaran menggunakan metadata ReplayGain trek atau album bila tersedia.",
+    "replayGainSettings": "Penyeimbang kenyaringan (ReplayGain)",
+    "replayGainMode": "Penyeimbang kenyaringan (ReplayGain)",
+    "replayGainModeDesc": "Kurangi perbedaan volume antar lagu",
     "transitionSettings": "Transisi Folia",
     "transitionEnable": "Campur",
     "transitionMode": "Mode transisi",
@@ -1985,12 +1990,12 @@ export default {
     "transitionAutomixEnableCache": "Aktifkan cache lagu",
     "integrationSettings": "Pengaturan integrasi",
     "integrationSettingsDesc": "Koneksi untuk aplikasi dan layanan eksternal.",
-    "colorOsLyrics": "Lirik layar kunci ColorOS",
-    "colorOsLyricsDesc": "Mengirim lirik ke MediaSession sistem agar halaman lirik layar kunci / AOD bawaan merendernya. Aktif hanya bila terdeteksi ColorOS 16+; tidak ada sakelar manual. Memasang ColorOS-Live-Lyrics-Bridge menambahkan rendering per kata dan penyesuaian tampilan.",
+    "colorOsLyrics": "Lirik layar kunci ColorOS / sistem",
+    "colorOsLyricsDesc": "Tulis metadata lyricInfo standar ke MediaSession sistem untuk layar kunci / AOD / Fluid Cloud ColorOS 15+ atau modul pihak ketiga (tanpa Root/Xposed; mematikan tidak memengaruhi layar belakang).",
     "colorOsLyricsActive": "Aktif",
-    "colorOsLyricsActiveDesc": "Lirik sudah dikirim ke MediaSession sistem.",
-    "colorOsLyricsInactive": "Nonaktif",
-    "colorOsLyricsInactiveDesc": "Perangkat ini tidak terdeteksi sebagai ColorOS 16+, sehingga jalur ini tetap mati.",
+    "colorOsLyricsActiveDesc": "lyricInfo telah ditulis ke MediaSession sistem (tampilan akhir ditentukan oleh sistem).",
+    "colorOsLyricsInactive": "Bukan ROM ColorOS",
+    "colorOsLyricsInactiveDesc": "ColorOS 15+ asli tidak terdeteksi; hanya menerbitkan MediaSession lyricInfo standar.",
     "lyricApi": "API Lirik",
     "enableLyricApi": "Aktifkan API Lirik",
     "lyricApiDesc": "Ekspos endpoint lokal port tetap tanpa autentikasi agar program eksternal bisa membaca lirik yang telah disaring untuk lagu saat ini. Hanya mendengarkan di 127.0.0.1.",
@@ -2419,6 +2424,9 @@ export default {
     "visualSettings": "Pengaturan Visual",
     "daylightMode": "Mode Terang / Gelap",
     "interfaceThemeTitle": "Gaya tema",
+    "interfaceThemeCustom": "Tema kustom",
+    "interfaceThemeEditCustom": "Edit tema kustom",
+    "interfaceThemeEditorUnavailable": "Editor tema belum tersedia. Coba lagi.",
     "interfaceThemeClassic": "Klasik",
     "interfaceThemeGlacier": "Gletser",
     "interfaceThemeDescription": "Mengubah antarmuka aplikasi; visual lirik tetap independen.",
@@ -2853,6 +2861,15 @@ export default {
     "monetBackgroundSource": "Sumber Latar Belakang",
     "monetBackgroundSourceCover": "Berdasarkan sampul",
     "monetBackgroundSourceUploaded": "Gambar Diunggah",
+    "monetImageFit": "Tampilan gambar",
+    "monetImageContain": "Tampilkan seluruh gambar",
+    "monetImageCover": "Penuhi layar",
+    "monetImageZoom": "Perbesaran gambar",
+    "monetImageOrientation": "Orientasi pratinjau",
+    "monetImagePortrait": "Potret",
+    "monetImageLandscape": "Lanskap",
+    "monetImageDrag": "Seret pratinjau untuk mengatur posisi gambar",
+    "monetImageReset": "Pulihkan komposisi",
     "monetUploadBackground": "Unggah Latar Belakang",
     "monetClearBackground": "Bersihkan Latar Belakang",
     "nomandBackgroundSettings": "Latar Belakang Nomand",
@@ -5435,5 +5452,6 @@ export default {
     "androidOnlyPickerNotice": "Izin direktori SAF persisten hanya tersedia di Android",
     "confirm": "Konfirmasi",
     "cancel": "Batal"
-  }
+  },
+  rearTheme: themeRearIn
 } as const;

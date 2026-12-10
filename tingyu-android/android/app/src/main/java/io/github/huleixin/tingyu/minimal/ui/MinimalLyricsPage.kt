@@ -93,6 +93,7 @@ import kotlin.math.min
 //     getLineEnd / getLineRight 换算，第一行唱完就锁死在满格，不再跟着后面的行重算。
 
 private const val ACTIVE_LINE_ANCHOR = 0.32f
+internal val LocalMinimalLyricBottomOverlay = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
 private const val MANUAL_HOLD_MS = 4000L
 private const val SCROLL_BASE_MS = 240
 private const val SCROLL_MAX_MS = 460
@@ -130,16 +131,18 @@ fun MinimalLyricsPage(
     pagerBusy: Boolean,
     onSeek: (Double) -> Unit,
     modifier: Modifier = Modifier,
+    scroll: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val playback = state.playback
     val lyrics = state.lyrics
-    Column(modifier.fillMaxSize()) {
-        if(!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer)Header(playback, artwork, ink)
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.landscape) Header(playback, artwork, ink)
+        Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f)) {
             when {
                 lyrics.status == MinimalLyricsStatus.NONE -> CenteredHint("这首歌没有同步歌词", ink)
                 lyrics.lines.isEmpty() -> CenteredHint("正在取词", ink)
                 else -> LyricColumn(
+                    scroll = scroll,
                     lyrics = lyrics.lines,
                     playback = playback,
                     clock = clock,
@@ -165,7 +168,7 @@ private fun CenteredHint(text: String, ink: MinimalInk) {
 private fun Header(playback: MinimalPlayback, artwork: MinimalArtwork, ink: MinimalInk) {
     val track = playback.track
     Column(Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 2.dp, bottom = 6.dp)) {
-        val pad=io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer
+        val pad=io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitLyrics
         Row(Modifier.then(if(pad)Modifier.align(Alignment.CenterHorizontally).widthIn(max=320.dp)else Modifier),verticalAlignment = Alignment.CenterVertically) {
             val bitmap = artwork.bitmap
             Box(
@@ -221,6 +224,7 @@ private fun Header(playback: MinimalPlayback, artwork: MinimalArtwork, ink: Mini
 
 @Composable
 private fun LyricColumn(
+    scroll: androidx.compose.foundation.lazy.LazyListState,
     lyrics: List<MinimalLyricLine>,
     playback: MinimalPlayback,
     clock: State<Long>,
@@ -274,7 +278,7 @@ private fun LyricColumn(
         }
     }
     val index by indexState
-    val scroll = rememberLazyListState(initialFirstVisibleItemIndex=index.coerceAtLeast(0))
+    val clearBottom = with(androidx.compose.ui.platform.LocalDensity.current) { LocalMinimalLyricBottomOverlay.current.toPx() }
 
     // 手动滚动后 4 秒内不抢位置；自动滚动自己不算"手动"。
     LaunchedEffect(scroll) {
@@ -286,7 +290,7 @@ private fun LyricColumn(
     // 切行自动滚动。目标位置按**落定布局**预测：切换瞬间旧活动行还占着放大后的
     // 高度、新活动行还没长起来，直接用测量值会系统性偏移几十像素（长行更甚）；
     // 这里按测量字号比例把两行的落定高度换算出来，一次滚到位，动画结束后不再修正。
-    LaunchedEffect(index, lyrics, active, pagerBusy,viewport) {
+    LaunchedEffect(index, lyrics, active, pagerBusy, viewport, clearBottom) {
         val previousActive = lastActiveRef[0]
         lastActiveRef[0] = index
         if (pagerBusy || viewport <= 0f) return@LaunchedEffect
@@ -316,8 +320,12 @@ private fun LyricColumn(
         val targetSettledHeight = settledHeight(target, if (targetCredit) 14f else 30f)
 
         val targetHeight=if(targetSettledHeight>0f)targetSettledHeight else targetItem?.size?.toFloat()?:56f*androidDensity
-        val anchorOffset=(targetHeight/2f-viewport*ACTIVE_LINE_ANCHOR).toInt()
-        val distance=targetItem?.let{it.offset+shift+targetHeight/2f-viewport*ACTIVE_LINE_ANCHOR}
+        // Use one anchor in landscape whether the controls are shown or hidden.
+        val focus = viewport * ACTIVE_LINE_ANCHOR
+        val anchor = if (clearBottom > 0f) min(focus, (viewport - clearBottom - targetHeight / 2f)
+            .coerceAtLeast(28f * androidDensity)) else focus
+        val anchorOffset = (targetHeight / 2f - anchor).toInt()
+        val distance = targetItem?.let { it.offset + shift + targetHeight / 2f - anchor }
         if(distance!=null&&abs(distance)<2f)return@LaunchedEffect
         val duration = min(SCROLL_MAX_MS, SCROLL_BASE_MS + ((abs(distance?:viewport)) / 1000f * 130f).toInt())
         autoScrolling = true

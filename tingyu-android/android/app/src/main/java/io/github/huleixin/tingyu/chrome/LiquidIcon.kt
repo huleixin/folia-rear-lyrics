@@ -13,6 +13,6 @@ import androidx.compose.runtime.Composable
 @Composable internal fun <T> LiquidIcon(value:T, content:@Composable (T)->Unit) {
     val ms=if(LocalLiquidReduced.current)0 else 150
     AnimatedContent(value,transitionSpec={
-        ((fadeIn(tween(ms))+scaleIn(tween(ms),initialScale=.92f)) togetherWith fadeOut(tween(ms))).using(null)
+        ((fadeIn(tween(ms, easing = TingYuMotion.Quick))+scaleIn(tween(ms, easing = TingYuMotion.Quick),initialScale=.92f)) togetherWith fadeOut(tween(ms, easing = TingYuMotion.Quick))).using(null)
     },label="control-state") { content(it) }
 }

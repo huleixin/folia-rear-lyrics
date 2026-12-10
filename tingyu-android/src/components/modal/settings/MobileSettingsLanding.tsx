@@ -5,6 +5,7 @@ import MobileSettingsNavigation from './navigation/MobileSettingsNavigation';
 import MobileSettingsHeader from './MobileSettingsHeader';
 import { buildSettingsNavGroups, type SettingsSectionId } from './navigation/settingsNavModel';
 import { writeLastSettingsSection } from './navigation/settingsLastSection';
+import { settingsLandingDestination } from './navigation/settingsCatalogRoute';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { runTopModalBack } from '../../../services/modalBackStack';
 import { useNativeSettingsPage } from './useNativeSettingsPage';
@@ -29,10 +30,10 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
     useEffect(scheduleSettingsWarmup,[]);
     const { t } = useTranslation();
     const lightInterface=useInterfaceLight();
-    const rear=useRearSettingsController();
-    const page=useSettingsModalStore(s=>s.settingsModalState.rearPage)??'index';
-    const catalogPage=useSettingsModalStore(s=>s.settingsModalState.catalogPage);
-    const rearScopes=useSettingsModalStore(s=>s.settingsModalState.catalogScopes);
+    const page=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).rearPage)??'index';
+    const catalogPage=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).catalogPage);
+    const rear=useRearSettingsController(page==='control'||page==='advanced'||Boolean(catalogPage)||!isAndroidNativeRuntime());
+    const rearScopes=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).catalogScopes);
     const openPage=(next:RearSettingsPage)=>useSettingsModalStore.getState().openRearSettings(next);
     const back=()=>{
         const store=useSettingsModalStore.getState();
@@ -76,8 +77,6 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
         isAndroidNativeRuntime()?()=>useSettingsModalStore.getState().openSettingsFromIndex('search'):undefined,
         isAndroidNativeRuntime()?()=>useSettingsModalStore.getState().openSettingsFromIndex('accounts'):undefined);
     useNativeSettingsDocument(root,guide,`rear-${page}`,t(appearance?appearanceTitle:page==='diagnostics'?'rearControl.diagnostics':'mobileSettings.startupGuide'));
-    const model=buildRearControlPage(page==='advanced'?'advanced':'control',rear,t);
-    const actions=rearControlActions(rear,openPage,back);
     return createPortal(<div ref={root} data-folia-settings-overlay="true" data-mobile-settings="true"
         data-folia-keyboard-window="true" data-testid="mobile-settings-landing" className="fixed inset-0" style={{ zIndex: 136 }} data-settings-layout="column">
         {(!native||guide)&&<div data-folia-settings-panel="true" role="dialog" aria-modal="true" aria-label={t('ui.options')}
@@ -85,7 +84,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
             <MobileSettingsHeader primary={page==='index'} title={t(appearance?appearanceTitle:page==='index'?'ui.options':page==='guide'?'mobileSettings.startupGuide':page==='diagnostics'?'rearControl.diagnostics':page==='advanced'?'rearControl.advanced':'rearControl.title')}
                 onBack={back} onClose={onClose} />
             {guide ? <div data-settings-page-body={!editor ? true : undefined} className={editor?"ty-rear-editor-host":"ty-rear-page-scroll"} data-settings-layout="column"><Suspense fallback={null}>{appearance?<RearAppearance page={page as RearSettingsPage} open={openPage}/>:<RearLyricsGuide backend={rear.snapshot?.backendMode} diagnosticsOnly={page==='diagnostics'} />}</Suspense></div>
-                : page!=='index'?<div data-settings-page-body className="ty-rear-page-scroll" data-settings-layout="column">{page==='advanced'?<RearBridgeSettings rear={rear} actions={actions}/>:<RearControlView model={model} actions={actions}/>}</div>
+                : page!=='index'?<div data-settings-page-body className="ty-rear-page-scroll" data-settings-layout="column">{page==='advanced'?<RearBridgeSettings rear={rear} actions={rearControlActions(rear,openPage,back)}/>:<RearControlView model={buildRearControlPage('control',rear,t)} actions={rearControlActions(rear,openPage,back)}/>}</div>
                 : <MobileSettingsNavigation groups={groups} index onSelect={select} onHelp={help}
                     onGuide={() => openPage('control')} rearEntry={<RearLyricsEntry state={rear} onOpen={()=>openPage('control')}/>} />}
         </div>}

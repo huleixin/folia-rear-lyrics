@@ -18,11 +18,11 @@ internal object LxSandboxWire {
     const val HTTP = 5
     const val HTTP_RESULT = 6
     const val CANCEL_HTTP = 7
-    const val MAX_SCRIPT = 1_048_576
+    const val MAX_SCRIPT = io.github.huleixin.tingyu.NativeTextDocument.MAX_BYTES
     const val MAX_COMMAND = 128 * 1024
     const val MAX_START = 6 * MAX_SCRIPT + 4096 // JSON escaping can expand the original source.
-    const val MAX_HTTP_REQUEST = 6 * MAX_SCRIPT + 32768
-    const val MAX_HTTP_RESULT = 13 * MAX_SCRIPT // Binary arrays and escaped JSON both expand on the wire.
+    const val MAX_HTTP_REQUEST = 6 * 1_048_576 + 32768
+    const val MAX_HTTP_RESULT = 13 * 1_048_576 // Binary arrays and escaped JSON both expand on the wire.
 
     fun message(kind: Int, session: String, id: Int = 0, timeout: Long = 0, reply: Messenger? = null): Message =
         Message.obtain(null, kind, id, 0).apply {

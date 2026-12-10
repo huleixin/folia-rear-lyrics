@@ -14,7 +14,7 @@ export const announcementsViewHtml = `
                 <button type="button" id="btn-ann-new" class="btn-primary compact-btn">+ 新建公告</button>
               </div>
             </div>
-            <div id="ann-sync-banner" class="sub-card" style="margin-bottom:12px;"></div>
+            <div id="ann-sync-banner" class="sub-card compact-bottom"></div>
             <div class="subtab-bar" id="ann-status-tabs">
               <button type="button" class="subtab-pill active" data-ann-filter="all">全部</button>
               <button type="button" class="subtab-pill" data-ann-filter="active">生效中</button>
@@ -23,7 +23,7 @@ export const announcementsViewHtml = `
               <button type="button" class="subtab-pill" data-ann-filter="ended">已结束</button>
               <button type="button" class="subtab-pill" data-ann-filter="withdrawn">已撤回</button>
             </div>
-            <div id="ann-list" class="stack-list" style="margin-top:12px;"></div>
+            <div id="ann-list" class="stack-list space-before"></div>
           </div>
 
           <div id="ann-editor-card" class="card" hidden>
@@ -73,12 +73,12 @@ export const announcementsViewHtml = `
               <div id="ann-beta-devices-box" class="span-full sub-card" hidden>
                 <strong>选择接收此定向公告的私有内测设备：</strong>
                 <button type="button" id="btn-ann-reload-devices" class="btn-secondary compact-btn">重新加载设备</button>
-                <div id="ann-beta-devices-list" aria-live="polite" class="stack-list" style="margin-top:8px;"></div>
+                <div id="ann-beta-devices-list" aria-live="polite" class="stack-list space-before-sm"></div>
               </div>
               <label>优先级（1~1000，越大越优先）
                 <input id="ann-priority" type="number" min="1" max="1000" value="100">
               </label>
-              <label class="ann-check" style="align-self:end;">
+              <label class="ann-check align-end">
                 <input id="ann-notify-again" type="checkbox">
                 <span>修改后递增修订号并再次提醒已读用户</span>
               </label>
@@ -90,13 +90,13 @@ export const announcementsViewHtml = `
               </label>
 
               <div class="span-full">
-                <label style="margin-bottom:6px;display:block;">富文本公告正文（所见即所得 · 与版本更新公告共用同一编辑器）</label>
+                <label class="field-caption">富文本公告正文（所见即所得 · 与版本更新公告共用同一编辑器）</label>
                 <div id="ann-rte-mount"></div>
               </div>
 
               <div class="span-full sub-card">
                 <strong>主按钮配置（可选）</strong>
-                <div class="form-grid" style="margin-top:8px;">
+                <div class="form-grid space-before-sm">
                   <label>主按钮文案
                     <input id="ann-btn1-label" type="text" maxlength="40" placeholder="例如：请作者喝杯咖啡 / 我知道了">
                   </label>
@@ -119,7 +119,7 @@ export const announcementsViewHtml = `
 
               <div class="span-full sub-card">
                 <strong>次按钮配置（可选）</strong>
-                <div class="form-grid" style="margin-top:8px;">
+                <div class="form-grid space-before-sm">
                   <label>次按钮文案
                     <input id="ann-btn2-label" type="text" maxlength="40" placeholder="例如：稍后再说 / 查看公告中心">
                   </label>
@@ -148,8 +148,7 @@ export const announcementsViewHtml = `
           </div>
         </section>
 
-        <div id="release-rte-modal" class="modal-backdrop" hidden>
-          <div class="modal-card" style="max-width:960px;width:95vw;max-height:90vh;overflow:auto;">
+        <dialog id="release-rte-modal" class="release-editor" aria-labelledby="release-rte-title">
             <div class="section-head">
               <div>
                 <h2 id="release-rte-title">编辑版本更新富文本公告</h2>
@@ -159,32 +158,31 @@ export const announcementsViewHtml = `
             </div>
             <div id="release-rte-mount"></div>
             <p id="release-rte-draft-status" class="muted" role="status"></p>
-            <div class="action-row" style="margin-top:12px;">
+            <div class="action-row space-before">
               <button type="button" id="btn-release-rte-save" class="btn-primary">保存版本富文本公告</button>
             </div>
-          </div>
-        </div>
+        </dialog>
 `;
 
 export const announcementsCss = `
-.rte-shell { border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2, rgba(255,255,255,0.03)); overflow: hidden; }
-.rte-toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: rgba(0,0,0,0.12); align-items: center; }
+.rte-shell { border: 1px solid var(--line); border-radius: 12px; background: var(--card-sub); overflow: hidden; }
+.rte-toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--card-sub); align-items: center; }
 .rte-tool-btn { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
-.rte-tool-btn:hover { background: rgba(108,160,255,0.16); border-color: var(--accent); }
+.rte-tool-btn:hover { background: var(--hover); border-color: var(--accent); }
 .rte-split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr); gap: 12px; padding: 12px; }
 @media (max-width: 900px) { .rte-split { grid-template-columns: minmax(0, 1fr); } }
 .rte-blocks { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
-.rte-block-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: rgba(255,255,255,0.02); display: flex; flex-direction: column; gap: 6px; }
+.rte-block-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--card); display: flex; flex-direction: column; gap: 6px; }
 .rte-block-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .rte-editable { width: 100%; min-height: 54px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
 .rte-editable:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.rte-tool-btn[aria-pressed="true"] { border-color: var(--accent); background: rgba(108,160,255,0.18); }
+.rte-tool-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--sel); }
 .rte-tool-btn:disabled { opacity: 0.5; cursor: default; }
 .rte-list-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: start; }
 .ann-check, .form-grid .ann-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .ann-check input[type="checkbox"] { appearance: auto; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; flex: 0 0 auto; accent-color: var(--accent); }
 .rte-dropzone { border: 1px dashed var(--line); border-radius: 8px; padding: 10px; text-align: center; font-size: 12px; color: var(--muted); cursor: pointer; }
-.rte-dropzone.dragover { border-color: var(--accent); background: rgba(108,160,255,0.1); }
+.rte-dropzone.dragover { border-color: var(--accent); background: var(--sel); }
 .rte-preview-frame { border: 1px solid var(--line); border-radius: 18px; padding: 14px; min-height: 280px; max-height: 460px; overflow-y: auto; transition: all .2s; }
 .rte-preview-frame.light { background: #f8f9fc; color: #16181f; border-color: #d8deea; }
 .rte-preview-frame.dark { background: #141720; color: #f2f4f8; border-color: #2b3245; }
@@ -199,8 +197,7 @@ html[data-theme="light"] .rte-shell, .rte-preview-frame.light {
 .rte-preview-frame.dark .rte-preview-card { background: #1d2230; }
 .rte-emoji-bar > .ann-check { margin-left: auto; }
 .rte-emoji-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px 10px; border-bottom: 1px solid var(--line); }
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.62); display: flex; align-items: center; justify-content: center; z-index: 999; }
-.modal-card { max-width: 960px; width: 95vw; max-height: 90vh; overflow: auto; background: var(--panel, #181c26); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.release-editor { width: min(960px, calc(100% - 16px)); }
 `;
 
 export const announcementsClientJs = String.raw `
@@ -1297,7 +1294,7 @@ export const announcementsClientJs = String.raw `
     releaseDraftKey = 'release:' + release.id;
     const draft = readDraft(releaseDraftKey);
     $('release-rte-title').textContent = '编辑版本更新公告：v' + release.version_name + ' (' + release.version_code + ')';
-    $('release-rte-modal').hidden = false;
+    $('release-rte-modal').showModal();
     $('release-rte-draft-status').textContent = draft ? '已恢复本标签页的暂存草稿' : '';
     $('btn-release-rte-save').disabled = role !== 'admin';
     activeReleaseEditor = createRichTextEditor($('release-rte-mount'), {
@@ -1314,8 +1311,9 @@ export const announcementsClientJs = String.raw `
     });
   };
 
+  $('release-rte-modal').oncancel = event => { if (releaseSaving) event.preventDefault(); };
   $('btn-release-rte-close').onclick = () => {
-    if (!releaseSaving) $('release-rte-modal').hidden = true;
+    if (!releaseSaving) $('release-rte-modal').close();
   };
   $('btn-release-rte-save').onclick = runSafely(async () => {
     if (releaseSaving || !activeReleaseEditId || !activeReleaseEditor) return;
@@ -1334,7 +1332,7 @@ export const announcementsClientJs = String.raw `
         Object.assign(latestReleases.find(item => item.id === activeReleaseEditId) || {}, result.release);
       }
       removeDraft(releaseDraftKey);
-      $('release-rte-modal').hidden = true;
+      $('release-rte-modal').close();
       showMessage('已保存版本富文本更新公告，纯文本说明已同步');
     } finally {
       releaseSaving = false;

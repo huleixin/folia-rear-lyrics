@@ -19,6 +19,10 @@ import java.util.UUID
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/LiquidCover.kt
 // Saveable card identity distinguishes duplicates and survives route/scroll restoration.
+internal fun isMediaDetailCoverAction(action: String): Boolean =
+    action.startsWith("open:") || action.startsWith("playlist:") ||
+        action.startsWith("album:") || action.startsWith("owned:open:")
+
 internal data class CoverBinding(val key: String, val radius: Dp)
 internal class CoverSelection {
     private data class Pending(val source: String, val action: String, val binding: CoverBinding)
@@ -60,22 +64,24 @@ internal val LocalCoverScope = staticCompositionLocalOf<CoverScope?> { null }
     if (key == null) return clip(RoundedCornerShape(radius))
     val sourceRadius=remember(key) { if(destination) context.destination?.radius ?: radius else radius }
     val rounded by context.visibility.transition.animateDp(
-        transitionSpec={tween(TingYuMotion.CoverMs,easing=TingYuMotion.Emphasized)}, label="cover-corner") {
+        transitionSpec={tween(TingYuMotion.CoverMs,easing=TingYuMotion.Soft)}, label="cover-corner") {
         if ((it==EnterExitState.Visible)==destination) 12.dp else sourceRadius
     }
     val shape=RoundedCornerShape(rounded)
     return with(context.shared) {
         sharedElement(rememberSharedContentState(key), context.visibility,
-            boundsTransform = { _, _ -> tween(TingYuMotion.CoverMs, easing = TingYuMotion.Emphasized) },
+            boundsTransform = { _, _ -> tween(TingYuMotion.CoverMs, easing = TingYuMotion.Soft) },
             clipInOverlayDuringTransition = OverlayClip(shape)).clip(shape)
     }
 }
 
 internal val LocalDetailReveal = compositionLocalOf<State<Float>> { mutableStateOf(1f) }
-@Composable internal fun rememberDetailReveal(scope: AnimatedVisibilityScope): State<Float> {
+@Composable internal fun rememberDetailReveal(scope: AnimatedVisibilityScope, retainExitContent: Boolean = false): State<Float> {
     val reduced = LocalLiquidReduced.current
-    return scope.transition.animateFloat(transitionSpec = { if (reduced) snap() else tween(TingYuMotion.CoverMs) }, label = "detail-content") {
-        if (it == EnterExitState.Visible) 1f else 0f
+    return scope.transition.animateFloat(transitionSpec = { if (reduced) snap() else tween(TingYuMotion.CoverMs, easing = TingYuMotion.Soft) }, label = "detail-content") {
+        // A player detour exits as one opaque page. Its text/list must not fade
+        // independently while the header and background are still on screen.
+        if (it == EnterExitState.Visible || retainExitContent && it == EnterExitState.PostExit) 1f else 0f
     }
 }
 @Composable internal fun Modifier.liquidDetailContent(start: Float = .18f): Modifier {

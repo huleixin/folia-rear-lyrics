@@ -59,7 +59,7 @@ const PresetGroup = <T,>({
 }: PresetGroupProps<T>) => (
     <div className="space-y-2.5" data-settings-style='{"gap":10}' data-settings-layout="column">
         <SectionLabel theme={theme}>{label}</SectionLabel>
-        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":8}' data-settings-layout="wrap">
+        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}' data-settings-layout={options.length <= 3 ? "segment" : "wrap"}>
             {options.map(option => {
                 const isActive = option.value === value;
                 return (
@@ -82,7 +82,7 @@ const PresetGroup = <T,>({
                                 : colorWithAlpha(theme.backgroundColor, isDaylight ? 0.24 : 0.34),
                             boxShadow: isActive ? `inset 0 0 0 1px ${theme.accentColor}` : 'none',
                         }}
-                     data-settings-style='{"radius":64,"border":true,"font":14,"padding":[12,8,12,8]}' data-settings-layout="row">
+                     data-settings-style='{"radius":12,"tone":"choice","font":12,"padding":[4,8,4,8],"minHeight":44,"center":true}' data-settings-layout="row">
                         {option.label}
                     </button>
                 );

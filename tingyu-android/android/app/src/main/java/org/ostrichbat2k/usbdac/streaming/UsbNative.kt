@@ -34,6 +34,7 @@ object UsbNative {
     /** Evicts whatever kernel driver is bound to [interfaceNumber] on [fd], without claiming it. */
     external fun disconnectKernelDriver(fd: Int, interfaceNumber: Int): Boolean
 
+
     /**
      * The negotiated USB_SPEED_* value for the device at [fd] (0=unknown 1=low 2=full 3=high
      * 4=wireless 5=super 6=super+, per the kernel's `linux/usb/ch9.h`), or -1 on error. See the
@@ -63,11 +64,9 @@ object UsbNative {
     external fun submitIso(handle: Long, slot: Int, data: ByteArray, packetLengths: IntArray): Boolean
 
     /**
-     * Blocks until any URB submitted on [handle]'s fd completes and returns its owning stream's
-     * handle and slot packed into one value (unpack with [UsbNativeBridge.reapedHandle]/
-     * [UsbNativeBridge.reapedSlot]) -- possibly a different stream than [handle], since the
-     * kernel keeps one completion list per fd, not per endpoint (#139). Returns one of
-     * [REAP_ERROR_TRANSIENT]/[REAP_ERROR_FATAL] on failure. Exactly one thread may reap per fd.
+     * Waits for a completion on this usbfs connection, then returns its owning stream's
+     * handle, slot and packet result (see [UsbNativeBridge]). A timeout is
+     * [UsbNativeBridge.REAP_NO_COMPLETION]. Exactly one thread may reap per connection.
      */
     external fun reapIsoAny(handle: Long): Long
 

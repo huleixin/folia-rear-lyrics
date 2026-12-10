@@ -1,5 +1,6 @@
 package io.github.huleixin.tingyu.resolver;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -204,6 +205,12 @@ public class QqResolverTest {
         // lossless → F000,M800,M500,C400；hires → 全五档。
         assertEquals("F000MID.flac", QqResolver.authedFilenameCandidates("MID", "", "lossless")[0]);
         assertEquals("RS01MID.flac", QqResolver.authedFilenameCandidates("MID", "", "hires")[0]);
+        assertArrayEquals(new String[] { "D004MID.mp4", "D00AMID.mp4", "RS01MID.flac", "F000MID.flac", "M800MID.mp3",
+            "M500MID.mp3", "C400MID.m4a" }, QqResolver.authedFilenameCandidates("MID", "", "dolby"));
+        assertEquals("Q001MID.flac", QqResolver.authedFilenameCandidates("MID", "", "atmos_master")[0]);
+        assertEquals("Q000MID.flac", QqResolver.authedFilenameCandidates("MID", "", "qq_premium")[0]);
+        assertEquals("AI00MID.flac", QqResolver.authedFilenameCandidates("MID", "", "master")[0]);
+        assertEquals("dolby", QqResolver.qualityTokenForPrefix("D00A"));
     }
 
     @Test

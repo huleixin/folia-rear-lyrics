@@ -60,13 +60,16 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
         },
     ];
     const knownSourceIds = currentSources.map(s => s.providerId);
+    const sourceOrderOnly = useSettingsModalStore(s => s.settingsModalState.catalogScopes?.includes('sourceOrder') === true);
+    const fullFlow = discoverySettingsModel(settings, currentSources);
+    const flow = sourceOrderOnly ? {...fullFlow, title:'音乐来源排序', nodes:fullFlow.nodes.filter(node => ['sourceOrder','resetSourceOrder'].includes(node.id))} : fullFlow;
 
     useNativeSettingsDocument(
         root,
         true,
         'discovery',
-        '推荐设置',
-        discoverySettingsModel(settings, currentSources),
+        flow.title,
+        flow,
         (id, event) => {
             if (['clear', 'resetLayout', 'resetParameters', 'resetSourceOrder'].includes(id)) {
                 setConfirm(id);

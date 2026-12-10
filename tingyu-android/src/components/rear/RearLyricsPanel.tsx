@@ -65,7 +65,8 @@ export default function RearLyricsPanel() {
         setProgressVisible(true); clearTimeout(hideTimer.current);
         hideTimer.current = window.setTimeout(() => setProgressVisible(false), 2500);
     }, []);
-    useEffect(()=>{if(controlsEnabled)reveal();else{clearTimeout(hideTimer.current);setProgressVisible(false);}},[controlsEnabled,reveal]);
+    // 只在真正点按 / 显式 reveal 指令时出现；配置到达、舞台重载都不自动弹，避免“突然冒出的音乐控件”。
+    useEffect(()=>{if(!controlsEnabled){clearTimeout(hideTimer.current);setProgressVisible(false);}},[controlsEnabled]);
     const configured = useCallback(() => {
         rearBootTrace('configured');
         void fetch('/__folia_rear/ready', { cache: 'no-store' }).catch(() => undefined);
@@ -75,7 +76,6 @@ export default function RearLyricsPanel() {
         document.title = 'Folia Rear Lyrics';
         document.documentElement.dataset.foliaSurface = 'rear-lyrics-panel';
         window.addEventListener('folia-rear-reveal', reveal);
-        reveal();
         return () => { clearTimeout(hideTimer.current); window.removeEventListener('folia-rear-reveal', reveal); };
     }, [reveal]);
     useEffect(() => {

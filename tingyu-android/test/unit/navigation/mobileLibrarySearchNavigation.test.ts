@@ -7,6 +7,7 @@ import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { useCollectionNavigationStore } from '@/stores/useCollectionNavigationStore';
 import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
 import { useAppViewStore } from '@/stores/useAppViewStore';
+import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { nativeShellRoute } from '@/utils/nativeShellState';
 
 // test/unit/navigation/mobileLibrarySearchNavigation.test.ts
@@ -28,6 +29,38 @@ vi.mock('@/hooks/useMobileGlass', () => ({ useMobileGlass: () => {} }));
 vi.mock('@/hooks/useReducedMotionFor', () => ({ useReducedMotionFor: () => true }));
 vi.mock('@/library/suites/mobile/useMobileFooterMotion', () => ({ useMobileFooterMotion: () => {} }));
 vi.mock('@/library/suites/mobile/MobileMiniPlayer', () => ({ default: () => null }));
+
+it('returns from settings to the existing search without clearing it or requesting another search', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const initial = useSearchNavigationStore.getState();
+    const closeSearch = vi.fn(initial.hideSearchOverlay);
+    const searchAgain = vi.fn();
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+        useSettingsModalStore.getState().closeSettings();
+        useSearchNavigationStore.setState({ isSearchOpen: true, searchQuery: 'retained query', scrollTop: 260 });
+        await act(async () => root.render(React.createElement(MobileLibraryStage, {
+            isInteractive: true, theme: {} as any, isDaylight: false,
+            navigation: { depth: 0, activeType: null, origin: 'home', trail: [] },
+            reportPlayerOcclusion: () => {}, reportPlayerBackdrop: () => {}, onBackToPlayer: () => {}, onTogglePlayback: () => {},
+            onCloseSearch: closeSearch, onSearchCommitted: searchAgain,
+        })));
+        for (const leave of [() => useSettingsModalStore.getState().closeSettings(), () => chrome.navigate!(2)]) {
+            act(() => chrome.navigate!(3));
+            expect(useSettingsModalStore.getState().settingsModalState.isOpen).toBe(true);
+            act(leave);
+            expect(useSettingsModalStore.getState().settingsModalState.isOpen).toBe(false);
+            expect(useSearchNavigationStore.getState()).toMatchObject({ isSearchOpen: true, searchQuery: 'retained query', scrollTop: 260 });
+        }
+        expect(closeSearch).not.toHaveBeenCalled();
+        expect(searchAgain).not.toHaveBeenCalled();
+    } finally {
+        await act(async () => root.unmount());
+        useSettingsModalStore.getState().closeSettings();
+        useSearchNavigationStore.setState(initial);
+    }
+});
 
 for (const origin of ['home', 'search'] as const) {
     it(`leaves a playlist opened from ${origin} when the native side rail selects search`, async () => {
@@ -66,3 +99,59 @@ for (const origin of ['home', 'search'] as const) {
         } finally { await act(async () => root.unmount()); host.remove(); }
     });
 }
+
+it('navigates Home from Player when tapping 推荐, 资料库 or 搜索 in Settings nav chrome', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const prevSearch = useSearchNavigationStore.getState();
+    const prevView = useAppViewStore.getState().view;
+    const onNavigateHome = vi.fn(() => useAppViewStore.getState().setView('home'));
+    const onLibraryHome = vi.fn();
+    const onSearchCommitted = vi.fn(() => useAppViewStore.getState().setView('home'));
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+        await act(async () => root.render(React.createElement(MobileLibraryStage, {
+            isInteractive: false,
+            theme: {} as any,
+            isDaylight: false,
+            navigation: { depth: 0, activeType: null, origin: 'home', trail: [] },
+            reportPlayerOcclusion: () => {},
+            reportPlayerBackdrop: () => {},
+            onBackToPlayer: () => {},
+            onTogglePlayback: () => {},
+            onLibraryHome,
+            onNavigateHome,
+            onSearchCommitted,
+        })));
+
+        for (const index of [0, 1] as const) {
+            act(() => {
+                useAppViewStore.getState().setView('player');
+                useSettingsModalStore.getState().openSettings('options');
+            });
+            act(() => chrome.navigate!(index));
+            expect(useSettingsModalStore.getState().settingsModalState.isOpen).toBe(false);
+            expect(useAppViewStore.getState().view).toBe('home');
+        }
+        expect(onLibraryHome).toHaveBeenCalledTimes(2);
+        expect(onNavigateHome).toHaveBeenCalledTimes(2);
+
+        // Even when Search overlay was already open under Player + Settings, tapping 搜索 returns view to 'home'.
+        act(() => {
+            useSearchNavigationStore.setState({ isSearchOpen: true, searchQuery: 'retained', scrollTop: 0 });
+            useAppViewStore.getState().setView('player');
+            useSettingsModalStore.getState().openSettings('options');
+        });
+        act(() => chrome.navigate!(2));
+        expect(useSettingsModalStore.getState().settingsModalState.isOpen).toBe(false);
+        expect(useAppViewStore.getState().view).toBe('home');
+        expect(onNavigateHome).toHaveBeenCalledTimes(3);
+    } finally {
+        await act(async () => root.unmount());
+        act(() => {
+            useSettingsModalStore.getState().closeSettings();
+            useSearchNavigationStore.setState(prevSearch);
+            useAppViewStore.getState().setView(prevView);
+        });
+    }
+});

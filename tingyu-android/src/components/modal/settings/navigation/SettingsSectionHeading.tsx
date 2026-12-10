@@ -1,5 +1,6 @@
 import React from 'react';
 import type { LucideIcon } from 'lucide-react';
+import { settingsSectionHeadingStyle } from '../../../../types/settingsLayout';
 // src/components/modal/settings/navigation/SettingsSectionHeading.tsx
 // The one heading style for settings sections, replacing the three variants the subviews grew.
 
@@ -18,7 +19,7 @@ export const SettingsSectionHeading: React.FC<SettingsSectionHeadingProps> = ({ 
         <h3
             className={`text-sm font-bold uppercase tracking-wider opacity-50 flex items-center gap-2${action ? '' : ' mb-2.5'}${divider ? ' border-t border-white/10 pt-4' : ''}${className ? ` ${className}` : ''}`}
             style={{ color: 'var(--text-secondary)' }}
-         data-settings-style={JSON.stringify({align:"center",font:13,weight:700,tone:"muted",gap:7,margin:action?[0,0,0,0]:[0,0,0,8],padding:divider?[0,14,0,0]:[0,0,0,0]})} data-settings-layout="row">
+         data-settings-style={JSON.stringify({ ...settingsSectionHeadingStyle, margin: action ? [0, 0, 0, 0] : settingsSectionHeadingStyle.margin, padding: divider ? [0, 14, 0, 0] : [0, 0, 0, 0] })} data-settings-layout="row">
             <Icon size={14} /> {label}
         </h3>
     );

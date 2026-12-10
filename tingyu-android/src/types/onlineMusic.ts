@@ -15,12 +15,16 @@ export type AudioQualityPreference =
     | 'standard'
     | 'high'
     | 'lossless'
+    | 'flac24bit'
     | 'hires'
     | 'master'
     | 'jyeffect'
+    | 'atmos'
+    | 'atmos_plus'
     | 'atmos_master'
     | 'sky'
     | 'vivid'
+    | 'qq_premium'
     | 'dolby';
 export type ReportedAudioQuality = AudioQualityPreference;
 export type AudioQualityFallbackReason =
@@ -28,6 +32,12 @@ export type AudioQualityFallbackReason =
     | 'entitlement'
     | 'device-unsupported'
     | 'request-failed'
+    | 'session-required'
+    | 'session-expired'
+    | 'integration-unsupported'
+    | 'different-tier'
+    | 'format-mismatch'
+    | 'decode-failed'
     | 'cached'
     | 'unconfirmed';
 export type QualityDimension = 'conventional' | 'lossless' | 'master' | 'spatial';
@@ -117,9 +127,11 @@ export interface ProviderPage<T> {
 }
 
 export interface ProviderAudioSource {
-    provenance?: { scriptId?: string; scriptVersion?: string; providerId: string; mediaId: string; };
+    provenance?: { scriptId?: string; scriptName?: string; scriptVersion?: string; providerId: string; mediaId: string; };
     /** Actual recording used by cross-platform recovery; the queue song keeps its own identity. */
     backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
+    playbackCandidate?: SongResult;
+    relayAttempts?: { source: string; result: string }[];
     /** False when a custom source only negotiated a quality without inspecting decoded media. */
     qualityVerified?: boolean;
     /** Explicit playable response tier, independent of the decoded audio format. */
@@ -128,6 +140,7 @@ export interface ProviderAudioSource {
     returnedQualityLabel?: string;
     /** Actual quality requested from the upstream provider after capability/fallback mapping. */
     requestedQuality?: AudioQualityPreference;
+    requestedQualityCode?: string;
     qualityFallbackReason?: AudioQualityFallbackReason;
     /** Trust level of the quality metadata. */
     qualityVerification?: 'verified-native' | 'verified-provider' | 'unverified';
@@ -323,6 +336,8 @@ export interface ProviderPlaybackAttempt {
 }
 
 export interface OnlineProviderErrorDetails {
+    requestedQualityCode?: string;
+    qualityFallbackReason?: AudioQualityFallbackReason;
     /** Adapter-supplied short explanation, without audio URLs or credentials. */
     userMessage?: string;
     /** 'config' | 'backend' | 'runtime' | 'ipc' | 'upstream' | 'local-api' | 'song-url' | 'audio-source' ... */
@@ -388,10 +403,14 @@ export const resolveSearchCapabilities = (search: OnlineSearchProvider | undefin
     general: Boolean(search?.hasGeneralSearch),
 });
 
+/** A metadata-only answer. A catalog entry does not confirm playback rights or decodability. */
+export type TrackQualityCatalog = Partial<Record<AudioQualityPreference, 'listed' | 'absent' | 'membership'>>;
+
 export interface OnlinePlaybackProvider {
     audioQualityLevels?: AudioQualityPreference[];
     getSongDetail(id: MediaId): Promise<UnifiedSong | null>;
-    getAudioSource(song: SongResult, quality: AudioQualityPreference): Promise<ProviderAudioSource | null>;
+    getQualityCatalog?(song: SongResult): Promise<TrackQualityCatalog | null>;
+    getAudioSource(song: SongResult, quality: AudioQualityPreference, exactQuality?: boolean): Promise<ProviderAudioSource | null>;
     getAvailability?(song: SongResult): ProviderSongAvailability;
     getReplacement?(song: SongResult): Promise<ProviderSongReplacement | null>;
 }
@@ -542,7 +561,7 @@ export interface ProviderExternalPlaybackStatus {
     starting?: boolean;
     stalled?: boolean;
     movedOn?: boolean;
-    unplayable?: 'content-restricted' | 'no-audio';
+    unplayable?: 'content-restricted' | 'no-audio' | 'start-rejected' | 'auth-required' | 'subscription-required' | 'stream-unavailable';
 }
 
 export interface OnlineExternalPlaybackProvider {
@@ -600,7 +619,7 @@ export interface OnlineLibraryProvider {
     getUserPlaylists(userId: MediaId, limit: number, offset: number): Promise<ProviderPage<ProviderCollection>>;
     getLikedSongIds?(userId: MediaId): Promise<MediaId[]>;
     /** Full liked-track records, used when a provider needs more than the song id (e.g. KuGou fileId). */
-    getLikedSongs?(userId: MediaId): Promise<UnifiedSong[]>;
+    getLikedSongs?(userId: MediaId, options?: ProviderLikedSongsOptions): Promise<UnifiedSong[]>;
     getUserAlbums?(userId: MediaId, limit: number, offset: number): Promise<ProviderPage<ProviderCollection>>;
     getCloudCollection?(user?: ProviderUser): Promise<ProviderCollection | null>;
 }
@@ -632,6 +651,7 @@ export interface PersonalFmRequestOptions {
 
 export interface OnlineRecommendationProvider {
     getDailySongs?(refresh?: boolean): Promise<UnifiedSong[]>;
+    getChartSongs?(limit: number, offset: number): Promise<UnifiedSong[]>;
     getPersonalFm?(options?: PersonalFmRequestOptions): Promise<UnifiedSong[]>;
     getRecommendedCollections?(limit: number): Promise<ProviderCollection[]>;
     getHistoryEntries?(): Promise<ProviderHistoryEntry[]>;
@@ -706,6 +726,8 @@ export type OmniArtist = ProviderArtistSummary;
 export type OmniUser = ProviderUser;
 export type OmniCollection = ProviderCollection;
 export type OmniHistoryEntry = ProviderHistoryEntry;
+export type ProviderLikedSongsOptions = { signal?: AbortSignal; onProgress?: (songs?: UnifiedSong[]) => void };
+
 export type OmniErrorDetails = OnlineProviderErrorDetails;
 export type OmniPlaybackAttempt = ProviderPlaybackAttempt;
 export type OmniSongUnavailableReason = ProviderSongUnavailableReason;

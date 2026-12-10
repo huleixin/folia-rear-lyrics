@@ -8,10 +8,11 @@ final class RearNativeCardPolicy {
         return !destroyed&&selected!=null&&(observed==null||observed.equals(selected));
     }
     static boolean mayMount(String pkg,boolean attached,boolean shown,int display,int expectedDisplay,int width,int height){
-        return shown&&mayPrepare(pkg,attached,display,expectedDisplay,width,height);
+        return shown&&width>0&&height>0&&mayPrepare(pkg,attached,display,expectedDisplay,width,height);
     }
+    /** 预挂只验证身份与显示，不要求已经量过尺寸：卡片刚 attach 时还是 0x0，先盖住才不会闪原生控件。 */
     static boolean mayPrepare(String pkg,boolean attached,int display,int expectedDisplay,int width,int height){
-        return ownMedia(pkg)&&attached&&display>0&&(expectedDisplay<=0||expectedDisplay==display)&&width>0&&height>0;
+        return ownMedia(pkg)&&attached&&display>0&&(expectedDisplay<=0||expectedDisplay==display);
     }
     static String blocker(boolean music,String pkg,boolean restore){
         if(!music)return "native music card unavailable";

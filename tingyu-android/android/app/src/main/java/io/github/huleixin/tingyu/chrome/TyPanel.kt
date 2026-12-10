@@ -1,7 +1,8 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -52,7 +53,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,13 +66,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -79,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -89,6 +99,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
@@ -127,30 +138,69 @@ internal fun TySheetFrame(
      * verticalScroll 会和内层滚动抢手势。
      */
     scrollContent: Boolean = true,
+    dragToDismiss: Boolean = false,
+    image: String = "",
+    navigationKey: String = "",
+    canGoBack: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = true) { onClose() }
     val padWindow = LocalPadWindow.current
-    // 遮罩由宿主统一画（TyPanelScrim），面板本体只滑自己。
-    BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
-        val maxSheetHeight = maxHeight * heightFraction
+    val reduced = LocalLiquidReduced.current
+    val scroll = key(navigationKey) { rememberScrollState() }
+    val dismiss by rememberUpdatedState(onClose)
+    val dragHandle = if (dragToDismiss) Modifier.pointerInput(Unit) {
+        var distance = 0f
+        detectVerticalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragEnd = { if (distance > 56.dp.toPx()) dismiss() },
+        ) { change, delta ->
+            change.consume()
+            distance += delta
+        }
+    } else Modifier
+    // 遮罩由宿主统一画（TyPanelScrim），面板本体只滑自己；使用 Box + layout 约束最大高度，
+    // 避免 IME 高度逐帧变化时触发 BoxWithConstraints 子组合。
+    Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
         val sheetMaxWidth = if (padWindow.tablet) 680.dp else 560.dp
         Column(
             Modifier
                 .widthIn(max = sheetMaxWidth)
                 .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
+                .layout { measurable, constraints ->
+                    val maxPx = if (constraints.hasBoundedHeight) {
+                        (constraints.maxHeight * heightFraction).roundToInt().coerceAtLeast(0)
+                    } else {
+                        constraints.maxHeight
+                    }
+                    val placeable = measurable.measure(
+                        constraints.copy(maxHeight = minOf(constraints.maxHeight, maxPx)),
+                    )
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+                .then(if (navigationKey.isNotEmpty() && !reduced) {
+                    Modifier.animateContentSize(tween(TingYuMotion.PanelExitMs, easing = TingYuMotion.StageExit), alignment = Alignment.BottomCenter)
+                } else Modifier)
                 .liquidPanel("sheet")
                 .clip(RoundedCornerShape(topStart = TyPanelDims.TopRadius.dp, topEnd = TyPanelDims.TopRadius.dp))
                 .background(theme.surface)
+                .then(if (dragToDismiss) Modifier.semantics { paneTitle = title } else Modifier)
                 .align(Alignment.BottomCenter),
         ) {
-            TyPanelHeader(theme, title, subtitle, onClose, headerExtra)
+            if (dragToDismiss) {
+                Box(Modifier.fillMaxWidth().height(20.dp).then(dragHandle), contentAlignment = Alignment.Center) {
+                    TySheetHandle(theme)
+                }
+            }
+            TyPanelHeader(theme, title, subtitle, onClose, headerExtra, image = image, modifier = dragHandle,
+                topInset = if (dragToDismiss) 2.dp else 14.dp, canGoBack = canGoBack)
             Column(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .then(if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .then(if (scrollContent) Modifier.verticalScroll(scroll) else Modifier)
                     .padding(horizontal = TyPanelDims.HorizontalPadding.dp),
                 content = content,
             )
@@ -345,33 +395,47 @@ internal fun TyMenuFrame(
 // ---------------------------------------------------------------------------
 
 @Composable
+internal fun TySheetHandle(theme: TyPanelTheme) {
+    Box(Modifier.size(InterfaceDesign.HandleWidth.dp, InterfaceDesign.HandleHeight.dp)
+        .background(theme.muted.copy(alpha = .32f), RoundedCornerShape(50)))
+}
+
+@Composable
 internal fun TyPanelHeader(
     theme: TyPanelTheme,
     title: String,
     subtitle: String,
     onClose: () -> Unit,
     headerExtra: @Composable () -> Unit = {},
+    image: String = "",
+    modifier: Modifier = Modifier,
+    topInset: androidx.compose.ui.unit.Dp = 14.dp,
+    canGoBack: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = TyPanelDims.HorizontalPadding.dp, end = 12.dp, top = 14.dp, bottom = 2.dp),
+        modifier.fillMaxWidth().padding(start = TyPanelDims.HorizontalPadding.dp, end = 12.dp, top = topInset, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (image.isNotBlank()) {
+            PageArtwork(image, Modifier.size(48.dp), radius = 10.dp)
+            Spacer(Modifier.size(12.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(title, color = theme.text, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold,
+            Text(title, color = theme.text, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
                 Spacer(Modifier.height(3.dp))
-                Text(subtitle, color = theme.muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = theme.muted, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         headerExtra()
-        TyCloseButton(theme, onClose)
+        TyCloseButton(theme, onClose, label = if (canGoBack) "返回" else "关闭", back = canGoBack)
     }
     Spacer(Modifier.height(8.dp))
 }
 
 @Composable
-internal fun TyCloseButton(theme: TyPanelTheme, onClose: () -> Unit, label: String = "关闭") {
+internal fun TyCloseButton(theme: TyPanelTheme, onClose: () -> Unit, label: String = "关闭", back: Boolean = false) {
     Box(
         Modifier
             .size(44.dp)
@@ -379,7 +443,8 @@ internal fun TyCloseButton(theme: TyPanelTheme, onClose: () -> Unit, label: Stri
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClose),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(17.dp)) {
+        if (back) PageIcon("chevron-left", theme.text, Modifier.size(22.dp))
+        else Canvas(Modifier.size(17.dp)) {
             val u = size.minDimension / 17f
             val w = 1.8f * u
             drawLine(theme.text, Offset(3f * u, 3f * u), Offset(14f * u, 14f * u), w, androidx.compose.ui.graphics.StrokeCap.Round)
@@ -394,59 +459,95 @@ internal fun TyActionRow(
     theme: TyPanelTheme,
     item: TyPanelAction,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val active = enabled && !item.disabled
+    val palette = LocalInterfacePalette.current
     val ink = when {
-        !active -> theme.muted.copy(alpha = 0.45f)
+        !active -> palette.disabled
         item.tone == "danger" -> theme.danger
-        item.selected -> theme.accent
+        item.selected -> palette.choiceInk
         else -> theme.text
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = TyPanelDims.ActionRowMinHeight.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (pressed && active) theme.card else Color.Transparent)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = active,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 4.dp, vertical = 10.dp)
-            .alpha(if (item.disabled) 0.55f else 1f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (item.image.isNotBlank()) {
-            PageArtwork(item.image, Modifier.size(40.dp), radius = 9.dp)
-            Spacer(Modifier.size(12.dp))
-        } else if (item.icon.isNotBlank()) {
-            Box(Modifier.size(19.dp)) { PageIcon(item.icon, ink, Modifier.fillMaxSize()) }
-            Spacer(Modifier.size(12.dp))
+    Column(modifier.fillMaxWidth()) {
+        if (item.dividerBefore) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(0.75.dp).background(theme.line.copy(alpha = 0.7f)))
         }
-        Column(Modifier.weight(1f)) {
-            Text(item.label, color = ink, fontSize = 14.5.sp, lineHeight = 20.sp,
-                fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (item.hint.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(item.hint, color = theme.muted.copy(alpha = if (active) 1f else 0.5f), fontSize = 11.5.sp,
-                    lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(when {
+                    item.selected -> palette.choiceSurface
+                    pressed && active -> theme.card
+                    else -> Color.Transparent
+                })
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = active,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (item.image.isNotBlank()) {
+                PageArtwork(item.image, Modifier.size(40.dp), radius = 9.dp, resourceKey = item.id)
+                Spacer(Modifier.size(12.dp))
+            } else if (item.icon.isNotBlank()) {
+                Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { PageIcon(item.icon, ink, Modifier.fillMaxSize()) }
+                Spacer(Modifier.size(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(item.label, color = ink, fontSize = 15.sp, lineHeight = 20.sp,
+                    fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (item.hint.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(item.hint, color = theme.muted.copy(alpha = if (active) 0.88f else 0.5f), fontSize = 12.sp,
+                        lineHeight = 16.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (item.badge.isNotBlank()) {
+                Spacer(Modifier.size(8.dp))
+                Text(item.badge, color = theme.muted, fontSize = 12.sp, maxLines = 1)
+            }
+            if (item.selected) {
+                Spacer(Modifier.size(8.dp))
+                Box(Modifier.size(16.dp)) { CheckGlyph(theme.accent, Modifier.fillMaxSize()) }
+            }
+            if (item.disclosure && !item.selected) {
+                Spacer(Modifier.size(8.dp))
+                PageIcon("chevron-right", if (item.tone == "danger") theme.danger.copy(alpha = 0.72f) else theme.muted, Modifier.size(16.dp))
             }
         }
-        if (item.badge.isNotBlank()) {
-            Spacer(Modifier.size(8.dp))
-            Text(item.badge, color = theme.muted, fontSize = 11.5.sp, maxLines = 1)
-        }
-        if (item.selected) {
-            Spacer(Modifier.size(8.dp))
-            Box(Modifier.size(16.dp)) { CheckGlyph(theme.accent, Modifier.fillMaxSize()) }
-        }
+    }
+}
+
+@Composable
+private fun TySheetActionRow(theme: TyPanelTheme, item: TyPanelAction, enabled: Boolean, click: (String) -> Unit) {
+    val trailing = item.secondary
+    if (trailing == null) {
+        TyActionRow(theme, item, enabled) { click(item.id) }
+        return
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TyActionRow(theme, item, enabled, modifier = Modifier.weight(1f)) { click(item.id) }
+        Box(
+            Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (pressed && enabled) theme.card else Color.Transparent)
+                .semantics { contentDescription = trailing.label }
+                .clickable(interactionSource = interaction, indication = null, enabled = enabled,
+                    role = Role.Button, onClick = { click(trailing.id) }),
+            contentAlignment = Alignment.Center,
+        ) { PageIcon("ellipsis", if (enabled) theme.muted else LocalInterfacePalette.current.disabled, Modifier.size(20.dp)) }
     }
 }
 
@@ -467,40 +568,100 @@ private fun TyBlockLabel(theme: TyPanelTheme, label: String) {
     if (label.isBlank()) return
     Text(
         label,
-        color = theme.muted,
-        fontSize = 11.5.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+        color = LocalInterfacePalette.current.settingsGroup,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 5.dp),
     )
 }
 
-/** 主按钮（确认/创建）：只在输入与确认块里出现，形状与面板卡片一致。 */
 @Composable
-private fun TyPrimaryButton(
+private fun TyPanelActions(theme: TyPanelTheme, block: TyPanelBlock.Actions, enabled: Boolean, click: (String) -> Unit) {
+    if (block.separated) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(0.75.dp).background(theme.line))
+    }
+    TyBlockLabel(theme, block.label)
+    if (block.layout == "quick") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            block.items.forEach { item ->
+                val palette = LocalInterfacePalette.current
+                val active = enabled && !item.disabled
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val ink = if (!active) palette.disabled else if (item.selected) palette.choiceInk else theme.accent
+                Column(
+                    Modifier.weight(1f).heightIn(min = 76.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (item.selected || pressed && active) palette.choiceSurface else theme.card)
+                        .clickable(interactionSource = interaction, indication = null, enabled = active,
+                            role = Role.Button, onClick = { click(item.id) })
+                        .padding(horizontal = 2.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                ) {
+                    PageIcon(item.icon, ink, Modifier.size(22.dp))
+                    Text(item.label, color = ink, fontSize = 12.sp, lineHeight = 17.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    } else if (block.compact && block.items.size in 2..3) {
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= (block.items.size * 96).dp && fontScale <= 1.2f) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    block.items.forEach { item ->
+                        Box(Modifier.weight(1f)) { TyActionRow(theme, item, enabled) { click(item.id) } }
+                    }
+                }
+            } else {
+                Column { block.items.forEach { item -> TyActionRow(theme, item, enabled) { click(item.id) } } }
+            }
+        }
+    } else {
+        block.items.forEach { item -> TySheetActionRow(theme, item, enabled, click) }
+    }
+}
+
+/** 主按钮（确认/创建）：只在输入与确认块里出现，使用主题高对比实心语义填充。 */
+@Composable
+internal fun TyPrimaryButton(
     theme: TyPanelTheme,
     label: String,
     enabled: Boolean,
     danger: Boolean = false,
+    height: Dp = 46.dp,
     onClick: () -> Unit,
 ) {
+    val palette = LocalInterfacePalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed && enabled && !LocalLiquidReduced.current) 0.985f else 1f, tween(120), label = "ty-primary-press")
+    val bg = when {
+        !enabled -> theme.card
+        danger -> palette.ordinary.error.surface
+        else -> palette.button
+    }
+    val fg = when {
+        !enabled -> palette.disabled
+        danger -> palette.ordinary.error.ink
+        else -> palette.onAccent
+    }
     Box(
         Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(height)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(13.dp))
-            .background(if (enabled) (if (danger) theme.danger else theme.accent).copy(alpha = 0.16f) else theme.card)
-            .border(1.dp, if (enabled) (if (danger) theme.danger else theme.accent).copy(alpha = 0.45f) else theme.line, RoundedCornerShape(13.dp))
+            .background(bg)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (enabled) (if (danger) theme.danger else theme.accent) else theme.muted.copy(alpha = 0.6f),
+            color = fg,
             fontSize = 14.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -515,9 +676,10 @@ private fun TySecondaryButton(theme: TyPanelTheme, label: String, onClick: () ->
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(13.dp))
+            .background(theme.card)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = theme.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(label, color = theme.text.copy(alpha = 0.86f), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
 }
 
 // ---------------------------------------------------------------------------
@@ -535,9 +697,8 @@ internal fun TyPanelBlocks(
     panel.blocks.forEach { block ->
         when (block) {
             is TyPanelBlock.Actions -> {
-                TyBlockLabel(theme, block.label)
-                block.items.forEach { item ->
-                    TyActionRow(theme, item, enabled = !busy) { onAction(TyPanelEvent.action(item.id), "", 0.0) }
+                TyPanelActions(theme, block, !busy) { id ->
+                    onAction(TyPanelEvent.action(id), "", 0.0)
                 }
             }
             is TyPanelBlock.Tabs -> {
@@ -561,6 +722,13 @@ internal fun TyPanelBlocks(
             is TyPanelBlock.Input -> TyInputRow(theme, block, enabled = !busy) { text ->
                 onAction(TyPanelEvent.submit(block.id), text, 0.0)
             }
+            is TyPanelBlock.Form -> TyFormBlock(
+                theme = theme,
+                block = block,
+                enabled = !busy,
+                onSubmit = { payloadJson -> onAction(TyPanelEvent.submit(block.id), payloadJson, 0.0) },
+                onSecondary = { actionId, payloadJson -> onAction(TyPanelEvent.action(actionId), payloadJson, 0.0) },
+            )
             is TyPanelBlock.Confirm -> TyConfirmBlock(theme, block, enabled = !busy) {
                 onAction(TyPanelEvent.confirm(block.id), "", 0.0)
             }
@@ -611,7 +779,7 @@ private fun TySelectRow(
                 .alpha(if (block.disabled) 0.55f else 1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(block.label, color = theme.text, fontSize = 14.sp, lineHeight = 20.sp,
+            Text(block.label, color = theme.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.size(10.dp))
             Text(current, color = if (active) theme.accent else theme.muted, fontSize = 13.5.sp, maxLines = 1,
@@ -685,11 +853,15 @@ private fun TyToggleRow(
             .alpha(if (block.disabled) 0.55f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (block.icon.isNotBlank()) {
+            PageIcon(block.icon, theme.accent, Modifier.size(22.dp))
+            Spacer(Modifier.size(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(block.label, color = theme.text, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (block.hint.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
-                Text(block.hint, color = theme.muted, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(block.hint, color = theme.muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.size(12.dp))
@@ -723,7 +895,10 @@ private fun TyInputRow(
     val requester = remember(block.id) { FocusRequester() }
     // 面板重发（业务侧把服务端值规范化了）时才覆盖草稿，用户正在输入时不打断。
     LaunchedEffect(block.value) { if (block.value != draft && draft.isEmpty()) draft = block.value }
-    LaunchedEffect(block.id) { runCatching { requester.requestFocus() } }
+    LaunchedEffect(block.id) {
+        withFrameNanos {}
+        runCatching { requester.requestFocus() }
+    }
     fun submit() { if (draft.isNotBlank() && enabled) { focus.clearFocus(); onSubmit(draft) } }
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         if (block.label.isNotBlank()) {
@@ -736,7 +911,7 @@ private fun TyInputRow(
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(13.dp))
                 .background(theme.card)
-                .border(1.dp, theme.line, RoundedCornerShape(13.dp))
+                .border(0.75.dp, theme.line.copy(alpha = 0.7f), RoundedCornerShape(13.dp))
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -763,6 +938,149 @@ private fun TyInputRow(
         Spacer(Modifier.height(12.dp))
         TyPrimaryButton(theme, block.confirmLabel, enabled = enabled && draft.isNotBlank(), danger = block.danger) { submit() }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** 统一多字段表单块：所有输入框共享状态，仅展示一个通栏主操作按钮与可选居中次级操作。 */
+@Composable
+private fun TyFormBlock(
+    theme: TyPanelTheme,
+    block: TyPanelBlock.Form,
+    enabled: Boolean,
+    onSubmit: (String) -> Unit,
+    onSecondary: (String, String) -> Unit,
+) {
+    val values = remember(block.id) {
+        mutableStateMapOf<String, String>().apply {
+            block.fields.forEach { put(it.id, it.value) }
+        }
+    }
+    LaunchedEffect(block.fields) {
+        block.fields.forEach { field ->
+            if (!values.containsKey(field.id)) values[field.id] = field.value
+        }
+    }
+    val focus = LocalFocusManager.current
+    val firstRequester = remember(block.id) { FocusRequester() }
+    LaunchedEffect(block.id) {
+        if (block.cover == null) {
+            withFrameNanos {}
+            runCatching { firstRequester.requestFocus() }
+        }
+    }
+    fun serialize(): String {
+        val json = org.json.JSONObject()
+        block.fields.forEach { field -> json.put(field.id, values[field.id] ?: "") }
+        return json.toString()
+    }
+    val valid = enabled && block.fields.all { !it.required || !(values[it.id] ?: "").isBlank() }
+    fun submitForm() {
+        if (!valid) return
+        focus.clearFocus()
+        onSubmit(serialize())
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        block.cover?.let { cover ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                PageArtwork(cover.image, Modifier.size(84.dp), 14.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("歌单封面", color = theme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    SelectionTextButton(cover.changeLabel, theme.accent, enabled) {
+                        focus.clearFocus()
+                        onSecondary("cover", serialize())
+                    }
+                    if (cover.resetLabel.isNotBlank()) {
+                        SelectionTextButton(cover.resetLabel, theme.muted, enabled) { onSecondary("auto", serialize()) }
+                    }
+                }
+            }
+        }
+        block.fields.forEachIndexed { index, field ->
+            val current = values[field.id] ?: ""
+            val hasNextSingle = index < block.fields.lastIndex && !field.multiline
+            var focused by remember(field.id) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth()) {
+                if (field.label.isNotBlank()) {
+                    Text(
+                        field.label,
+                        color = theme.muted,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (field.multiline) 88.dp else 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(theme.card)
+                        .then(if (focused) Modifier.border(1.dp, theme.accent, RoundedCornerShape(14.dp)) else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    contentAlignment = if (field.multiline) Alignment.TopStart else Alignment.CenterStart,
+                ) {
+                    if (current.isEmpty() && field.placeholder.isNotBlank()) {
+                        Text(field.placeholder, color = theme.muted.copy(alpha = 0.72f), fontSize = 14.5.sp)
+                    }
+                    BasicTextField(
+                        value = current,
+                        onValueChange = { values[field.id] = it },
+                        enabled = enabled,
+                        singleLine = !field.multiline,
+                        maxLines = if (field.multiline) 4 else 1,
+                        textStyle = TextStyle(color = theme.text, fontSize = 15.sp, lineHeight = 21.sp),
+                        cursorBrush = SolidColor(theme.accent),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = when {
+                                field.multiline -> ImeAction.Default
+                                hasNextSingle -> ImeAction.Next
+                                else -> ImeAction.Done
+                            },
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focus.moveFocus(FocusDirection.Next) },
+                            onDone = { submitForm() },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (index == 0) Modifier.focusRequester(firstRequester) else Modifier)
+                            .onFocusChanged { focused = it.isFocused },
+                    )
+                }
+            }
+        }
+        TyPrimaryButton(theme, block.submitLabel, enabled = valid, danger = block.danger, height = if (block.cover != null) 50.dp else 46.dp) { submitForm() }
+        block.secondaryAction?.let { secondary ->
+            Row(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = {
+                            focus.clearFocus()
+                            onSecondary(secondary.id, serialize())
+                        },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (secondary.icon.isNotBlank()) {
+                    PageIcon(secondary.icon, theme.accent, Modifier.size(18.dp))
+                }
+                Text(
+                    secondary.label,
+                    color = theme.accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
     }
 }
 
@@ -806,14 +1124,15 @@ internal fun TyPanelHostView(
     onAction: (String, String, Double) -> Unit,
     onClose: () -> Unit,
 ) {
-    val theme = TyPanelTheme.from(LocalInterfacePalette.current)
+    val theme = if (panel.id == "add-owned-playlist") playerPanelTheme() else TyPanelTheme.from(LocalInterfacePalette.current)
     val origin = LocalMotionOrigin.current
     val hasNativeAnchor = remember(panel.session) { origin.recent() != null }
     val kind = resolvePanelKind(panel, hasNativeAnchor)
     when (kind) {
+        "page" -> panel.selectionPage?.let { NativeSelectionPageView(theme, panel, it, onAction, onClose) }
         "menu" -> TyMenuFrame(theme, panel, onAction, onClose)
         "dialog" -> TyDialogFrame(theme, panel.title, panel.subtitle, onClose) {
-            TyPanelBlocks(theme, panel, onAction)
+            key(panel.session) { TyPanelBlocks(theme, panel, onAction) }
             Spacer(Modifier.height(6.dp))
         }
         else -> TySheetFrame(
@@ -822,6 +1141,10 @@ internal fun TyPanelHostView(
             subtitle = panel.subtitle,
             heightFraction = panel.heightFraction,
             onClose = onClose,
+            dragToDismiss = panel.dragHandle,
+            image = panel.image,
+            navigationKey = panel.navigationKey,
+            canGoBack = panel.backAction.isNotEmpty(),
             headerExtra = {
                 panel.headerAction?.let { actionItem ->
                     TyHeaderActionButton(theme, actionItem, enabled = !panel.busy && !actionItem.disabled) {
@@ -830,7 +1153,7 @@ internal fun TyPanelHostView(
                 }
             },
         ) {
-            TyPanelBlocks(theme, panel, onAction)
+            key(panel.session, panel.navigationKey) { TyPanelBlocks(theme, panel, onAction) }
         }
     }
 }
@@ -843,7 +1166,8 @@ private fun TyHeaderActionButton(
     onClick: () -> Unit,
 ) {
     val reduced = LocalLiquidReduced.current
-    val spinAngle = if (action.spinning && !reduced) {
+    val rendering = LocalChromeRendering.current && !reduced
+    val spinAngle = if (action.spinning && rendering) {
         val transition = rememberInfiniteTransition(label = "ty-panel-header-spin")
         val value by transition.animateFloat(
             initialValue = 0f,
@@ -912,8 +1236,8 @@ private fun TyTabsBlock(
     ) {
         items(block.items, key = { it.id }) { item ->
             val canTap = enabled && !item.disabled
-            val targetBg = if (item.selected) theme.accent.copy(alpha = 0.14f) else theme.card
-            val targetBorder = if (item.selected) theme.accent.copy(alpha = 0.55f) else theme.line.copy(alpha = 0.78f)
+            val targetBg = if (item.selected) theme.accent.copy(alpha = 0.18f) else theme.card
+            val targetBorder = if (item.selected) theme.accent.copy(alpha = 0.78f) else theme.line.copy(alpha = 0.78f)
             val targetInk = when {
                 !canTap -> theme.muted.copy(alpha = 0.45f)
                 item.selected -> theme.accent
@@ -927,7 +1251,7 @@ private fun TyTabsBlock(
                     .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(bg)
-                    .border(1.dp, border, RoundedCornerShape(999.dp))
+                    .border(if (item.selected) 1.5.dp else 1.dp, border, RoundedCornerShape(999.dp))
                     .semantics { selected = item.selected }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

@@ -6,10 +6,12 @@ import type { BodianOperation } from './bodianTransport';
 // src/services/onlineMusic/bodianCatalog.ts
 
 export async function bodianSongPage(operation: BodianOperation, id: MediaId, limit: number, offset: number, source?: number) {
-    const data = await requestBodian<any>(operation, { id, limit, offset, source });
+    // The phone bridge translates offsets into numbered pages and accepts at most 100 rows.
+    const requestLimit = Math.min(100, Math.max(1, limit));
+    const data = await requestBodian<any>(operation, { id, limit: requestLimit, offset, source });
     const raw = data.resultList ?? data.list;
     if (!Array.isArray(raw)) throw new Error('Bodian song page is missing its list');
-    return bodianPage(raw.map(normalizeBodianSong), data.total, offset, limit, data.bodianPagination);
+    return bodianPage(raw.map(normalizeBodianSong), data.total, offset, requestLimit, data.bodianPagination);
 }
 
 const parseBodianChartId = (id: MediaId): string | null => {

@@ -20,6 +20,7 @@ package org.ostrichbat2k.usbdac.protocol
 
 import org.ostrichbat2k.usbdac.activation.UsbDacActivatorImpl
 import android.hardware.usb.UsbDeviceConnection
+import io.github.huleixin.tingyu.playback.usb.UsbExclusiveDiagnostics as D
 import org.ostrichbat2k.usbdac.diagnostics.UsbLog as L
 
 /**
@@ -205,6 +206,8 @@ internal object UsbAudioDescriptorHelper {
         val headerLen =
             connection.controlTransfer(
                 0x80, 0x06, (DESC_TYPE_CONFIGURATION shl 8) or configIndex, 0, header, header.size, 1000)
+        D.step("usb-descriptor-read", "descriptor-read", headerLen >= 4, "Configuration descriptor header",
+            mapOf("returnCode" to headerLen, "configurationIndex" to configIndex, "phase" to "header"))
         if (headerLen < 4) {
             L.w("Failed to read configuration descriptor header (index $configIndex): $headerLen")
             return null
@@ -214,10 +217,35 @@ internal object UsbAudioDescriptorHelper {
         val fullLen =
             connection.controlTransfer(
                 0x80, 0x06, (DESC_TYPE_CONFIGURATION shl 8) or configIndex, 0, full, full.size, 2000)
+        D.step("usb-descriptor-read", "descriptor-read", fullLen > 0, "Configuration descriptor body",
+            mapOf("returnCode" to fullLen, "expectedBytes" to totalLength, "configurationIndex" to configIndex, "phase" to "body"))
         if (fullLen != totalLength) {
             L.w("Short read on configuration descriptor $configIndex: got $fullLen, wanted $totalLength")
         }
         return if (fullLen > 0) full.copyOf(fullLen) else null
+    }
+
+    /** All declared writable Volume controls in the selected AC interface. */
+    fun volumeChannels(entries: List<Pair<Int, ByteArray>>, topology: UacPlaybackTopology): List<Int> {
+        var control = false
+        val version = topology.uacVersion
+        for ((type, bytes) in entries) {
+            if (type == 4) {
+                control = bytes.size >= 9 && bytes.u8(2) == topology.controlInterfaceNumber &&
+                    bytes.u8(5) == 1 && bytes.u8(6) == 1
+            }
+            if (!control || type != 0x24 || bytes.size < 7 ||
+                bytes.u8(2) != (if (version == 3) 7 else 6) || bytes.u8(3) != topology.outputFeatureUnitId) continue
+            val start = if (version == 1) 6 else 5
+            val stride = if (version == 1) bytes.u8(5) else 4
+            val size = bytes.size - start - (if (version == 3) 2 else 1)
+            if (stride == 0 || size < stride || size % stride != 0) return emptyList()
+            return (0 until size / stride).filter { channel ->
+                val bits = bytes.u8(start + channel * stride)
+                if (version == 1) bits and 2 != 0 else bits and 12 == 12
+            }
+        }
+        return emptyList()
     }
 
     /**

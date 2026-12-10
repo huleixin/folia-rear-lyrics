@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -135,12 +136,14 @@ fun MinimalCoverPage(
     onOpenLyrics: () -> Unit,
     /** 歌手名点击：参数是歌手串里的第几个名字（0 起）。 */
     onOpenArtist: (Int) -> Unit = {},
+    onOpenSource: () -> Unit = {},
     /** 封面的横向漂移（px）：由 pager 的拖动位置给出，0 表示静止。 */
     parallax: () -> Float = { 0f },
     /** 封面区域的拖动手势。**只**挂在这块封面上，页面其余区域不经过它。 */
     coverGesture: Modifier = Modifier,
     modifier: Modifier = Modifier,
     visiblePage: Boolean = active,
+    coverOnly: Boolean = false,
 ) {
     val anchor = LocalPlayerArtworkAnchor.current
     val playback = state.playback
@@ -154,106 +157,126 @@ fun MinimalCoverPage(
         val titleSize = clampSp(23f, pageWidth.value * 0.074f, if (vh >= 900.dp) 29f else 30f)
         val lyricSize = clampSp(17f, pageWidth.value * 0.046f, 19f)
         // `.min-cover__stage { width: min(90%, 39vh) }`，并按媒体查询换档（见 stageCap）。
-        val splitPlayer = io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer
-        val stageWidth = if(splitPlayer)minOf(contentWidth*.88f,maxHeight*.57f) else minOf(contentWidth * stageWidthFraction(vh), vh * stageCap(vh))
+        val stageWidth = if (coverOnly) {
+            // Keep the center in the left safe area. Clear the collapse action in at
+            // least one axis and keep room for the artwork's shadow and stacked cards.
+            val belowCollapse = minOf(contentWidth, maxHeight - 100.dp)
+            val besideCollapse = minOf(pageWidth - 112.dp, maxHeight - 64.dp)
+            maxOf(belowCollapse, besideCollapse).coerceAtLeast(0.dp)
+        } else minOf(contentWidth * stageWidthFraction(vh), vh * stageCap(vh))
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = HORIZONTAL_PADDING, end = HORIZONTAL_PADDING, top = clampDp(12f, vh.value * 0.024f, 22f), bottom = 2.dp),
-            verticalArrangement = Arrangement.Bottom,
-        ) {
-            Box(Modifier.size(stageWidth).then(if(splitPlayer)Modifier.align(Alignment.CenterHorizontally)else Modifier).onGloballyPositioned {
+        val cover: @Composable (Modifier) -> Unit = { placement ->
+            Box(placement.size(stageWidth).onGloballyPositioned {
                 if (visiblePage) anchor.artwork(it)
                 val origin = it.positionInRoot()
                 val root = it.findRootCoordinates().size
                 stack.setViewport(-origin.x, -origin.y, root.width - origin.x, root.height - origin.y)
             }
                 .zIndex(if (stack.phase != StackPhase.IDLE) 1f else 0f)) {
-            MinimalArtworkView(
-                artwork = artwork,
-                bloom = Color(palette.bloom),
-                ink = ink,
-                floating = active,
-                still = still,
-                stack = stack,
-                covers = covers,
-                gesture = coverGesture,
-                modifier = Modifier
-                    .fillMaxSize().minimalMovingCover(anchor,visiblePage,active) { stack.phase != StackPhase.IDLE }
-                    // 拖动 / 切歌动画期间把整摞封面提到本页文字之上：只有正在移动的那一张
-                    // 会越出封面区域（后两层不越界，视觉上就是"拿起最上面这张盖住文字"），
-                    // 松手回弹 / 补位完成（phase 回 IDLE）后立即恢复原层级。zIndex 只改
-                    // 绘制顺序，不重建任何节点 —— 不会闪、不会重新淡入、不会重载位图。
-                    .zIndex(if (stack.phase != StackPhase.IDLE) 1f else 0f)
-                    // 无障碍：整摞封面是一个整体（内部各层图片不带描述），读屏会把这一块读成"专辑封面"。
-                    // 顺带也是手势区域的边界 —— 只有在这里按下的滑动才归封面。
-                    .semantics { contentDescription = "专辑封面" }
-                    .graphicsLayer { translationX = parallax() },
-            )
+                MinimalArtworkView(
+                    artwork = artwork,
+                    bloom = Color(palette.bloom),
+                    ink = ink,
+                    floating = active,
+                    still = still,
+                    stack = stack,
+                    covers = covers,
+                    gesture = coverGesture,
+                    modifier = Modifier
+                        .fillMaxSize().minimalMovingCover(anchor,visiblePage,active) { stack.phase != StackPhase.IDLE }
+                        // 拖动 / 切歌动画期间把整摞封面提到本页文字之上：只有正在移动的那一张
+                        // 会越出封面区域（后两层不越界，视觉上就是"拿起最上面这张盖住文字"），
+                        // 松手回弹 / 补位完成（phase 回 IDLE）后立即恢复原层级。zIndex 只改
+                        // 绘制顺序，不重建任何节点 —— 不会闪、不会重新淡入、不会重载位图。
+                        .zIndex(if (stack.phase != StackPhase.IDLE) 1f else 0f)
+                        // 无障碍：整摞封面是一个整体（内部各层图片不带描述），读屏会把这一块读成"专辑封面"。
+                        // 顺带也是手势区域的边界 —— 只有在这里按下的滑动才归封面。
+                        .semantics { contentDescription = "专辑封面" }
+                        .graphicsLayer { translationX = parallax() },
+                )
             }
-            Spacer(Modifier.height(clampDp(15f, vh.value * 0.020f, 19f)))
-            Column(Modifier.minimalSection("metadata")) {
+        }
+        if (coverOnly) {
+            cover(Modifier.align(Alignment.Center))
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    start = HORIZONTAL_PADDING, end = HORIZONTAL_PADDING,
+                    top = clampDp(12f, vh.value * 0.024f, 22f), bottom = 2.dp,
+                ),
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                cover(Modifier)
+                Spacer(Modifier.height(clampDp(15f, vh.value * 0.020f, 19f)))
+                MinimalSongMetadata(state, stack, skipTransaction, ink, titleSize, still,
+                    onOpenArtist, onOpenSource)
 
-            // ---- 歌曲信息：与顶层封面同源的统一显示身份 ----
-            //
-            // 封面动画完成后、播放状态确认前，顶层封面是预期下一首的视觉预览（事务
-            // ANIMATION_DONE）。这段时间标题/歌手跟着**同一张顶层卡片**走 —— 封面与文字
-            // 在同一帧落在同一首歌，不再出现"封面已换、歌名还是上一首"的错位。
-            // 播放状态确认（或事务失败回退）后，来源自然回到 playback.track。
-            //
-            // 音频还没真正开始出声（未确认/缓冲中）时补一枚"正在准备"角标：
-            // 界面如实反映准备状态，不把没出声的歌画成正在播。
-            val topCard = stack.cards.firstOrNull()
-            // Start the single metadata settle on release, alongside the cover (not after it).
-            // Use songKey on both preview and confirmation; card.key has an occurrence suffix.
-            val visualCard = stack.committedCard ?: topCard?.takeIf {
-                skipTransaction.stage == SkipStage.ANIMATION_DONE &&
-                    it.songKey == skipTransaction.expectedSongKey
+                Spacer(Modifier.height(clampDp(16f, vh.value * 0.022f, 20f)))
+                LiveLyric(
+                    playback = playback,
+                    state = state,
+                    clock = clock,
+                    ink = ink,
+                    bloom = Color(palette.bloom),
+                    fontSize = lyricSize,
+                    height = (lyricSize.value * 3f).coerceAtLeast(54f).dp,
+                    active = active,
+                    // 未确认的切歌期间不显示歌词预览：它是旧歌的行，和新标题放在一起
+                    // 就是"歌名、歌词各说各话"。确认后新歌词到位，预览自然回来。
+                    suppressed = minimalPreviewCard(stack, skipTransaction)?.songKey?.let { it != playback.track.key } == true ||
+                        state.lyrics.songKey != playback.track.key,
+                    onOpenLyrics = onOpenLyrics,
+                )
             }
-            val previewing = visualCard != null && visualCard.songKey != playback.track.key
-            val displayMeta = SongMeta(
-                key = if (previewing) visualCard.songKey else playback.track.key,
-                title = if (previewing) visualCard.title else playback.track.title,
-                artist = if (previewing) visualCard.artist else playback.track.artist,
-            )
-            val showPreparing = previewing || (playback.buffering && !playback.playing)
+        }
+    }
+}
 
-            SongMetaSwap(displayMeta, vh, ink, titleSize, still, if (previewing) ({ _: Int -> }) else onOpenArtist)
+private fun minimalPreviewCard(stack: CoverStackState, transaction: SkipTransaction) =
+    stack.committedCard ?: stack.cards.firstOrNull()?.takeIf {
+        transaction.stage == SkipStage.ANIMATION_DONE && it.songKey == transaction.expectedSongKey
+    }
 
-            Spacer(Modifier.height(clampDp(6f, vh.value * 0.009f, 8f)))
-            Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                // Catalog versions are provider facts, kept visually separate from current-stream quality.
-                if (!previewing) state.controls.catalogVersions.split(',').filter { it.isNotBlank() }.take(2).forEach { version ->
+@Composable
+internal fun MinimalSongMetadata(
+    state: MinimalPlayerState,
+    stack: CoverStackState,
+    transaction: SkipTransaction,
+    ink: MinimalInk,
+    titleSize: androidx.compose.ui.unit.TextUnit,
+    still: Boolean,
+    onOpenArtist: (Int) -> Unit,
+    onOpenSource: () -> Unit,
+    compact: Boolean = false,
+) {
+    val playback = state.playback
+    val vh = LocalConfiguration.current.screenHeightDp.dp
+    // Match the artwork's committed identity while the skip awaits the playback confirmation.
+    val preview = minimalPreviewCard(stack, transaction)?.takeIf { it.songKey != playback.track.key }
+    val track = playback.track
+    val meta = if (preview == null) SongMeta(track.key, track.title, track.artist)
+        else SongMeta(preview.songKey, preview.title, preview.artist)
+    val preparing = preview != null || (playback.buffering && !playback.playing)
+    val versions = if (preview != null) emptyList() else state.controls.catalogVersions.split(',')
+        .map(String::trim).filter(String::isNotBlank).take(2)
+    Column(Modifier.minimalSection("metadata")) {
+        SongMetaSwap(meta, vh, ink, titleSize, still,
+            if (preview == null) onOpenArtist else { _ -> },
+            if (preview == null) state.controls.sourceLabel else "", onOpenSource,
+            maxTitleLines = if (compact) 1 else 2)
+        // Retain the existing badges and preparation status, including in landscape.
+        if (!compact || versions.isNotEmpty() || preparing) {
+            Spacer(Modifier.height(if (compact) 2.dp else clampDp(6f, vh.value * 0.009f, 8f)))
+            Row(Modifier.fillMaxWidth().height(if (compact) 24.dp else 28.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                versions.forEach { version ->
                     Spacer(Modifier.width(5.dp))
-                    MinimalCatalogVersionBadge(version.trim(), ink)
+                    MinimalCatalogVersionBadge(version, ink)
                 }
-                if (showPreparing) {
+                if (preparing) {
                     Spacer(Modifier.width(8.dp))
                     PreparingChip(ink)
                 }
-                Spacer(Modifier.width(12.dp))
-                Box(Modifier.weight(1f))
-
-            }
-
-            if(!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer){
-            Spacer(Modifier.height(clampDp(16f, vh.value * 0.022f, 20f)))
-            LiveLyric(
-                playback = playback,
-                state = state,
-                clock = clock,
-                ink = ink,
-                bloom = Color(palette.bloom),
-                fontSize = lyricSize,
-                height = (lyricSize.value * 3f).coerceAtLeast(54f).dp,
-                active = active,
-                // 未确认的切歌期间不显示歌词预览：它是旧歌的行，和新标题放在一起
-                // 就是"歌名、歌词各说各话"。确认后新歌词到位，预览自然回来。
-                suppressed = previewing || state.lyrics.songKey != playback.track.key,
-                onOpenLyrics = onOpenLyrics,
-            )
-            }
             }
         }
     }
@@ -281,6 +304,9 @@ private fun SongMetaSwap(
     titleSize: androidx.compose.ui.unit.TextUnit,
     still: Boolean,
     onOpenArtist: (Int) -> Unit,
+    sourceLabel: String,
+    onOpenSource: () -> Unit,
+    maxTitleLines: Int = 2,
 ) {
     var shown by remember { mutableStateOf(meta) }
     val latestMeta by rememberUpdatedState(meta)
@@ -316,13 +342,18 @@ private fun SongMetaSwap(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = (titleSize.value * -0.014f).sp,
             lineHeight = titleSize * 1.26f,
-            maxLines = 2,
+            maxLines = maxTitleLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
         if (shown.artist.isNotBlank()) {
             Spacer(Modifier.height(clampDp(4f, vh.value * 0.006f, 6f)))
-            ArtistLine(shown.artist, ink, onOpenArtist)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtistLine(shown.artist, ink, onOpenArtist, Modifier.weight(1f, fill = false))
+                if (shown.key == meta.key && sourceLabel.isNotBlank()) Text(sourceLabel, color = ink.ink.copy(alpha = .65f),
+                    fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 108.dp).chromeClickable(corner = 6.dp, onClick = onOpenSource))
+            }
         }
     }
 }
@@ -358,11 +389,11 @@ private fun PreparingChip(ink: MinimalInk) {
  * 歌手串为空时整行不可点；多歌手按分隔符切段、每段一个点击区。
  */
 @Composable
-private fun ArtistLine(artist: String, ink: MinimalInk, onOpenArtist: (Int) -> Unit) {
+private fun ArtistLine(artist: String, ink: MinimalInk, onOpenArtist: (Int) -> Unit, modifier: Modifier = Modifier) {
     val segments = remember(artist) {
         ARTIST_SEPARATORS.split(artist).map { it.trim() }.filter { it.isNotEmpty() }
     }
-    Row(Modifier.semantics { contentDescription = "打开歌手：$artist" }.chromeClickable(corner=10.dp) { onOpenArtist(0) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.semantics { contentDescription = "打开歌手：$artist" }.chromeClickable(corner=10.dp) { onOpenArtist(0) }, verticalAlignment = Alignment.CenterVertically) {
         if (segments.isEmpty()) {
             Text(
                 text = artist,

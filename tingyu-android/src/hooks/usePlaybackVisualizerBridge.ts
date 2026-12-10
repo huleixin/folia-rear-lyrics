@@ -8,12 +8,12 @@ import { setCurrentLineIndex, setPlayerState } from '../stores/usePlaybackStore'
 import { selectDisplayLyrics, usePlaybackStore } from '../stores/usePlaybackStore';
 import { audioBands, audioPower, currentTime, lyricCurrentTime } from '../stores/motionSignals';
 import type { RearPlaybackClockReader } from '../types/rearLyricsClock';
-import { useAppViewStore } from '../stores/useAppViewStore';
+import { usePlayerFrameDemand } from './usePlayerFrameDemand';
 import { useRearRuntimeStore } from '../stores/useRearRuntimeStore';
 import { isMainStageActive } from '../utils/stageActivity';
 import { isAndroidNativeRuntime } from '../utils/platform';
 import { playbackWorkPolicy, startPlaybackWorkScheduler } from '../utils/playbackWorkScheduler';
-import { nativeAudioSpectrum } from '../services/nativeAudioElement';
+import { isNativeAudioElement, nativeAudioSpectrum } from '../services/nativeAudioElement';
 import { getExternalPosition, isExternalPaused, isExternalPlaybackSounding } from '../services/onlineMusic/externalPlayback';
 
 // src/hooks/usePlaybackVisualizerBridge.ts
@@ -81,7 +81,7 @@ export function usePlaybackVisualizerBridge({
     const duration = usePlaybackStore(state => state.duration);
     // The lyrics on screen, matching the deck getDisplayElement points at.
     const lyrics = usePlaybackStore(selectDisplayLyrics);
-    const view = useAppViewStore(state => state.view);
+    const frameDemand = usePlayerFrameDemand();
     const rearAwake = useRearRuntimeStore(state => state.enabled && !state.sleeping);
 
     const currentLineIndexRef = useRef(-1);
@@ -148,6 +148,21 @@ export function usePlaybackVisualizerBridge({
             audioBands.spectrum?.set(EMPTY_FREQUENCY_DATA);
         }
 
+        const hasLoadedAudioSource = Boolean(
+            audioElement
+            && !audioElement.ended
+            && (
+                isActuallyPlaying
+                || audioElement.readyState > 0
+                || audioElement.currentTime > 0
+                || Boolean(typeof audioElement.getAttribute === 'function' ? audioElement.getAttribute('src') : (audioElement as { src?: string }).src)
+                || isNativeAudioElement(audioElement)
+            )
+        );
+        const isManualFallbackStage = isNowPlayingStageActive
+            || isPlayerCapStageActive
+            || Boolean(activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics' && stageLyricsSession && lyrics);
+
         if (isExternalPlaybackSounding()) {
             const nextTime = getExternalPosition();
             currentTime.set(nextTime);
@@ -163,7 +178,7 @@ export function usePlaybackVisualizerBridge({
                 currentLineIndexRef.current = -1;
                 setCurrentLineIndex(-1);
             }
-        } else if (isActuallyPlaying && audioElement) {
+        } else if (audioElement && hasLoadedAudioSource && (isActuallyPlaying || !isManualFallbackStage)) {
             const time = audioElement.currentTime;
             currentTime.set(time);
 
@@ -176,6 +191,9 @@ export function usePlaybackVisualizerBridge({
                     currentLineIndexRef.current = foundIndex;
                     setCurrentLineIndex(foundIndex);
                 }
+            } else if (currentLineIndexRef.current !== -1) {
+                currentLineIndexRef.current = -1;
+                setCurrentLineIndex(-1);
             }
         } else if (isNowPlayingStageActive) {
             const nextTime = getNowPlayingDisplayTime();
@@ -303,9 +321,9 @@ export function usePlaybackVisualizerBridge({
 
     useEffect(() => {
         return startPlaybackWorkScheduler(updateLoop, () => playbackWorkPolicy(
-            isAndroidNativeRuntime(), isMainStageActive(), view === 'player', rearAwake && playerState === PlayerState.PLAYING, playerState === PlayerState.PLAYING,
+            isAndroidNativeRuntime(), isMainStageActive(), frameDemand, rearAwake && playerState === PlayerState.PLAYING, playerState === PlayerState.PLAYING,
         ), animationFrameRef);
-    }, [animationFrameRef, updateLoop, view, rearAwake, playerState]);
+    }, [animationFrameRef, updateLoop, frameDemand, rearAwake, playerState]);
 
     // The rear publisher must sample independently of this WebView's RAF lifecycle.
     return useCallback<RearPlaybackClockReader>(() => {

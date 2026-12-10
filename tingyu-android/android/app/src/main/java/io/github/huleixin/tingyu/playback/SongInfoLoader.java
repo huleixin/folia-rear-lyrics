@@ -354,11 +354,8 @@ public final class SongInfoLoader {
     }
 
     private void runLyrics(SongInfo info) {
-        if (!isWanted(info.songKey)) {
-            PlaybackDiagnostics.note("lyrics-failure", describe("not-wanted", info, false)
-                    .put("reason", "dropped"));
-            return;
-        }
+        // An obsolete prefetch is expected after the queue moves on and needs no crash-durable write.
+        if (!isWanted(info.songKey)) return;
         // 统一歌词仓库优先：前台歌词舞台确认过的版本就是全局优先版本。
         // 后台播到这首歌时直接用同一份，绝不因为「前台没开」就换一个来源 ——
         // 这正是「打开主界面歌词就换版本」的根治点：两边读的是同一条记录。
@@ -550,7 +547,10 @@ public final class SongInfoLoader {
 
     private void submitArtwork(SongInfo info) {
         if (info == null || info.songKey.isEmpty()) return;
-        if (!info.artworkUrl.isEmpty()) artwork.bind(info.songKey, info.artworkUrl);
+        if (!info.artworkUrl.isEmpty()) {
+            if(!artwork.matches(info.songKey,info.artworkUrl))artworkCooldown.remove(info.songKey);
+            artwork.bind(info.songKey, info.artworkUrl);
+        }
         Bitmap ready = NativeArtworkRepository.get(context).peek(info.songKey);
         if (ready != null) {
             PlaybackDiagnostics.note("artwork-cache-hit", describe("memory", info, isCurrent(info.songKey))
@@ -573,14 +573,15 @@ public final class SongInfoLoader {
             && info.artworkUrl.contains(";base64,");
         Long until = inlineArtwork ? null : artworkCooldown.get(info.songKey);
         if (until != null && SystemClock.elapsedRealtime() < until) return;
-        if (!artworkInFlight.add(info.songKey)) return;
+        String requestKey = info.songKey + ":" + NativeLyricsRepository.sha1(info.artworkUrl);
+        if (!artworkInFlight.add(requestKey)) return;
         (isCurrent(info.songKey) ? currentArtworkExecutor : artworkExecutor).execute(() -> {
             try {
                 runArtwork(info);
             } catch (Throwable error) {
                 crash("artwork-task", error);
             } finally {
-                artworkInFlight.remove(info.songKey);
+                artworkInFlight.remove(requestKey);
             }
         });
     }
@@ -590,10 +591,10 @@ public final class SongInfoLoader {
         long startedAt = SystemClock.elapsedRealtime();
         PlaybackDiagnostics.note("artwork-uri", describe("queue", info, isCurrent(info.songKey))
                 .put("state", "has-uri"));
-        if (!isCurrent(info.songKey) && artwork.cachedFile(info.artworkUrl) == null
+        if (!isCurrent(info.songKey) && artwork.cachedFile(ResourceCachePolicy.sizedArtworkUrl(info.artworkUrl,NativeArtworkRepository.NOTIFICATION)) == null
             && !PlaylistResourceCache.get(context).networkAllowed()) return;
         NativeArtworkRepository.Result result = NativeArtworkRepository.get(context)
-                .load(info.songKey, info.artworkUrl, isCurrent(info.songKey));
+                .load(info.songKey, info.artworkUrl, isCurrent(info.songKey), NativeArtworkRepository.NOTIFICATION);
         long elapsed = SystemClock.elapsedRealtime() - startedAt;
         JSObject detail = describe("native", info, isCurrent(info.songKey))
                 .put("status", result.status.name())
@@ -610,7 +611,7 @@ public final class SongInfoLoader {
                     .put("width", result.width).put("height", result.height));
         } else {
             PlaybackDiagnostics.note("artwork-failure", detail);
-            if (result.status != NativeArtworkRepository.Status.MISSING_URI) {
+            if (result.status != NativeArtworkRepository.Status.MISSING_URI && artwork.matches(info.songKey, info.artworkUrl)) {
                 artworkCooldown.put(info.songKey, SystemClock.elapsedRealtime() + RETRY_COOLDOWN_MS);
             }
             return;

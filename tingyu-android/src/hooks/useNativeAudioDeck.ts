@@ -1,4 +1,6 @@
+import { useDiscoveryRoaming } from '../services/discovery/roaming';
 import { nativeReplayGain } from '../services/nativeAudioProcessing';
+import { resolveSongReplayGainInfo } from '../utils/replayGain';
 import { consumeRecoveryPosition } from '../services/androidSessionRecovery';
 import { shouldUseCompatibleDecoder } from '../utils/nativePlaybackFailure';
 import { PLAYBACK_TEST_SESSION_ENGINE } from '../utils/playbackEngineTestBuild';
@@ -11,7 +13,7 @@ import type { NativeAudioPort } from '../types/nativeAudio';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { usePlaybackStore, setPlayerState } from '../stores/usePlaybackStore';
-import { useAppViewStore } from '../stores/useAppViewStore';
+import { usePlayerFrameDemand } from './usePlayerFrameDemand';
 import { useRearRuntimeStore } from '../stores/useRearRuntimeStore';
 import { useMainStageActive } from './useStageActivity';
 import { isAndroidNativeRuntime } from '../utils/platform';
@@ -34,19 +36,22 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
     const source = usePlaybackStore(s => s.audioSrc), song = usePlaybackStore(s => s.currentSong);
     const gain = usePlaybackStore(s => s.replayGainMode), playing = usePlaybackStore(s => s.playerState === PlayerState.PLAYING);
     const equalizer = useAudioSettingsStore(s => s.audioEqualizerSettings), fade = useAudioSettingsStore(s => s.playbackFadeEnabled);
-    const loop = useAudioSettingsStore(s => s.loopMode), mixing = useAutomixSettingsStore(s => s.automixEnabled);
+    const roaming = useDiscoveryRoaming(s => s.active);
+    const loop = useAudioSettingsStore(s => roaming ? 'off' : s.loopMode), mixing = useAutomixSettingsStore(s => s.automixEnabled);
     const transitionMode=useAutomixSettingsStore(s=>s.transitionMode), crossfadeMaxSec=useAutomixSettingsStore(s=>s.crossfadeMaxSec);
     const localSongId=song&&isLocalPlaybackSong(song)?song.localRef.songId:undefined;
-    const nativeGain=nativeReplayGain(song,gain,localSongId?localSongs?.find(local=>local.id===localSongId):undefined);
+    const matchedLocalSong=localSongId?localSongs?.find(local=>local.id===localSongId):undefined;
+    const resolvedGainInfo=resolveSongReplayGainInfo(song,matchedLocalSong);
+    const nativeGain=nativeReplayGain(song,gain,matchedLocalSong);
     const processing={equalizer,replayGain:nativeGain,mix:{enabled:mixing,mode:transitionMode,seconds:transitionMode==='crossfade'?crossfadeMaxSec:5}};
-    const main = useMainStageActive(), view = useAppViewStore(s => s.view), rear = useRearRuntimeStore(s => s.enabled && !s.sleeping);
+    const main = useMainStageActive(), frameDemand = usePlayerFrameDemand(), rear = useRearRuntimeStore(s => s.enabled && !s.sleeping);
     const songKey = song ? getPlaybackSongKey(song) : '';
     const generation = playbackGeneration?.current ?? 0;
     const attempt = JSON.stringify([songKey, playbackGeneration ? generation : source]);
     const restriction = !nativeAudioUri(source) ? 'unsupported-uri' : '';
     const failure = failedAttempt?.token === attempt ? failedAttempt.reason : '';
     const own = android && requested && supported !== false && !restriction && !failure;
-    const analysis = playing && ((main && view === 'player') || rear);
+    const analysis = playing && ((main && frameDemand) || rear);
     const options=useRef({fade,analysis,loop:loop==='one',interactive:main||rear,...processing});
     options.current={fade,analysis,loop:loop==='one',interactive:main||rear,...processing};
     const latest = useRef({ source, songKey, song, playing, attempt });
@@ -188,7 +193,10 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
         element.addEventListener('timeupdate',remember);element.addEventListener('pause',remember);
         return()=>{element.removeEventListener('timeupdate',remember);element.removeEventListener('pause',remember);};
     },[webReady,activeDeck,audioRef]);
-    useLayoutEffect(() => { adapter.current?.configure(options.current); }, [fade, analysis, loop, main, rear, ready, equalizer, nativeGain, song, mixing, transitionMode, crossfadeMaxSec]);
+    useLayoutEffect(() => {
+        usePlaybackStore.getState().setResolvedReplayGain(songKey ? { songKey, info: resolvedGainInfo } : null);
+        adapter.current?.configure(options.current);
+    }, [fade, analysis, loop, main, rear, ready, equalizer, nativeGain, song, songKey, resolvedGainInfo, mixing, transitionMode, crossfadeMaxSec]);
     useLayoutEffect(commitSource, [source, songKey, generation, ready]);
     // React never assigns a browser src during an Android handoff. Detach is acknowledged first.
     useLayoutEffect(() => {

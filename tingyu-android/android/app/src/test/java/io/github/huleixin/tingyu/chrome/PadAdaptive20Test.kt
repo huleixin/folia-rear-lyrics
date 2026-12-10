@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -187,6 +188,55 @@ class PadAdaptive20Test {
         compose.runOnIdle { window = PadWindow(960f, 480f) }
         compose.onNodeWithTag("pad-home-list").assertIsDisplayed()
         shot("home-discovery-960x480")
+    }
+
+    @Test
+    fun discoveryRoamingStrategiesStayInsideTheStableHeroCard() {
+        val idleBase = homePage().sections.first { it.layout == "discoveryHero" }
+        val idle = idleBase.copy(items = listOf(
+            idleBase.items.first().copy(subtitle = "根据你的听歌偏好，持续发现喜欢的音乐"),
+        ))
+        val roaming = idle.copy(items = listOf(
+            idle.items.first().copy(selected = true, secondaryLabel = "退出漫游"),
+            NativePageItem("roam-balanced", "均衡推荐", "在熟悉与新鲜之间漫游。", "", "roamBalanced", "", "", false, true),
+            NativePageItem("roam-familiar", "偏熟悉", "多一些熟悉的旋律。", "", "roamFamiliar", "", "", false, false),
+            NativePageItem("roam-explore", "多探索", "遇见更多未听过的音乐。", "", "roamExplore", "", "", false, false),
+        ))
+        var section by mutableStateOf(idle)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalInterfacePalette provides InterfacePalette(true, "glacier"),
+                LocalChromeRendering provides false,
+            ) {
+                DiscoveryHero(section, Modifier.width(320.dp)) { action, _, _ -> events += action }
+            }
+        }
+
+        compose.onNodeWithTag("discovery-hero").assertIsDisplayed()
+        val idleHeight = compose.onNodeWithTag("discovery-hero").fetchSemanticsNode().boundsInRoot.height
+        val idleDescription = compose.onNodeWithTag("discovery-roam-description", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("The idle introduction renders both intentional lines", idleDescription.height >= with(compose.density) { 32.dp.toPx() })
+        val idleContent = compose.onNodeWithTag("discovery-roam-idle-content", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val contentCenter = idleContent.center.y
+        val cardCenter = compose.onNodeWithTag("discovery-hero").fetchSemanticsNode().boundsInRoot.center.y
+        assertTrue("The complete idle content group is vertically centered (group=$contentCenter, card=$cardCenter, bounds=$idleContent)", kotlin.math.abs(contentCenter - cardCenter) <= with(compose.density) { 2.dp.toPx() })
+        compose.runOnIdle { section = roaming }
+        compose.onNodeWithText("正在漫游").assertIsDisplayed()
+        compose.onNodeWithText("在熟悉与新鲜之间漫游。").assertIsDisplayed()
+        compose.onNodeWithText("退出漫游").assertIsDisplayed()
+        compose.onNodeWithText("均衡推荐").assertIsDisplayed()
+        compose.onNodeWithText("偏熟悉").assertIsDisplayed()
+        compose.onNodeWithText("多探索").assertIsDisplayed()
+        val exitBounds = compose.onNodeWithTag("discovery-roam-exit").fetchSemanticsNode().boundsInRoot
+        val strategyBounds = compose.onNodeWithText("均衡推荐").fetchSemanticsNode().boundsInRoot
+        assertTrue("Exit control stays in the card header", exitBounds.top < strategyBounds.top)
+        assertTrue("Exit control keeps a practical touch target", exitBounds.height >= with(compose.density) { 44.dp.toPx() })
+        val activeHeight = compose.onNodeWithTag("discovery-hero").fetchSemanticsNode().boundsInRoot.height
+        assertEquals("Idle and active roam states retain the same card height", idleHeight, activeHeight)
+
+        compose.onNodeWithText("多探索").performClick()
+        assertTrue("Strategy actions remain bound to the selected strategy", events.contains("roamExplore"))
     }
 
     @Test

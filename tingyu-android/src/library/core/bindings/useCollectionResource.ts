@@ -6,6 +6,7 @@ import type { LibraryHomeCard } from '../contracts/homeModel';
 import type { CollectionResource } from '../contracts/resource';
 import { collectionResourceRegistry } from '../services/collectionResourceRegistry';
 import { createCollectionResource, resolveCollectionResourceKey } from '../services/createCollectionResource';
+import { createOwnedPlaylistCollectionResource } from '../services/ownedPlaylistCollectionResource';
 import { createStaticCollectionResource } from '../services/staticCollectionResource';
 
 // src/library/core/bindings/useCollectionResource.ts
@@ -26,16 +27,18 @@ export const useCollectionResource = ({
 }: UseCollectionResourceParams): CollectionResource | null => {
     const key = descriptor ? resolveCollectionResourceKey(descriptor, currentUserId) : null;
     const isLocal = descriptor?.source === 'local';
+    const ownedId = descriptor?.source === 'online' ? descriptor.ownedPlaylistId : undefined;
     // 资源被 registry 回收时（例如长时间只 peek 未 retain），换一代重新拿。
     const [peekEpoch, setPeekEpoch] = useState(0);
 
     const resource = useMemo(() => {
         if (!descriptor || !key) return null;
+        if (ownedId) return createOwnedPlaylistCollectionResource(key, ownedId);
         if (isLocal) return createStaticCollectionResource(key, localTracks ?? []);
         return collectionResourceRegistry.peekOrCreate(key, descriptor, () => createCollectionResource(key, descriptor));
         // descriptor 本身不进依赖：同一个 key 下的描述变化由 ensure 处理（按版本决定是否重新加载）。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key, isLocal, localTracks, peekEpoch]);
+    }, [key, isLocal, localTracks, ownedId, peekEpoch]);
 
     useEffect(() => {
         if (!resource || resource.kind === 'static') return;
@@ -52,6 +55,8 @@ export const useCollectionResource = ({
             resource.ensure(descriptor, { currentUserId });
         }
     }, [currentUserId, descriptor, resource]);
+
+    useEffect(() => ownedId && resource ? () => resource.dispose() : undefined, [resource, ownedId]);
 
     return resource;
 };

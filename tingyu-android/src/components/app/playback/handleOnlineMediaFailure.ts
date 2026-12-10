@@ -10,9 +10,13 @@ import { distrustCachedSongAudio } from '../../../services/playbackRecovery/medi
 import { classifyMediaPlaybackFailure } from '../../../services/playbackRecovery/onlinePlaybackFailure';
 import { getOnlineProviderIdForSong, getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { noteOnlinePlaybackOutcome } from '../../../utils/onlinePlaybackDiagnostics';
-import { selectPlaybackResolution } from '../../../services/playingAudioFormat';
+import { confirmedPlaybackSource, playbackSourceLabel, selectPlaybackResolution } from '../../../services/playingAudioFormat';
+import { doesManualPinMatchSong } from '../../../services/manualSourceOverride';
 import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { useAudioToolsStore } from '../../../stores/useAudioToolsStore';
+import { useLxSourceStore } from '../../../stores/useLxSourceStore';
+import { usePlaybackStore } from '../../../stores/usePlaybackStore';
+import { omni } from '../../../services/onlineMusic/omni';
 
 // src/components/app/playback/handleOnlineMediaFailure.ts
 // <audio> 播放在线源出错时的处理：刷新一次音源，拿不到时把结构化原因交给统一的失败策略。
@@ -25,6 +29,7 @@ export interface OnlineMediaFailureInput {
     autoplay: boolean;
     recoverOnlinePlaybackSource: (options: OnlineRecoveryOptions) => Promise<OnlineRecoveryResult>;
     skipAfterPlaybackFailure: (failure?: PlaybackFailure, options?: PlaybackFailureSkipOptions) => void;
+    setStatusMsg?: (msg: { type: 'info' | 'error'; text: string } | null) => void;
 }
 
 /** 在线源的媒体元素错误：先刷新一次 URL；拿到结构化原因后交给统一策略，陈旧结果直接丢弃。 */
@@ -36,6 +41,7 @@ export const handleOnlineMediaFailure = async ({
     autoplay,
     recoverOnlinePlaybackSource,
     skipAfterPlaybackFailure,
+    setStatusMsg,
 }: OnlineMediaFailureInput): Promise<void> => {
     // 第一次 await 之前取齐现场：之后元素可能已换源，歌曲也可能已切换。
     const mediaCode = audioElement.error?.code ?? null;
@@ -75,32 +81,70 @@ export const handleOnlineMediaFailure = async ({
         || (audioElement.error as { nativeCode?: number } | null)?.nativeCode === 4003
         || (audioElement.error as { nativeCode?: number } | null)?.nativeCode === 4004
     ) && (
-        ['dolby', 'atmos_master', 'sky', 'vivid'].includes(preferredQuality)
-        || ['dolby', 'atmos_master', 'sky', 'vivid'].includes(resolution?.reportedQuality ?? '')
+        ['dolby', 'atmos_master', 'atmos', 'atmos_plus', 'sky', 'vivid'].includes(preferredQuality)
+        || ['dolby', 'atmos_master', 'atmos', 'atmos_plus', 'sky', 'vivid'].includes(resolution?.reportedQuality ?? '')
     );
 
     if (isSpatialFailure) {
-        const fallbackResult = await recoverOnlinePlaybackSource({
+        const isLxPlayback = !!resolution?.provenance?.scriptId || (providerId?.startsWith('lx-') ?? false);
+        const lxAutoDowngrade = useLxSourceStore.getState().policy.autoDowngrade;
+        if (isLxPlayback && !lxAutoDowngrade) {
+            useAudioToolsStore.setState({
+                notice: '',
+                error: '当前设备或输出路径无法解码所选空间音频，且已关闭自动降级',
+            });
+        } else {
+            const fallbackResult = await recoverOnlinePlaybackSource({
+                failedSrc,
+                resumeAt,
+                autoplay,
+                bypassMediaCache: true,
+                force: true,
+                sameProvider: true,
+                qualityOverride: 'lossless',
+            });
+            if (fallbackResult.status === 'recovered') {
+                useAudioToolsStore.setState({
+                    notice: '当前设备或输出路径无法解码杜比/空间音轨，已自动回退为无损播放',
+                    error: '',
+                });
+                return;
+            }
+            if (fallbackResult.status === 'stale') return;
+        }
+    }
+
+    const activePin = useAudioToolsStore.getState?.()?.manualSource;
+    const pinnedForSong = doesManualPinMatchSong(activePin, song) ? activePin : null;
+
+    const result = await recoverOnlinePlaybackSource({ failedSrc, resumeAt, autoplay, bypassMediaCache: isBlob });
+    if (result.status === 'recovered' || result.status === 'stale') return;
+
+    // If a manually pinned source failed mid-playback, fall back automatically per policy and notify honestly.
+    if (pinnedForSong) {
+        useAudioToolsStore.getState().clearManualSource();
+        const autoFallback = await recoverOnlinePlaybackSource({
             failedSrc,
             resumeAt,
             autoplay,
             bypassMediaCache: true,
+            bypassManualOverride: true,
             force: true,
-            sameProvider: true,
-            qualityOverride: 'lossless',
         });
-        if (fallbackResult.status === 'recovered') {
-            useAudioToolsStore.setState({
-                notice: '当前设备或输出路径无法解码杜比/空间音轨，已自动回退为无损播放',
-                error: '',
-            });
+        if (autoFallback.status === 'stale') return;
+        if (autoFallback.status === 'recovered') {
+            const playbackState = usePlaybackStore.getState();
+            const fallbackConfirmed = confirmedPlaybackSource(playbackState.currentSong ?? song, playbackState.audioSrc);
+            const fallbackLabel = (fallbackConfirmed ? playbackSourceLabel(fallbackConfirmed, id => omni.getProviderLabel(id)) : '')
+                || autoFallback.provenance?.scriptName
+                || (autoFallback.backupSource?.providerId ? omni.getProviderLabel(autoFallback.backupSource.providerId) : '')
+                || '自动音源';
+            const fallbackNotice = `指定音源「${pinnedForSong.label}」播放异常，已自动回退至「${fallbackLabel}」`;
+            useAudioToolsStore.setState({ notice: fallbackNotice, error: '' });
+            setStatusMsg?.({ type: 'info', text: fallbackNotice });
             return;
         }
-        if (fallbackResult.status === 'stale') return;
     }
-
-    const result = await recoverOnlinePlaybackSource({ failedSrc, resumeAt, autoplay, bypassMediaCache: isBlob });
-    if (result.status === 'recovered' || result.status === 'stale') return;
 
     // not-attempted：同一个媒体文件刷新过仍然出错，或不适用刷新，只能按媒体错误码给出原因。
     const failure = result.status === 'failed' ? result.failure : mediaFailure;

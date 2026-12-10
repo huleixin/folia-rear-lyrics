@@ -37,7 +37,7 @@ internal fun LibraryGridRowItem(
             val item = if (index < section.total) cache.get(section, index) else null
             if (item != null) Column(Modifier.weight(1f).chromeClickable(corner = 10.dp) { action(item.action, "", 0.0) }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                    PageArtwork(item.image, Modifier.fillMaxSize(), 10.dp)
+                    PageArtwork(item.image, Modifier.fillMaxSize(), 10.dp, resourceKey = item.id)
                     if (item.secondary.isNotBlank()) Box(
                         Modifier.align(Alignment.TopEnd).size(48.dp).chromeClickable(corner = 24.dp) { action(item.secondary, "", 0.0) },
                         contentAlignment = Alignment.TopEnd

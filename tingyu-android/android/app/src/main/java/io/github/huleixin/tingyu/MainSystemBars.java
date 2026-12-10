@@ -26,6 +26,96 @@ final class MainSystemBars {
     private static volatile boolean systemBarsVisible = true;
     private static boolean stageVisible;
 
+    /**
+     * Decides whether {@code android.R.id.content} resizes for the IME (legacy WebView-only routes)
+     * or stays full-screen so Compose passes {@code WindowInsets.ime} directly to the active leaf
+     * {@code imePadding()} without resizing WebView or recomposing the scene root on every frame.
+     */
+    static final class ImeDispatchPolicy {
+        private final Set<Object> activeAnimations = new HashSet<>();
+        private int currentParentPaddingBottom;
+        private int settledImeBottom;
+
+        void onPrepare(Object animationToken) {
+            if (animationToken != null) activeAnimations.add(animationToken);
+        }
+
+        boolean isAnimating() {
+            return !activeAnimations.isEmpty();
+        }
+
+        boolean hasAnimation(Object animationToken) {
+            return animationToken != null && activeAnimations.contains(animationToken);
+        }
+
+        int getCurrentParentPaddingBottom() {
+            return currentParentPaddingBottom;
+        }
+
+        int getSettledImeBottom() {
+            return settledImeBottom;
+        }
+
+        int onApplyWindowInsets(int targetImeBottom, boolean parentHandlesIme) {
+            settledImeBottom = Math.max(0, targetImeBottom);
+            if (!parentHandlesIme) {
+                currentParentPaddingBottom = 0;
+                return 0;
+            }
+            if (!activeAnimations.isEmpty()) {
+                return currentParentPaddingBottom;
+            }
+            currentParentPaddingBottom = settledImeBottom;
+            return currentParentPaddingBottom;
+        }
+
+        int onProgress(int animatedImeBottom, boolean parentHandlesIme) {
+            if (!parentHandlesIme) {
+                currentParentPaddingBottom = 0;
+                return 0;
+            }
+            currentParentPaddingBottom = Math.max(0, animatedImeBottom);
+            return currentParentPaddingBottom;
+        }
+
+        int onEnd(Object animationToken, Integer rootSettledImeBottom, boolean parentHandlesIme) {
+            activeAnimations.remove(animationToken);
+            if (rootSettledImeBottom != null) {
+                settledImeBottom = Math.max(0, rootSettledImeBottom);
+            }
+            if (!parentHandlesIme) {
+                currentParentPaddingBottom = 0;
+                return 0;
+            }
+            if (activeAnimations.isEmpty()) {
+                currentParentPaddingBottom = settledImeBottom;
+            }
+            return currentParentPaddingBottom;
+        }
+
+        static int consumeMask(int safeTypes, int imeType, boolean parentHandlesIme) {
+            return parentHandlesIme ? (safeTypes | imeType) : safeTypes;
+        }
+    }
+
+    private static void applyParentImeState(
+        Activity activity,
+        View view,
+        int paddingBottomPx,
+        int settledImeBottomPx,
+        boolean parentHandlesIme
+    ) {
+        int clampedPadding = parentHandlesIme ? Math.max(0, paddingBottomPx) : 0;
+        float currentDensity = view.getResources().getDisplayMetrics().density;
+        density = currentDensity > 0f ? currentDensity : density;
+        io.github.huleixin.tingyu.chrome.ComposeChromeHost shell = ((MainActivity) activity).getNativeShell();
+        if (shell != null) {
+            shell.setImeVisible(settledImeBottomPx > 0);
+            shell.setImeInset(parentHandlesIme ? (clampedPadding / density) : 0f);
+        }
+        if (view.getPaddingBottom() != clampedPadding) view.setPadding(0, 0, 0, clampedPadding);
+    }
+
     static void setStageVisible(Activity activity, boolean visible) {
         if (stageVisible == visible) return;
         stageVisible = visible;
@@ -101,6 +191,7 @@ final class MainSystemBars {
         applyVisibility(activity);
         View content = activity.findViewById(android.R.id.content);
         if (content != null) {
+            final ImeDispatchPolicy imePolicy = new ImeDispatchPolicy();
             // Background is full bleed; JS reserves a safe inner content rectangle exactly once.
             ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
                 int safeTypes = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
@@ -112,41 +203,57 @@ final class MainSystemBars {
                     density = nextDensity;
                     FoliaNativePlugin.emitMainWindowInsets(getInsets());
                 }
-                // Compose is below this listener and receives consumed (zero) insets.
-                // Feed its startup geometry the same authoritative values as the WebView.
                 io.github.huleixin.tingyu.chrome.ComposeChromeHost shell = ((MainActivity) activity).getNativeShell();
                 if (shell != null) shell.setSafeInsets(safe.top / nextDensity, safe.bottom / nextDensity);
+                boolean parentHandlesIme = shell == null || shell.usesParentImePadding();
                 int keyboard = insets.isVisible(WindowInsetsCompat.Type.ime()) ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
-                // Publish before resizing children: no frame with a smaller root and stale footer ownership.
-                if (shell != null) shell.setImeInset(keyboard / nextDensity);
-                if (view.getPaddingBottom() != keyboard) view.setPadding(0, 0, 0, keyboard);
-                // 2026-11-09：这里把 content 压矮了 keyboard px，而 Compose 侧的 ime inset 又被
-                // 下一行 consume 成 0 —— 底栏拿不到键盘高度，就会跟着压矮后的根贴到键盘上方
-                // （真机截图：迷你条/导航栏被顶起来）。把真实键盘高度原样喂给宿主，让它按
-                // 「虚拟整屏高」定位：原位不动、被键盘盖住。
-                return new WindowInsetsCompat.Builder(insets).setInsets(safeTypes | WindowInsetsCompat.Type.ime(), Insets.NONE).build();
+                int padding = imePolicy.onApplyWindowInsets(keyboard, parentHandlesIme);
+                applyParentImeState(activity, view, padding, keyboard, parentHandlesIme);
+                int consumeMask = ImeDispatchPolicy.consumeMask(safeTypes, WindowInsetsCompat.Type.ime(), parentHandlesIme);
+                return new WindowInsetsCompat.Builder(insets).setInsets(consumeMask, Insets.NONE).build();
             });
-            // Hide the retained footer layers before the first IME animation layout. Offsetting
-            // alone can expose a white glass rectangle above a keyboard that is still moving.
-            Set<WindowInsetsAnimationCompat> imeAnimations = new HashSet<>();
             ViewCompat.setWindowInsetsAnimationCallback(content,
                 new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                     @Override public void onPrepare(WindowInsetsAnimationCompat animation) {
                         if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
-                        imeAnimations.add(animation);
+                        imePolicy.onPrepare(animation);
                         io.github.huleixin.tingyu.chrome.ComposeChromeHost shell = ((MainActivity) activity).getNativeShell();
                         if (shell != null) shell.setImeAnimationRunning(true);
                     }
                     @Override public WindowInsetsCompat onProgress(WindowInsetsCompat insets, List<WindowInsetsAnimationCompat> running) {
-                        // The parent already reserves IME space. Keep progress delivery consistent
-                        // with onApplyWindowInsets so descendants cannot apply imePadding twice.
-                        return new WindowInsetsCompat.Builder(insets).setInsets(
-                            WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime(), Insets.NONE).build();
+                        io.github.huleixin.tingyu.chrome.ComposeChromeHost shell = ((MainActivity) activity).getNativeShell();
+                        boolean parentHandlesIme = shell == null || shell.usesParentImePadding();
+                        if (parentHandlesIme) {
+                            boolean hasRunningIme = false;
+                            for (int i = 0; i < running.size(); i++) {
+                                if ((running.get(i).getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
+                                    hasRunningIme = true;
+                                    break;
+                                }
+                            }
+                            if (hasRunningIme || imePolicy.isAnimating()) {
+                                int animatedBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                                int nextPadding = imePolicy.onProgress(animatedBottom, true);
+                                applyParentImeState(activity, content, nextPadding, imePolicy.getSettledImeBottom(), true);
+                            }
+                        }
+                        int safeTypes = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+                        int consumeMask = ImeDispatchPolicy.consumeMask(safeTypes, WindowInsetsCompat.Type.ime(), parentHandlesIme);
+                        return new WindowInsetsCompat.Builder(insets).setInsets(consumeMask, Insets.NONE).build();
                     }
                     @Override public void onEnd(WindowInsetsAnimationCompat animation) {
-                        if (!imeAnimations.remove(animation)) return;
+                        if (!imePolicy.hasAnimation(animation)) return;
                         io.github.huleixin.tingyu.chrome.ComposeChromeHost shell = ((MainActivity) activity).getNativeShell();
-                        if (shell != null) shell.setImeAnimationRunning(!imeAnimations.isEmpty());
+                        boolean parentHandlesIme = shell == null || shell.usesParentImePadding();
+                        WindowInsetsCompat root = ViewCompat.getRootWindowInsets(content);
+                        Integer rootSettled = root != null
+                            ? (root.isVisible(WindowInsetsCompat.Type.ime()) ? root.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0)
+                            : null;
+                        int settled = imePolicy.onEnd(animation, rootSettled, parentHandlesIme);
+                        if (!imePolicy.isAnimating()) {
+                            applyParentImeState(activity, content, settled, imePolicy.getSettledImeBottom(), parentHandlesIme);
+                        }
+                        if (shell != null) shell.setImeAnimationRunning(imePolicy.isAnimating());
                     }
                 });
             ViewCompat.requestApplyInsets(content);

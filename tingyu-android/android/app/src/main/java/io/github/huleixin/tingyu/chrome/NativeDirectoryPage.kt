@@ -1,6 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -12,7 +12,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -49,6 +48,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -238,12 +239,12 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                 val listContent: LazyListScope.() -> Unit = {
                     if (isUnifiedLibrary && !searchExpanded) {
                         if (platformSection != null) {
-                            item(key = "library-sources") {
+                            item(key = "library-sources", contentType = "library-sources") {
                                 UnifiedPlatformFilterBar(platformSection, Modifier.padding(top = 8.dp), horizontalPadding = start, action = action)
                             }
                         }
                         if (shortcutsSection != null && shortcutsSection.items.isNotEmpty()) {
-                            item(key = "personal-shortcuts") {
+                            item(key = "personal-shortcuts", contentType = "personal-shortcuts") {
                                 LibraryShortcutCards(
                                     shortcutsSection,
                                     Modifier.padding(start = start, end = end, top = 12.dp, bottom = 8.dp),
@@ -252,7 +253,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                             }
                         }
                         if (footprintOverviewSection != null && footprintOverviewSection.items.isNotEmpty()) {
-                            item(key = "footprint-overview") {
+                            item(key = "footprint-overview", contentType = "footprint-overview") {
                                 LibraryFootprintOverviewCard(
                                     footprintOverviewSection,
                                     Modifier.padding(start = start, end = end, top = 2.dp, bottom = 8.dp),
@@ -261,9 +262,11 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                             }
                         }
                         if (categoriesSection != null) {
-                            stickyHeader(key = "library-toolbar-sticky") {
+                            stickyHeader(key = "library-toolbar-sticky", contentType = "library-toolbar") {
                                 val hasFootprint = footprintOverviewSection != null && footprintOverviewSection.items.isNotEmpty()
-                                val toolbarPinned = list.firstVisibleItemIndex >= (if (hasFootprint) 3 else 2)
+                                val toolbarPinned by remember(list, hasFootprint) {
+                                    derivedStateOf { list.firstVisibleItemIndex >= (if (hasFootprint) 3 else 2) }
+                                }
                                 Column(
                                     Modifier
                                         .fillMaxWidth()
@@ -303,38 +306,80 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                             item(key = "${section.id}:group-heading") {
                                 val rotation = lerp(180f, 0f, groupExpandProgress)
                                 val headingBottomPad = lerp(2f, 6f, groupExpandProgress).dp
+                                val isOwnedGroup = section.id == "directory-group:owned"
+                                val compactOwnedHeader = isOwnedGroup && (width < 360.dp || LocalDensity.current.fontScale > 1.15f)
+                                var ownedMoreOpen by remember { mutableStateOf(false) }
+                                val palette = LocalInterfacePalette.current
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .padding(top = 6.dp, bottom = headingBottomPad)
-                                        .heightIn(min = 46.dp)
+                                        .heightIn(min = 48.dp)
                                         .chromeClickable(corner = 10.dp) {
                                             accordionEntry?.toggleOptimistically()
                                             action(section.more, "", 0.0)
                                         }
-                                        .padding(horizontal = start),
+                                        .padding(start = start, end = if (isOwnedGroup) (end - 10.dp).coerceAtLeast(8.dp) else end),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         section.title,
                                         color = PageInk,
                                         fontSize = 16.sp,
-                                        fontWeight = FontWeight(650),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (section.moreLabel.isNotBlank()) {
                                         Text(
                                             section.moreLabel,
                                             color = PageMuted,
-                                            fontSize = 12.sp
+                                            fontSize = 12.sp,
+                                            maxLines = 1
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.width(4.dp))
                                     }
-                                    PageIcon(
-                                        "chevron-up",
-                                        PageInk.copy(alpha = 0.72f),
-                                        Modifier.size(20.dp).graphicsLayer { rotationZ = rotation }
-                                    )
+                                    if (isOwnedGroup && !compactOwnedHeader) {
+                                        ChromeButton("新建歌单", size = 48.dp, onClick = { action("owned:create", "", 0.0) }) {
+                                            PageIcon("plus", PageInk.copy(alpha = 0.85f), Modifier.size(21.dp))
+                                        }
+                                        ChromeButton("导入歌单", size = 48.dp, onClick = { action("owned:import", "", 0.0) }) {
+                                            PageIcon("download", PageInk.copy(alpha = 0.85f), Modifier.size(20.dp))
+                                        }
+                                    } else if (isOwnedGroup) {
+                                        Box {
+                                            ChromeButton("更多操作", size = 48.dp, onClick = { ownedMoreOpen = true }) {
+                                                PageIcon("ellipsis-vertical", PageInk.copy(alpha = 0.85f), Modifier.size(20.dp))
+                                            }
+                                            LiquidDropdown(expanded = ownedMoreOpen, onDismissRequest = { ownedMoreOpen = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text("新建歌单", color = palette.menuInk, fontSize = 14.sp) },
+                                                    leadingIcon = { PageIcon("plus", palette.menuInk, Modifier.size(18.dp)) },
+                                                    onClick = { ownedMoreOpen = false; action("owned:create", "", 0.0) }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("导入歌单", color = palette.menuInk, fontSize = 14.sp) },
+                                                    leadingIcon = { PageIcon("download", palette.menuInk, Modifier.size(18.dp)) },
+                                                    onClick = { ownedMoreOpen = false; action("owned:import", "", 0.0) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    ChromeButton(
+                                        if (groupExpandProgress < 0.5f) "展开分组" else "收起分组",
+                                        size = if (isOwnedGroup) 48.dp else 28.dp,
+                                        onClick = {
+                                            accordionEntry?.toggleOptimistically()
+                                            action(section.more, "", 0.0)
+                                        }
+                                    ) {
+                                        PageIcon(
+                                            "chevron-up",
+                                            PageInk.copy(alpha = 0.72f),
+                                            Modifier.size(20.dp).graphicsLayer { rotationZ = rotation }
+                                        )
+                                    }
                                 }
                             }
                         } else if (library && section.title.isNotBlank() && (section.layout == "rows" || section.layout == "cards") && section.id != "directory") {
@@ -385,6 +430,28 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                                 }
                             }
                         } else if (groupExpandProgress >= 0.999f) when {
+                            section.id == "directory-group:owned" && section.total == 0 -> item(key = "${section.id}:empty") {
+                                val palette = LocalInterfacePalette.current
+                                val cardBg = palette.card
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = start, end = end, top = 2.dp, bottom = 10.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(cardBg)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    PageIcon("list-music", palette.ordinary.link, Modifier.size(20.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text("暂无自建歌单", color = PageInk, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("支持新建或跨平台批量导入", color = PageMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    PagePill("新建", { action("owned:create", "", 0.0) }, height = 34.dp, font = 12, leading = "plus", border = false)
+                                    PagePill("导入", { action("owned:import", "", 0.0) }, selected = true, height = 34.dp, font = 12, leading = "download", border = false)
+                                }
+                            }
                             section.id == "intro" -> item(key = section.id) {
                                 Column(Modifier.padding(start = start, end = end, top = 4.dp, bottom = 13.dp)) {
                                     Text(page.title, color = PageInk, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
@@ -392,7 +459,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                                         var expanded by remember(item.subtitle) { mutableStateOf(false) }
                                         val collapsible = item.subtitle.length > 90 || item.subtitle.contains('\n')
                                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            PageArtwork(item.image, Modifier.size(88.dp), 12.dp)
+                                            PageArtwork(item.image, Modifier.size(88.dp), 12.dp, resourceKey = item.id)
                                             Column(Modifier.weight(1f).animateContentSize(tween(if (reduced) 0 else 220)).then(if (collapsible) Modifier.chromeClickable(corner = 10.dp) { expanded = !expanded } else Modifier)) {
                                                 Text(item.subtitle, color = PageMuted, fontSize = 13.sp, lineHeight = 20.sp, maxLines = if (expanded || !collapsible) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
                                                 if (collapsible) Text(if (expanded) "收起" else "展开简介", color = PageAccent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
@@ -435,14 +502,17 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                             (!library || footprint) && section.layout == "input" -> item(key = section.id) {
                                 Box(Modifier.padding(start = start, end = end, bottom = 10.dp)) { NativePageInput(section, action) }
                             }
+                            library && section.layout == "inlineNotice" && section.text.isNotBlank() -> item(key = section.id) {
+                                PageInlineNotice(section, Modifier.padding(start = start, end = end), action)
+                            }
                             section.layout == "message" && section.text.isNotBlank() -> item(key = section.id) {
-                                Text(section.text, color = PageMuted, fontSize = 13.sp, modifier = Modifier.padding(start = start, end = end, top = 20.dp, bottom = 20.dp))
+                                PageNotice(section.text, Modifier.padding(start = start, end = end, top = 20.dp, bottom = 20.dp))
                             }
                         }
                         if (section.busy) item(key = "${section.id}:busy") {
                             Box(Modifier.padding(start = start, end = end)) { CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), color = PageAccent, strokeWidth = 2.dp) }
                         }
-                        if (!isCollapsibleGroup && section.more.isNotBlank() && section.text.isNotBlank()) item(key = "${section.id}:retry") {
+                        if (!isCollapsibleGroup && section.layout != "inlineNotice" && section.more.isNotBlank() && section.text.isNotBlank()) item(key = "${section.id}:retry") {
                             Box(Modifier.padding(start = start, end = end)) { PagePill(section.moreLabel, { action(section.more, "", 0.0) }) }
                         }
                     }
@@ -593,36 +663,52 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
 @Composable
 private fun LibraryShortcutCards(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
     val palette = LocalInterfacePalette.current
+    val compact = section.items.size > 2
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         section.items.forEach { item ->
+            val paint = when (item.id) {
+                "likes" -> palette.ordinary.function(PageFunctionColor.FAVORITE)
+                "recent" -> palette.ordinary.function(PageFunctionColor.PLAYBACK)
+                "local" -> palette.ordinary.function(PageFunctionColor.AUDIO)
+                else -> null
+            }
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(120), label = "lib-shortcut")
             Column(
                 Modifier
                     .weight(1f)
-                    .height(88.dp)
-                    .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (pressed) 0.86f else 1f }
+                    .heightIn(min = 80.dp)
+                    .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (item.disabled) 0.55f else if (pressed) 0.86f else 1f }
                     .clip(RoundedCornerShape(14.dp))
-                    .background(palette.homeQuickCard)
+                    .background(if (pressed) paint?.pressed ?: palette.card else paint?.surface ?: palette.card)
                     .clickable(interactionSource = interaction, indication = null, enabled = !item.disabled) {
                         action(item.action, "", 0.0)
                     }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                PageIcon(item.image.ifBlank { if (item.id == "recent") "clock" else "music2" }, palette.accent, Modifier.size(22.dp))
-                Spacer(Modifier.height(6.dp))
-                Text(item.title, color = PageInk, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PageIcon(item.image.ifBlank { if (item.id == "recent") "clock" else "music2" },
+                    paint?.ink ?: palette.ordinary.link, Modifier.size(InterfaceDesign.Icon.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    item.title, color = PageInk,
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    lineHeight = if (compact) 16.sp else 18.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
                 if (item.subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(item.subtitle, color = PageMuted, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+                    Text(item.subtitle, color = paint?.ink ?: PageMuted, fontSize = InterfaceDesign.Supporting.sp,
+                        fontWeight = FontWeight.Medium, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
+
+private val footprintUnits = Regex("""[^\p{Nd}.,]+""")
 
 @Composable
 private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
@@ -637,8 +723,7 @@ private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: M
             .testTag("library-footprint-overview-card")
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (pressed) 0.88f else 1f }
             .clip(shape)
-            .background(palette.homeQuickCard)
-            .border(0.75.dp, palette.homeQuickBorder, shape)
+            .background(palette.ordinary.function(PageFunctionColor.PLAYBACK).surface)
             .clickable(interactionSource = interaction, indication = null) {
                 action(section.more.ifBlank { "footprint" }, "", 0.0)
             }
@@ -660,26 +745,38 @@ private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: M
             )
             Text(
                 if (section.moreLabel.isNotBlank()) "${section.moreLabel} ›" else "查看报告 ›",
-                color = palette.accent,
+                color = palette.ordinary.link,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             section.items.take(3).forEach { item ->
                 Column(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    val value = item.subtitle.ifBlank { "0分钟" }
+                    val muted = PageMuted
+                    val metric = remember(value, muted) {
+                        buildAnnotatedString {
+                            append(value)
+                            footprintUnits.findAll(value).forEach { unit ->
+                                addStyle(SpanStyle(color = muted, fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                                    unit.range.first, unit.range.last + 1)
+                            }
+                        }
+                    }
                     Text(
-                        item.subtitle.ifBlank { "0分钟" },
-                        color = PageInk,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
+                        metric,
+                        color = palette.ordinary.function(PageFunctionColor.PLAYBACK).ink,
+                        fontSize = 18.sp,
+                        lineHeight = 23.sp,
                         fontWeight = FontWeight.SemiBold,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -687,8 +784,8 @@ private fun LibraryFootprintOverviewCard(section: NativePageSection, modifier: M
                     Text(
                         item.title,
                         color = PageMuted,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -728,16 +825,16 @@ private fun LibraryCategoryToolbar(
             categories.items.forEach { item ->
                 Box(
                     Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (item.selected) palette.selected else Color.Transparent)
+                        .height(NativePageDesign.FilterPillHeight.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(if (item.selected) palette.choiceSurface else Color.Transparent)
                         .clickable(role = Role.Tab) { action(item.action, "", 0.0) }
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         item.title,
-                        color = if (item.selected) palette.accent else PageMuted,
+                        color = if (item.selected) palette.choiceInk else PageMuted,
                         fontSize = 14.sp,
                         fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1
@@ -749,7 +846,7 @@ private fun LibraryCategoryToolbar(
             if (sortSection != null && sortSection.items.isNotEmpty()) {
                 Box {
                     ChromeButton("排序", size = 48.dp, onClick = { sortOpen = true }) {
-                        PageIcon("arrow-up-down", PageInk, Modifier.size(20.dp))
+                        PageIcon("arrow-up-down", PageInk, Modifier.size(NativePageDesign.LibraryToolbarIcon.dp))
                     }
                     LiquidDropdown(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
                         val menuInk = palette.menuInk
@@ -766,12 +863,12 @@ private fun LibraryCategoryToolbar(
             }
             if (!compactWidth && layoutItem != null) {
                 ChromeButton(layoutItem.title, size = 48.dp, onClick = { action(layoutItem.action, "", 0.0) }) {
-                    PageIcon(if (layoutItem.title.contains("列表")) "list" else "layout-grid", PageInk, Modifier.size(20.dp))
+                    PageIcon(if (layoutItem.title.contains("列表")) "list" else "layout-grid", PageInk, Modifier.size(NativePageDesign.LibraryToolbarIcon.dp))
                 }
             }
             Box {
                 ChromeButton("更多", size = 48.dp, onClick = { moreOpen = true }) {
-                    PageIcon("ellipsis-vertical", PageInk, Modifier.size(20.dp))
+                    PageIcon("ellipsis-vertical", PageInk, Modifier.size(NativePageDesign.LibraryToolbarIcon.dp))
                 }
                 LiquidDropdown(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                     val menuInk = palette.menuInk
@@ -878,7 +975,8 @@ internal fun LazyListScope.pagedNativeRows(
     horizontalPadding: Dp = 0.dp,
 ) {
     val plain = art == null
-    items(section.total, key = { index -> "${section.id}:${section.dataKey}:$index" }) { index ->
+    val rowContentType = if (plain) "paged-plain-row" else "paged-art-row"
+    items(section.total, key = { index -> "${section.id}:${section.dataKey}:$index" }, contentType = { rowContentType }) { index ->
         val item = cache.get(section, index)
         Box(Modifier.padding(horizontal = horizontalPadding)) {
             if (item != null) NativePageRow(

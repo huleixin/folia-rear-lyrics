@@ -1,6 +1,7 @@
 import { eapiRequest } from './eapi.js';
 import { weapiRequest } from './weapi.js';
 import { noteLibraryStep, describePayload } from './libraryTrace.js';
+import { createNeteasePlaylistReader } from './neteasePlaylistPaging.js';
 import {
   getNeteaseCookie,
   hasNeteaseLogin,
@@ -29,6 +30,7 @@ import {
   handleQQLyric,
   handleQQUserPlaylists,
   handleQQPlaylistTracks,
+  handleQQPlaylistPage,
   qqSongDetailTrack,
   qqMusicRequest,
   qqGetJSON,
@@ -65,7 +67,7 @@ import {
   handleKGLoginQrCreate,
   handleKGLoginQrKey,
   handleKGLyric,
-  handleKGPlaylistTracks,
+  handleKGPlaylistTrackPage,
   handleKGSearch,
   handleKGSongUrl,
   handleKGUserPlaylists,
@@ -398,7 +400,7 @@ async function handleSongUrlV1(url, cookie) {
   const level = String(firstValue(url.searchParams.get('level'), 'exhigh'));
   if (!ids.length) return { code: 200, data: [] };
   const data = await Promise.all(ids.map(async (id) => {
-    const result = await handleSongUrl(id, cookie, level);
+    const result = await handleSongUrl(id, cookie, level, url.searchParams.get('exactQuality') === '1');
     const format = String(result?.format || '');
     return {
       id,
@@ -489,15 +491,20 @@ async function handlePlaylistDetail(url, cookie) {
   return { ...body, code: Number(body.code) || 200 };
 }
 
+const neteasePlaylistPages = createNeteasePlaylistReader({
+  async fetchIndex(id, cookie) {
+    const body = await eapiJson('/api/v6/playlist/detail', { id, n: 1, s: 0 }, cookie);
+    return { code: Number(body?.code ?? 200), playlist: body?.playlist ?? body?.data?.playlist };
+  },
+  fetchDetails(ids, cookie) {
+    return eapiJson('/api/v3/song/detail', { c: JSON.stringify(ids.map(id => ({ id: Number(id) }))) }, cookie);
+  },
+});
+
 async function handlePlaylistTrackAll(url, cookie) {
-  const detail = await handlePlaylistDetail(url, cookie);
-  const playlist = detail?.playlist || {};
-  return {
-    code: Number(detail.code) || 200,
-    songs: Array.isArray(playlist.tracks) ? playlist.tracks : [],
-    privileges: Array.isArray(playlist.privileges) ? playlist.privileges : [],
-    playlist,
-  };
+  const id = firstValue(url.searchParams.get('id'), url.searchParams.get('pid'));
+  if (!id) return { code: 400 };
+  return neteasePlaylistPages.readPage(id, cookie, url.searchParams.get('limit'), url.searchParams.get('offset'));
 }
 
 async function handleArtistDetail(url, cookie) {
@@ -575,7 +582,9 @@ async function handleLikedList(url, cookie) {
 async function handleLike(url, body, cookie) {
   const id = firstValue(url.searchParams.get('id'), body.id);
   const like = String(firstValue(url.searchParams.get('like'), body.like, 'true')) !== 'false';
-  return await handleSongLike(id, like, cookie);
+  const result = await handleSongLike(id, like, cookie);
+  if (!result.error) neteasePlaylistPages.invalidate();
+  return result;
 }
 
 async function handleLikeCheck(url, cookie) {
@@ -627,7 +636,9 @@ async function handlePlaylistTracks(url, body, cookie) {
   const op = String(firstValue(url.searchParams.get('op'), body.op, 'add'));
   const pid = firstValue(url.searchParams.get('pid'), body.pid);
   const tracks = firstValue(url.searchParams.get('tracks'), body.tracks);
-  return await eapiJson('/api/playlist/tracks', { op, pid, tracks }, cookie);
+  const result = await eapiJson('/api/playlist/tracks', { op, pid, tracks }, cookie);
+  neteasePlaylistPages.invalidate();
+  return result;
 }
 
 async function handleSubscribe(url, body, cookie, path) {
@@ -839,6 +850,7 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       firstValue(params.mediaId, params.media_mid),
       firstValue(params.quality, '320'),
       cookie,
+      String(params.exactQuality) === '1',
     );
     return {
       code: 200,
@@ -847,6 +859,12 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
           [songmid]: {
             url: result?.url || '',
             level: result?.level || null,
+            quality: result?.quality || '',
+            requestedQualityCode: result?.requestedQualityCode || '',
+            qqCode: result && 'qqCode' in result ? result.qqCode : undefined,
+            qualityVerified: result?.qualityVerified === true,
+            qualityFallbackReason: result?.qualityFallbackReason || null,
+            restriction: result?.restriction,
             error: result?.error || '',
             message: result?.message || '',
           },
@@ -868,6 +886,14 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
   }
   if (operation === 'song_list_detail') {
     const disstid = firstValue(params.disstid, segments[segments.length - 1]);
+    if (params.offset != null || params.limit != null) {
+      const offset = Math.max(0, numberValue(params.offset, 0));
+      const limit = Math.min(100, Math.max(1, numberValue(params.limit, 100)));
+      const page = await handleQQPlaylistPage(disstid, cookie, { hostUin: params.hostUin, limit, offset });
+      return { code: 0, response: { code: 0, cdlist: [{ disstid, dissname: page.meta.name,
+        logo: page.meta.cover, songlist: page.songs, total_song_num: page.total,
+        next_offset: page.nextOffset, has_more: page.more }] } };
+    }
     const result = await handleQQPlaylistTracks(disstid, cookie, {
       dirid: params.dirid,
       hostUin: params.hostUin,
@@ -940,19 +966,20 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       const block = json?.req_0 || {};
       const data = block.data || {};
       const songs = data.songlist || data.songList || [];
-      const total = numberValue(data.total_song_num, data.total, data.song_num, songs.length);
+      const knownTotal = data.total_song_num ?? data.total;
+      const total = knownTotal == null ? undefined : Number(knownTotal);
       noteLibraryStep('qq', 'liked:path2', {
         code: Number(block.code) || 0,
         songCount: Array.isArray(songs) ? songs.length : 0,
         total,
         keys: describePayload(data),
       });
-      if (Array.isArray(songs) && songs.length) {
+      if (Number(block.code) === 0 && Array.isArray(songs) && (songs.length || (Number.isSafeInteger(total) && offset >= total))) {
         return {
           code: Number(block.code) || 0,
           songs,
           total,
-          more: Boolean(data.hasmore) || offset + songs.length < total,
+          more: Boolean(data.hasmore) || (total === undefined ? songs.length >= limit : offset + songs.length < total),
         };
       }
     } catch (error) {
@@ -1016,7 +1043,8 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       }, cookie);
       const block = json?.req_0 || {};
       const data = block.data || {};
-      const songs = data.songlist || data.songList || data.list || [];
+      const songs = data.songlist || data.songList || data.list;
+      if (Number(block.code) !== 0 || !Array.isArray(songs)) throw new Error('QQ liked-song page is unavailable');
       noteLibraryStep('qq', 'liked:path3', {
         code: Number(block.code) || 0,
         subcode: block.subcode,
@@ -1027,26 +1055,30 @@ async function routeFoliaQqRequest(operation, params, segments, url, cookie) {
       return {
         code: Number(block.code) || 0,
         songs: Array.isArray(songs) ? songs : [],
-        total: numberValue(data.total, data.total_song_num, data.totalSongNum, songs.length),
-        more: Array.isArray(songs) && songs.length >= limit,
+        total: data.total ?? data.total_song_num ?? data.totalSongNum,
+        more: songs.length >= limit,
       };
     } catch (error) {
       noteLibraryStep('qq', 'liked:path3:error', {
         message: error && error.message ? error.message : String(error),
       });
-      return { code: 0, songs: [], total: 0, more: false };
+      throw error;
     }
   }
   if (operation === 'user_playlist_detail') {
-    const result = await handleQQPlaylistTracks(firstValue(params.tid, params.id), cookie, {
+    const offset = Math.max(0, numberValue(params.offset, 0));
+    const limit = Math.min(100, Math.max(1, numberValue(params.limit, 100)));
+    const result = await handleQQPlaylistPage(firstValue(params.tid, params.id), cookie, {
       dirid: params.dirid,
       hostUin: params.hostUin,
+      offset, limit,
     });
     return {
       code: 0,
       songs: result?.songs || [],
-      total: result?.songs?.length || 0,
-      more: false,
+      total: result.total,
+      nextOffset: result.nextOffset,
+      more: result.more,
     };
   }
   if (operation === 'user_albums') {
@@ -1243,6 +1275,7 @@ async function handleFoliaKugouRequest(input, url) {
         hash320: params.hash320 || params.hash_320,
         hashSq: params.hashSq || params.hash_sq || params.sqhash,
       },
+      String(params.exactQuality) === '1',
     );
     return {
       status: 1,
@@ -1250,7 +1283,7 @@ async function handleFoliaKugouRequest(input, url) {
       data: {
         play_url: result?.url || '',
         url: result?.url || '',
-        level: result?.level || 'standard',
+        level: result?.level || (String(params.exactQuality) === '1' ? undefined : 'standard'),
         volume: 0,
       },
       ...result,
@@ -1287,21 +1320,24 @@ async function handleFoliaKugouRequest(input, url) {
     };
   }
   if (operation === 'playlist_track_all') {
-    const result = await handleKGPlaylistTracks(
+    const page = Math.max(1, numberValue(params.page, 1));
+    const pageSize = Math.min(100, Math.max(1, numberValue(params.pagesize, 100)));
+    const result = await handleKGPlaylistTrackPage(
       firstValue(params.id, params.global_collection_id),
       cookie,
-      params.globalCollectionId,
+      page, pageSize,
     );
-    const songs = result?.songs || result?.tracks || [];
+    const songs = result.tracks;
     return {
       status: 1,
       error_code: 0,
-      data: { songs, info: songs, total: songs.length, count: songs.length },
+      data: { songs, info: songs, total: result.total, has_more: result.total === undefined || (page - 1) * pageSize + result.received < result.total },
     };
   }
   if (operation === 'playlist_detail') {
-    const result = await handleKGPlaylistTracks(firstValue(params.ids, params.id), cookie);
-    const playlist = result?.playlist || {};
+    const id = firstValue(params.ids, params.id);
+    const page = await handleKGPlaylistTrackPage(id, cookie, 1, 100);
+    const playlist = { id, name: '', trackCount: page.total, cover: page.cover };
     const row = {
       listid: playlist.id,
       list_id: playlist.id,

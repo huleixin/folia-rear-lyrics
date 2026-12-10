@@ -14,6 +14,50 @@ public class StageOrientationTest {
         assertEquals(-1,host.requested);
         stage.applyPhoneFitOverride();assertEquals(-1,host.requested);
     }
+    @Test public void autoRotateRespectsSystemLockAndRestoresPhoneAndTablet() {
+        for (boolean tablet : new boolean[]{true, false}) {
+            FakeHost host = new FakeHost() { public boolean adaptiveWindow() { return tablet; } };
+            StageOrientation stage = new StageOrientation(host);
+            stage.setSurfaceVisible(false);
+            stage.setLyricsSurface(false, true);
+            assertEquals(13, host.requested);
+            int requests = host.requests.size();
+            stage.setLyricsSurface(false, true);
+            assertEquals(requests, host.requests.size());
+            stage.setLyricsSurface(false, false);
+            assertEquals(tablet ? -1 : 7, host.requested);
+        }
+    }
+    @Test public void returningToMinimalUsesOnePolicyEvenAfterManualLandscape() {
+        FakeHost host = new FakeHost();
+        StageOrientation stage = new StageOrientation(host);
+        stage.setLyricsSurface(true, true);
+        stage.activate("stage"); stage.setLandscape("stage", true);
+        host.requests.clear();
+        stage.setLyricsSurface(false, true);
+        assertEquals(java.util.Collections.singletonList(13), host.requests);
+        stage.setLyricsSurface(false, false);
+        assertEquals(7, host.requested);
+    }
+
+    @Test public void landscapePlayerKeepsThePolicyThroughLyricsPageChangesAndStageVisits() {
+        FakeHost host = new FakeHost();
+        StageOrientation stage = new StageOrientation(host);
+        stage.setLyricsSurface(false, true);
+        host.actualLandscape = true;
+        host.requests.clear();
+        // Cover, lyrics and queue all share the native player surface.
+        stage.setLyricsSurface(false, true);
+        stage.applyPhoneFitOverride();
+        stage.setLyricsSurface(true, true);
+        stage.activate("stage");
+        stage.deactivate("stage");
+        stage.setLyricsSurface(false, true);
+        assertTrue(host.requests.isEmpty());
+        assertEquals(13, host.requested);
+        stage.setLyricsSurface(false, false);
+        assertEquals(java.util.Collections.singletonList(7), host.requests);
+    }
     private static class FakeHost implements StageOrientation.Host {
         int requested = 7, preferred = 7; // Android sensor portrait; landscape is 6.
         boolean actualLandscape, rejectLandscape, rejectRestore;

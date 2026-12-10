@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -39,18 +37,15 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +61,6 @@ import io.github.huleixin.tingyu.playback.usb.AudioOutputManager.ProcessingMode
 import io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger
 import io.github.huleixin.tingyu.pro.ProAuthManager
 import io.github.huleixin.tingyu.pro.ProAuthStore
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,44 +72,33 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val palette = LocalInterfacePalette.current
     val insets = LocalSettingsSafeInsets.current
-    val scope = rememberCoroutineScope()
+    val openEntitlements = LocalOpenEntitlements.current
 
     val outputManager = remember(context) { AudioOutputManager.get(context) }
     val proStore = remember(context) { ProAuthStore(context) }
     val proAuthManager = remember(context) { ProAuthManager(context) }
     val snapshot by outputManager.snapshot.collectAsState()
 
-    var proRecord by remember { mutableStateOf(proStore.loadEntitlement()) }
-    var lastRecoveryCode by remember { mutableStateOf("") }
-    var cardCodeInput by remember { mutableStateOf("") }
-    var recoveryCodeInput by remember { mutableStateOf("") }
-    var showRecoverySection by remember { mutableStateOf(false) }
-    var redeeming by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var statusIsError by remember { mutableStateOf(false) }
     var showCapabilityDetails by remember { mutableStateOf(false) }
     var showDiagnosticsDetails by remember { mutableStateOf(false) }
     var diagnosticsRefreshTick by remember { mutableIntStateOf(0) }
 
-    BackHandler(onBack = onBack)
+    SettingsBackHandler(enabled = !LocalWebOverlayActive.current, onBack = onBack)
 
     LaunchedEffect(Unit) {
         outputManager.refreshSnapshot()
-        proRecord = proStore.loadEntitlement()
-        if (proRecord.deviceToken.isNotBlank()) {
+        if (proStore.loadEntitlement().deviceToken.isNotBlank()) {
             proAuthManager.refreshStatus()
-            proRecord = proStore.loadEntitlement()
             outputManager.refreshSnapshot()
         }
     }
 
-    val cardColor = if (palette.light) Color.White.copy(alpha = 0.84f) else Color(0xFF151C20).copy(alpha = 0.90f)
-    val cardBorder = if (palette.light) palette.ink.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.09f)
-    val subCardColor = if (palette.light) palette.ink.copy(alpha = 0.035f) else Color.White.copy(alpha = 0.045f)
-    val accentBg = palette.accent.copy(alpha = if (palette.light) 0.12f else 0.18f)
-    val greenColor = if (palette.light) Color(0xFF0D7A5F) else Color(0xFF34D399)
-    val amberColor = if (palette.light) Color(0xFFB45309) else Color(0xFFFBBF24)
-    val redColor = if (palette.light) Color(0xFFB91C1C) else Color(0xFFF87171)
+    val cardColor = palette.card
+    val cardBorder = palette.controlDivider
+    val subCardColor = palette.subtle
+    val greenColor = palette.ordinary.success.ink
+    val amberColor = palette.ordinary.warning.ink
+    val redColor = palette.ordinary.error.ink
 
     val topSafeDp = insets?.top ?: 0f
     val bottomSafeDp = insets?.bottom ?: 0f
@@ -423,13 +406,7 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                         palette = palette,
                         onClick = {
                             if (!snapshot.hifiProEntitled) {
-                                statusIsError = false
-                                statusMessage = "USB 独占与 Bit-Perfect 直通属于 Hi-Fi Pro 专属能力，请在下方输入 Hi-Fi Pro 或全功能 Pro 卡密激活。"
-                                Toast.makeText(
-                                    context,
-                                    "请先在下方「Hi-Fi Pro 权益」卡片激活 Hi-Fi Pro 卡密",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                openEntitlements(null, "hifi-life")
                             } else {
                                 outputManager.setOutputMode(OutputMode.USB_EXCLUSIVE)
                             }
@@ -644,14 +621,14 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                         subtitle = if (snapshot.hardwareVolumeSupported) {
                             "当前 DAC 支持 UAC Feature Unit 硬件衰减器（${formatDb(currentDb)}），调节音量不破坏 PCM 样本精度"
                         } else {
-                            "优先使用 USB DAC 内部硬件音量寄存器；若设备无硬件音量单元则保持 0 dB 满幅直通"
+                            "当前未读到可调的硬件音量。可用耳放或 DAC 的实体音量键；需要手机调节时可切换到系统输出。"
                         },
                         checked = snapshot.hardwareVolumeEnabled,
                         palette = palette,
                         onCheckedChange = { outputManager.setHardwareVolumeEnabled(it) },
                     )
 
-                    if (snapshot.hardwareVolumeSupported && snapshot.hardwareVolumeEnabled) {
+                    if (snapshot.hardwareVolumeSupported && snapshot.hardwareVolumeEnabled && snapshot.effectiveRouteId == "usb_exclusive_dac") {
                         var sliderDb by remember(currentDb) {
                             mutableFloatStateOf(currentDb.toFloat())
                         }
@@ -684,18 +661,22 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
-                            Slider(
+                            SettingsSlider(
+                                theme = settingsFlowTheme(),
+                                title = "DAC 硬件衰减器音量",
                                 value = sliderDb.coerceIn(rangeMin, rangeMax),
-                                onValueChange = {
+                                min = rangeMin,
+                                max = rangeMax,
+                                step = 1f,
+                                unit = " dB",
+                                showLabel = false,
+                                onPreview = {
+                                    sliderDb = it
+                                },
+                                onCommit = {
                                     sliderDb = it
                                     outputManager.setHardwareVolumeDb(it.toInt())
                                 },
-                                valueRange = rangeMin..rangeMax,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = palette.accent,
-                                    activeTrackColor = palette.accent,
-                                    inactiveTrackColor = palette.ink.copy(alpha = 0.14f),
-                                ),
                             )
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -849,307 +830,16 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                 }
             }
 
-            // 5. Hi-Fi Pro 权益
+            // 5. Hi-Fi Pro 快捷入口，兑换和恢复由统一权益页处理。
             item {
                 UsbSectionCard(
-                    title = "Hi-Fi Pro 权益与卡密激活",
-                    subtitle = "独立于听屿音效 Pro，支持 Hi-Fi Pro 专属卡密或听屿全功能组合卡密",
+                    title = "Hi-Fi Pro",
+                    subtitle = if (snapshot.hifiProEntitled) "已解锁 USB 独占和 Bit-Perfect 直通" else "解锁 USB 独占和 Bit-Perfect 直通",
                     cardColor = cardColor,
                     cardBorder = cardBorder,
                     palette = palette,
                 ) {
-                    val hifiActive = proRecord.isCurrentlyHifiPro()
-                    val soundActive = proRecord.isCurrentlyPro()
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (hifiActive) accentBg else subCardColor)
-                            .border(
-                                0.75.dp,
-                                if (hifiActive) palette.accent.copy(alpha = 0.35f) else cardBorder,
-                                RoundedCornerShape(14.dp),
-                            )
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    when {
-                                        hifiActive && soundActive -> "听屿全功能 Pro（音效 Pro + Hi-Fi Pro）"
-                                        hifiActive -> "听屿 Hi-Fi Pro 已激活"
-                                        soundActive -> "当前已激活音效 Pro · 未激活 Hi-Fi Pro"
-                                        else -> "Hi-Fi Pro 未激活"
-                                    },
-                                    color = palette.ink,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    if (hifiActive) {
-                                        if (proRecord.hifiIsLifetime || proRecord.hifiExpiresAtMs == 0L) {
-                                            "有效期：永久有效 · 支持最多 ${proRecord.maxDevices} 台设备同时绑定"
-                                        } else {
-                                            "有效期至：${formatDateTime(proRecord.hifiExpiresAtMs)}"
-                                        }
-                                    } else {
-                                        "激活后解锁：USB 独占驱动、Bit-Perfect 原始直通、原生采样率自动切换、UAC 硬件音量"
-                                    },
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                )
-                            }
-                            StatusPill(
-                                label = if (hifiActive) "已激活" else "未解锁",
-                                tint = if (hifiActive) greenColor else amberColor,
-                                light = palette.light,
-                            )
-                        }
-
-                        if (lastRecoveryCode.isNotBlank()) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "跨设备恢复码：$lastRecoveryCode",
-                                    color = palette.ink.copy(alpha = 0.85f),
-                                    fontSize = 11.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                ActionChipButton(
-                                    label = "复制恢复码",
-                                    primary = false,
-                                    palette = palette,
-                                    onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("听屿 Pro 恢复码", lastRecoveryCode))
-                                        Toast.makeText(context, "已复制恢复码，请妥善保管", Toast.LENGTH_SHORT).show()
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    // Card key input
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (hifiActive) "叠加或续期卡密（支持 Hi-Fi Pro / 音效 Pro / 全功能组合卡密，互不覆盖降级）"
-                            else "输入 Hi-Fi Pro 卡密或全功能组合卡密",
-                            color = palette.ink,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(subCardColor)
-                                    .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (cardCodeInput.isEmpty()) {
-                                    Text(
-                                        "例如 TYPRO-XXXX-XXXX-XXXX",
-                                        color = palette.muted.copy(alpha = 0.6f),
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = cardCodeInput,
-                                    onValueChange = { cardCodeInput = it.uppercase(Locale.ROOT) },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        color = palette.ink,
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    cursorBrush = SolidColor(palette.accent),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("usb-hifi-pro-card-input"),
-                                )
-                            }
-                            ActionChipButton(
-                                label = if (redeeming) "验证中…" else "立即激活",
-                                primary = true,
-                                enabled = !redeeming && cardCodeInput.trim().length >= 8,
-                                palette = palette,
-                                onClick = {
-                                    val code = cardCodeInput.trim()
-                                    if (code.isEmpty()) return@ActionChipButton
-                                    redeeming = true
-                                    statusMessage = null
-                                    scope.launch {
-                                        val res = proAuthManager.redeemCard(code)
-                                        redeeming = false
-                                        proRecord = proStore.loadEntitlement()
-                                        outputManager.refreshSnapshot()
-                                        if (res.optBoolean("ok", false)) {
-                                            cardCodeInput = ""
-                                            val issuedRecovery = res.optString("recoveryCode", "").trim()
-                                            if (issuedRecovery.isNotEmpty()) {
-                                                lastRecoveryCode = issuedRecovery
-                                            }
-                                            statusIsError = false
-                                            statusMessage = buildString {
-                                                append("激活成功：")
-                                                when {
-                                                    proRecord.isCurrentlyHifiPro() && proRecord.isCurrentlyPro() ->
-                                                        append("已解锁听屿全功能 Pro（音效 Pro + Hi-Fi Pro）")
-                                                    proRecord.isCurrentlyHifiPro() ->
-                                                        append("已解锁听屿 Hi-Fi Pro（USB 独占与 Bit-Perfect 直通）")
-                                                    proRecord.isCurrentlyPro() ->
-                                                        append("已激活听屿音效 Pro（注：该卡密为音效专项卡密，不含 Hi-Fi Pro USB 独占权益）")
-                                                    else ->
-                                                        append("权益已更新")
-                                                }
-                                                if (issuedRecovery.isNotEmpty()) {
-                                                    append("。请复制保存您的跨设备恢复码：$issuedRecovery")
-                                                }
-                                            }
-                                        } else {
-                                            statusIsError = true
-                                            statusMessage = res.optString("message", "").ifBlank { "卡密兑换失败，请核对卡密是否正确" }
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ActionChipButton(
-                            label = if (showRecoverySection) "收起恢复码找回" else "使用恢复码跨设备找回",
-                            primary = false,
-                            palette = palette,
-                            onClick = { showRecoverySection = !showRecoverySection },
-                        )
-                        ActionChipButton(
-                            label = "同步云端权益",
-                            primary = false,
-                            palette = palette,
-                            onClick = {
-                                scope.launch {
-                                    redeeming = true
-                                    val res = proAuthManager.refreshStatus()
-                                    redeeming = false
-                                    proRecord = proStore.loadEntitlement()
-                                    outputManager.refreshSnapshot()
-                                    val ok = res.optBoolean("ok", false)
-                                    statusIsError = !ok
-                                    statusMessage = if (ok) "已同步最新云端权益状态" else res.optString("message", "同步失败")
-                                }
-                            },
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showRecoverySection) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(subCardColor)
-                                    .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (recoveryCodeInput.isEmpty()) {
-                                    Text(
-                                        "输入恢复码 TYREC-XXXX-XXXX-XXXX",
-                                        color = palette.muted.copy(alpha = 0.6f),
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = recoveryCodeInput,
-                                    onValueChange = { recoveryCodeInput = it.uppercase(Locale.ROOT) },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        color = palette.ink,
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    cursorBrush = SolidColor(palette.accent),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            ActionChipButton(
-                                label = "恢复绑定",
-                                primary = true,
-                                enabled = !redeeming && recoveryCodeInput.trim().length >= 8,
-                                palette = palette,
-                                onClick = {
-                                    val recCode = recoveryCodeInput.trim()
-                                    if (recCode.isEmpty()) return@ActionChipButton
-                                    redeeming = true
-                                    scope.launch {
-                                        val res = proAuthManager.recoverAccount(recCode)
-                                        redeeming = false
-                                        proRecord = proStore.loadEntitlement()
-                                        outputManager.refreshSnapshot()
-                                        if (res.optBoolean("ok", false)) {
-                                            recoveryCodeInput = ""
-                                            statusIsError = false
-                                            statusMessage = "已成功恢复该账号下的 Pro 权益绑定"
-                                        } else {
-                                            statusIsError = true
-                                            statusMessage = res.optString("message", "").ifBlank { "恢复失败，请检查恢复码或设备数量限制" }
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-
-                    if (!statusMessage.isNullOrBlank()) {
-                        val msgColor = if (statusIsError) redColor else greenColor
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(msgColor.copy(alpha = 0.12f))
-                                .border(0.75.dp, msgColor.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                statusMessage ?: "",
-                                color = msgColor,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                            )
-                        }
-                    }
+                    ActionChipButton("权益与兑换", primary = !snapshot.hifiProEntitled, palette = palette, onClick = { openEntitlements(null, "hifi-life") })
                 }
             }
         }
@@ -1592,12 +1282,6 @@ private fun formatHz(hz: Int): String {
 
 private fun formatDb(db: Int): String = String.format(Locale.US, "%+d dB", db)
 
-private fun formatDateTime(epochMs: Long): String {
-    return runCatching {
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(epochMs))
-    }.getOrDefault(epochMs.toString())
-}
-
 private fun formatTimeOnly(epochMs: Long): String {
     return runCatching {
         SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(epochMs))
@@ -1623,7 +1307,7 @@ private fun buildCapabilitySummaryText(snapshot: LivePipelineSnapshot): String {
         appendLine("支持位深: ${snapshot.supportedBitDepths.joinToString(", ") { "${it}-bit" }.ifBlank { "自适应" }}")
         appendLine("支持声道: ${snapshot.supportedChannels}ch")
         appendLine("时钟同步模式: ${snapshot.syncTypeLabel.ifBlank { "未确认" }}")
-        append("UAC 硬件音量: ${if (snapshot.hardwareVolumeSupported) "支持 (${formatDb(minDb)} ~ ${formatDb(maxDb)})" else "固定满幅输出 (无硬件音量寄存器)"}")
+        append("UAC 硬件音量: ${if (snapshot.hardwareVolumeSupported) "支持 (${formatDb(minDb)} ~ ${formatDb(maxDb)})" else "未读到可调硬件音量"}")
     }
 }
 

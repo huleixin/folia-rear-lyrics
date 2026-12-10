@@ -6,6 +6,7 @@ import { nebbiaStrokesPlugin } from './dev/nebbia/nebbiaStrokesPlugin.mjs';
 import { commandPinyinPlugin } from './dev/pinyin/commandPinyinPlugin.mjs';
 import { icuFoliaDataPlugin } from './dev/icuFolia/icuFoliaDataPlugin.mjs';
 import { visualizerFrameScopePlugin } from './dev/build/visualizerFrameScopePlugin.mjs';
+import { compatWebView95CssPlugin } from './dev/build/compatWebView95CssPlugin.mjs';
 import { normalizeBuildCommit, resolveBuildKind, resolveBuildRepo, resolveDevBuildKindOverride } from './dev/build/buildIdentity.mjs';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
@@ -212,7 +213,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
     base: process.env.ELECTRON === 'true' ? './' : '/',
     worker: {
       format: 'es',
-      plugins: () => [icuFoliaDataPlugin()],
+      plugins: () => [icuFoliaDataPlugin({ sharedAssets: isCapacitorBuild })],
     },
     optimizeDeps: {
       // Only metadataParser.worker.ts imports music-metadata, and the startup dep scan does not
@@ -221,6 +222,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       include: ['music-metadata'],
     },
     build: {
+      ...(isCapacitorBuild ? { target: ['es2020', 'chrome95'], cssTarget: 'chrome95' } : {}),
       rollupOptions: {
         input: {
           main: 'index.html',
@@ -274,11 +276,11 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       },
     },
     plugins: [
-      ...(isCapacitorBuild ? [visualizerFrameScopePlugin(__dirname)] : []),
+      ...(isCapacitorBuild ? [visualizerFrameScopePlugin(__dirname), compatWebView95CssPlugin()] : []),
       nebbiaStrokesPlugin(),
       devLyricProxyPlugin(),
       commandPinyinPlugin(),
-      icuFoliaDataPlugin(),
+      icuFoliaDataPlugin({ sharedAssets: isCapacitorBuild }),
       react(),
       VitePWA({
         registerType: 'autoUpdate',

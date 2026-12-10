@@ -5,10 +5,12 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import android.content.SharedPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import org.json.JSONObject
 
 // android/app/src/main/java/io/github/huleixin/tingyu/pro/ProEntitlementPlugin.kt
@@ -18,6 +20,38 @@ import org.json.JSONObject
 class ProEntitlementPlugin : Plugin() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manager by lazy { ProAuthManager(context) }
+    private val store by lazy { ProAuthStore(context) }
+    private var entitlementListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val onAiQuotaSnapshotChanged: (SharedAiQuotaSnapshot) -> Unit = { snap ->
+        notifyListeners("sharedAiQuotaChanged", JSObject.fromJSONObject(snap.toJson()))
+    }
+
+    override fun load() {
+        ProAuthManager.sharedAiSnapshotListeners.add(onAiQuotaSnapshotChanged)
+        scope.launch {
+            ProAuthManager.entitlementState.collect { ent ->
+                notifyListeners("entitlementChanged", JSObject.fromJSONObject(ent.toJson()))
+            }
+        }
+        scope.launch {
+            val (ent, snap) = manager.loadInitialAuthoritativeState()
+            if (ent.deviceToken.isNotBlank()) manager.refreshStatus()
+            if (snap.hasConfirmedQuota || snap.status == SharedAiQuotaStatus.UNAVAILABLE) {
+                notifyListeners("sharedAiQuotaChanged", JSObject.fromJSONObject(snap.toJson()))
+            }
+        }
+        entitlementListener = store.observeEntitlement {
+            manager.getEntitlementSnapshot()
+        }
+    }
+
+    override fun handleOnDestroy() {
+        scope.cancel()
+        ProAuthManager.sharedAiSnapshotListeners.remove(onAiQuotaSnapshotChanged)
+        entitlementListener?.let(store::stopObservingEntitlement)
+        entitlementListener = null
+        super.handleOnDestroy()
+    }
 
     @PluginMethod
     fun getStatus(call: PluginCall) {
@@ -94,6 +128,22 @@ class ProEntitlementPlugin : Plugin() {
         scope.launch {
             val res = manager.callProtectedAiTuner(payload)
             call.resolve(JSObject.fromJSONObject(res))
+        }
+    }
+
+    @PluginMethod
+    fun getCachedSharedAiStatus(call: PluginCall) {
+        scope.launch {
+            val (_, snap) = manager.loadInitialAuthoritativeState()
+            call.resolve(JSObject.fromJSONObject(snap.toJson().put("ok", true)))
+        }
+    }
+
+    @PluginMethod
+    fun getSharedAiStatus(call: PluginCall) {
+        scope.launch {
+            try { call.resolve(JSObject.fromJSONObject(manager.sharedAiStatus())) }
+            catch (_: Exception) { call.resolve(JSObject().put("ok", false)) }
         }
     }
 }

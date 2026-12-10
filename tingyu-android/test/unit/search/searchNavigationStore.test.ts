@@ -67,6 +67,33 @@ describe('useSearchNavigationStore', () => {
         expect(resolveCommandPaletteSearchSource(null, 'aggregate', 'qq')).toBe('aggregate');
     });
 
+    it('restores a completed source switch with its page and scroll, but sends an explicit search again', async () => {
+        const song = { id: 39, name: 'warm', artists: [], album: { id: 1, name: 'album' }, durationMs: 8000 };
+        cloudSearchMock.mockResolvedValue({ result: { songs: [song], songCount: 80 } });
+        const store = useSearchNavigationStore;
+        const request = { query: 'warm', sourceTab: 'netease' as const, deps };
+        await store.getState().submitSearch(request);
+        store.getState().setSearchScrollTop(550);
+        store.getState().selectSearchSource('local');
+        await store.getState().submitSearch({ ...request, reuse: true });
+        expect(cloudSearchMock).toHaveBeenCalledTimes(1);
+        expect(store.getState()).toMatchObject({ isSearching: false, searchResults: [{ id: 39 }], hasMore: true, scrollTop: 550 });
+        await store.getState().submitSearch(request);
+        expect(cloudSearchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries a failed source on return and reuses a genuine empty answer', async () => {
+        cloudSearchMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ result: { songs: [], songCount: 0 } });
+        const store = useSearchNavigationStore;
+        const request = { query: 'empty', sourceTab: 'netease' as const, deps, reuse: true };
+        await store.getState().submitSearch(request);
+        expect(store.getState().searchError).toBeTruthy();
+        await store.getState().submitSearch(request);
+        expect(store.getState()).toMatchObject({ searchError: null, searchResults: [] });
+        await store.getState().submitSearch(request);
+        expect(cloudSearchMock).toHaveBeenCalledTimes(2);
+    });
+
     it('keeps an in-flight search attached to its original query during player history restoration', async () => {
         let finish!: (value: unknown) => void;
         cloudSearchMock.mockImplementationOnce(() => new Promise(resolve => {finish=resolve;}));

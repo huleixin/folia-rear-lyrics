@@ -450,6 +450,8 @@ fun MeloXIOSLyricsPanel(
     //   ⚠ 传 **State 本体**：中间层（Scene）只转发、不读值。
     //   默认恒 false ⇒ 其它调用点（天际 / Eva / TextPV / Classic 外壳）行为完全不变。
     shellTransitioning: State<Boolean> = MeloXLyricsNeverTransitioning,
+    unsynchronizedHeaderInset: Dp = 0.dp,
+    unsynchronizedFooterInset: Dp = 0.dp,
 ) {
     val revealHeightPx = with(LocalDensity.current) { controlsRevealHeight.toPx() }
     val revealInteraction = rememberUpdatedState(onInterfaceInteraction)
@@ -482,7 +484,7 @@ fun MeloXIOSLyricsPanel(
     MeloXAppleMusicLyricsPanel(state, lyricsModifier, isInterfaceHidden, onInterfaceInteraction,
         onInterfaceVisibilityChange, active, fontScaleMultiplier, spacingScaleMultiplier,
         edgeFadeTop, edgeFadeBottom, focusPositionOverride, edgeFadeBottomTerminal,
-        edgeBlurMax, scrubPositionMs, shellTransitioning)
+        edgeBlurMax, scrubPositionMs, shellTransitioning, unsynchronizedHeaderInset, unsynchronizedFooterInset)
 }
 
 internal suspend fun PointerInputScope.detectPassThroughTap(onTap: () -> Unit) {
@@ -535,6 +537,8 @@ private fun MeloXAppleMusicLyricsPanel(
     scrubPositionMs: Long? = null,
     // ★ 开 / 闭播放页的 morph 是否进行中。见 `MeloXIOSLyricsPanel` 同名参数的完整说明。
     shellTransitioning: State<Boolean> = MeloXLyricsNeverTransitioning,
+    unsynchronizedHeaderInset: Dp = 0.dp,
+    unsynchronizedFooterInset: Dp = 0.dp,
 ) {
     // 在循环里读取最新值（LaunchedEffect 不会因它变化而重起），用 state holder 承载。
     val tabletLyrics = rememberMeloXWindowInfo().supportsPlayerTwoPane
@@ -576,7 +580,7 @@ private fun MeloXAppleMusicLyricsPanel(
     val renderedDocument = document
     val lines = renderedDocument?.lines.orEmpty()
     if (renderedDocument?.isUnsynchronized == true) {
-        MeloXUnsynchronizedLyrics(lines, modifier)
+        MeloXUnsynchronizedLyrics(lines, modifier, unsynchronizedHeaderInset, unsynchronizedFooterInset)
         return
     }
     val hasSyllableSync = remember(renderedDocument) { lines.any { it.syllables.isNotEmpty() } }

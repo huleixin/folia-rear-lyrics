@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self' 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none'"><style>
+*{box-sizing:border-box}html,body,#screen{margin:0;width:100%;height:61.065574vw;overflow:hidden;background:black}body{position:relative}.lens{pointer-events:none;position:absolute;left:4.4%;width:24%;aspect-ratio:1;border-radius:50%;border:1px solid #ffffff80;background:#05070acc;transform:translateY(-50%)}.one{top:25%}.two{top:73%}
+</style></head><body><div id="screen"></div><div class="lens one"></div><div class="lens two"></div><script src="surface.js"></script><script>
+let surface, suspended = false;
+function refresh() {
+  surface?.setPlayback(false, !suspended && !document.hidden);
+}
+function paint(spec) {
+  surface?.destroy();
+  surface = new StandbySurface(document.querySelector('#screen'), spec, '/media/' + spec.id + '/poster', true);
+  refresh();
+  surface.play('/media/' + spec.id + '/motion');
+}
+window.surfaceStop = () => { suspended = true; refresh(); };
+window.resumePreview = () => { suspended = false; refresh(); };
+document.addEventListener('visibilitychange', refresh);
+</script></body></html>

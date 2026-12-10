@@ -69,6 +69,8 @@ async function migrateReferences(old: LocalSong, keep: LocalSong): Promise<void>
         songId: keep.id, playCount: oldHistory.playCount + (keepHistory?.playCount || 0),
         firstPlayedAt: Math.min(oldHistory.firstPlayedAt, keepHistory?.firstPlayedAt ?? Infinity),
         lastPlayedAt: Math.max(oldHistory.lastPlayedAt, keepHistory?.lastPlayedAt || 0),
+        hiddenFromRecent: !keepHistory || oldHistory.lastPlayedAt > keepHistory.lastPlayedAt
+            ? oldHistory.hiddenFromRecent : keepHistory.hiddenFromRecent,
     });
     if (playlists && Array.isArray(playlists.data)) {
         const data = (playlists.data as LocalPlaylist[]).map(playlist => {

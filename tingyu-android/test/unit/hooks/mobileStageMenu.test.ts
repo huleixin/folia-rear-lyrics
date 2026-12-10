@@ -12,7 +12,7 @@ vi.mock('framer-motion', () => ({ motion: { div: React.forwardRef((props: any, r
     const { initial, animate, transition, onAnimationComplete, ...dom } = props;
     return React.createElement('div', { ...dom, ref });
 }) } }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async importOriginal => ({ ...await importOriginal<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/components/shared/useLiquidReduced', () => ({ useLiquidReduced: () => false }));
 vi.mock('@/services/modalBackStack', () => ({ registerModalBack: () => () => {} }));
 vi.mock('@/components/app/dialogs/settingsModule', () => ({ warmSettingsModule: () => {} }));
@@ -22,7 +22,9 @@ vi.mock('@/stores/useAudioSettingsStore', () => ({ useAudioSettingsStore: (selec
 }) }));
 vi.mock('@/stores/useAudioToolsStore', () => ({ useAudioToolsStore: {}, QUALITY_LABELS: { standard: 'Standard' } }));
 vi.mock('@/stores/useAppViewStore', () => ({ useAppViewStore: {} }));
-vi.mock('@/stores/useSleepTimerStore', () => ({ useSleepTimerStore: {} }));
+vi.mock('@/stores/useSleepTimerStore', () => ({ useSleepTimerStore: Object.assign(
+    (select: any) => select({ sleepTimerRemainingMs: 0 }), { getState: () => ({}) },
+) }));
 vi.mock('@/services/nativeMinimalQueue', () => ({ openNativeQueueSheet: async () => true }));
 vi.mock('@/services/nativeMinimalTools', () => ({ openNativeToolPage: async () => true }));
 vi.mock('@/services/nativePlayerSleep', () => ({ openNativeSleepTimer: async () => true }));

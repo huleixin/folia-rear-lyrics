@@ -18,6 +18,11 @@ it('switches a restored online track only on source selection changes, preservin
     const host = document.createElement('div'), root = createRoot(host);
     usePlaybackStore.setState({ currentSong: { id: '1', sourceRef: { kind: 'online', providerId: 'qq', mediaId: '1' } } as SongResult, playerState: PlayerState.PAUSED });
     useAudioToolsStore.setState({ request: null });
+    useLxSourceStore.setState({
+        extensionEnabled: true,
+        activeId: null,
+        scripts: [{ id: 'chosen', name: 'Test source', version: '1', description: '', author: '', homepage: '', code: '', capabilities: {} }],
+    });
     try {
         await act(async () => root.render(h(Probe))); expect(recover).not.toHaveBeenCalled();
         await act(async () => useLxSourceStore.setState({ activeId: 'chosen', revision: lx.revision + 1 }));

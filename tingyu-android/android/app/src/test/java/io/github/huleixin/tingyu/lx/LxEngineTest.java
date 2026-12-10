@@ -178,4 +178,35 @@ public class LxEngineTest {
     @Test public void httpHostIsReportableWithoutTheUrl() throws Exception {
         assertEquals("api.vkeys.cn", LxHttp.INSTANCE.hostOf("https://api.vkeys.cn/a/b?token=secret"));
     }
+
+    @Test public void extendedQualitiesAndAliasesKeepOrthogonalityAndWireKeys() throws Exception {
+        JSONObject sources = new JSONObject()
+            .put("tx", new JSONObject().put("type", "music")
+                .put("actions", new JSONArray().put("musicUrl"))
+                .put("qualitys", new JSONArray().put("128k").put("320k").put("flac").put("flac24bit").put("hi-res").put("atmos").put("atmos_2").put("master")))
+            .put("kw", new JSONObject().put("type", "music")
+                .put("actions", new JSONArray().put("musicUrl"))
+                .put("qualitys", new JSONArray().put("128k").put("flac").put("flac24bit")));
+        LxPlatform.CapabilitySnapshot snapshot = LxPlatform.INSTANCE.validateCapabilitySnapshot(sources);
+        java.util.List<String> tx = snapshot.getCapabilities().get("tx");
+        assertEquals(java.util.Arrays.asList("128k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master"), tx);
+        assertEquals("hi-res", LxPlatform.INSTANCE.wireTypeFor("hires", snapshot.getWireQualities().get("tx")));
+        assertEquals("atmos_2", LxPlatform.INSTANCE.wireTypeFor("atmos_plus", snapshot.getWireQualities().get("tx")));
+        assertEquals(java.util.Arrays.asList("hires", "flac24bit", "flac", "320k", "128k"),
+            LxPlatform.INSTANCE.attemptsFor("hires", tx, true, false));
+        assertEquals(java.util.Collections.singletonList("master"),
+            LxPlatform.INSTANCE.attemptsFor("master", tx, false, false));
+        // Legacy kw script without hires/master must not accept extended requests when autoDowngrade=false
+        java.util.List<String> kw = snapshot.getCapabilities().get("kw");
+        assertTrue(LxPlatform.INSTANCE.attemptsFor("hires", kw, false, false).isEmpty());
+        assertTrue(LxPlatform.INSTANCE.attemptsFor("master", kw, false, false).isEmpty());
+        // Orthogonal spatial: atmos never upgrades to atmos_plus; decoder skipSpatial jumps to stereo ladder
+        assertEquals(java.util.Arrays.asList("atmos", "hires", "flac24bit", "flac", "320k", "128k"),
+            LxPlatform.INSTANCE.attemptsFor("atmos", tx, true, false));
+        assertEquals(java.util.Arrays.asList("hires", "flac24bit", "flac", "320k", "128k"),
+            LxPlatform.INSTANCE.attemptsFor("atmos_plus", tx, true, true));
+        assertEquals("lossless", LxPlatform.INSTANCE.nextDowngradePreference("atmos_plus", java.util.Arrays.asList("128k", "flac", "atmos", "atmos_plus"), true));
+        assertEquals("standard", LxPlatform.INSTANCE.nextDowngradePreference("atmos_plus", java.util.Arrays.asList("128k", "flac"), false));
+        assertEquals("hires", LxPlatform.INSTANCE.nextDowngradePreference("master", tx, false));
+    }
 }

@@ -1,6 +1,7 @@
+import {coverForScene} from '../utils/coverUrl';
 import { useEffect, useState } from 'react';
 import { COMPOSE_CHROME } from '../services/nativeChrome';
-import { isWebManagedArtworkUrl, nativeCoverThumbnail } from '../services/nativeCoverThumbnail';
+import { isWebManagedArtworkUrl, nativeCoverThumbnail, peekNativeCoverThumbnail } from '../services/nativeCoverThumbnail';
 
 // src/hooks/useNativeChromeCover.ts
 //
@@ -25,7 +26,7 @@ export function useNativeChromeCover(url: string | null | undefined, active: boo
     // 挂载即主动解析当前有效封面，不依赖切歌/点击播放等后续事件。
     // nativeCoverThumbnail 按 URL 合并请求并缓存，重复调用不会重复解码。
     useEffect(() => {
-        if (!COMPOSE_CHROME || !active || !isWebManagedArtworkUrl(source)) return;
+        if (!COMPOSE_CHROME || !active || !isWebManagedArtworkUrl(source) || peekNativeCoverThumbnail(source)) return;
         let alive = true;
         void nativeCoverThumbnail(source).then(value => {
             if (!alive || !value) return;
@@ -60,7 +61,7 @@ export function useNativeChromeCover(url: string | null | undefined, active: boo
     }, [source, active]);
 
     if (!COMPOSE_CHROME) return source;                 // WebView DOM 版自己能读 Web 地址
-    if (!isWebManagedArtworkUrl(source)) return source; // http(s) CDN / 已是 data: 原样交给原生
-    // 解析完成前允许占位图；异步结果只认与当前 URL 相同的那一次，绝不把上一首的封面贴到下一首。
-    return resolved?.url === source ? resolved.value : '';
+    if (!isWebManagedArtworkUrl(source)) return coverForScene(source,'mini'); // http(s) CDN / 已是 data: 原样交给原生
+    // 解析完成前先检查同步缩略图缓存，命中则首帧直接展示，避免无谓空帧与重复过桥。
+    return (resolved?.url === source ? resolved.value : '') || peekNativeCoverThumbnail(source) || '';
 }

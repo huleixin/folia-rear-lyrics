@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Play, Plus } from 'lucide-react';
 import { List as VirtualList } from 'react-window';
 import { useTranslation } from 'react-i18next';
-import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { coverForScene } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { useSidePanelBottomPx } from '../../hooks/usePlayerBottomBarBottomPx';
 
@@ -188,7 +188,7 @@ export const TrackListItem = React.memo<{
                 <div className="relative w-10 h-10 shrink-0 rounded overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     {coverUrl && (
                         <img 
-                            src={getSizedCoverUrl(coverUrl, 50)} 
+                            src={coverForScene(coverUrl, 'list', 40)} 
                             alt={track.name}
                             className="w-full h-full object-cover"
                             loading="lazy"
@@ -253,7 +253,7 @@ export const CollectionListItem = React.memo<{
                 <div className="w-10 h-10 shrink-0 rounded overflow-hidden bg-zinc-200 dark:bg-zinc-800 relative">
                     {item.coverUrl && (
                         <img 
-                            src={getSizedCoverUrl(item.coverUrl, 512)}
+                            src={coverForScene(item.coverUrl, 'list', 40)}
                             alt={item.name}
                             className="w-full h-full object-cover"
                             loading="lazy"

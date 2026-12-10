@@ -48,7 +48,12 @@ class UpdateDownloader(
 
     sealed class DownloadResult {
         data class Success(val apkFile: File, val node: DownloadMirror) : DownloadResult()
-        data class Failed(val errorCode: String, val errorMessage: String) : DownloadResult()
+        data class NodeFailure(val nodeId: String, val errorCode: String, val message: String)
+        data class Failed(
+            val errorCode: String,
+            val errorMessage: String,
+            val nodeFailures: List<NodeFailure> = emptyList(),
+        ) : DownloadResult()
     }
 
     suspend fun downloadApk(
@@ -86,8 +91,7 @@ class UpdateDownloader(
             return@withContext DownloadResult.Failed("no_mirrors", "当前更新配置未提供有效下载地址。")
         }
 
-        var lastCode = "download_failed"
-        var lastMsg = "下载失败，请检查网络连接或切换备用节点重试。"
+        val nodeFailures = mutableListOf<DownloadResult.NodeFailure>()
 
         for (mirror in orderedMirrors) {
             coroutineContext.ensureActive()
@@ -100,12 +104,21 @@ class UpdateDownloader(
             if (attempt is DownloadResult.Success) {
                 return@withContext attempt
             } else if (attempt is DownloadResult.Failed) {
-                lastCode = attempt.errorCode
-                lastMsg = attempt.errorMessage
+                nodeFailures += attempt.nodeFailures.ifEmpty {
+                    listOf(DownloadResult.NodeFailure(mirror.id, attempt.errorCode, attempt.errorMessage))
+                }
             }
         }
 
-        DownloadResult.Failed(lastCode, lastMsg)
+        val important = nodeFailures.firstOrNull {
+            it.errorCode == "credential_expired" || it.errorCode == "device_authorization_invalid"
+        }
+        val last = nodeFailures.lastOrNull()
+        DownloadResult.Failed(
+            errorCode = important?.errorCode ?: last?.errorCode ?: "download_failed",
+            errorMessage = nodeFailures.joinToString("；") { "${it.nodeId}: ${it.message}" }.ifBlank { "下载失败，请检查网络连接后重试。" },
+            nodeFailures = nodeFailures,
+        )
     }
 
     private suspend fun downloadFromSingleMirror(
@@ -137,17 +150,36 @@ class UpdateDownloader(
                     return DownloadResult.Failed("range_not_satisfiable", "断点续传范围失效，请重试。")
                 }
                 if (!response.isSuccessful && response.code != 206) {
+                    val code = when (response.code) {
+                        401 -> "credential_expired"
+                        403 -> "device_authorization_invalid"
+                        404 -> "file_missing"
+                        else -> "http_${response.code}"
+                    }
                     return DownloadResult.Failed(
-                        "http_${response.code}",
+                        code,
                         "${mirror.label} 响应异常（HTTP ${response.code}）。",
                     )
                 }
 
+                val responseRange = response.header("Content-Range")
+                val rangeMatch = responseRange?.let { Regex("^bytes (\\d+)-(\\d+)/(\\d+)$").matchEntire(it) }
+                if (response.code == 206 &&
+                    (rangeMatch == null || rangeMatch.groupValues[1].toLongOrNull() != resumeFrom ||
+                        rangeMatch.groupValues[2].toLongOrNull()?.let { it < resumeFrom || it >= manifest.apkSizeBytes } != false ||
+                        rangeMatch.groupValues[3].toLongOrNull() != manifest.apkSizeBytes)) {
+                    return DownloadResult.Failed("resume_mismatch", "${mirror.label} 返回的续传范围与当前版本文件不一致。")
+                }
                 val isPartial = response.code == 206 && resumeFrom > 0L
                 val startOffset = if (isPartial) resumeFrom else 0L
                 val body = response.body ?: return DownloadResult.Failed("empty_body", "${mirror.label} 返回空内容。")
                 val contentLength = body.contentLength()
+                if (response.code == 206 && contentLength >= 0L && rangeMatch != null &&
+                    rangeMatch.groupValues[2].toLong() - rangeMatch.groupValues[1].toLong() + 1L != contentLength) {
+                    return DownloadResult.Failed("resume_mismatch", "${mirror.label} 返回的续传长度与范围不一致。")
+                }
                 val totalBytes = when {
+                    rangeMatch != null -> rangeMatch.groupValues[3].toLong()
                     contentLength > 0L -> startOffset + contentLength
                     manifest.apkSizeBytes > 0L -> manifest.apkSizeBytes
                     else -> -1L

@@ -1,0 +1,4 @@
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #100b08; color: #ffefcc; }
+#status { margin: 0; position: absolute; inset: 0; display: grid; place-items: center; font: 12px system-ui; }
+iframe { border: 0; position: absolute; inset: 0; transform-origin: top left; visibility: hidden; }
+iframe[data-ready] { visibility: visible; }

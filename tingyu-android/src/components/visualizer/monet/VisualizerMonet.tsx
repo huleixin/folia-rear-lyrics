@@ -185,6 +185,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
 
     return (
         <VisualizerShell
+            monetImageFramingEnabled
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}

@@ -81,10 +81,12 @@ export interface VisualizerBackgroundActions {
 }
 
 export interface VisualizerBackgroundRenderProps {
+    monetImageFramingEnabled?: boolean;
     config?: VisualizerBackgroundConfig;
     theme: Theme;
     isDaylight: boolean;
     coverUrl?: string | null;
+    sceneCoverSelected?: boolean;
     audioPower: MotionValue<number>;
     audioBands: AudioBands;
     seed?: string | number;
@@ -93,6 +95,7 @@ export interface VisualizerBackgroundRenderProps {
 }
 
 export interface VisualizerBackgroundSettingsProps {
+    monetImageFramingEnabled?: boolean;
     config?: VisualizerBackgroundConfig;
     actions?: VisualizerBackgroundActions;
     t: (key: string) => string;

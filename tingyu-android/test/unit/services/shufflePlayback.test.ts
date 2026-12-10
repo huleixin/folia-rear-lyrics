@@ -30,6 +30,17 @@ describe('shuffle sequence', () => {
         expect(sequence.forwardKeys()).toEqual(round.slice(3));
         expect(getPlaybackSongKey(sequence.next(queue,current)!)).toBe(round[3]);
     });
+    it('adopts actual native shuffle history on return, preserving a previous cursor and its forward path',()=>{
+        const sequence=createShufflePlayback(()=>.2);sequence.setEnabled(true);sequence.observe(queue,queue[0]);
+        const order=queue.map(getPlaybackSongKey);
+        const played=[order[3],order[1],order[0],order[2],order[3]];
+        sequence.adoptNativePlan(queue,queue[0],order,{historyKeys:played,historyCursor:2});
+        expect(sequence.peekPrevious()).toBe(order[1]);
+        expect(sequence.next(queue,queue[0])).toBe(queue[2]);
+        expect(sequence.previous(queue,queue[0],true)).toBe(queue[1]);sequence.observe(queue,queue[1]);
+        expect(sequence.previous(queue,queue[1])).toBe(queue[3]);
+        expect(sequence.next(queue,queue[1])).toBe(queue[0]);
+    });
     it('keeps played songs out of the remaining round when adding, removing or reordering', () => {
         const sequence=createShufflePlayback(()=>.2);sequence.setEnabled(true);
         sequence.observe(queue,queue[0]);

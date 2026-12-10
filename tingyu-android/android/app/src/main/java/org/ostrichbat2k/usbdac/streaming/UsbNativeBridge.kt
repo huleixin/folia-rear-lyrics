@@ -36,6 +36,7 @@ interface UsbNativeBridge {
     /** See [UsbNative.disconnectKernelDriver]. */
     fun disconnectKernelDriver(fd: Int, interfaceNumber: Int): Boolean
 
+
     /** See [UsbNative.getUsbSpeed]. */
     fun getUsbSpeed(fd: Int): Int
 
@@ -82,7 +83,12 @@ interface UsbNativeBridge {
 
         /** Mirrors usb_native.cpp's `kReapSlotBits` -- keep in sync. */
         private const val REAP_SLOT_BITS = 16
-        private const val REAP_SLOT_MASK = (1L shl REAP_SLOT_BITS) - 1
+        // Slot numbers use bits 0..14. The high bit of the slot half-word marks an unclean URB.
+        private const val REAP_UNCLEAN = 1L shl 15
+        private const val REAP_SLOT_MASK = REAP_UNCLEAN - 1
+        const val REAP_NO_COMPLETION = -3L
+
+        fun reapedCleanly(result: Long): Boolean = (result and REAP_UNCLEAN) == 0L
 
         /** Packs what a successful [reapIsoAny] returns -- for fakes; the native layer packs its own. */
         fun reapResult(handle: Long, slot: Int): Long = (handle shl REAP_SLOT_BITS) or slot.toLong()
@@ -108,6 +114,7 @@ object UsbNativeBridgeImpl : UsbNativeBridge {
     override fun disconnectKernelDriver(fd: Int, interfaceNumber: Int) =
         overrideDelegate?.disconnectKernelDriver(fd, interfaceNumber)
             ?: UsbNative.disconnectKernelDriver(fd, interfaceNumber)
+
 
     override fun getUsbSpeed(fd: Int) =
         overrideDelegate?.getUsbSpeed(fd) ?: UsbNative.getUsbSpeed(fd)

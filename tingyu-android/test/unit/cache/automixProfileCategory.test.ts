@@ -38,6 +38,16 @@ describe('automix profiles are their own cache category', () => {
         expect(usage.mediaCount).toBe(0);
     });
 
+    it('counts a multi-batch cache once and preserves category totals', async () => {
+        const size = JSON.stringify(PROFILE).length;
+        await appDatabase.metadata_cache.bulkPut(Array.from({length: 101},(_,i)=>({
+            key:'automix_profile_paginated-'+String(i).padStart(3,'0'),data:PROFILE,timestamp:Date.now(),
+        })));
+        const [first,second] = await Promise.all([getBrowserCacheUsageByCategory(),getBrowserCacheUsageByCategory()]);
+        expect(first.analysis).toBe(size*101);
+        expect(first).toEqual(second);
+    });
+
     it('is cleared by its own button', async () => {
         await putCacheEntry(KEY, PROFILE);
         await clearBrowserCacheByCategory('analysis');

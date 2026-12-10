@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -12,8 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -145,7 +145,7 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
     val tablet = LocalPadWindow.current.tablet
     val reduced = LocalLiquidReduced.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val rearSupported = remember(context) { io.github.huleixin.tingyu.RearLyricsCoordinator.hasRearDisplayHardware(context) }
+    val rearSupported = remember(context) { cachedRearHardwareSupport(context) }
     val visibleSections = remember(page.sections, tablet, rearSupported) {
         filterSettingsSectionsForDevice(page.sections, tablet = tablet, rearHardwareSupported = rearSupported)
     }
@@ -158,7 +158,7 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
         val glass = rememberTyTopGlassState(estimateHeaderBottomDp = page.safeTop + 72f)
 
         Box(Modifier.fillMaxSize()) {
-            TyTopGlassContentLayer(glass, colors, ambientImage = null, ambientViewportHeight = null, modifier = Modifier.fillMaxSize()) {
+            TyTopGlassContentLayer(glass, colors, ambientImage = null, ambientViewportHeight = null, modifier = Modifier.fillMaxSize(), lightweight = true) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = list,
@@ -178,7 +178,11 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        PageIcon(SettingsGroupIcons[section.id] ?: "settings2", LocalInterfacePalette.current.settingsGroup, Modifier.size(16.dp))
+                                        PageIcon(
+                                            SettingsGroupIcons[section.id] ?: "settings2",
+                                            LocalInterfacePalette.current.settingsAccentSurface.copy(alpha = 0.88f),
+                                            Modifier.size(16.dp),
+                                        )
                                         Text(
                                             section.title,
                                             color = LocalInterfacePalette.current.settingsGroup,
@@ -195,12 +199,16 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                             Box(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 62.dp, end = 14.dp)
+                                                    .padding(start = NativePageDesign.SettingsRowTextInset.dp, end = 14.dp)
                                                     .height(0.8.dp)
-                                                    .background(LocalInterfacePalette.current.settingsDivider)
+                                                    .background(LocalInterfacePalette.current.controlDivider)
                                             )
                                         }
-                                        NativeSettingsRow(item, action = action)
+                                        NativeSettingsRow(
+                                            item = item,
+                                            semanticIconContainer = true,
+                                            action = action,
+                                        )
                                     }
                                     if (section.id == "system") {
                                         val annMgr = remember(context) { io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(context) }
@@ -208,9 +216,9 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                         Box(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 62.dp, end = 14.dp)
+                                                .padding(start = NativePageDesign.SettingsRowTextInset.dp, end = 14.dp)
                                                 .height(0.8.dp)
-                                                .background(LocalInterfacePalette.current.settingsDivider)
+                                                .background(LocalInterfacePalette.current.controlDivider)
                                         )
                                         val unreadCount = annState.unreadIds.size
                                         NativeSettingsRow(
@@ -225,6 +233,7 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                                                 disabled = false,
                                                 selected = false,
                                             ),
+                                            semanticIconContainer = true,
                                             action = { _, _, _ -> annMgr.openCenter() },
                                         )
                                     }
@@ -236,10 +245,10 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
                     }
                 }
             }
-            val scrolled = list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
-            if (scrolled) TyTopGlassSurface(glass, colors)
+            val scrolled by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
+            if (scrolled) TyTopGlassSurface(glass, colors, lightweight = true)
             TyTopGlassForeground {
-                Box(Modifier.onGloballyPositioned { glass.reportHeader(it.positionInWindow().y, it.size.height) }) {
+                Box(Modifier.onSizeChanged { glass.reportHeader(0f, it.height) }) {
                     UnifiedCollapsingHeader(
                         title = page.title,
                         safeTopDp = page.safeTop.toFloat(),
@@ -256,47 +265,84 @@ internal fun NativeSettingsPage(page: NativePage, modifier: Modifier, action: Pa
     }
 }
 
+internal fun settingsFunction(id: String): PageFunctionColor? = when (id) {
+    "playback-queue", "rear-entry", "sources-library" -> PageFunctionColor.PLAYBACK
+    "stage-editor", "stage-renderer", "lyrics-stage", "appearance-interaction" -> PageFunctionColor.LYRICS
+    "accounts", "platform-accounts", "audio", "effects", "storage-sync" -> PageFunctionColor.AUDIO
+    "sleep", "entitlements" -> PageFunctionColor.UTILITY
+    "system-about", "system-support", "about-updates", "guide", "community", "announcements" -> PageFunctionColor.TRENDING
+    "coffee", "support" -> PageFunctionColor.UTILITY
+    else -> null
+}
+
 @Composable
-internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsCard(background: Color = LocalInterfacePalette.current.card, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(InterfaceDesign.CardRadius.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(LocalInterfacePalette.current.card),
+            .clip(shape)
+            .background(background),
         content = content
     )
 }
 
 @Composable
-internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifier, inset: Dp = 14.dp, selectedAccent: Boolean = false, action: PageAction) {
+internal fun NativeSettingsRow(
+    item: NativePageItem,
+    modifier: Modifier = Modifier,
+    inset: Dp = 14.dp,
+    selectedAccent: Boolean = false,
+    semanticIconContainer: Boolean = false,
+    action: PageAction,
+) {
     val palette = LocalInterfacePalette.current
-    val iconColor by animateColorAsState(
-        targetValue = if (selectedAccent) palette.settingsAccent else palette.settingsIcon,
-        animationSpec = tween(durationMillis = 200),
-        label = "settings-row-icon",
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (selectedAccent) palette.settingsAccent else palette.settingsInk,
-        animationSpec = tween(durationMillis = 200),
-        label = "settings-row-title",
-    )
+    val dualPane = LocalPadWindow.current.settingsDualPane
+    val selected = selectedAccent || item.selected
+    val rowShape = RoundedCornerShape(10.dp)
+    val unselectedIcon = settingsFunction(item.id)?.let { palette.ordinary.function(it).ink } ?: palette.settingsIcon
+    val iconColor = if (dualPane) {
+        animateColorAsState(
+            targetValue = if (selected) palette.choiceInk else unselectedIcon,
+            animationSpec = tween(durationMillis = 200),
+            label = "settings-row-icon",
+        ).value
+    } else if (selected) palette.choiceInk else unselectedIcon
+    val titleColor = if (dualPane) {
+        animateColorAsState(
+            targetValue = if (selected) palette.choiceInk else palette.settingsInk,
+            animationSpec = tween(durationMillis = 200),
+            label = "settings-row-title",
+        ).value
+    } else if (selected) palette.choiceInk else palette.settingsInk
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .chromeClickable(enabled=item.action.isNotBlank()&&!item.disabled,corner=12.dp) { action(item.action, "", 0.0) }
-            .padding(horizontal = inset, vertical = 9.dp),
+            .heightIn(min = 54.dp)
+            .clip(rowShape)
+            .background(if (selected) palette.choiceSurface else androidx.compose.ui.graphics.Color.Transparent)
+            .chromeClickable(enabled=item.action.isNotBlank()&&!item.disabled,corner=10.dp) { action(item.action, "", 0.0) }
+            .padding(horizontal = inset, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .background(palette.settingsIconSurface),
+                .width(3.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) palette.settingsAccentSurface else androidx.compose.ui.graphics.Color.Transparent),
+        )
+        Box(
+            Modifier.size(if (semanticIconContainer) 30.dp else NativePageDesign.SettingsIcon.dp),
             contentAlignment = Alignment.Center
         ) {
-            PageIcon(SettingIcons[item.id] ?: "settings2", iconColor, Modifier.size(19.dp))
+            val iconPaint = settingsFunction(item.id)?.let { palette.ordinary.function(it) }
+            SettingsEntryIcon(
+                icon = SettingIcons[item.id] ?: "settings2",
+                color = iconColor,
+                containerColor = if (semanticIconContainer) iconPaint?.surface else null,
+            )
         }
         Column(Modifier.weight(1f)) {
             Text(
@@ -309,7 +355,7 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
             if (item.subtitle.isNotBlank()) {
                 Text(
                     item.subtitle,
-                    color = if (item.selected) LocalInterfacePalette.current.settingsAccentSurface else LocalInterfacePalette.current.settingsMuted,
+                color = if (item.disabled) palette.ordinary.weak else palette.settingsMuted,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     modifier = Modifier.padding(top = 2.dp)
@@ -324,10 +370,40 @@ internal fun NativeSettingsRow(item: NativePageItem, modifier: Modifier = Modifi
                 modifier = Modifier.chromeClickable(corner = 8.dp) { action(item.secondary, "", 0.0) }.padding(vertical = 8.dp)
             )
         } else if (item.action.isNotBlank()) {
-            PageIcon("chevron-right", LocalInterfacePalette.current.settingsChevron, Modifier.size(16.dp))
+            PageIcon("chevron-right", palette.settingsChevron, Modifier.size(NativePageDesign.SettingsChevron.dp))
         }
     }
 }
+
+@Composable
+internal fun SettingsEntryIcon(
+    icon: String,
+    color: androidx.compose.ui.graphics.Color,
+    containerColor: androidx.compose.ui.graphics.Color? = null,
+) {
+    val content: @Composable () -> Unit = {
+        val size = Modifier.size(if (containerColor == null) NativePageDesign.SettingsIcon.dp else 18.dp)
+        if (icon == "lyric-stage") {
+            io.github.huleixin.tingyu.minimal.ui.LyricStageIcon(color, size, settingsEntry = true)
+        } else {
+            PageIcon(icon, color, size)
+        }
+    }
+    if (containerColor == null) {
+        content()
+    } else {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(containerColor),
+            contentAlignment = Alignment.Center,
+        ) { content() }
+    }
+}
+
+internal fun cachedRearHardwareSupport(context: android.content.Context): Boolean =
+    io.github.huleixin.tingyu.RearLyricsCoordinator.hasRearDisplayHardware(context.applicationContext)
 
 @Composable
 private fun NativeRearSettings(section: NativePageSection, action: PageAction) {

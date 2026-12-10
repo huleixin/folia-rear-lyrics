@@ -10,6 +10,11 @@ class UpdateStateStore(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    fun dismissedBanner(channel: String) = prefs.getLong("dismissed_banner_$channel", -1L)
+    fun dismissBanner(channel: String, version: Long) {
+        prefs.edit().putLong("dismissed_banner_$channel", version).apply()
+    }
+
     data class PersistedPolicyRecord(
         val manifest: UpdateManifest,
         val verifiedAtMs: Long,

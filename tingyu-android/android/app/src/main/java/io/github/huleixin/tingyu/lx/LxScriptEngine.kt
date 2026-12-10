@@ -70,6 +70,10 @@ class LxScriptEngine @JvmOverloads constructor(
         private set
 
     @Volatile
+    var wireQualities: Map<String, Map<String, String>> = emptyMap()
+        private set
+
+    @Volatile
     var started = false
         private set
 
@@ -220,15 +224,21 @@ class LxScriptEngine @JvmOverloads constructor(
             "inited" -> {
                 if (initResult?.isCompleted != false) return
                 val sources = message.optJSONObject("data")?.optJSONObject("sources") ?: JSONObject()
-                capabilities = LxPlatform.validateCapabilities(sources)
+                val snapshot = LxPlatform.validateCapabilitySnapshot(sources)
+                capabilities = snapshot.capabilities
+                wireQualities = snapshot.wireQualities
                 capabilityDetails = JSONObject().apply {
                     capabilities.forEach { (key, qualities) ->
                         val item = sources.getJSONObject(key)
                         val declared = item.getJSONArray("actions")
                         val allowed = if (key == "local") listOf("musicUrl", "lyric", "pic") else listOf("musicUrl")
                         val actions = allowed.filter { action -> (0 until declared.length()).any { declared.optString(it) == action } }
-                        put(key, JSONObject().put("type", "music").put("name", item.optString("name", key).take(60))
-                            .put("actions", org.json.JSONArray(actions)).put("qualitys", org.json.JSONArray(qualities)))
+                        val entry = JSONObject().put("type", "music").put("name", item.optString("name", key).take(60))
+                            .put("actions", org.json.JSONArray(actions)).put("qualitys", org.json.JSONArray(qualities))
+                        wireQualities[key]?.takeIf { it.isNotEmpty() }?.let { wireMap ->
+                            entry.put("wireQualities", JSONObject(wireMap))
+                        }
+                        put(key, entry)
                     }
                 }
                 declaredActions = capabilityDetails

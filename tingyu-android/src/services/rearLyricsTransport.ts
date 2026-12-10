@@ -322,7 +322,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
                     recovering=false;
                     if(track && lyricLines===0 && !lyricLoading && !lyricRetry && lyricAttempt<NATIVE_LYRIC_MAX_ATTEMPTS)void loadNativeLyrics(track,lyricAttempt);
                 }
-                if (!isRearAod() && snapshot.audio && (snapshot.audio.sentAtMs === undefined || snapshot.audio.sentAtMs !== lastAudioAt)) {
+                if (snapshot.audio && (snapshot.audio.sentAtMs === undefined || snapshot.audio.sentAtMs !== lastAudioAt)) {
                     lastAudioAt = snapshot.audio.sentAtMs; events.audio(snapshot.audio);
                 }
         };

@@ -48,6 +48,8 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
         private set
     @Volatile var capabilities: Map<String, List<String>> = emptyMap()
         private set
+    @Volatile var wireQualities: Map<String, Map<String, String>> = emptyMap()
+        private set
     @Volatile var updateAlert: JSONObject? = null
         private set
     val started: Boolean get() = !closed.get() && capabilities.isNotEmpty()
@@ -92,7 +94,9 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
         }
         val result = exchange(LxSandboxWire.START, JSONObject().put("code", code).put("info", info), LxSandboxWire.MAX_START, timeout)
         capabilityDetails = result.getJSONObject("capabilities")
-        capabilities = LxPlatform.validateCapabilities(capabilityDetails)
+        val snapshot = LxPlatform.validateCapabilitySnapshot(capabilityDetails)
+        capabilities = snapshot.capabilities
+        wireQualities = snapshot.wireQualities
         updateAlert = result.optJSONObject("updateAlert")
         hooks.note("lx-init", JSONObject().put("sources", capabilities.keys.joinToString(",")).put("bytes", code.length))
     }

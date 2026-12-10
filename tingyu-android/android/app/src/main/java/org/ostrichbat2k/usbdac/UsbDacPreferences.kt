@@ -53,6 +53,8 @@ interface UsbDacPreferences {
      * activated (see [UsbAudioOutput]'s constructor) instead of a fixed default, so the user's
      * chosen level survives an app restart/DAC reconnect instead of resetting every time.
      */
+    fun verifiedVolume(deviceKey: String, channel: Int): Int? = null
+    fun storeVerifiedVolume(deviceKey: String, channel: Int, value: Int) {}
     var volumeDb: Int?
 
     /**

@@ -4,7 +4,7 @@ import type { ProviderAvailability, ProviderErrorCode } from '../../../types/onl
 // The provider's sole renderer-side boundary to the isolated desktop companion.
 // The queue is Folia's: no next/previous of the companion's own.
 export type AppleMusicOperation = 'showWindow' | 'hideWindow' | 'logout' | 'accountStatus' | 'search' | 'playlists' | 'playlistTracks' | 'playlistTrackCount' | 'lyrics'
-    | 'songOriginal' | 'catalogSong' | 'catalogAlbum' | 'catalogAlbumTracks' | 'catalogArtist' | 'catalogArtistSongs' | 'catalogArtistAlbums' | 'libraryAlbums' | 'librarySongs' | 'libraryAlbumTracks' | 'stations' | 'station' | 'playStation' | 'personalFm' | 'addPlaylistTracks' | 'likeSong' | 'prepareNext' | 'playbackStatus' | 'playSong' | 'pause' | 'resume' | 'seek' | 'setVolume' | 'setRepeatOne';
+    | 'catalogCharts' | 'personalRecommendations' | 'songOriginal' | 'catalogSong' | 'catalogAlbum' | 'catalogAlbumTracks' | 'catalogArtist' | 'catalogArtistSongs' | 'catalogArtistAlbums' | 'libraryAlbums' | 'librarySongs' | 'libraryAlbumTracks' | 'stations' | 'station' | 'playStation' | 'personalFm' | 'addPlaylistTracks' | 'likeSong' | 'prepareNext' | 'playbackStatus' | 'playSong' | 'pause' | 'resume' | 'seek' | 'setVolume' | 'setRepeatOne';
 export type AppleMusicParams = Record<string, string | number | boolean | string[] | undefined>;
 export type AppleMusicBridgeResult =
     | { ok: true; data: unknown }
@@ -32,6 +32,7 @@ const errorCode = (error: string): ProviderErrorCode => {
     if (error === 'invalid-response' || error === 'invalid-request') return 'invalid-response';
     if (error === 'unsupported') return 'unsupported';
     // The page had the track but refused to play it: not a network failure, and retrying it at once is pointless.
+    if (error === 'subscription-required') return 'entitlement-required';
     if (error === 'playback-failed') return 'not-playable';
     if (error === 'timeout' || error === 'disconnected' || error === 'request-failed') return 'network';
     return 'unavailable';

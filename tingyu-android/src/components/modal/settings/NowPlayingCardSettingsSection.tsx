@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../../types';
 import type { StageTrackPillMode } from '../../../stores/useStageSettingsStore';
+import SafeRangeInput from '../../shared/SafeRangeInput';
 
 // src/components/modal/settings/NowPlayingCardSettingsSection.tsx
 // Controls the shared now-playing card shown on the player, Lattice and optionally Home.
@@ -81,17 +82,18 @@ const NowPlayingCardSettingsSection: React.FC<NowPlayingCardSettingsSectionProps
                     </div>
                     {/* accentColor 取主题色，随明暗与换主题实时跟随；写法与设置中其他量条
                         （GridViewSettingsSection / LatticePosterTintControls）保持一致 */}
-                    <input
-                        type="range"
+                    <SafeRangeInput
                         min={3}
                         max={60}
                         step={1}
                         value={timeoutSec}
-                        onChange={(event) => onChangeTimeoutSec(Number(event.target.value))}
+                        valueText={`${timeoutSec}s`}
+                        onValueChange={onChangeTimeoutSec}
                         className="w-full accent-current"
                         style={{ accentColor: theme?.accentColor }}
                         aria-label={t('options.stageTrackPillTimeout')}
-                     data-settings-layout="column"/>
+                        data-settings-layout="column"
+                    />
                     <div className="flex justify-between text-[11px] font-mono opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"align":"between","font":11,"tone":"muted"}' data-settings-layout="row">
                         <span data-settings-style='{"grow":true}' data-settings-layout="wrap">3s</span>
                         <span data-settings-layout="wrap">60s</span>

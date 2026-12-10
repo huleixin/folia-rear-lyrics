@@ -130,6 +130,8 @@ public final class RearLyricsCoordinator {
     private String frontTask = "unknown";
     private int lastRearPower = Display.STATE_UNKNOWN;
     private IBinder shell;
+    private IBinder.DeathRecipient shellDeath;
+    private volatile boolean shizukuSessionAvailable;
     private int failures, attemptToken;
     private long nextAttempt;
     private volatile boolean closing;
@@ -150,12 +152,57 @@ public final class RearLyricsCoordinator {
     };
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
-            main.post(() -> { if (LspRearBridge.selected(context)) return; main.removeCallbacks(bindTimeout); shell = service; syncPanelLease("shell-connected"); if (pending && wanted()) launch(); });
+            main.post(() -> connectShizukuShell(service));
         }
         @Override public void onServiceDisconnected(ComponentName name) {
-            main.post(() -> { if (LspRearBridge.selected(context)) return; shell = null; panelLease.end(); takeover.reset(); if (pending) finishFailure("Shizuku 已断开，等待恢复后自动重试", null); });
+            main.post(() -> { if (shell != null && !shell.isBinderAlive()) disconnectShizukuShell(shell); });
         }
     };
+
+    private static boolean shizukuAuthorized() {
+        try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private void connectShizukuShell(IBinder service) {
+        if (LspRearBridge.selected(context) || !wanted() || shell == service || !shizukuAuthorized()) return;
+        IBinder.DeathRecipient death = () -> main.post(() -> disconnectShizukuShell(service));
+        try { service.linkToDeath(death, 0); }
+        catch (android.os.RemoteException dead) { return; }
+        clearShizukuShell();
+        shellDeath = death;
+        shell = service;
+        shizukuSessionAvailable = true;
+        RearLyricsActivity.syncShizukuBrightness();
+        main.removeCallbacks(bindTimeout);
+        RearLyricsTrace.record(context, "shell-connected", "Shizuku user service available");
+        syncPanelLease("shell-connected");
+        if (pending && wanted()) launch();
+    }
+
+    private void clearShizukuShell() {
+        shizukuSessionAvailable = false;
+        RearLyricsActivity.syncShizukuBrightness();
+        if (shell != null && shellDeath != null) {
+            try { shell.unlinkToDeath(shellDeath, 0); }
+            catch (java.util.NoSuchElementException ignored) { /* Already detached by Binder. */ }
+        }
+        shellDeath = null;
+        shell = null;
+    }
+
+    private void disconnectShizukuShell(IBinder expected) {
+        if (shell != expected || LspRearBridge.selected(context)) return;
+        clearShizukuShell();
+        panelLease.end();
+        attemptToken++;
+        RearLyricsTrace.record(context, "shell-disconnected", "Shizuku connection or permission lost");
+        if (pending) finishFailure("Shizuku 已断开，等待恢复后自动重试", null);
+        nudge();
+    }
+
+    boolean shizukuPresentationAvailable() { return shizukuSessionAvailable; }
+    boolean isPlaying() { return playing; }
 
     static synchronized RearLyricsCoordinator get(Context context) {
         if (instance == null) instance = new RearLyricsCoordinator(context.getApplicationContext());
@@ -183,10 +230,10 @@ public final class RearLyricsCoordinator {
     }
     boolean isEnabled() { return enabled; }
     boolean canChangeBackend() { return !wanted() && !isStarting() && !sleeping && !powerBusy && !closing && !RearHostBridge.hasSession(); }
-    void backendChanged() { main.post(() -> { shell = null; playback.reset(); nextAttempt = 0; syncCameraMonitor(); nudge(); }); }
+    void backendChanged() { main.post(() -> { clearShizukuShell(); panelLease.end(); playback.reset(); nextAttempt = 0; syncCameraMonitor(); nudge(); }); }
     void lspConnected() { main.post(() -> { syncCameraMonitor(); if (LspRearBridge.selected(context)) { shell = LspRearBridge.get(); nextAttempt = 0; nextHoldRefresh = 0; nudge(); } }); }
     boolean isStarting() { return closing || pending || hostConnecting || RearHostBridge.pending() || RearLyricsLauncher.isStarting(); }
-    boolean wanted() { return RearDisplayPolicy.wanted(playback.wanted(enabled, playing, manual, LspRearBridge.selected(context)),dismissed,rendererFailed); }
+    boolean wanted() { if(ThemeRearRuntime.selected(context))return false;return RearDisplayPolicy.wanted(playback.wanted(enabled, playing, manual, LspRearBridge.selected(context)),dismissed,rendererFailed); }
     boolean userDismissed() { return dismissed; }
     boolean rendererFailed() { return rendererFailed; }
 
@@ -867,6 +914,7 @@ public final class RearLyricsCoordinator {
         main.post(() -> {
             if (playing == value) return;
             playing = value;
+            if (!LspRearBridge.selected(context)) RearLyricsActivity.syncShizukuBrightness();
             playback.playback(value, SystemClock.elapsedRealtime()); schedulePauseReturn();
             syncCoverMonitor();
             if (value) { failures = 0; nextAttempt = 0; }
@@ -925,6 +973,7 @@ public final class RearLyricsCoordinator {
             else if(!closing)begin();
             schedule(2000);return;
         }
+        if (shizukuSessionAvailable && !shizukuAuthorized()) disconnectShizukuShell(shell);
         // 锁屏跳变 → 0/5/60 秒三次快照。放在这里是因为它对两种后端都成立，且不依赖 Activity。
         RearFaultDiagnostics.onLockChanged(context, main, lockedNow());
         evaluateRear(now);
@@ -1021,7 +1070,7 @@ public final class RearLyricsCoordinator {
                         complete(false,-1,message,null);schedule(2000);}
                 });return;
             }
-            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            if (!shizukuAuthorized()) {
                 finishFailure("等待 Shizuku 运行并授权听屿；自动启动开关已保留", null); return;
             }
             if (rearDisplayForShell() < 0) { finishFailure("未检测到小米背屏，等待背屏可用后重试", null); return; }
@@ -1568,20 +1617,8 @@ public final class RearLyricsCoordinator {
     }
     int rearDisplayForShell() { return rearDisplayForShell(context); }
 
-    /**
-     * Device rear-display capability check independent of Shizuku authorization state:
-     * returns true if a supported rear display exists in DisplayManager / remembered preferences,
-     * an LSP/host bridge is connected, or the OEM rear-screen host package is present on the device.
-     */
     public static boolean hasRearDisplayHardware(Context context) {
-        if (context == null) return false;
-        if (RearHostBridge.display() > 0 || RearHostBridge.connected() || LspRearBridge.get() != null) return true;
-        if (rearDisplayForShell(context) >= 0) return true;
-        try {
-            return context.getPackageManager().getPackageInfo(RearHostContract.TARGET, 0) != null;
-        } catch (Exception ignored) {
-            return false;
-        }
+        return context != null && Boolean.TRUE.equals(SettingsDeviceCapabilities.rearSupport(context));
     }
 
     private RearOwnershipState.State ownership() {

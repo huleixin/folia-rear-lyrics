@@ -110,14 +110,23 @@ export function createShufflePlayback(random: () => number = Math.random) {
          * 后者会顺带观察/重塑历史，渲染期间调用会产生隐式副作用。
          */
         peekPrevious(): string { return cursor > 0 ? history[cursor - 1] ?? '' : ''; },
-        adoptNativePlan(queue:SongResult[],song:SongResult,order:string[]) {
+        // Only the visited prefix is safe to seed: insertNext may stage an unplayed track in the forward branch.
+        historySnapshot(key:string) {
+            return active()&&cursor>=0&&history[cursor]===key
+                ? { historyKeys:history.slice(0,cursor+1), historyCursor:cursor } : {};
+        },
+        adoptNativePlan(queue:SongResult[],song:SongResult,order:string[],snapshot?:{historyKeys?:string[];historyCursor?:number}) {
             if (!active()) return;
             const key=getPlaybackSongKey(song),allowed=new Set(queue.map(getPlaybackSongKey));
             const plan=[...new Set(order)].filter(value=>allowed.has(value));
             const index=plan.indexOf(key);
             if(index<0 || plan.length!==allowed.size)return;
             observe(queue,song);
-            history=history.slice(0,cursor+1);
+            const timeline=snapshot?.historyKeys, at=snapshot?.historyCursor;
+            if(Array.isArray(timeline)&&typeof at==='number'&&Number.isInteger(at)&&at>=0&&at<timeline.length
+                &&timeline[at]===key&&timeline.every(item=>allowed.has(item))){
+                history=timeline.slice();cursor=at;pendingCursor=null;
+            } else history=history.slice(0,cursor+1);
             recoveryPlan=plan;
             remaining=plan.slice(index+1);
         },
@@ -127,7 +136,8 @@ export function createShufflePlayback(random: () => number = Math.random) {
             const allowed=new Set(keys);
             const plan=[...new Set([...order,...keys])].filter(key=>allowed.has(key));
             recoveryPlan=plan;current=getPlaybackSongKey(song); const index=plan.indexOf(current);
-            history=index<0?[current]:plan.slice(0,index+1);cursor=history.length-1;
+            // A persisted shuffle schedule is not evidence its prefix was actually heard.
+            history=[current];cursor=0;
             remaining=plan.slice(index+1).filter(key=>key!==current);queueRef=queue;pendingCursor=null;
         },
         previous(queue: SongResult[], song: SongResult, select = false): SongResult | null {

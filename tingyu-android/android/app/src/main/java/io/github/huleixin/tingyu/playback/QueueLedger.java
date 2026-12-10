@@ -23,6 +23,18 @@ import java.util.List;
  */
 final class QueueLedger {
 
+    /** Resolve a logical target by identity, preferring the occurrence reached in the requested direction. */
+    static int positionOf(List<String> window, int current, String key, boolean back) {
+        if (window == null || current < 0 || current >= window.size() || key == null) return -1;
+        int delta = back ? -1 : 1;
+        for (int i = current + delta; i >= 0 && i < window.size(); i += delta)
+            if (key.equals(window.get(i))) return i;
+        if (key.equals(window.get(current))) return current;
+        for (int i = current - delta; i >= 0 && i < window.size(); i -= delta)
+            if (key.equals(window.get(i))) return i;
+        return -1;
+    }
+
     /** Why a window was accepted or refused; also the diagnostics vocabulary. */
     enum Reason {
         /** Usable as offered. */

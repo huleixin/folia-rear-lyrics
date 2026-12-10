@@ -60,6 +60,7 @@ final class RearLyricsLauncher {
      */
     static void rememberRear(Context context, int id) {
         if (id <= 0) return;
+        SettingsDeviceCapabilities.noteRearDisplay(context);
         if (rememberedRear == id) return;
         rememberedRear = id;
         context.getSharedPreferences(PREFS, 0).edit().putInt(KEY_REAR_DISPLAY, id).apply();

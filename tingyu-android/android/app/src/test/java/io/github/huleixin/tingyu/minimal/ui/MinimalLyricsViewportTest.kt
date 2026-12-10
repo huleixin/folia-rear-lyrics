@@ -1,6 +1,15 @@
 package io.github.huleixin.tingyu.minimal.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
@@ -54,6 +63,129 @@ class MinimalLyricsViewportTest {
         assertTrue("composed ${rows.size} of 600 rows",rows.size in 2..30)
         compose.onNodeWithText("Lyric row 50").assertIsDisplayed().performClick()
         assertTrue(seek==100.0)
+    }
+
+    @Test @Config(qualifiers = "w700dp-h290dp-land-420dpi")
+    fun shortPhoneLandscapeShowsBothPanesAndKeepsThePortraitPage() {
+        val window = mutableStateOf(io.github.huleixin.tingyu.chrome.PadWindow(700f, 290f))
+        var page = -1
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(io.github.huleixin.tingyu.chrome.LocalPadWindow provides window.value) {
+                MinimalPlayerScreen(state, MinimalArtwork(), commands, initialPage = 0,
+                    onPageChanged = { page = it }, light = false, safeTop = 0f, safeBottom = 0f,
+                    detour = false, onCollapse = {}, onOpenStage = {})
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("Long song").assertIsDisplayed()
+        compose.onNodeWithText("Lyric row 50").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue("Landscape must not select a different portrait pager page", page == 0)
+            window.value = io.github.huleixin.tingyu.chrome.PadWindow(393f, 852f)
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { assertTrue(page == 0) }
+    }
+
+    @Test @Config(qualifiers = "w860dp-h390dp-land-420dpi")
+    fun landscapeControlsFadeWithoutMovingTheLyricsAndTapDoesNotSeek() {
+        val playback = state.playback.copy(
+            playing = true, maxExtrapolationMs = 0L,
+            track = state.playback.track.copy(durationMs = 200_000),
+        )
+        val current = mutableStateOf(state.copy(playback = playback))
+        val actions = mutableListOf<String>()
+        val tracked = BridgeMinimalCommands(MinimalCommandSender { action, _ -> actions.add(action); true }) { true }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(
+                io.github.huleixin.tingyu.chrome.LocalPadWindow provides io.github.huleixin.tingyu.chrome.PadWindow(860f, 390f),
+                io.github.huleixin.tingyu.chrome.LocalLiquidReduced provides true,
+            ) {
+                MinimalPlayerScreen(current.value, MinimalArtwork(), tracked, light = false,
+                    safeTop = 24f, safeBottom = 24f, detour = false, onCollapse = {}, onOpenStage = {})
+            }
+        }
+        compose.mainClock.advanceTimeBy(700)
+        val cover = compose.onNodeWithContentDescription("专辑封面").fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val collapse = compose.onNodeWithContentDescription("收起播放页").fetchSemanticsNode().boundsInRoot
+        assertTrue("Cover centers in the full safe area", kotlin.math.abs(cover.center.y - root.center.y) < root.height * .025f)
+        assertTrue("Cover must clear the collapse button", !cover.overlaps(collapse))
+        val row = compose.onNodeWithText("Lyric row 50")
+        val shownAt = row.fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("minimal-landscape-controls")
+        val controlRect = controls.fetchSemanticsNode().boundsInRoot
+        assertTrue("Controls must stay to the right of the cover", controlRect.left >= cover.right)
+        assertTrue("The current line must stay above the controls", shownAt.bottom <= controlRect.top)
+
+        compose.mainClock.advanceTimeBy(5300)
+        controls.assertDoesNotExist()
+        assertTrue("Hiding controls must not move the lyrics", shownAt == row.fetchSemanticsNode().boundsInRoot)
+        row.performTouchInput { click() }
+        compose.mainClock.advanceTimeByFrame()
+        controls.assertIsDisplayed()
+        assertTrue("Reveal tap must not seek", actions.isEmpty())
+
+        val progress = compose.onNodeWithContentDescription("播放进度")
+        progress.performTouchInput { down(center); moveBy(Offset(35f, 0f)) }
+        compose.mainClock.advanceTimeBy(5300)
+        controls.assertIsDisplayed()
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle { current.value = current.value.copy(playback = playback.copy(playing = false)) }
+        compose.mainClock.advanceTimeBy(5300)
+        controls.assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w700dp-h290dp-land-160dpi")
+    fun bottomLyricTreatmentRevealsTheSameBackgroundInsteadOfDrawingAPanel() {
+        val backdrop = Color(0xFFBBAEAA)
+        val lyric = Color(0xFF21312C)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(backdrop)) {
+                MinimalLandscapeLyrics(
+                    trackKey = "swatch", active = true, playing = true, keepControls = false,
+                    reducedMotion = true, modifier = Modifier.fillMaxSize(),
+                    lyrics = {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(lyric, Offset(size.width * .20f, size.height * .65f),
+                                Size(size.width * .2f, size.height * .34f))
+                        }
+                    },
+                    controls = { Box(it.fillMaxWidth().height(120.dp)) },
+                )
+            }
+        }
+        fun sample() = compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            try {
+                view.draw(android.graphics.Canvas(bitmap))
+                val y = (bitmap.height * .86f).toInt()
+                val blankX = (bitmap.width * .65f).toInt()
+                listOf(
+                    Color(bitmap.getPixel(blankX, bitmap.height / 3)),
+                    Color(bitmap.getPixel(blankX, y)),
+                    Color(bitmap.getPixel((bitmap.width * .30f).toInt(), y)),
+                )
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        val (backgroundAbove, shownBackground, shownLyric) = sample()
+        assertTrue("The empty part of the controls area must stay transparent", shownBackground == backgroundAbove)
+        assertTrue("The original text is softened beneath the controls", shownLyric != lyric)
+
+        compose.mainClock.advanceTimeBy(5500)
+        compose.onNodeWithTag("minimal-landscape-controls").assertDoesNotExist()
+        val (_, hiddenBackground, hiddenLyric) = sample()
+        assertTrue("Hiding leaves the same background visible", hiddenBackground == backgroundAbove)
+        assertTrue("Hiding restores the unshaded text: $hiddenLyric / $lyric", hiddenLyric == lyric)
     }
 
     @Test fun tenStageRoundTripsRetainLyricsPagerWithoutReentry() {
@@ -127,9 +259,12 @@ class MinimalLyricsViewportTest {
     @Test fun scrollingLyricsAwayFromTopDoesNotClosePlayer() {
         lateinit var panel: io.github.huleixin.tingyu.minimal.PlayerPanelState
         lyricsScreen({ panel = it }, state)
+        // Let the initial auto-scroll reach the active line before dragging it.
+        compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("Lyric row 50").performTouchInput { down(center); moveBy(Offset(0f, 100f)) }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle { assertTrue(!panel.dragging); assertTrue(panel.progress > .999f) }
-        compose.onNodeWithText("Lyric row 50").performTouchInput { up() }
+        // The dragged row can leave the lazy viewport before the pointer is released.
+        compose.onRoot().performTouchInput { up() }
     }
 }

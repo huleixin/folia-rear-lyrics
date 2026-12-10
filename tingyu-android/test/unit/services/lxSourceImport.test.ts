@@ -21,7 +21,12 @@ it('reports picker errors and rejects invalid or oversized script content',async
     fixture.pick.mockRejectedValueOnce(new Error('Unable to open document picker'));
     await expect(pickLxScript()).rejects.toThrow('Unable to open');
     fixture.pick.mockResolvedValueOnce({name:'wrong.txt',text:code});await expect(pickLxScript()).rejects.toThrow('.js');
-    fixture.pick.mockResolvedValueOnce({name:'large.js',text:code+' '.repeat(1048576)});await expect(pickLxScript()).rejects.toThrow('1 MB');
+    const limit=5_242_880;
+    const full=code+' '.repeat(limit-new TextEncoder().encode(code).length);
+    fixture.pick.mockResolvedValueOnce({name:'large.js',text:full});
+    expect((await pickLxScript())?.code.length).toBe(full.length);
+    fixture.pick.mockResolvedValueOnce({name:'large.js',text:full+'中'});
+    await expect(pickLxScript()).rejects.toThrow('5 MiB');
 });
 it('keeps the normal browser file chooser as a synchronous click fallback',async()=>{
     fixture.android=false;

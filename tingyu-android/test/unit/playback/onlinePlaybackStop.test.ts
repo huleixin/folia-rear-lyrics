@@ -48,7 +48,7 @@ vi.mock('@/stores/useSearchNavigationStore', () => ({
     useSearchNavigationStore: (selector: (state: unknown) => unknown) => selector({}),
 }));
 vi.mock('@/services/hostExtensionHooks', () => ({ hasBeforePlayHook: vi.fn(()=>false), runBeforePlayHook:vi.fn(async(song:unknown)=>song), notifyPlaybackFailed: vi.fn() }));
-vi.mock('@/services/onlineMusic/omni', () => ({ omni: { canPlaySong: () => true } }));
+vi.mock('@/services/onlineMusic/omni', () => ({ omni: { canPlaySong: () => true, canPlayExternally: () => false } }));
 vi.mock('@/services/onlineMusic/songAvailability', () => ({
     isSongUnavailable: vi.fn(() => false),
     getSongReplacement: vi.fn(async () => null),
@@ -166,6 +166,36 @@ function controller({ mainPlaybackSnapshotRef = { current: null }, onPlayNavidro
     };
 }
 
+describe('adopting an already audible native media item', () => {
+    it('returns to the final native song with the live queue, artwork, lyric and clock despite late results', async()=>{
+        const {currentTime}=await import('@/stores/motionSignals');
+        const slowCover=deferred<string|null>(),slowLyrics=deferred<void>();
+        const oldLines={lines:[{text:'stale'}]} as never,liveLines={lines:[{text:'live'}]} as never;
+        vi.mocked(getCachedSongCoverUrl).mockReturnValueOnce(slowCover.promise).mockResolvedValueOnce('https://cover/final');
+        vi.mocked(loadOnlineSongLyrics)
+            .mockImplementationOnce(async(_s,_p,_u,cb)=>{await slowLyrics.promise;cb.onLyrics(oldLines);})
+            .mockImplementationOnce(async(_s,_p,_u,cb)=>{cb.onLyrics(liveLines);});
+        const ctrl=controller();
+        const adopt=(index:number,position:number)=>ctrl.playSong(songs[index],songs,false,{
+            shouldNavigateToPlayer:false,nativeHandoff:{uri:'https://cdn.example/'+songs[index].id,position,playing:true},
+        });
+        await adopt(1,3); await adopt(0,17);slowCover.resolve('https://cover/old');slowLyrics.resolve();
+        await Promise.all([slowCover.promise,slowLyrics.promise]);
+        expect(usePlaybackStore.getState()).toMatchObject({currentSong:songs[0],playQueue:songs,audioSrc:'https://cdn.example/1',cachedCoverUrl:'https://cover/final',playerState:PlayerState.PLAYING});
+        expect(ctrl.setLyrics).toHaveBeenLastCalledWith(liveLines);expect(ctrl.setLyrics).not.toHaveBeenCalledWith(oldLines);
+        expect(currentTime.get()).toBe(17);expect(loader).not.toHaveBeenCalled();expect(ctrl.pause).not.toHaveBeenCalled();
+    });
+    it('does not let a browser beforePlay hook replace a track that is already playing natively',async()=>{
+        vi.mocked(hasBeforePlayHook).mockReturnValue(true);
+        const originalHook=vi.mocked(runBeforePlayHook).getMockImplementation();
+        vi.mocked(runBeforePlayHook).mockResolvedValue(songs[2]);
+        try{
+        const ctrl=controller();
+        await ctrl.playSong(songs[1],songs,false,{nativeHandoff:{uri:'https://cdn.example/2',position:8,playing:true}});
+        expect(usePlaybackStore.getState().currentSong).toEqual(songs[1]);expect(runBeforePlayHook).not.toHaveBeenCalled();
+        }finally{if(originalHook)vi.mocked(runBeforePlayHook).mockImplementation(originalHook);}
+    });
+});
 describe('mini-player transport stays in its route', () => {
     it.each(['next', 'previous'] as const)('%s changes audio without forcing the stage open', async direction => {
         usePlaybackStore.setState({ currentSong: songs[1] });

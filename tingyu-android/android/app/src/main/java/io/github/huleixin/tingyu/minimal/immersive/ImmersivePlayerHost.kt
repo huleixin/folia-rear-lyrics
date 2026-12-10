@@ -1,7 +1,7 @@
 package io.github.huleixin.tingyu.minimal.immersive
 
 import io.github.huleixin.tingyu.minimal.PlayerPanelState
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -52,6 +52,7 @@ internal fun ImmersivePlayerHost(
     initialPage: MeloXNowPlayingPage = MeloXNowPlayingPage.Artwork,
     safeTop: Float = 0f,
     queueCommands: MinimalPlayerCommands = commands,
+    safeBottom: Float = 0f,
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     ApplyImmersiveRenderPolicy(preview)
@@ -119,7 +120,10 @@ internal fun ImmersivePlayerHost(
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val pane = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
-        CompositionLocalProvider(LocalMeloXPaneSize provides pane, LocalImmersiveBackdrop provides backdrop, LocalImmersiveSafeTop provides safeTop) {
+        CompositionLocalProvider(
+            LocalMeloXPaneSize provides pane, LocalImmersiveBackdrop provides backdrop,
+            LocalImmersiveSafeTop provides safeTop, LocalImmersiveSafeBottom provides safeBottom,
+        ) {
             val window = rememberMeloXWindowInfo()
             var orientation by remember { mutableStateOf(window.isLandscape) }
             LaunchedEffect(window.isLandscape, closing.value) {

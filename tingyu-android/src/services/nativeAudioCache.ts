@@ -2,7 +2,7 @@ import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import { notePlaybackTest } from './playbackTestLog';
 
 // src/services/nativeAudioCache.ts
-// IndexedDB remains authoritative. Only one bounded slice crosses the bridge at a time.
+// Blob sources cross the bridge in bounded slices and become encrypted native leases.
 export const AUDIO_CACHE_CHUNK_BYTES = 64 * 1024;
 export const NATIVE_AUDIO_STAGE_LIMIT = 256 * 1024 * 1024;
 interface CachePort {

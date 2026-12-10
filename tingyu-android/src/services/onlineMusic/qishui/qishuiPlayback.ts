@@ -1,7 +1,7 @@
 import { proxyNativeRemoteAudioUrl } from '../../nativeRemoteAudio';
 import type { QishuiTrackCheck } from './qishuiProtocol';
-import type { OnlinePlaybackProvider, ProviderAudioSource, ProviderSongAvailability } from '../../../types/onlineMusic';
-import { normalizeQishuiSong } from './qishuiNormalize';
+import { OnlineProviderError, type OnlinePlaybackProvider, type ProviderAudioSource, type ProviderSongAvailability, type TrackQualityCatalog } from '../../../types/onlineMusic';
+import { normalizeQishuiSong, record } from './qishuiNormalize';
 import { qishuiSongId } from './qishuiMutations';
 import { QishuiRequestError, requestQishui } from './qishuiTransport';
 import { isQualityDowngraded, resolvePlatformTargetQuality } from '../qualityCapabilities';
@@ -37,6 +37,18 @@ export async function readQishuiSongs(raw: unknown[]) {
 // that operation are network, auth-required, unavailable or invalid-response.
 const TRACK_NOT_RETURNED = 'Qishui did not return the track';
 export const qishuiPlayback: OnlinePlaybackProvider = {
+    async getQualityCatalog(song) {
+        const id = qishuiSongId(song);
+        const detail = normalizeQishuiSong(await requestQishui('song_detail', { id }));
+        if (detail.sourceRef.kind !== 'online' || detail.sourceRef.mediaId !== id) return null;
+        const hints = record(detail.sourceRef.providerData?.qualityHints);
+        const result: TrackQualityCatalog = {};
+        for (const tier of ['standard', 'high', 'lossless', 'hires', 'atmos'] as const) {
+            if (hints[tier] === 'vip') result[tier] = 'membership';
+            if (hints[tier] === 'listed') result[tier] = 'listed';
+        }
+        return result;
+    },
     async getSongDetail(id) {
         let raw: unknown;
         try { raw = await requestQishui('song_detail', { id: String(id) }); }
@@ -47,17 +59,26 @@ export const qishuiPlayback: OnlinePlaybackProvider = {
         }
         return (await readQishuiSongs([raw]))[0];
     },
-    async getAudioSource(song, quality) {
-        const targetQuality = resolvePlatformTargetQuality('qishui', quality);
-        const source = await requestQishui<ProviderAudioSource>('audio', { id: qishuiSongId(song), quality: targetQuality });
+    async getAudioSource(song, quality, exactQuality = false) {
+        const targetQuality = exactQuality ? quality : resolvePlatformTargetQuality('qishui', quality);
+        const queryHint = [song.name, song.artists?.[0]?.name].filter(Boolean).join(' ').trim();
+        const source = await requestQishui<ProviderAudioSource & { preview?: boolean }>('audio', {
+            id: qishuiSongId(song),
+            quality: targetQuality,
+            ...(exactQuality ? { exactQuality: true } : {}),
+            ...(queryHint ? { queryHint } : {}),
+        });
+        if (source.preview) throw new OnlineProviderError('preview-only', '汽水音乐只返回试听片段', 'qishui');
         const reportedQuality = source.quality;
         const downgraded = isQualityDowngraded(targetQuality, reportedQuality);
+        const fallbackReason = downgraded ? (source.qualityFallbackReason ?? 'different-tier') : undefined;
         return {
             ...source,
             url: await proxyNativeRemoteAudioUrl(source.url),
             requestedQuality: targetQuality,
+            requestedQualityCode: targetQuality === 'atmos' ? 'spatial' : targetQuality,
             ...(reportedQuality ? { reportedQuality } : {}),
-            ...(downgraded ? { qualityFallbackReason: 'unsupported' as const } : {}),
+            ...(fallbackReason ? { qualityFallbackReason: fallbackReason } : {}),
         };
     },
     getAvailability(song) {

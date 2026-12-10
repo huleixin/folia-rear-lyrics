@@ -1,27 +1,16 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -29,7 +18,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,7 +31,7 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
     val palette = LocalInterfacePalette.current
     val root = page.key == "settings:index"
     val back = if (root) "close" else "back"
-    BackHandler(enabled = showBack && !LocalWebOverlayActive.current) { action(back, "", 0.0) }
+    SettingsBackHandler(enabled = showBack && !LocalWebOverlayActive.current, predictive = !root) { action(back, "", 0.0) }
     val bottom = with(LocalDensity.current) { LocalNativePageBottomPx.current.toDp() }
     val rail = if (!splitPane && LocalPadWindow.current.expanded) 104.dp else 0.dp
     Box(modifier.padding(start = rail).imePadding(), contentAlignment = Alignment.TopCenter) {
@@ -73,14 +61,15 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
                     item(section.id) {
                         when {
                             section.layout == "input" -> Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
-                                    .background(palette.card).chromeClickable(role = Role.Button) { action(section.action, "", 0.0) }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                Modifier.fillMaxWidth().heightIn(min = NativePageDesign.SearchField.dp)
+                                    .pageSearchField(palette)
+                                    .chromeClickable(corner = NativePageDesign.SearchFieldRadius.dp, role = Role.Button) { action(section.action, "", 0.0) }
+                                    .padding(horizontal = NativePageDesign.SearchFieldInset.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(NativePageDesign.SearchFieldIconGap.dp),
                             ) {
-                                PageIcon("search", palette.settingsIcon, Modifier.size(19.dp))
-                                Text(section.placeholder, color = palette.settingsMuted, fontSize = 14.sp)
+                                PageIcon("search", palette.icon, Modifier.size(NativePageDesign.SearchFieldIcon.dp))
+                                Text(section.placeholder, color = PageMuted, fontSize = 14.sp)
                             }
                             section.id == "catalog-shortcuts" || section.layout == "quickLinks" -> CatalogShortcutGridSection(section, action)
                             section.layout == "rows" -> Column {
@@ -88,14 +77,14 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
                                     Text(section.title, Modifier.padding(start = 4.dp, bottom = 5.dp), color = palette.settingsGroup,
                                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                                SettingsCard {
+                                val groupSurface = if (section.id == "catalog-entitlements")
+                                    palette.ordinary.function(PageFunctionColor.UTILITY).surface else palette.card
+                                SettingsCard(background = groupSurface) {
                                     section.items.forEachIndexed { index, item ->
-                                        if (index > 0) Spacer(Modifier.fillMaxWidth().padding(start = 58.dp, end = 14.dp)
-                                            .height(0.8.dp).background(palette.settingsDivider))
+                                        if (index > 0) Spacer(Modifier.fillMaxWidth().padding(start = NativePageDesign.SettingsRowTextInset.dp, end = 14.dp)
+                                            .height(0.8.dp).background(palette.controlDivider))
                                         val selected = activeAction.isNotBlank() && item.action == activeAction
-                                        NativeSettingsRow(item, modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                                            .background(if (selected) palette.settingsAccentSurface.copy(alpha = .14f) else androidx.compose.ui.graphics.Color.Transparent),
-                                            selectedAccent = selected, action = action)
+                                        NativeSettingsRow(item, selectedAccent = selected, action = action)
                                     }
                                 }
                             }
@@ -111,7 +100,6 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
 @Composable
 private fun CatalogShortcutGridSection(section: NativePageSection, action: PageAction) {
     val palette = LocalInterfacePalette.current
-    val reduced = LocalLiquidReduced.current
     Column(Modifier.fillMaxWidth()) {
         if (section.title.isNotBlank()) {
             Text(
@@ -132,23 +120,11 @@ private fun CatalogShortcutGridSection(section: NativePageSection, action: PageA
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     rowItems.forEach { item ->
-                        AnimatedContent(
-                            targetState = item,
-                            contentKey = { it.id },
+                        CatalogShortcutCard(
+                            item = item,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
-                            transitionSpec = {
-                                val enter = if (reduced) fadeIn(snap()) else fadeIn(tween(180))
-                                val exit = if (reduced) fadeOut(snap()) else fadeOut(tween(140))
-                                (enter togetherWith exit).using(SizeTransform(clip = false))
-                            },
-                            label = "shortcut-card-slot",
-                        ) { current ->
-                            CatalogShortcutCard(
-                                item = current,
-                                modifier = Modifier.fillMaxSize(),
-                                action = action,
-                            )
-                        }
+                            action = action,
+                        )
                     }
                     if (rowItems.size == 1) {
                         Spacer(Modifier.weight(1f))
@@ -162,31 +138,35 @@ private fun CatalogShortcutGridSection(section: NativePageSection, action: PageA
 @Composable
 private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modifier, action: PageAction) {
     val palette = LocalInterfacePalette.current
+    val paint = settingsFunction(item.id)?.let { palette.ordinary.function(it) }
     val compactCard = LocalConfiguration.current.screenWidthDp < 350
     Column(
         modifier
-            .heightIn(min = 88.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.card)
+            .heightIn(min = 78.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(paint?.surface ?: palette.card)
             .chromeClickable(
                 enabled = item.action.isNotBlank() && !item.disabled,
-                corner = 16.dp,
+                corner = 12.dp,
                 role = Role.Button,
             ) { action(item.action, "", 0.0) }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.Start,
     ) {
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(palette.settingsIconSurface),
-            contentAlignment = Alignment.Center,
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = NativePageDesign.SettingsIcon.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PageIcon(SettingIcons[item.id] ?: "settings2", palette.settingsIcon, Modifier.size(19.dp))
+            val icon = SettingIcons[item.id] ?: "settings2"
+            val color = paint?.ink ?: palette.settingsIcon
+            SettingsEntryIcon(icon, color)
+            if (item.id == "sleep") {
+                SleepShortcutStatus(Modifier.weight(1f))
+            }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = item.title,
             color = palette.settingsInk,
@@ -200,6 +180,22 @@ private fun CatalogShortcutCard(item: NativePageItem, modifier: Modifier = Modif
 }
 
 @Composable
+private fun SleepShortcutStatus(modifier: Modifier) {
+    val snapshot = LocalMiniSleepUi.current?.snapshot ?: return
+    val now = sleepDisplayNow(snapshot, LocalChromeRendering.current)
+    val status = snapshot.statusAt(now) ?: return
+    Text(
+        status,
+        modifier = modifier,
+        color = LocalInterfacePalette.current.ordinary.function(PageFunctionColor.UTILITY).ink,
+        fontSize = 12.sp,
+        lineHeight = 15.sp,
+        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        maxLines = 2,
+    )
+}
+
+@Composable
 private fun CatalogHeaderButton(icon: String, label: String, onClick: () -> Unit) {
     Box(Modifier.size(44.dp).semantics { contentDescription = label }
         .chromeClickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
@@ -209,7 +205,6 @@ private fun CatalogHeaderButton(icon: String, label: String, onClick: () -> Unit
 
 @Composable
 private fun CatalogSearchInput(section: NativePageSection, modifier: Modifier, action: PageAction, onSubmit: () -> Unit) {
-    var value by remember { mutableStateOf(section.value) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Returning from an editor restores the query without forcing the keyboard to reopen.
@@ -220,15 +215,13 @@ private fun CatalogSearchInput(section: NativePageSection, modifier: Modifier, a
             keyboard?.show()
         }
     }
-    OutlinedTextField(
-        value = value,
-        onValueChange = { value = it.take(100); action(section.action, value, 0.0) },
-        modifier = modifier.fillMaxWidth().focusRequester(focus),
-        leadingIcon = { PageIcon("search", LocalInterfacePalette.current.settingsIcon, Modifier.size(19.dp)) },
-        placeholder = { Text(section.placeholder) },
-        singleLine = true,
-        shape = RoundedCornerShape(16.dp),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSubmit() }),
+    NativePageInput(
+        section = section,
+        action = { id, value, _ -> action(id, value, 0.0) },
+        search = true,
+        focusRequester = focus,
+        modifier = modifier,
+        maxLength = 100,
+        onSubmit = { keyboard?.hide(); onSubmit() },
     )
 }

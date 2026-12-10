@@ -22,6 +22,9 @@
     "paths": {
       "@/*": [
         "./src/*"
+      ],
+      "@tingyu/*": [
+        "./src/*"
       ]
     },
     "allowImportingTsExtensions": true,
@@ -32,6 +35,10 @@
     "dist",
     "release",
     "sync-server",
-    "original"
+    "original",
+    "theme-stage/generated",
+    "theme-stage/dist",
+    "theme-stage/upstream",
+    "widget-demo"
   ]
 }

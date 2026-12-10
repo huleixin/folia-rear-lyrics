@@ -1,6 +1,6 @@
 package io.github.huleixin.tingyu.minimal.ui
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,8 +65,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,8 +85,11 @@ import io.github.huleixin.tingyu.minimal.MinimalPlayerCommands
 import io.github.huleixin.tingyu.minimal.MinimalProEntitlementState
 import io.github.huleixin.tingyu.minimal.MinimalPromoCampaignState
 import io.github.huleixin.tingyu.minimal.MinimalQualityOption
+import io.github.huleixin.tingyu.minimal.MinimalSourceChannel
+import io.github.huleixin.tingyu.minimal.MinimalSourcePlatform
 import io.github.huleixin.tingyu.minimal.MinimalToolActions
 import io.github.huleixin.tingyu.minimal.MinimalTools
+import io.github.huleixin.tingyu.chrome.horizontalSettingSliderGesture
 import io.github.huleixin.tingyu.chrome.liquidPanel
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -250,8 +257,6 @@ internal fun CheckGlyph(color: Color, modifier: Modifier = Modifier) {
 
 // ---- 音质页 ----
 
-private val QUALITY_LABELS = listOf("标准", "高品质", "无损", "Hi-Res")
-private val LEGACY_QUALITY_IDS = listOf("standard", "high", "lossless", "hires")
 private val QUALITY_SECTIONS = listOf(
     "conventional" to "常规音质",
     "lossless" to "无损与高解析度",
@@ -263,9 +268,12 @@ private fun currentLabelOf(current: String): String = when (current) {
     "standard" -> "标准"
     "high" -> "高品质"
     "lossless" -> "无损"
+    "flac24bit" -> "24bit 无损"
     "hires" -> "Hi-Res"
     "master" -> "母带"
     "jyeffect" -> "高清臻音"
+    "atmos" -> "全景声"
+    "atmos_plus" -> "全景声 2.0"
     "atmos_master" -> "臻品全景声"
     "sky" -> "沉浸环绕声"
     "vivid" -> "臻音全景声"
@@ -381,113 +389,431 @@ fun MinimalQualitySheet(
     }.collectAsState()
     val theme = toolsTheme(light)
     val quality = tools.quality
-    val options = if (quality.options.isNotEmpty() || quality.local) {
-        quality.options
-    } else {
-        LEGACY_QUALITY_IDS.mapIndexed { idx, id ->
-            MinimalQualityOption(id = id, label = QUALITY_LABELS[idx], dimension = if (idx < 2) "conventional" else "lossless")
-        }
+    var selectedTab by remember { mutableStateOf("quality") }
+    var pendingChoiceKey by remember(quality.songTitle, quality.activeChoiceKey) {
+        mutableStateOf(quality.activeChoiceKey.ifBlank { "auto" })
     }
+    val options = quality.options
     ToolsSheetScaffold(
-        title = "音质",
-        subtitle = if (quality.local) "本地或外部音频按原文件播放，不重新编码" else "切换后保留播放位置；可用音质由音源和账号决定",
+        title = "音质与音源",
+        subtitle = if (selectedTab == "source") {
+            "仅对当前播放歌曲生效；切换失败时继续播放原音源"
+        } else if (quality.local) {
+            "本地或外部音频按原文件播放，不重新编码"
+        } else {
+            "切换后保留播放位置；可用音质由音源和账号决定"
+        },
         light = light,
-        heightFraction = if (quality.local) 0.52f else 0.76f,
+        heightFraction = if (quality.local && selectedTab == "quality") 0.58f else 0.82f,
         onClose = onClose,
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!quality.local) {
-                QUALITY_SECTIONS.forEach { (dimId, dimTitle) ->
-                    val group = options.filter { it.dimension == dimId }
-                    if (group.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(theme.card)
+                    .border(1.dp, theme.line, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("quality" to "音质选择", "source" to "音源切换").forEach { (id, label) ->
+                    val selected = selectedTab == id
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) theme.accent.copy(alpha = 0.14f) else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "quality-sheet-tab-bg",
+                    )
+                    val pillFg by animateColorAsState(
+                        targetValue = if (selected) theme.accent else theme.muted,
+                        animationSpec = tween(180),
+                        label = "quality-sheet-tab-fg",
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(pillBg)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { selectedTab = id }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            dimTitle,
-                            color = theme.muted,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(top = 2.dp),
+                            label,
+                            color = pillFg,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         )
-                        group.chunked(2).forEach { pair ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                pair.forEach { option ->
-                                    QualityOptionCard(
-                                        option = option,
-                                        selected = option.id == quality.current,
-                                        enabled = !quality.switching,
-                                        theme = theme,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { actions.sendText("qualityPickId", option.id) },
+                    }
+                }
+            }
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.weight(1f, fill = false),
+                transitionSpec = {
+                    val dir = if (targetState == "source") 1 else -1
+                    (slideInHorizontally(tween(200)) { it * dir / 6 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(160)) { -it * dir / 6 } + fadeOut(tween(130)))
+                },
+                label = "quality-sheet-tab-content",
+            ) { activeTab ->
+                if (activeTab == "source") {
+                    SourceSwitchTabContent(
+                        quality = quality,
+                        pendingChoiceKey = pendingChoiceKey,
+                        onSelectChoice = { pendingChoiceKey = it },
+                        onConfirm = { actions.sendText("sourceSwitchPick", pendingChoiceKey) },
+                        theme = theme,
+                    )
+                } else {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (!quality.local) {
+                            if (options.isEmpty()) {
+                                Text("当前音源没有可手动切换的档位", color = theme.muted, fontSize = 12.sp)
+                            }
+                            QUALITY_SECTIONS.forEach { (dimId, dimTitle) ->
+                                val group = options.filter { it.dimension == dimId }
+                                if (group.isNotEmpty()) {
+                                    Text(
+                                        dimTitle,
+                                        color = theme.muted,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 2.dp),
                                     )
-                                }
-                                if (pair.size == 1) {
-                                    Spacer(Modifier.weight(1f))
+                                    group.chunked(2).forEach { pair ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            pair.forEach { option ->
+                                                QualityOptionCard(
+                                                    option = option,
+                                                    selected = option.id == quality.current,
+                                                    enabled = !quality.switching,
+                                                    theme = theme,
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = { actions.sendText("qualityPickId", option.id) },
+                                                )
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                        ToolsCard(theme) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val preferredText = quality.preferredLabel.ifBlank {
+                                    quality.currentLabel.ifBlank { currentLabelOf(quality.current).ifBlank { "未选择" } }
+                                }
+                                QualityDetailRow("首选档位", preferredText, theme)
+                                QualityDetailRow("实际播放", quality.actual.ifBlank { "未知" }, theme)
+                                if (quality.source.isNotBlank()) {
+                                    val sourceText = if (quality.sourceKindLabel.isNotBlank()) {
+                                        "${quality.source}（${quality.sourceKindLabel}）"
+                                    } else {
+                                        quality.source
+                                    }
+                                    QualityDetailRow("实际音源", sourceText, theme)
+                                }
+                                if (quality.originalSource.isNotBlank()) {
+                                    QualityDetailRow("当前歌曲", quality.songTitle, theme)
+                                    QualityDetailRow("原始来源", quality.originalSource, theme)
+                                }
+                                if (quality.reported.isNotBlank()) {
+                                    QualityDetailRow("平台返回", quality.reported, theme)
+                                }
+                                if (quality.specs.isNotBlank()) {
+                                    QualityDetailRow("源音轨", quality.specs, theme)
+                                }
+                                if (quality.outputRoute.isNotBlank()) {
+                                    QualityDetailRow("设备输出路径", quality.outputRoute, theme)
+                                }
+                                if (quality.status.isNotBlank()) {
+                                    QualityDetailRow(
+                                        "状态",
+                                        quality.status,
+                                        theme,
+                                        highlight = if (quality.downgraded) theme.accent else null,
+                                    )
+                                }
+                            }
+                        }
+                        if (quality.notice.isNotBlank()) {
+                            Text(quality.notice, color = theme.accent, fontSize = 12.sp)
+                        }
+                        if (quality.error.isNotBlank()) {
+                            Text(quality.error, color = theme.danger, fontSize = 12.sp)
+                        }
+                        if (quality.switching) {
+                            Text("正在准备新音质，原音频继续播放…", color = theme.muted, fontSize = 12.sp)
+                        }
+                        ToolsCard(theme) {
+                            ToolsEntryRow(theme, "听屿音效", "声境、AI 调音与十段均衡", onClick = onOpenEffects)
+                        }
+                        ToolsCard(theme) {
+                            val usbSubtitle = when {
+                                usbSnapshot.interfaceClaimed && usbSnapshot.bitPerfectActive ->
+                                    "USB 独占 · Bit-Perfect 直通中 (${usbSnapshot.deviceName})"
+                                usbSnapshot.interfaceClaimed ->
+                                    "USB 独占 · 音效增强 (${usbSnapshot.deviceName})"
+                                usbSnapshot.deviceConnected ->
+                                    "已连接 ${usbSnapshot.deviceName} · 当前：${usbSnapshot.outputMode.label}"
+                                else ->
+                                    "USB DAC 独占驱动、Bit-Perfect 直通与 Hi-Fi Pro（当前：${usbSnapshot.outputMode.label}）"
+                            }
+                            ToolsEntryRow(theme, "USB 音频输出", usbSubtitle, onClick = onOpenUsbAudio)
+                        }
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SourceSwitchTabContent(
+    quality: io.github.huleixin.tingyu.minimal.MinimalQualityState,
+    pendingChoiceKey: String,
+    onSelectChoice: (String) -> Unit,
+    onConfirm: () -> Unit,
+    theme: ToolsTheme,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             ToolsCard(theme) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val preferredText = quality.preferredLabel.ifBlank {
-                        quality.currentLabel.ifBlank { currentLabelOf(quality.current).ifBlank { "未选择" } }
+                    val songSummary = buildString {
+                        append(quality.songTitle.ifBlank { "未知歌曲" })
+                        if (quality.artist.isNotBlank()) append(" · ${quality.artist}")
                     }
-                    QualityDetailRow("首选", preferredText, theme)
-                    QualityDetailRow("当前", quality.actual.ifBlank { "未知" }, theme)
-                    if (quality.source.isNotBlank()) {
-                        QualityDetailRow("音源", quality.source, theme)
+                    QualityDetailRow("当前歌曲", songSummary, theme)
+                    val actualSourceValue = buildString {
+                        append(quality.source.ifBlank { "未知" })
+                        if (quality.sourceKindLabel.isNotBlank()) append(" · ${quality.sourceKindLabel}")
                     }
-                    if (quality.reported.isNotBlank()) {
-                        QualityDetailRow("平台返回", quality.reported, theme)
+                    QualityDetailRow("实际音源", actualSourceValue, theme)
+                    QualityDetailRow(
+                        "当前音质",
+                        quality.actualQualityLabel.ifBlank { quality.actual.ifBlank { "未知" } },
+                        theme,
+                    )
+                    QualityDetailRow(
+                        "当前策略",
+                        if (quality.sourceMode == "manual") "手动锁定（${quality.activeChoiceLabel}）" else "自动选择",
+                        theme,
+                        highlight = if (quality.sourceMode == "manual") theme.accent else null,
+                    )
+                }
+            }
+
+            if (!quality.canSwitchSources) {
+                ToolsCard(theme) {
+                    Text(
+                        quality.sourceDisabledReason.ifBlank { "当前音频暂不支持手动切换音源" },
+                        color = theme.muted,
+                        fontSize = 12.5.sp,
+                    )
+                }
+            } else {
+                Text(
+                    "路由模式",
+                    color = theme.muted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                SourceChoiceCard(
+                    title = "自动选择",
+                    subtitle = quality.autoSubtitle.ifBlank { "取消当前歌曲手动锁定，恢复默认自动换源策略" },
+                    badge = if (quality.activeChoiceKey == "auto") "当前策略" else "",
+                    selected = pendingChoiceKey == "auto",
+                    enabled = !quality.switching,
+                    theme = theme,
+                    onClick = { onSelectChoice("auto") },
+                )
+
+                Text(
+                    "音乐平台",
+                    color = theme.muted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                if (quality.platforms.isEmpty()) {
+                    ToolsCard(theme) {
+                        Text("暂无可用的在线音乐平台", color = theme.muted, fontSize = 12.sp)
                     }
-                    if (quality.specs.isNotBlank()) {
-                        QualityDetailRow("源音轨", quality.specs, theme)
+                } else {
+                    quality.platforms.forEach { platform ->
+                        SourceChoiceCard(
+                            title = platform.label,
+                            subtitle = platform.subtitle,
+                            badge = platform.badge,
+                            selected = pendingChoiceKey == platform.key,
+                            enabled = !quality.switching,
+                            theme = theme,
+                            onClick = { onSelectChoice(platform.key) },
+                        )
                     }
-                    if (quality.status.isNotBlank()) {
-                        QualityDetailRow(
-                            "状态",
-                            quality.status,
-                            theme,
-                            highlight = if (quality.downgraded) theme.accent else null,
+                }
+
+                Text(
+                    "解析渠道",
+                    color = theme.muted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                if (quality.channels.isEmpty()) {
+                    ToolsCard(theme) {
+                        Text(
+                            quality.channelsHint.ifBlank { "暂无已配置且可用的解析渠道" },
+                            color = theme.muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                } else {
+                    quality.channels.forEach { channel ->
+                        SourceChoiceCard(
+                            title = channel.label,
+                            subtitle = channel.subtitle,
+                            badge = channel.badge,
+                            selected = pendingChoiceKey == channel.key,
+                            enabled = !quality.switching,
+                            theme = theme,
+                            onClick = { onSelectChoice(channel.key) },
                         )
                     }
                 }
             }
-            if (quality.notice.isNotBlank()) {
-                Text(quality.notice, color = theme.accent, fontSize = 12.sp)
-            }
-            if (quality.error.isNotBlank()) {
-                Text(quality.error, color = theme.danger, fontSize = 12.sp)
-            }
-            if (quality.switching) {
-                Text("正在准备新音质，原音频继续播放…", color = theme.muted, fontSize = 12.sp)
-            }
-            ToolsCard(theme) {
-                ToolsEntryRow(theme, "听屿音效", "声境、AI 调音与十段均衡", onClick = onOpenEffects)
-            }
-            ToolsCard(theme) {
-                val usbSubtitle = when {
-                    usbSnapshot.interfaceClaimed && usbSnapshot.bitPerfectActive ->
-                        "USB 独占 · Bit-Perfect 直通中 (${usbSnapshot.deviceName})"
-                    usbSnapshot.interfaceClaimed ->
-                        "USB 独占 · 音效增强 (${usbSnapshot.deviceName})"
-                    usbSnapshot.deviceConnected ->
-                        "已连接 ${usbSnapshot.deviceName} · 当前：${usbSnapshot.outputMode.label}"
-                    else ->
-                        "USB DAC 独占驱动、Bit-Perfect 直通与 Hi-Fi Pro（当前：${usbSnapshot.outputMode.label}）"
+            Spacer(Modifier.height(4.dp))
+        }
+
+        if (quality.canSwitchSources) {
+            val activeKey = quality.activeChoiceKey.ifBlank { "auto" }
+            val hasSelectionChange = pendingChoiceKey.isNotBlank() && (pendingChoiceKey != activeKey || pendingChoiceKey != "auto")
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .border(0.5.dp, theme.line)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (quality.switching) {
+                    Text("正在匹配并验证目标音源，原音频继续播放…", color = theme.muted, fontSize = 12.sp)
+                } else if (quality.error.isNotBlank()) {
+                    Text(quality.error, color = theme.danger, fontSize = 12.sp)
+                } else if (quality.notice.isNotBlank()) {
+                    Text(quality.notice, color = theme.accent, fontSize = 12.sp)
                 }
-                ToolsEntryRow(theme, "USB 音频输出", usbSubtitle, onClick = onOpenUsbAudio)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (quality.switching || !hasSelectionChange) theme.card else theme.accent.copy(alpha = 0.16f)
+                        )
+                        .border(
+                            1.dp,
+                            if (quality.switching || !hasSelectionChange) theme.line else theme.accent,
+                            RoundedCornerShape(12.dp),
+                        )
+                        .clickable(enabled = !quality.switching && hasSelectionChange) { onConfirm() }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (quality.switching) "正在切换…" else "确认切换",
+                        color = if (quality.switching || !hasSelectionChange) theme.muted else theme.accent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
-            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun SourceChoiceCard(
+    title: String,
+    subtitle: String,
+    badge: String,
+    selected: Boolean,
+    enabled: Boolean,
+    theme: ToolsTheme,
+    onClick: () -> Unit,
+) {
+    val bg = if (selected) theme.accent.copy(alpha = 0.14f) else theme.card
+    val stroke = if (selected) theme.accent else theme.line
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(if (selected) 1.2.dp else 0.75.dp, stroke, RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                title,
+                color = if (selected) theme.accent else theme.text,
+                fontSize = 13.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (badge.isNotBlank()) {
+                Text(
+                    badge,
+                    color = if (badge == "当前播放" || badge == "当前策略") theme.accent else theme.muted,
+                    fontSize = 10.5.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(theme.line.copy(alpha = 0.25f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            if (selected) {
+                CheckGlyph(theme.accent, Modifier.size(14.dp))
+            }
+        }
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                subtitle,
+                color = theme.muted,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -529,6 +855,9 @@ fun MinimalEffectsSheet(
     onClose: () -> Unit,
     initialShowPromoDialog: Boolean = false,
     onPromoDialogConsumed: () -> Unit = {},
+    onOpenEntitlements: (Boolean) -> Unit = {},
+    initialShowAiTuner: Boolean = false,
+    onAiTunerConsumed: () -> Unit = {},
 ) {
     val theme = toolsTheme(light)
     val effects = tools.effects
@@ -540,12 +869,18 @@ fun MinimalEffectsSheet(
     var draggingIntensity by remember { mutableStateOf(false) }
     var localIntensity by remember { mutableFloatStateOf(effects.activeIntensity) }
     var showProControls by remember { mutableStateOf(false) }
-    var showAiTuner by remember { mutableStateOf(false) }
+    var showAiTuner by remember { mutableStateOf(initialShowAiTuner) }
     var showOfficialDetail by remember { mutableStateOf(false) }
     var showUserRecipes by remember { mutableStateOf(false) }
     var showPromoDialog by remember { mutableStateOf(initialShowPromoDialog) }
     LaunchedEffect(Unit) {
         actions.send("effectsPromoRefresh", 0.0)
+    }
+    LaunchedEffect(initialShowAiTuner) {
+        if (initialShowAiTuner) {
+            showAiTuner = true
+            onAiTunerConsumed()
+        }
     }
     LaunchedEffect(initialShowPromoDialog) {
         if (initialShowPromoDialog) {
@@ -728,7 +1063,10 @@ fun MinimalEffectsSheet(
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
-                                    ) { actions.send("effectsStyleMode", modeIdx.toDouble()) }
+                                    ) {
+                                        if (modeKey == "vivid" && !effects.pro.isPro && !effects.pro.isInternalTester) onOpenEntitlements(false)
+                                        else actions.send("effectsStyleMode", modeIdx.toDouble())
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Text(
@@ -1113,6 +1451,7 @@ fun MinimalEffectsSheet(
                 expanded = showAiTuner,
                 onToggleExpand = { showAiTuner = !showAiTuner },
                 actions = actions,
+                onOpenEntitlements = { onOpenEntitlements(true) },
             )
 
             // 5. 听屿音效 Pro（固定第 5 位，默认收起）。
@@ -1120,6 +1459,7 @@ fun MinimalEffectsSheet(
                 theme = theme,
                 pro = effects.pro,
                 actions = actions,
+                onOpenEntitlements = { onOpenEntitlements(false) },
             )
 
             // 6. 专业调音（固定第 6 位，默认收起）。
@@ -1383,27 +1723,39 @@ private fun EffectParamSlider(
         }
         Spacer(Modifier.height(6.dp))
         val fraction = if (index < 0) value.coerceIn(0f, 1f) else effectValueToNorm(index, value)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val edgeInsetPx = with(density) { 8.dp.toPx() }
         androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .height(22.dp)
-                .pointerInput(index) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset -> onDragStart(); onChangeNorm((offset.x / size.width).coerceIn(0f, 1f)) },
-                        onDragEnd = { onDragEnd() },
-                        onDragCancel = { onDragEnd() },
-                    ) { change, _ ->
-                        change.consume()
-                        onChangeNorm((change.position.x / size.width).coerceIn(0f, 1f))
+                .height(38.dp)
+                .horizontalSettingSliderGesture(
+                    key = index,
+                    enabled = true,
+                    min = 0f,
+                    max = 1f,
+                    step = 0f,
+                    edgeInsetPx = edgeInsetPx,
+                    currentValue = fraction,
+                    onDragStateChange = { active -> if (active) onDragStart() else onDragEnd() },
+                    onDraftChange = onChangeNorm,
+                    onCommit = onChangeNorm,
+                    onCancel = onChangeNorm,
+                )
+                .semantics {
+                    contentDescription = label
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress { target ->
+                        onChangeNorm(target.coerceIn(0f, 1f))
+                        onDragEnd()
+                        true
                     }
-                }
-                .pointerInput(index) {
-                    detectTapGestures { offset -> onChangeNorm((offset.x / size.width).coerceIn(0f, 1f)) }
-                }
-                .semantics { contentDescription = label },
+                },
         ) {
-            val trackWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
-            val thumbPx = with(androidx.compose.ui.platform.LocalDensity.current) { 15.dp.toPx() }
+            val trackWidthPx = with(density) { maxWidth.toPx() }
+            val thumbSize = if (dragging) 18.dp else 15.dp
+            val thumbPx = with(density) { thumbSize.toPx() }
+            val activeAccent = dragging || fraction > 0.001f && index != 6 && index != 0 && index != 1
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1413,9 +1765,16 @@ private fun EffectParamSlider(
             )
             Box(
                 Modifier
-                    .size(15.dp)
-                    .offset { IntOffset(((fraction * (trackWidthPx - thumbPx)).roundToInt()), 0) }
-                    .background(if (dragging || fraction > 0.001f && index != 6 && index != 0 && index != 1) theme.accent else theme.text.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .height(4.dp)
+                    .background(theme.accent.copy(alpha = if (activeAccent) 0.85f else 0.35f), RoundedCornerShape(999.dp))
+                    .align(Alignment.CenterStart),
+            )
+            Box(
+                Modifier
+                    .size(thumbSize)
+                    .offset { IntOffset(((fraction * (trackWidthPx - thumbPx).coerceAtLeast(0f)).roundToInt()), 0) }
+                    .background(if (activeAccent) theme.accent else theme.text.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
                     .align(Alignment.CenterStart),
             )
         }
@@ -1726,6 +2085,7 @@ private fun AiTunerStudioBlock(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     actions: MinimalToolActions,
+    onOpenEntitlements: () -> Unit,
 ) {
     val feelingPresets = ai.simplePresets.ifEmpty { DEFAULT_AI_FEELINGS }
     val selectedFeelingIds = remember { mutableStateListOf<String>() }
@@ -1943,12 +2303,16 @@ private fun AiTunerStudioBlock(
             }
 
             Text(
-                if (ai.cloudAvailable) "点击「生成音效」将消耗 1 次 AI 额度（当前剩余 ${ai.aiCallsRemaining} 次）；点击预选卡片不扣次数。"
-                else "当前剩余 AI 额度 ${ai.aiCallsRemaining} 次，需有效 Pro 或测试额度后方可使用 AI 生成。",
+                when {
+                    ai.aiCallsRemaining < 0 -> "正在确认当前可用 AI 额度，请稍候；点击预选卡片不扣次数。"
+                    ai.cloudAvailable -> "点击「生成音效」将消耗 1 次 AI 额度（当前可用 ${ai.aiCallsRemaining} 次）；点击预选卡片不扣次数。"
+                    else -> "当前可用 AI 额度 ${ai.aiCallsRemaining} 次，需有效 Pro 或测试额度后方可使用 AI 生成。"
+                },
                 color = theme.muted,
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
             )
+            TextButton(onClick = onOpenEntitlements) { Text("权益与兑换", color = theme.accent) }
         } else {
             // 连续创作状态（已生成配方后的渐进式界面）
             // 1. 当前生成的音效名称与简短说明
@@ -2180,14 +2544,18 @@ private fun AiTunerStudioBlock(
                     )
                 }
                 Text(
-                    if (ai.cloudAvailable) "点击「继续调音」消耗 1 次 AI 额度（剩余 ${ai.aiCallsRemaining} 次）；选择建议不扣次数。"
-                    else "当前剩余 AI 额度 ${ai.aiCallsRemaining} 次，需有效 Pro 或测试额度后方可继续云端微调。",
+                    when {
+                        ai.aiCallsRemaining < 0 -> "正在确认当前可用 AI 额度，请稍候；选择建议不扣次数。"
+                        ai.cloudAvailable -> "点击「继续调音」消耗 1 次 AI 额度（当前可用 ${ai.aiCallsRemaining} 次）；选择建议不扣次数。"
+                        else -> "当前可用 AI 额度 ${ai.aiCallsRemaining} 次，需有效 Pro 或测试额度后方可继续云端微调。"
+                    },
                     color = theme.muted,
                     fontSize = 10.5.sp,
                 )
             }
 
             // 7. 撤销、恢复、保存配方及重新开始入口
+            TextButton(onClick = onOpenEntitlements) { Text("权益与兑换", color = theme.accent) }
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2302,237 +2670,29 @@ private fun ProEntitlementCard(
     theme: ToolsTheme,
     pro: MinimalProEntitlementState,
     actions: MinimalToolActions,
+    onOpenEntitlements: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var cardInput by remember { mutableStateOf("") }
-    var recoverMode by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
-
     Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(theme.card)
-            .border(1.dp, if (expanded) theme.accent.copy(alpha = 0.45f) else theme.line, RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(theme.card)
+            .border(1.dp, theme.line, RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { expanded = !expanded },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (pro.isPro) "听屿音效 Pro · 已激活" else "听屿音效 Pro · 未激活",
-                color = theme.text,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(theme.accent.copy(alpha = 0.14f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    "剩余 AI ${pro.aiCallsRemaining} 次",
-                    color = theme.accent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Text(if (expanded) "收起 ▲" else "管理 ▼", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        }
-
-        val expiryLabel = when {
-            !pro.isPro -> "兑换卡密或参与限免活动，即可解锁官方声境鲜明模式与云端 AI 调音权益。"
-            pro.entitlementSource == "promo_trial" -> {
-                val promoEnd = if (pro.promoExpiresAt > 0L) pro.promoExpiresAt else pro.proExpiresAt
-                val dateText = if (promoEnd > 0L) {
-                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(promoEnd))
-                } else "活动期间"
-                "限免体验生效中 · 有效期至 $dateText（含官方鲜明声境与赠送 AI 调音，到期后已保存配方永久免费）。"
-            }
-            pro.isLifetime -> "永久 Pro 权益生效中，含官方声境鲜明模式与声境工坊预留权益。"
-            pro.proExpiresAt > 0L -> "有效期至 ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(pro.proExpiresAt))}，含官方声境鲜明模式与声境工坊预留权益。"
-            else -> "Pro 权益生效中，含官方声境鲜明模式与声境工坊预留权益。"
-        }
-        Text(expiryLabel, color = theme.muted, fontSize = 11.5.sp, lineHeight = 16.sp)
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                value = cardInput,
-                onValueChange = { cardInput = it.take(40) },
-                placeholder = {
-                    Text(
-                        if (recoverMode) "输入换机恢复码（TYR-...）" else "输入 Pro 测试卡密（TYP-...）",
-                        fontSize = 11.5.sp,
-                        color = theme.muted,
-                    )
-                },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = theme.accent,
-                    unfocusedBorderColor = theme.line,
-                    focusedTextColor = theme.text,
-                    unfocusedTextColor = theme.text,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(theme.accent.copy(alpha = 0.16f))
-                        .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            if (pro.busy) return@clickable
-                            actions.sendText(if (recoverMode) "effectsProRecover" else "effectsProRedeem", cardInput.trim())
-                            cardInput = ""
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        when {
-                            pro.busy -> "处理中..."
-                            recoverMode -> "恢复授权"
-                            else -> "立即兑换 / 续期"
-                        },
-                        color = theme.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(theme.card)
-                        .border(1.dp, theme.line, RoundedCornerShape(9.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { recoverMode = !recoverMode }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (recoverMode) "切回兑换" else "换机恢复", color = theme.muted, fontSize = 11.5.sp)
-                }
-            }
-
-            if (pro.hasBoundDevice) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { actions.send("effectsProRefresh", 0.0) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) { Text("刷新权益", color = theme.text, fontSize = 11.sp) }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { actions.send("effectsProResetRecovery", 0.0) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) { Text("重置恢复码", color = theme.text, fontSize = 11.sp) }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, theme.line, RoundedCornerShape(999.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { actions.send("effectsProUnbind", 0.0) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) { Text("解绑当前设备", color = theme.muted, fontSize = 11.sp) }
-                }
-            }
-
-            if (pro.error.isNotEmpty()) {
-                Text(pro.error, color = Color(0xFFE5534B), fontSize = 11.sp)
-            } else if (pro.notice.isNotEmpty()) {
-                Text(pro.notice, color = theme.accent, fontSize = 11.sp, lineHeight = 15.sp)
-            }
-            if (pro.recoveryCode.isNotEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(theme.accent.copy(alpha = 0.09f))
-                        .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        "换机恢复码（仅显示一次，请妥善保存）",
-                        color = theme.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        pro.recoveryCode,
-                        color = theme.text,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(theme.accent.copy(alpha = 0.16f))
-                                .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    clipboard.setText(AnnotatedString(pro.recoveryCode))
-                                    actions.send("effectsProDismissRecovery", 0.0)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) { Text("复制并隐藏", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .border(1.dp, theme.line, RoundedCornerShape(999.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { actions.send("effectsProDismissRecovery", 0.0) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) { Text("我已保存，隐藏", color = theme.muted, fontSize = 11.sp) }
-                    }
-                }
-            }
-            }
+        Text("听屿音效 Pro", color = theme.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (pro.isPro) "官方声境鲜明模式已解锁" else "解锁官方声境鲜明模式和云端 AI 调音",
+            color = theme.muted, fontSize = 12.sp)
+        TextButton(onClick = onOpenEntitlements) { Text("权益与兑换", color = theme.accent) }
+        if (pro.recoveryCode.isNotBlank()) {
+            Text("请保存活动账户换机恢复码", color = theme.muted, fontSize = 12.sp)
+            Text(pro.recoveryCode, color = theme.text, fontSize = 14.sp)
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(pro.recoveryCode))
+                actions.send("effectsProDismissRecovery", 0.0)
+            }) { Text("复制恢复码", color = theme.accent) }
         }
     }
 }
+
 
 @Composable
 private fun PromoCampaignDialog(

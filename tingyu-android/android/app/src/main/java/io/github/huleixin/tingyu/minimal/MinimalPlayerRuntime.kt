@@ -49,6 +49,7 @@ data class MinimalControls(
     val qualityLevel: String = "",
     /** 无损标签的真实格式文案（APE/WAV/DSD/ALAC 不冒充 FLAC）；FLAC 为空。 */
     val qualityLabelOverride: String = "",
+    val sourceLabel: String = "",
     /** Catalog-only audio versions; never used to claim the current stream quality. */
     val catalogVersions: String = "",
     /** 队列抽屉正在打开：`true` 时 JS 会持续把快照推过来。 */
@@ -104,6 +105,7 @@ data class MinimalArtwork(
     val bitmap: android.graphics.Bitmap? = null,
     val colors: CoverColors? = null,
     val settled: Boolean = false,
+    val requestedEdge: Int = 0,
 )
 
 /**
@@ -132,6 +134,7 @@ data class MinimalBridgeFrame(
     val qualityLevel: String = "",
     /** 无损标签的真实格式文案（APE/WAV/DSD/ALAC 不冒充 FLAC）；FLAC 为空。 */
     val qualityLabelOverride: String = "",
+    val sourceLabel: String = "",
     /** Catalog-only versions; never evidence for the current stream quality. */
     val catalogVersions: String = "",
     val qualityGold: Boolean = false,
@@ -172,6 +175,7 @@ data class MinimalBridgeFrame(
                 quality = value.optString("quality", "").take(40),
                 qualityLevel = value.optString("qualityLevel", "").take(16),
                 qualityLabelOverride = value.optString("qualityLabelOverride", "").take(40),
+                sourceLabel = value.optString("sourceLabel", "").take(120),
                 catalogVersions = value.optString("catalogVersions", "").take(80),
                 qualityGold = value.optBoolean("qualityGold", false),
                 qualityMode = value.optString("qualityMode", "").take(40),
@@ -210,7 +214,7 @@ data class MinimalBridgeFrame(
             )
         }
 
-        private val MODES = setOf("off", "all", "one", "shuffle")
+        private val MODES = setOf("off", "all", "one", "shuffle", "heart")
     }
 }
 
@@ -250,9 +254,15 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
     private val lyricsIo = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "minimal-player-lyrics").apply { isDaemon = true }
     }
-    private val artworkIo = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "minimal-player-artwork").apply { isDaemon = true }
-    }
+    private val lyricProjection = MinimalLyricsProjection()
+    // One running decode + one latest demand; rapid skipping must not build a queue of original covers.
+    private val artworkIo = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
+        java.util.concurrent.ThreadFactory { r -> Thread(r, "minimal-player-artwork").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
+    private var displayedEdge = 0
     private val store = UnifiedLyricsStore.get(appContext)
     private val revisionCounter = AtomicInteger(0)
 
@@ -306,7 +316,7 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
         if (version < current.version) return // 过期包：队列已经更新过，丢弃。
         val key = value.optString("k", "")
         val index = value.optInt("i", -1)
-        val mode = value.optString("mode", "").takeIf { it in setOf("off", "all", "one", "shuffle") }
+        val mode = value.optString("mode", "").takeIf { it in setOf("off", "all", "one", "shuffle", "heart") }
         val resolvedIndex = when {
             index in current.items.indices && current.items[index].songKey == key -> index
             key.isNotEmpty() -> current.items.indexOfFirst { it.songKey == key }.takeIf { it >= 0 } ?: -1
@@ -554,6 +564,7 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
             quality = bridge?.quality ?: "",
             qualityLevel = bridge?.qualityLevel ?: "",
             qualityLabelOverride = bridge?.qualityLabelOverride ?: "",
+            sourceLabel = bridge?.sourceLabel ?: "",
             catalogVersions = bridge?.catalogVersions ?: "",
             qualityGold = bridge?.qualityGold == true,
             qualityMode = bridge?.qualityMode ?: "",
@@ -611,13 +622,13 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
     }
 
     /**
-     * 从交付点取 rows。读取会碰磁盘（首次未命中），所以放在单线程后台执行；
-     * 结果回到主线程时再比一次 (songKey, epoch)，旧歌的结果一律丢弃。
+     * 在后台读取和解析交付点的 rows；主线程仅校验身份并发布。
      */
     fun requestLyrics(songKey: String, epoch: String, force: Boolean) {
         if (songKey.isEmpty()) return
         val token = ++lyricRequestToken
         lyricsIo.execute {
+            if (token != lyricRequestToken) return@execute
             val rows = try {
                 RearNativeLyricLines.rowsJson(appContext, songKey)
             } catch (_: Throwable) {
@@ -628,17 +639,19 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
             } catch (_: Throwable) {
                 ""
             }
-            main.post { applyLyrics(token, songKey, epoch, rows, version, force) }
+            if (token != lyricRequestToken) return@execute
+            val parsed = lyricProjection.resolve(rows, songKey, epoch, version)
+            main.post { applyLyrics(token, parsed, force) }
         }
     }
 
-    private fun applyLyrics(token: Int, songKey: String, epoch: String, rows: String?, version: String, force: Boolean) {
+    private fun applyLyrics(token: Int, parsed: MinimalLyrics, force: Boolean) {
         if (token != lyricRequestToken) return
         val current = _state.value
+        val songKey = parsed.songKey
+        val epoch = parsed.epoch
         if (current.playback.track.key != songKey || current.playback.epoch != epoch) return
-        val parsed = MinimalLyrics.fromRows(rows, songKey, epoch, version)
-        val settled = parsed.status == MinimalLyricsStatus.READY || parsed.status == MinimalLyricsStatus.NONE
-        if (!force && settled && parsed.version == current.lyrics.version && parsed.status == current.lyrics.status) return
+        if (!force && parsed === current.lyrics) return
         _state.value = current.copy(lyrics = parsed, revision = revisionCounter.incrementAndGet().toLong())
         if (parsed.status == MinimalLyricsStatus.LOADING) {
             scheduleLyricRetry(songKey, epoch)
@@ -661,67 +674,69 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
      * 阻塞读放在后台线程（仓库内部是内存 LRU + 磁盘 + 受控下载），解码完再回主线程发布 ——
      * 封面页的交叉淡化要的正是"图已经在了"这个时刻。
      */
+    fun coverDisplayBucket(edge: Int): Int =
+        if (edge <= 0) 0 else ((edge.coerceAtMost(2048) + 63) / 64 * 64).coerceAtLeast(128)
+
+    fun setCoverDisplayEdge(edge: Int) {
+        val next = coverDisplayBucket(edge)
+        if (displayedEdge == next) return
+        val old = displayedEdge
+        displayedEdge = next
+        if (next <= old || next <= 256) return
+        val t = _state.value.playback.track
+        if (t.key.isNotEmpty()) requestArtwork(t.key, t.artwork)
+    }
+
     fun requestArtwork(songKey: String, url: String) {
+        val wanted = maxOf(256, displayedEdge)
+        val previous = _artwork.value
+        val sameSong = previous.songKey == songKey
+        if (sameSong && previous.url == url && previous.settled &&
+            previous.requestedEdge >= wanted && previous.bitmap != null) return
         val token = ++artworkRequestToken
         if (songKey.isEmpty()) {
             _artwork.value = MinimalArtwork(settled = true)
             return
         }
-        val previous = _artwork.value
-        // 同一首歌、同一张图：已经有结论就不重复读（列表滚动或状态刷新会反复经过这里）。
-        if (previous.songKey == songKey && previous.url == url && previous.settled) return
+        if (!sameSong) _artwork.value = MinimalArtwork(songKey = songKey, url = url)
         artworkIo.execute {
-            val bitmap = try {
-                loadArtworkBitmap(songKey, url)
-            } catch (_: Throwable) {
-                null
-            }
-            val colors = coverColorsOf(bitmap)
+            if (token != artworkRequestToken) return@execute
+            val startedAt = SystemClock.elapsedRealtime()
+            val result = runCatching {
+                io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(appContext)
+                    .load(songKey, url, true, wanted)
+            }.getOrNull()
+            val bitmap = result?.bitmap
+            if (token != artworkRequestToken) return@execute
+            val colors = if (sameSong && previous.url == url && previous.colors != null) previous.colors
+                else coverColorsOf(bitmap)
             main.post {
-                if (token != artworkRequestToken) return@post
-                if (_state.value.playback.track.key != songKey) return@post
-                _artwork.value = MinimalArtwork(
-                    songKey = songKey,
-                    url = url,
-                    bitmap = bitmap,
-                    colors = colors,
-                    settled = true,
+                val live = _state.value.playback.track
+                if (token != artworkRequestToken || live.key != songKey || live.artwork != url) return@post
+                // Keep a valid preview for this song on a weak network. Never carry one across identities.
+                val preview = result?.status == io.github.huleixin.tingyu.playback.NativeArtworkRepository.Status.PREVIEW
+                val keep = sameSong && previous.bitmap != null && (bitmap == null ||
+                    ((previous.url == url || preview) && maxOf(previous.bitmap.width, previous.bitmap.height) > maxOf(bitmap.width, bitmap.height)))
+                _artwork.value = if (keep) previous else MinimalArtwork(
+                    songKey = songKey, url = url, bitmap = bitmap, colors = colors,
+                    settled = true, requestedEdge = if (preview) 0 else wanted,
                 )
-            }
-        }
-    }
-
-    private fun loadArtworkBitmap(songKey: String, url: String): android.graphics.Bitmap? {
-        if (url.isBlank()) return null
-        val lower = url.lowercase(java.util.Locale.US)
-        if (lower.startsWith("http://") || lower.startsWith("https://")) {
-            return io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(appContext)
-                .load(songKey, url)?.bitmap
-        }
-        // 本地曲库封面由 WebView 侧统一解析成 data:image/jpeg;base64 后过桥：
-        // blob: 和 /__folia_cover/ 都只在 WebView 内有效，原生读不到（那种封面过去一律占位图）。
-        if (lower.startsWith("data:image/") && ";base64," in lower) {
-            return try {
-                val bytes = android.util.Base64.decode(
-                    url.substring(url.indexOf(',') + 1), android.util.Base64.DEFAULT
-                )
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (_: Throwable) {
-                null
-            }
-        }
-        // 本地曲库的封面是 content:// 或 file://；仓库只走网络，这里直接解码。
-        // blob: 是 WebView 内部的临时 URL，原生读不到 —— 那种封面会显示占位图。
-        if (lower.startsWith("content://") || lower.startsWith("file://")) {
-            return try {
-                appContext.contentResolver.openInputStream(android.net.Uri.parse(url))?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream)
+                if (wanted >= 512 && (keep || preview || previous.bitmap !== bitmap)) {
+                    io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("perf", "info", "cover-display",
+                        JSONObject().put("scene","player").put("source", when {
+                            url.startsWith("https:") || url.startsWith("http:") -> "remote"
+                            url.startsWith("content:") || url.startsWith("file:") -> "local"
+                            url.startsWith("data:") -> "inline"
+                            else -> "other"
+                        }).put("requestedEdge", wanted).put("sourceWidth", result?.sourceWidth ?: 0)
+                            .put("sourceHeight", result?.sourceHeight ?: 0).put("decodeWidth", result?.width ?: 0)
+                            .put("decodeHeight", result?.height ?: 0).put("cache", result?.cache ?: "none")
+                            .put("upgrade", when { keep -> "retained"; preview -> "preview"; bitmap == null -> "failed"; else -> "displayed" })
+                            .put("reason", result?.status?.name ?: "unavailable")
+                            .put("durationMs", SystemClock.elapsedRealtime() - startedAt))
                 }
-            } catch (_: Throwable) {
-                null
             }
         }
-        return null
     }
 
     /** 诊断：一眼看清这一页现在读到了什么，不返回歌词正文。 */
@@ -783,9 +798,14 @@ internal fun identitySafeTrack(
         ?: catalogTrack?.album?.takeIf { it.isNotBlank() }
         ?: ""
 
-    val artwork = catalogTrack?.artwork?.takeIf { it.isNotBlank() }
-        ?: (if (bridgeMatchesKey) bridge?.cover?.takeIf { it.isNotBlank() } else null)
-        ?: ""
+    val bridgeCover = if (bridgeMatchesKey) bridge?.cover?.takeIf { it.isNotBlank() } else null
+    // The native queue intentionally keeps its small artwork for notification/lookahead.
+    // Only an identity-matched app-private original is allowed to supersede it here.
+    val stagedPrefix = "content://${io.github.huleixin.tingyu.BuildConfig.APPLICATION_ID}.artwork/local/"
+    val staged = bridgeCover?.takeIf { it.length == stagedPrefix.length + 64 && it.startsWith(stagedPrefix)
+        && it.substring(stagedPrefix.length).all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    val artwork = staged ?: catalogTrack?.takeIf { it.songKey == key }?.artwork?.takeIf { it.isNotBlank() }
+        ?: bridgeCover ?: ""
 
     val nativeDuration = native.optLong("durationMs", 0L)
     val bridgeDuration = if (bridgeMatchesKey && (bridge?.durationSec ?: 0.0) > 0.0) {

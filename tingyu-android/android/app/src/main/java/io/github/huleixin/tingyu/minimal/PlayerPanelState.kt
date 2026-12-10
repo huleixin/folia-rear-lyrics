@@ -42,6 +42,11 @@ internal class PlayerPanelState(private val scope: CoroutineScope) {
         awaitingEntry = true
     }
 
+    /** Keep the prepared/dragged pose across the asynchronous route commit and detail visits. */
+    fun syncRoute(inPlayer: Boolean, pendingEntry: Boolean, retainedVisit: Boolean) {
+        if (!inPlayer && !pendingEntry && !retainedVisit) reset()
+    }
+
     fun open(reduced: Boolean) {
         if (!initialized) adopt(0f)
         if (classic && progress == 0f) animateClassic(opening = true, reduced = reduced)

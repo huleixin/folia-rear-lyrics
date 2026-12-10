@@ -1,7 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,12 +8,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -63,6 +62,36 @@ internal fun filterSettingsSectionsForDevice(
     }
 }
 
+internal fun settingsDetailKey(pageKey: String, lyricsMode: String?): String =
+    "$pageKey|${lyricsMode?.let { "lyrics:$it" } ?: "page"}"
+
+// Only the detail pane moves. Model revisions reuse its composition and destination state;
+// outgoing content must render its own page/mode snapshot until the transition finishes.
+@Composable
+internal fun PadSettingsDetail(
+    page: NativePage,
+    lyricsMode: String?,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.(NativePage, String?) -> Unit,
+) {
+    val back = LocalSettingsNavigationBack.current
+    val reduced = LocalLiquidReduced.current
+    val states = rememberSaveableStateHolder()
+    AnimatedContent(
+        targetState = page to lyricsMode,
+        modifier = modifier.fillMaxSize().clipToBounds(),
+        contentKey = { (detailPage, mode) -> settingsDetailKey(detailPage.key, mode) },
+        transitionSpec = { settingsPageTransform(back, reduced).using(null) },
+        label = "pad-settings-detail",
+    ) { (detailPage, mode) ->
+        states.SaveableStateProvider(settingsDetailKey(detailPage.key, mode)) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(detailPage.surfaceColors()))) {
+                content(detailPage, mode)
+            }
+        }
+    }
+}
+
 // Tablet master-detail settings: left global nav + middle full settings list + right live subpage detail.
 @Composable
 internal fun PadSettingsPage(
@@ -70,7 +99,9 @@ internal fun PadSettingsPage(
     modifier: Modifier,
     action: PageAction,
     activeAction: String = "",
-    detailContent: (@Composable () -> Unit)? = null,
+    detailPage: NativePage = page,
+    lyricsMode: String? = null,
+    detailContent: (@Composable BoxScope.(NativePage, String?) -> Unit)? = null,
 ) {
     val window = LocalPadWindow.current
     val palette = LocalInterfacePalette.current
@@ -128,15 +159,15 @@ internal fun PadSettingsPage(
                                 ) {
                                     PageIcon(
                                         SettingsGroupIcons[section.id] ?: "settings2",
-                                        palette.settingsGroup,
-                                        Modifier.size(15.dp),
+                                        palette.settingsAccentSurface.copy(alpha = 0.88f),
+                                        Modifier.size(16.dp),
                                     )
                                     Text(
                                         section.title,
                                         color = palette.settingsGroup,
-                                        fontSize = 12.sp,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        lineHeight = 16.sp,
+                                        lineHeight = 18.sp,
                                     )
                                 }
                             }
@@ -147,23 +178,24 @@ internal fun PadSettingsPage(
                                             Box(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 54.dp, end = 12.dp)
+                                                    .padding(start = NativePageDesign.SettingsRowTextInset.dp, end = 12.dp)
                                                     .height(0.8.dp)
-                                                    .background(palette.settingsDivider)
+                                                    .background(palette.controlDivider)
                                             )
                                         }
                                         val selected = activeAction.isNotBlank() && item.action == activeAction
-                                        val rowBg by animateColorAsState(
-                                            targetValue = if (selected) palette.settingsAccentSurface.copy(alpha = 0.14f) else Color.Transparent,
-                                            animationSpec = tween(durationMillis = 200),
-                                            label = "pad-settings-row-bg",
-                                        )
                                         val rowModifier = Modifier
                                             .padding(horizontal = 4.dp, vertical = 3.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(rowBg)
                                             .let { if (selected) it.testTag("pad-settings-row-selected") else it }
-                                        NativeSettingsRow(item, modifier = rowModifier, inset = 10.dp, selectedAccent = selected, action = action)
+                                        NativeSettingsRow(
+                                            item = item,
+                                            modifier = rowModifier,
+                                            inset = 10.dp,
+                                            selectedAccent = selected,
+                                            semanticIconContainer = true,
+                                            action = action,
+                                        )
                                     }
                                 }
                             } else if (section.text.isNotBlank()) {
@@ -190,17 +222,18 @@ internal fun PadSettingsPage(
                 .testTag("pad-settings-detail"),
             contentAlignment = Alignment.TopCenter,
         ) {
-            if (detailContent != null) {
-                detailContent()
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(surfaceBrush)
-                        .padding(top = topInset),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("从左侧选择设置项", color = PageMuted, fontSize = 14.sp)
+            PadSettingsDetail(detailPage, lyricsMode) { shown, mode ->
+                if (detailContent != null) {
+                    detailContent(shown, mode)
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = topInset),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("从左侧选择设置项", color = PageMuted, fontSize = 14.sp)
+                    }
                 }
             }
         }

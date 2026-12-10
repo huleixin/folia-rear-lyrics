@@ -33,6 +33,30 @@ data class TyPanelAction(
     val badge: String,
     /** 左侧缩略图（可选，如场景电台封面）。 */
     val image: String = "",
+    /** 行前轻量分隔线。 */
+    val dividerBefore: Boolean = false,
+    /** 是否展示右侧进入下级箭头。 */
+    val disclosure: Boolean = false,
+    val secondary: TyPanelSecondaryAction? = null,
+)
+
+data class TyPanelSecondaryAction(val id: String, val label: String)
+
+data class TyPanelCover(val image: String, val changeLabel: String, val resetLabel: String)
+
+data class TyPanelFormField(
+    val id: String,
+    val label: String,
+    val value: String,
+    val placeholder: String,
+    val multiline: Boolean,
+    val required: Boolean,
+)
+
+data class TyPanelFormSecondaryAction(
+    val id: String,
+    val label: String,
+    val icon: String,
 )
 
 data class TyPanelOption(val value: String, val label: String)
@@ -71,6 +95,9 @@ sealed interface TyPanelBlock {
         override val id: String,
         val label: String,
         val items: List<TyPanelAction>,
+        val compact: Boolean = false,
+        val separated: Boolean = false,
+        val layout: String = "",
     ) : TyPanelBlock
 
     /** 横向可滚动标签条（例如榜单平台切换）。 */
@@ -110,6 +137,7 @@ sealed interface TyPanelBlock {
         val hint: String,
         val value: Boolean,
         val disabled: Boolean,
+        val icon: String = "",
     ) : TyPanelBlock
 
     /** 文本输入（新建歌单、重命名）。确认时回传文本。 */
@@ -121,6 +149,16 @@ sealed interface TyPanelBlock {
         val confirmLabel: String,
         val multiline: Boolean,
         val danger: Boolean,
+    ) : TyPanelBlock
+
+    /** 统一多字段表单（共用一份表单状态与单个主提交按钮）。 */
+    data class Form(
+        override val id: String,
+        val fields: List<TyPanelFormField>,
+        val submitLabel: String,
+        val danger: Boolean,
+        val secondaryAction: TyPanelFormSecondaryAction? = null,
+        val cover: TyPanelCover? = null,
     ) : TyPanelBlock
 
     /** 二次确认（删除歌单、移出歌曲）。 */
@@ -168,10 +206,15 @@ data class TyPanel(
     val anchor: TyPanelAnchor,
     val blocks: List<TyPanelBlock>,
     val headerAction: TyPanelHeaderAction? = null,
+    val image: String = "",
+    val dragHandle: Boolean = false,
+    val selectionPage: NativeSelectionPage? = null,
+    val navigationKey: String = "",
+    val backAction: String = "",
 ) {
     companion object {
-        private val BLOCK_KINDS = setOf("actions", "tabs", "cards", "select", "toggle", "input", "confirm", "note")
-        private val PANEL_KINDS = setOf("sheet", "dialog", "menu")
+        private val BLOCK_KINDS = setOf("actions", "tabs", "cards", "select", "toggle", "input", "form", "confirm", "note")
+        private val PANEL_KINDS = setOf("sheet", "dialog", "menu", "page")
 
         /** 单包上限：面板是短列表，超过这个量级说明发错了东西。 */
         private const val MAX_PACKET = 200_000
@@ -180,7 +223,7 @@ data class TyPanel(
         private const val MAX_OPTIONS = 200
 
         fun parse(value: JSONObject): TyPanel {
-            require(value.toString().length <= MAX_PACKET) { "Panel packet too large" }
+            require(value.toString().length <= (if (value.optString("kind") == "page") 1_500_000 else MAX_PACKET)) { "Panel packet too large" }
             val id = value.optString("id").take(80)
             require(id.isNotEmpty()) { "Panel id required" }
             val session = value.optString("session")
@@ -198,6 +241,7 @@ data class TyPanel(
                     "actions" -> TyPanelBlock.Actions(
                         blockId, block.optString("label").take(160),
                         block.optJSONArray("items").actions(),
+                        block.optBoolean("compact"), block.optBoolean("separated"), block.optString("layout"),
                     )
                     "tabs" -> TyPanelBlock.Tabs(
                         blockId,
@@ -221,7 +265,7 @@ data class TyPanel(
                     )
                     "toggle" -> TyPanelBlock.Toggle(
                         blockId, block.optString("label").take(160), block.optString("hint").take(400),
-                        block.optBoolean("value"), block.optBoolean("disabled"),
+                        block.optBoolean("value"), block.optBoolean("disabled"), block.optString("icon").take(80),
                     )
                     "input" -> TyPanelBlock.Input(
                         blockId, block.optString("label").take(160), block.optString("value").take(2000),
@@ -229,6 +273,27 @@ data class TyPanel(
                         block.optString("confirmLabel").take(40).ifEmpty { "确定" },
                         block.optBoolean("multiline"), block.optString("tone") == "danger",
                     )
+                    "form" -> {
+                        val fields = block.optJSONArray("fields").formFields()
+                        val secObj = block.optJSONObject("secondaryAction")
+                        val secondary = secObj?.optString("id")?.take(80)?.takeIf { it.isNotEmpty() }?.let { secId ->
+                            TyPanelFormSecondaryAction(
+                                id = secId,
+                                label = secObj.optString("label").take(100),
+                                icon = secObj.optString("icon").take(60),
+                            )
+                        }
+                        TyPanelBlock.Form(
+                            id = blockId,
+                            fields = fields,
+                            submitLabel = block.optString("submitLabel").take(40).ifEmpty { "确定" },
+                            danger = block.optString("tone") == "danger",
+                            secondaryAction = secondary,
+                            cover = block.optJSONObject("cover")?.let {
+                                TyPanelCover(it.optString("image").take(180_000), it.optString("changeLabel"), it.optString("resetLabel"))
+                            },
+                        )
+                    }
                     "confirm" -> TyPanelBlock.Confirm(
                         blockId, block.optString("label").take(160), block.optString("message").take(1000),
                         block.optString("confirmLabel").take(40).ifEmpty { "确定" },
@@ -271,8 +336,28 @@ data class TyPanel(
                 anchor = anchor,
                 blocks = blocks,
                 headerAction = headerAction,
+                image = value.optString("image").take(200_000),
+                dragHandle = value.optBoolean("dragHandle"),
+                selectionPage = value.optJSONObject("selectionPage")?.let(NativeSelectionPage::parse),
+                navigationKey = value.optString("navigationKey").take(120),
+                backAction = value.optString("backAction").take(120),
             )
         }
+
+        private fun JSONArray?.formFields(): List<TyPanelFormField> =
+            (0 until minOf(this?.length() ?: 0, 12)).mapNotNull { i ->
+                val o = this?.optJSONObject(i) ?: return@mapNotNull null
+                val fieldId = o.optString("id").take(80)
+                if (fieldId.isEmpty()) return@mapNotNull null
+                TyPanelFormField(
+                    id = fieldId,
+                    label = o.optString("label").take(160),
+                    value = o.optString("value").take(2000),
+                    placeholder = o.optString("placeholder").take(200),
+                    multiline = o.optBoolean("multiline"),
+                    required = o.optBoolean("required"),
+                )
+            }
 
         private fun f(o: JSONObject, key: String): Float =
             o.optDouble(key, 0.0).let { if (it.isFinite()) it.toFloat() else 0f }
@@ -313,7 +398,7 @@ data class TyPanel(
                 TyPanelOption(v, o.optString("label").take(300).ifEmpty { v })
             }
 
-        private fun JSONArray?.actions(): List<TyPanelAction> =
+        internal fun JSONArray?.actions(): List<TyPanelAction> =
             (0 until minOf(this?.length() ?: 0, MAX_ACTION_ROWS)).mapNotNull { i ->
                 val o = this?.optJSONObject(i) ?: return@mapNotNull null
                 val rowId = o.optString("id").take(120)
@@ -328,6 +413,13 @@ data class TyPanel(
                     selected = o.optBoolean("selected"),
                     badge = o.optString("badge").take(80),
                     image = o.optString("image").take(500),
+                    dividerBefore = o.optBoolean("dividerBefore"),
+                    disclosure = o.optBoolean("disclosure"),
+                    secondary = o.optJSONObject("secondary")?.let { secondary ->
+                        val id = secondary.optString("id").take(120)
+                        val label = secondary.optString("label").take(160)
+                        if (id.isNotBlank() && label.isNotBlank()) TyPanelSecondaryAction(id, label) else null
+                    },
                 )
             }
     }

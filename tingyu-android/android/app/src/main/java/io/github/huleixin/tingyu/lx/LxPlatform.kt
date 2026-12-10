@@ -19,7 +19,46 @@ object LxPlatform {
     )
     private val SOURCES = setOf("kw", "kg", "tx", "wy", "mg", "local")
 
-    val QUALITIES = arrayOf("128k", "320k", "flac", "flac24bit")
+    val STANDARD_QUALITIES = arrayOf("128k", "320k", "flac", "flac24bit")
+    val EXTENDED_QUALITIES = arrayOf("hires", "atmos", "atmos_plus", "master")
+    val EXTRA_PROTOCOL_QUALITIES = arrayOf("dolby", "atmos_master", "sky", "vivid", "jyeffect")
+    val QUALITIES = STANDARD_QUALITIES + EXTENDED_QUALITIES
+    val ALL_QUALITIES = QUALITIES + EXTRA_PROTOCOL_QUALITIES
+
+    private val ALIASES = mapOf(
+        "128k" to "128k",
+        "320k" to "320k",
+        "flac" to "flac",
+        "flac24bit" to "flac24bit",
+        "flac_24bit" to "flac24bit",
+        "flac24" to "flac24bit",
+        "hires" to "hires",
+        "hi-res" to "hires",
+        "hi_res" to "hires",
+        "atmos" to "atmos",
+        "atmos_plus" to "atmos_plus",
+        "atmos2" to "atmos_plus",
+        "atmos_2" to "atmos_plus",
+        "master" to "master",
+        "dolby" to "dolby",
+        "atmos_master" to "atmos_master",
+        "sky" to "sky",
+        "vivid" to "vivid",
+        "jyeffect" to "jyeffect",
+    )
+
+    private val STEREO_ORDER = listOf("128k", "320k", "flac", "flac24bit", "hires", "master")
+    private val STEREO_DOWNGRADE_TAIL = listOf("hires", "flac24bit", "flac", "320k", "128k")
+
+    fun canonicalQuality(raw: String?): String? {
+        if (raw == null) return null
+        return ALIASES[raw.trim().lowercase(java.util.Locale.ROOT)]
+    }
+
+    fun isSpatialQuality(quality: String?): Boolean = when (quality) {
+        "atmos", "atmos_plus", "dolby", "atmos_master", "sky", "vivid" -> true
+        else -> false
+    }
 
     /** providerId → 洛雪平台 key。不认识就返回 null，绝不猜一个。 */
     fun sourceFor(providerId: String?): String? {
@@ -31,20 +70,110 @@ object LxPlatform {
         return PROVIDER_TO_SOURCE[value]
     }
 
+    private fun candidateChain(preference: String?, autoDowngrade: Boolean, skipSpatial: Boolean): List<String> = when (preference ?: "high") {
+        "atmos_plus", "atmos_master" -> {
+            val primary = if (preference == "atmos_master") listOf("atmos_master", "atmos_plus") else listOf("atmos_plus")
+            if (skipSpatial) {
+                if (autoDowngrade) STEREO_DOWNGRADE_TAIL else emptyList()
+            } else if (autoDowngrade) {
+                primary + listOf("atmos", "dolby") + STEREO_DOWNGRADE_TAIL
+            } else {
+                primary
+            }
+        }
+        "atmos", "dolby", "sky", "vivid" -> {
+            val primary = listOf(preference!!)
+            val alt = when (preference) {
+                "dolby" -> listOf("atmos")
+                "atmos" -> listOf("dolby")
+                else -> listOf("atmos", "dolby")
+            }
+            if (skipSpatial) {
+                if (autoDowngrade) STEREO_DOWNGRADE_TAIL else emptyList()
+            } else if (autoDowngrade) {
+                primary + alt + STEREO_DOWNGRADE_TAIL
+            } else {
+                primary
+            }
+        }
+        "jyeffect" -> if (autoDowngrade) listOf("jyeffect") + STEREO_DOWNGRADE_TAIL else listOf("jyeffect")
+        else -> {
+            val target = when (preference ?: "high") {
+                "standard" -> "128k"
+                "high" -> "320k"
+                "lossless" -> "flac"
+                "flac24bit" -> "flac24bit"
+                "hires" -> "hires"
+                "master" -> "master"
+                else -> "320k"
+            }
+            if (!autoDowngrade) listOf(target)
+            else STEREO_ORDER.subList(0, STEREO_ORDER.indexOf(target) + 1).reversed()
+        }
+    }
+
+    /** Compute eligible LX quality attempts preserving spatial/stereo orthogonality and autoDowngrade policy. */
+    @JvmOverloads
+    fun attemptsFor(
+        preference: String?,
+        supported: List<String>,
+        autoDowngrade: Boolean = true,
+        skipSpatial: Boolean = false,
+    ): List<String> {
+        val canonicalSupported = supported.mapNotNull { canonicalQuality(it) }.toSet()
+        val seen = LinkedHashSet<String>()
+        candidateChain(preference, autoDowngrade, skipSpatial).forEach { candidate ->
+            if (canonicalSupported.contains(candidate)) seen.add(candidate)
+        }
+        return seen.toList()
+    }
+
+    /** Map canonical LX quality to the exact wire string declared by this script platform. */
+    fun wireTypeFor(canonical: String, wireMap: Map<String, String>?): String {
+        return wireMap?.get(canonical) ?: canonical
+    }
+
+    /** Next lower preference tier when an LX stream fails Media3 decode or upstream playback (only when autoDowngrade is enabled). */
+    fun nextDowngradePreference(preference: String?, supported: List<String>, skipSpatial: Boolean): String {
+        val currentAttempts = attemptsFor(preference, supported, autoDowngrade = true, skipSpatial = false)
+        if (currentAttempts.isEmpty()) return ""
+        val nextKey = if (skipSpatial && isSpatialQuality(currentAttempts.first())) {
+            attemptsFor(preference, supported, autoDowngrade = true, skipSpatial = true).firstOrNull()
+        } else {
+            currentAttempts.drop(1).firstOrNull()
+        } ?: return ""
+        return when (nextKey) {
+            "128k" -> "standard"
+            "320k" -> "high"
+            "flac" -> "lossless"
+            "flac24bit" -> "flac24bit"
+            "hires" -> "hires"
+            "master" -> "master"
+            "atmos" -> "atmos"
+            "atmos_plus" -> "atmos_plus"
+            else -> nextKey
+        }
+    }
+
     /** 偏好音质 → 脚本能给的档位，拿不到就往下降一档（与 chooseLxQuality 同规则）。 */
     fun qualityFor(preference: String?, supported: List<String>): String {
-        val target = listOf("standard", "high", "lossless", "hires").indexOf(preference ?: "high").let { if (it < 0) 1 else it }
-        for (i in target downTo 0) {
-            val candidate = QUALITIES[i]
-            if (supported.contains(candidate)) return candidate
-        }
-        return supported.firstOrNull { QUALITIES.contains(it) } ?: throw IllegalArgumentException("音源不支持任何可用音质")
+        val attempts = attemptsFor(preference, supported, autoDowngrade = true)
+        if (attempts.isNotEmpty()) return attempts.first()
+        return supported.firstOrNull { canonicalQuality(it) != null } ?: throw IllegalArgumentException("音源不支持任何可用音质")
     }
 
     /** 把脚本 inited 里声明的 sources 收敛成能力表：只要能取 musicUrl 的平台。 */
-    fun validateCapabilities(value: Any?): Map<String, List<String>> {
-        val result = LinkedHashMap<String, List<String>>()
-        val root = value as? JSONObject ?: return result
+    fun validateCapabilities(value: Any?): Map<String, List<String>> = validateCapabilitySnapshot(value).capabilities
+
+    data class CapabilitySnapshot(
+        val capabilities: Map<String, List<String>>,
+        val wireQualities: Map<String, Map<String, String>>,
+    )
+
+    fun validateCapabilitySnapshot(value: Any?): CapabilitySnapshot {
+        val capabilities = LinkedHashMap<String, List<String>>()
+        val wireQualities = LinkedHashMap<String, Map<String, String>>()
+        val root = value as? JSONObject ?: return CapabilitySnapshot(capabilities, wireQualities)
         val keys = root.keys()
         while (keys.hasNext()) {
             val key = keys.next()
@@ -56,16 +185,35 @@ object LxPlatform {
             for (i in 0 until actions.length()) if (actions.optString(i) == "musicUrl") hasMusicUrl = true
             if (!hasMusicUrl && !(key == "local" && (0 until actions.length()).any { actions.optString(it) in setOf("lyric", "pic") })) continue
             val declared = item.optJSONArray("qualitys")
-            val qualitys = ArrayList<String>()
+            val qualitySet = LinkedHashSet<String>()
+            val wire = LinkedHashMap<String, String>()
             if (declared != null) {
                 for (i in 0 until declared.length()) {
-                    val quality = declared.optString(i)
-                    if (QUALITIES.contains(quality) && !qualitys.contains(quality)) qualitys.add(quality)
+                    val raw = declared.optString(i)
+                    val canonical = canonicalQuality(raw) ?: continue
+                    if (qualitySet.add(canonical)) {
+                        val trimmed = raw.trim()
+                        if (trimmed != canonical) wire[canonical] = trimmed
+                    }
                 }
             }
-            if (qualitys.isNotEmpty() || key == "local") result[key] = if (key == "local") emptyList() else qualitys
+            val preWire = item.optJSONObject("wireQualities")
+            if (preWire != null) {
+                val wireKeys = preWire.keys()
+                while (wireKeys.hasNext()) {
+                    val wk = wireKeys.next()
+                    val canonical = canonicalQuality(wk) ?: continue
+                    val value = preWire.optString(wk).trim()
+                    if (qualitySet.contains(canonical) && value.isNotEmpty()) wire[canonical] = value
+                }
+            }
+            val ordered = ALL_QUALITIES.filter { qualitySet.contains(it) }
+            if (ordered.isNotEmpty() || key == "local") {
+                capabilities[key] = if (key == "local") emptyList() else ordered
+                if (wire.isNotEmpty() && key != "local") wireQualities[key] = wire
+            }
         }
-        return result
+        return CapabilitySnapshot(capabilities, wireQualities)
     }
 
     /**

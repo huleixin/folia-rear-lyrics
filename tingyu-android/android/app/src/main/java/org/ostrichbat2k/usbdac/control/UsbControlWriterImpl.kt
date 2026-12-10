@@ -25,6 +25,7 @@ import org.ostrichbat2k.usbdac.protocol.UacStreamFormat
 import org.ostrichbat2k.usbdac.protocol.UsbAudioController
 import org.ostrichbat2k.usbdac.protocol.UsbAudioSession
 import org.ostrichbat2k.usbdac.streaming.UsbAudioOutput
+import kotlin.concurrent.withLock
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -41,32 +42,8 @@ internal class UsbControlWriterImpl(
     private val getControlState: () -> UsbControlState?,
     private val publishControlState: (UsbControlState?) -> Unit,
     private val log: (String) -> Unit,
+    private val volumeWritable: () -> Boolean = { true },
 ) : UsbControlWriter {
-    /**
-     * Tries [probe] against channels 0..[channelCount] in order and returns the first non-null
-     * result.
-     *
-     * The write side ([scheduleVolumeWrite], [UsbDacActivatorImpl.activate]) always broadcasts
-     * the same target to every channel, so on a device with real per-channel Feature Unit
-     * controls, whichever channel actually answers is reporting the same value by construction
-     * -- there's no need to know in advance which channel that is. This replaced a hardcoded
-     * channel-0 (master) read that was previously misdiagnosed as a device-side firmware
-     * limitation: confirmed against the FiiO Snowsky Tiny A's own descriptors
-     * (`bmaControls(0)=0x00000000`, i.e. the device declares *no* controls at all on the master
-     * channel -- only `bmaControls(1)` and `(2)` (the individual L/R channels) have the Volume
-     * Control bit set). A GET_CUR for a channel the device never declared support for is spec'd
-     * to STALL (UAC2 §5.2.5.4.2), which is exactly the `result=-1` that looked like a broken
-     * device. Probing every channel instead of hardcoding one means this works whether a
-     * device's control lives on master, on individual channels only, or (as here) anywhere but
-     * master.
-     */
-    private fun <T> probeChannels(channelCount: Int, probe: (channel: Int) -> T?): T? {
-        for (channel in 0..channelCount) {
-            probe(channel)?.let { return it }
-        }
-        return null
-    }
-
     override fun refreshControlState(session: UsbAudioSession, format: UacStreamFormat, deviceName: String) {
         val mixerUnitId = session.topology.mixerUnitId
         val mixerBase = session.topology.mixerInputChannelBase
@@ -91,18 +68,16 @@ internal class UsbControlWriterImpl(
             mixerChannels.firstOrNull()?.let { (inCh, outCh) ->
                 UsbAudioController.getMixerGainRange(session, mixerUnitId, inCh, outCh)
             }
-        // See [probeChannels]'s doc comment: a single hardcoded channel (especially master/0)
-        // can be one a given device never declared a Volume control on at all, which used to be
-        // misread as a dead device rather than the wrong address. Falling back to the last known
-        // value if every channel comes back null (transient USB error, or a device with no
-        // volume control whatsoever) still matters for the same reason as before: every caller of
-        // [UsbAudioManager.controlState] (this screen's volume slider, [MediaSessionHolder]'s
-        // physical-volume-key routing) treats "unknown" as "assume max", so losing the last known
-        // value entirely would read as "reset to max" instead of "nothing changed".
-        val volume =
-            probeChannels(session.topology.channelCount) { channel ->
-                UsbAudioController.getVolume(session, channel)
-            } ?: getControlState()?.volume
+        val channels = session.topology.volumeChannels
+        val levels = channels.map { UsbAudioController.getVolume(session, it) }
+        val ranges = channels.map { UsbAudioController.getVolumeRange(session, it) }
+        val volume = if (levels.all { it != null }) levels.filterNotNull().maxOrNull() else null
+        val volumeRange = if (ranges.isNotEmpty() && ranges.all { it != null }) {
+            val commonMin = ranges.filterNotNull().maxOf { it.first }
+            val commonMax = ranges.filterNotNull().minOf { it.second }
+            (commonMin to commonMax).takeIf { commonMin < commonMax }
+        } else null
+        if (getActiveSession() !== session) return
         publishControlState(
             UsbControlState(
                 deviceName = deviceName,
@@ -111,10 +86,7 @@ internal class UsbControlWriterImpl(
                 sampleRateHz = getActiveRateHz(),
                 muted = UsbAudioController.getMute(session),
                 volume = volume,
-                volumeRange =
-                    probeChannels(session.topology.channelCount) { channel ->
-                        UsbAudioController.getVolumeRange(session, channel)
-                    },
+                volumeRange = volumeRange,
                 mixerChannels = mixerChannels,
                 mixerGains = mixerGains,
                 mixerGainRange = mixerGainRange,
@@ -141,92 +113,63 @@ internal class UsbControlWriterImpl(
     // main thread) -- see [setVolume]'s doc comment for why this exists.
     private val volumeExecutor =
         Executors.newSingleThreadExecutor { r -> Thread(r, "UsbAudioControl-Volume").apply { isDaemon = true } }
-    @Volatile private var pendingVolumeDb: Int? = null
+    override fun shutdownExecutorForTest() { volumeExecutor.shutdownNow() }
 
-    // AtomicBoolean, not a bare @Volatile Boolean: scheduleVolumeWrite() is called both from the
-    // caller's thread (via setVolume) and recursively from volumeExecutor's own background thread
-    // once a write finishes -- a plain check-then-act (`if (volumeWriteInFlight) return` then a
-    // separate `volumeWriteInFlight = true`) lets both sides read false in the same window and
-    // both proceed, queuing a redundant extra hardware round trip instead of coalescing onto one.
-    // compareAndSet makes the check-and-claim a single atomic step. Same reasoning as
-    // UsbClaimControllerImpl.activeStreamCount's AtomicInteger-not-@Volatile comment.
-    private val volumeWriteInFlight = AtomicBoolean(false)
+    private data class Request(val session: UsbAudioSession, val target: Int?, val source: String, val delta: Int = 0)
+    private val pending = java.util.concurrent.atomic.AtomicReference<Request?>()
+    private val writing = AtomicBoolean()
 
-    // Test-only: volumeExecutor is a real background thread with no production shutdown path
-    // (this instance is meant to live for the whole process) -- without this, a test's own
-    // scheduleVolumeWrite() still mid-flight outlives the test method and can land during a
-    // *later*, unrelated test class's run, against whatever mock is active by then. See
-    // UsbClaimControllerImpl.shutdownExecutorForTest's identical reasoning.
-    override fun shutdownExecutorForTest() {
-        volumeExecutor.shutdownNow()
-    }
-
-    /**
-     * Live-adjusts the active session's master/channel volume, if any; reflected in
-     * [UsbAudioManager.controlState]. Runs the actual control transfers (and the full post-write
-     * [refreshControlState] re-read) on a background thread and coalesces rapid successive calls
-     * down to just the latest target, rather than running each synchronously on the calling
-     * thread in turn.
-     *
-     * This specifically fixes a real, reported lag: holding the physical volume key fires a
-     * burst of calls here (one per key-repeat event) in quick succession on the main thread. Each
-     * one used to be a fully synchronous round trip -- 3 `SET_CUR` transfers plus
-     * [refreshControlState]'s own handful of `GET_CUR`/`GET_RANGE` reads -- so a burst of them
-     * queued up and had to drain serially, and the DAC's volume kept visibly climbing/falling for
-     * a noticeable while after the user had already stopped pressing. Since only the *final*
-     * target in a burst actually matters, [pendingVolumeDb] tracks just that, and
-     * [scheduleVolumeWrite] only starts a new round trip once the previous one has actually
-     * finished, skipping straight to whatever the latest requested value is instead of replaying
-     * every intermediate step.
-     */
-    override fun setVolume(valueDb: Int) {
-        // Clamped against UsbDacPreferences.maxVolumePercent before anything else touches it --
-        // this is the one place every real volume change (physical keys/system UI via
-        // MediaSessionHolder, the Settings screen's own raw slider) actually lands, so it's the
-        // single enforcement point that makes the cap hold regardless of caller.
-        val cappedDb =
-            UsbAudioController.capToMaxPercent(valueDb, getControlState()?.volumeRange, usbSettings.maxVolumePercent)
-        pendingVolumeDb = cappedDb
-        // Reflect the requested value immediately so callers (the volume key's system UI, the
-        // Settings screen slider) don't have to wait on the hardware round-trip just to show
-        // where the user asked the slider to go; refreshControlState below corrects this to the
-        // real read-back value once the write actually lands.
-        publishControlState(getControlState()?.copy(volume = cappedDb))
-        // Persisted so the next activation (new session, app restart, DAC reconnect) starts from
-        // here instead of a fixed default -- see [UsbAudioOutput]'s constructor. Persisting the
-        // already-capped value, not the raw request, so a later lowered cap can't be bypassed by
-        // whatever was stored before it changed.
-        usbSettings.volumeDb = cappedDb
-        volumeController.mirrorDbToStreamMusic(cappedDb)
-        scheduleVolumeWrite()
-    }
-
-    private fun scheduleVolumeWrite() {
-        val target = pendingVolumeDb ?: return
+    override fun setVolume(valueDb: Int, source: String) {
         val session = getActiveSession() ?: return
-        val format = getActiveFormat() ?: return
-        if (!volumeWriteInFlight.compareAndSet(false, true)) return
+        if (getControlState()?.volumeRange == null) return
+        pending.set(Request(session, valueDb, source))
+        drainVolumeWrites()
+    }
+
+    override fun adjustVolume(delta: Int, source: String) {
+        val session = getActiveSession() ?: return
+        if (getControlState()?.volumeRange == null || delta == 0) return
+        pending.updateAndGet { old ->
+            if (old?.session === session) old.copy(delta = (old.delta + delta).coerceIn(-65535, 65535), source = source)
+            else Request(session, null, source, delta)
+        }
+        drainVolumeWrites()
+    }
+
+    private fun drainVolumeWrites() {
+        if (!writing.compareAndSet(false, true)) return
         volumeExecutor.execute {
-            // See setMuted's identical reasoning: a volume write needs the interface claimed the
-            // same as real streaming does.
-            if (requestClaim() == ClaimOutcome.FAILED) {
-                volumeWriteInFlight.set(false)
-                return@execute
-            }
-            // Was hardcoded 0..2 (master + stereo) -- see UsbDacActivatorImpl.activate's
-            // identical fix. No coerce needed: that activation already normalizes channelCount
-            // before this session exists.
-            for (channel in 0..session.topology.channelCount) {
-                UsbAudioController.setVolume(session, target, channel)
-            }
-            log("User set volume=$target")
-            refreshControlState(session, format, session.device.productName ?: session.device.deviceName)
-            releaseClaim()
-            volumeWriteInFlight.set(false)
-            if (pendingVolumeDb != target) {
-                // Something more recent arrived while this write was in flight -- go straight to
-                // it instead of waiting for the next external setVolume call to notice.
-                scheduleVolumeWrite()
+            try {
+                while (true) {
+                    val request = pending.getAndSet(null) ?: break
+                    val session = request.session
+                    if (getActiveSession() !== session || !usbSettings.hardwareVolumeEnabled || !volumeWritable()) continue
+                    val format = getActiveFormat() ?: getControlState()?.activeFormat ?: continue
+                    if (requestClaim() == ClaimOutcome.FAILED) {
+                        log("Volume source=${request.source} requested=${request.target} write=claim_failed")
+                        continue
+                    }
+                    try {
+                        session.deviceSequenceLock.withLock {
+                            if (getActiveSession() !== session || !usbSettings.hardwareVolumeEnabled || !volumeWritable()) return@withLock
+                            val levels = session.topology.volumeChannels.map { channel ->
+                                UsbAudioController.adjustVolume(session, channel, request.target, usbSettings.maxVolumePercent,
+                                    request.source, request.delta)?.also { usbSettings.storeVerifiedVolume(session.volumeKey, channel, it) }
+                            }
+                            if (levels.isNotEmpty() && levels.all { it != null }) {
+                                val confirmed = levels.filterNotNull().max()
+                                usbSettings.volumeDb = confirmed
+                                volumeController.mirrorDbToStreamMusic(confirmed)
+                            }
+                            refreshControlState(session, format, session.device.productName ?: session.device.deviceName)
+                        }
+                    } finally {
+                        releaseClaim()
+                    }
+                }
+            } finally {
+                writing.set(false)
+                if (pending.get() != null) drainVolumeWrites()
             }
         }
     }

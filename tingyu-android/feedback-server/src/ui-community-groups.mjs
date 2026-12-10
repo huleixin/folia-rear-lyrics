@@ -43,7 +43,7 @@ export const communityGroupsViewHtml = `
               <label>排序位置（数字越小越靠前）
                 <input id="cg-sort" type="number" min="0" max="99999" value="1" required>
               </label>
-              <label class="cg-check" style="align-self:end;">
+              <label class="cg-check align-end">
                 <input id="cg-visible" type="checkbox" checked>
                 <span>在客户端「加入听屿交流群」中显示此群</span>
               </label>

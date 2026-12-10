@@ -1,7 +1,10 @@
-import type { ReplayGainInfo } from '../types';
+import type { ReplayGainInfo, SongResult } from '../types';
+import type { ManualSourceChoice, SwitchResumeResetReason } from '../services/manualSourceOverride';
 import type { SkipPromptMessageKey } from './appPlayback';
 import type {
     AudioQualityFallbackReason,
+    AudioQualityPreference,
+    MediaId,
     OnlineProviderId,
     ProviderErrorCode,
     ProviderPlaybackAttempt,
@@ -41,6 +44,9 @@ export interface PlaybackFailure {
     attempts?: readonly ProviderPlaybackAttempt[];
     message?: string;
     displayMessage?: string;
+    qualityFallbackReason?: AudioQualityFallbackReason;
+    reportedQuality?: ReportedAudioQuality;
+    requestedQualityCode?: string;
     cause?: unknown;
 }
 
@@ -79,12 +85,20 @@ export type OnlineAudioSourceResult =
         reportedQuality?: ReportedAudioQuality;
         returnedQualityLabel?: string;
         qualityFallbackReason?: AudioQualityFallbackReason;
+        playbackCandidate?: SongResult;
+        backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
+        provenance?: import('./onlineMusic').OmniAudioSource['provenance'];
     }
     | { kind: 'failed'; failure: PlaybackFailure };   // 原来的 'unavailable' 改名，避免暗示“下架”
 
 export interface OnlineRecoveryOptions {
-    qualityOverride?: import('./onlineMusic').AudioQualityPreference;
+    qualityOverride?: AudioQualityPreference;
+    exactQuality?: boolean;
+    requestId?: number;
     sameProvider?: boolean;
+    sourceChoice?: ManualSourceChoice;
+    bypassManualOverride?: boolean;
+    signal?: AbortSignal;
     failedSrc?: string | null;
     resumeAt?: number;
     autoplay: boolean;
@@ -99,6 +113,11 @@ export type OnlineRecoveryResult =
         reportedQuality?: ReportedAudioQuality;
         returnedQualityLabel?: string;
         qualityFallbackReason?: AudioQualityFallbackReason;
+        playbackCandidate?: SongResult;
+        backupSource?: { providerId: OnlineProviderId; mediaId: MediaId };
+        provenance?: import('./onlineMusic').OmniAudioSource['provenance'];
+        resetReason?: SwitchResumeResetReason;
+        resumeSec?: number;
     }
     | { status: 'stale' }          // 歌曲已切换或 audio 元素已不在：调用方什么都不做
     | { status: 'not-attempted' }  // 不适用，或这个媒体文件已经刷新过

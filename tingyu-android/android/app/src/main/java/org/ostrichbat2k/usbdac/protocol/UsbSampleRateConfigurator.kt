@@ -110,7 +110,8 @@ internal object UsbSampleRateConfigurator {
                 when {
                     isUac1 ->
                         UsbAudioController.setUac1EndpointSampleRate(
-                            session, format.endpointAddress, hz, readBack = !skipReadBack)
+                            session, format.endpointAddress, hz, readBack = !skipReadBack,
+                            transferAttempt = retries + 1)
                     session.topology.clockFrequencyWritable -> UsbAudioController.setClockFrequency(session, hz)
                     else -> readOnlyClockOutcome(session, hz)
                 }
@@ -118,7 +119,9 @@ internal object UsbSampleRateConfigurator {
         }
         var write = attempt(0)
         while (!write.accepted && write.retries < maxRetries) {
-            sleep(UsbAudioTuning.DAC_SETTLE_DELAY_MS)
+            // SET_CUR -1 is often a transient USB control-transfer failure. Keep this retry
+            // short; the long DAC settle delay is intended for clock stabilization instead.
+            sleep(if (isUac1) 150L else UsbAudioTuning.DAC_SETTLE_DELAY_MS)
             write = attempt(write.retries + 1)
         }
         return write

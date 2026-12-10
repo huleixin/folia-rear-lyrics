@@ -14,9 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -24,7 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativePageInput.kt
-// Original 40px library filter / 46px capsule search, with preserved IME composition.
+// Search fields share a theme surface and reserve the outline for focus.
+internal fun Modifier.pageSearchField(palette: InterfacePalette, focused: Boolean = false): Modifier {
+    val shape = RoundedCornerShape(NativePageDesign.SearchFieldRadius.dp)
+    return background(palette.fieldSurface, shape)
+        .then(if (focused) Modifier.border(1.dp, palette.fieldFocus, shape) else Modifier)
+}
 @Composable internal fun NativePageInput(
     section:NativePageSection,
     action:PageAction,
@@ -41,6 +46,9 @@ import androidx.compose.ui.unit.sp
     passive:Boolean=false,
     /** Search source stays inside this field without replacing its IME-owning text node. */
     trailing:(@Composable ()->Unit)?=null,
+    modifier:Modifier=Modifier,
+    maxLength:Int=Int.MAX_VALUE,
+    onSubmit:(()->Unit)?=null,
 ) {
     var draft by remember(section.id){mutableStateOf(TextFieldValue(section.value))}
     var focused by remember{mutableStateOf(false)}
@@ -49,15 +57,27 @@ import androidx.compose.ui.unit.sp
         if(autoFocus){withFrameNanos{};runCatching{focusRequester?.requestFocus()}}
     }
     LaunchedEffect(section.value,focused){if(!focused&&draft.text!=section.value)draft=TextFieldValue(section.value)}
-    val shape=RoundedCornerShape(if(search)16.dp else 14.dp)
-    val fieldHeight=if(bare)46.dp else if(search)48.dp else NativePageDesign.LibraryFilter.dp
-    Row(Modifier.fillMaxWidth().height(fieldHeight)
-        .then(if(bare)Modifier else Modifier.background(LocalInterfacePalette.current.subtle,shape)
-            .border(1.dp,if(focused)LocalInterfacePalette.current.focus else LocalInterfacePalette.current.inputBorder,shape))
-        .padding(start=12.dp,end=4.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(search)8.dp else 10.dp)) {
-        PageIcon("search",PageMuted,Modifier.size(if(search)20.dp else 17.dp))
-        BasicTextField(draft,{draft=it;action(section.action,it.text,if(it.composition!=null)1.0 else 0.0)},
+    val palette=LocalInterfacePalette.current
+    val shape=RoundedCornerShape(14.dp)
+    val fieldHeight=if(bare)46.dp else if(search)NativePageDesign.SearchField.dp else NativePageDesign.LibraryFilter.dp
+    Row(modifier.fillMaxWidth().height(fieldHeight)
+        .then(when {
+            bare -> Modifier
+            search -> Modifier.pageSearchField(palette, focused)
+            else -> Modifier.background(palette.subtle,shape)
+                .border(1.dp,if(focused)palette.focus else palette.inputBorder,shape)
+        })
+        .padding(start=if(search)NativePageDesign.SearchFieldInset.dp else 12.dp,end=4.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(NativePageDesign.SearchFieldIconGap.dp)) {
+        PageIcon("search",if(search)palette.icon else PageMuted,Modifier.size(if(search)NativePageDesign.SearchFieldIcon.dp else 17.dp))
+        BasicTextField(draft,{ next ->
+            val accepted = if (next.text.length <= maxLength) next else TextFieldValue(
+                text = next.text.take(maxLength),
+                selection = TextRange(next.selection.start.coerceAtMost(maxLength), next.selection.end.coerceAtMost(maxLength)),
+            )
+            draft = accepted
+            action(section.action, accepted.text, if (accepted.composition != null) 1.0 else 0.0)
+        },
             modifier=Modifier.weight(1f)
                 .then(if(focusRequester!=null)Modifier.focusRequester(focusRequester)else Modifier)
                 .onFocusChanged{focused=it.isFocused;onFocusChanged?.invoke(it.isFocused)},
@@ -66,7 +86,10 @@ import androidx.compose.ui.unit.sp
             // 外层的"展开固定层"就永远不触发（68603 的现象）。
             enabled=!passive,
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-            keyboardActions=KeyboardActions(onSearch={action(section.submit.ifBlank{section.action},draft.text,0.0);focus.clearFocus()}),
+            keyboardActions=KeyboardActions(onSearch={
+                if(onSubmit!=null) onSubmit()
+                else { action(section.submit.ifBlank{section.action},draft.text,0.0);focus.clearFocus() }
+            }),
             decorationBox={inner->if(draft.text.isBlank())Text(section.placeholder,color=PageMuted,fontSize=14.sp,lineHeight=20.sp,maxLines=1);inner()})
         if(draft.text.isNotEmpty())ChromeButton("清空",size=36.dp,onClick={draft=TextFieldValue("");action(section.action,"",0.0)}){
             PageIcon("x",PageMuted,Modifier.size(18.dp))

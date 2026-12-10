@@ -44,7 +44,9 @@ final class RearCardRenderPolicy {
                 !attached?"detached":power!=2&&power!=3&&power!=4?"display-off":
                 systemAod&&!follow?"aod-disabled":!center?"card-not-center":null;
             if(reason!=null){until=0;return new Decision(Mode.HIDDEN,reason,0);}
-            if(active&&shown)return new Decision(systemAod?Mode.AOD:Mode.NORMAL,"current-card",0);
+            // 歌词开启时，中央音乐槽一旦可见就直接出歌词，不再等 x(activated)：
+            // 系统在滑下手势结束前 x 一直是 false，等它变 true 原生卡片早已画完，就是那一下闪。
+            if(shown&&(active||follow))return new Decision(systemAod?Mode.AOD:Mode.NORMAL,"current-card",0);
             // An unowned/collapsed/non-central card can never use this exception.
             if(owned&&follow&&until>now)
                 return new Decision(Mode.AOD,"verified-aod-transition",until-now);

@@ -11,6 +11,9 @@ import { useFoliumHomeNavigation } from './home/useFoliumHomeNavigation';
 import { closeFoliumHomeTab } from '../../mods/folium/registries/homeTabs';
 import { FoliumHomePage } from './home/FoliumHomePage';
 import { countRender } from '../../dev/renderCount';
+import { NATIVE_FIRST } from '../../services/nativePages';
+import { useCollectionNavigationStore } from '../../stores/useCollectionNavigationStore';
+import { useMobileLibraryStore } from '../../stores/useMobileLibraryStore';
 
 // App-level entry for the home surface backed by a view model.
 // 首页 surface 经 Library registry 解析：选中的 suite 实现了首页就用它，否则回退默认 suite（网格的 Grid3D）。
@@ -34,7 +37,10 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
     const homeResources = useLibraryHomeResources(model.surfaceProps, { active: !isHomeFullyHidden });
     // 账户界面（登录弹窗）的挂载点：首页 surface 交元素，账户宿主订阅；外壳自己不因元素变化重渲染。
     const [accountLayer] = useState(createLibraryAccountLayer);
-    if (isHomeFullyHidden) {
+    const hasCollection = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
+    const hasLocalMusic = useMobileLibraryStore(state => state.localMusicOpen);
+    // The player covers the native collection, while this tree still owns its live resource and filters.
+    if (isHomeFullyHidden && !(NATIVE_FIRST && (hasCollection || hasLocalMusic))) {
         return null;
     }
 

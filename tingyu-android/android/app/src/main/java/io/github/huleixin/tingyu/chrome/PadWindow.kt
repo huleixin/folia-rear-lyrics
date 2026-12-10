@@ -22,6 +22,7 @@ data class PadWindow(val width: Float = 0f, val height: Float = 0f) {
 
     val tablet get() = minOf(width, height) >= 600f
     val expanded get() = width >= 840f && height >= 480f
+    val splitLyrics get() = landscape && width >= 600f && height >= 300f
     val splitPlayer get() = expanded && width > height
     val landscape get() = width > height
     val shortWindow get() = height > 0f && height < 520f

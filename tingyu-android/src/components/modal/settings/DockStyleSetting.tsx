@@ -39,8 +39,12 @@ function nativeColor(value:NativeColor) {
     return `rgba(${channel(0)},${channel(2)},${channel(4)},${alpha})`;
 }
 
-function previewColors(themeId:string,light:boolean):PreviewColors {
-    const native=interfaceThemes[themeId as keyof typeof interfaceThemes][light?'light':'dark'].native;
+function previewColors(themeId:string,light:boolean,custom:ReturnType<typeof useThemeSettingsStore.getState>['customInterfaceTheme']):PreviewColors {
+    if(themeId==='custom'&&custom){
+        const p=custom[light?'light':'dark'];
+        return {bg:p.surface,surface:p.sheet,ink:p.ink,muted:p.muted,accent:p.accent,selected:p.accent+'22'};
+    }
+    const native=interfaceThemes[themeId==='glacier'?'glacier':'classic'][light?'light':'dark'].native;
     return {
         bg:nativeColor(native.surface),
         surface:nativeColor(native.panelSurface),
@@ -185,7 +189,8 @@ export default function DockStyleSetting(){
     const systemLight=useThemeSettingsStore(state=>state.interfaceSystemLight);
     const tablet=useTabletChromePreview();
     if(!isAndroidNativeRuntime())return null;
-    const colors=previewColors(theme,resolveInterfaceLight(appearance, systemLight));
+    const custom=useThemeSettingsStore(state=>state.customInterfaceTheme);
+    const colors=previewColors(theme,resolveInterfaceLight(appearance, systemLight),custom);
     const options:[DockStyle,string,string][]=[
         ['island','options.dockStyleIsland','options.dockStyleIslandDescription'],
         ['guiyu','options.dockStyleGuiyu','options.dockStyleGuiyuDescription'],

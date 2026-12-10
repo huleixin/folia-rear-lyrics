@@ -2,12 +2,6 @@
  * Ordinary component roles shared by every registered semantic palette.
  * Classic keeps its exact recipe declarations in interfaceAppearance.css.
  */
-/* The ordinary player menu follows the app palette without recoloring its lyric/cover parent. */
-html[data-interface-palette='semantic'] .mps-menu {
- --mps-ink:var(--if-ink);--mps-accent:var(--if-accent);
- --mps-track:color-mix(in srgb,var(--if-ink) 7%,transparent);
- background:var(--if-sheet);border-color:color-mix(in srgb,var(--if-border) 20%,transparent);
-}
 html[data-interface-palette='semantic'] :is([data-folia-settings-overlay],[data-folia-search-workspace],.sleep-scrim,.ty-sheet,.ml-sheet,[data-folia-themed-dialog],[data-interface-menu]) {color:var(--if-ink);}
 html[data-interface-palette='semantic'] [data-folia-settings-overlay][data-mobile-settings='true'] {background:var(--if-background)!important;}
 html[data-interface-palette='semantic'] [data-mobile-settings='true'] > [data-folia-settings-panel] {background:linear-gradient(180deg,var(--if-background),var(--if-backgroundEnd));}
@@ -32,3 +26,90 @@ html[data-interface-palette='semantic'] .ty-lx-manager {
  --lx-ink:var(--if-ink);--lx-muted:var(--if-muted);--lx-accent:var(--if-accent);
  --lx-card:var(--if-sheet);--lx-border:var(--ui-line);
 }
+
+/* Ordinary Android surfaces. These bindings also cover detached WebView portals. */
+html[data-interface-appearance] :is([data-folia-themed-overlay],.ml-sheet-scrim,.sleep-scrim,[data-ty-perf-report]) {
+    background: var(--ty-ui-scrim) !important;
+}
+html[data-interface-appearance] :is([data-folia-themed-dialog],.ml-sheet,.ty-sheet,[data-interface-menu],[data-ty-perf-panel]) {
+    color: var(--ty-ui-ink);
+    background: var(--ty-ui-sheet) !important;
+    border-color: var(--ty-ui-line) !important;
+}
+html[data-interface-appearance] :is([data-folia-themed-dialog],[data-ty-perf-panel]) {
+    border-radius: var(--ty-ui-dialog-radius);
+    box-shadow: none;
+    backdrop-filter: none;
+}
+html[data-interface-appearance] :is(.ml-sheet,.ty-sheet) {
+    border-top-left-radius: var(--ty-ui-sheet-radius);
+    border-top-right-radius: var(--ty-ui-sheet-radius);
+}
+html[data-interface-appearance] [data-folia-themed-dialog] h2 { color: var(--ty-ui-ink); }
+html[data-interface-appearance] [data-folia-themed-dialog] > .mb-5 p { color: var(--ty-ui-muted); }
+html[data-interface-appearance] [data-folia-themed-dialog] > button {
+    min-width: var(--ty-ui-touch-target);
+    min-height: var(--ty-ui-touch-target);
+    color: var(--ty-ui-muted);
+}
+html[data-interface-appearance] :is([data-folia-themed-dialog],[data-ty-perf-panel]) [data-ty-action] {
+    min-height: var(--ty-ui-touch-target);
+    border-radius: var(--ty-ui-card-radius);
+    border-color: transparent;
+    box-shadow: none;
+}
+html[data-interface-appearance] [data-ty-action='primary'] {
+    color: var(--ty-ui-on-button) !important;
+    background: var(--ty-ui-button) !important;
+}
+html[data-interface-appearance] [data-ty-action='secondary'] {
+    color: var(--ty-ui-ink);
+    background: var(--ty-ui-pressed);
+}
+html[data-interface-appearance] [data-ty-action='danger'] {
+    color: var(--ty-ui-danger) !important;
+    background: var(--ty-ui-danger-surface) !important;
+}
+html[data-interface-appearance] [data-ty-field] {
+    min-height: var(--ty-ui-field-height);
+    color: var(--ty-ui-ink);
+    background: var(--ty-ui-field);
+    border-color: var(--ty-ui-line);
+    border-radius: var(--ty-ui-field-radius);
+}
+html[data-interface-appearance] [data-ty-field]::placeholder { color: var(--ty-ui-muted); }
+html[data-interface-appearance] [data-ty-field]:focus { border-color: var(--ty-ui-focus); }
+html[data-interface-appearance] [data-interface-menu] [role='option'][aria-selected='true'] {
+    background: var(--ty-ui-selected) !important;
+    color: var(--ty-ui-selection-ink) !important;
+}
+html[data-interface-appearance] [data-folia-status-toast] {
+    --ty-toast-ink: var(--ty-ui-info);
+    color: var(--ty-ui-ink);
+    background: var(--ty-ui-sheet);
+    border-color: var(--ty-ui-line);
+}
+html[data-interface-appearance] [data-folia-status-toast][data-ty-status='error'] { --ty-toast-ink: var(--ty-ui-danger); }
+html[data-interface-appearance] [data-folia-status-toast][data-ty-status='success'] { --ty-toast-ink: var(--ty-ui-success); }
+html[data-interface-appearance] [data-folia-status-toast] > svg { color: var(--ty-toast-ink); }
+html[data-interface-appearance] [data-ty-perf-panel] :is([class*='text-white/'],[class*='text-white']) {
+    color: var(--ty-ui-muted);
+}
+html[data-interface-appearance] [data-ty-perf-panel] tr { border-color: var(--ty-ui-line); }
+html[data-interface-appearance] [data-ty-report-tone='success'] {
+    color: var(--ty-ui-success);
+    background: var(--ty-ui-success-surface);
+}
+html[data-interface-appearance] [data-ty-report-tone='warning'] {
+    color: var(--ty-ui-warning);
+    background: var(--ty-ui-warning-surface);
+}
+html[data-interface-appearance] [data-ty-report-tone='danger'] {
+    color: var(--ty-ui-danger);
+    background: var(--ty-ui-danger-surface);
+}
+html[data-interface-appearance] [data-ty-report-tone='info'] {
+    color: var(--ty-ui-info);
+    background: var(--ty-ui-info-surface);
+}
+html[data-interface-appearance] [data-ty-report-tone] > div { color: inherit; }

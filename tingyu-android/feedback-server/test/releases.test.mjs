@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, payload, submission, read, admin } from './harness.mjs';
 import { EXPECTED_APK_CERT_SHA256 } from '../src/releases.mjs';
+import { stableSourceLocation } from '../../shared/stableReleaseSource.mjs';
 import {
     bytesToBase64,
     verifyUpdateManifest,
@@ -31,6 +32,31 @@ async function makeEphemeralSigningEnv(baseEnv) {
 
 const SAMPLE_SHA256 = 'e26b0812b3d6da734c2af0c2f7816ecdaa6a31127618d141a814af164c7d1469';
 const SAMPLE_SIZE = 58485998;
+const SOURCE = {
+    schemaVersion: 1,
+    versionName: '1.5.79',
+    versionCode: 294,
+    commit: '48511843'.padEnd(40, '0'),
+    apkSha256: SAMPLE_SHA256,
+    archiveSha256: 'a'.repeat(64),
+    archiveSizeBytes: 12345,
+};
+const sourceLocation = stableSourceLocation(SOURCE.versionName);
+
+function listedSource() {
+    return Response.json({
+        tag_name: sourceLocation.tag,
+        draft: false,
+        body: sourceLocation.archiveUrl + '\n' + SOURCE.archiveSha256,
+        assets: [{
+            name: sourceLocation.assetName,
+            state: 'uploaded',
+            size: SOURCE.archiveSizeBytes,
+            digest: 'sha256:' + SOURCE.archiveSha256,
+            browser_download_url: sourceLocation.archiveUrl,
+        }],
+    });
+}
 
 function sampleCandidatePayload(overrides = {}) {
     return {
@@ -44,7 +70,8 @@ function sampleCandidatePayload(overrides = {}) {
         apkCertSha256: EXPECTED_APK_CERT_SHA256,
         minSdk: 24,
         supportedAbis: ['arm64-v8a', 'armeabi-v7a'],
-        gitCommit: '48511843',
+        gitCommit: SOURCE.commit,
+        verification: { correspondingSource: SOURCE },
         releaseNotes: '1. 新增软件内安全更新机制\n2. 修复本地音乐模式耦合问题',
         downloadUrls: [
             {
@@ -195,8 +222,17 @@ test('approval digest binding, unreachable/HTML download protection, ECDSA publi
 
     const origFetch = globalThis.fetch;
     try {
+        globalThis.fetch = async () => new Response(null, { status: 404 });
+        const sourceBlocked = await f.call(`/api/admin/releases/${candidate.id}/publish`, {
+            method: 'POST',
+            headers: { ...admin, 'Content-Type': 'application/json', 'X-Publish-Secret': f.env.RELEASE_PUBLISH_SECRET },
+            body: JSON.stringify({ confirmNonce: 'nonce_missing_source_blocked', expectedDigest: validDigest }),
+        });
+        assert.equal(sourceBlocked.status, 409);
+        assert.equal((await sourceBlocked.json()).error, 'stable_corresponding_source_unavailable');
+
         // Case A: Download URL returns an HTML login page -> MUST abort publish!
-        globalThis.fetch = async () => new Response('<html>login required</html>', {
+        globalThis.fetch = async url => url === sourceLocation.releaseApi ? listedSource() : new Response('<html>login required</html>', {
             status: 200,
             headers: { 'content-type': 'text/html; charset=utf-8' },
         });
@@ -217,7 +253,7 @@ test('approval digest binding, unreachable/HTML download protection, ECDSA publi
         assert.equal((await htmlBlocked.json()).error, 'download_nodes_unreachable_abort_publish');
 
         // Case B: Download URL returns HTTP 206 binary range matching exact APK size -> Publish succeeds!
-        globalThis.fetch = async () => new Response(new Uint8Array([0x50]), {
+        globalThis.fetch = async url => url === sourceLocation.releaseApi ? listedSource() : new Response(new Uint8Array([0x50]), {
             status: 206,
             headers: {
                 'content-type': 'application/vnd.android.package-archive',

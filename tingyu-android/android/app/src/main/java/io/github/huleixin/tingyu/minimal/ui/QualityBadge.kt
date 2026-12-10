@@ -85,7 +85,8 @@ internal fun PlayerAudioQualityChip(label: String, onClick: () -> Unit, modifier
     ) {
         QualityBadgeGlyph(QualityGlyph.BARS, ink.copy(alpha = .83f), Modifier.size(11.dp))
         Spacer(Modifier.width(5.dp))
-        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -208,25 +209,24 @@ fun MinimalQualityBadge(
 @Composable
 internal fun MinimalCatalogBadge(spec: String, label: String, modifier: Modifier = Modifier) {
     val palette = io.github.huleixin.tingyu.chrome.LocalInterfacePalette.current
-    val tint = when (spec) {
-        "jyeffect", "sky", "dolby", "dts" -> visualOf(QualityLevel.SPATIAL).iconColor
-        "vip", "paid" -> visualOf(QualityLevel.FLAC).iconColor
-        else -> visualOf(QualityLevel.fromCatalogSpec(spec) ?: QualityLevel.HQ).iconColor
+    val role = when (spec) {
+        "jyeffect", "sky", "dolby", "dts" -> io.github.huleixin.tingyu.chrome.PageFunctionColor.AUDIO
+        "vip", "paid" -> io.github.huleixin.tingyu.chrome.PageFunctionColor.UTILITY
+        else -> io.github.huleixin.tingyu.chrome.PageFunctionColor.PLAYBACK
     }
+    val paint = palette.ordinary.function(role)
     // List chips stay light and compact; the larger playing badge remains the primary visual.
-    val ink = androidx.compose.ui.graphics.lerp(tint, palette.muted, if (palette.light) 0.44f else 0.28f)
-    val shape = RoundedCornerShape(2.dp)
+    val shape = RoundedCornerShape(4.dp)
     Text(
         text = label,
-        color = ink,
+        color = paint.ink,
         fontSize = 9.sp,
         lineHeight = 11.sp,
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         softWrap = false,
         modifier = modifier
-            .background(ink.copy(alpha = 0.045f), shape)
-            .border(0.5.dp, ink.copy(alpha = 0.25f), shape)
+            .background(paint.surface, shape)
             .padding(horizontal = 3.dp, vertical = 0.5.dp),
     )
 }

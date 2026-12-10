@@ -150,6 +150,12 @@ interface UsbAudioManager : UsbDacPreferences.Listener {
      */
     fun notifyStreamFatalError()
 
+    /** The primary renderer is configuring the output for this media item. */
+    fun onPlaybackItemConfigured(itemKey: Any) {}
+
+    /** Ignore stale fatal callbacks from outputs that belonged to a retired session. */
+    fun notifyStreamFatalError(session: org.ostrichbat2k.usbdac.protocol.UsbAudioSession) = notifyStreamFatalError()
+
     /**
      * Called from the streaming thread when an Asynchronous device's feedback keeps decoding to
      * [observedHz], a different standard rate from the [requestedHz] its clock was set to (#124):

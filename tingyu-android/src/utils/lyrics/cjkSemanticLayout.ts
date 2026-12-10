@@ -45,7 +45,7 @@ export interface LyricLayoutUnit {
  * The Line fields layout planning reads. `wordSegments` carries the user's saved split,
  * `autoWordSegments` icu-folia's default one.
  */
-export type SegmentableLine = Pick<Line, 'fullText' | 'words' | 'wordSegments' | 'autoWordSegments'>;
+export type SegmentableLine = Pick<Line, 'fullText' | 'words' | 'wordSegments' | 'autoWordSegments'> & Partial<Pick<Line, 'startTime' | 'endTime' | 'renderHints'>>;
 
 export interface BuildPostLyricLayoutUnitsOptions {
     // Enables CJK semantic grouping before sticky punctuation is applied.
@@ -78,6 +78,24 @@ export const createSingleWordLayoutUnits = (words: Word[]): LyricLayoutUnit[] =>
     endTime: word.endTime,
     isSemantic: false,
 }));
+
+/**
+ * Preserves valid word-by-word tokens when present; falls back to one line-timed word when
+ * `words` is empty or contains no drawable text (e.g. line-only lyrics marked isWordByWord=true).
+ */
+export const resolveRenderableLineWords = (line: SegmentableLine): Word[] => {
+    if (line.words.some(word => word.text.trim().length > 0)) {
+        return line.words;
+    }
+    const text = line.fullText;
+    if (text.trim().length === 0) {
+        return [];
+    }
+    const startTime = Number.isFinite(line.startTime) ? line.startTime! : 0;
+    const rawEnd = line.renderHints?.renderEndTime ?? line.endTime ?? startTime;
+    const endTime = Number.isFinite(rawEnd) ? Math.max(rawEnd, startTime) : startTime;
+    return [{ text, startTime, endTime }];
+};
 
 // Delegates to the one word segmenter in the codebase, which also honours the user's saved
 // segmentation for this line. Only the two fields this file aligns on are kept.
@@ -200,11 +218,12 @@ const mapSegmentsToWords = (segments: WordSegment[], words: Word[]): LyricLayout
 export const buildCjkSemanticLayoutUnits = (
     line: SegmentableLine
 ): LyricLayoutUnit[] => {
-    if (line.words.length === 0) {
+    const words = resolveRenderableLineWords(line);
+    if (words.length === 0) {
         return [];
     }
 
-    const fallbackUnits = createSingleWordLayoutUnits(line.words);
+    const fallbackUnits = createSingleWordLayoutUnits(words);
     // The CJK gate exists because Intl.Segmenter only adds information over parser words for
     // scripts without spaces. A user-supplied split is deliberate in any script, so it skips it.
     if (!hasCjkText(line.fullText) && !hasWordSegmentationOverride(line)) {
@@ -216,7 +235,7 @@ export const buildCjkSemanticLayoutUnits = (
         return fallbackUnits;
     }
 
-    return mapSegmentsToWords(segments, line.words) ?? fallbackUnits;
+    return mapSegmentsToWords(segments, words) ?? fallbackUnits;
 };
 
 // Attaches punctuation-like layout units to the previous unit before a visualizer splits rows/chunks.
@@ -289,7 +308,7 @@ export const buildPostLyricLayoutUnits = (
 ): LyricLayoutUnit[] => {
     const rawUnits = options.semantic
         ? buildCjkSemanticLayoutUnits(line)
-        : createSingleWordLayoutUnits(line.words);
+        : createSingleWordLayoutUnits(resolveRenderableLineWords(line));
 
     return options.sticky
         ? applyStickyPunctuationLayoutUnits(rawUnits)

@@ -13,6 +13,11 @@ public class OriginalPlaybackFallbackTest {
     private NativePlaylist.Track track(String provider, String title, String artist, long duration) {
         return new NativePlaylist.Track("online:"+provider+":123", provider, "123", title, artist, "album", duration, "", "", provider+"-original");
     }
+    private NativePlaylist.Track track(String provider, String title, String artist, String album, long duration, String isrc) throws Exception {
+        JSONObject data = new JSONObject().put("fallbackArtists", new JSONArray().put(artist));
+        if (isrc != null) data.put("isrc", isrc);
+        return new NativePlaylist.Track("online:"+provider+":123", provider, "123", title, artist, album, duration, "", data.toString(), provider+"-original");
+    }
     private NativePlaylist.Track original() { return track("qq", "晴天", "周杰伦", 240000); }
     private OriginalPlaybackFallback.Resolver resolver(AtomicInteger calls, SourceResolution result) {
         return new OriginalPlaybackFallback.Resolver() {
@@ -27,6 +32,23 @@ public class OriginalPlaybackFallbackTest {
         assertFalse(OriginalPlaybackFallback.matches(original(), track("netease", "晴天", "周杰伦", 30000)));
         assertFalse(OriginalPlaybackFallback.matches(original(), track("netease", "晴天", "", 240000)));
         assertEquals("testlive", OriginalPlaybackFallback.normalize("ＴＥＳＴ (Live)"));
+    }
+    @Test public void rejectsDifferentTitleAndAlbumVersions() throws Exception {
+        NativePlaylist.Track studio = track("qq", "晴天", "周杰伦", "叶惠美", 240000, null);
+        assertFalse(OriginalPlaybackFallback.matches(studio,
+            track("netease", "晴天 (Remix)", "周杰伦", "叶惠美", 240000, null)));
+        assertFalse(OriginalPlaybackFallback.matches(studio,
+            track("netease", "晴天", "周杰伦", "叶惠美 (Live)", 240000, null)));
+        assertFalse(OriginalPlaybackFallback.matches(
+            track("qq", "晴天 (Sped Up)", "周杰伦", "叶惠美", 240000, null),
+            track("netease", "晴天", "周杰伦", "叶惠美", 240000, null)));
+    }
+    @Test public void isrcRejectsConflictsAndSupportsMatchingRecording() throws Exception {
+        NativePlaylist.Track original = track("qq", "晴天", "周杰伦", "叶惠美", 240000, "CN A 23 24 00001");
+        assertTrue(OriginalPlaybackFallback.matches(original,
+            track("netease", "晴天", "周杰伦", "Different Album", 241000, "CNA232400001")));
+        assertFalse(OriginalPlaybackFallback.matches(original,
+            track("netease", "晴天", "周杰伦", "叶惠美", 240000, "USAAA2400001")));
     }
     @Test public void preservesLogicalIdentityAndDirectTransport() {
         AtomicInteger calls = new AtomicInteger();

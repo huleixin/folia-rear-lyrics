@@ -13,5 +13,8 @@ final class RearDisplayPolicy {
     static boolean render(boolean validSession, boolean wanted, boolean camera, boolean sleeping, int displayState) {
         return validSession && wanted && !camera && !sleeping && displayState==2;
     }
+    static boolean visibleDoze(boolean visible, boolean ready, boolean shown, int state) {
+        return state == android.view.Display.STATE_DOZE && visible && ready && shown;
+    }
     static boolean closeCallback(int callback, int current, boolean closing) { return closing && callback==current; }
 }

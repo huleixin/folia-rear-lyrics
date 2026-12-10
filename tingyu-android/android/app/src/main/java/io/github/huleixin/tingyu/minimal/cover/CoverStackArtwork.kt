@@ -7,8 +7,8 @@ import android.os.Looper
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import io.github.huleixin.tingyu.DevicePerformanceTierResolver
 import io.github.huleixin.tingyu.playback.NativeArtworkRepository
-import java.util.concurrent.Executors
 
 // android/app/src/main/java/io/github/huleixin/tingyu/minimal/cover/CoverStackArtwork.kt
 //
@@ -26,101 +26,86 @@ class CoverStackArtwork(context: Context) {
 
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "minimal-cover-artwork").apply { isDaemon = true }
-    }
-
-    /** songKey → 已解码的位图。读它会让对应的那一层重组一次（图到了才画）。 */
+    private val io = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.LinkedBlockingQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { r -> Thread(r, "minimal-cover-artwork").apply { isDaemon = true } },
+    )
     private val loaded = mutableStateMapOf<String, ImageBitmap>()
-
-    /**
-     * songKey → 正在解码的封面地址。主线程独占。
-     *
-     * 记地址而不只是「在飞」：本地封面第一次过桥时仍是 WebView 专用的 blob:/__folia_cover/，
-     * 解析成 data: 后逻辑歌单会重推一次。同一个 songKey 换了地址必须允许重新解码，
-     * 否则旧地址那次失败会把这一首永远钉在占位图上（后面的卡片一直是黑的）。
-     */
-    private val inflight = HashMap<String, String>()
+    private val sources = LinkedHashMap<String, String>()
+    private val heldBytes = HashMap<String, Long>()
+    private val byteBudget = (if (DevicePerformanceTierResolver.isLowEnd(appContext)) 12L else 24L) * 1024 * 1024
+    private data class Pending(val url: String, val task: Runnable)
+    private val pending = HashMap<String, Pending>()
+    private var pinnedKey = ""
+    private var pinnedSource = ""
     private var shutdown = false
 
-    fun of(songKey: String): ImageBitmap? = if (songKey.isEmpty()) null else loaded[songKey]
+    fun of(songKey: String): ImageBitmap? = loaded[songKey]
 
-    /**
-     * 当前曲的封面 runtime 已经解码过了，直接塞进来，避免起播那一帧空一下。
-     */
-    fun seed(songKey: String, bitmap: Bitmap?) {
-        if (songKey.isEmpty() || bitmap == null || bitmap.isRecycled) return
-        if (loaded[songKey] != null) return
-        loaded[songKey] = bitmap.asImageBitmap()
-        inflight.remove(songKey)
+    private fun cancel(key: String) { pending.remove(key)?.let { io.remove(it.task) } }
+
+    private fun store(key: String, url: String, bitmap: Bitmap) {
+        loaded[key] = bitmap.asImageBitmap()
+        sources.remove(key)
+        sources[key] = url
+        heldBytes[key] = bitmap.allocationByteCount.toLong()
+        // Four visible layers + both directions during handoff. Do not retain a full
+        // listening history of bitmaps after the repository LRU has evicted them.
+        while (sources.size > 8 || heldBytes.values.sum() > byteBudget) {
+            val oldest = sources.keys.firstOrNull { it != pinnedKey } ?: break
+            heldBytes.remove(oldest)
+            sources.remove(oldest)
+            loaded.remove(oldest)
+        }
     }
 
-    /**
-     * 预取：只要有地址、还没到位、也不在飞，就排一次。
-     *
-     * 用 background 优先级（`urgent = false`）：当前曲的封面永远排在后面几首之前，
-     * 网络紧张时先保证屏上那张。
-     */
+    /** Current-track results outrank lookahead previews, including late same-song upgrades. */
+    fun seed(songKey: String, bitmap: Bitmap?, url: String = "") {
+        if (shutdown || songKey.isEmpty() || bitmap == null || bitmap.isRecycled) return
+        val old = loaded[songKey]
+        if (pinnedKey == songKey && pinnedSource == url && old != null &&
+            maxOf(old.width, old.height) >= maxOf(bitmap.width, bitmap.height)) return
+        cancel(songKey)
+        pinnedKey = songKey
+        pinnedSource = url
+        store(songKey, url, bitmap)
+    }
+
     fun prime(entries: List<CoverEntry?>) {
-        for (entry in entries) {
-            if (entry == null) continue
-            val key = entry.songKey
+        if (shutdown) return
+        val window = entries.filterNotNull().associateBy { it.songKey }
+        if (entries.firstOrNull()?.songKey != pinnedKey) { pinnedKey = ""; pinnedSource = "" }
+        pending.keys.toList().filter { it !in window }.forEach(::cancel)
+        for ((key, entry) in window) {
             val url = entry.artwork
-            if (key.isEmpty() || url.isBlank()) continue
-            // 已有位图（含当前曲 seed 进来的那张）就不再解码。
-            if (loaded.containsKey(key)) continue
-            // 同一地址只排一次；地址变了就覆盖登记，旧任务的结果会在回主线程时被丢弃。
-            if (inflight[key] == url) continue
-            inflight[key] = url
-            io.execute {
-                val bitmap = try {
-                    load(key, url)
-                } catch (_: Throwable) {
-                    null
-                }
-                main.post {
-                    if (inflight[key] != url) return@post
-                    // 失败时清掉登记：下一次 sync（封面解析完成后的重推）可以再试一次。
-                    inflight.remove(key)
-                    if (bitmap != null && !bitmap.isRecycled && !loaded.containsKey(key)) {
-                        loaded[key] = bitmap.asImageBitmap()
+            if (key.isEmpty() || url.isBlank() || key == pinnedKey ||
+                (sources[key] == url && loaded[key] != null) || pending[key]?.url == url) continue
+            cancel(key)
+            val task = object : Runnable {
+                override fun run() {
+                    val bitmap = runCatching {
+                        NativeArtworkRepository.get(appContext).load(key, url, false, 256)?.bitmap
+                    }.getOrNull()
+                    main.post {
+                        if (shutdown || pending[key]?.task !== this) return@post
+                        pending.remove(key)
+                        if (bitmap != null && !bitmap.isRecycled && key != pinnedKey) store(key, url, bitmap)
                     }
                 }
             }
+            pending[key] = Pending(url, task)
+            io.execute(task)
         }
-    }
-
-    /**
-     * 地址 → 位图。和 {@code MinimalPlayerRuntime.loadArtworkBitmap} 同一套判定：
-     * 在线地址与本地曲库的 data:image/...;base64 统一交给封面仓库（内存 LRU + 磁盘 +
-     * 受控下载 + 内联 Base64 解码），content:// / file:// 直接解码。
-     *
-     * 本地封面由 WebView 侧统一从 blob:/__folia_cover/ 转成 data: 后过桥，堆叠卡片拿到
-     * 的就是 data:；以前这里只放行 http(s)，data: 直接落到 return null，于是除顶层（被
-     * seed 救过）外每一层都是深色占位图。复用仓库避免再维护第二份解码器。
-     */
-    private fun load(songKey: String, url: String): Bitmap? {
-        if (url.isBlank()) return null
-        val lower = url.lowercase(java.util.Locale.US)
-        if (lower.startsWith("http://") || lower.startsWith("https://")
-            || (lower.startsWith("data:image/") && ";base64," in lower)) {
-            return NativeArtworkRepository.get(appContext).load(songKey, url, false)?.bitmap
-        }
-        if (lower.startsWith("content://") || lower.startsWith("file://")) {
-            return try {
-                appContext.contentResolver.openInputStream(android.net.Uri.parse(url))?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream)
-                }
-            } catch (_: Throwable) {
-                null
-            }
-        }
-        return null
     }
 
     fun release() {
         if (shutdown) return
         shutdown = true
+        pending.clear()
+        loaded.clear()
+        sources.clear()
+        heldBytes.clear()
         io.shutdownNow()
     }
 }

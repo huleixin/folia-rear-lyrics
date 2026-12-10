@@ -12,10 +12,11 @@ internal data class PlayerHostPresentation(
     val stageMotionToken: Long = 0L,
     val mode: String = "off",
     val playing: Boolean = false,
+    val light: Boolean? = null,
 )
 
 internal fun MinimalPlayerState.hostPresentation() = PlayerHostPresentation(
-    controls.stageMotionDetour, controls.stageMotionToken, controls.mode, playback.playing,
+    controls.stageMotionDetour, controls.stageMotionToken, controls.mode, playback.playing, controls.light,
 )
 
 internal fun Flow<MinimalPlayerState>.hostPresentations(): Flow<PlayerHostPresentation> =

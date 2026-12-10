@@ -32,7 +32,7 @@ class LxSandboxDeviceTest {
     @Test fun validatesLargeScriptAndRejectsLocalEgress() = runBlocking {
         val sandbox = LxSandboxClient(context)
         try {
-            val script = "/*${"x".repeat(590_000)}*/\n" + """
+            val script = "/*${"x".repeat(5_240_000)}*/\n" + """
                 if (typeof require !== 'undefined' || typeof fetch !== 'undefined' || typeof __http !== 'undefined') {
                     throw Error('Unexpected host API');
                 }

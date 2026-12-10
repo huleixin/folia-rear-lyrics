@@ -48,11 +48,39 @@ final class StageOrientation {
         if (!visible) reset("page-hidden", false);
     }
 
+    private boolean lyricsAutoRotate;
+    void setLyricsSurface(boolean stageVisible, boolean autoRotate) {
+        boolean autoChanged = lyricsAutoRotate != autoRotate;
+        boolean leavingStage = surfaceVisible && !stageVisible;
+        lyricsAutoRotate = autoRotate;
+        setSurfaceVisible(stageVisible);
+        // Hiding the stage already applied the destination policy in reset().
+        if (leavingStage) return;
+        boolean needsUserPolicy = autoRotate && !landscape &&
+            host.requestedOrientation() != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER;
+        if ((autoChanged || needsUserPolicy) && !applyPhoneFitOverride()) {
+            requestIfChanged(host.preferredOrientation());
+        }
+    }
+
+    private void requestIfChanged(int policy) {
+        if (host.requestedOrientation() != policy) host.requestOrientation(policy);
+    }
+
     boolean applyPhoneFitOverride() {
-        if (!surfaceVisible) { host.requestOrientation(host.adaptiveWindow() ? -1 : 7); return true; }
-        if (landscape) { host.requestLandscape(); return true; }
+        if (lyricsAutoRotate && !landscape) {
+            requestIfChanged(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+            return true;
+        }
+        if (!surfaceVisible) { requestIfChanged(host.adaptiveWindow() ? -1 : 7); return true; }
+        if (landscape) {
+            if (host.requestedOrientation() != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                host.requestLandscape();
+            }
+            return true;
+        }
         if (holdingEntryPose && host.preferredOrientation() == entryPreference) {
-            host.requestOrientation(entryPose); return true;
+            requestIfChanged(entryPose); return true;
         }
         holdingEntryPose = false;
         return false;
@@ -143,7 +171,7 @@ final class StageOrientation {
                     // Auto-rotate would otherwise leave the phone landscape after the restore button.
                     target = entryPose; holdingEntryPose = target != entryOrientation;
                 }
-                host.requestOrientation(target);
+                requestIfChanged(lyricsAutoRotate ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER : target);
                 restoreOutstanding = false;
             } catch (RuntimeException failure) {
                 // Retry transient restoration failures on cleanup/stop/destroy rather than losing them.

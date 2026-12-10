@@ -1,9 +1,12 @@
 // src/types/nativeAudio.ts
+import type { AudioQualityFallbackReason, ReportedAudioQuality } from './onlineMusic';
+
+export type NativePlaybackSource = { id:string; mediaId?:string; reportedQuality?: ReportedAudioQuality; qualityFallbackReason?: AudioQualityFallbackReason };
 export type NativeAudioState={decoderOffer?:number;eventRevision?:number;engineSessionId?:string;capturedAtElapsedMs?:number;trackGeneration?:number;playbackRate?:number;endedBySleep?:boolean;id:string;sequence:number;type:string;external?:boolean;position:number;capturedAtMs?:number;duration:number;buffered:number;songKey?:string;uri?:string;
     playing:boolean;paused:boolean;status:number;errorCode?:number;message?:string;spectrum?:number[];compatibilityClaimed?:boolean;
     awaitingNext?:boolean;continuationUnavailable?:boolean;continuationSkippedCount?:number;continuationSkipReason?:string;continuationProvider?:string;
     /** 只读的当前音轨规格快照（Media3 所选音轨的源 Format，不是解码后的 PCM 参数）。 */
-    audioSpec?:NativeAudioSpec|null;shuffleOrder?:string[];dolby?:unknown};
+    audioSpec?:NativeAudioSpec|null;shuffleOrder?:string[];historyKeys?:string[];historyCursor?:number;dolby?:unknown;playbackSource?:NativePlaybackSource};
 /**
  * 当前播放音轨的真实规格（Media3 Format）。
  *

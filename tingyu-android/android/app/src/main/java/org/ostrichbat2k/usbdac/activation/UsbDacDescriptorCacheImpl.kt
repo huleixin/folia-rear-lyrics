@@ -92,6 +92,7 @@ internal class UsbDacDescriptorCacheImpl(context: Context) : UsbDacDescriptorCac
                     streamingInterfaceNumber = root.optInt("streamingInterfaceNumber"),
                     uacVersion = root.optInt("uacVersion"),
                     clockSourceId = root.optInt("clockSourceId", -1),
+                    declaredVolumeChannels = root.getJSONArray("volumeChannels").let { a -> (0 until a.length()).map(a::getInt) },
                     outputFeatureUnitId = root.optInt("outputFeatureUnitId", -1),
                     mixerUnitId = root.optInt("mixerUnitId", -1),
                     mixerInputChannelBase = root.optInt("mixerInputChannelBase", 1),
@@ -154,6 +155,7 @@ internal class UsbDacDescriptorCacheImpl(context: Context) : UsbDacDescriptorCac
                     .put("uacVersion", topology.uacVersion)
                     .put("clockSourceId", topology.clockSourceId)
                     .put("outputFeatureUnitId", topology.outputFeatureUnitId)
+                    .put("volumeChannels", JSONArray(topology.declaredVolumeChannels))
                     .put("mixerUnitId", topology.mixerUnitId)
                     .put("mixerInputChannelBase", topology.mixerInputChannelBase)
                     .put("powerDomainId", topology.powerDomainId)
@@ -178,7 +180,7 @@ internal class UsbDacDescriptorCacheImpl(context: Context) : UsbDacDescriptorCac
 
     companion object {
         private const val PREFS_NAME = "tingyu_usb_dac_descriptor_cache_v6"
-        private const val SCHEMA_VERSION = 6
+        private const val SCHEMA_VERSION = 7
     }
 }
 

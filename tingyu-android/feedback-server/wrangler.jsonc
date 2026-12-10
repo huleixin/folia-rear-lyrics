@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-14",
   "workers_dev": true,
   "routes": [{ "pattern": "feedback.20262000.xyz", "custom_domain": true }],
+  "services": [{ "binding": "DRIVE_CONSOLE", "service": "tingyu-drive-api", "entrypoint": "DriveConsole" }],
   "r2_buckets": [{ "binding": "LOGS_BUCKET", "bucket_name": "tingyu-feedback" }],
   "d1_databases": [{ "binding": "DB", "database_name": "tingyu-feedback-db", "database_id": "bf8680e8-37b3-42f4-b878-0b41fd584ea6", "migrations_dir": "migrations" }],
   "ratelimits": [
@@ -14,7 +15,7 @@
   ],
   "durable_objects": { "bindings": [{ "name": "TELEMETRY_PRESENCE", "class_name": "TelemetryPresence" }] },
   "migrations": [{ "tag": "telemetry-presence-v1", "new_sqlite_classes": ["TelemetryPresence"] }],
-  "vars": { "UPLOADS_ENABLED": "true", "DAILY_UPLOAD_LIMIT": "100", "STORAGE_LIMIT_BYTES": "268435456", "POW_BITS": "18", "AI_TUNER_ENABLED": "true" },
+  "vars": { "CONSOLE_OWNER_VERIFIER": "37cdacc3f83e5cb181fa7b253b5574c2c9ef73ea4b2c05ed8fca610344562bef", "UPLOADS_ENABLED": "true", "DAILY_UPLOAD_LIMIT": "100", "STORAGE_LIMIT_BYTES": "268435456", "POW_BITS": "18", "AI_TUNER_ENABLED": "true" },
   "triggers": { "crons": ["*/30 * * * *"] },
   "observability": { "enabled": false }
 }

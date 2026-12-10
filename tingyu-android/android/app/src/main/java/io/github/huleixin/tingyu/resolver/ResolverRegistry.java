@@ -142,24 +142,29 @@ public final class ResolverRegistry {
      */
     public SourceResolution resolve(NativePlaylist.Track track, String quality) {
         io.github.huleixin.tingyu.playback.AudioCacheStore cache=io.github.huleixin.tingyu.playback.AudioCacheStore.peek();
-        if(cache!=null&&track!=null){java.io.File file=cache.lookup(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality));if(file!=null)return cachedResult(track,quality,android.net.Uri.fromFile(file).toString(),cache.info(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality)));}
+        if(cache!=null&&track!=null){
+            String key=io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,quality);
+            try {
+                String url=cache.playbackUrl(key);
+                if(url!=null)return cachedResult(track,quality,url,cache.info(key));
+            }catch(java.io.IOException ignored){ /* Resolve through the provider when the local transport is unavailable. */ }
+        }
         long sessionRevision = ResolverCredentials.revision();
         SourceResolution primary = resolvePrimary(track, quality);
         if (primary.authRequired && track != null && SourceRouting.kindOf(track.sourceId) != SourceRouting.Kind.LX
                 && recovery.recover(track.providerId, sessionRevision, () -> recoverSession(track.providerId))) {
-            if (sessionRevision != ResolverCredentials.revision()) return primary;
+            // Only abort retry if credentials were explicitly cleared or an external cookie/login swap occurred.
+            if (!"qishui".equals(track.providerId) && sessionRevision != ResolverCredentials.revision()) return primary;
             primary = resolvePrimary(track, quality);
         }
-        if (primary.authRequired) return primary;
         if(primary.ok())bindCache(track,quality,primary);
         if(primary.ok())return primary;
-        if(track!=null&&track.sourceId.endsWith("-original-lx-fallback")&&allowsFallback(primary.reason)) {
+        SourceResolution backup = resolveBackup(track, quality);
+        if (backup.ok()) { bindCache(track,quality,backup); return backup; }
+        if(track!=null&&track.sourceId.endsWith("-original-lx-fallback")&&!primary.authRequired&&allowsLxRelay(primary.reason)) {
             SourceResolution lx=lxResolver().resolve(track,quality);if(lx.ok()){bindCache(track,quality,lx);return lx;}
         }
-        if (!allowsFallback(primary.reason)||!OriginalPlaybackFallback.eligible(track)) return primary;
-        SourceResolution backup = resolveBackup(track, quality);
-        if(backup.ok())bindCache(track,quality,backup);
-        return backup.ok() ? backup : primary;
+        return primary;
     }
 
     public boolean recoverQishuiPlaybackSession() {
@@ -173,10 +178,15 @@ public final class ResolverRegistry {
         return true;
     }
 
+    private static final java.util.Set<String> KNOWN_QUALITIES = new java.util.HashSet<>(java.util.Arrays.asList(
+        "standard", "high", "lossless", "flac24bit", "hires", "master",
+        "jyeffect", "atmos", "atmos_plus", "atmos_master", "sky", "vivid", "dolby"
+    ));
+
     /** Preserve the negotiated quality and backup identity when replaying private verified files. */
     static SourceResolution cachedResult(NativePlaylist.Track track,String requested,String url,org.json.JSONObject info){
         String quality=info.optString("negotiatedQuality",requested);
-        if(!java.util.Arrays.asList("standard","high","lossless","hires").contains(quality))quality=requested;
+        if(!KNOWN_QUALITIES.contains(quality))quality=requested;
         String actual=info.optString("actualSource","");
         try{if(actual.startsWith("{")){org.json.JSONObject p=new org.json.JSONObject(actual);actual=p.optString("scriptId").isEmpty()?p.optString("providerId"):"lx:"+p.optString("providerId")+":"+p.optString("scriptId");}}catch(Exception ignored){actual="";}
         if(!actual.startsWith("lx:")){int colon=actual.indexOf(':');if(colon>=0)actual=actual.substring(0,colon);if(actual.equals(track.providerId))actual="";}
@@ -191,11 +201,18 @@ public final class ResolverRegistry {
         return reason==null||!reason.toLowerCase(Locale.ROOT).matches(".*(auth|forbidden|restricted|entitlement|membership|purchase|preview|region|taken.?down|copyright|vip|会员|权限|登录|下架|版权).*" );
     }
 
+    private static boolean allowsLxRelay(String reason) {
+        return reason != null && allowsFallback(reason) && reason.toLowerCase(Locale.ROOT)
+            .matches(".*(network|timeout|timed out|connection|temporarily|网络|超时).*" );
+    }
+
     /** Called on media failure too, even when the original provider keeps returning a dead URL. */
     public SourceResolution resolveBackup(NativePlaylist.Track track, String quality) {
+        if (!canTryBackup(track)) return SourceResolution.failure("backup not applicable");
         return fallback.resolve(track, quality, new OriginalPlaybackFallback.Resolver() {
             public boolean available(String provider) { return backupProviderAvailable(provider); }
             public SourceResolution resolve(NativePlaylist.Track candidate, String requested) { return resolvePrimary(candidate, requested); }
+            public List<String> providers() { return relayProviders(); }
         });
     }
 
@@ -205,8 +222,18 @@ public final class ResolverRegistry {
 
     public boolean canTryBackup(NativePlaylist.Track track) {
         return OriginalPlaybackFallback.eligible(track)
-            && ((!"qq".equals(track.providerId) && backupProviderAvailable("qq"))
-                || (!"netease".equals(track.providerId) && backupProviderAvailable("netease")));
+            && relayProviders().stream().anyMatch(provider -> !provider.equals(track.providerId) && backupProviderAvailable(provider));
+    }
+
+    private List<String> relayProviders() {
+        List<String> compatible = BackupCatalog.providers();
+        android.content.Context context = io.github.huleixin.tingyu.playback.PlaybackDiagnostics.contextOrNull();
+        if (context == null) return compatible;
+        android.content.SharedPreferences prefs = context.getSharedPreferences("source-relay", 0);
+        if (!prefs.getBoolean("official", true)) return List.of();
+        String order = prefs.getString("providers", "");
+        if (order == null || order.isEmpty()) return compatible;
+        return java.util.Arrays.stream(order.split(",")).filter(compatible::contains).distinct().collect(java.util.stream.Collectors.toList());
     }
 
     private SourceResolution resolvePrimary(NativePlaylist.Track track, String quality) {

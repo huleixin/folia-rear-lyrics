@@ -437,7 +437,7 @@ const readRearScreenLines = async (): Promise<string[]> => {
     const capacitor = (window as unknown as {
         Capacitor?: {
             isNativePlatform?: () => boolean;
-            Plugins?: { FoliaNative?: { getRearLyricsStatus?: () => Promise<{ diagnostics?: string; message?: string; enabled?: boolean; cameraSuspended?: boolean; faultLog?: string; faultCount?: number; lastWake?: string }> } };
+            Plugins?: { FoliaNative?: { getRearLyricsStatus?: () => Promise<{ diagnostics?: string; message?: string; enabled?: boolean; cameraSuspended?: boolean; faultLog?: string; faultCount?: number; lastWake?: string; backendMode?: string; themeState?: string; themeBuildId?: string; themeRendererBuildId?: string; themeExpectedBuildId?: string; themePackageVersion?: string; themeProtocolVersion?: number; themeAuthority?: string; themeLastCallerUid?: number; themeLastCallerPackage?: string; themeLastRoute?: string; themeProviderResult?: string; themeProviderQueries?: number; themeProviderFailures?: number; themeLyricVersion?: string; themeLyricBytes?: number; themePositionMs?: number; themeAnchorElapsedMs?: number }> } };
         };
     }).Capacitor;
     if (!capacitor?.isNativePlatform?.()) return ['  (not an android runtime)'];
@@ -452,6 +452,14 @@ const readRearScreenLines = async (): Promise<string[]> => {
         // 「背屏故障诊断」：锁屏前后 0/5/60 秒的状态快照。判读一次「背屏不亮」需要同时看到
         // 面板真实状态（off / doze / on）、窗口三重身份（存在 / 附着 / 可见）与租约失效原因，
         // 这三类信息只在快照里共存。
+        if (status?.backendMode === 'theme') {
+            lines.unshift('  active backend: theme/MAML (' + (status.themeState ?? 'unknown') + ')');
+            lines.unshift('  theme identity: package=' + (status.themePackageVersion ?? '?') + ' build=' + (status.themeBuildId || '(not yet acknowledged)') + ' expected=' + (status.themeExpectedBuildId ?? '?') + ' renderer=' + (status.themeRendererBuildId || '(not yet acknowledged)') + ' protocol=' + (status.themeProtocolVersion ?? '?'));
+            lines.unshift('  provider: ' + (status.themeAuthority ?? '?') + ' caller=' + (status.themeLastCallerPackage ?? '?') + ' uid=' + (status.themeLastCallerUid ?? '?') + ' route=' + (status.themeLastRoute ?? '?') + ' result=' + (status.themeProviderResult ?? '?') + ' queries=' + (status.themeProviderQueries ?? 0) + ' failures=' + (status.themeProviderFailures ?? 0));
+            lines.unshift('  playback projection: lyricVersion=' + (status.themeLyricVersion ?? '?') + ' lyricBytes=' + (status.themeLyricBytes ?? 0) + ' positionMs=' + (status.themePositionMs ?? 0) + ' anchorElapsedMs=' + (status.themeAnchorElapsedMs ?? 0));
+        } else {
+            lines.unshift('  active backend: ' + (status?.backendMode ?? 'unknown') + '; following controller/host diagnostics are not a MAML theme acknowledgement');
+        }
         const faultCount = Number(status?.faultCount ?? 0);
         const faultLog = String(status?.faultLog ?? '').trim();
         lines.push(`  fault samples: ${faultCount}`);
@@ -1129,8 +1137,14 @@ const readBackgroundContinuityLines = async (): Promise<string[]> => {
     }
     try {
         const lyrics = plugins.FoliaColorOsLyrics;
-        const status = typeof lyrics?.status === 'function' ? await lyrics.status({}) : null;
-        lines.push(`  session lyric: state=${status?.state ?? 'unknown'}${status?.detail ? ` ${status.detail}` : ''}`);
+        const [status, support] = await Promise.all([
+            typeof lyrics?.status === 'function' ? lyrics.status({}) : Promise.resolve(null),
+            typeof lyrics?.isSupported === 'function' ? lyrics.isSupported() : Promise.resolve(null),
+        ]);
+        const romStr = support
+            ? `nativeColorOs=${String(Boolean(support.nativeColorOs))} major=${support.colorOsMajor ?? 0} userEnabled=${String(support.enabled !== false)} rom=${support.detail ?? 'unknown'}`
+            : 'support=unavailable';
+        lines.push(`  session lyric: state=${status?.state ?? 'unknown'} (${romStr})${status?.detail ? ` ${status.detail}` : ''}`);
         // 端到端同步账本：三端各拿着哪一版 + 唯一归因。这一行就能判断
         // 「没取到 / 没发布 / 没交付 / 渲染停了 / 时钟不对 / 系统未消费」，
         // 不必再翻几十条逐事件的日志。

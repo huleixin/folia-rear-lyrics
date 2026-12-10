@@ -14,7 +14,7 @@ async function openFront(page:Page,light:boolean){
         localStorage.setItem(key,version);localStorage.setItem('tingyu_interface_appearance_v1',light?'light':'dark');
         localStorage.setItem('default_theme_daylight',String(light));
     },{light,version:APP_VERSION,key:GUIDE_VERSION_STORAGE_KEY});
-    await page.goto(base+'/');await page.getByText('为你发现更多好音乐',{exact:true}).waitFor();
+    await page.goto(base+'/',{waitUntil:'domcontentloaded'});await page.getByText('为你发现更多好音乐',{exact:true}).waitFor();
     await page.evaluate(async()=>{
         // Vite HMR can timestamp module URLs. Reuse the loaded store instead of creating a second instance.
         const url=performance.getEntriesByType('resource').find(r=>r.name.includes('/src/stores/useSettingsModalStore.ts'))!.name;
@@ -38,6 +38,23 @@ async function pad(page:Page,label:string,x:number,y:number,root='[data-front-st
         actions[control.id]({value:1,text:JSON.stringify({x,y})});actions[control.id]({value:2,text:JSON.stringify({x,y})});
     },{label,x,y,root});
 }
+for(const viewport of [{width:320,height:720},{width:393,height:852},{width:768,height:1024},{width:852,height:393}])for(const light of [false,true])test('stage category segments stay equal and single-line at '+viewport.width+'x'+viewport.height+' '+(light?'light':'dark'),async({page})=>{
+    await page.setViewportSize(viewport);await openFront(page,light);
+    const front=page.locator('[data-front-stage-settings]');
+    const buttons=front.locator('[data-settings-layout="segment"]').first().getByRole('button');
+    await expect(buttons).toHaveCount(4);
+    const baseline=await buttons.evaluateAll(items=>items.map(item=>{const r=item.getBoundingClientRect();return {width:r.width,height:r.height,whiteSpace:getComputedStyle(item).whiteSpace};}));
+    expect(baseline.every(item=>item.whiteSpace==='nowrap')).toBe(true);
+    expect(Math.max(...baseline.map(item=>item.width))-Math.min(...baseline.map(item=>item.width))).toBeLessThan(1);
+    for(let index=0;index<4;index++){
+        await buttons.nth(index).click();
+        await expect(buttons.nth(index)).toHaveAttribute('aria-pressed','true');
+        const current=await buttons.evaluateAll(items=>items.map(item=>{const r=item.getBoundingClientRect();return {width:r.width,height:r.height};}));
+        expect(current.map(item=>item.width)).toEqual(baseline.map(item=>item.width));
+        expect(current.map(item=>item.height)).toEqual(baseline.map(item=>item.height));
+        expect(await front.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    }
+});
 for(const width of [320,393])for(const light of [false,true])test(`front editor ${width} ${light?'light':'dark'}: page, hue, persistence and back`,async({page},info)=>{
     const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
     await page.setViewportSize({width,height:852});await openFront(page,light);

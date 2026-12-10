@@ -1,6 +1,6 @@
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
-import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
+import { currentSongQuality, useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
 import { OFFICIAL_SOUNDSCAPE_METAS } from '../audio/officialSoundscapes';
 import {
     AI_TUNER_SIMPLE_PRESETS,
@@ -9,11 +9,17 @@ import {
     type AiTunerFeedbackId,
 } from '../audio/aiTunerEngine';
 import { getCurrentAiHistoryEntry } from '../audio/aiTunerStore';
-import { canUseCloudAiTuning, resolveCloudAiUnavailableReason } from '../audio/proEntitlementStore';
+import { canUseCloudAiTuning, resolveCloudAiUnavailableReason, TingyuProPlugin } from '../audio/proEntitlementStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../utils/appPlaybackGuards';
-import { playbackQualityDetails } from './playingAudioFormat';
+import { confirmedPlaybackSource, selectPlaybackResolution, playbackQualityDetails, playbackSourceLabel } from './playingAudioFormat';
 import { omni } from './onlineMusic/omni';
+import {
+    buildSourceSwitchInventory,
+    type SourceChannelItem,
+    type SourcePlatformItem,
+} from './audioTools/sourceSwitchInventory';
+import { parseSourceChoiceKey } from './manualSourceOverride';
 import { readLyricFile } from '../utils/lyrics/lyricFileDecoding';
 import { pickNativeSettingsFiles } from './nativeSettingsFilePicker';
 import { canUseComposeChrome, chromeNative } from './nativeChrome';
@@ -24,12 +30,13 @@ import { AUDIO_EQUALIZER_CUSTOM_SLOT_IDS, isAudioEqualizerCustomSlotId, getAudio
 import type { SongResult } from '../types';
 import type { AudioQualityPreference } from '../types/onlineMusic';
 import {
-    getPlatformQualityOptions,
+    DEFAULT_SELECTABLE_QUALITY_PREFERENCES,
+    GLOBAL_QUALITY_LABELS,
     isAudioQualityPreference,
     type PlatformQualityOption,
 } from './onlineMusic/qualityCapabilities';
-import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
-import { getPlaybackSourceRef } from '../utils/appPlaybackGuards';
+import { playbackQualityOptions } from './audioTools/playbackQualityOptions';
+import { checkQualityCatalog, currentQualityRecording, useQualityAvailability } from './audioTools/qualityAvailability';
 import { refreshDolbyCapabilities, useDolbyCapabilitiesStore } from './nativeDolbyCapabilities';
 
 // src/services/nativeMinimalTools.ts
@@ -78,10 +85,28 @@ export type NativeToolsSnapshot = {
         current: string;
         currentLabel: string;
         preferredLabel: string;
+        outputRoute: string;
         actual: string;
         specs: string;
         status: string;
         source: string;
+        originalSource: string;
+        songTitle: string;
+        artist: string;
+        sourceKindLabel: string;
+        actualQualityLabel: string;
+        sourceMode: 'auto' | 'manual';
+        activeChoiceKey: string;
+        activeChoiceLabel: string;
+        autoSubtitle: string;
+        canSwitchSources: boolean;
+        sourceDisabledReason: string;
+        platforms: SourcePlatformItem[];
+        channels: SourceChannelItem[];
+        channelsHint: string;
+        attempts: string[];
+        choices: { key: string; label: string }[];
+        searchingSources: boolean;
         reported: string;
         switching: boolean;
         downgraded: boolean;
@@ -207,6 +232,9 @@ let lxFailed = false;
 let lxBusy = false;
 let lxSelectedId = '';
 
+let toolsStoreUnsubscribe: (() => void) | null = null;
+let qualityAvailabilityUnsubscribe: (() => void) | null = null;
+
 export function registerNativeTools(next: NativeToolsHandlers | null): void {
     handlers = next;
     if (!next) {
@@ -216,6 +244,10 @@ export function registerNativeTools(next: NativeToolsHandlers | null): void {
             window.clearInterval(syncTimer);
             syncTimer = undefined;
         }
+        toolsStoreUnsubscribe?.();
+        toolsStoreUnsubscribe = null;
+        qualityAvailabilityUnsubscribe?.();
+        qualityAvailabilityUnsubscribe = null;
         void detachToolsActionListener();
         return;
     }
@@ -223,6 +255,17 @@ export function registerNativeTools(next: NativeToolsHandlers | null): void {
     if (syncTimer === undefined && typeof window !== 'undefined') {
         syncTimer = window.setInterval(() => { syncNativeTools(); }, 1000);
     }
+    if (!toolsStoreUnsubscribe) {
+        toolsStoreUnsubscribe = useAudioToolsStore.subscribe(() => {
+            if (pageOpen === 'quality') {
+                lastSent = '';
+                syncNativeTools();
+            }
+        });
+    }
+    qualityAvailabilityUnsubscribe ??= useQualityAvailability.subscribe(() => {
+        if (pageOpen === 'quality') syncNativeTools();
+    });
     void attachToolsActionListener();
 }
 
@@ -252,35 +295,39 @@ function buildQualitySnapshot() {
     const { currentSong: song, audioSrc } = usePlaybackStore.getState();
     const local = song ? isLocalPlaybackSong(song) || !!resolveNavidromePlaybackCarrier(song) : false;
     const dolbyReport = useDolbyCapabilitiesStore.getState().report;
-    const details = playbackQualityDetails(song, audioSrc, settings.audioQuality, undefined, dolbyReport);
-    const sourceRef = song ? getPlaybackSourceRef(song) : null;
-    const account = sourceRef?.kind === 'online'
-        ? useOnlineProviderAccountStore.getState().accounts[sourceRef.providerId]
-        : undefined;
-    const lxState = useLxSourceStore.getState();
-    const lxScript = lxState.extensionEnabled && lxState.activeId && lxState.policy.routing !== 'original-first'
-        ? lxState.scripts.find(item => item.id === lxState.activeId)
-        : undefined;
-    const options = local ? [] : getPlatformQualityOptions(song, {
-        hasAccount: account ? account.status === 'authenticated' : undefined,
-        dolbyReport,
-        ...(lxScript ? {
-            lxCapabilities: lxScript.capabilities,
-            lxPreferredSource: lxState.policy.preferredSource,
-            lxAutoSwitch: lxState.policy.autoSwitch,
-        } : {}),
-    });
+    const preferred = currentSongQuality(song, settings.audioQuality);
+    const details = playbackQualityDetails(song, audioSrc, preferred, undefined, dolbyReport);
+    const confirmed = confirmedPlaybackSource(song, audioSrc);
+    const options = local ? [] : playbackQualityOptions(
+        song, selectPlaybackResolution(song, audioSrc), details.format, tools.manualSource, dolbyReport,
+    );
+    const inventory = buildSourceSwitchInventory({ song, audioSrc });
     return {
-        current: settings.audioQuality,
-        currentLabel: QUALITY_LABELS[settings.audioQuality] ?? settings.audioQuality,
+        current: details.preferredTier,
+        currentLabel: QUALITY_LABELS[preferred] ?? preferred,
         preferredLabel: details.preferredLabel,
         actual: details.actual,
         specs: details.specs,
+        outputRoute: details.outputRoute,
         status: details.status,
-        source: lxScript
-            ? `LX · ${lxScript.name}`
-            : details.providerId ? omni.getProviderLabel(details.providerId) + (details.providerConfirmed ? '' : '（曲目平台）')
-            : local ? resolveNavidromePlaybackCarrier(song) ? 'Navidrome' : '本地音乐' : '',
+        source: playbackSourceLabel(confirmed, id => omni.getProviderLabel(id)) || (local ? resolveNavidromePlaybackCarrier(song) ? 'Navidrome' : '本地音乐' : ''),
+        originalSource: confirmed?.originalProviderId ? omni.getProviderLabel(confirmed.originalProviderId) : inventory.originalSourceLabel,
+        songTitle: song?.name ?? '',
+        artist: inventory.artist,
+        sourceKindLabel: inventory.actualSourceKindLabel,
+        actualQualityLabel: inventory.actualQualityLabel,
+        sourceMode: inventory.mode,
+        activeChoiceKey: inventory.activeChoiceKey,
+        activeChoiceLabel: inventory.activeChoiceLabel,
+        autoSubtitle: inventory.autoSubtitle,
+        canSwitchSources: inventory.canSwitchSources,
+        sourceDisabledReason: inventory.disabledReason,
+        platforms: inventory.platforms,
+        channels: inventory.channels,
+        channelsHint: inventory.channelsHint,
+        attempts: confirmed?.relayAttempts?.map(attempt => `${omni.getProviderLabel(attempt.source)} · ${attempt.result}`) ?? [],
+        choices: [],
+        searchingSources: false,
         reported: details.reportedLabel,
         switching: tools.switching,
         downgraded: details.downgraded,
@@ -328,8 +375,14 @@ function buildEffectsSnapshot() {
                 ?? null;
             const feedbackOptions = getDynamicFeedbackOptions(ai.activeSimplePresetId, activeRecipe);
             const followUpSuggestions = getFollowUpTweakSuggestions(currentEntry?.recipe ?? null);
-            const cloudAvailable = canUseCloudAiTuning(state.proEntitlement);
+            const nativeRuntime = isAndroidNativeRuntime();
+            const cloudAvailable = state.sharedAiQuota !== null
+                ? state.sharedAiQuota > 0
+                : canUseCloudAiTuning(state.proEntitlement);
             const cloudReason = cloudAvailable ? '' : resolveCloudAiUnavailableReason(state.proEntitlement);
+            const displayedQuota = state.sharedAiQuota !== null
+                ? state.sharedAiQuota
+                : (nativeRuntime ? -1 : state.proEntitlement.aiCallsRemaining);
             return {
                 mode: ai.mode,
                 busy: state.aiTunerBusy,
@@ -355,7 +408,7 @@ function buildEffectsSnapshot() {
                 sourceLabel: '',
                 recipeName: currentEntry?.recipe.name ?? '',
                 currentEntryId: currentEntry?.id ?? '',
-                aiCallsRemaining: state.proEntitlement.aiCallsRemaining,
+                aiCallsRemaining: displayedQuota,
                 followUpSuggestions,
             };
         })(),
@@ -461,10 +514,10 @@ function buildLxSnapshot(): NativeToolsSnapshot['lx'] {
         })),
         selectedId: state.scripts.some(script => script.id === lxSelectedId) ? lxSelectedId : (state.activeId || state.scripts[0]?.id || ''),
         policy: { autoDowngrade: state.policy.autoDowngrade, autoSwitch: state.policy.autoSwitch, retries: state.policy.retries, preferredSource: state.policy.preferredSource || '', routing: state.policy.routing, scriptFallback: state.policy.scriptFallback, priority: state.policy.priority },
-        qualities: [
-            { value: 'standard', label: '标准 128k' }, { value: 'high', label: '高品质 320k' },
-            { value: 'lossless', label: '无损 FLAC' }, { value: 'hires', label: 'Hi-Res FLAC 24bit' },
-        ],
+        qualities: DEFAULT_SELECTABLE_QUALITY_PREFERENCES.map(value => ({
+            value,
+            label: GLOBAL_QUALITY_LABELS[value] ?? value,
+        })),
         busy: lxBusy,
         message: lxMessage,
         failed: lxFailed,
@@ -487,6 +540,7 @@ export function syncNativeTools(): void {
     if (!handlers || !pageOpen) return;
     let snapshot: NativeToolsSnapshot;
     try {
+        if (pageOpen === 'quality') void checkQualityCatalog(currentQualityRecording(useAudioToolsStore.getState().manualSource));
         snapshot = buildSnapshot();
     } catch {
         return; // store 正在过渡（切歌等）：下一秒再对。
@@ -510,6 +564,8 @@ export function syncNativeTools(): void {
 
 type ToolsActionEvent = { id: string; action: string; value: number; text?: string };
 let toolsActionListener: { remove: () => Promise<void> } | null = null;
+let sharedQuotaListener: { remove: () => Promise<void> } | null = null;
+let entitlementListener: { remove: () => Promise<void> } | null = null;
 let listenerGeneration = 0;
 
 function onToolsActionEvent(event: ToolsActionEvent): void {
@@ -527,6 +583,31 @@ async function attachToolsActionListener(): Promise<void> {
             return;
         }
         toolsActionListener = listener;
+        if (isAndroidNativeRuntime()) {
+            const quota = await TingyuProPlugin.addListener('sharedAiQuotaChanged', (event) => {
+                if (event.status === 'unconfirmed') {
+                    useAudioSettingsStore.setState({ sharedAiQuota: null });
+                } else {
+                    const nextQuota = event.availableQuota ?? event.remainingQuota;
+                    if (!Number.isFinite(nextQuota)) return;
+                    const resolvedQuota = event.entitled === false || event.remoteEnabled === false
+                        ? 0
+                        : Math.max(0, nextQuota!);
+                    useAudioSettingsStore.setState({ sharedAiQuota: resolvedQuota });
+                }
+                if (pageOpen === 'effects') { lastSent = ''; syncNativeTools(); }
+            });
+            if (generation !== listenerGeneration) await quota.remove();
+            else {
+                sharedQuotaListener = quota;
+                const entitlement = await TingyuProPlugin.addListener('entitlementChanged', snapshot => {
+                    void useAudioSettingsStore.getState().handleSyncNativeProStatus(snapshot);
+                    if (pageOpen === 'effects') { lastSent = ''; syncNativeTools(); }
+                });
+                if (generation !== listenerGeneration) await entitlement.remove();
+                else entitlementListener = entitlement;
+            }
+        }
     } catch {
         // 桥不在（非 Android 环境）就没有动作可接。
     }
@@ -535,6 +616,12 @@ async function detachToolsActionListener(): Promise<void> {
     listenerGeneration += 1;
     const listener = toolsActionListener;
     toolsActionListener = null;
+    const quota = sharedQuotaListener;
+    sharedQuotaListener = null;
+    void quota?.remove().catch(()=>{});
+    const entitlement = entitlementListener;
+    entitlementListener = null;
+    void entitlement?.remove().catch(()=>{});
     try { await listener?.remove(); } catch { /* 已断开就算了。 */ }
 }
 
@@ -600,6 +687,7 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
                 void Promise.all([
                     useAudioSettingsStore.getState().handleSyncNativeProStatus(),
                     useAudioSettingsStore.getState().handleRefreshPromoStatus(),
+                    useAudioSettingsStore.getState().refreshSharedAiQuota(),
                 ]).then(() => {
                     lastSent = '';
                     syncNativeTools();
@@ -615,8 +703,7 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             return true;
         }
         case 'qualityPick': {
-            const qualities = ['standard', 'high', 'lossless', 'hires'] as const;
-            const quality = qualities[value];
+            const quality = DEFAULT_SELECTABLE_QUALITY_PREFERENCES[value];
             if (!quality) return false;
             handlers.switchQuality(quality);
             lastSent = '';
@@ -626,6 +713,21 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         case 'qualityPickId': {
             if (!isAudioQualityPreference(text)) return false;
             handlers.switchQuality(text);
+            lastSent = '';
+            syncNativeTools();
+            return true;
+        }
+        case 'sourceSwitchPick':
+        case 'sourceRelayPick': {
+            const target = parseSourceChoiceKey(text);
+            if (!target) return false;
+            const inventory = buildSourceSwitchInventory();
+            const label = target.kind === 'auto'
+                ? '自动选择'
+                : target.kind === 'official'
+                    ? (inventory.platforms.find(item => item.id === target.id)?.label ?? omni.getProviderLabel(target.id))
+                    : (inventory.channels.find(item => item.id === target.id)?.label ?? '解析渠道');
+            useAudioToolsStore.getState().switchSource(target, label);
             lastSent = '';
             syncNativeTools();
             return true;
@@ -814,49 +916,8 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             syncNativeTools();
             return true;
         }
-        case 'effectsProRedeem': {
-            void useAudioSettingsStore.getState().handleRedeemProCard(text).then(() => {
-                lastSent = '';
-                syncNativeTools();
-            });
-            lastSent = '';
-            syncNativeTools();
-            return true;
-        }
-        case 'effectsProRecover': {
-            void useAudioSettingsStore.getState().handleRecoverProAccount(text).then(() => {
-                lastSent = '';
-                syncNativeTools();
-            });
-            lastSent = '';
-            syncNativeTools();
-            return true;
-        }
-        case 'effectsProRefresh': {
-            void useAudioSettingsStore.getState().handleRefreshProStatus().then(() => {
-                lastSent = '';
-                syncNativeTools();
-            });
-            return true;
-        }
-        case 'effectsProUnbind': {
-            void useAudioSettingsStore.getState().handleUnbindProDevice().then(() => {
-                lastSent = '';
-                syncNativeTools();
-            });
-            return true;
-        }
         case 'effectsProDismissRecovery': {
             useAudioSettingsStore.getState().handleDismissProRecoveryCode();
-            lastSent = '';
-            syncNativeTools();
-            return true;
-        }
-        case 'effectsProResetRecovery': {
-            void useAudioSettingsStore.getState().handleResetProRecoveryCode().then(() => {
-                lastSent = '';
-                syncNativeTools();
-            });
             lastSent = '';
             syncNativeTools();
             return true;

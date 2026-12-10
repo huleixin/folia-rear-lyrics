@@ -6,8 +6,10 @@ import { OnlineProviderError } from '../../../types/onlineMusic';
 import { parseLyricsByFormat } from '../../../utils/lyrics/parserCore';
 import { hasRenderableLyrics } from '../../../utils/lyrics/validity';
 import {
+    getAppleMusicChartSongs, getAppleMusicRecommendedCollections,
     APPLE_MUSIC_LIBRARY_PLAYLIST_ID, getAppleMusicCatalogPage, getAppleMusicLibraryAlbums, getAppleMusicLibrarySongs, getAppleMusicLibraryAlbumTracks, getAppleMusicPersonalFm, canAddToAppleMusicPlaylist, updateAppleMusicPlaylistTracks, appleMusicSongLikeId, getAppleMusicLikedSongIds, setAppleMusicSongLiked, appleMusicCatalogSongId, appleMusicPlaybackSongId, isAppleMusicLibraryPlaybackId, isAppleMusicSongPlayable, getAppleMusicPlaylists, getAppleMusicPlaylistTracks, getAppleMusicTtml, searchAppleMusic,
 } from './appleMusicData';
+import { isAndroidNativeRuntime } from '../../../utils/platform';
 import { appleMusicLiveStationId, getAppleMusicLiveStations, getAppleMusicLiveStationTracks } from './appleMusicRadio';
 import { getAppleMusicLyricSearchAlias } from './appleMusicOriginal';
 import { normalizeAppleMusicPlaylist, normalizeAppleMusicSong, normalizeAppleMusicUser } from './appleMusicNormalize';
@@ -52,7 +54,7 @@ function stoppedAtEnd(data: unknown, heard: { durationMs: number; positionMs: nu
 // MusicKit's own refusal, reduced to the one fact this file acts on: a few tracks in some
 // storefronts answer CONTENT_RESTRICTED (mk-007) — the song itself is refused, the account and the
 // DRM are not the problem. No restart can change that answer.
-const REFUSED_PLAY_REASONS = ['CONTENT_RESTRICTED', 'CONTENT_UNAVAILABLE', 'NOT_AUTHORIZED'];
+const REFUSED_PLAY_REASONS = ['CONTENT_RESTRICTED', 'CONTENT_UNAVAILABLE'];
 const REFUSED_PLAY_CODES = ['mk-007'];
 /**
  * What the page says of a song it will not sound: its own MKError refusal (content restricted), or —
@@ -60,15 +62,19 @@ const REFUSED_PLAY_CODES = ['mk-007'];
  * data. Both mean this song is not going to play, and both are told the same way Folia tells a song
  * whose address it never got.
  */
-function readPlayRefusal(value: unknown): 'content-restricted' | 'no-audio' | null {
+function readPlayRefusal(value: unknown): NonNullable<ProviderExternalPlaybackStatus['unplayable']> | null {
     const error = (value as { playError?: unknown } | null)?.playError as { reason?: unknown; mkCode?: unknown; ageMs?: unknown } | null | undefined;
     if (!error || typeof error !== 'object') return null;
     const reason = typeof error.reason === 'string' ? error.reason : '';
     const code = typeof error.mkCode === 'string' ? error.mkCode.toLowerCase() : '';
     // A record from an earlier attempt says nothing about this one.
     if (typeof error.ageMs === 'number' && error.ageMs > 60_000) return null;
+    if (reason === 'NOT_AUTHORIZED') return 'auth-required';
+    if (reason === 'SUBSCRIBER_UNAVAILABLE') return 'subscription-required';
+    if (reason === 'STREAM_UNAVAILABLE') return 'stream-unavailable';
     if (REFUSED_PLAY_REASONS.includes(reason) || REFUSED_PLAY_CODES.includes(code)) return 'content-restricted';
     if (reason === 'NO_AUDIO_START') return 'no-audio';
+    if (reason) return 'start-rejected';
     return null;
 }
 
@@ -225,7 +231,9 @@ export function createAppleMusicProvider(getAvailability: () => ProviderAvailabi
         normalizeCollection: normalizeAppleMusicPlaylist,
         normalizeUser: normalizeAppleMusicUser,
         search: { searchSongs: (query, limit, offset) => searchAppleMusic(query, limit, offset) },
-        recommendations: { getPersonalFm: getAppleMusicPersonalFm, getRecommendedCollections: getAppleMusicLiveStations },
+        recommendations: isAndroidNativeRuntime()
+            ? { getChartSongs: getAppleMusicChartSongs, getRecommendedCollections: getAppleMusicRecommendedCollections }
+            : { getPersonalFm: getAppleMusicPersonalFm, getRecommendedCollections: getAppleMusicLiveStations },
         mutations: {
             likeSong: setAppleMusicSongLiked,
             canAddToPlaylist: canAddToAppleMusicPlaylist,
@@ -337,7 +345,7 @@ export function createAppleMusicProvider(getAvailability: () => ProviderAvailabi
                     }
                     liveStationId = stationId;
                     noteAppleMusicPlayStarted({});
-                    console.info('[AppleMusic] Live station started');
+                    console.info('[AppleMusic] Live station start requested');
                     return;
                 }
                 liveStationId = null;
@@ -362,7 +370,7 @@ export function createAppleMusicProvider(getAvailability: () => ProviderAvailabi
                 // A start the player accepted but did not begin looks like this; the state and the
                 // queue's own keys are the facts worth keeping, the song's words never are.
                 noteAppleMusicPlayStarted(result);
-                console.info('[AppleMusic] play started', result);
+                console.info('[AppleMusic] play requested', result);
             },
             // The previous window's attempt died with it; a fresh one lets prepareNext and the
             // native-advance adoption in getStatus work for the song the companion is still playing.
@@ -494,9 +502,12 @@ export function createAppleMusicProvider(getAvailability: () => ProviderAvailabi
                 // 不看 isPlaying：MusicKit 会短暂声称在放，那个闪烁不能当成「出过声」。
                 // 这不是卡住，重开多少次都是同一个答复。
                 const refusal = readPlayRefusal(data);
-                const unplayable = refusal && attempt && playback === attempt && attempt.positionMs === 0
-                    ? refusal
-                    : null;
+                const errorMediaId = (data as { playError?: { mediaId?: unknown } } | null)?.playError?.mediaId;
+                const requestedId = errorMediaId ? appleMusicLiveStationId(song) || appleMusicPlaybackSongId(song) : attempt?.catalogId;
+                const unplayable = refusal && playback === attempt && (typeof errorMediaId === 'string'
+                    ? errorMediaId === requestedId && (attempt?.catalogId === requestedId || liveStationId === requestedId)
+                    : attempt?.positionMs === 0)
+                    ? refusal : null;
                 if (unplayable && attempt && !refusedLogged.has(attempt)) {
                     refusedLogged.add(attempt);
                     console.info('[AppleMusic] the page refuses this song', { reason: unplayable });

@@ -25,6 +25,7 @@ sourceSets {
         java {
             srcDir '../../android/app/src/main/java'
             include 'io/github/huleixin/tingyu/lx/LxLimits.java'
+            include 'io/github/huleixin/tingyu/NativeTextDocument.java'
         }
     }
 }

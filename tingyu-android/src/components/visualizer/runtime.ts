@@ -1,6 +1,7 @@
 import { MotionValue } from 'framer-motion';
 import { useMemo } from 'react';
 import { Line } from '../../types';
+import { findLatestActiveLineIndex } from '../../utils/appPlaybackHelpers';
 
 // Shared runtime helpers for all visualizers.
 // This file is intentionally tiny: it only answers "what line should I care about right now?"
@@ -128,23 +129,26 @@ export const useVisualizerRuntime = ({
     getLineEndTime,
 }: UseVisualizerRuntimeOptions) => {
     const currentTimeValue = currentTime.get();
-    const activeLine = lines[currentLineIndex] ?? null;
+    const resolvedLineIndex = currentLineIndex >= 0 || lines.length === 0
+        ? currentLineIndex
+        : findLatestActiveLineIndex(lines, currentTimeValue);
+    const activeLine = lines[resolvedLineIndex] ?? null;
 
     const recentCompletedLine = useMemo(() => getRecentCompletedLine({
         lines,
-        currentLineIndex,
+        currentLineIndex: resolvedLineIndex,
         currentTime: currentTimeValue,
         getLineEndTime,
-    }), [currentLineIndex, currentTimeValue, getLineEndTime, lines]);
+    }), [resolvedLineIndex, currentTimeValue, getLineEndTime, lines]);
 
     const upcomingLine = useMemo(
-        () => getUpcomingLine(lines, currentLineIndex, currentTimeValue),
-        [currentLineIndex, currentTimeValue, lines]
+        () => getUpcomingLine(lines, resolvedLineIndex, currentTimeValue),
+        [resolvedLineIndex, currentTimeValue, lines]
     );
 
     const nextLines = useMemo(
-        () => getUpcomingLines(lines, currentLineIndex, 2),
-        [currentLineIndex, lines]
+        () => getUpcomingLines(lines, resolvedLineIndex, 2),
+        [resolvedLineIndex, lines]
     );
 
     return {

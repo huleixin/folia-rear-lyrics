@@ -9,6 +9,7 @@ import { getLyricFilterError } from '../../utils/lyrics/filtering';
 import { getLyricStaffPatternError } from '../../utils/lyrics/staffCredits';
 import type { LyricStaffAbsorbMode, LyricStaffPolicy } from '../../utils/lyrics/staffCreditsPolicy';
 import { buildLyricFilterPreviewModel } from './lyric-filter/buildLyricFilterPreviewModel';
+import ThemedDialog from '../shared/ThemedDialog';
 import LyricFilterPreviewList from './lyric-filter/LyricFilterPreviewList';
 import LyricFilterRuleSection from './lyric-filter/LyricFilterRuleSection';
 import LyricStaffSection from './lyric-filter/LyricStaffSection';
@@ -73,6 +74,7 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
     const [draftStaffPattern, setDraftStaffPattern] = useState(initialStaffPattern);
     const [previewLyrics, setPreviewLyrics] = useState<LyricData | null>(null);
     const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+    const [showFullPreview, setShowFullPreview] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     useEffect(() => {
@@ -80,6 +82,7 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
             return;
         }
 
+        setShowFullPreview(false);
         setDraftPattern(initialPattern);
         setIsFilterEnabled(initialFilterEnabled);
         setDraftStaffPolicy(initialStaffPolicy);
@@ -124,15 +127,44 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
     // 只在自定义规则输入框可见时校验：切到「始终显示」后输入框和报错都会收起来，
     // 再拿它禁用保存按钮，用户就只剩「切回去清空」这一条路。
     const staffPatternError = draftStaffPolicy === 'keep' ? null : getLyricStaffPatternError(draftStaffPattern);
-    const preview = useMemo(
-        () => buildLyricFilterPreviewModel(previewLyrics, effectivePattern, {
-            policy: draftStaffPolicy,
-            minDwellSeconds: draftStaffMinDwell,
-            absorbMode: draftStaffAbsorbMode,
-            pattern: draftStaffPattern,
-        }),
-        [draftStaffAbsorbMode, draftStaffMinDwell, draftStaffPattern, draftStaffPolicy, effectivePattern, previewLyrics]
-    );
+    const [preview, setPreview] = useState(() => buildLyricFilterPreviewModel(null, '', {
+        policy: initialStaffPolicy, minDwellSeconds: initialStaffMinDwellSeconds,
+        absorbMode: initialStaffAbsorbMode, pattern: '',
+    }));
+    const [previewError, setPreviewError] = useState(false);
+    useEffect(() => {
+        if (!isOpen) return;
+        // Terminate stale work, including expensive custom regular expressions.
+        let worker: Worker | undefined;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const debounce = setTimeout(() => {
+            setPreviewError(false);
+            worker = new Worker(new URL('./lyric-filter/lyricFilterPreview.worker.ts', import.meta.url), { type: 'module' });
+            timeout = setTimeout(() => { worker?.terminate(); setPreviewError(true); }, 3000);
+            worker.onmessage = event => {
+                clearTimeout(timeout);
+                setPreview(event.data);
+                worker?.terminate();
+            };
+            worker.onerror = () => { clearTimeout(timeout); worker?.terminate(); setPreviewError(true); };
+            worker.postMessage([previewLyrics, effectivePattern, {
+                policy: draftStaffPolicy, minDwellSeconds: draftStaffMinDwell,
+                absorbMode: draftStaffAbsorbMode, pattern: draftStaffPattern,
+            }]);
+        }, 120);
+        return () => { clearTimeout(debounce); clearTimeout(timeout); worker?.terminate(); };
+    }, [isOpen, previewLyrics, effectivePattern, draftStaffPolicy, draftStaffMinDwell, draftStaffAbsorbMode, draftStaffPattern]);
+
+    const compactRows = useMemo(() => {
+        const representatives = [preview.rows[0], preview.rows.find(row => row.removedByFilter || row.removedByStaff),
+            preview.rows.find(row => !row.isStaff && !row.removedByFilter && !row.removedByStaff)];
+        const selected = new Set(representatives.filter(Boolean));
+        for (const row of preview.rows) {
+            if (selected.size >= 5) break;
+            selected.add(row);
+        }
+        return preview.rows.filter(row => selected.has(row));
+    }, [preview.rows]);
 
     const glassBg = isDaylight ? 'bg-white/70' : 'bg-black/40';
     const borderColor = isDaylight ? 'border-black/5' : 'border-white/10';
@@ -220,12 +252,12 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                             </div>
                         </div>
 
-                        <div data-settings-page-body className="grid flex-1 gap-0 overflow-hidden lg:grid-cols-[1.15fr_0.85fr]" data-settings-style='{"grow":true,"gap":0}' data-settings-layout="grid">
+                        <div data-settings-page-body className="flex-1 space-y-4 overflow-y-auto p-4" data-settings-style='{"gap":16,"padding":[16,12,16,24]}' data-settings-layout="column">
                             <div className={`flex min-h-0 flex-col border-b ${borderColor} lg:border-b-0 lg:border-r`} data-settings-style='{"minHeight":0,"divider":true}' data-settings-layout="column">
                                 <div className="flex items-center justify-between px-4 py-4 sm:px-6" data-settings-style='{"align":"between","padding":[16,16,16,16]}' data-settings-layout="row">
                                     <div data-settings-style='{"grow":true}' data-settings-layout="column">
                                         <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                            {t('lyricFilter.preview')}
+                                            {t('lyricFilter.effectPreview', { defaultValue: '效果预览' })}
                                         </div>
                                         <div className={`mt-1 text-xs ${mutedText}`} data-settings-style='{"font":12,"margin":[0,4,0,0]}' data-settings-layout="column">
                                             {preview.totalCount > 0
@@ -234,12 +266,20 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                                         </div>
                                     </div>
                                 </div>
-                                <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-6" data-settings-style='{"grow":true,"minHeight":0,"padding":[16,0,16,20]}' data-settings-layout="column">
+                                <div className="px-4 pb-3" data-settings-style='{"padding":[16,0,16,12]}' data-settings-layout="column">
+                                    {previewError && <p role="status" data-settings-layout="wrap" data-settings-style='{"font":12,"tone":"muted"}'>
+                                        {t('lyricFilter.previewUnavailable', { defaultValue: '预览计算未完成，请检查正则表达式。' })}
+                                    </p>}
                                     <LyricFilterPreviewList
                                         isDaylight={isDaylight}
                                         isLoading={isLoadingPreview}
-                                        rows={preview.rows}
+                                        rows={compactRows}
                                     />
+                                    <button type="button" onClick={() => setShowFullPreview(true)}
+                                        data-settings-layout="row" data-settings-style='{"minHeight":44,"font":14,"tone":"accent","center":true}'
+                                        className="min-h-11 w-full text-sm" style={{ color: 'var(--text-secondary)' }}>
+                                        {t('lyricFilter.fullPreview', { defaultValue: '查看完整歌词' })}
+                                    </button>
                                 </div>
                             </div>
 
@@ -266,6 +306,13 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                                 />
                             </div>
                         </div>
+                        <ThemedDialog isOpen={showFullPreview} onClose={() => setShowFullPreview(false)}
+                            title={t('lyricFilter.fullPreview', { defaultValue: '查看完整歌词' })}>
+                            <div className="max-h-[65vh] overflow-y-auto" data-settings-layout="column"
+                                data-settings-style='{"scroll":true,"maxHeight":480}'>
+                                <LyricFilterPreviewList isDaylight={isDaylight} isLoading={isLoadingPreview} rows={preview.rows} />
+                            </div>
+                        </ThemedDialog>
                     </motion.div>
                 </motion.div>
             )}

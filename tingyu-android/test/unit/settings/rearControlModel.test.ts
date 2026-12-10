@@ -4,8 +4,18 @@ import en from '@/i18n/locales/en';
 import ind from '@/i18n/locales/in';
 import {buildRearControlPage,rearModeLocked,rearRunLabel,rearPageKey,rearPageBack,type RearPresentation} from '@/components/modal/settings/rearControlModel';
 import {rearSettingsFingerprint} from '@/components/modal/settings/rearLyricsSettingsModel';
+import {themeRearSections} from '@/components/modal/settings/themeRearSettings';
 
 // test/unit/settings/rearControlModel.test.ts
+it('uses one save destination action and only exposes rollback when a previous package exists',()=>{
+    const items=(s:object)=>themeRearSections({backendMode:'theme',...s},false,k=>k).flatMap(section=>section.items??[]);
+    const empty=items({});expect(empty.find(i=>i.id==='theme-download')?.action).toBe('rear:theme-download');expect(empty.some(i=>i.id==='theme-export'||i.id==='theme-rollback')).toBe(false);
+    const current=items({themeCachedVersion:'1.1.1',themeLatestVersion:'1.1.1',themeDiagnosticsEnabled:true});
+    expect(current.find(i=>i.id==='theme-download')).toMatchObject({title:'rearTheme.save',action:'rear:theme-export'});
+    expect(current.find(i=>i.id==='theme-diagnostics')).toMatchObject({selected:true,action:'rear:theme-diagnostics'});
+    expect(items({themeCachedVersion:'1.1.1',themeLatestVersion:'1.1.2',themeHasPrevious:true}).find(i=>i.id==='theme-download')?.action).toBe('rear:theme-download');
+    expect(items({themeHasPrevious:true}).find(i=>i.id==='theme-rollback')).toMatchObject({disabled:false,subtitle:'rearTheme.rollbackHint'});
+});
 const t=(key:string)=>key.split('.').reduce<any>((node,part)=>node?.[part],zh)??key;
 it('resolves every visible control/advanced translation in all supported languages',()=>{
     for(const locale of [zh,en,ind])for(const page of ['control','advanced'] as const)for(const backendMode of ['lsp','shizuku'] as const){
@@ -35,6 +45,15 @@ it('keeps rollback in advanced and restricts locked routes to Shizuku',()=>{
     const shizuku=buildRearControlPage('advanced',{...state,snapshot:{...state.snapshot,backendMode:'shizuku',lockedRoute:'reuse'}},t);
     expect(shizuku.sections.find(s=>s.id==='route')!.items!.map(r=>r.id)).toEqual(['auto','reuse','migrate']);expect(shizuku.sections.find(s=>s.id==='route')!.text).toMatch(/锁屏.*系统.*限制/);
 });
+it('shows only Shizuku window brightness controls and never adds them to LSP',()=>{
+    const lsp=buildRearControlPage('advanced',state,t);
+    expect(lsp.sections.some(section=>section.id==='shizuku-display')).toBe(false);
+    const shizuku=buildRearControlPage('control',{...state,snapshot:{...state.snapshot,backendMode:'shizuku',shizukuBrightness:60,shizukuIdleSeconds:30}},t);
+    const controls=shizuku.sections.find(section=>section.id==='shizuku-display')!.items!;
+    expect(controls.map(item=>item.id)).toEqual(['brightness','idle-dim']);
+    expect(controls[0].subtitle).toContain('60%');
+    expect(controls[1].subtitle).toContain('30');
+});
 it.each(['enabled','starting','sleeping','active'] as const)('locks backend and engine while %s without firing an action',key=>{
     const snapshot={enabled:false,starting:false,sleeping:false,active:false,[key]:true};expect(rearModeLocked(snapshot,false)).toBe(true);
     expect(buildRearControlPage('control',{...state,snapshot},t).sections.find(s=>s.id==='backend')!.items!.every(r=>r.disabled)).toBe(true);
@@ -52,6 +71,8 @@ it('includes every editable/readable UI fact in the existing fingerprint without
     const before={...state.snapshot};
     for(const [key,value] of Object.entries({lockedRoute:'migrate',coverSleepEnabled:true,sensorAvailable:true,sleepUnsupported:true,cameraSuspended:true,message:'failed'}))expect(rearSettingsFingerprint(before)).not.toBe(rearSettingsFingerprint({...before,[key]:value}));
     expect(rearSettingsFingerprint({...before,diagnostics:'t1'})).toBe(rearSettingsFingerprint({...before,diagnostics:'t2'}));
+    for(const [key,value] of Object.entries({shizukuBrightness:60,shizukuIdleSeconds:10,shizukuDimBrightness:3,shizukuBrightnessDetail:'闲置降亮中'}))
+        expect(rearSettingsFingerprint(before)).not.toBe(rearSettingsFingerprint({...before,[key]:value}));
 });
 it('keeps rear controls and help reachable without duplicate diagnostics entries',()=>{
     for(const page of ['control','advanced'] as const){

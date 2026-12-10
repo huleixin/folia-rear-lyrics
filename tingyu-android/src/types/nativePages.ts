@@ -6,16 +6,18 @@ export type PageEvent = { text?: string; value?: number };
 export type PageActions = Record<string, (event: PageEvent) => void>;
 export type PageItem = {
     id: string; title: string; subtitle?: string; image?: string; action?: string;
-    secondary?: string; secondaryLabel?: string; disabled?: boolean; selected?: boolean;
+    secondary?: string; secondaryLabel?: string; disabled?: boolean; selected?: boolean; locked?: boolean;
     number?: string; duration?: string;
     audioSpecs?: string[]; audioSpecsLabel?: string;
     audioFormatLabel?: string;
+    sourceLabel?: string;
     audioCacheKey?:string; audioCached?:boolean; audioCachedLabel?:string;
 };
 export type PageSection = {
-    id: string; title?: string; layout: 'rows' | 'cards' | 'hero' | 'chips' | 'input' | 'message' | 'quickLinks' | 'footprintCard' | 'discoverCards' | 'discoveryHero' | 'radarCards' | 'textActions' | 'bars';
+    id: string; title?: string; layout: 'rows' | 'cards' | 'hero' | 'chips' | 'input' | 'message' | 'inlineNotice' | 'quickLinks' | 'footprintCard' | 'discoverCards' | 'discoveryHero' | 'radarCards' | 'textActions' | 'bars';
     items?: PageItem[]; text?: string; value?: string; placeholder?: string; action?: string;
     submit?: string; more?: string; moreLabel?: string; busy?: boolean; expanded?: boolean;
+    rowKeys?: string[];
     total?: number; offset?: number; request?: string; key?: string; image?: string;
     description?: string; creator?: string; creatorImage?: string;
     activeKey?:string;playing?:boolean;activeIndex?:number;locateRevision?:number;pendingKey?:string;

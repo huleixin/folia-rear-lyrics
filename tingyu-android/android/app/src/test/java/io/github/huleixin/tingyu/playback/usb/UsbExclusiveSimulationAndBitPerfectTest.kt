@@ -706,12 +706,36 @@ class UsbExclusiveSimulationAndBitPerfectTest {
         )
     }
 
+    @Test
+    fun allInitialSubmissionsFailWithoutReapingAndCloseExactlyOncePerRun() {
+        val bridge = FaultInjectingUsbBridge(
+            submitResults = List(10 * UrbQueueShape.DEFAULT.numUrbs * 2) { false },
+            reapResults = emptyList(),
+        )
+        val failures = java.util.concurrent.Semaphore(0)
+        val engine = createTestEngine(bridge, PcmRingBuffer(16384), 48000, 2, 24, 3, 300) {
+            failures.release()
+        }
+        repeat(10) { run ->
+            try {
+                assertTrue(engine.start())
+                assertTrue(failures.tryAcquire(2, TimeUnit.SECONDS))
+            } finally {
+                engine.stop()
+            }
+            assertEquals(0, bridge.reapCount.get())
+            assertEquals(run + 1, bridge.closeCount.get())
+            assertFalse(engine.streaming)
+        }
+    }
+
     private class FaultInjectingUsbBridge(
         private val submitResults: List<Boolean>,
         private val reapResults: List<Long>,
     ) : UsbNativeBridge {
         val submitCount = AtomicInteger(0)
         val reapCount = AtomicInteger(0)
+        val closeCount = AtomicInteger(0)
 
         override fun disconnectKernelDriver(fd: Int, interfaceNumber: Int) = true
         override fun getUsbSpeed(fd: Int) = 2
@@ -725,7 +749,7 @@ class UsbExclusiveSimulationAndBitPerfectTest {
             return reapResults.getOrElse(idx) { UsbNativeBridge.REAP_ERROR_FATAL.toLong() }
         }
         override fun cancelIso(handle: Long) {}
-        override fun closeIsoStream(handle: Long) {}
+        override fun closeIsoStream(handle: Long) { closeCount.incrementAndGet() }
         override fun submitIsoRead(handle: Long, slot: Int, packetLengths: IntArray) = true
         override fun readIsoSlotData(handle: Long, slot: Int, dst: ByteArray) = -1
         override fun getPacketErrorStats(handle: Long) = longArrayOf(0L, 0L)

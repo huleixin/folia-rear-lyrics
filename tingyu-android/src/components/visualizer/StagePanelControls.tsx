@@ -9,8 +9,10 @@ export const percent = (value: number) => Math.round(value * 100) + '%';
 export const times = (value: number) => value.toFixed(2) + '×';
 export function Group({ def, foot, children }: React.PropsWithChildren<{ def: SettingsGroupDef; foot?: string }>) {
     const { t } = useTranslation();
-    return <section id={def.id} className="space-y-3 rounded-2xl border border-current/10" data-settings-layout="column" data-settings-style='{"gap":12,"radius":16,"border":true}'>
-        <h3 className="px-4 pt-4 text-sm font-medium" data-settings-layout="wrap" data-settings-style='{"padding":[16,16,16,0],"font":14,"weight":500}'>{t(def.titleKey)}</h3>
+    const onlyChild = React.Children.count(children) === 1 ? React.Children.toArray(children)[0] : null;
+    const repeatsRowTitle = React.isValidElement<{ label?: string }>(onlyChild) && onlyChild.props.label === t(def.titleKey);
+    return <section id={def.id} className="space-y-3 rounded-2xl border border-current/10" data-settings-layout="card" data-settings-style='{"gap":8,"radius":16}'>
+        {!repeatsRowTitle && <h3 className="px-4 pt-4 text-sm font-medium" data-settings-layout="wrap" data-settings-style='{"padding":[16,16,16,0],"font":14,"weight":500}'>{t(def.titleKey)}</h3>}
         {children}{foot && <p className="px-4 pb-4 text-xs opacity-60" data-settings-layout="wrap" data-settings-style='{"padding":[16,0,16,16],"font":12,"tone":"muted"}'>{foot}</p>}
     </section>;
 }
@@ -20,11 +22,11 @@ export function Row({ label, note, children }: React.PropsWithChildren<{ label: 
 export function Segmented<T extends string>({ value, options, onChange, disabled }: {
     value: T; options: { value: T; label: string }[]; onChange: (value: T) => void; disabled?: boolean;
 }) {
-    return <div className="flex flex-wrap gap-2" data-settings-layout="wrap" data-settings-style='{"gap":8}'>
+    return <div className={`flex gap-1 rounded-2xl p-1 ${options.length > 3 ? "flex-wrap" : ""}`} data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}'>
         {options.map(option => <button type="button" key={option.value} disabled={disabled} aria-pressed={value === option.value}
-            data-settings-layout="row" data-settings-style='{"minHeight":44,"radius":12,"border":true,"fill":true,"padding":[12,8,12,8],"font":12,"center":true}'
-            onClick={() => onChange(option.value)} className="rounded-xl border border-current/20 px-3 py-2 text-xs disabled:opacity-40"
-            style={{ backgroundColor: value === option.value ? 'var(--bg-secondary)' : 'transparent' }}>{option.label}</button>)}
+            data-settings-layout="row" data-settings-style='{"minHeight":44,"radius":12,"tone":"choice","padding":[4,4,4,4],"font":12,"center":true}'
+            onClick={() => onChange(option.value)} className="min-w-0 flex-1 whitespace-nowrap overflow-hidden text-ellipsis rounded-xl px-1 py-2 text-xs disabled:opacity-40"
+            style={{ backgroundColor: value === option.value ? 'var(--bg-secondary)' : 'transparent', fontWeight: value === option.value ? 600 : 400 }}>{option.label}</button>)}
     </div>;
 }
 export function SliderRow({ label, note, value, min, max, step, format, onChange, onDragStart, onDragEnd, disabled }: {

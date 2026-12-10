@@ -1,16 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, FileCode2, Upload } from 'lucide-react';
-import ThemedDialog from '../shared/ThemedDialog';
+import { ArrowLeft, ChevronRight, ListFilter, FileCode2, Upload } from 'lucide-react';
+import ConfirmDialog from '../shared/ConfirmDialog';
 import { useLxSourceStore } from '../../stores/useLxSourceStore';
-import { type LxScript } from '../../services/lxSource/contract';
+import {lxScriptRevision, type LxScript} from '../../services/lxSource/contract';
 import { omni } from '../../services/onlineMusic/omni';
-import { checkLxScript } from '../../services/lxSource/management';
-import { noteLx, redactLx } from '../../services/lxSource/diagnostics';
+import {inspectLxScript, type LxInspection} from '../../services/lxSource/inspection';
+import { classifyLx, noteLx, redactLx, lxUpdateErrorMessage, lxUserMessage } from '../../services/lxSource/diagnostics';
 import LxManagerControls, { lxPlatformLabel } from './LxManagerControls';
 import { pickLxScript } from '../../services/lxSource/importFile';
 import { createPortal } from 'react-dom';
 import { installLxSource, isLxAbortError, type InstallLxOptions, type LxImportStage } from '../../services/lxSource/installation';
 import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
+
+import { useNativeSettingsDocument } from '../../hooks/useNativeSettingsDocument';
+import { NATIVE_FIRST } from '../../services/nativePages';
+import NativeOrderSetting from '../modal/settings/NativeOrderSetting';
+import LxScriptDetails,{lxInspectionSummary} from './LxScriptDetails';
+import LxInspectionSheet from './LxInspectionSheet';
+import LxPlaybackPolicySettings from './LxPlaybackPolicySettings';
 
 // src/components/audio-tools/LxSourceDialog.tsx
 const IMPORT_STAGE_LABELS: Record<LxImportStage, string> = {
@@ -29,6 +36,18 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
     const [message, setMessage] = useState('');
     const [failed, setFailed] = useState(false);
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
+    const [pendingDelete,setPendingDelete]=useState<string|null>(null);
+    const [importing,setImporting]=useState(false);
+    const [details, setDetails] = useState(false);
+    const [help,setHelp]=useState(false);
+    const [draftOrder,setDraftOrder]=useState<string[]>([]);
+    const [sorting, setSorting] = useState(false);
+    const checkController=useRef<AbortController|null>(null);
+    const mounted=useRef(true);
+    const [inspection,setInspection]=useState<{name:string;report:LxInspection}|null>(null);
+    const back = () => { if(checkController.current){checkController.current.abort();return;}setMessage('');if(help)setHelp(false);else if (details) setDetails(false); else if (sorting) setSorting(false); else if(importing)setImporting(false); else {state.close();if(NATIVE_FIRST)useSettingsModalStore.getState().returnSettingsToIndex();} };
+    useNativeSettingsDocument(rootRef, NATIVE_FIRST, 'lxSources', '第三方音源管理');
     const importAbortRef = useRef<AbortController | null>(null);
     // 设置路由被其它方式关闭时，这里打开的弹窗不能留下来挂在首页上（68600）。
     // 导入/验证进行中（busy）保持不动：那是弹窗自己的操作面，等它跑完再收。
@@ -47,7 +66,7 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
         orphanPending.current = false;
         state.close();
     }, [busy, state.close]);
-    useEffect(() => () => { importAbortRef.current?.abort(); }, []);
+    useEffect(() => {mounted.current=true;return () => {mounted.current=false;importAbortRef.current?.abort();checkController.current?.abort(); useLxSourceStore.getState().close();};}, []);
     const active = state.scripts.find(script => script.id === state.activeId);
     const selected = state.scripts.find(script => script.id === (selectedId ?? state.activeId)) ?? state.scripts[0] ?? null;
     const cancelImport = () => {
@@ -57,7 +76,7 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
     const runInstall = async (
         load: (signal?: AbortSignal) => Promise<Omit<LxScript, 'capabilities'> | null>,
         activate: boolean,
-        options?: Pick<InstallLxOptions, 'sourceKind'>,
+        options?: Pick<InstallLxOptions, 'sourceKind'|'replaceId'>,
     ) => {
         const controller = new AbortController();
         importAbortRef.current = controller;
@@ -65,10 +84,11 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
         try {
             const result = await installLxSource(() => load(controller.signal), activate, {
                 sourceKind: options?.sourceKind ?? 'file',
+                replaceId:options?.replaceId,
                 signal: controller.signal,
                 onStage: stage => { setImportStage(stage); setMessage(IMPORT_STAGE_LABELS[stage]); },
             });
-            setMessage(result ? '导入成功，已启用该音源' : '已取消导入');
+            setMessage(result ? options?.replaceId?'已验证并替换当前音源':'导入成功，已启用该音源' : '已取消导入');
             return !!result;
         } catch (error) {
             if (isLxAbortError(error)) {
@@ -77,8 +97,8 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
                 return false;
             }
             setFailed(true);
-            setMessage(`导入失败：${redactLx(error)}`);
-            noteLx('import', 'import', error);
+            setMessage(`导入失败：${lxUpdateErrorMessage(error)}`);
+            noteLx('import', classifyLx(error), error);
             return false;
         } finally {
             if (importAbortRef.current === controller) importAbortRef.current = null;
@@ -87,13 +107,21 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
         }
     };
     const test = async (script: LxScript) => {
-        setBusy(true); setFailed(false); setMessage('正在检查音源…');
+        if(busy||checkController.current)return;
+        const controller=new AbortController();checkController.current=controller;
+        setBusy(true);setMessage('');
+        state.updateScriptStatus(script.id,{inspection:{at:Date.now(),running:true,items:[]}});
         try {
-            const {capabilities,updateAlert}=await checkLxScript(script);
-            setMessage(`初始化成功：${Object.values(capabilities).map(c=>`${c.name} (${c.qualitys.join(' / ')||c.actions?.join(' / ')})`).join('、')}。实际取流请播放对应平台的歌曲验证。${updateAlert?` 更新提示：${updateAlert.log}`:''}`);
-        }catch(error){noteLx('import','import',error);setFailed(true);setMessage(redactLx(error));}
-        finally{setBusy(false);}
+            const report=await inspectLxScript(script,controller.signal);
+            const current=useLxSourceStore.getState().scripts.find(s=>s.id===script.id);
+            if(checkController.current!==controller||!current||lxScriptRevision(current)!==lxScriptRevision(script))return;
+            const init=report.items.find(i=>i.id==='initialization');
+            const failure=report.items.find(i=>i.result==='failed');
+            state.updateScriptStatus(script.id,{inspection:report,...(init?.result==='success'?{state:'ready' as const}:failure?{state:'failed' as const}:{}),...(failure?{lastFailure:failure.detail}:{})});
+            if(mounted.current)setInspection({name:script.name,report});
+        }finally{if(checkController.current===controller){checkController.current=null;if(mounted.current)setBusy(false);}}
     };
+    const reimport=(script:LxScript)=>void runInstall(signal=>pickLxScript({signal}),false,{sourceKind:'file',replaceId:script.id});
     const importFile = async () => {
         if (busy) return;
         await runInstall(
@@ -105,31 +133,88 @@ export default function LxSourceDialog({ isDaylight }: { isDaylight: boolean }) 
     if(!state.extensionEnabled)return null;
     const busyTitle = importStage ? IMPORT_STAGE_LABELS[importStage] : '正在处理…';
     const canCancelImport = busy && importStage !== null && importStage !== 'saving';
-    return createPortal(<ThemedDialog isOpen onClose={state.close} closeDisabled={busy} isDaylight={isDaylight} title="第三方音源管理" panelKind="audio-tools" description="管理已开启的第三方音源扩展。">
-        <div className="ty-lx-manager" data-settings-layout="column" data-settings-style='{"gap":12,"font":12}' data-light={isDaylight || undefined}>
-            <button type="button" className="ty-lx-import" data-settings-layout="row" data-settings-style='{"gap":12,"align":"center","padding":[14,12,14,12],"radius":14,"border":true,"fill":true,"tone":"accent","minHeight":60}' disabled={busy} onClick={() => void importFile()}>
-                <Upload size={19}/><span data-settings-layout="column" data-settings-style='{"grow":true,"gap":3}'><strong data-settings-layout="column" data-settings-style='{"font":13,"weight":600}'>{busy ? busyTitle : '导入并启用音源'}</strong><small data-settings-layout="column" data-settings-style='{"font":11,"tone":"muted"}'>.js 文件 · 最大 1 MB</small></span>
-            </button>
-            {canCancelImport && <button type="button" className="ty-lx-cancel-import" data-settings-style='{"border":true,"radius":10,"font":11,"padding":[10,8,10,8],"minHeight":40}' onClick={cancelImport}>取消导入</button>}
-            <LxManagerControls busy={busy} onBusyChange={setBusy} onInstall={(load,activate,opts)=>runInstall(load,activate,opts)} onError={text=>{setFailed(true);setMessage(`导入失败：${text}`);}} selected={selected} onSelect={script=>setSelectedId(script.id)}/>
-            <div className="ty-lx-current" data-settings-layout="row" data-settings-style='{"gap":10,"align":"center","font":11,"padding":[2,2,2,2]}'><span data-settings-layout="column" data-settings-style='{"grow":true,"gap":3,"tone":"muted"}'>当前音源<strong data-settings-layout="column" data-settings-style='{"font":12,"weight":600,"tone":"text"}'>{active?.name || '平台原音源'}</strong></span>
-                <button type="button" data-settings-style='{"border":true,"radius":10,"font":11,"padding":[10,6,10,6],"minHeight":40}' disabled={busy || !active} onClick={() => omni.activateLxSource(null)}>{active ? '恢复原音源' : '使用中'}</button>
+    const ids=[...new Set([...state.policy.scriptOrder,...state.scripts.map(s=>s.id)])].filter(id=>state.scripts.some(s=>s.id===id));
+    const ordered=ids.map(id=>state.scripts.find(s=>s.id===id)!);
+    const firstEnabled=(sorting?draftOrder:ids).find(id=>state.scripts.some(s=>s.id===id&&!s.disabled));
+    const initialization=(id:string)=>({ready:'初始化成功',initializing:'初始化中',failed:'初始化失败'} as const)[state.scriptStatus[id]?.state??'ready'] ?? '尚未初始化';
+    const finishSort=()=>{state.setPolicy({scriptOrder:draftOrder});setSorting(false);};
+    return createPortal(<div ref={rootRef} data-folia-settings-panel="true" data-native-internal-back={details||sorting||importing||help||busy?'true':undefined}>
+        <header data-native-settings-header><button type="button" disabled={busy&&!!importStage} onClick={back}><ArrowLeft/></button>
+            <h1>{details?selected?.name:help?'使用说明与诊断':importing?'导入自定义音源':'第三方音源管理'}</h1></header>
+        <ConfirmDialog isOpen={!!pendingDelete} title="删除音源" description="删除会取消依赖该音源的解析，其他音源不受影响。" confirmVariant="danger"
+            onClose={()=>setPendingDelete(null)} onConfirm={()=>{if(pendingDelete)state.remove(pendingDelete);setPendingDelete(null);setDetails(false);setSelectedId(null);}}/>
+        <div data-settings-layout="column" data-settings-style='{"gap":12}'>
+        {!details&&!importing&&!help&&<>
+            {!sorting&&<div data-settings-layout="card" data-settings-style='{"radius":16,"border":true}'>
+                <div data-settings-row><select data-native-standard aria-label="播放来源偏好" value={state.policy.routing} disabled={busy} onChange={e=>state.setPolicy({routing:e.target.value as typeof state.policy.routing})}>
+                    <option value="original-first">原平台优先</option><option value="lx-first">优先使用自定义音源</option>
+                </select><span data-settings-description>选择优先使用的播放来源。</span></div>
+            </div>}
+            <div data-settings-layout="row" data-settings-style='{"align":"between","gap":12,"padding":[0,8,0,8]}'>
+                <strong data-settings-layout="column" data-settings-style='{"grow":true,"font":14,"weight":600}'>{sorting?'调整音源顺序':`我的音源（${ordered.length}/16）`}</strong>
+                <button type="button" aria-label={sorting?'完成排序':'调整排序'} disabled={busy}
+                    data-settings-layout="row" data-settings-style='{"gap":6,"border":true,"fill":true,"radius":10,"minHeight":44,"padding":[12,8,12,8],"tone":"accent"}'
+                    onClick={()=>{setMessage('');if(sorting)finishSort();else{setDraftOrder(ids);setSorting(true);}}}><ListFilter size={16}/>{sorting?'完成':'调整排序'}</button>
             </div>
-            {state.scripts.length === 0 && <div className="ty-lx-empty" data-settings-layout="column" data-settings-style='{"gap":8,"center":true,"tone":"muted","padding":[10,24,10,24]}'><FileCode2 size={25}/><span>还没有导入音源</span><small>导入后会在这里显示支持的平台与音质</small></div>}
-            <div className="ty-lx-scripts" data-settings-layout="column" data-settings-style='{"gap":10}'><h3 className="ty-lx-section-title">已安装音源</h3>{state.scripts.map(script => <section className="ty-lx-card" data-settings-layout="card" data-settings-style='{"gap":10,"border":true,"radius":14,"padding":[12,12,12,12]}' data-active={state.activeId === script.id || undefined} data-selected={selected?.id === script.id || undefined} key={script.id} onClick={()=>setSelectedId(script.id)}>
-                <div className="ty-lx-heading" data-settings-layout="row" data-settings-style='{"gap":8,"align":"center"}'><FileCode2 size={18}/><strong data-settings-layout="column" data-settings-style='{"grow":true,"font":13,"weight":600}'>{script.name}</strong>{state.activeId === script.id && <span className="ty-lx-badge" data-settings-layout="row" data-settings-style='{"gap":3,"tone":"accent","font":10,"align":"center"}'><Check size={12}/>使用中</span>}</div>
-                {(script.version || script.author) && <p className="ty-lx-meta" data-settings-layout="column" data-settings-style='{"font":11,"tone":"muted"}'>{[script.version, script.author].filter(Boolean).join(' · ')}</p>}
-                <div className="ty-lx-platforms" data-settings-layout="wrap" data-settings-style='{"gap":6}'>{Object.entries(script.capabilities).map(([key, capability]) => <span key={key} data-settings-layout="column" data-settings-style='{"gap":2,"font":11,"padding":[8,5,8,5],"fill":true,"radius":8}'>{lxPlatformLabel(key)}<small data-settings-layout="column" data-settings-style='{"font":10,"tone":"muted"}'>{capability.qualitys.join(' / ')||capability.actions?.join(' / ')}</small></span>)}</div>
-                {script.description && <details className="ty-lx-description" data-settings-layout="column" data-settings-style='{"gap":8,"font":11,"tone":"muted"}'><summary data-settings-layout="row" data-settings-style='{"minHeight":40,"font":12,"tone":"accent"}'>音源说明</summary><p data-settings-layout="column">{script.description}</p></details>}
-                {script.previous&&<div className="ty-lx-updates" data-settings-layout="wrap" data-settings-style='{"gap":7}'><span className="ty-lx-version-ready">可回退上一版</span></div>}
-                <div className="ty-lx-actions" data-settings-layout="wrap" data-settings-style='{"gap":7}'><button type="button" data-settings-style='{"border":true,"radius":10,"minHeight":40,"padding":[12,7,12,7],"tone":"accent"}' disabled={busy || state.activeId === script.id} aria-pressed={state.activeId === script.id} onClick={event => {event.stopPropagation();omni.activateLxSource(script.id);}}>{state.activeId === script.id ? '已启用' : '启用'}</button><button type="button" data-settings-style='{"border":true,"radius":10,"minHeight":40,"padding":[12,7,12,7]}' disabled={busy} onClick={event => {event.stopPropagation();void test(script);}}>检查音源</button><button type="button" className="ty-lx-remove" data-settings-style='{"border":true,"radius":10,"minHeight":40,"padding":[12,7,12,7],"tone":"muted"}' disabled={busy} onClick={event => {event.stopPropagation();if (state.activeId===script.id) omni.activateLxSource(null); state.remove(script.id); setSelectedId(null);}}>删除</button></div>
-            </section>)}</div>
-            {message && <p role={failed ? 'alert' : 'status'} className="ty-lx-message" data-settings-layout="card" data-settings-style='{"font":11,"padding":[12,10,12,10],"radius":10}'>{message}</p>}
-            <details className="ty-lx-help" data-settings-layout="column" data-settings-style='{"gap":10,"font":11,"tone":"muted"}'><summary data-settings-layout="row" data-settings-style='{"minHeight":40,"font":12,"tone":"accent"}'>使用说明与兼容性</summary>
-                <p data-settings-layout="column">启用后可在搜索页选择脚本支持的平台。已登录平台的歌单和收藏也会使用所选音源播放，收藏和歌单归属不变。切换时保留播放位置。</p>
-                <p data-settings-layout="column">跨平台按歌名、歌手和时长匹配；按所选播放顺序尝试可用音源，失败会提示。未启用的脚本不会运行。</p>
-                <p data-settings-layout="column">支持移动版事件、Promise、request、字节数组、MD5、AES、RSA 与文本 multipart。移动版协议没有全局 Node Buffer、浏览器 API 或 zlib。音质声明不代表实际音频已验证。不内置第三方音源。</p>
-            </details>
+            {sorting?<><p data-settings-style='{"font":12,"tone":"muted"}'>长按右侧手柄拖动，越靠前的音源越优先使用。返回将取消未保存的调整。</p>
+                <NativeOrderSetting inline title="脚本列表" ids={draftOrder}
+                labels={Object.fromEntries(ordered.map(script=>[script.id,script.name]))}
+                subtitles={Object.fromEntries(ordered.map(script=>[script.id,[script.version||'未标版本',script.disabled?'已停用':script.id===firstEnabled?'首选音源':'已启用'].join(' · ')]))}
+                onChange={setDraftOrder}/></>:<>
+                {ordered.map((script,index)=><section key={script.id} data-settings-layout="card" data-settings-style='{"gap":8,"border":true,"radius":16,"padding":[14,12,14,8]}'>
+                    <div data-settings-layout="row" data-settings-style='{"gap":10,"align":"center","minHeight":48}'>
+                        <FileCode2 size={22}/><div data-settings-layout="column" data-settings-style='{"grow":true,"gap":3}'>
+                            <strong data-settings-style='{"font":14,"weight":600}'>{script.name}</strong>
+                            <span data-settings-style='{"font":11,"tone":"muted"}'>{script.version||'未标版本'}</span>
+                        </div>
+                        <button type="button" role="switch" aria-label={script.name+' 启用'} aria-checked={!script.disabled} disabled={busy}
+                            data-settings-style='{"width":46,"height":28}' onClick={()=>state.setScriptEnabled(script.id,!!script.disabled)}/>
+                    </div>
+                    <div data-settings-layout="column" data-settings-style='{"gap":6,"divider":true,"padding":[0,0,0,8]}'>
+                    <div data-settings-layout="row" data-settings-style='{"gap":8,"font":11,"tone":"muted"}'>
+                        <span>优先级 {index+1}</span><span>{script.disabled?'已停用':script.id===firstEnabled?'首选音源':'已启用'}</span>
+                    </div>
+                    <div data-settings-layout="row" data-settings-style='{"gap":10,"font":11,"tone":"muted"}'>
+                        <span>{state.scriptStatus[script.id]?.state?initialization(script.id):'尚未初始化'}</span>
+                        <span>{lxInspectionSummary(state.scriptStatus[script.id])}</span>
+                    </div>
+                    {state.scriptStatus[script.id]?.inspection&&<span data-settings-style='{"font":11,"tone":"muted"}'>检测：{new Date(state.scriptStatus[script.id].inspection!.at).toLocaleString()}</span>}
+                    </div>
+                    <div data-settings-layout="row" data-settings-style='{"align":"between","gap":12}'>
+                        <button type="button" disabled={busy} data-settings-style='{"minHeight":44,"tone":"accent"}' onClick={()=>void test(script)}>检查音源</button>
+                        <button type="button" disabled={busy} data-settings-layout="row" data-settings-style='{"gap":4,"minHeight":44}' onClick={()=>{setMessage('');setSelectedId(script.id);setDetails(true);}}>详情<ChevronRight size={16}/></button>
+                    </div>
+                </section>)}
+                {!ordered.length&&<p>还没有导入音源。</p>}
+                <button type="button" disabled={busy} data-settings-layout="row" data-settings-style='{"gap":8,"border":true,"fill":true,"radius":12,"minHeight":48,"center":true,"tone":"accent"}'
+                    onClick={()=>{setMessage('');setImporting(true);}}><Upload size={18}/>导入自定义音源</button>
+                <button type="button" data-settings-layout="row" data-settings-style='{"align":"between","minHeight":48,"padding":[14,12,14,12]}' onClick={()=>{setMessage('');setHelp(true);}}><span data-settings-style='{"grow":true}'>使用说明与诊断</span><ChevronRight size={16}/></button>
+            </>}
+        </>}
+        {details&&selected&&<>
+            <LxScriptDetails script={selected} busy={busy} onCheck={()=>void test(selected)}/>
+            <h3 data-settings-style='{"font":13,"tone":"muted","padding":[4,4,4,0]}'>音源管理</h3>
+            <LxManagerControls key={selected.id} busy={busy} onBusyChange={setBusy} onInstall={(load,activate,opts)=>runInstall(load,activate,opts)} onReimport={()=>reimport(selected)}
+                onError={text=>{setFailed(true);setMessage(text);}} selected={selected} onSelect={script=>setSelectedId(script.id)}/>
+            <button type="button" disabled={busy} onClick={()=>setPendingDelete(selected.id)} data-settings-style='{"tone":"danger","minHeight":48,"border":true,"radius":12,"padding":[14,12,14,12]}'>删除音源</button>
+        </>}
+        {importing&&<>
+            <p>单个脚本最大 5 MiB（5242880 字节），最多保存 16 个。</p>
+            <button type="button" disabled={busy} onClick={()=>void importFile()}>{busy?busyTitle:'从本地文件导入'}</button>
+            <LxManagerControls busy={busy} onBusyChange={setBusy} onInstall={(load,activate,opts)=>runInstall(load,activate,opts)}
+                onError={text=>{setFailed(true);setMessage(text);}} selected={null} onSelect={script=>setSelectedId(script.id)}/>
+            {canCancelImport&&<button type="button" onClick={cancelImport}>取消导入</button>}
+        </>}
+        {help&&<>
+            <p>仅导入你信任且有权使用的脚本，不内置或推荐第三方脚本。</p>
+            <p>初始化和声明的音质不等于实际音频已验证；播放检测只反映当次歌曲。</p>
+            <p>停用的脚本不参与接力，首个启用的脚本是首选。自动接力不改永久顺序。</p>
+            <p>音源故障、沙箱和网络安全分类记录在播放诊断中；不记录账号凭证或脚本正文。</p>
+            <LxPlaybackPolicySettings/>
+            <button type="button" onClick={()=>{void import('../../utils/buildDiagnosticReport').then(async({buildDiagnosticReport})=>{const {exportDiagnosticReport}=await import('../../services/exportDiagnosticReport');await exportDiagnosticReport(await buildDiagnosticReport(),'听屿播放诊断');}).catch(error=>{setFailed(true);setMessage(lxUserMessage(error));});}}>导出诊断日志</button>
+        </>}
+        {message&&(details||importing)&&<p role={failed?'alert':'status'} data-settings-style='{"font":12,"tone":"muted"}'>{message}</p>}
         </div>
-    </ThemedDialog>,document.body);
+        <LxInspectionSheet name={inspection?.name??''} report={inspection?.report??null} onClose={()=>setInspection(null)}/>
+    </div>,document.body);
 }

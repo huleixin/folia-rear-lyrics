@@ -23,6 +23,7 @@ import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { resolveDisplaySoundEffectName } from '../../../audio/soundRecipe';
 import { QUALITY_LABELS } from '../../../stores/useAudioToolsStore';
+import { DEFAULT_SELECTABLE_QUALITY_PREFERENCES } from '../../../services/onlineMusic/qualityCapabilities';
 import { useSleepTimerStore } from '../../../stores/useSleepTimerStore';
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
 import { useOnlineProviderAccountStore } from '../../../stores/useOnlineProviderAccountStore';
@@ -38,6 +39,7 @@ import { CustomSelect } from '../../shared/CustomSelect';
 import SettingsSectionHeading from './navigation/SettingsSectionHeading';
 import { LyricStageIcon } from '../../icons/LyricStageIcon';
 import SettingsRow, { SettingsToggle } from './SettingsRow';
+import MobileRandomVisualizerSettings from './MobileRandomVisualizerSettings';
 import AndroidImmersiveSetting from './AndroidImmersiveSetting';
 import { settingsDividerClassFor } from './settingsCardClasses';
 import { useRearSettingsController } from './useRearSettingsController';
@@ -79,6 +81,8 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
     ) ?? null;
     const displaySoundEffectName = resolveDisplaySoundEffectName(eqSettings, activeSoundRecipe);
 
+    const lyricsAutoRotate = useAndroidLayoutSettingsStore(state => state.lyricsAutoRotate);
+    const setLyricsAutoRotate = useAndroidLayoutSettingsStore(state => state.setLyricsAutoRotate);
     const keepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.keepScreenOnEnabled);
     const setKeepScreenOnEnabled = useAndroidLayoutSettingsStore(state => state.setKeepScreenOnEnabled);
     const minimalLyricsKeepOn = useAndroidLayoutSettingsStore(state => state.minimalLyricsKeepOnEnabled);
@@ -134,12 +138,20 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
             )
         : copy('设置定时关闭或播完当前歌曲后自动暂停', 'Schedule playback to pause automatically');
 
-    const qualityOptions = [
-        { value: 'standard', label: QUALITY_LABELS.standard || copy('标准音质', 'Standard') },
-        { value: 'high', label: QUALITY_LABELS.high || copy('高品质', 'High') },
-        { value: 'lossless', label: QUALITY_LABELS.lossless || copy('无损音质', 'Lossless') },
-        { value: 'hires', label: QUALITY_LABELS.hires || 'Hi-Res' },
-    ];
+    const qualityEnglishLabels: Record<string, string> = {
+        standard: 'Standard',
+        high: 'High',
+        lossless: 'Lossless',
+        flac24bit: '24-bit FLAC',
+        hires: 'Hi-Res',
+        master: 'Master',
+        atmos: 'Atmos',
+        atmos_plus: 'Atmos Plus',
+    };
+    const qualityOptions = DEFAULT_SELECTABLE_QUALITY_PREFERENCES.map(value => ({
+        value,
+        label: QUALITY_LABELS[value] || copy(qualityEnglishLabels[value] ?? value, qualityEnglishLabels[value] ?? value),
+    }));
 
     const durationValue = scanSettings.minDurationSec === null ? 'none' : String(scanSettings.minDurationSec);
     const durationOptions = [
@@ -330,7 +342,7 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                             initialVisualizerSection: 'visualizer',
                         })}
                         className="w-full p-4 text-left transition-colors hover:bg-white/5"
-                        data-settings-style='{"padding":[16,14,16,14]}'
+                        data-settings-style='{"padding":[16,14,16,14],"divider":true}'
                         data-settings-layout="column"
                     >
                         <div className="flex items-center justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
@@ -345,6 +357,7 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                             <ChevronRight size={18} className="shrink-0 opacity-55" />
                         </div>
                     </button>
+                    <MobileRandomVisualizerSettings embedded/>
                 </div>
             </div>
             <div
@@ -363,10 +376,26 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </span>
             </div>
 
-            {/* 4a. 歌词舞台行为（常亮 + 自动隐藏，从系统与支持并入歌词与舞台，位于极简歌词上方） */}
+            {/* 4a. 歌词舞台行为 */}
             <div data-settings-anchor="stageBehaviorQuick" data-settings-layout="column">
                 <SettingsSectionHeading icon={SlidersHorizontal} label={copy('歌词舞台行为', 'Lyric stage behavior')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
+                    <div data-settings-anchor="stageLyricsAutoRotateQuick" data-settings-layout="column">
+                        <SettingsRow
+                            title={t('options.lyricsAutoRotate')}
+                            description={t('options.lyricsAutoRotateDesc')}
+                            dividerClass={dividerClass}
+                            control={
+                                <SettingsToggle
+                                    checked={lyricsAutoRotate}
+                                    onChange={() => setLyricsAutoRotate(!lyricsAutoRotate)}
+                                    ariaLabel={t('options.lyricsAutoRotate')}
+                                    offClass={toggleOffBackgroundClass}
+                                    onColor={theme?.secondaryColor}
+                                />
+                            }
+                        />
+                    </div>
                     <div data-settings-anchor="stageKeepScreenOnQuick" data-settings-layout="column">
                         <SettingsRow
                             title={t('options.keepScreenOn')}
@@ -546,6 +575,12 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </div>
             </div>
 
+            <div data-settings-anchor="sourceRelayQuick" data-settings-layout="card" data-settings-style='{"radius":12,"border":true}'>
+                <button type="button" data-settings-layout="row" data-settings-style='{"align":"between","padding":[16,14,16,14],"minHeight":52}'
+                    onClick={()=>useSettingsModalStore.getState().pushSettingsDestination({initialSubview:'playback',catalogScopes:['sourceRelay'],catalogTitle:'智能音源接力'})}>
+                    <span data-settings-style='{"grow":true,"font":14,"weight":500}'>智能音源接力</span><ChevronRight size={18}/>
+                </button>
+            </div>
             {/* 8. 音乐平台账号入口（音乐来源与资料库分类） */}
             <div data-settings-anchor="accountsQuick" data-settings-layout="column">
                 <SettingsSectionHeading icon={UserRound} label={copy('音乐平台账号', 'Music platform accounts')} />
@@ -574,6 +609,12 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
                 </div>
             </div>
 
+            <div data-settings-anchor="musicSourceOrderQuick" data-settings-layout="card" data-settings-style='{"radius":12,"border":true}'>
+                <button type="button" data-settings-layout="row" data-settings-style='{"align":"between","padding":[16,14,16,14],"minHeight":52}'
+                    onClick={()=>useSettingsModalStore.getState().pushSettingsDestination({initialSubview:'discovery',catalogScopes:['sourceOrder'],catalogTitle:'音乐来源排序'})}>
+                    <span data-settings-style='{"grow":true,"font":14,"weight":500}'>音乐来源排序</span><ChevronRight size={18}/>
+                </button>
+            </div>
             {/* 9. 本地音乐扫描与常用过滤内联设置 + 目录管理入口（音乐来源与资料库分类） */}
             <div data-settings-anchor="localMusicQuick" data-settings-layout="column">
                 <SettingsSectionHeading icon={FolderSearch} label={t('localMusicScanSettings.title', { defaultValue: copy('本地音乐扫描设置', 'Local music scan') })} />

@@ -58,6 +58,57 @@ class ClassicPlayerPanelTest {
         }
     }
 
+    @Test fun routeCommitKeepsPreparedEntryAndDetailReturnKeepsTheSamePlayer() {
+        panel.syncRoute(false, false, false)
+        panel.prepareEntry()
+        panel.syncRoute(false, true, false)
+        panel.syncRoute(true, false, false)
+        assertTrue(panel.awaitingEntry)
+        assertEquals(0f, panel.progress, 0f)
+        panel.open(false)
+        repeat(8) { frame() }
+        assertTrue(panel.progress in .001f.. .999f)
+        repeat(60) { frame() }
+        val expanded = panel.classicFrame
+        panel.syncRoute(false, false, true)
+        panel.syncRoute(true, false, true)
+        assertSame(expanded, panel.classicFrame)
+        assertFalse(panel.awaitingEntry)
+        panel.close(false)
+        repeat(34) { frame() }
+        panel.syncRoute(false, false, false)
+        assertFalse(panel.initialized)
+        assertNull(panel.classicFrame)
+        assertFalse(panel.collapsePending)
+        panel.prepareEntry()
+        assertTrue(panel.awaitingEntry)
+        assertEquals(0f, panel.progress, 0f)
+    }
+
+    @Test fun asynchronousRouteCommitDoesNotResetAnExpansionGesture() {
+        panel.prepareEntry()
+        panel.beginDrag(0f)
+        panel.dragBy(-245f, miniPanel.top)
+        val held = morph.coverBounds(fullCover, size)
+        panel.syncRoute(true, false, false)
+        assertTrue(panel.dragging)
+        assertEquals(held, morph.coverBounds(fullCover, size))
+        panel.release(0f, canceled = true)
+        repeat(60) { frame() }
+        assertEquals(0f, panel.progress, 0f)
+    }
+
+    @Test fun reducedMotionStillRespectsTheAccessibilitySetting() {
+        panel.prepareEntry()
+        panel.syncRoute(true, false, false)
+        panel.open(true)
+        assertEquals(1f, panel.progress, 0f)
+        assertFalse(panel.awaitingEntry)
+        panel.close(true)
+        assertEquals(0f, panel.progress, 0f)
+        assertTrue(panel.collapsePending)
+    }
+
     @Test fun rapidReversalsPreserveCurrentGeometryAndIgnoreCanceledExit() {
         panel.open(false)
         repeat(8) { frame() }

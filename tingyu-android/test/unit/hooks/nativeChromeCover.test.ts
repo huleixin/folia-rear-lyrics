@@ -12,6 +12,7 @@ import { useNativeChromeCover } from '@/hooks/useNativeChromeCover';
 const resolver = vi.hoisted(() => ({
     calls: [] as string[],
     pending: {} as Record<string, (value: string) => void>,
+    peek: {} as Record<string, string>,
     compose: { enabled: true },
 }));
 
@@ -22,6 +23,7 @@ vi.mock('@/services/nativeCoverThumbnail', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/services/nativeCoverThumbnail')>();
     return {
         ...actual,
+        peekNativeCoverThumbnail: (url: string) => resolver.peek[url],
         nativeCoverThumbnail: (url: string) => {
             resolver.calls.push(url);
             return new Promise<string>(resolve => { resolver.pending[url] = resolve; });
@@ -54,6 +56,7 @@ beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     resolver.calls.length = 0;
     resolver.pending = {};
+    resolver.peek = {};
     resolver.compose.enabled = true;
 });
 
@@ -121,6 +124,14 @@ it('WebView DOM 版仍直接使用 Web 地址，不受原生转换影响', async
     resolver.compose.enabled = false;
     const probe = await mount({ url: LOCAL, active: true });
     expect(probe.value).toBe(LOCAL);
+    expect(resolver.calls).toHaveLength(0);
+    await probe.unmount();
+});
+
+it('同步缩略图缓存命中时首帧立即出图且不再发起重复异步解析', async () => {
+    resolver.peek[LOCAL] = DATA;
+    const probe = await mount({ url: LOCAL, active: true });
+    expect(probe.value).toBe(DATA);
     expect(resolver.calls).toHaveLength(0);
     await probe.unmount();
 });

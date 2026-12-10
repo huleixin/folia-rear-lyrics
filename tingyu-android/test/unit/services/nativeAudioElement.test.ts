@@ -80,6 +80,17 @@ it('reconciles a native auto-transition once without ending, seeking or restarti
         expect(f.commands.slice(before).some(c=>['seek','pause','detach'].includes(c.action))).toBe(false);
     }finally{window.removeEventListener('tingyu-native-queue-track',transition);await f.adapter.dispose()}
 });
+it('delivers every native skip including a quick return to the still-bound element, never a stale packet',async()=>{
+    const f=await fixture(),seen:Array<[string,number]>=[];
+    const hear=(event:Event)=>{const state=(event as CustomEvent<NativeAudioState>).detail;seen.push([state.songKey!,state.position]);};
+    window.addEventListener('tingyu-native-queue-track',hear);
+    try{
+        const a='original-platform:song-1',b='qq:2',c='qq:3';
+        const pulse=(songKey:string,rev:number,position:number)=>f.state({type:'snapshot',songKey,uri:'https://music.example/'+songKey,eventRevision:rev,position,playing:true,paused:false});
+        pulse(b,1,0);pulse(a,2,4);pulse(a,3,5);pulse(b,1,1);pulse(c,4,2);pulse(a,5,9);
+        expect(seen).toEqual([[b,0],[a,4],[c,2],[a,9]]);
+    }finally{window.removeEventListener('tingyu-native-queue-track',hear);await f.adapter.dispose();}
+});
 async function fixture(rejectDetach=false){
     const element=document.createElement('audio'),remove=vi.fn(async()=>{}),commands:Record<string,any>[]=[];
     let callback!:(state:NativeAudioState)=>void;

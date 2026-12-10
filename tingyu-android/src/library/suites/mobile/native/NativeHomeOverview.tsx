@@ -19,6 +19,8 @@ import { isSongUnavailable } from '../../../../services/onlineMusic/songAvailabi
 import type { NativePageModel, PageActions, PageSection } from '../../../../types/nativePages';
 import type { NativePanelModel } from '../../../../types/nativePanels';
 import OperationPanel from '../../../../components/shared/OperationPanel';
+import { songActionBlocks, songPanelHeader } from '../../../../components/shared/songOperationMenu';
+import { removeFromHomeRecent } from '../../../core/services/removeFromHomeRecent';
 import type { SongResult } from '../../../../types';
 
 // src/library/suites/mobile/native/NativeHomeOverview.tsx
@@ -31,7 +33,7 @@ export default function NativeHomeOverview({root,props,sources,onReady,onSources
     const recent=useMobileLibraryStore(s=>s.recentTracks);
     const play=useLibraryTrackPlayback(props.onPlaySong,props.onTogglePlayback);
     const playlists=useMemo(()=>buildOnlinePlaylistCards(sources.online.collections,t),[sources.online.collections,t]);
-    const topPlaylists=playlists;
+    const topPlaylists=useMemo(()=>playlists.slice(0,4),[playlists]);
     useWarmCachedOnlineCollections(topPlaylists,sources.online.providerId,sources.online.user?.id,sources.online.accountView!=='resolving');
     const [all,setAll]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
     const [menu,setMenu]=useState<{kind:'track';song:SongResult}|{kind:'playlist';card:LibraryHomeCard}|null>(null);
@@ -58,7 +60,7 @@ export default function NativeHomeOverview({root,props,sources,onReady,onSources
         sections.push({id:'hero',layout:'hero',items:['guess-you-like','daily-30','new-releases'].map((kind,index)=>{
             const card=cards[index];actions[`hero:${kind}`]=()=>{if(card)void open(card);else chart.retry()};
             return{id:kind,title:names[index],subtitle:t(['mobileLibrary.personalRadioDescription','mobileLibrary.dailyDescription','mobileLibrary.newReleasesDescription'][index]),
-                image:absolutePageImage(`/assets/mobile-home/${kind}.png`),action:`hero:${kind}`,
+                image:absolutePageImage(`/assets/mobile-home/${kind}.webp`),action:`hero:${kind}`,
                 secondaryLabel:index===2&&!card&&chart.supported?t(chart.status==='error'?'search.retry':'mobileLibrary.loading'):t('mobileLibrary.viewSongs'),
                 disabled:busy||sources.online.accountView==='resolving'||(!card&&!(index===2&&chart.supported&&chart.status==='error'))};
         })});
@@ -92,11 +94,12 @@ export default function NativeHomeOverview({root,props,sources,onReady,onSources
     if(!menu)return null;
     const unavailable=menu.kind==='track'&&isSongUnavailable(menu.song);
     const panel:NativePanelModel=menu.kind==='track'?{
-        title:menu.song.name,
-        blocks:[{kind:'actions',id:'home-track',items:[
+        ...songPanelHeader(menu.song),
+        blocks:songActionBlocks([
             {id:'play',label:t('mobileLibrary.play'),icon:'play-circle',disabled:unavailable},
             ...(props.onAddSongToQueue?[{id:'enqueue',label:t('mobileLibrary.enqueue'),icon:'plus',disabled:unavailable}]:[]),
-        ]}],
+            {id:'removeRecent',label:'移除播放记录',icon:'trash2',tone:'danger'},
+        ]),
     }:{
         title:menu.card.name,
         blocks:[{kind:'actions',id:'home-playlist',items:[
@@ -107,6 +110,10 @@ export default function NativeHomeOverview({root,props,sources,onReady,onSources
     const handlers:Record<string,()=>void>=menu.kind==='track'?{
         play:()=>play(menu.song,recent),
         enqueue:()=>props.onAddSongToQueue?.(menu.song),
+        removeRecent:()=>void removeFromHomeRecent(menu.song).catch(error=>{
+            console.warn('[Recent] Failed to remove entry',error);
+            setNotice('未能移除播放记录，请重试');
+        }),
     }:{
         openPlaylist:()=>void open(menu.card),
         playAll:()=>void open(menu.card,true),

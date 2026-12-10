@@ -1,3 +1,5 @@
+import {useRearQualityAccess} from './useRearQualityAccess';
+import {cachedSettingsDeviceCapabilities} from '../services/rearLyricsControl';
 import {useRearInteractionStore} from '../stores/useRearInteractionStore';
 import {useRearStageAppearanceStore} from '../stores/useRearStageAppearanceStore';
 import {resolveRearStageConfig} from '../services/rearStageAppearance';
@@ -15,7 +17,7 @@ import { setRearRuntime,useRearRuntimeStore } from '../stores/useRearRuntimeStor
 import {useSettingsModalStore} from '../stores/useSettingsModalStore';
 
 type Plugin = {
-    getRearLyricsStatus: () => Promise<{ enabled?: boolean; starting?: boolean; sleeping?: boolean; returnedToSystem?: boolean }>;
+    getRearLyricsStatus: () => Promise<{ enabled?: boolean; starting?: boolean; sleeping?: boolean; returnedToSystem?: boolean;backendMode?:string }>;
     getRearLyricsRuntimeState?: Plugin['getRearLyricsStatus'];
     publishRearLyricsSnapshot: (snapshot: unknown) => Promise<void>;
 };
@@ -25,8 +27,10 @@ export function useRearLyricsPublisher(frontConfig: ObsBrowserSourceConfig, cloc
     audio: () => ObsBrowserSourceAudio, readPlaybackClock: RearPlaybackClockReader) {
     const font = useTypographySettingsStore(state => state.lyricsCustomFont);
     const mode=useRearStageAppearanceStore(s=>s.mode),profile=useRearStageAppearanceStore(s=>s.profile),appearanceReady=useRearStageAppearanceStore(s=>s.ready);
+    const manualQuality=useRearQualityAccess();
+    const rearQuality=useRearInteractionStore(s=>s.quality);
     const tapControls=useRearInteractionStore(s=>s.tapControls);
-    const config=useMemo(()=>({...resolveRearStageConfig(frontConfig,{version:1,mode,profile}),rearTapControls:tapControls}),[frontConfig,mode,profile,tapControls]);
+    const config=useMemo(()=>({...resolveRearStageConfig(frontConfig,{version:1,mode,profile}),rearQuality,rearQualityLimited:!manualQuality,rearPerformanceTier:cachedSettingsDeviceCapabilities()?.performanceTier,rearTapControls:tapControls}),[frontConfig,mode,profile,tapControls,rearQuality,manualQuality]);
     const rearEnabled=useRearRuntimeStore(s=>s.enabled),appearanceOpen=useSettingsModalStore(s=>!!s.settingsModalState.rearPage?.startsWith('appearance'));
     const [frontUploaded,setFrontUploaded]=useState<RearUploadedFont|null>(null);
 
@@ -44,6 +48,7 @@ export function useRearLyricsPublisher(frontConfig: ObsBrowserSourceConfig, cloc
         const publisher = createRearClockPublisher();
         let closed = false, enabled = false, sleeping = false, polling = false, publishing = false;
         let statusTimer = 0, publishTimer = 0, fastStatus = Boolean(plugin.getRearLyricsRuntimeState);
+        let themeMode=false;
         let lastClockKey = '', lastPublish = 0;
         let publishedConfig: ObsBrowserSourceConfig | null = null;let publishedSession='';
         let publishedFont = '';
@@ -57,9 +62,10 @@ export function useRearLyricsPublisher(frontConfig: ObsBrowserSourceConfig, cloc
                     fastStatus = false; return plugin.getRearLyricsStatus();
                 }) : plugin.getRearLyricsStatus());
                 if (!closed) {
+                    themeMode=result.backendMode==='theme';
                     const wasEnabled = enabled;
                     enabled = (result.enabled === true || result.starting === true) && result.returnedToSystem !== true;
-                    sleeping = result.sleeping === true;
+                    sleeping = !themeMode && result.sleeping === true;
                     setRearRuntime(enabled, sleeping);
                     if (!enabled || sleeping) { clearTimeout(publishTimer); publishTimer = 0; }
                     else if (!wasEnabled || !publishTimer) schedulePublish(0);
@@ -108,7 +114,7 @@ export function useRearLyricsPublisher(frontConfig: ObsBrowserSourceConfig, cloc
                 publishedConfig = value.config; publishedFont = fontId;publishedSession=binding;
                 lastClockKey = clockKey; lastPublish = Date.now();
             } catch { /* Retry a dropped update on the next tick. */ }
-            finally { publishing = false; if (!closed && enabled && !sleeping) schedulePublish(advancing ? 100 : 1000); }
+            finally { publishing = false; if (!closed && enabled && !sleeping) schedulePublish(themeMode?2000:advancing ? 100 : 1000); }
         };
         const refresh = () => { clearTimeout(statusTimer); void poll(); };
         const visible = () => { if (!document.hidden) refresh(); };

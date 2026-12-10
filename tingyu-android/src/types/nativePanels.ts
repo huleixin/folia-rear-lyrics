@@ -1,3 +1,5 @@
+import type { NativeSelectionPage } from './nativeSelectionPage';
+
 // src/types/nativePanels.ts
 // 声明式二级操作面板契约（原生化专项·第 21 轮）。
 //
@@ -28,6 +30,29 @@ export type NativePanelActionRow = {
     selected?: boolean;
     /** 行尾补充信息。 */
     badge?: string;
+    /** 行前增加轻量分隔线（如删除危险项前）。 */
+    dividerBefore?: boolean;
+    /** 会进入下一级视图时在行尾展示右箭头。 */
+    disclosure?: boolean;
+    /** A separate trailing button, independent of the primary row action. */
+    secondary?: { id: string; label: string };
+    /** Nested choices dispatched through the same panel and original action IDs. */
+    choices?: NativePanelActionRow[];
+};
+
+export type NativePanelCover = {
+    image: string;
+    changeLabel: string;
+    resetLabel?: string;
+};
+
+export type NativePanelFormField = {
+    id: string;
+    label: string;
+    value: string;
+    placeholder?: string;
+    multiline?: boolean;
+    required?: boolean;
 };
 
 export type NativePanelOption = { value: string; label: string };
@@ -61,7 +86,7 @@ export type NativePanelHeaderAction = {
  * 内容块。一个面板 = 若干块顺排，块内控件同质。
  */
 export type NativePanelBlock =
-    | { kind: 'actions'; id: string; label?: string; items: NativePanelActionRow[] }
+    | { kind: 'actions'; id: string; label?: string; items: NativePanelActionRow[]; compact?: boolean; layout?: 'quick'; separated?: boolean }
     | { kind: 'tabs'; id: string; items: NativePanelTabItem[] }
     | {
           kind: 'cards';
@@ -85,7 +110,7 @@ export type NativePanelBlock =
           /** 未选中任何选项时右侧显示的占位文案（"选择歌单"这类）。 */
           placeholder?: string;
       }
-    | { kind: 'toggle'; id: string; label: string; hint?: string; value: boolean; disabled?: boolean }
+    | { kind: 'toggle'; id: string; label: string; icon?: string; hint?: string; value: boolean; disabled?: boolean }
     | {
           kind: 'input';
           id: string;
@@ -95,6 +120,15 @@ export type NativePanelBlock =
           confirmLabel: string;
           multiline?: boolean;
           tone?: NativePanelTone;
+      }
+    | {
+          kind: 'form';
+          id: string;
+          fields: NativePanelFormField[];
+          submitLabel: string;
+          cover?: NativePanelCover;
+          tone?: NativePanelTone;
+          secondaryAction?: { id: string; label: string; icon?: string };
       }
     | {
           kind: 'confirm';
@@ -111,9 +145,16 @@ export type NativePanelBlock =
 export type NativePanelModel = {
     title: string;
     subtitle?: string;
+    image?: string;
+    dragHandle?: boolean;
+    /** Identifies content within one sheet session so stale actions cannot cross levels. */
+    navigationKey?: string;
+    /** User dismissal returns to a parent within the same sheet; host dismissal still closes it. */
+    backAction?: string;
     blocks: NativePanelBlock[];
     /** sheet（默认底部）/ dialog（居中）/ menu（贴触发元素）。 */
-    kind?: 'sheet' | 'dialog' | 'menu';
+    selectionPage?: NativeSelectionPage;
+    kind?: 'sheet' | 'dialog' | 'menu' | 'page';
     busy?: boolean;
     error?: string;
     headerAction?: NativePanelHeaderAction;
@@ -129,9 +170,14 @@ export type NativePanelFrame = {
     session: string;
     revision: number;
     enabled: boolean;
-    kind: 'sheet' | 'dialog' | 'menu';
+    selectionPage?: NativeSelectionPage;
+    kind: 'sheet' | 'dialog' | 'menu' | 'page';
     title: string;
     subtitle: string;
+    image?: string;
+    dragHandle?: boolean;
+    navigationKey?: string;
+    backAction?: string;
     busy: boolean;
     error: string;
     headerAction?: NativePanelHeaderAction;

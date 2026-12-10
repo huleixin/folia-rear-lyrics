@@ -318,7 +318,7 @@ public final class QishuiResolver implements SourceResolver {
         return null;
     }
 
-    private static boolean protectedFullAudio(org.json.JSONObject player) {
+    static boolean protectedFullAudio(org.json.JSONObject player) {
         org.json.JSONObject model = player.optJSONObject("full").optJSONObject("video_model_info");
         org.json.JSONArray items = model == null ? null : videoListOf(model);
         if (items == null) return false;
@@ -403,14 +403,16 @@ public final class QishuiResolver implements SourceResolver {
             if (body == null) return SourceResolution.failure("qishui media/mget request failed");
             org.json.JSONObject player = playerInfoOf(body);
             if (player == null) {
+                player = viaSearchPlayerInfo(track, mediaId);
+            }
+            if (player == null) {
                 return SourceResolution.failure("qishui media/mget returned no player_info");
             }
             if (player.optJSONObject("full") == null)
                 return SourceResolution.failure("qishui preview-only or full playback unavailable");
             java.util.List<Candidate> candidates = candidatesFromVideoModel(player, "full");
-            // Only the authorized full response can contribute a signed playback URL.
+            // Even when video_model only exposes encrypted streams, url_player_info may still carry a plaintext tier.
             if (candidates.isEmpty()) {
-                if (protectedFullAudio(player)) return SourceResolution.failure("qishui full audio is protected");
                 String playInfoUrl = urlPlayerInfoUrl(player, "full");
                 if (!playInfoUrl.isEmpty()) {
                     Request request = new Request.Builder().url(playInfoUrl).header("user-agent", UA).get().build();
@@ -419,6 +421,9 @@ public final class QishuiResolver implements SourceResolver {
                             candidates.addAll(candidatesFromPlayInfoList(response.body().string()));
                         }
                     }
+                }
+                if (candidates.isEmpty() && protectedFullAudio(player)) {
+                    return SourceResolution.failure("qishui full audio is protected");
                 }
             }
             Candidate best = pickCandidate(candidates, requested);
@@ -444,55 +449,125 @@ public final class QishuiResolver implements SourceResolver {
         AuthRequired(String upstream) { super("auth"); this.upstream = upstream; }
     }
 
-    /** mget 请求：匿名走 client-token；有会话走 ticket-guard。返回原始 body。 */
-    private String viaMget(String mediaId) throws IOException {
+    /** Public/catalog requests use client_token (+ common_params.user_id); ticket-guard is only for /me/* & writes. */
+    private String postPlatformPublic(String path, org.json.JSONObject body) throws IOException {
         String deviceId = BodianResolver.jsonField(sessionJson, "deviceId");
         if (deviceId.isEmpty() || !deviceId.matches("\\d{19}")) deviceId = DEVICE_ID;
-        StringBuilder url = new StringBuilder("https://open.douyin.com").append(PREFIX)
-            .append("/media/mget/?").append(serializeQuery(commonParams(deviceId)));
+        String userId = BodianResolver.jsonField(sessionJson, "userId");
+        try {
+            org.json.JSONObject common = body.optJSONObject("common_params");
+            if (common == null) {
+                common = new org.json.JSONObject();
+                body.put("common_params", common);
+            }
+            if (!userId.isEmpty()) common.put("user_id", userId);
+        } catch (Exception error) {
+            throw new IOException("qishui body build failed");
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String url = "https://open.douyin.com" + PREFIX + path + "?" + serializeQuery(commonParams(deviceId));
+            Request request = new Request.Builder().url(url)
+                .header("user-agent", UA)
+                .header("Content-Type", "application/json")
+                .header("access-token", clientToken(deviceId))
+                .post(RequestBody.create(body.toString(), MediaType.parse("application/json")))
+                .build();
+            try (Response response = CLIENT.newCall(request).execute()) {
+                int status = response.code();
+                if (status == 429) throw new IOException("qishui rate limited (HTTP 429)");
+                if (status == 401 || status == 403) {
+                    if (attempt == 0) {
+                        invalidateClientToken();
+                        continue;
+                    }
+                    throw new IOException("qishui HTTP " + status);
+                }
+                if (status < 200 || status >= 300) throw new IOException("qishui HTTP " + status);
+                String text = response.body() == null ? "" : response.body().string();
+                String err = upstreamErrorCode(text);
+                if (!err.isEmpty()) {
+                    if (("28001008".equals(err) || "28001003".equals(err)) && attempt == 0) {
+                        invalidateClientToken();
+                        continue;
+                    }
+                    throw new IllegalStateException("qishui gateway rejected client-token request (code " + err + ")");
+                }
+                return text;
+            }
+        }
+        throw new IOException("qishui gateway retry exhausted");
+    }
+
+    /** mget 请求：固定走 client_token 通道（镜像 qishui-music-api@0.2.2），避免 ticket-guard 触发 28001003。 */
+    private String viaMget(String mediaId) throws IOException {
         org.json.JSONObject body = new org.json.JSONObject();
         try {
             org.json.JSONArray mediaList = new org.json.JSONArray()
                 .put(new org.json.JSONObject().put("id", mediaId).put("type", "track"));
             body.put("media_list", mediaList);
             body.put("card_context", new org.json.JSONObject());
-            body.put("common_params", new org.json.JSONObject());
         } catch (Exception error) {
             throw new IOException("qishui body build failed");
         }
-        Request.Builder builder = new Request.Builder().url(url.toString())
-            .header("user-agent", UA)
-            .header("Content-Type", "application/json")
-            .post(RequestBody.create(body.toString(), MediaType.parse("application/json")));
-        if (loggedIn()) {
-            long timestamp = System.currentTimeMillis() / 1000L;
-            String ticket = BodianResolver.jsonField(sessionJson, "ticket");
-            String pem = BodianResolver.jsonField(sessionJson, "guardKey");
-            byte[] der = signWithGuardKey(pem, guardContent(ticket, "/media/mget/", timestamp).getBytes(StandardCharsets.UTF_8));
-            if (der == null) throw new IOException("qishui guard key unusable");
-            String clientData = guardClientData(BodianResolver.jsonField(sessionJson, "guardTsSign"),
-                Base64.getEncoder().encodeToString(der), timestamp);
-            builder.header("access-token", ticket)
-                .header("bd-ticket-guard-version", "1")
-                .header("bd-ticket-guard-client-cert", BodianResolver.jsonField(sessionJson, "guardCert"))
-                .header("bd-ticket-guard-client-data",
-                    Base64.getEncoder().encodeToString(clientData.getBytes(StandardCharsets.UTF_8)));
-        } else {
-            builder.header("access-token", clientToken(deviceId));
-        }
-        try (Response response = CLIENT.newCall(builder.build()).execute()) {
-            int status = response.code();
-            if (status == 401 || status == 403) throw new AuthRequired("HTTP " + status);
-            if (status == 429) throw new IOException("qishui rate limited (HTTP 429)");
-            if (status < 200 || status >= 300) throw new IOException("qishui HTTP " + status);
-            String text = response.body() == null ? "" : response.body().string();
-            requireBusinessOk(text);
-            return text;
+        return postPlatformPublic("/media/mget/", body);
+    }
+
+    private org.json.JSONObject viaSearchPlayerInfo(NativePlaylist.Track track, String mediaId) {
+        if (track == null) return null;
+        String title = track.title == null ? "" : track.title.trim();
+        String artist = track.artist == null ? "" : track.artist.trim();
+        String queryText = (title + " " + artist).trim();
+        if (queryText.isEmpty()) return null;
+        try {
+            String sid = java.util.UUID.randomUUID().toString();
+            org.json.JSONObject body = new org.json.JSONObject()
+                .put("q", queryText)
+                .put("cursor", "0")
+                .put("search_id", sid)
+                .put("from_search_id", sid)
+                .put("search_method", "input")
+                .put("search_type", "track")
+                .put("search_scene", "normal")
+                .put("scene_name", "search")
+                .put("ab_param", "")
+                .put("last_viewed_media", new org.json.JSONObject());
+            String searchBody = postPlatformPublic("/search/", body);
+            return searchPlayerInfoOf(searchBody, mediaId);
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
-    /** qishui.js:367-372 checked 的镜像：err_no/error_code 非 0 → auth 或 unavailable。 */
-    private static void requireBusinessOk(String body) {
+    static org.json.JSONObject searchPlayerInfoOf(String searchBody, String mediaId) {
+        if (searchBody == null || searchBody.isEmpty() || mediaId == null || mediaId.isEmpty()) return null;
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(searchBody);
+            org.json.JSONObject data = root.optJSONObject("data");
+            org.json.JSONArray groups = data == null ? null : data.optJSONArray("result_groups");
+            if (groups == null || groups.length() == 0) return null;
+            for (int g = 0; g < groups.length(); g++) {
+                org.json.JSONObject group = groups.optJSONObject(g);
+                org.json.JSONArray rows = group == null ? null : group.optJSONArray("data");
+                if (rows == null) continue;
+                for (int i = 0; i < rows.length(); i++) {
+                    org.json.JSONObject row = rows.optJSONObject(i);
+                    org.json.JSONObject entity = row == null ? null : row.optJSONObject("entity");
+                    org.json.JSONObject item = entity == null ? null : entity.optJSONObject("track");
+                    if (item == null && entity != null) item = entity.optJSONObject("track_entity");
+                    if (item == null) continue;
+                    org.json.JSONObject base = item.optJSONObject("base_info");
+                    String id = base != null ? base.optString("id", item.optString("id", "")) : item.optString("id", "");
+                    if (mediaId.equals(id)) {
+                        org.json.JSONObject player = item.optJSONObject("player_info");
+                        if (player != null) return player;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private static String upstreamErrorCode(String body) {
         if (body == null || body.isEmpty()) throw new IllegalStateException("empty body");
         try {
             org.json.JSONObject root = new org.json.JSONObject(body);
@@ -501,17 +576,15 @@ public final class QishuiResolver implements SourceResolver {
                 org.json.JSONObject data = root.optJSONObject("data");
                 if (data != null) code = data.optLong("error_code", 0L);
             }
-            if (code == 0L) return;
-            String text = String.valueOf(code);
-            for (String auth : AUTH_UPSTREAM_CODES) if (auth.equals(text)) throw new AuthRequired(text);
-            throw new IllegalStateException("qishui rejected the request (code " + text + ")");
-        } catch (AuthRequired error) {
-            throw error;
-        } catch (IllegalStateException error) {
-            throw error;
+            return code == 0L ? "" : String.valueOf(code);
         } catch (Exception error) {
             throw new IllegalStateException("qishui response is not JSON");
         }
+    }
+
+    private static void invalidateClientToken() {
+        cachedClientToken = "";
+        clientTokenAt = 0L;
     }
 
     /** 匿名 client token（qishui.js:429-444）；进程内缓存，28001008 时由调用方感知失败。 */
@@ -549,7 +622,7 @@ public final class QishuiResolver implements SourceResolver {
 
     /** 诊断用：只说通道形态。 */
     public String describe() {
-        return "qishui{" + (loggedIn() ? "guard-session" : "client-token") + "}";
+        return "qishui{" + (loggedIn() ? "signed-in-client-token" : "client-token") + "}";
     }
 
     /** 原生后台获取汽水音乐原曲歌词（复用 viaMget 与 display_info.lyric_info）。 */
@@ -557,7 +630,7 @@ public final class QishuiResolver implements SourceResolver {
         String id = mediaId == null ? "" : mediaId.trim();
         if (id.isEmpty()) return PlatformLyricResult.incomplete("qishui");
         try {
-            QishuiResolver resolver = fromCredentials();
+            QishuiResolver resolver = fromPlaybackSession();
             String raw = resolver.viaMget(id);
             org.json.JSONObject root = new org.json.JSONObject(raw);
             org.json.JSONArray media = root.optJSONArray("media");

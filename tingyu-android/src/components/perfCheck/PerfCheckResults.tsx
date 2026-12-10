@@ -19,6 +19,9 @@ const RATING_STYLE: Record<PerfCheckRating, string> = {
     poor: 'bg-rose-400/15 text-rose-300',
     behind: 'bg-sky-400/15 text-sky-300',
 };
+const RATING_TONE: Record<PerfCheckRating, string> = {
+    smooth: 'success', fair: 'warning', poor: 'danger', behind: 'info',
+};
 
 interface PerfCheckResultsProps {
     report: PerfCheckReport;
@@ -54,7 +57,6 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
                 }
                 : { tone: 'poor', title: t('perfCheck.verdictTooSlowTitle'), body: t('perfCheck.verdictTooSlow', names) };
 
-    const offerRecommended = report.recommended !== 0 && !sameSettings(recommended.settings, current);
 
     const choose = (index: number) => {
         setSelected(index);
@@ -77,6 +79,7 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
         <div>
             <span className="text-base font-medium tabular-nums">{fps(frames)}</span>
             <span className="ml-1 text-xs text-white/45">{t('perfCheck.fpsUnit')}</span>
+            <div className="text-xs text-white/60">{frames.fps>0?`${(1000/frames.fps).toFixed(1)} ms · 卡顿 ${(frames.droppedShare*100).toFixed(1)}%`:'未取得有效帧样本'}</div>
             {details && <div className="text-xs text-white/40 tabular-nums">{t('perfCheck.lowFps', { low: Math.round(frames.lowFps) })}</div>}
         </div>
     );
@@ -92,8 +95,15 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
     };
 
     return (
-        <div className="absolute inset-0 z-50 grid place-items-center overflow-y-auto bg-black/50 p-4">
-            <div className="w-full max-w-3xl rounded-3xl bg-neutral-950/92 p-6 text-white shadow-2xl backdrop-blur-xl">
+        <div
+            data-ty-perf-report
+            className="absolute inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-4"
+            style={{
+                paddingTop: 'max(16px, env(safe-area-inset-top))',
+                paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+            }}
+        >
+            <div data-ty-perf-panel className="my-auto w-full max-w-3xl rounded-3xl bg-neutral-950 p-6 text-white shadow-2xl">
                 <div className="flex items-center gap-3">
                     <Gauge className="h-5 w-5 shrink-0 opacity-80" />
                     <h1 className="flex-1 text-lg font-semibold">{t('perfCheck.resultTitle')}</h1>
@@ -107,29 +117,21 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
                         <X className="h-4 w-4" />
                     </button>
                 </div>
-
-                <div className={`mt-4 rounded-2xl p-4 ${RATING_STYLE[verdict.tone].split(' ')[0]}`}>
+                <div className="mt-3 text-sm">推荐歌词渲染画质：自定义 · {settingsText(recommended.settings)}。结论仅适用于本次内置测试舞台。</div>
+                <div className="mt-3 flex gap-3">
+                    <button data-ty-action="primary" type="button" disabled={!report.gpuAnalysis} onClick={()=>void apply(report.recommended)} className="rounded-xl border px-4 py-2 disabled:opacity-50">应用推荐配置</button>
+                    <button data-ty-action="secondary" type="button" onClick={onClose} className="rounded-xl border px-4 py-2">{applied===null?'保留当前设置':'完成'}</button>
+                </div>
+                <div data-ty-report-tone={RATING_TONE[verdict.tone]} className={`mt-4 rounded-2xl p-4 ${RATING_STYLE[verdict.tone].split(' ')[0]}`}>
                     <div className={`text-base font-semibold ${RATING_STYLE[verdict.tone].split(' ')[1]}`}>{verdict.title}</div>
                     <p className="mt-1 text-sm leading-relaxed text-white/80">{verdict.body}</p>
-                    {offerRecommended && report.gpuAnalysis && (
-                        applied === report.recommended ? (
-                            <div className="mt-3 inline-flex items-center gap-1.5 text-sm text-emerald-300"><Check className="h-4 w-4" />{t('perfCheck.appliedRecommended')}</div>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => void apply(report.recommended)}
-                                className="mt-3 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-white/85"
-                            >
-                                {t(recommended.smooth ? 'perfCheck.applyRecommended' : 'perfCheck.applySmoothest')}
-                            </button>
-                        )
-                    )}
+
                 </div>
 
                 <h2 className="mt-6 text-sm font-medium text-white/80">{t('perfCheck.compareTitle')}</h2>
                 <p className="mt-0.5 text-xs text-white/50">{t('perfCheck.compareHint')}</p>
                 <div className="mt-3 overflow-x-auto">
-                    <table className="w-full text-left text-sm">
+                    <table className="w-full min-w-[520px] text-left text-sm">
                         <thead className="text-xs text-white/50">
                             <tr>
                                 <th className="pb-2 pr-3 font-normal">{t('perfCheck.columnSettings')}</th>
@@ -169,7 +171,7 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
                                         <td className="py-3 pr-3">{loadCell(step)}</td>
                                         <td className="py-3 pr-2 text-right">
                                             <div className="flex flex-col items-end gap-1.5">
-                                                <span className={`rounded-full px-2 py-0.5 text-xs ${RATING_STYLE[rating]}`}>{t(`perfCheck.rating_${rating}`)}</span>
+                                                <span data-ty-report-tone={RATING_TONE[rating]} className={`rounded-full px-2 py-0.5 text-xs ${RATING_STYLE[rating]}`}>{t(`perfCheck.rating_${rating}`)}</span>
                                                 {applied === index ? (
                                                     <span className="inline-flex items-center gap-1 text-xs text-emerald-300"><Check className="h-3.5 w-3.5" />{t('perfCheck.applied')}</span>
                                                 ) : !isCurrent && (

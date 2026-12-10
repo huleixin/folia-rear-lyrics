@@ -1,6 +1,7 @@
 import { getPlaybackSongKey } from './appPlaybackGuards';
 import { resolvePlaybackSongArtist, resolvePlaybackSongCoverUrl } from './playbackSongMeta';
 import type { SongResult, StageLoopMode } from '../types';
+import { isDiscoveryRoamingActive } from '../services/discovery/roaming';
 import { shufflePlayback } from '../services/shufflePlayback';
 // src/utils/playbackNeighbors.ts
 
@@ -132,7 +133,7 @@ export const resolvePlaybackNeighbors = ({
     };
 
     let prevIndex = -1;
-    if (!isFmMode && shufflePlayback.active()) {
+    if (!isFmMode && !isDiscoveryRoamingActive() && shufflePlayback.active()) {
         const previous = shufflePlayback.previous(playQueue, currentSong);
         const next = shufflePlayback.next(playQueue, currentSong);
         return {

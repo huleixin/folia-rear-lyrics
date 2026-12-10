@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import type { OwnedPlaylist, OwnedPlaylistEntry } from '../types/ownedPlaylists';
 import type { LocalSong } from '../types';
 import type { LocalLibraryAssignment, LocalLibraryEntity } from '../types/localLibrary';
 import type { LocalCoverAsset } from '../types/localCover';
@@ -32,6 +33,7 @@ export interface LocalPlayHistoryRecord {
   playCount: number;
   lastPlayedAt: number;
   firstPlayedAt: number;
+  hiddenFromRecent?: boolean;
 }
 
 export class AppDatabase extends Dexie {
@@ -51,6 +53,9 @@ export class AppDatabase extends Dexie {
   listening_sessions!: Table<ListeningSessionRecord, string>;
   local_song_redirects!: Table<{ id: string; songId: string; original: LocalSong; assignment?: LocalLibraryAssignment }, string>;
   local_library_exclusions!: Table<{ path: string; removedAt: number }, string>;
+
+  owned_playlists!: Table<OwnedPlaylist, string>;
+  owned_playlist_entries!: Table<OwnedPlaylistEntry, string>;
 
   constructor(name = APP_DATABASE_NAME) {
     super(name);
@@ -174,6 +179,11 @@ export class AppDatabase extends Dexie {
     }).upgrade(transaction => transaction.table<LocalSong, string>('local_music').toCollection().modify(song => {
       song.identityAliases = getLocalSongIdentityAliases(song);
     }));
+
+    this.version(6).stores({
+      owned_playlists: 'id, updatedAt',
+      owned_playlist_entries: 'id, playlistId, [playlistId+position]',
+    });
 
     this.on('versionchange', event => {
       this.close();

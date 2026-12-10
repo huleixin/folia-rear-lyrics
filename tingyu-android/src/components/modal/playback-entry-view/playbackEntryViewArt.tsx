@@ -25,30 +25,21 @@ export const FRAME_PROPS = {
     strokeWidth: 2,
 } as const;
 
-/** Player view: one big cover, the lyric column beside it, and the level meter underneath. */
+/** Player/Lyrics view: album cover, synced lyric lines beside it, progress bar & player controls underneath. */
 export const PlayerViewArt: React.FC<ArtProps> = ({ accentColor, className }) => (
     <svg data-settings-art data-settings-style='{"aspect":1.6}' viewBox="0 0 160 100" className={className} role="presentation" aria-hidden="true">
         <rect {...FRAME_PROPS} />
-        <rect x="16" y="20" width="44" height="44" rx="7" fill={accentColor} fillOpacity="0.85" />
-        <rect x="72" y="24" width="62" height="6" rx="3" fill="currentColor" fillOpacity="0.25" />
-        <rect x="72" y="38" width="52" height="7" rx="3.5" fill={accentColor} fillOpacity="0.9" />
-        <rect x="72" y="53" width="58" height="6" rx="3" fill="currentColor" fillOpacity="0.25" />
-        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((index) => {
-            // Capped so the tallest bar still clears the cover art above it.
-            const height = [6, 12, 8, 16, 10, 17, 9, 14, 7, 13, 10, 5][index];
-            return (
-                <rect
-                    key={index}
-                    x={16 + index * 11}
-                    y={84 - height}
-                    width="5"
-                    height={height}
-                    rx="2.5"
-                    fill="currentColor"
-                    fillOpacity={0.3}
-                />
-            );
-        })}
+        <rect x="70" y="9" width="20" height="3" rx="1.5" fill="currentColor" fillOpacity="0.2" />
+        <rect x="16" y="19" width="42" height="42" rx="7" fill={accentColor} fillOpacity="0.88" />
+        <rect x="68" y="21" width="46" height="5" rx="2.5" fill="currentColor" fillOpacity="0.28" />
+        <rect x="68" y="32" width="60" height="4.5" rx="2.25" fill="currentColor" fillOpacity="0.2" />
+        <rect x="68" y="42" width="74" height="6" rx="3" fill={accentColor} fillOpacity="0.92" />
+        <rect x="68" y="53" width="52" height="4.5" rx="2.25" fill="currentColor" fillOpacity="0.2" />
+        <rect x="16" y="70" width="128" height="3" rx="1.5" fill="currentColor" fillOpacity="0.16" />
+        <rect x="16" y="70" width="56" height="3" rx="1.5" fill={accentColor} fillOpacity="0.88" />
+        <rect x="48" y="80" width="10" height="7" rx="2.5" fill="currentColor" fillOpacity="0.26" />
+        <rect x="73" y="78" width="14" height="11" rx="5.5" fill={accentColor} fillOpacity="0.88" />
+        <rect x="102" y="80" width="10" height="7" rx="2.5" fill="currentColor" fillOpacity="0.26" />
     </svg>
 );
 
@@ -102,45 +93,74 @@ export const LatticeViewArt: React.FC<ArtProps> = ({ accentColor, className }) =
     </svg>
 );
 
-const STAY_COLUMNS = 3;
-const STAY_ROWS = 2;
-const STAY_CARD_WIDTH = 38;
-const STAY_CARD_HEIGHT = 32;
-const STAY_GAP = 9;
-const STAY_PLAYING_INDEX = 1;
+const STAY_ROWS = [0, 1, 2];
+const STAY_PLAYING_ROW = 1;
 
 /**
- * Stay here (fb3): the library as it was when play was pressed — a few cards, one of them marked
- * as playing with a pause glyph — and nothing opening on top of it.
+ * Stay on current page: stays in the music list, highlights the playing track row,
+ * and shows playback in the bottom mini-player without opening a full-screen view.
  */
 export const StayViewArt: React.FC<ArtProps> = ({ accentColor, className }) => (
     <svg data-settings-art data-settings-style='{"aspect":1.6}' viewBox="0 0 160 100" className={className} role="presentation" aria-hidden="true">
         <rect {...FRAME_PROPS} />
-        {Array.from({ length: STAY_ROWS * STAY_COLUMNS }).map((_, index) => {
-            const column = index % STAY_COLUMNS;
-            const row = Math.floor(index / STAY_COLUMNS);
-            const x = 14 + column * (STAY_CARD_WIDTH + STAY_GAP);
-            const y = 13 + row * (STAY_CARD_HEIGHT + STAY_GAP);
-            const isPlaying = index === STAY_PLAYING_INDEX;
+        <rect x="14" y="10" width="62" height="6" rx="3" fill="currentColor" fillOpacity="0.18" />
+        <rect x="122" y="10" width="24" height="6" rx="3" fill="currentColor" fillOpacity="0.12" />
+        {STAY_ROWS.map((row) => {
+            const y = 21 + row * 18;
+            const isPlaying = row === STAY_PLAYING_ROW;
             return (
-                <g key={index}>
+                <g key={row}>
+                    {isPlaying && (
+                        <rect
+                            x="11"
+                            y={y - 2}
+                            width="138"
+                            height="16"
+                            rx="5"
+                            fill={accentColor}
+                            fillOpacity="0.14"
+                        />
+                    )}
                     <rect
-                        x={x}
+                        x="14"
                         y={y}
-                        width={STAY_CARD_WIDTH}
-                        height={STAY_CARD_HEIGHT}
-                        rx="5"
+                        width="12"
+                        height="12"
+                        rx="3"
                         fill={isPlaying ? accentColor : 'currentColor'}
-                        fillOpacity={isPlaying ? 0.85 : 0.16}
+                        fillOpacity={isPlaying ? 0.9 : 0.18}
+                    />
+                    <rect
+                        x="32"
+                        y={y + 2}
+                        width={isPlaying ? 62 : row === 0 ? 54 : 48}
+                        height="4"
+                        rx="2"
+                        fill={isPlaying ? accentColor : 'currentColor'}
+                        fillOpacity={isPlaying ? 0.92 : 0.24}
+                    />
+                    <rect
+                        x="32"
+                        y={y + 8}
+                        width={isPlaying ? 38 : 30}
+                        height="2.5"
+                        rx="1.25"
+                        fill="currentColor"
+                        fillOpacity={isPlaying ? 0.28 : 0.14}
                     />
                     {isPlaying && (
                         <>
-                            <rect x={x + STAY_CARD_WIDTH - 14} y={y + STAY_CARD_HEIGHT - 13} width="3" height="8" rx="1.5" fill="currentColor" />
-                            <rect x={x + STAY_CARD_WIDTH - 9} y={y + STAY_CARD_HEIGHT - 13} width="3" height="8" rx="1.5" fill="currentColor" />
+                            <rect x="135" y={y + 2} width="2.5" height="8" rx="1.25" fill={accentColor} fillOpacity="0.9" />
+                            <rect x="140" y={y + 2} width="2.5" height="8" rx="1.25" fill={accentColor} fillOpacity="0.9" />
                         </>
                     )}
                 </g>
             );
         })}
+        <rect x="12" y="76" width="136" height="15" rx="6" fill="currentColor" fillOpacity="0.1" />
+        <rect x="16" y="79" width="9" height="9" rx="2.5" fill={accentColor} fillOpacity="0.9" />
+        <rect x="30" y="81.5" width="44" height="3.5" rx="1.75" fill="currentColor" fillOpacity="0.3" />
+        <rect x="134" y="80" width="2.5" height="7" rx="1.25" fill="currentColor" fillOpacity="0.38" />
+        <rect x="139" y="80" width="2.5" height="7" rx="1.25" fill="currentColor" fillOpacity="0.38" />
     </svg>
 );

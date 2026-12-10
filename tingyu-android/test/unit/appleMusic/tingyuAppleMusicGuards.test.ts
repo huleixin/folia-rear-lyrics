@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { omni } from '../../../src/services/onlineMusic/omni';
-import { getPlatformQualityOptions } from '../../../src/services/onlineMusic/qualityCapabilities';
+import { playbackQualityOptions } from '../../../src/services/audioTools/playbackQualityOptions';
 import { openNativeToolPage } from '../../../src/services/nativeMinimalTools';
 import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
 import type { UnifiedSong } from '../../../src/types';
@@ -35,14 +35,12 @@ describe('TingYu Apple Music integration guards', () => {
         expect(omni.getProviderCapabilities('appleMusic').externalPlayback).toBe(true);
     });
 
-    it('declares honest MusicKit adaptive quality and marks DSP tiers unsupported', () => {
+    it('offers fixed MusicKit stream information and takes selectable quality from the confirmed relay', () => {
         const song = makeAppleMusicSong();
-        const options = getPlatformQualityOptions(song);
-        const standard = options.find(opt => opt.id === 'standard');
-        const lossless = options.find(opt => opt.id === 'lossless');
-        expect(standard?.selectable).toBe(true);
-        expect(lossless?.selectable).toBe(false);
-        expect(lossless?.availability).toBe('api-unsupported');
+        expect(playbackQualityOptions(song, undefined, null, null, null)).toEqual([]);
+        const relay = { songKey: 'online:appleMusic:123456', providerId: 'qq', actualMediaId: 'QQ-MID' };
+        expect(playbackQualityOptions(song, relay, null, null, null).find(option => option.id === 'master'))
+            .toMatchObject({ label: '臻品母带 4.0', selectable: true });
     });
 
     it('blocks opening native Compose EQ effects while external Apple Music route owns playback', async () => {

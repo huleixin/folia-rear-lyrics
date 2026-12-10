@@ -1,9 +1,11 @@
 package io.github.huleixin.tingyu.lyrics
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.os.Bundle
 import android.os.SystemClock
+import io.github.huleixin.tingyu.coloros.ColorOsLyricBridge
 import io.github.huleixin.tingyu.diagnostics.DiagnosticLog
 import io.github.huleixin.tingyu.minimal.MinimalLyricsStatus
 import io.github.huleixin.tingyu.minimal.MinimalPlayerState
@@ -492,7 +494,14 @@ internal class CarLyricsManager(
         metadata.getLong(MediaMetadata.METADATA_KEY_DURATION).toString(),
         metadata.getString(MediaMetadata.METADATA_KEY_ART_URI).orEmpty(),
         metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI).orEmpty(),
+        metadata.getString(ColorOsLyricBridge.METADATA_KEY_LYRIC_INFO).orEmpty(),
+        metadata.getString(VivoUcarProtocol.KEY_LYRICS_WHOLE).orEmpty(),
+        bitmapSignature(metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)),
+        bitmapSignature(metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)),
     ).joinToString("|")
+
+    private fun bitmapSignature(bitmap: Bitmap?): String =
+        if (bitmap == null || bitmap.isRecycled) "" else "${bitmap.width}x${bitmap.height}@${System.identityHashCode(bitmap)}"
 
     private fun selectedDevice(settings: LyricsPreferencesState): LyricsDevice? =
         selectCarLyricsDevice(decoratedDevices(settings), settings)

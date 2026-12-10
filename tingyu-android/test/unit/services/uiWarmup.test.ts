@@ -70,3 +70,41 @@ it('waits for native page and chrome handoff, deduplicates owners and completed 
     scheduler.scheduleUiWarmup(load);expect(idle).toHaveLength(0);
     delete (window as any).Capacitor;vi.restoreAllMocks();vi.unstubAllGlobals();
 });
+
+it('prioritizes settings over stage warmup and waits for native foreground visibility', async () => {
+    vi.resetModules(); vi.useFakeTimers();
+    const androidWindow = window as Window & { __tingyuMainVisible?: boolean; Capacitor?: unknown };
+    androidWindow.Capacitor = { getPlatform: () => 'android' };
+    const idle: IdleRequestCallback[] = [];
+    vi.stubGlobal('requestIdleCallback', (fn: IdleRequestCallback) => { idle.push(fn); return idle.length; });
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const stage = vi.fn(async () => {}), settings = vi.fn(async () => {});
+    const budget = { didTimeout: false, timeRemaining: () => 20 };
+    try {
+        const scheduler = await import('@/services/uiWarmup');
+        scheduler.scheduleUiWarmup(stage, 'stage');
+        scheduler.scheduleUiWarmup(settings, 'settings');
+        scheduler.markStartupReady('chrome');
+        scheduler.markStartupReady('page');
+        androidWindow.__tingyuMainVisible = false;
+        idle.shift()!(budget);
+        expect(settings).not.toHaveBeenCalled();
+        expect(stage).not.toHaveBeenCalled();
+        androidWindow.__tingyuMainVisible = true;
+        window.dispatchEvent(new Event('tingyu-main-stage-activity'));
+        idle.shift()!(budget);
+        await vi.advanceTimersByTimeAsync(0);
+        clock.mockReturnValue(1400);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(settings).toHaveBeenCalledOnce();
+        expect(stage).not.toHaveBeenCalled();
+        idle.shift()!(budget);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(stage).toHaveBeenCalledOnce();
+    } finally {
+        delete androidWindow.__tingyuMainVisible;
+        delete androidWindow.Capacitor;
+        vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
+    }
+});

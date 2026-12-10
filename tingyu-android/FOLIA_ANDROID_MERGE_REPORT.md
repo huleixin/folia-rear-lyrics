@@ -288,7 +288,9 @@ pm run typecheck 全面通过。
 
 ## Folia Android `.492` 至 `.517` 增量审计
 
-2026-11-28 核对 `whycfawa/folia-android` 的默认分支 `android-0.7.22` 和 Android 标签。最新为 `v0.8.2-android.517`，两者均指向 `43c8e96c1d7a2f4415d8a9bb31b4df4e95420179`。从 `.492` 的 `5fbeacdf` 起有 19 条第一父链记录，含合并进来的桌面和模组历史共 536 个可达提交。听屿通过上节记录的五个本地提交 `2a6fdc17`、`0549a2ac`、`97a475f5`、`6cd14d97`、`7f632a4e` 取得 `.492` 阶段的功能，构建元数据提交为 `7e648741`。上游标签在听屿分支中没有 Git 祖先关系。
+2026-11-28 首次核对 `whycfawa/folia-android` 的默认分支 `android-0.7.22` 和 Android 标签时，两者指向 `v0.8.2-android.517`（`43c8e96c1d7a2f4415d8a9bb31b4df4e95420179`）。从 `.492` 的 `5fbeacdf` 起有 19 条第一父链记录，含合并进来的桌面和模组历史共 536 个可达提交。听屿通过上节记录的五个本地提交 `2a6fdc17`、`0549a2ac`、`97a475f5`、`6cd14d97`、`7f632a4e` 取得 `.492` 阶段的功能，构建元数据提交为 `7e648741`。上游标签在听屿分支中没有 Git 祖先关系。
+
+发布前复查时，默认分支和新标签 `v0.8.2-android.518` 已指向 `ed006b9a47a8c10f23c935024810c1e1ded7441a`。这一条新增提交改动上游灵动岛的 React 封面状态。听屿在混合转场期间已经按展示快照保留封面，原生宿主接管自己的浮岛和舞台。上游改动会固化共享 React 模型的封面，影响同曲补封面时机，因此暂缓移植。该提交不涉及洛雪和本轮播放器修复。
 
 | 上游提交 | 听屿处理 |
 | --- | --- |
@@ -309,8 +311,18 @@ pm run typecheck 全面通过。
 | --- | --- | --- |
 | 脚本与曲库 | `sources/lxmusic` 使用桌面版协议和独立音源模组，`androidLx` 实现 Android RPC、临时播放地址注册和 `folia:lxmusic:` 存储 | 使用已有移动版 `lx.env=mobile`、脚本选择及现有曲库映射。Android 的前台解析、导入校验、备用脚本和后台续播使用同一个隔离 QuickJS 实现，网页使用原 Worker。 |
 | 执行边界 | Activity 隐藏 WebView、CSP、导航拦截、回环 socket 受控出口 | `LxSandboxService` 为非导出的 Android 隔离进程。应用通过 Binder 和限长管道发送脚本与请求，子进程通过 Binder 请求宿主联网。超时、挂死或进程退出会结束本次会话。Android 10 起为每个会话绑定独立进程，旧 Android 版本共享隔离服务进程。 |
-| 验证与存储 | 系统选文件，初始化后根据能力表保存，`androidLx` 无直接 URL 导入入口 | 继续支持听屿现有 `.js` 文件与 HTTP(S) URL 导入。原样读取 `tingyu_lx_sources_v1` 和 `lx-source/active.json` / `fallbacks.json`，沿用风险同意、停用、启用顺序及脚本 ID。新导入由实际播放沙箱验证，单脚本保留 1 MiB 限额。 |
+| 验证与存储 | 系统选文件，初始化后根据能力表保存，`androidLx` 无直接 URL 导入入口 | 继续支持听屿现有 `.js` 文件与 HTTP(S) URL 导入。原样读取 `tingyu_lx_sources_v1` 和 `lx-source/active.json` / `fallbacks.json`，沿用风险同意、停用、启用顺序及脚本 ID。新导入由实际播放沙箱验证；本轮统一提升为单脚本 5 MiB，最多保存 16 个脚本。 |
 | 网络 | `LxSandboxServer` + `LxEgress` / `LxLimits`，按主机及全局限速并控制并发 | `LxHttp` 与 `LxAudioProxy` 共用受控 DNS 和目标策略，拦私网、保留段、危险端口及凭据 URL，逐跳判定。脚本请求和音频使用独立限额。受控出口直连公网，依赖系统 HTTP 代理或 fake-IP 地址的脚本可能失败。 |
 | 转发与构建 | `LocalAudioServer` 代理，`lxSandboxAsset.mjs` 把 JS 打进 APK | 复用听屿的本地 Range 代理、Media3、音频缓存和 USB 输出。前后台及缓存任务统一登记洛雪地址，限定响应类型、同时流数及单流大小。APK 通过 Gradle 打包已有 QuickJS 原生库和隔离服务，不需要 Folium 模组 JS 资产。 |
 
 上游 `test/unit/lxmusic` 的桌面沙箱和 RPC 测试以 Folium 与 Electron 为前提，本轮按听屿入口使用现有 JVM、Vitest 与 Android 设备用例。脚本目录接口与平台会员权限仍由原平台负责。
+
+## 听屿智能音源接力与洛雪升级审计（2026-11-28）
+
+本轮重新抓取并核对 `whycfawa/folia-android`。远程默认分支当前提交为 `ed006b9a47a8c10f23c935024810c1e1ded7441a`，`main` 当前提交为 `237a3fa83479162d10d4eaedb1a065867f33b56a`。目标路径查询未发现可直接迁移的 `sources/lxmusic/`、`src/services/onlineMusic/web/androidLx/`、`songCounterparts.ts`、`lxCounterparts.ts`、`FoliaLxSandboxPlugin.java`、`LxSandboxServer.java` 或 `LxLimits.java` 文件，因此本轮没有把不存在的上游模块伪装成已复用，也没有为此引入整套 Folium 2.0 架构。
+
+实际复用范围是上游 Android 播放诊断、账号恢复、资源解析和移动渲染方面的通用思路；洛雪隔离执行、原生受控网络出口、脚本生命周期、脚本链和接力契约均在听屿现有移动架构上完成。当前听屿实现使用独立 QuickJS 沙箱、`LxRuntimeHost`、`LxHttp`、`LxSandboxService`、`LxSandboxWire`、`LxScriptChain` 与原生 Media3/Range 转发链路，保留现有入口位置、默认停用状态和风险提示。
+
+本轮最终限制为单脚本 5 MiB（5,242,880 字节），最多保存 16 个脚本；文件导入、URL 导入、原生桥接、验证和存储统一使用该限制。脚本不会在日常播放中全部并行初始化，接力使用有界匹配缓存、最近成功来源、失败冷却、请求合并、单跳超时和整首歌时限。官方平台的账号与会员限制仍由平台授权接口决定，未使用自定义脚本绕过官方版权或会员限制。
+
+本轮验证采用听屿现有 Vitest、Android JVM/设备测试和代表性组件 UI 测试入口。未对第三方脚本逐个验收，也未将第三方脚本自身失效归类为听屿故障；完整播放器视觉验收、不同主题与尺寸的代表性检查结果以本轮发布记录为准。

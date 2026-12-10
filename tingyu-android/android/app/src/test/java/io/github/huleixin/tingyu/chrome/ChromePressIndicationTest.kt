@@ -78,7 +78,7 @@ class ChromePressIndicationTest {
         assertTrue("歌单行必须关掉系统 ripple", widgets.contains("indication=null,enabled=!item.disabled&&item.action.isNotBlank()"))
 
         val settings = File(dir, "NativeSettingsPage.kt").readText()
-        assertTrue("设置行必须走 chromeClickable", settings.contains(".chromeClickable(enabled=item.action.isNotBlank()&&!item.disabled,corner=12.dp)"))
+        assertTrue("设置行必须走 chromeClickable", Regex("""\.chromeClickable\(enabled=item\.action\.isNotBlank\(\)&&!item\.disabled,corner=\d+\.dp\)""").containsMatchIn(settings))
     }
 
     @Test fun pressFeedbackDoesNotDisableGlobalIndication() {

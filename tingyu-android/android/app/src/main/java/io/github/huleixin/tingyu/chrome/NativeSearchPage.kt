@@ -1,6 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -111,28 +111,29 @@ internal fun NativeSearchPage(
                 contentPadding = PaddingValues(
                     start = horizontalPad,
                     end = horizontalPad,
-                    top = if (pane) 12.dp else if (hasQuery || inputFocused || menu) (page.safeTop + currentHeaderHeight + 8f).dp else (page.safeTop + expandedHeaderHeight + 16f + if (hasTabs) 44f else 0f).dp,
+                    top = if (pane) 12.dp else if (hasQuery || inputFocused || menu) (page.safeTop + currentHeaderHeight + 8f).dp else (page.safeTop + expandedHeaderHeight + 8f + if (hasTabs) 44f else 0f).dp,
                     bottom = maxOf((page.safeBottom + 18).dp, bottomClearance)
                 )
             ) {
                 page.sections.filter { it.id !in setOf("query", "sources", "tabs") }.forEach { section ->
                     val history = section.id == "history"
                     val hot = section.id == "hot"
-                    if (section.title.isNotBlank()) {
+                    val discovery = section.id == "discovery"
+                    if (section.title.isNotBlank() && (!discovery || section.items.isNotEmpty())) {
                         item(key = "${section.id}:heading") {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(top = if (history) 0.dp else 8.dp, bottom = 12.dp)
+                                    .padding(top = if (history || hot) 0.dp else 6.dp, bottom = if (discovery || hot) 4.dp else 8.dp)
                                     .heightIn(min = 32.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (hot) PageIcon("flame", PageMuted, Modifier.padding(end = 8.dp).size(20.dp))
+                                if (hot) PageIcon("flame", LocalInterfacePalette.current.hotRankInk, Modifier.padding(end = 8.dp).size(20.dp))
                                 Text(
                                     section.title,
                                     color = PageInk,
                                     fontSize = 18.sp,
-                                    fontWeight = FontWeight(650),
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (history) {
@@ -151,8 +152,9 @@ internal fun NativeSearchPage(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Text(section.moreLabel, color = PageMuted, fontSize = 13.sp)
-                                        PageIcon("chevron-down", PageMuted, Modifier.size(15.dp).rotate(rotation))
+                                        val link = LocalInterfacePalette.current.ordinary.link
+                                        Text(section.moreLabel, color = link, fontSize = 13.sp)
+                                        PageIcon("chevron-down", link, Modifier.size(15.dp).rotate(rotation))
                                     }
                                 }
                             }
@@ -164,8 +166,8 @@ internal fun NativeSearchPage(
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(LocalInterfacePalette.current.subtle)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(LocalInterfacePalette.current.card)
                                     .padding(12.dp)
                             ) {
                                 section.items.forEach { item ->
@@ -196,7 +198,7 @@ internal fun NativeSearchPage(
                         }
 
                         hot -> item(key = section.id) {
-                            val palette = LocalInterfacePalette.current
+                            val colors = LocalInterfacePalette.current.ordinary
                             Column(Modifier.animateContentSize(tween(if (reduced) 0 else 220))) {
                                 section.items.chunked(2).forEachIndexed { row, items ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -206,21 +208,27 @@ internal fun NativeSearchPage(
                                                 Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 44.dp)
-                                                    .chromeClickable(corner = 10.dp) { action(item.action, "", 0.0) }
-                                                    .padding(vertical = 8.dp),
+                                                    .chromeClickable(corner = 10.dp) { action(item.action, "", 0.0) },
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Text(
                                                     rank.toString(),
-                                                    color = if (rank <= 3) palette.accent else PageMuted,
-                                                    fontSize = 12.sp,
+                                                    color = when (rank) {
+                                                        1 -> colors.function(PageFunctionColor.FAVORITE).ink
+                                                        2 -> colors.function(PageFunctionColor.TRENDING).ink
+                                                        3 -> colors.function(PageFunctionColor.UTILITY).ink
+                                                        else -> PageMuted
+                                                    },
+                                                    fontSize = 13.sp,
+                                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                                                     fontWeight = if (rank <= 3) FontWeight.SemiBold else FontWeight.Normal,
-                                                    modifier = Modifier.width(18.dp)
+                                                    modifier = Modifier.width(22.dp)
                                                 )
                                                 Text(
                                                     item.title,
-                                                    color = if (rank <= 3) PageInk else PageInk.copy(alpha = 0.88f),
+                                                    color = PageInk,
+                                                    fontWeight = if (rank <= 3) FontWeight.SemiBold else FontWeight.Normal,
                                                     fontSize = 14.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -249,7 +257,7 @@ internal fun NativeSearchPage(
                                             Modifier
                                                 .height(32.dp)
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .background(palette.subtle)
+                                                .background(palette.ordinary.info.surface)
                                                 .padding(start = 12.dp, end = if (item.secondary.isNotBlank()) 4.dp else 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -299,23 +307,24 @@ internal fun NativeSearchPage(
                             }
                         }
 
-                        section.layout == "chips" && section.id == "discovery" -> item(key = section.id) {
+                        section.layout == "chips" && discovery && section.items.isNotEmpty() -> item(key = section.id) {
+                            val paint = LocalInterfacePalette.current.ordinary.function(PageFunctionColor.PLAYBACK)
                             FlowRow(
-                                Modifier.fillMaxWidth().padding(bottom = 24.dp),
+                                Modifier.fillMaxWidth().padding(bottom = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 section.items.forEach { item ->
                                     Box(
                                         Modifier
                                             .height(32.dp)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(LocalInterfacePalette.current.subtle)
+                                            .background(paint.surface)
                                             .clickable { action(item.action, "", 0.0) }
                                             .padding(horizontal = 12.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(item.title, color = PageInk, fontSize = 13.sp, maxLines = 1)
+                                        Text(item.title, color = paint.ink, fontSize = 13.sp, maxLines = 1)
                                     }
                                 }
                             }
@@ -346,7 +355,9 @@ internal fun NativeSearchPage(
                         }
 
                         section.text.isNotBlank() -> item(key = section.id) {
-                            Text(section.text, color = PageMuted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                            val failed = section.action == "retry"
+                            PageNotice(section.text, Modifier.padding(vertical = 12.dp),
+                                icon = if (failed) "circle-alert" else "search", failed = failed)
                         }
                     }
 
@@ -503,8 +514,8 @@ internal fun SearchSourceMenu(section: NativePageSection, compact: Boolean, acti
     Box {
         Row(
             Modifier
-                .height(40.dp)
-                .widthIn(min = 40.dp, max = 112.dp)
+                .height(44.dp)
+                .widthIn(min = 44.dp, max = 122.dp)
                 .chromeClickable(role = Role.Button, corner = 16.dp) { open = true }
                 .semantics(mergeDescendants = true) {
                     val label = section.title.ifBlank { "搜索音源" }
@@ -518,7 +529,8 @@ internal fun SearchSourceMenu(section: NativePageSection, compact: Boolean, acti
             if (!compact) {
                 Text(
                     selected?.title.orEmpty(),
-                    color = PageInk,
+                    color = LocalInterfacePalette.current.ordinary.link,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

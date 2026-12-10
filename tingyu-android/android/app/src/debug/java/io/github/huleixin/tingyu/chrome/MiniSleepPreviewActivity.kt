@@ -60,7 +60,7 @@ class MiniSleepPreviewActivity:ComponentActivity() {
                         val nav=NativeFooterLayout.rect("nav",w,h,24f,24f,false)
                         ChromeNavigation(surface.copy(id="nav",selected=0),backdrop,Modifier.offset(nav.left.dp,nav.top.dp).size(nav.width.dp,nav.height.dp)){_,_->}
                         TyPanelScrim(menu,light,{menu=false})
-                        if(menu)MiniSleepMenu(ui,24f,24f,light,30,true){menu=false}
+                        if(menu)MiniSleepMenu(ui, preferredMinutes = 30, reduced = true){menu=false}
                     }
                 }
             }

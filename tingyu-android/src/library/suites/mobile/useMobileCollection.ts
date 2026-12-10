@@ -1,6 +1,6 @@
 import { cacheAudioPlaylist } from '../../../services/audioPlaylistCache';
 import { precacheCollectionResources } from '../../../services/collectionResourcePrecache';
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useState } from 'react';
 import { useLibraryTrackPlayback } from '../../../hooks/useLibraryTrackPlayback';
 import type { LibraryCollectionSurfaceProps } from '../../core/contracts/suite';
 import { collectionKey } from '../../core/model/collectionIdentity';
@@ -18,6 +18,8 @@ import {
     buildGridSurfaceState,
     runGridSurfaceAction,
 } from '../../core/model/collectionSurface';
+import type { OwnedPlaybackSong } from '../../../services/ownedPlaylistService';
+import { songSourceId } from '../../../services/onlineMusic/songSourcePresentation';
 import { useGridSurfaceRegistration } from '../../../hooks/useGridSurfaceRegistration';
 
 // src/library/suites/mobile/useMobileCollection.ts
@@ -50,11 +52,23 @@ export function useMobileCollection(props: LibraryCollectionSurfaceProps) {
         () => Object.fromEntries((props.localSongs ?? []).map(song => [song.id, song.addedAt || 0])),
         [props.localSongs]
     );
+    const ownedId = props.collection.source === 'online' ? props.collection.ownedPlaylistId : undefined;
+    const [sourceFilter, setSourceFilter] = useState('');
+    const sourceOptions = useMemo(() => [...new Set((snapshot?.tracks ?? NO_TRACKS).flatMap(song =>
+        (song as Partial<OwnedPlaybackSong>).ownedSourceIds ?? [songSourceId(song)]))], [snapshot?.tracks]);
+    const scopedTracks = useMemo(() => {
+        const tracks = snapshot?.tracks ?? NO_TRACKS;
+        return sourceFilter && sourceOptions.includes(sourceFilter) ? tracks.filter(song =>
+            ((song as Partial<OwnedPlaybackSong>).ownedSourceIds ?? [songSourceId(song)]).includes(sourceFilter)) : tracks;
+    }, [snapshot?.tracks, sourceFilter, sourceOptions]);
     const orderedTracks = useMemo(() => (
         isLocalPlaylistCollection
-            ? sortPlaylistTracks(snapshot?.tracks ?? NO_TRACKS, playlistSortField, playlistSortDirection, addedAtById)
-            : snapshot?.tracks ?? NO_TRACKS
-    ), [addedAtById, isLocalPlaylistCollection, playlistSortDirection, playlistSortField, snapshot?.tracks]);
+            ? sortPlaylistTracks(scopedTracks, playlistSortField, playlistSortDirection, addedAtById)
+            : ownedId && playlistSortField === 'addedAt'
+                ? [...scopedTracks].sort((a, b) => (playlistSortDirection === 'asc' ? 1 : -1)
+                    * ((a as OwnedPlaybackSong).ownedAddedAt - (b as OwnedPlaybackSong).ownedAddedAt))
+                : ownedId ? sortPlaylistTracks(scopedTracks, playlistSortField, playlistSortDirection, {}) : scopedTracks
+    ), [addedAtById, isLocalPlaylistCollection, ownedId, playlistSortDirection, playlistSortField, scopedTracks]);
     const view = useCollectionView({ tracks: orderedTracks, committedQuery, localSort });
     const baseActions = useCollectionActions({
         resource: props.resource,
@@ -64,6 +78,7 @@ export function useMobileCollection(props: LibraryCollectionSurfaceProps) {
         collectionType: props.collection.type,
     });
     const startResourceCache = useCallback((track: import('../../../types').SongResult) => {
+        if (props.collection.source === 'online' && props.collection.ownedPlaylistId) return;
         void precacheCollectionResources(props.collection, snapshot?.tracks ?? [], track);
         void cacheAudioPlaylist(props.collection,snapshot?.tracks??[],true);
     }, [props.collection, snapshot?.tracks]);
@@ -120,12 +135,13 @@ export function useMobileCollection(props: LibraryCollectionSurfaceProps) {
         playTrack,
         mutations,
         supportsSort,
+        sourceOptions, sourceFilter, setSourceFilter,
         field,
         direction,
         sortActions,
         // 歌单详情用：排序选择器与「上移/下移」是否可用的判定（仅默认顺序下可手动调序）。
         playlistSort: {
-            supported: isLocalPlaylistCollection,
+            supported: isLocalPlaylistCollection || Boolean(ownedId),
             field: playlistSortField,
             direction: playlistSortDirection,
             actions: playlistSortActions,

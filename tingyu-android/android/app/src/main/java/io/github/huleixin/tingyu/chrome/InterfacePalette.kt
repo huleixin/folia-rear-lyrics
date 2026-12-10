@@ -11,9 +11,10 @@ import androidx.compose.ui.graphics.toArgb
 // 现在集中到这里，与 InterfacePalette/LightInterfaceColors 对应。数值 = 1.3.182 基线原值。
 // The dark branch returns the original literal unchanged, including its alpha.
 // Classic retains the historical values above; the registry now owns the former objects.
-@Stable internal data class InterfacePalette(val light: Boolean = false, val style: String = "classic", private val colorAt: ((Int) -> Color)? = null, private val gradientAt: ((Int) -> List<Color>)? = null) {
+@Stable internal data class InterfacePalette(val light: Boolean = false, val style: String = "classic", private val colorAt: ((Int) -> Color)? = null, private val gradientAt: ((Int) -> List<Color>)? = null, private val ordinaryAt: OrdinaryPageColors? = null) {
     private val colors = InterfaceThemes.colors(style,light)
     private val gradients = InterfaceThemes.gradients(style,light)
+    internal val ordinary by lazy { ordinaryAt ?: OrdinaryPageColors(this) }
     val ink get() = colorAt?.invoke(0) ?: colors[0]
     val muted get() = colorAt?.invoke(1) ?: colors[1]
     val accent get() = colorAt?.invoke(2) ?: colors[2]
@@ -103,6 +104,8 @@ import androidx.compose.ui.graphics.toArgb
     val toolDanger get() = colorAt?.invoke(86) ?: colors[86]
     val nowPlayingAccent get() = colorAt?.invoke(87) ?: colors[87]
     val opticalShadow get() = colorAt?.invoke(88) ?: colors[88]
+    val statusSuccess get() = colorAt?.invoke(89) ?: colors[89]
+    val statusWarning get() = colorAt?.invoke(90) ?: colors[90]
     val backgrounds get() = gradientAt?.invoke(0) ?: gradients[0]
     val settingsBackgrounds get() = gradientAt?.invoke(1) ?: gradients[1]
     val searchBackgrounds get() = gradientAt?.invoke(2) ?: gradients[2]

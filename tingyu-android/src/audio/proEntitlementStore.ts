@@ -27,6 +27,7 @@ export type ProEntitlementSnapshot = {
     maxDevices: number;
     isInternalTester: boolean;
     workshopAccess: boolean;
+    rearQualityEntitled?: boolean;
     hifiProActive?: boolean;
     hifiIsLifetime?: boolean;
     hifiExpiresAt?: number;
@@ -108,6 +109,47 @@ export type ProBridgePlugin = {
     unbindDevice: () => Promise<{ ok: boolean; code?: string; message?: string }>;
     resetRecoveryCode: () => Promise<{ ok: boolean; code?: string; message?: string; recoveryCode?: string }>;
     callCloudAi: (opts: { payloadJson: string }) => Promise<Record<string, unknown>>;
+    getCachedSharedAiStatus?: () => Promise<{
+        ok: boolean;
+        actorKey?: string;
+        status?: 'unconfirmed' | 'ready' | 'stale_sync_error' | 'unavailable';
+        hasConfirmedQuota?: boolean;
+        availableQuota?: number;
+        remainingQuota?: number;
+        accountTotalQuota?: number;
+        remoteEnabled?: boolean;
+        entitled?: boolean;
+        verifiedAt?: number;
+        syncError?: string;
+    }>;
+    getSharedAiStatus: () => Promise<{
+        ok: boolean;
+        code?: string;
+        message?: string;
+        status?: 'unconfirmed' | 'ready' | 'stale_sync_error' | 'unavailable';
+        hasConfirmedQuota?: boolean;
+        hasCachedQuota?: boolean;
+        availableQuota?: number;
+        cachedAvailableQuota?: number;
+        accountTotalQuota?: number;
+        remoteEnabled?: boolean;
+        entitled?: boolean;
+        remainingQuota?: number;
+        syncError?: string;
+    }>;
+    addListener: {
+        (name: 'sharedAiQuotaChanged', listener: (event: {
+            remainingQuota?: number;
+            availableQuota?: number;
+            accountTotalQuota?: number;
+            hasConfirmedQuota?: boolean;
+            status?: string;
+            entitled?: boolean;
+            remoteEnabled?: boolean;
+            syncError?: string;
+        }) => void): Promise<{ remove: () => Promise<void> }>;
+        (name: 'entitlementChanged', listener: (event: ProEntitlementSnapshot) => void): Promise<{ remove: () => Promise<void> }>;
+    };
     getPromoStatus: () => Promise<{
         ok: boolean;
         active?: boolean;

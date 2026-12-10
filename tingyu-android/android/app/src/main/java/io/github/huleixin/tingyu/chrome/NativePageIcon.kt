@@ -18,8 +18,18 @@ import java.util.concurrent.ConcurrentHashMap
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativePageIcon.kt
 // Geometry is exported from the same bundled Lucide icons used by the original pages.
+@Volatile
 private var definitions: JSONObject? = null
 private val iconPathCache = ConcurrentHashMap<String, List<Path>>()
+
+internal fun warmPageIcons(context: android.content.Context) {
+    if (definitions != null) return
+    runCatching {
+        context.applicationContext.resources.openRawResource(R.raw.native_page_icons)
+            .bufferedReader().use { JSONObject(it.readText()) }
+            .also { definitions = it }
+    }
+}
 private val arcCommandRegex = Regex("([Aa])([^AaMmLlHhVvCcSsQqTtZz]*)")
 private val svgNumberRegex = Regex("^[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?")
 

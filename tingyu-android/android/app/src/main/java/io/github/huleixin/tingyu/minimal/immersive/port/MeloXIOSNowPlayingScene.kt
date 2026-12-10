@@ -764,11 +764,12 @@ internal fun MeloXIOSNowPlayingScene(
                     showHeartModeLabel = true,
                 )
 
+                MeloXAddToPlaylistButton(state)
                 MeloXCircleIconButton(onClick = favorite.toggle, modifier = Modifier.semantics { contentDescription = if (favorite.liked == true) "取消收藏" else "收藏" }) {
                     MeloXAnimatedFavoriteStar(liked = favorite.liked == true, modifier = Modifier.size(22.dp), color = Color.White)
                 }
 
-                MeloXCircleIconButton(onClick = onShowActions) {
+                MeloXCircleIconButton(onClick = onShowActions, modifier = Modifier.semantics { contentDescription = "播放器设置" }) {
                     MeloXSymbolIcon(
                         MeloXSymbol.Ellipsis,
                         modifier = Modifier.size(18.dp),
@@ -933,6 +934,30 @@ private val MeloXLandscapeLyricsStartInset =
  * 注释里说的"让开的量"。改本值必须一并核对那条底部渐隐带。
  */
 private val MeloXLandscapeSelectorOffsetY = 0.dp
+private val MeloXPhoneLandscapeHeaderHeight = 50.dp
+private val MeloXPhoneLandscapeFooterHeight = 46.dp
+
+internal fun meloXPhoneLandscapeControlsMetrics(available: Dp): MeloXNowPlayingControlsMetrics {
+    val spread = ((available - 116.dp) / 84.dp).coerceIn(0f, 1f)
+    val progress = tabletLerpDp(42.dp, 52.dp, spread)
+    val transport = tabletLerpDp(40.dp, 70.dp, spread)
+    val volume = tabletLerpDp(26.dp, 42.dp, spread)
+    val transportGap = tabletLerpDp(3.dp, 14.dp, spread)
+    val volumeGap = tabletLerpDp(5.dp, 22.dp, spread)
+    return MeloXNowPlayingControlsMetrics(
+        controlsHeight = progress + transportGap + transport + volumeGap + volume,
+        progressHeight = progress,
+        transportGap = transportGap,
+        transportRowHeight = transport,
+        transportButtonSize = minOf(52.dp, transport),
+        transportSideGlyph = tabletLerpDp(23.dp, 28.dp, spread),
+        playPauseGlyphSize = tabletLerpDp(32.dp, 40.dp, spread),
+        volumeGap = volumeGap,
+        volumeHeight = volume,
+        selectorGap = 0.dp,
+        selectorHeight = 0.dp,
+    )
+}
 
 /**
  * 横屏底部三键**隐藏**时，歌词底部渐隐带的收窄值。
@@ -1268,8 +1293,12 @@ internal fun meloXLandscapeArtworkSize(
     ultrawide: Boolean = false,
     artworkProgress: Float = 0f,
 ): Dp {
-    val cap = minOf(420.dp, maxHeight * .85f, maxWidth * .42f)
-    if (ultrawide && twoPane) {
+    if (!twoPane) {
+        // On short phones the square must also clear the collapse button's touch target.
+        return minOf(420.dp, maxHeight * .85f, maxWidth * .42f, maxHeight - ImmersiveTopBarHeight - 4.dp)
+            .coerceAtLeast(1.dp)
+    }
+    if (ultrawide) {
         val heightRoom = (
             maxHeight - MeloXUltrawideControlsBlock - MeloXUltrawideColumnMargin * 2f
             ).coerceAtLeast(0.dp)
@@ -1292,7 +1321,6 @@ internal fun meloXLandscapeArtworkSize(
         val grown = base + (ceiling - base) * growth
         return minOf(grown, peakSafeHeight, widthRoom).coerceAtLeast(120.dp)
     }
-    if (!twoPane) return cap.coerceAtLeast(1.dp)
     val metrics = meloXTabletLandscapeMetrics(maxWidth, maxHeight)
     val lyricSize = metrics.artworkSize
     val coverSize = minOf(560.dp, maxHeight * .82f, (maxWidth - MeloXTabletLandscapeColumnGap) * .42f - 24.dp).coerceAtLeast(120.dp)
@@ -1558,11 +1586,15 @@ private fun MeloXIOSLandscapeNowPlayingScene(
     ) {
         // 中间「封面 + 右列」整块与 SharedHost 封面层的 BoxWithConstraints 边界完全一致
         // （同样的 statusBars + cutout + horizontal 20）⇒ 同一份 maxWidth / maxHeight。
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(top = ImmersiveTopBarHeight)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().meloXLandscapePlayerBodyPadding(twoPane)) {
             val tabletMetrics = if (twoPane && !ultrawidePlayer) meloXTabletLandscapeMetrics(maxWidth, maxHeight) else null
             val landscapeSize = meloXLandscapeArtworkSize(maxWidth, maxHeight, twoPane, ultrawidePlayer, if (twoPane && !ultrawidePlayer) columnCenterProgress() else 0f)
             // 沿用原有展开/收起进度，改变封面尺寸和左右控件呈现；双栏整体保持居中。
             val artworkProgress = if (twoPane && !ultrawidePlayer) columnCenterProgress() else 0f
+            val phoneBodyHeight = minOf(maxHeight, maxOf(landscapeSize, 236.dp))
+            val phoneControls = meloXPhoneLandscapeControlsMetrics(
+                phoneBodyHeight - MeloXPhoneLandscapeHeaderHeight - MeloXPhoneLandscapeFooterHeight,
+            )
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1573,7 +1605,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                     .then(if (twoPane) Modifier else Modifier.widthIn(max = window.maxContentWidth))
                     .then(
                         if (twoPane) Modifier.fillMaxHeight()
-                        else Modifier.height(landscapeSize),
+                        else Modifier.height(phoneBodyHeight),
                     )
             ) {
                 if (twoPane) {
@@ -1625,11 +1657,12 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                     artistLineHeight = 24.sp,
                                 )
 
+                                MeloXAddToPlaylistButton(state)
                                 MeloXCircleIconButton(onClick = favorite.toggle, modifier = Modifier.semantics { contentDescription = if (favorite.liked == true) "取消收藏" else "收藏" }) {
                                     MeloXAnimatedFavoriteStar(liked = favorite.liked == true, modifier = Modifier.size(22.dp), color = Color.White)
                                 }
 
-                                MeloXCircleIconButton(onClick = onShowActions) {
+                                MeloXCircleIconButton(onClick = onShowActions, modifier = Modifier.semantics { contentDescription = "播放器设置" }) {
                                     MeloXSymbolIcon(
                                         MeloXSymbol.Ellipsis,
                                         Modifier.size(18.dp),
@@ -1748,7 +1781,9 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                     // 封面页按「曲名栏下方 ~ 底部三键上方」那块居中。嵌套一层，
                                     // 避免给共享元素本身加 padding（那会改掉 np-controls 的形变边界）。
                                     Box(
-                                        Modifier.fillMaxSize().padding(top = 64.dp, bottom = 66.dp),
+                                        Modifier.fillMaxSize().padding(
+                                            top = MeloXPhoneLandscapeHeaderHeight, bottom = MeloXPhoneLandscapeFooterHeight,
+                                        ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         MeloXNowPlayingCoreControls(
@@ -1763,6 +1798,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                             //   右侧同缩 ⇒ 中心仍与暂停键同轴（走带行不缩，暂停键
                                             //   仍在右列正中）。竖屏走默认 0.dp，逐像素不变。
                                             barsInset = MeloXCompactPageSelectorHPadding,
+                                            controlMetrics = phoneControls,
                                         )
                                     }
                                 }
@@ -1826,6 +1862,8 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                         //   下方 ~11dp ⇒ 视觉明显偏上）。见本文件顶部
                                         //   `MeloXLandscapeLyricsFocusPositionOverride` 的注释。
                                         focusPositionOverride = MeloXLandscapeLyricsFocusPositionOverride,
+                                        unsynchronizedHeaderInset = if (twoPane) 0.dp else MeloXPhoneLandscapeHeaderHeight,
+                                        unsynchronizedFooterInset = if (twoPane || !showsInterface) 0.dp else MeloXPhoneLandscapeFooterHeight,
                                         // ★ 开 / 闭播放页期间逐行模糊归零 + 推迟自动跟随滚动。
                                         shellTransitioning = shellTransitioning,
                                     )
@@ -1850,7 +1888,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                                 else MeloXCompactPageSelectorHPadding,
                                                 // ⚠ 顶部 64dp 是给「裸浮层」曲名栏让位；双栏右列没有浮层
                                                 //   （两者都在左列）⇒ 归零，列表铺满整列。
-                                                top = if (twoPane) 0.dp else 64.dp,
+                                                top = if (twoPane) 0.dp else MeloXPhoneLandscapeHeaderHeight,
                                                 // ★ 底部让位**不靠 padding，靠渐隐归零点**（2026-10-21
                                                 //   按竖屏歌词/队列页同款做法修正）：
                                                 //   旧方案用 `bottom = 52dp` 把整个面板顶上去 ⇒ 视口被
@@ -2018,11 +2056,12 @@ private fun TabletLandscapePlayerColumn(
                 artistLineHeight = (artistSp + 4f).sp,
             )
 
+            MeloXAddToPlaylistButton(state)
             MeloXCircleIconButton(onClick = favorite.toggle, modifier = Modifier.semantics { contentDescription = if (favorite.liked == true) "取消收藏" else "收藏" }) {
                 MeloXAnimatedFavoriteStar(liked = favorite.liked == true, modifier = Modifier.size(22.dp), color = Color.White)
             }
 
-            MeloXCircleIconButton(onClick = onShowActions) {
+            MeloXCircleIconButton(onClick = onShowActions, modifier = Modifier.semantics { contentDescription = "播放器设置" }) {
                 MeloXSymbolIcon(MeloXSymbol.Ellipsis, Modifier.size(18.dp), Color.White, iconSize = 16.sp)
             }
         }
@@ -2346,7 +2385,7 @@ private fun LandscapeSongHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(MeloXPhoneLandscapeHeaderHeight)
             // ★ 左缘对齐（2026-09-30）：与底部三键里最左那颗按钮的左缘齐平。padding 放在
             //   fillMaxWidth / height **之后** ⇒ 行本身仍是「满宽 × 64dp」，
             //   np-header 的形变边界不变，只有内容右移 18dp。
@@ -2394,10 +2433,11 @@ private fun LandscapeSongHeader(
             }
         }
         Spacer(Modifier.width(14.dp))
+        MeloXAddToPlaylistButton(state)
         MeloXCircleIconButton(onClick = favorite.toggle, modifier = Modifier.semantics { contentDescription = if (favorite.liked == true) "取消收藏" else "收藏" }) {
             MeloXAnimatedFavoriteStar(liked = favorite.liked == true, modifier = Modifier.size(22.dp), color = Color.White)
         }
-        MeloXCircleIconButton(onClick = onShowActions) {
+        MeloXCircleIconButton(onClick = onShowActions, modifier = Modifier.semantics { contentDescription = "播放器设置" }) {
             MeloXSymbolIcon(MeloXSymbol.Ellipsis, Modifier.size(18.dp), Color.White, iconSize = 16.sp)
         }
     }
@@ -2455,11 +2495,12 @@ private fun ArtworkDetailsWithoutArtwork(
                     artistLineHeight = 24.sp,
                 )
 
+                MeloXAddToPlaylistButton(state)
                 MeloXCircleIconButton(onClick = favorite.toggle, modifier = Modifier.semantics { contentDescription = if (favorite.liked == true) "取消收藏" else "收藏" }) {
                     MeloXAnimatedFavoriteStar(liked = favorite.liked == true, modifier = Modifier.size(22.dp), color = Color.White)
                 }
 
-                MeloXCircleIconButton(onClick = onShowActions) {
+                MeloXCircleIconButton(onClick = onShowActions, modifier = Modifier.semantics { contentDescription = "播放器设置" }) {
                     MeloXSymbolIcon(MeloXSymbol.Ellipsis, Modifier.size(18.dp), Color.White, iconSize = 16.sp)
                 }
             }
@@ -2470,6 +2511,14 @@ private fun ArtworkDetailsWithoutArtwork(
             //   上移只作用于**封面**（见 `SharedArtworkDestination` 的 portraitY）⇒ 只有封面往上走，
             //   歌名栏不动。（两端同加会让歌名栏一起上移，用户已否决。）
         }
+    }
+}
+
+@Composable
+private fun MeloXAddToPlaylistButton(state: MeloXPlaybackUiState) {
+    if (state.mediaId.isBlank()) return
+    MeloXCircleIconButton(onClick = state::addToPlaylist, modifier = Modifier.semantics { contentDescription = "添加到歌单" }) {
+        io.github.huleixin.tingyu.minimal.ui.PlaylistAddGlyph(Color.White, Modifier.size(21.dp))
     }
 }
 

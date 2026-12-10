@@ -3,7 +3,7 @@ import { useLiquidReduced } from '../../../shared/useLiquidReduced';
 import { TY_DURATION, TY_SPRING } from '../../../shared/motionTokens';
 import { registerModalBack } from '../../../../services/modalBackStack';
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { AudioLines, Captions, AlarmClock, Palette, Settings2, SlidersHorizontal } from 'lucide-react';
+import { AudioLines, Captions, Timer, Music2, ListPlus, Palette, Settings2, SlidersHorizontal } from 'lucide-react';
 import PlayerControlIcon from '../../icons/PlayerControlIcon';
 import { useTranslation } from 'react-i18next';
 import './mobileStageMenu.css';
@@ -15,6 +15,10 @@ import { useSleepTimerStore } from '../../../../stores/useSleepTimerStore';
 import { warmSettingsModule } from '../../dialogs/settingsModule';
 import { openSettings, useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { isAndroidNativeRuntime } from '../../../../utils/platform';
+import { selectDisplaySong, usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import { openSongOperations } from '../../SongOperationsHost';
+import { openCapturedAddToPlaylist } from '../../../../stores/useAddToPlaylistStore';
+import { captureSongAction } from '../../../../services/library/songActions';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../../../../stores/useAudioToolsStore';
 
@@ -25,15 +29,24 @@ export default function MobileStageMenu({
     closing = false,
     onClosed,
     hasFixedQueue = false,
+    backdrop,
+    lightBackdrop = true,
 }: {
     onClose: () => void;
     closing?: boolean;
     onClosed?: () => void;
     hasFixedQueue?: boolean;
+    backdrop?: string;
+    lightBackdrop?: boolean;
 }) {
     const { t } = useTranslation();
+    const displayed = usePlaybackStore(selectDisplaySong);
+    const [opening] = React.useState(() => ({ backdrop, lightBackdrop }));
     const reduced = useLiquidReduced();
     const quality = useAudioSettingsStore(state => state.audioQuality);
+    const timerRemaining = useSleepTimerStore(state => state.sleepTimerRemainingMs);
+    const seconds = Math.ceil(timerRemaining / 1000);
+    const timerLabel = seconds > 0 ? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") : "";
     const effectsEnabled = useAudioSettingsStore(state => state.audioEqualizerSettings.enabled);
     const ref = useRef<HTMLDivElement>(null);
     const closeRef = useRef(onClose);
@@ -42,7 +55,7 @@ export default function MobileStageMenu({
     useEffect(() => {
         const previous = document.activeElement as HTMLElement | null;
         ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-        const outside = (event: PointerEvent) => {
+        const outside = (event: MouseEvent) => {
             if ((event.target as Element)?.closest?.('[data-mps-more], [data-min-more]')) return;
             if (!ref.current?.contains(event.target as Node)) closeRef.current();
         };
@@ -65,12 +78,16 @@ export default function MobileStageMenu({
                     : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
             buttons[index]?.focus();
         };
-        document.addEventListener('pointerdown', outside, true);
+        // Android edge Back starts as a pointerdown in WebView. A completed click
+        // still dismisses the menu, while a cancelled touch leaves Back to its owner.
+        document.addEventListener('click', outside, true);
         document.addEventListener('keydown', key, true);
-        const nativeInteraction=()=>closeRef.current();
+        const nativeInteraction = (event: Event) => {
+            if ((event as CustomEvent<{ committed?: boolean }>).detail?.committed) closeRef.current();
+        };
         window.addEventListener('tingyu-native-chrome-interaction',nativeInteraction);
         return () => {
-            document.removeEventListener('pointerdown', outside, true);
+            document.removeEventListener('click', outside, true);
             document.removeEventListener('keydown', key, true);
             window.removeEventListener('tingyu-native-chrome-interaction',nativeInteraction);
             previous?.isConnected && previous.focus();
@@ -120,7 +137,9 @@ export default function MobileStageMenu({
             initial={{ opacity: reduced ? 1 : 0, scale: reduced ? 1 : .9, y: reduced ? 0 : -6 }}
             animate={{ opacity: closing ? 0 : 1, scale: closing ? .94 : 1, y: closing ? -4 : 0 }}
             transition={reduced ? { duration: 0 } : closing ? { duration: TY_DURATION.popupExit } : TY_SPRING.panel}
-            style={{ animation: 'none', transformOrigin: 'top right' }}
+            data-stage-tone={opening.lightBackdrop ? 'light' : 'dark'}
+            inert={closing}
+            style={{ '--stage-menu-backdrop': opening.backdrop, animation: 'none', transformOrigin: 'top right' } as React.CSSProperties}
             ref={ref}
             role="menu"
             aria-label={t('mobileStage.more')}
@@ -144,30 +163,45 @@ export default function MobileStageMenu({
             <div className="mps-menu-divider" role="separator" />
             <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => openSettings('options', 'visualizer', 'visualizer'))}>
                 <Palette size={18} />
-                {t('mobileStage.stageAppearance')}
+                <span className="mps-menu-label">{t('mobileStage.stageAppearance')}</span>
             </button>
             <button role="menuitem" onClick={() => runNative('lyrics', () => { const state=useAppViewStore.getState();state.setPanelTab('onlineLyrics');state.setIsPanelOpen(true); })}>
                 <Captions size={18} />
-                {t('mobileStage.lyricsTools')}
+                <span className="mps-menu-label">{t('mobileStage.lyricsTools')}</span>
             </button>
             <div className="mps-menu-divider" role="separator" />
             <button role="menuitem" onClick={() => run(() => { void openNativeSleepTimer().then(handled => {
                 if (!handled) useSleepTimerStore.setState({ sleepTimerSheetOpen: true });
             }); })}>
-                <AlarmClock size={18} />
-                {t('mobileStage.sleepTimer')}
+                <Timer size={18} />
+                <span className="mps-menu-label">{t('mobileStage.sleepTimer')}</span>
+                {timerLabel && <span className="mps-menu-value">{timerLabel}</span>}
             </button>
             {!hasFixedQueue && <button role="menuitem" onClick={() => run(() => { void openNativeQueueSheet().then(handled => { if (handled) return; const state=useAppViewStore.getState();state.setPanelTab('queue');state.setIsPanelOpen(true); }); })}>
                 <PlayerControlIcon kind="queue" size={18} />
-                {t('mobileStage.queueMenu')}
+                <span className="mps-menu-label">{t('mobileStage.queueMenu')}</span>
             </button>}
             <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => {
                 if (isAndroidNativeRuntime()) useSettingsModalStore.getState().openPlaybackCatalog();
                 else openSettings('options', 'playback');
             })}>
                 <Settings2 size={18} />
-                {t('mobileStage.playbackSettings')}
+                <span className="mps-menu-label">{t('mobileStage.playbackSettings')}</span>
             </button>
+            {displayed && <>
+                <div className="mps-menu-divider" role="separator" />
+                <button role="menuitem" onClick={() => {
+                    const target = captureSongAction(displayed);
+                    run(() => openCapturedAddToPlaylist(target));
+                }}>
+                    <ListPlus size={18} />
+                    <span className="mps-menu-label">{t('localMusic.addToPlaylist')}</span>
+                </button>
+                <button role="menuitem" onClick={() => run(() => openSongOperations(displayed))}>
+                    <Music2 size={18} />
+                    <span className="mps-menu-label">歌曲操作</span>
+                </button>
+            </>}
         </motion.div>
     );
 }

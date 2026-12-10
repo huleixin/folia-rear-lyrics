@@ -1,7 +1,11 @@
+import { isDiscoveryRoamingActive, ensureDiscoveryRoamingNext, useDiscoveryRoaming, markRoamingSongFailed } from '../services/discovery/roaming';
+import { assertOwnedPlaybackScope, resolveOwnedNavidromeSong, type OwnedPlaybackSong } from '../services/ownedPlaylistService';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { applyOnlineAudioSourceMetadata, loadOnlineSongAudioSource, loadOnlineSongLyrics } from '../services/onlinePlayback';
+import { registerNativePlaybackSource, selectPlaybackResolution } from '../services/playingAudioFormat';
+import { useAudioToolsStore } from '../stores/useAudioToolsStore';
 import { getSongReplacement, isSongUnavailable } from '../services/onlineMusic/songAvailability';
 import { getSongResourceCacheKey } from '../services/onlineMusic/resourceKeys';
 import { omni } from '../services/onlineMusic/omni';
@@ -64,6 +68,8 @@ import { hasBeforePlayHook, notifyPlaybackFailed, runBeforePlayHook } from '../s
 import { classifyPlaybackError, isTransientPlaybackFailure } from '../services/playbackRecovery/onlinePlaybackFailure';
 import { PLAYBACK_RETRYING_MESSAGE_KEY, isAutoSkipFailure } from '../services/playbackRecovery/playbackFailurePolicy';
 import { presentPlaybackFailure, type PlaybackFailurePresenterDeps } from '../components/app/playback/presentPlaybackFailure';
+import { isAndroidNativeRuntime } from '../utils/platform';
+import { getFoliaNative } from '../platform/foliaNative';
 
 // src/hooks/usePlaybackQueueController.ts
 
@@ -71,6 +77,7 @@ type SetState<T> = Dispatch<SetStateAction<T>>;
 
 type SearchDeps = {
     submitSearch: (args: {
+        reuse?: boolean;
         query: string;
         sourceTab: SearchSource;
         deps: {
@@ -398,7 +405,7 @@ export function usePlaybackQueueController({
         const isEligible = (candidate: SongResult) => (
             isQueueSongPlayable(candidate) && !excludedKeys?.has(getPlaybackSongKey(candidate))
         );
-        if (shufflePlayback.active()) {
+        if (!isDiscoveryRoamingActive() && !usePlaybackStore.getState().isFmMode && shufflePlayback.active()) {
             const candidate = shufflePlayback.next(queue, song);
             if (candidate && isEligible(candidate)) return candidate;
             if (!excludedKeys?.size) return null;
@@ -418,7 +425,7 @@ export function usePlaybackQueueController({
             }
         }
 
-        if (loopMode === 'all' && queue.length > 1) {
+        if (loopMode === 'all' && !isDiscoveryRoamingActive() && !usePlaybackStore.getState().isFmMode && queue.length > 1) {
             for (let index = 0; index < currentIndex; index += 1) {
                 const candidate = queue[index];
                 if (isEligible(candidate)) {
@@ -556,7 +563,8 @@ export function usePlaybackQueueController({
         const isAutomaticContinuationCurrent = () => isLatestPlaybackRequest()
             && continuationAbortRevisionRef.current === startAbortRevision;
         const manual = !isAutomaticContinuation && !options.nativeHandoff;
-        if (manual) {
+        const androidAppleRelay = isAndroidNativeRuntime() && getOnlineProviderIdForSong(requestedSong) === 'appleMusic';
+        if (manual && !androidAppleRelay) {
             endHeldTransition?.();
             playbackFade.flush();
             shouldAutoPlayRef.current = false;
@@ -570,7 +578,8 @@ export function usePlaybackQueueController({
         // 只有还没写进 store 的显式队列（如从歌单点歌）才用快照。在 beforePlay 的 await 之前取，比较的是调用方看到的队列。
         // 队列面板传的是 App 套过本地库展示信息的副本（playerDisplayQueue，每次都是新数组），不是 store 数组，所以也走快照。
         const queueFollowsStore = queue.length === 0 || queue === usePlaybackStore.getState().playQueue;
-        const allowedSong = !options.isAutomixAdvance && hasBeforePlayHook()
+        // A native handoff reports an already audible item; a veto/redirect now would only falsify the UI.
+        const allowedSong = !options.isAutomixAdvance && !options.nativeHandoff && hasBeforePlayHook()
             ? await runBeforePlayHook(requestedSong)
             : requestedSong;
         if (!allowedSong || playSongCallIdRef.current !== playSongCallId) {
@@ -630,7 +639,9 @@ export function usePlaybackQueueController({
             lastAudioRecoverySourceRef.current=null;currentOnlineAudioUrlFetchedAtRef.current=Date.now();
             fmModeBeforePendingPlayRef.current=null;markNativeQueueAdoption(key);
             retireBlobUrl(blobUrlRef.current);blobUrlRef.current=null;
+            useAudioToolsStore.getState().clearManualSource();
             setLyrics(null);setCurrentLineIndex(-1);setCachedCoverUrl(null);setCurrentSong(song);
+            registerNativePlaybackSource(song,handoff.uri,handoff.playbackSource);
             setAudioSrc(handoff.uri);setDuration((song.durationMs??0)/1000);currentTime.set(handoff.position);
             setPlayerState(handoff.playing?PlayerState.PLAYING:PlayerState.PAUSED);setIsLyricsLoading(true);
             const isCurrent=()=>currentSongRef.current===key&&playbackGenerationRef.current===generation;
@@ -710,6 +721,7 @@ export function usePlaybackQueueController({
         };
 
         const presentOnlineFailure = (failure: PlaybackFailure) => {
+            if (androidAppleRelay && isLatestPlaybackRequest()) usePlaybackStore.setState({ pendingSongKey: '' });
             if (isAutomaticContinuation) {
                 handleAutomaticContinuationFailure(failure);
                 return;
@@ -778,6 +790,22 @@ export function usePlaybackQueueController({
             presentOnlineFailure(lookupFailure && isTransientPlaybackFailure(lookupFailure) ? lookupFailure : failure);
         };
 
+        if ((song as Partial<OwnedPlaybackSong>).ownedAccountScope) {
+            try { await assertOwnedPlaybackScope(song); }
+            catch {
+                if (!isLatestPlaybackRequest()) return;
+                if (isAutomaticContinuation) {
+                    handleAutomaticContinuationFailure({ reason: 'unknown', stage: 'resolve-url' });
+                    return;
+                }
+                restoreFmModeIfNotLanded();
+                setStatusMsg({ type: 'error', text: '请连接原来的音乐服务器或登录原来的音乐账号' });
+                notifyPlaybackFailed({ song, reason: null, phase: 'play', willAutoSkip: false });
+                return;
+            }
+            if (!isLatestPlaybackRequest()) return;
+        }
+
         if (!isLocal && !isNavidrome && isSongUnavailable(song)) {
             if (isAutomaticContinuation) {
                 handleAutomaticContinuationFailure({ reason: 'taken-down', stage: 'static', providerId });
@@ -832,7 +860,10 @@ export function usePlaybackQueueController({
                 stopExternalPlayback('navidrome song started');
                 setPlaybackRoute('web');
             }
-            const navidromeSong = resolveNavidromePlaybackCarrier(song);
+            const navidromeSong = (song as Partial<OwnedPlaybackSong>).ownedEntryId
+                ? await resolveOwnedNavidromeSong(song).catch(() => null)
+                : resolveNavidromePlaybackCarrier(song);
+            if (!isLatestPlaybackRequest()) return;
             if (!navidromeSong) {
                 if (isAutomaticContinuation) {
                     handleAutomaticContinuationFailure({ reason: 'unknown', stage: 'resolve-url' });
@@ -856,7 +887,7 @@ export function usePlaybackQueueController({
             return;
         }
 
-        if (omni.canPlayExternally(song)) {
+        if (omni.canPlayExternally(song) && !androidAppleRelay) {
             endHeldTransition?.();
             playbackFade.flush();
             audioRef.current?.pause();
@@ -878,6 +909,7 @@ export function usePlaybackQueueController({
             setCurrentLineIndex(-1);
             const startAtSec = options.startAtSec ?? 0;
             currentTime.set(startAtSec);
+            useAudioToolsStore.getState().clearManualSource();
             setDuration((song.durationMs ?? 0) / 1000);
             setCurrentSong(song);
             currentSongRef.current = songKey;
@@ -954,7 +986,7 @@ export function usePlaybackQueueController({
             return;
         }
 
-        if (isExternalRoute()) {
+        if (isExternalRoute() && !androidAppleRelay) {
             stopExternalPlayback('web online song started');
             setPlaybackRoute('web');
         }
@@ -1020,8 +1052,13 @@ export function usePlaybackQueueController({
         }
 
         // 先等歌词状态，再确认仍是最新请求，之后才写各个 ref：被取代的请求不得改动当前歌曲。
-        const onlineLyricsState = await loadOnlineLyricsState(song);
         const audioResult = preloadedOnlineAudioResult;
+        if (!isLatestPlaybackRequest()) {
+            if (audioResult.blobUrl) URL.revokeObjectURL(audioResult.blobUrl);
+            return;
+        }
+        const routedSong = selectPlaybackResolution(song, audioResult.audioSrc)?.playbackCandidate ?? song;
+        const onlineLyricsState = await loadOnlineLyricsState(routedSong);
         if (!isLatestPlaybackRequest()) {
             if (audioResult.blobUrl) URL.revokeObjectURL(audioResult.blobUrl);
             return;
@@ -1035,6 +1072,12 @@ export function usePlaybackQueueController({
         const songKey = getPlaybackSongKey(song);
         const resolvedSong = applyOnlineAudioSourceMetadata(song, audioResult.replayGain);
         const resolvedQueue = replacePlaybackSongInQueue(newQueue, resolvedSong);
+        // Keep the outgoing track (including an external session) alive until the relay has
+        // produced a usable URL. A failed Apple match must not interrupt the current song.
+        if (isExternalRoute()) {
+            stopExternalPlayback('resolved online replacement ready');
+            setPlaybackRoute('web');
+        }
         currentSongRef.current = songKey;
         // 同一首歌重新点播也是一次新的播放：之前那次播放在途的刷新和失败据此作废（见 usePlaybackRuntimeRefs）。
         const landedGeneration = ++playbackGenerationRef.current;
@@ -1046,6 +1089,7 @@ export function usePlaybackQueueController({
         noteLyricsDiagnostic('queue:reset', song);
         setCurrentLineIndex(-1);
         currentTime.set(0);
+        useAudioToolsStore.getState().clearManualSource();
         setDuration(0);
         setCurrentSong({ ...resolvedSong, onlineLyricsState: onlineLyricsState ?? undefined });
         setCachedCoverUrl(null);
@@ -1099,12 +1143,13 @@ export function usePlaybackQueueController({
             currentOnlineAudioUrlFetchedAtRef.current = null;
         }
         setAudioSrc(audioResult.audioSrc);
+        const lyricSong=routedSong;
 
         const lyricsTask = (async () => {
             try {
                 noteLyricsDiagnostic('queue:load:start', song);
                 const isCurrentLyrics = () => currentSongRef.current === songKey && playbackGenerationRef.current === landedGeneration;
-                await loadOnlineSongLyrics(song, prefetched, userId, {
+                await loadOnlineSongLyrics(lyricSong, lyricSong===song?prefetched:getPrefetchedData(lyricSong,audioQuality), userId, {
                     isCurrent: isCurrentLyrics,
                     onLyrics: resolvedLyrics => { if (isCurrentLyrics()) setLyrics(resolvedLyrics); },
                     onPureMusicChange: isPureMusic => {
@@ -1245,7 +1290,7 @@ export function usePlaybackQueueController({
         void playSong(song, nextQueue, false);
     }, [playSong]);
 
-    const handleSearchOverlaySubmit = useCallback(async (requestedSource?: SearchSource) => {
+    const handleSearchOverlaySubmit = useCallback(async (requestedSource?: SearchSource, reuse = false) => {
         // A discovery chip sets the query and submits in one gesture, before React re-renders.
         const liveSearch = useSearchNavigationStore.getState();
         const trimmedQuery = liveSearch.searchQuery.trim();
@@ -1264,6 +1309,7 @@ export function usePlaybackQueueController({
                 t: (key, fallback) => t(key, fallback ?? ''),
             },
             returnView: searchReturnView,
+            reuse,
         });
 
         // Commit the search entry with the user action; a late provider response must never navigate.
@@ -1380,7 +1426,8 @@ export function usePlaybackQueueController({
         const currentSongKey = getPlaybackSongKey(heldSong ?? options?.fromSong ?? currentSong);
         const currentIndex = playQueue.findIndex(song => getPlaybackSongKey(song) === currentSongKey);
 
-        if (!isFmMode && shufflePlayback.active()) {
+        const roaming = isDiscoveryRoamingActive();
+        if (!isFmMode && !roaming && shufflePlayback.active()) {
             const next = shufflePlayback.next(playQueue, heldSong ?? options?.fromSong ?? currentSong);
             if (next) void playSong(next, playQueue, false, {
                 shouldNavigateToPlayer, unavailableSkipCount: options?.unavailableSkipCount,
@@ -1390,7 +1437,23 @@ export function usePlaybackQueueController({
             else if (options?.allowStopOnMissing) stopAtQueueEnd();
             return;
         }
+        if (roaming && currentIndex >= playQueue.length - 1) {
+            const requestedSong = usePlaybackStore.getState().currentSong;
+            await ensureDiscoveryRoamingNext(!options?.allowStopOnMissing);
+            const live = usePlaybackStore.getState();
+            if (requestedSong !== live.currentSong || !isDiscoveryRoamingActive()) return;
+            const index = live.playQueue.findIndex(song => getPlaybackSongKey(song) === currentSongKey);
+            const next = index >= 0 ? live.playQueue[index + 1] : undefined;
+            if (next) {
+                void playSong(next, live.playQueue, false, { shouldNavigateToPlayer, unavailableSkipCount: options?.unavailableSkipCount });
+            } else {
+                if (options?.allowStopOnMissing) stopAtQueueEnd();
+                setStatusMsg({ type: 'info', text: useDiscoveryRoaming.getState().notice || '暂时无法获取新的推荐歌曲' });
+            }
+            return;
+        }
         if (isFmMode) {
+            const requestedSong = usePlaybackStore.getState().currentSong;
             const fmContext = {
                 isFmMode,
                 currentSong,
@@ -1410,7 +1473,7 @@ export function usePlaybackQueueController({
                 try {
                     const appended = await ensurePersonalFmNextTracks(fmContext, activeFmSong);
                     const freshState = usePlaybackStore.getState();
-                    if (!freshState.isFmMode) return;
+                    if (!freshState.isFmMode || freshState.currentSong !== requestedSong) return;
                     if (appended.length > 0) {
                         const freshIdx = freshState.playQueue.findIndex(s => getPlaybackSongKey(s) === currentSongKey);
                         const targetNext = freshIdx >= 0 ? freshState.playQueue[freshIdx + 1] : appended[0];
@@ -1427,6 +1490,10 @@ export function usePlaybackQueueController({
                 } catch (error) {
                     console.error('Failed to fetch FM tracks', error);
                 }
+                if (usePlaybackStore.getState().currentSong !== requestedSong || !usePlaybackStore.getState().isFmMode) return;
+                if (options?.allowStopOnMissing) stopAtQueueEnd();
+                setStatusMsg({ type: 'info', text: '暂时无法获取新的私人 FM 歌曲，可稍后重试' });
+                return;
             } else {
                 checkAndSchedulePersonalFmReplenish(fmContext);
             }
@@ -1438,7 +1505,7 @@ export function usePlaybackQueueController({
             nextIndex = currentIndex + 1;
         } else if (currentIndex < 0 && playQueue.length > 0) {
             nextIndex = 0;
-        } else if (loopMode === 'all') {
+        } else if (!roaming && !isFmMode && loopMode === 'all') {
             nextIndex = 0;
         }
 
@@ -1452,7 +1519,7 @@ export function usePlaybackQueueController({
         } else if (options?.allowStopOnMissing) {
             stopAtQueueEnd();
         }
-    }, [audioRef, currentSong, endHeldTransition, getDisplaySong, isFmMode, isNowPlayingStageActive, loopMode, playQueue, playSong, setPlayQueue, setPlayerState, shouldNavigateToPlayerOnTrackChange]);
+    }, [audioRef, currentSong, endHeldTransition, getDisplaySong, isFmMode, isNowPlayingStageActive, loopMode, playQueue, playSong, setPlayQueue, setPlayerState, shouldNavigateToPlayerOnTrackChange, setStatusMsg]);
 
     const handlePrevTrack = useCallback((options?: Pick<PlaybackNavigationOptions, 'shouldNavigateToPlayer'>) => {
         if (isNowPlayingStageActive) return;
@@ -1466,7 +1533,8 @@ export function usePlaybackQueueController({
         const heldSong = getDisplaySong?.() ?? null;
         if (heldSong) endHeldTransition?.();
         const currentSongKey = getPlaybackSongKey(heldSong ?? currentSong);
-        if (!isFmMode && shufflePlayback.active()) {
+        const roaming = isDiscoveryRoamingActive();
+        if (!isFmMode && !roaming && shufflePlayback.active()) {
             const previous = shufflePlayback.previous(playQueue, heldSong ?? currentSong, true);
             if (previous) void playSong(previous, playQueue, false, { shouldNavigateToPlayer });
             return;
@@ -1476,7 +1544,7 @@ export function usePlaybackQueueController({
 
         if (currentIndex > 0) {
             prevIndex = currentIndex - 1;
-        } else if (loopMode === 'all') {
+        } else if (!roaming && !isFmMode && loopMode === 'all') {
             prevIndex = playQueue.length - 1;
         }
 
@@ -1508,13 +1576,14 @@ export function usePlaybackQueueController({
             : -1;
         const hasNextTrack = currentIndex >= 0 && (
             currentIndex < playQueue.length - 1 ||
-            (loopMode === 'all' && playQueue.length > 1)
+            isFmMode || isDiscoveryRoamingActive() || (loopMode === 'all' && playQueue.length > 1)
         );
 
         if (failure) {
             const failedSong = options.failedSongKey
                 ? playQueue.find(queued => getPlaybackSongKey(queued) === options.failedSongKey) ?? currentSong
                 : currentSong;
+            if (failedSong && isDiscoveryRoamingActive()) markRoamingSongFailed(failedSong);
             // 与点歌失败相同：只有走倒计时的原因才累计连跳次数（见 presentOnlineFailure）。
             const skipCountAfterSkip = isAutoSkipFailure(failure, 'mid-playback', { autoSkipUnplayable: readAutoSkipUnplayable() }) ? skipCount + 1 : 0;
             presentPlaybackFailure({
@@ -1555,7 +1624,7 @@ export function usePlaybackQueueController({
             });
         });
         notifyPlaybackFailed({ song: currentSong, reason: null, phase: 'mid-playback', willAutoSkip: true });
-    }, [clearPendingUnavailableSkip, currentSong, currentSongRef, handleNextTrack, loopMode, playQueue, playbackAutoSkipCountRef, playbackGenerationRef, presenterDeps, setPlayerState, showTimedSkipPrompt]);
+    }, [clearPendingUnavailableSkip, currentSong, currentSongRef, handleNextTrack, isFmMode, loopMode, playQueue, playbackAutoSkipCountRef, playbackGenerationRef, presenterDeps, setPlayerState, showTimedSkipPrompt]);
 
     const buildStageQueueOperationSnapshot = useCallback((
         nextCurrentSong: SongResult | null,
@@ -1904,6 +1973,8 @@ export function usePlaybackQueueController({
         if (!playQueue || playQueue.length === 0) return;
 
         setPlayQueue([]);
+        if (isAndroidNativeRuntime()) void getFoliaNative<{ rearQueueCleared(x: { songKey: string }): Promise<void> }>()
+            .rearQueueCleared({songKey:currentSong ? getPlaybackSongKey(currentSong) : ''}).catch(() => {});
         void persistLastPlaybackCache(currentSong, []);
         setStatusMsg({ type: 'success', text: t('status.queueCleared') || 'Queue cleared', nonce: Date.now(), durationMs: 1200 });
     }, [currentSong, isNowPlayingStageActive, persistLastPlaybackCache, playQueue, setPlayQueue, setStatusMsg, t]);

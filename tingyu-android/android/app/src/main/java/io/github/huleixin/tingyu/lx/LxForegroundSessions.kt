@@ -30,7 +30,7 @@ class LxForegroundSessions(private val context: android.content.Context) {
                     "open" -> {
                         require(sessions.size < 8 && id !in sessions) { "LX sandbox session limit" }
                         val code = data.optString("code")
-                        require(code.toByteArray(Charsets.UTF_8).size in 1..LxSandboxWire.MAX_SCRIPT) { "音源脚本不能超过 1 MB" }
+                        require(code.toByteArray(Charsets.UTF_8).size in 1..LxSandboxWire.MAX_SCRIPT) { "音源脚本必须在 5 MiB 以内" }
                         val info = JSONObject().apply {
                             listOf("name", "version", "description", "author", "homepage").forEach { put(it, data.optString(it).take(160)) }
                         }
@@ -49,7 +49,11 @@ class LxForegroundSessions(private val context: android.content.Context) {
                         }
                     }
                     "run" -> {
-                        val session = sessions[id] ?: throw IllegalStateException("音源沙箱已关闭")
+                        val session = sessions[id]
+                        if (session == null) {
+                            call.reject("音源运行环境已释放，请重新初始化", "LX_SESSION_CLOSED")
+                            return@launch
+                        }
                         val result = try {
                             session.client.request(data.getJSONObject("payload"), timeout)
                         } catch (error: Exception) {

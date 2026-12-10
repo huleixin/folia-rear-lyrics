@@ -19,12 +19,37 @@ public final class TingyuPlaybackPlugin extends Plugin {
         if(id.length()>80||LX_HTTP_CALLS.size()>=12){call.reject("LX request limit");return;}
         final org.json.JSONObject data=call.getData();
         final org.json.JSONObject options=data==null?new org.json.JSONObject():data.optJSONObject("options");
-        LX_HTTP_IO.execute(()->{try{
-            String response=io.github.huleixin.tingyu.lx.LxHttp.INSTANCE.request(call.getString("url",""),options!=null?options:new org.json.JSONObject(),request->{
+        LX_HTTP_IO.execute(()->{
+        final boolean download=Boolean.TRUE.equals(call.getBoolean("scriptDownload",false));
+        final io.github.huleixin.tingyu.lx.LxNetworkTrace trace=download
+            ?new io.github.huleixin.tingyu.lx.LxNetworkTrace(id,"script-update",getContext())
+            :null;
+        try{
+            io.github.huleixin.tingyu.lx.LxEgress.attach(getContext());
+            kotlin.jvm.functions.Function1<okhttp3.Call,kotlin.Unit> bind=request->{
                 LX_HTTP_CALLS.put(id,request);if(LX_HTTP_CANCELLED.contains(id))request.cancel();return kotlin.Unit.INSTANCE;
-            });
-            call.resolve(new JSObject().put("response",response));
+            };
+            io.github.huleixin.tingyu.lx.LxHttp transport=io.github.huleixin.tingyu.lx.LxHttp.INSTANCE;
+            String response=download
+                ?transport.downloadScript(call.getString("url",""),bind,trace)
+                :transport.request(call.getString("url",""),options!=null?options:new org.json.JSONObject(),bind);
+            JSObject result=new JSObject().put("response",response);
+            if(download)result.put("diagnostic",trace.snapshot(null));
+            call.resolve(result);
         }catch(Throwable error){
+            if(download){
+                StringBuilder reason=new StringBuilder();
+                for(Throwable cur=error;cur!=null;cur=cur.getCause()){
+                    if(reason.length()>0)reason.append(" | ");
+                    reason.append(cur.getClass().getSimpleName()).append(": ").append(cur.getMessage());
+                }
+                org.json.JSONObject diagnostic=trace.snapshot(error);
+                PlaybackDiagnostics.note("lx-update-failed",diagnostic);
+                call.resolve(new JSObject().put("failure",new JSObject()
+                    .put("message",io.github.huleixin.tingyu.lx.LxFailureInfo.userMessage(reason.toString()))
+                    .put("diagnostic",diagnostic)));
+                return;
+            }
             String detail=io.github.huleixin.tingyu.lx.LxRedaction.INSTANCE.clean(error.getMessage());
             call.reject("LX HTTP "+error.getClass().getSimpleName()+(detail.isEmpty()?"":": "+detail));
         }
@@ -62,7 +87,8 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         }catch(Exception error){call.reject("Audio cache chunk rejected");}});
     }
     @PluginMethod public void audioCacheFinish(PluginCall call){AUDIO_CACHE_IO.execute(()->{try{
-        call.resolve(new JSObject().put("uri",android.net.Uri.fromFile(audioStaging().finish(call.getString("token",""))).toString()));
+        java.io.File file = audioStaging().finish(call.getString("token",""));
+        call.resolve(new JSObject().put("uri",io.github.huleixin.tingyu.LocalAudioServer.shared(getContext()).registerStagedAudio(file)));
     }catch(Exception error){call.reject("Audio cache incomplete");}});}
     @PluginMethod public void audioCacheRelease(PluginCall call){AUDIO_CACHE_IO.execute(()->{try{audioStaging().release(call.getString("token",""));call.resolve();}catch(Exception error){call.reject("Audio cache release failed");}});}
     // Native audio passed device validation in the 1.3.24 test builds; the empty-buffer fix in
@@ -72,7 +98,14 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
     private NativeAudioEngine engine;
     private JSObject prepared,lastState;
     private final Consumer<JSObject> events=value->{if(!"spectrum".equals(value.optString("type")))lastState=value;notifyListeners("state",value,value.optInt("status")==4&&!"spectrum".equals(value.optString("type")));};
-    @Override public void load(){if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());lxSessions=new io.github.huleixin.tingyu.lx.LxForegroundSessions(getContext().getApplicationContext());PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());cache.io.execute(cache::scheduleNext);AudioCacheJobs.dispatch(getContext(),AudioCacheJobs::schedule);}
+    @Override public void load(){
+        if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());
+        lxSessions=new io.github.huleixin.tingyu.lx.LxForegroundSessions(getContext().getApplicationContext());
+        PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());
+        cache.io.execute(cache::scheduleNext);
+        AudioCacheJobs.dispatch(getContext(),AudioCacheJobs::schedule);
+        AUDIO_CACHE_IO.execute(()->{try{audioStaging();}catch(java.io.IOException ignored){}});
+    }
     private final Consumer<JSObject> sleepEvents=value->notifyListeners("sleepTimerStateChanged",value);
     @PluginMethod public void compatiblePlayback(PluginCall call){getActivity().runOnUiThread(()->{try{
         SleepTimerController timer=SleepTimerController.get(getContext());timer.observe(sleepEvents);
@@ -300,12 +333,21 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             // 真实播放历史里的上一首（随机模式只有 JS 那份游标知道）。没有就 null，
             // 原生据此判定"没有上一首"，而不是拿列表里的前一条冒充。
             NativePlaylist.Track previous=trackOf(call.getData().optJSONObject("previous"));
+            String snapshotAnchor = call.getString("currentKey", "");
+            NativePlaylist ledger = NativePlaylist.get();
+            org.json.JSONArray rawHistory=call.getData().optJSONArray("historyKeys");
+            java.util.List<String> history=new java.util.ArrayList<>();
+            if(rawHistory!=null) for(int i=0;i<rawHistory.length();i++) history.add(rawHistory.optString(i,""));
+            long generation=ledger.replaceFromBrowser(tracks,mode,loopAll,android.os.SystemClock.elapsedRealtime(),
+                previous,call.getData().optBoolean("browserBeforePlay",false),snapshotAnchor,history,
+                call.getData().optInt("historyCursor",-1),NativeAudioEngine.currentKey());
+            if(generation < 0) {
+                call.resolve(new JSObject().put("generation",ledger.generation()).put("size",ledger.size()).put("stale",true));
+                return;
+            }
             if(!quality.isEmpty())QualityPreference.set(quality);
             io.github.huleixin.tingyu.resolver.ResolverCredentials.bootstrapPlatformCookies(
                 NativeAudioEngine::logicalPlaylistChanged);
-            long generation=NativePlaylist.get().replace(tracks,mode,loopAll,
-                android.os.SystemClock.elapsedRealtime(),"webview",previous,
-                call.getData().optBoolean("browserBeforePlay",false));
             PlaybackDiagnostics.note("playlist-sync",new JSObject().put("size",tracks.size())
                 .put("mode",mode.name().toLowerCase(java.util.Locale.US)).put("loopAll",loopAll)
                 .put("generation",generation)
@@ -454,6 +496,22 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
      * 后台取地址不再需要 WebView 先活过来。code 为空表示用户停用了脚本。
      * 绝不记录脚本内容，只记名字与体积。
      */
+    @PluginMethod public void stageLxBackupScript(PluginCall call) {
+        AudioCacheJobs.dispatch(getContext(),jobs->{
+            try {
+                io.github.huleixin.tingyu.lx.LxScriptChain.INSTANCE.stage(getContext(),call.getString("ref", ""),call.getString("code", ""));
+                call.resolve();
+            } catch (Exception error) { call.reject("暂时无法保存备用音源脚本", error); }
+        },error->call.reject("暂时无法保存备用音源脚本"));
+    }
+
+    @PluginMethod public void sourceRelayPolicy(PluginCall call) {
+        getContext().getSharedPreferences("source-relay", 0).edit()
+            .putBoolean("official", Boolean.TRUE.equals(call.getBoolean("official", true)))
+            .putString("providers", call.getString("providers", "")).apply();
+        call.resolve();
+    }
+
     @PluginMethod public void setLxScript(PluginCall call){
         AudioCacheJobs.dispatch(getContext(),jobs->{try{
             io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.attach(getContext().getApplicationContext());
@@ -654,6 +712,14 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             io.github.huleixin.tingyu.playback.usb.AudioOutputManager mgr=
                 io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(getContext());
             String action=call.getString("action","");
+            if ("setPlayerHardwareVolume".equals(action)) {
+                Double fraction = call.getDouble("fraction");
+                if (fraction == null || !Double.isFinite(fraction)) { call.reject("Invalid volume"); return; }
+                JSObject result = new JSObject();
+                result.put("handled", mgr.setDirectVolumeFraction(fraction.floatValue(), "app_player"));
+                call.resolve(result);
+                return;
+            }
             if("setOutputMode".equals(action)){
                 org.json.JSONObject res=mgr.setOutputMode(
                     io.github.huleixin.tingyu.playback.usb.AudioOutputManager.OutputMode.fromId(call.getString("outputMode","auto")));

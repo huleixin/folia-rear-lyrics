@@ -20,6 +20,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,6 +81,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import kotlin.math.sqrt
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -362,7 +365,7 @@ internal fun SceneProgressControl(
             },
         )
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height((controlHeight - 26.dp).coerceIn(22.dp, 26.dp)),
@@ -383,9 +386,9 @@ internal fun SceneProgressControl(
 
             if (showQuality) {
                 PlayerAudioQualityChip(
-                    label = state.controls.quality,
+                    label = state.qualityLabel,
                     onClick = onShowQuality,
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier.align(Alignment.Center).widthIn(max = (maxWidth - 112.dp).coerceAtLeast(0.dp).coerceAtMost(240.dp)),
                 )
             }
 
@@ -414,7 +417,8 @@ private fun SceneTransportControls(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(rowHeight),
+            .height(rowHeight)
+            .testTag("immersive-transport-row"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.weight(1f))
@@ -1099,6 +1103,7 @@ private fun SceneVolumeControl(
         modifier = modifier
             .fillMaxWidth()
             .height(controlHeight)
+            .testTag("immersive-volume-row")
             // ★ 音量区内的**竖直**拖拽必须在本层吃掉，不能冒泡到页面级「下拉收起」
             //   （2026-10-07 用户报障，完整根因见函数注释）。
             .meloXVolumeAreaBlocksPageCollapse()

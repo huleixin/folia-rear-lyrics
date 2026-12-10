@@ -40,6 +40,26 @@ class UpdateSystemTest {
         trustedKeys = mapOf(keyId to spkiB64)
     }
 
+    @Test fun optionalBannerDismissalSurvivesRestartAndIsVersionScoped() {
+        val manifest = (UpdatePolicy.verifyManifest(buildSignedManifestJson(), trustedKeys) as ManifestVerifyResult.Valid).manifest
+        fun state(mode: UpdateDecisionMode, item: UpdateManifest) = UpdateUiState("old", 291, item.channel,
+            decision = UpdateDecision(mode, "test", item))
+        val manager = UpdateManager(context)
+        val optional = state(UpdateDecisionMode.OPTIONAL_UPDATE, manifest)
+        val forced = state(UpdateDecisionMode.FORCE_UPDATE, manifest)
+        assertFalse(manager.updateDialogVisible(optional, optional.decision, false))
+        assertTrue(manager.updateDialogVisible(optional, optional.decision, true))
+        assertTrue(manager.updateDialogVisible(optional, forced.decision, false))
+        assertFalse(manager.updateDialogVisible(forced.copy(dialogVisible = true), optional.decision, false))
+        assertEquals(manifest, manager.visibleBanner(optional))
+        manager.dismissBanner(manifest)
+        val restored = UpdateManager(context)
+        assertNull(restored.visibleBanner(optional))
+        val newer = manifest.copy(latestVersionCode = manifest.latestVersionCode + 1)
+        assertEquals(newer, restored.visibleBanner(state(UpdateDecisionMode.OPTIONAL_UPDATE, newer)))
+        assertNull(restored.visibleBanner(state(UpdateDecisionMode.FORCE_UPDATE, newer)))
+    }
+
     private fun buildSignedManifestJson(
         policyRevision: Long = 1L,
         policyAction: String = "normal",

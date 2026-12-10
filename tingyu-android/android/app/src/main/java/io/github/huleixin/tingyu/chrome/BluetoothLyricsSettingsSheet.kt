@@ -91,6 +91,7 @@ internal fun BluetoothLyricsSettingsSheet(
     val diagnostics by CarLyricsDiagnostics.state.collectAsState()
     val zh = LocalConfiguration.current.locales[0].language == "zh"
     val theme = settingsFlowTheme()
+    val reduced = LocalLiquidReduced.current
     val vivoAvailable = remember(activity) { CarLyricsEnvironment.vivoAvailable(activity) }
 
     val profiles = settings.carProfiles
@@ -155,36 +156,32 @@ internal fun BluetoothLyricsSettingsSheet(
     }
 
     Box(Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { settingsPageTransform(targetState == CarLyricsPage.Main, reduced) },
+            label = "car-lyrics-pages",
+        ) { current ->
         SettingsFullScreenFrame(
             theme,
-            when (page) {
+            when (current) {
                 CarLyricsPage.Main -> carText(zh, "车载歌词", "Car lyrics")
                 CarLyricsPage.Devices -> carText(zh, "车载设备", "Car devices")
                 CarLyricsPage.Advanced -> carText(zh, "高级设置与诊断", "Advanced and diagnostics")
                 CarLyricsPage.Help -> carText(zh, "兼容性与使用帮助", "Compatibility and help")
             },
             "",
-            onClose = { if (page == CarLyricsPage.Main) onClose() else page = CarLyricsPage.Main },
+            onClose = {
+                if (current == page) {
+                    if (current == CarLyricsPage.Main) onClose() else page = CarLyricsPage.Main
+                }
+            },
             splitPane = splitPane,
-            showBack = if (page == CarLyricsPage.Main) showBack else true,
-            scrollResetKey = page,
+            showBack = if (current == CarLyricsPage.Main) showBack else true,
+            scrollResetKey = current,
+            predictiveBack = current == CarLyricsPage.Main,
+            ownsBack = current == page,
         ) {
-            AnimatedContent(
-                targetState = page,
-                modifier = Modifier.fillMaxWidth(),
-                transitionSpec = {
-                    if (targetState == CarLyricsPage.Main) {
-                        ((slideInHorizontally(tween(220)) { -it / 5 } + fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(160))))
-                            .using(SizeTransform(clip = false))
-                    } else {
-                        ((slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(160))))
-                            .using(SizeTransform(clip = false))
-                    }
-                },
-                label = "car-lyrics-pages",
-            ) { current ->
                 Column(Modifier.fillMaxWidth()) {
                     when (current) {
                     CarLyricsPage.Main -> CarLyricsMainPage(
@@ -243,7 +240,7 @@ internal fun BluetoothLyricsSettingsSheet(
                     CarLyricsPage.Help -> CarLyricsHelpPage(theme = theme, zh = zh)
                 }
                 }
-            }
+        }
         }
 
         if (testDialogVisible) {
