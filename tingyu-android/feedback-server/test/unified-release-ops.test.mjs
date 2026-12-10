@@ -22,7 +22,7 @@ test('release operations are distinct real Android reads, scope-safe and redact 
 test('mobile card authorization and validity dimensions are truthful without changing redemption or OTA invitations',async()=>{const f=fixture();try{
  const create=body=>f.call('/api/admin/pro/cards/batch',{method:'POST',headers:{...admin,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const base={product:'android',quantity:1,maxDevices:2,cardType:'lifetime',authorizationChannel:'formal',validityType:'permanent',durationDays:0};assert.equal((await create({...base,authorizationChannel:'beta'})).status,400);assert.equal((await create({...base,product:'drive'})).status,400);
- assert.equal((await create(base)).status,201);assert.equal((await create({...base,cardType:'internal_test',authorizationChannel:'beta'})).status,201);
+ const {durationDays:omitDuration,...permanent}=base;assert.equal((await create({...permanent,durationDays:30})).status,400);assert.equal((await create(permanent)).status,201);assert.equal((await create({...base,cardType:'internal_test',authorizationChannel:'beta'})).status,201);
  assert.equal((await create({...base,cardType:'ai_topup',validityType:'quantity',aiCallsGrant:5})).status,201);
  let r=await(await f.call('/api/admin/pro/cards?authorizationChannel=formal&validityType=permanent',{headers:admin})).json();assert.equal(r.total,1);assert.equal(r.items[0].entitlementType,'sound_pro');assert.equal(r.items[0].authorizationChannel,'formal');assert.equal(r.items[0].deviceLimit,2);
  r=await(await f.call('/api/admin/pro/cards?authorizationChannel=beta',{headers:admin})).json();assert.equal(r.total,1);assert.equal(r.items[0].card_type,'internal_test');assert.equal(r.items[0].entitlementType,'internal_test');
