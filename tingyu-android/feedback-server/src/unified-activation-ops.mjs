@@ -22,7 +22,7 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
   const version=hint(head,''),tabs=bar(head),msg=el(head,'p','', 'ao-message');msg.setAttribute('role','status');msg.setAttribute('aria-live','polite');
   const body=el(root,'div',null,'ao-body');const report=s=>{if(!signal.aborted)msg.textContent=s};
   const expectPair=v=>{if(!v?.draft||!Number.isInteger(v.draft.revision)||!v.published||!Number.isInteger(v.published.revision))throw Error('配置数据不完整，请刷新后重试。');return v};
-  function adopt(v){pair=expectPair(v);draft=clone(pair.draft);dirty=false}
+  function adopt(v){pair=expectPair(v);draft={contactEnabled:false,contactQQ:'',contactQrImage:null,contactNote:'',...clone(pair.draft)};dirty=false}
   adopt(pair);
   const controls=['活动配置','扫码与兑换记录','配置操作记录'].map((title,i)=>button(tabs,title,()=>{if(busy)return;tab=i;draw()}));
   function versionText(){version.textContent='已发布版本 '+pair.published.revision+' · 草稿版本 '+pair.draft.revision+(dirty?' · 有未保存修改':'')}
@@ -32,6 +32,8 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
   const byOrder=xs=>(xs||[]).slice().sort((a,b)=>Number(a.order||0)-Number(b.order||0));
   const imageId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id);
   function previewImage(p,x){if(!imageId(x.id))return;const n=el(p,'img');n.alt=x.alt||'宣传图';n.src=base+'/images/'+encodeURIComponent(x.id);n.loading='lazy';n.onerror=()=>{n.hidden=true;hint(p,'图片预览暂不可用')}}
+  const qqValid=v=>/^[1-9]\d{4,11}$/.test(v);
+  const hasContact=()=>draft.contactEnabled&&(qqValid(draft.contactQQ)||draft.contactQrImage?.visible&&imageId(draft.contactQrImage.id));
   function drawPreview(){
     preview.replaceChildren();preview.dataset.mode=String(mode);
     const shell=el(preview,'div',null,'ao-device');const text=el(shell,'div',null,'ao-copy');
@@ -46,6 +48,12 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
       hint(text,draft.redeemHelp);
     }else{
       const qr=el(shell,'div',null,'ao-qr-preview');el(qr,'span','设备二维码区域');hint(qr,'仅预览，不生成会话');hint(text,'也可以在车机手动输入卡密');
+    }
+    if(hasContact()){
+      const contact=el(text,'div',null,'ao-contact-preview');el(contact,'strong','联系开发者');
+      if(qqValid(draft.contactQQ))hint(contact,'QQ：'+draft.contactQQ);
+      if(draft.contactQrImage?.visible)previewImage(contact,{...draft.contactQrImage,alt:'开发者 QQ 联系二维码'});
+      if(draft.contactNote)hint(contact,draft.contactNote);
     }
   }
   function refreshButtons(){controls.forEach((b,i)=>{b.disabled=busy;b.setAttribute('aria-pressed',String(tab===i))});versionText()}
@@ -66,6 +74,8 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     if(draft.purchaseEnabled&&!validHref(draft.purchaseUrl))throw Error('购买入口需要有效的爱发电专属商品链接。');
     if(draft.features.some(x=>!x.name.trim()))throw Error('请填写权益名称或删除空白权益。');
     if(draft.images.length>6)throw Error('最多配置 6 张宣传图。');
+    if(draft.contactQQ&&!qqValid(draft.contactQQ))throw Error('QQ 号码应为 5 至 12 位数字，或留空。');
+    if(draft.contactNote.length>240)throw Error('联系说明最多 240 个字符。');
   }
   function cleanPrice(x){if(!/^\d+(\.\d{1,2})?$/.test(x))return null;const [a,b='']=x.split('.');return Number(a)*100+Number(b.padEnd(2,'0'))}
   function basic(){
@@ -110,7 +120,7 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
       const a=bar(r);button(a,'替换',()=>pick(x.id));button(a,'从草稿移除',()=>{draft.images.splice(i,1);draft.images.forEach((v,j)=>v.order=j);touch();renderImages()})
     })}
     renderImages();button(p,'上传宣传图片',()=>pick());
-    const library=el(p,'div');button(p,'管理已上传素材',()=>run(async()=>{assets=(await api(base+'/images')).items||[];if(signal.aborted)return;library.replaceChildren();if(!assets.length)hint(library,'暂无已上传素材。');for(const x of assets){
+    const library=el(p,'div');button(p,'管理已上传素材',()=>run(async()=>{assets=((await api(base+'/images')).items||[]).filter(x=>!x.purpose||x.purpose==='marketing');if(signal.aborted)return;library.replaceChildren();if(!assets.length)hint(library,'暂无已上传素材。');for(const x of assets){
       if(!imageId(x.id))continue;const r=el(library,'div',null,'ao-row'),t=el(r,'div',null,'ao-thumb');previewImage(t,x);el(r,'span',[x.contentType,x.width&&x.height?x.width+' × '+x.height:'',x.sizeBytes?Math.ceil(x.sizeBytes/1024)+' KiB':''].filter(Boolean).join(' · '));
       const inDraft=draft.images.some(a=>a.id===x.id),saved=pair.draft.images?.some(a=>a.id===x.id),live=pair.published.images?.some(a=>a.id===x.id);
       button(r,inDraft?'草稿已使用':'加入草稿',()=>{if(draft.images.some(a=>a.id===x.id)||draft.images.length>=6)return report('不能重复添加或超过 6 张。');draft.images.push({id:x.id,url:x.url,alt:x.alt||'',visible:true,order:draft.images.length});touch();renderImages();library.replaceChildren()}).disabled=inDraft;
@@ -118,8 +128,44 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
         await api(base+'/images/'+encodeURIComponent(x.id),{method:'DELETE',body:JSON.stringify({expectedRevision:pair.draft.revision,confirm:true})});if(!signal.aborted){r.remove();report('未使用的素材已删除。')}}),'btn-danger').disabled=inDraft||saved||live;
     }}));
   }
+  function developerContact(){
+    const p=panel(body,'联系开发者','车机和手机激活页面共用此配置。可只填 QQ 号、只上传 QQ 联系二维码，或同时使用；开关关闭或两者均空时不显示入口。请勿上传车机临时激活码、支付码或个人凭据。');
+    checked(p,'显示联系开发者入口',draft.contactEnabled,v=>mutate('contactEnabled',v));
+    const g=el(p,'div',null,'ao-grid');
+    field(g,'QQ 号码','contactQQ',draft.contactQQ,v=>mutate('contactQQ',v.trim()),'text',{maxLength:12,inputMode:'numeric',autocomplete:'off'});
+    field(g,'联系说明（可选）','contactNote',draft.contactNote,v=>mutate('contactNote',v),'textarea',{maxLength:240});
+    const q=el(p,'div',null,'ao-contact-assets');
+    const picker=el(p,'input');picker.type='file';picker.accept='image/png,image/jpeg';picker.hidden=true;
+    function pick(){picker.value='';picker.click()}
+    picker.onchange=()=>{const file=picker.files?.[0];if(!file)return;run(async()=>{
+      if(!['image/png','image/jpeg'].includes(file.type)||!file.size||file.size>1048576)throw Error('请选择 1 MiB 以内的 PNG 或 JPEG 联系二维码。');
+      let x;try{x=await api(base+'/contact-qr',{method:'POST',headers:{'Content-Type':file.type},body:file})}catch(e){if(e?.status===400||e?.status===422)throw Error('联系二维码校验失败。请确认图片尺寸与格式正确、二维码清晰可扫描，且不是车机激活二维码。');if(e?.status===413)throw Error('联系二维码图片过大，请选择 1 MiB 以内的图片。');throw e}
+      if(signal.aborted)return;if(!imageId(x.id))throw Error('服务器未返回有效二维码素材编号。');
+      mutate('contactQrImage',{id:x.id,url:x.url,alt:'开发者 QQ 联系二维码',visible:true,order:0});
+      drawQr();library.replaceChildren();report('QQ 联系二维码已上传。请核对预览，保存草稿并发布后才会对用户生效。');
+    })};
+    function drawQr(){q.replaceChildren();const x=draft.contactQrImage;
+      if(x){const t=el(q,'div',null,'ao-qr-thumb');previewImage(t,{...x,alt:'开发者 QQ 联系二维码'});checked(q,'显示 QQ 联系二维码',x.visible,v=>{x.visible=v;touch()})}
+      else hint(q,'尚未配置 QQ 联系二维码。');
+      const a=bar(q);button(a,x?'替换 QQ 联系二维码':'上传 QQ 联系二维码',pick);
+      if(x)button(a,'从草稿移除 QQ 二维码',()=>{mutate('contactQrImage',null);drawQr();library.replaceChildren()});
+    }
+    hint(p,'支持 PNG/JPEG，最多 1 MiB，边长 64–1536 像素；请上传清晰、可扫码的 QQ 名片二维码。移除不会立即影响已发布版本。');drawQr();
+    const library=el(p,'div');button(p,'管理已上传的 QQ 二维码',()=>run(async()=>{
+      const items=((await api(base+'/images')).items||[]).filter(x=>x.purpose==='contact-qr');
+      if(signal.aborted)return;library.replaceChildren();if(!items.length)hint(library,'没有已上传的 QQ 二维码素材。');
+      for(const x of items){
+        if(!imageId(x.id))continue;
+        const r=el(library,'div',null,'ao-row'),t=el(r,'div',null,'ao-qr-thumb');previewImage(t,{...x,alt:'开发者 QQ 联系二维码'});el(r,'span',[x.width&&x.height?x.width+' × '+x.height:'',x.sizeBytes?Math.ceil(x.sizeBytes/1024)+' KiB':''].filter(Boolean).join(' · '));
+        const active=draft.contactQrImage?.id===x.id,saved=pair.draft.contactQrImage?.id===x.id,live=pair.published.contactQrImage?.id===x.id;
+        button(r,active?'草稿已使用':'设为联系二维码',()=>{mutate('contactQrImage',{id:x.id,url:x.url,alt:'开发者 QQ 联系二维码',visible:true,order:0});drawQr();library.replaceChildren()}).disabled=active;
+        button(r,live?'发布版正在使用':'永久删除二维码素材',()=>run(async()=>{if(!await confirmAction('永久删除未使用的二维码素材？','已发布和已保存草稿使用中的二维码不能删除。',false))return;
+          await api(base+'/images/'+encodeURIComponent(x.id),{method:'DELETE',body:JSON.stringify({expectedRevision:pair.draft.revision,confirm:true})});if(!signal.aborted){r.remove();report('未使用的联系二维码素材已删除。')}}),'btn-danger').disabled=active||saved||live;
+      }
+    }));
+  }
   function editor(){
-    basic();pictures();const p=panel(body,'配置预览','当前编辑内容的排版示意。预览不触发购买、兑换或设备授权。');
+    basic();developerContact();pictures();const p=panel(body,'配置预览','当前编辑内容的排版示意。预览不触发购买、兑换或设备授权。');
     const b=bar(p);const tabs=styles.map((v,i)=>button(b,v,()=>{mode=i;tabs.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));drawPreview()}));tabs[mode].setAttribute('aria-pressed','true');
     preview=el(p,'div',null,'ao-preview');drawPreview();
     const op=panel(body,'保存与发布','保存草稿不会改变线上内容。发布后，手机和车机将按缓存策略取得同一份新配置。');
@@ -127,7 +173,7 @@ export async function renderActivationOps({root,signal,api,openScoped}) {
     saveButton=button(actions,'保存草稿',()=>run(async()=>{validate();const v=await api(base,{method:'PATCH',body:JSON.stringify({expectedRevision:pair.draft.revision,config:draft})});if(signal.aborted)return;adopt(v);draw();report('草稿已保存，线上版本未改变。')}));saveButton.disabled=!dirty;
     publishButton=button(actions,'发布已保存草稿',()=>run(async()=>{if(dirty)throw Error('请先保存草稿。');validate();
       const purchaseOn=!!draft.purchaseEnabled;
-      if(!await confirmAction('发布 Drive 激活配置？','将发布已保存的草稿 '+pair.draft.revision+'。展示售价 '+money(draft.launchPriceCents)+'；购买入口'+(purchaseOn?'将开放。商品地址：'+draft.purchaseUrl:'保持关闭。'),purchaseOn))return;
+      if(!await confirmAction('发布 Drive 激活配置？','将发布已保存的草稿 '+pair.draft.revision+'。展示售价 '+money(draft.launchPriceCents)+'；联系开发者入口'+(hasContact()?'将显示。':'将隐藏。')+'购买入口'+(purchaseOn?'将开放。商品地址：'+draft.purchaseUrl:'保持关闭。'),purchaseOn))return;
       const v=await api(base+'/publish',{method:'POST',body:JSON.stringify({expectedRevision:pair.draft.revision,confirm:true,...(purchaseOn?{purchaseVerified:true}:{})})});
       if(signal.aborted)return;adopt(v);draw();report('新配置已发布。')
     }),'btn-primary');publishButton.disabled=dirty;
@@ -165,6 +211,9 @@ export const activationOpsStyle=`
 .activation-ops .ao-copy{display:grid;gap:8px;min-width:0}.activation-ops .ao-copy img{max-width:100%;max-height:240px;object-fit:contain}
 .activation-ops .ao-qr-preview{padding:15px 8px;border:1px dashed var(--line);border-radius:var(--control-radius);text-align:center}
 .activation-ops .ao-price{font-size:1.45em}.activation-ops .ao-cta,.activation-ops [aria-pressed=true]{color:var(--accent);background:var(--sel);border-radius:var(--control-radius);padding:6px 10px}
+.activation-ops .ao-contact-assets,.activation-ops .ao-contact-preview{display:grid;gap:9px;min-width:0}
+.activation-ops .ao-contact-preview{padding-block:10px;border-top:1px solid var(--line)}
+.activation-ops :is(.ao-qr-thumb,.ao-contact-preview) img{width:auto;max-width:100%;height:auto;max-height:176px;object-fit:contain;justify-self:start}
 .activation-ops .ao-message:empty{display:none}.activation-ops .ao-confirm{max-width:min(440px,92vw)}.activation-ops .ao-confirm :is(p,label){margin-block:14px}
 @media(max-width:480px){.activation-ops .ao-row,.activation-ops .ao-grid{grid-template-columns:1fr}.activation-ops .ao-device{gap:7px;padding:8px}.activation-ops .ao-qr-preview{padding:9px 4px}}
 `;
