@@ -1,45 +1,84 @@
-# Folia 小米背屏歌词
+<p align="center">
+  <img src="tingyu-android/assets/tingyu/app-icon-original.png" alt="听屿" width="120" />
+</p>
 
-Folia Android 的小米 17 Pro 背屏歌词适配测试版。保留 Folia 的歌词样式、主题和动画，背景铺满背屏，主要可读内容在右侧避开镜头。
+<h1 align="center">听屿 Tingyu</h1>
 
-## r245 轻量手机界面测试版
+<p align="center">
+  基于 Folia 的 Android 音乐播放器，主打歌词舞台与小米背屏歌词。<br />
+  把歌词做成一场可以看的演出。
+</p>
 
-- [直接下载 r245 APK](https://github.com/huleixin/folia-rear-lyrics/releases/download/mobile-r245/Folia-Android-mobile-r245-debug.apk)
-- [r245 版本说明](https://github.com/huleixin/folia-rear-lyrics/releases/tag/mobile-r245)
-
-新增轻量化的首页、歌单 / 专辑和歌手页，采用虚拟列表和独立更新的底部播放条；保留原歌词舞台样式、在线播放及背屏核心。Android 默认使用新界面，设置中仍可切回旧界面。
-
-非官方 debug 测试版，versionCode `245`，版本 `0.7.20-android.194-rear.r245`。可覆盖安装同签名的 r244，请勿先卸载。已通过自动化验证，尚未进行真机测试。
-
-APK SHA-256：`0FB5EDDCCEAFBD873AD913DF191C9CAE45ED8653FE0055A25C29F0E081054EA2`
-
-## r244 历史版本说明
+<p align="center">
+  <a href="https://github.com/huleixin/folia-rear-lyrics/releases"><img src="https://img.shields.io/github/v/release/huleixin/folia-rear-lyrics?label=release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0" /></a>
+  <img src="https://img.shields.io/badge/platform-Android%207.0%2B-3ddc84" alt="Android 7.0+" />
+</p>
 
 ## 下载
 
-- [直接下载 r244 APK](https://github.com/huleixin/folia-rear-lyrics/releases/download/rear-r244/Folia-Android-rear-r244-debug.apk)
-- [版本说明和对应源码](https://github.com/huleixin/folia-rear-lyrics/releases/tag/rear-r244)
+- **正式版**：[GitHub Releases](https://github.com/huleixin/folia-rear-lyrics/releases)，也可以在应用内检查更新。
+- 系统要求：Android 7.0 及以上。包名 `io.github.huleixin.tingyu`，可与 Folia 并存安装。
+- 升级时请直接覆盖安装，不要先卸载，以免丢失本地数据；请认准本仓库与应用内更新，第三方转载包不保证签名一致。
 
-这是 **debug 测试版**，不是 Folia 官方 Android 发布。包名 `top.izuna.foliamajor`，versionCode `244`，版本 `0.7.20-android.194-rear.r244`。已安装本系列且签名一致的旧版本可以覆盖安装；高版本或不同签名的 Folia 不保证能直接覆盖，请先备份数据。
+## 功能
 
-背屏功能需要兼容的小米设备及 Shizuku 授权。本版针对小米 17 Pro、澎湃 OS 4.0.4.0 的适配反馈迭代，实际锁屏和系统兼容性仍需真机验证，不保证所有小米机型或系统版本都可用。
+### 全界面原生架构
 
-## r244 修改
+- 整个界面已原生化：首页、资料库、搜索、播放页、设置等全部为 Kotlin / Jetpack Compose 原生实现，不是网页套壳，滑动、动画与功耗都按原生应用的标准打磨。
+- 播放走系统原生引擎优先，均衡器、自动混音、ReplayGain 等场景自动切兼容通道；歌词舞台保留高性能渲染管线。
 
-- 背屏直接采样音频进度，不再依赖主屏上一动画帧的进度。
-- 平滑校正小幅时钟误差，减少歌词前后跳；保留真实拖动进度和切歌时的跳转。
-- 不调整原有背屏歌词布局、字体、主题和动画样式。
+### 歌词与视觉
 
-验证：54 项相关前端单测、27 项 Android 单测通过；两种尺寸的打包页面浏览器模拟验证通过。未连接真实手机，以上不等于真机兼容性保证。
+- **歌词舞台**：源自 Folia 的多模式歌词演出（雾筏、隐喻等样式与多种背景），逐字跟随、流畅动画。
+- **极简歌词**：跟随专辑封面动态取色，干净克制，适合长时间看。
+- 主题、横屏播放器与平板布局适配；底部导航流动切换动画。
 
-## 源码与署名
+### 小米背屏歌词（听屿新增）
 
-原项目：[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)。Android 移植来源：[whycfawa/folia-android](https://github.com/whycfawa/folia-android)。感谢原作者及贡献者。
+- 为小米 17 Pro、18 Pro 系列等带背屏的机型做的背屏歌词：背景铺满背屏，主要内容避开镜头区域，进度直接采样音频时钟，歌词不跳字，逐字高亮与播放同步。
+- 三种模式，按你的设备条件选：**LSP / LSPosed**（听屿 APK 本身即模块，注入小米背屏中心，不依赖系统音乐卡片）、**Shizuku**（启动服务并授权即可）、**主题模式**（不需要 LSP 也不需要 Shizuku，普通用户开箱即用）。
+- 背屏外观可跟随正面舞台，也可独立设置主题、背景与字体；支持画质档位、待机壁纸、点按显示播放控件、遮盖息屏。
+- 其他机型没有背屏不影响正常使用，锁屏歌词与系统媒体控制照常可用。
 
-本版对应源码快照随 Release 的 `Folia-rear-r244-source.zip` 提供，含修改代码、构建配置和构建说明，不含本机凭据或签名密钥。许可证为 GNU AGPL v3，详见 [LICENSE](LICENSE)；第三方说明见源码快照内的 `THIRD-PARTY-NOTICES.md`。
+### 音源与资料库
 
-APK SHA-256：
+- 在线音源（QQ 音乐、网易云音乐等）、本地音乐、Navidrome 自建曲库。
+- **音源接力**：当前音源播不了或中途断了，自动换到其他音源的同一首歌接着播，不用手动切源、不打断队列。
+- 综合搜索：输入即联想，单曲 / 歌手 / 专辑 / 歌单分类查找。
+- 歌单、专辑、歌手详情页，大歌单（千首以上）流畅加载；智能歌单、每日推荐与听歌时长统计。
+- 歌词来源选择、导入、重新匹配与单曲时间校准。
 
-```text
-DA45EA11807E72527D2510892BECE975BF6C1145F723DAE58C867517751E4B4F
+### 播放与音质
+
+- 原生播放队列、音质标签与在线音质切换（切换前会确认实际音质）。
+- 音效调节、USB 独占输出（视设备与解码器而定）。
+- 锁屏歌词、灵动岛与系统媒体控制适配，后台播放稳定优先；另有桌面悬浮歌词与车载蓝牙歌词。
+
+### 说明
+
+- Apple Music 目前仅支持 AMLL 歌词的导入与匹配，不支持播放 Apple Music 曲库。
+- 应用内提供反馈与诊断日志入口，遇到问题可以直接在应用里提交，附带日志更方便定位。
+
+## 与 Folia 的关系
+
+听屿是基于 [Folia](https://github.com/chthollyphile/folia-major)（作者 chthollyphile 及贡献者）与 Android 移植版 [folia-android](https://github.com/whycfawa/folia-android) 的独立衍生项目，非 Folia 官方发布。歌词舞台等核心视觉源自 Folia；背屏歌词、移动端资料库与播放体验、反馈诊断等为听屿的持续开发。感谢原作者与所有贡献者。
+
+主工程位于 [`tingyu-android/`](tingyu-android/)。
+
+## 从源码构建
+
+需要 Node.js 24+、JDK 21、Android SDK 36 与 build-tools 36。
+
+```bash
+cd tingyu-android
+npm ci
+npm run cap:sync:android
+# 然后在 android/ 目录用 Gradle 构建
 ```
+
+正式签名需自行提供 `android/keystore.properties`（已被 Git 忽略），仓库不含任何发布密钥或凭据。
+
+## 许可证
+
+本项目以 [GNU AGPL v3](LICENSE) 开源。第三方组件说明见 [`tingyu-android/THIRD-PARTY-NOTICES.md`](tingyu-android/THIRD-PARTY-NOTICES.md)。
