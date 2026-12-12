@@ -60,6 +60,7 @@ internal fun rememberSettingsRouteMotion(
     page: NativePage?,
     entry: SettingsEntry?,
     reduced: Boolean,
+    predictiveEnabled: Boolean,
 ): SettingsRouteMotion {
     val destination = remember(settingsMotionRouteKey(page)) { page }
     val latestPages = remember { mutableStateMapOf<String, NativePage>() }
@@ -76,7 +77,11 @@ internal fun rememberSettingsRouteMotion(
             seekState.animateTo(destination)
         }
     }
-    return SettingsRouteMotion(transition, layers, null, latestPages)
+    val back: SettingsBackSeek? = if (predictiveEnabled && !reduced && entry != null &&
+        entry.level in 1..2 && layers.parentOf(entry) != null) {
+        { events, commit -> layers.back(entry, events, commit) }
+    } else null
+    return SettingsRouteMotion(transition, layers, back, latestPages)
 }
 
 /** Settings depth changes share the page clock. Outside settings the existing footer owns motion. */
@@ -152,5 +157,23 @@ internal fun SettingsBackHandler(enabled: Boolean = true, predictive: Boolean = 
         }
     } else {
         BackHandler(enabled = enabled, onBack = onBack)
+    }
+}
+
+// Keep the gesture owner at its existing composition position when the parent
+// appears. The scene z-index, not insertion order, determines which page draws on top.
+@Composable
+internal fun SettingsFrames(
+    slots: List<SettingsEntry>,
+    outer: NativePage?,
+    split: Boolean,
+    content: @Composable (SettingsEntry?, NativePage?) -> Unit,
+) {
+    val frames = if (slots.isEmpty()) listOf(null) else slots.asReversed()
+    for (frame in frames) {
+        val page = frame?.page ?: outer
+        androidx.compose.runtime.key(if (!split && page?.id == "settings") page.key else null) {
+            content(frame, page)
+        }
     }
 }

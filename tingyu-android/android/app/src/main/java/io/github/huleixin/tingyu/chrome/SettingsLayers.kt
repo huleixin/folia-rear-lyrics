@@ -1,6 +1,12 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.activity.BackEventCompat
 import androidx.compose.animation.core.animate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlin.math.sqrt
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +22,11 @@ internal data class SettingsEntry(val path: List<String>, val page: NativePage) 
 
 internal fun settingsOffset(relativeDepth: Float): Float =
     if (relativeDepth < 0) (-relativeDepth).coerceAtMost(1f) else -.25f * relativeDepth.coerceAtMost(1f)
+
+internal fun settingsReleaseVelocity(remaining: Float, velocity: Float): Float {
+    val limit = sqrt(TingYuMotion.MiuixNavLiveSpring.stiffness) * remaining.coerceAtLeast(0f)
+    return velocity.coerceIn(-limit, 0f)
+}
 
 /** A single depth coordinate for all visible phone settings slots. Keep departing
  * entries until the driver settles, including when a new command interrupts it. */
@@ -34,14 +45,86 @@ internal class SettingsLayers(private val scope: CoroutineScope) {
     fun navSelection(fallback: Int) = if (rootBelow) 3 else fallback
     val reveal = derivedStateOf { (1f - depth).coerceIn(0f, 1f) }
 
+    // Retain only the confirmed ancestry. Previews never visit the business
+    // trail, mutate the saved-page history or publish a route.
+    private val parents = mutableMapOf<List<String>, SettingsEntry>()
+    private var awaiting: SettingsEntry? = null
+    private var owner = 0L
+    private var dragging = false
+
+    fun parentOf(entry: SettingsEntry) = parents[entry.path.dropLast(1)]
+
+    suspend fun back(origin: SettingsEntry, events: Flow<BackEventCompat>, commit: () -> Unit) {
+        val parent = parentOf(origin)
+        val ticket = ++owner
+        var anchor: Float? = null
+        var lastAt = 0L
+        var velocity = 0f
+        fun current() = ticket == owner && confirmed?.path == origin.path && awaiting == null
+        try {
+            events.collect { event ->
+                if (!current() || parent == null) return@collect
+                val g = event.progress.coerceIn(0f, 1f)
+                if (anchor == null) {
+                    if (g == 0f) return@collect
+                    job?.cancel()
+                    anchor = depth
+                    dragging = true
+                    popping = true
+                    slots = listOf(parent) + slots.filter { it.above(parent) }
+                }
+                val now = (System.nanoTime() / 1_000_000L)
+                val position = (anchor - g).coerceAtLeast(parent.level.toFloat())
+                if (lastAt != 0L && now > lastAt) velocity = (position - depth) * 1000f / (now - lastAt)
+                depth = position
+                lastAt = now
+            }
+            currentCoroutineContext().ensureActive()
+        } catch (cancelled: CancellationException) {
+            if (current() && dragging) {
+                dragging = false
+                popping = false
+                runTo(origin, interrupted = true)
+            }
+            throw cancelled
+        }
+        if (!current()) return
+        if (parent != null && anchor != null) {
+            dragging = false
+            awaiting = parent
+            val seed = if ((System.nanoTime() / 1_000_000L) - lastAt > 100L) 0f else velocity
+            runTo(parent, interrupted = true, velocity = settingsReleaseVelocity(depth - parent.level, seed))
+        }
+        // A zero-event back dispatches immediately. For a gesture the host
+        // owns the remaining motion, even if the leaving handler is disposed.
+        commit()
+    }
+
     fun accept(next: SettingsEntry?, reduced: Boolean) {
         val old = confirmed
+        if (next == null || reduced || old?.path != next.path) {
+            owner++
+            dragging = false
+        }
         confirmed = next
+        if (next == null) parents.clear() else {
+            parents.keys.removeAll { it != next.path.take(it.size) }
+            parents[next.path] = next
+        }
         if (next == null || old == null || reduced) {
+            awaiting = null
             rest(next)
             return
         }
         if (next.path == old.path) {
+            slots = slots.map { if (it.path == next.path) next else it }
+            return
+        }
+        val expected = awaiting
+        awaiting = null
+        if (expected?.path == next.path) {
+            // Confirmation updates the live model only. The release animation
+            // might have finished already or still be moving.
             slots = slots.map { if (it.path == next.path) next else it }
             return
         }
@@ -65,13 +148,13 @@ internal class SettingsLayers(private val scope: CoroutineScope) {
         popping = false
     }
 
-    private fun runTo(target: SettingsEntry, interrupted: Boolean) {
+    private fun runTo(target: SettingsEntry, interrupted: Boolean, velocity: Float = 0f) {
         job?.cancel()
         val end = target.level.toFloat()
         val start = depth
         if (start == end) return rest(target)
         job = scope.launch {
-            animate(start, end, animationSpec = if (interrupted) TingYuMotion.MiuixNavLiveSpring
+            animate(start, end, initialVelocity = velocity, animationSpec = if (interrupted) TingYuMotion.MiuixNavLiveSpring
                 else tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)
             ) { value, _ -> depth = value }
             depth = end

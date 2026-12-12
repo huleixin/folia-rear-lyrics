@@ -1609,7 +1609,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 SettingsEntry(path, routePage)
             } else null
-            val settingsMotion = rememberSettingsRouteMotion(routePage, settingsEntry, motionReduced)
+            val settingsMotion = rememberSettingsRouteMotion(routePage, settingsEntry, motionReduced,
+                predictiveEnabled = phoneSettings && !webOverlay && !footerHiddenForIme &&
+                    !panelHost.isPresent && !entitlementsFromEffects && routePage?.key != "settings:index")
             val layers = settingsMotion.layers
             val innerMotion = phoneSettings && layers.moving && !motionReduced
             LaunchedEffect(destination, nativeSettings) {
@@ -2045,21 +2047,19 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             NativeMotionKind.POP->((slideInHorizontally(pageSlide){-it/4}+fadeIn(pageFade,initialAlpha=.9f)) togetherWith (slideOutHorizontally(pageSlide){it})).apply{targetContentZIndex=-1f}
                         }).using(null)
                     }) routeContent@ { slot ->
-                // Stable content identity preserves scroll and local editors on cancellation.
-                val stacked = slot?.id == "settings" && phoneSettings && layers.slots.isNotEmpty()
-                val frames = if (stacked) layers.slots else listOf(null)
-                for (frame in frames) {
-                val original = frame?.page ?: slot?.let { settingsMotion.latestPageFor(it) }
-                val shown = original?.settingsViewport(width,height,safeTop,safeBottom)
+                val outer = slot?.let { settingsMotion.latestPageFor(it) }
                 // The outgoing browsing slot belongs beneath the live player during its detour.
-                if(retainedPlayerDetail && playerDetailEntering && original?.key!=pageTarget)continue
-                key(frame?.path) {
+                if(retainedPlayerDetail && playerDetailEntering && outer?.key!=pageTarget)return@routeContent
+                val stacked = slot?.id == "settings" && phoneSettings && layers.slots.isNotEmpty()
+                SettingsFrames(if (stacked) layers.slots else emptyList(), outer, splitSettingsKey) { frame, original ->
+                val shown = original?.settingsViewport(width,height,safeTop,safeBottom)
                 // 空态也占满整屏（透明）：two states same size —— AnimatedContent 的
                 // SizeTransform 没有尺寸差可动画，首页退场就不会被缩成小卡片（拖影）。
                 if(shown==null){Box(Modifier.fillMaxSize())}
                 if(original!=null && shown!=null) {
                     val isCurrent = shown.key == routePage?.key
-                    val slotWrapperModifier = if (frame != null && (innerMotion || !layerSeg.settingsLayerMoving)) {
+                    val slotWrapperModifier = if (frame != null && (innerMotion ||
+                        routeTransition.segment.initialState?.id == "settings" && routeTransition.segment.targetState?.id == "settings")) {
                         val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
                             androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
                         Modifier.fillMaxSize().zIndex(frame.level.toFloat()).graphicsLayer {
@@ -2310,7 +2310,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 }
             }
-            } } // keyed settings frame
+            } // keyed settings frame
             } } } } } // Shared route scope and per-route cover identity.
             if(firstHomeFrame&&destination=="home"&&!webOverlay) {
                 LaunchedEffect(Unit){withFrameNanos{NavigationTiming.mark("cached-shell-frame-boundary")}}
