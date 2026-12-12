@@ -33,6 +33,7 @@ internal fun settingsReleaseVelocity(remaining: Float, velocity: Float): Float {
 @Stable
 internal class SettingsLayers(
     private val scope: CoroutineScope,
+    private val onReturn: (String, Long, SettingsEntry) -> Unit = { _,_,_ -> },
     private val traceMotion: (String) -> Unit = {},
 ) {
     private var confirmed: SettingsEntry? = null
@@ -60,6 +61,8 @@ internal class SettingsLayers(
     suspend fun back(origin: SettingsEntry, events: Flow<BackEventCompat>, commit: () -> Unit) {
         val parent = parentOf(origin)
         val ticket = ++owner
+        fun traceReturn(phase:String) = onReturn(phase,ticket,origin)
+        traceReturn("start")
         var anchor: Float? = null
         var lastAt = 0L
         var velocity = 0f
@@ -86,6 +89,7 @@ internal class SettingsLayers(
             currentCoroutineContext().ensureActive()
         } catch (cancelled: CancellationException) {
             if (current() && dragging) {
+                traceReturn("cancel")
                 traceMotion("motion-settings-cancel")
                 dragging = false
                 popping = false
@@ -94,6 +98,7 @@ internal class SettingsLayers(
             throw cancelled
         }
         if (!current()) return
+        traceReturn("commit")
         if (parent != null && anchor != null) {
             dragging = false
             traceMotion("motion-settings-commit")

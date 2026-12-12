@@ -73,7 +73,7 @@ describe('Android direct settings publication', () => {
             catalogCategory: category, catalogScopes: groups, returnToIndex: true } as const;
         useSettingsModalStore.setState({ settingsModalState: route, returnSettingsToIndex: home });
         const props = { initialTab: route.initialTab, initialSubview: route.initialSubview,
-            onClose: close } as ComponentProps<typeof SettingsDialogHost>;
+            onClose: close } as unknown as ComponentProps<typeof SettingsDialogHost>;
         try {
             act(() => root.render(createElement(SettingsDialogHost, props)));
             const [anchor, kind, enabled, model, actions] = publish.mock.lastCall!;

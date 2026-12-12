@@ -1,7 +1,7 @@
 import type { NativeSettingsDocument, NativeSettingsFlow, NativeSettingsFlowNode } from '../types/nativeSettingsDocument';
 import type { PageActions } from '../types/nativePages';
 import { semanticControl, settingControlSelector, settingId, settingText, createSemanticLabelLookup } from './settingsSemanticControls';
-import { bindSemanticPreview } from './settingsSemanticPreview';
+import { bindSemanticPreview, releaseSamplePreview } from './settingsSemanticPreview';
 import { absolutePageImage } from './nativePages';
 import { captureSettingsPageLayout } from './settingsPageLayout';
 import { scopedSettingsPageStyle } from '../types/settingsLayout';
@@ -70,11 +70,13 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
                 element.querySelectorAll<HTMLElement>(settingControlSelector).forEach(control => { if (control !== element.control) nodes.push(readControl(control)); });
                 return;
             }
-            if (element.matches('[data-native-live="true"]')) {
+            if (element.matches('[data-native-live="true"],[data-ty-sample]')) {
                 const id = settingId(element);
-                bindPreview(element, id);
+                if (element.dataset.nativeLive==='true') bindPreview(element, id);
+                else if (element.dataset.tySample) releaseSamplePreview(element);
                 nodes.push({ id, kind: 'preview', title: '', min: element.hasAttribute('data-folia-stage-preview') ? 240 : 160,
-                    ...(element.dataset.previewDrag === 'true' && { inputType: 'preview-drag' }) });
+                    ...(element.dataset.tySample ? {inputType:'stage-sample',value:element.dataset.tySample} :
+                        element.dataset.previewDrag === 'true' && { inputType: 'preview-drag' }) });
                 // Preview pixels remain Folia; pause, section hotspots and any form controls
                 // inside its old chrome are native rows too, never a second WebView UI.
                 element.querySelectorAll<HTMLElement>(settingControlSelector).forEach(control => {

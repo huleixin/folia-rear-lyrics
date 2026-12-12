@@ -54,12 +54,14 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
         }
         if(!(element instanceof HTMLElement))return [];
         if(element.tagName==='BR')return [{id:settingId(element),kind:'break'}];
-        if(element.matches('[data-native-live="true"]')){
+        if(element.matches('[data-native-live="true"],[data-ty-sample]')){
             const id=settingId(element);
-            if(!byId.has(id))append(element.dataset.previewDrag==='true'
+            if(!byId.has(id))append(element.dataset.tySample
+                ? {id,kind:'preview',title:'',min:240,inputType:'stage-sample',value:element.dataset.tySample}
+                : element.dataset.previewDrag==='true'
                 ? {id,kind:'preview',title:'',min:160,inputType:'preview-drag'}
                 : {id,kind:'preview',title:'',min:style.preview==='offset'?132:240});
-            bindPreview(element,id);
+            if(element.dataset.nativeLive==='true')bindPreview(element,id);
             const controls=[...element.querySelectorAll<HTMLElement>(settingControlSelector)].map(control=>addControl(control,{width:40,height:40,...styleOf(control),overlay:control.getAttribute('data-settings-overlay')??'pause'}));
             // Preview controls keep their original overlay placement, declared independently
             // from Folia's live pixels. The native renderer owns the surrounding layout.

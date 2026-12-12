@@ -17,7 +17,7 @@ export function bindSemanticPreview(element: HTMLElement, id: string, actions: P
         if (carrier.hasAttribute('data-native-document-root')) break;
     }
     actions[`preview:${id}`] = event => {
-        if (!element.isConnected) return;
+        if (!element.isConnected || element.dataset.nativePreview !== id) return;
         try {
             const r = JSON.parse(event.text ?? '{}') as Record<string, number>;
             if (!['x', 'y', 'w', 'h', 'top', 'bottom'].every(key => Number.isFinite(r[key])) || r.w <= 0 || r.h <= 0 || r.w > 4000 || r.h > 4000) return;
@@ -50,6 +50,24 @@ export function bindSemanticPreview(element: HTMLElement, id: string, actions: P
                 element.dispatchEvent(new CustomEvent('tingyu-preview-drag', { detail }));
             } catch { /* Ignore malformed gesture packets. */ }
         };
+    }
+}
+
+export function releaseSamplePreview(element: HTMLElement) {
+    if (!priorStyles.has(element)) return;
+    const previous = priorStyles.get(element);
+    priorStyles.delete(element);
+    delete element.dataset.nativePreview;
+    delete element.dataset.nativePreviewReady;
+    delete element.dataset.nativePreviewX;
+    delete element.dataset.nativePreviewY;
+    previewVisibility(element,false);
+    delete element.dataset.nativePreviewVisible;
+    if (previous == null) element.removeAttribute('style'); else element.setAttribute('style', previous);
+    for (let carrier=element.parentElement;carrier;carrier=carrier.parentElement) {
+        if (carrier.querySelector('[data-native-preview]')) break;
+        delete carrier.dataset.nativeLiveCarrier;
+        if (carrier.hasAttribute('data-native-document-root')) break;
     }
 }
 

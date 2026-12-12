@@ -66,7 +66,10 @@ internal fun rememberSettingsRouteMotion(
     val latestPages = remember { mutableStateMapOf<String, NativePage>() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val layers = remember {
-        SettingsLayers(scope) { path -> if (NavigationTiming.enabled()) NavigationTiming.contextEvent(path, -1.0) }
+        SettingsLayers(scope, onReturn = { phase, ticket, origin ->
+            if (NavigationTiming.enabled()) settingsTrace("return-$phase","returnId" to ticket,
+                "editor" to origin.page.session,"depth" to origin.level)
+        }) { path -> if (NavigationTiming.enabled()) NavigationTiming.contextEvent(path, -1.0) }
     }
     SideEffect {
         page?.let { latestPages[NativeMotionPolicy.pageRouteKey(it.key)] = it }

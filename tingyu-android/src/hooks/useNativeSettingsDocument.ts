@@ -111,6 +111,7 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
             // The observer may receive identical class/ownership values from
             // React and preview binding. Such writes do not change the model.
             if(record.type==='attributes'&&record.oldValue===target?.getAttribute(record.attributeName??''))return false;
+            if(record.attributeName==='data-ty-sample'||record.attributeName==='data-native-live')return true;
             // Reject preview animation traffic before parsing inline styles or walking portals.
             if(target?.closest('[data-native-live]'))return record.type==='attributes'
                 && Boolean(target.closest('button,input,select,textarea'))
@@ -119,7 +120,7 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
             return !(record.type==='attributes'&&record.attributeName==='style'&&isVisualOnlyStyleMutation(record.oldValue,target?.getAttribute('style')??null));
         }))schedule()});
         const formObservation:MutationObserverInit={subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-            attributeFilter:['class','style','hidden','aria-hidden','value','checked','disabled','aria-label','aria-checked','aria-pressed','aria-selected','aria-expanded','open','data-native-value','data-native-options','data-native-color','data-native-order','data-native-multi','data-native-order-labels','data-native-order-subtitles','data-settings-style','data-settings-layout','data-settings-disabled','data-settings-swatch','aria-valuenow','aria-valuemin','aria-valuemax','title','aria-labelledby','aria-disabled','src','alt','placeholder','min','max','step']};
+            attributeFilter:['data-ty-sample','data-native-live','class','style','hidden','aria-hidden','value','checked','disabled','aria-label','aria-checked','aria-pressed','aria-selected','aria-expanded','open','data-native-value','data-native-options','data-native-color','data-native-order','data-native-multi','data-native-order-labels','data-native-order-subtitles','data-settings-style','data-settings-layout','data-settings-disabled','data-settings-swatch','aria-valuenow','aria-valuemin','aria-valuemax','title','aria-labelledby','aria-disabled','src','alt','placeholder','min','max','step']};
         const observeForms=()=>{
             mutation.disconnect();
             mutation.observe(element,formObservation);
