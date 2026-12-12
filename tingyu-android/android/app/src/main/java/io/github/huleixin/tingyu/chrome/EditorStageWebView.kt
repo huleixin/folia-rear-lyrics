@@ -1,0 +1,210 @@
+package io.github.huleixin.tingyu.chrome
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.webkit.*
+import androidx.compose.runtime.*
+import java.io.ByteArrayInputStream
+import java.net.URLConnection
+import org.json.JSONObject
+
+// Local renderer only. The same origin lets FontFace restore the original uploaded font
+// from IndexedDB. No Capacitor plugins, JS interfaces, app routes or network fallback.
+internal fun editorAsset(path: String?): String? {
+    if (path.isNullOrBlank() || !path.startsWith("/") || ".." in path || '\\' in path || '\u0000' in path) return null
+    if (path.endsWith(".html") && path != "/editor-stage.html") return null
+    return "public$path"
+}
+
+private class EditorClient(val gone: () -> Unit) : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        gone()
+        return true
+    }
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+        fun missing() = WebResourceResponse("text/plain","UTF-8",404,"Not Found",emptyMap(),ByteArrayInputStream(byteArrayOf()))
+        val uri = request.url
+        if (request.method != "GET" || uri.scheme != "https" || uri.authority != "localhost") return missing()
+        val asset = editorAsset(uri.path) ?: return missing()
+        if (asset == "public/registerSW.js")
+            return WebResourceResponse("application/javascript","UTF-8",ByteArrayInputStream(byteArrayOf()))
+        val mime = when (asset.substringAfterLast('.')) {
+            "js","mjs" -> "application/javascript"
+            "css" -> "text/css"
+            "html" -> "text/html"
+            "json" -> "application/json"
+            "wasm" -> "application/wasm"
+            "woff","woff2","ttf","otf" -> "font/" + asset.substringAfterLast('.')
+            "svg" -> "image/svg+xml"
+            else -> URLConnection.guessContentTypeFromName(asset) ?: "application/octet-stream"
+        }
+        return try { WebResourceResponse(mime, "UTF-8", view.context.assets.open(asset)) }
+        catch (_: java.io.IOException) { missing() }
+    }
+}
+
+internal class EditorRequests {
+    var ticket = 0L
+        private set
+    var running = false
+        private set
+    var payload: String? = null
+        private set
+    fun update(next: String?): Boolean {
+        if (running == (next != null) && payload == next) return false
+        ++ticket
+        running = next != null
+        payload = next
+        return true
+    }
+    fun accepts(value: Long) = running && ticket == value
+}
+
+internal class EditorStageSession {
+    private val requests = EditorRequests()
+    private var web: WebView? = null
+    private var fence: StageDrawFence? = null
+    private var booted = false
+    private var started = false
+    private var sent = -1L
+    private var start = SystemClock.elapsedRealtime()
+    private val id = SystemClock.elapsedRealtimeNanos()
+    private val trace = NavigationTiming.enabled() || Log.isLoggable("TingyuSettings",Log.DEBUG)
+    var drawn by mutableLongStateOf(0L)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var gone by mutableStateOf(false)
+        private set
+
+    fun mark(phase: String, vararg extra: Pair<String,Any?>) {
+        if (trace) settingsTrace("editor-$phase","editor" to id,"ticket" to requests.ticket,
+            "elapsed" to (SystemClock.elapsedRealtime() - start), *extra)
+    }
+
+    fun matches(ticket: Long, payload: String) = requests.accepts(ticket) && requests.payload == payload
+
+    fun activate(payload: String) {
+        if (!requests.update(payload)) return
+        start = SystemClock.elapsedRealtime()
+        failed = false
+        fence?.clear()
+        mark("active")
+        web?.onResume()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun create(context: Context): WebView {
+        check(web == null)
+        mark("create")
+        return WebView(context).also { view ->
+            web = view
+            fence = StageDrawFence(view)
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            view.isFocusable = false
+            view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            view.isHorizontalScrollBarEnabled = false
+            view.isVerticalScrollBarEnabled = false
+            view.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                textZoom = 100
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+            view.webViewClient = EditorClient {
+                requests.update(null)
+                gone = true
+                mark("renderer-gone")
+            }
+            view.webChromeClient = object: WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    val line = message.message()
+                    if (line.startsWith("TY.editor:") && web === view) signal(view,line.split(':'))
+                    return true
+                }
+            }
+        }
+    }
+
+    fun load() {
+        val view = web ?: return
+        if (!requests.running || gone) return
+        if (!started) {
+            started = true
+            mark("load","width" to view.width,"height" to view.height)
+            view.loadUrl("https://localhost/editor-stage.html" + if (trace) "?trace" else "")
+        } else send()
+    }
+
+    private fun send() {
+        val view = web ?: return
+        if (gone || !booted || sent == requests.ticket || !requests.running) return
+        sent = requests.ticket
+        mark("send")
+        // A single native-to-web command per accepted change. Never evaluate model text as code.
+        view.evaluateJavascript("window.tyEditor($sent,JSON.parse(" + JSONObject.quote(requests.payload) + "))",null)
+    }
+
+    private fun signal(view: WebView, parts: List<String>) {
+        val token = parts.getOrNull(2)?.toLongOrNull() ?: return
+        val event = parts[1]
+        when (event) {
+            "boot" -> { booted = true; mark("boot"); send(); return }
+            "long" -> {
+                if (trace) mark("long","ms" to token,"startMs" to parts.getOrNull(3)?.toLongOrNull())
+                return
+            }
+        }
+        if (!requests.accepts(token)) return
+        when (event) {
+            "resources" -> mark("resources")
+            "failed" -> { failed = true; mark("failed") }
+            "ready" -> {
+                mark("ready")
+                view.postVisualStateCallback(token, object: WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (!requests.accepts(requestId) || web !== view) return
+                        fence?.afterDraw { success ->
+                            if (requests.accepts(requestId) && web === view) {
+                                if (success) {
+                                    drawn = requestId
+                                    mark("drawn")
+                                } else failed = true
+                            }
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    fun pause() {
+        if (!requests.update(null)) return
+        fence?.clear()
+        mark("pause")
+        if (booted) web?.evaluateJavascript("window.tyEditor(${requests.ticket},null)",null)
+        web?.onPause() // pauseTimers would freeze the player and the settings model too.
+    }
+
+    fun release() {
+        pause()
+        fence?.clear()
+        fence = null
+        val view = web ?: return
+        web = null
+        // SettingsLayers retains the outgoing slot until committed motion finishes.
+        // Defer destruction past AndroidView detachment, also for interrupted gestures.
+        Looper.myQueue().addIdleHandler {
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
+            mark("released")
+            false
+        }
+    }
+}
