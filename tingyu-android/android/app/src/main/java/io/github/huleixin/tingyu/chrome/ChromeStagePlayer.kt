@@ -17,8 +17,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -29,7 +32,6 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
-import io.github.huleixin.tingyu.minimal.ui.mintActive
 import io.github.huleixin.tingyu.minimal.ui.modeIsActive
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/ChromeStagePlayer.kt
@@ -40,17 +42,118 @@ import io.github.huleixin.tingyu.minimal.ui.modeIsActive
 // 没有展开态/收起态，没有二级面板，不放封面/歌名（顶部已有）。
 //
 // 与首页迷你播放器同一套材质：都走 chromeGlass() → Kyant0 drawBackdrop（vibrancy + blur + lens
-// + Highlight 光学高光 + 下缘 InnerShadow + 顶部环境反射），只是表面不透明度按内容密度微调。
-// 舞台背景是 WebView 歌词页，采样源由 ComposeChromeHost 的 stageBackdrop 提供，玻璃随背景实时变化。
+// + 柔化 Highlight 光学高光 + 下缘 InnerShadow + 顶部环境反射），但严格隔离普通页面调色板，
+// 按舞台实际背景（dark/light + backdropColor + accent）自适应玻璃底色、缘光强度与控件对比度。
 //
 // 尺寸契约：外框 96dp（NativeFooterLayout.rect("stage")），左右各 10dp 安全边距，
 // 内部 padding 14/7；第一行 46dp（侧键 44dp 触控、中心 46dp 圆片），第二行 18dp 轨道 + 12dp 时间。
-private val StageFill = 1.06f   // 舞台背景更花，表面比底栏厚 6%，仍属同一材质规范
+private val StageFill = 1.06f
+
+internal data class StagePlayerPalette(
+    val light: Boolean,
+    val backdropColor: Color,
+    val glassSurface: Color,
+    val ink: Color,
+    val accent: Color,
+    val activeMode: Color,
+    val playSurface: Color,
+    val playSheen: Color,
+    val playBorder: Color,
+    val seekTrack: Color,
+    val timeInk: Color,
+    val highlightScale: Float,
+    val ambientScale: Float,
+)
+
+private val StageDarkGlassBase = Color(0xFF0C1210)
+private val StageLightGlassBase = Color(0xFFF6F7F4)
+private val StageDefaultDarkBackdrop = Color(0xFF071312)
+private val StageDefaultLightBackdrop = Color(0xFFF1F3EF)
+private val StageDarkInk = Color(0xFF15221E)
+private val StageLightInk = Color(0xFFFFFDF6)
+private val StageDefaultAccent = Color(0xFFF3D17E)
+
+internal fun resolveStagePlayerPalette(s: ChromeSurface?): StagePlayerPalette {
+    val lightHint = s?.light == true
+    val defaultBackdrop = if (lightHint) StageDefaultLightBackdrop else StageDefaultDarkBackdrop
+    val backdropColor = s?.backdropColor?.takeIf { it.isNotBlank() }
+        ?.let { chromeColor(it, defaultBackdrop) }
+        ?: defaultBackdrop
+    val weightedSrgbLuma = 0.2126f * backdropColor.red + 0.7152f * backdropColor.green + 0.0722f * backdropColor.blue
+    val lightStage = lightHint || weightedSrgbLuma > 170f / 255f
+    val glassSurface = if (lightStage) {
+        lerp(StageLightGlassBase, backdropColor, .24f).copy(alpha = .72f)
+    } else {
+        lerp(StageDarkGlassBase, backdropColor, .28f).copy(alpha = .56f)
+    }
+    val rawInk = s?.ink?.takeIf { it.isNotBlank() }?.let { chromeColor(it, StageLightInk) } ?: StageLightInk
+    val ink = when {
+        lightStage && rawInk.luminance() > .45f -> StageDarkInk
+        !lightStage && rawInk.luminance() < .45f -> StageLightInk
+        else -> rawInk
+    }
+    val rawAccent = s?.accent?.takeIf { it.isNotBlank() }?.let { chromeColor(it, StageDefaultAccent) } ?: StageDefaultAccent
+    val accent = when {
+        lightStage && rawAccent.luminance() > .46f -> lerp(rawAccent, Color(0xFF14352B), .46f)
+        // Compose lerp blends perceptually; a small sRGB-style mix stays too dim.
+        !lightStage && rawAccent.luminance() < .26f -> lerp(rawAccent, Color(0xFFFFF4DC), .64f)
+        else -> rawAccent
+    }
+    return StagePlayerPalette(
+        light = lightStage,
+        backdropColor = backdropColor,
+        glassSurface = glassSurface,
+        ink = ink,
+        accent = accent,
+        activeMode = accent,
+        playSurface = lerp(ink, accent, .14f).copy(alpha = if (lightStage) .12f else .15f),
+        playSheen = ink.copy(alpha = if (lightStage) .22f else .15f),
+        playBorder = lerp(ink, accent, .20f).copy(alpha = if (lightStage) .18f else .16f),
+        seekTrack = ink.copy(alpha = if (lightStage) .18f else .22f),
+        timeInk = ink.copy(alpha = .66f),
+        highlightScale = if (lightStage) .52f else .28f,
+        ambientScale = if (lightStage) .48f else .38f,
+    )
+}
+
+/**
+ * Isolated translucent atmospheric backdrop for the lyric stage capsule.
+ * Keeps `drawBackdrop`'s blur and lens effects grounded in stage colors without ever
+ * sampling the hidden browsing page underneath or stale HWUI WebView functor tiles.
+ */
+internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) {
+    val baseAlpha = if (palette.light) .20f else .18f
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to palette.backdropColor.copy(alpha = baseAlpha * .85f),
+            1f to palette.backdropColor.copy(alpha = baseAlpha),
+        ),
+    )
+    drawRect(
+        brush = Brush.radialGradient(
+            0f to palette.accent.copy(alpha = if (palette.light) .08f else .10f),
+            1f to Color.Transparent,
+            center = Offset(size.width * .5f, size.height * .2f),
+            radius = size.width.coerceAtLeast(size.height) * .85f,
+        ),
+    )
+}
 
 @Composable fun ChromeStagePlayer(s: ChromeSurface, timeline: ChromeTimeline?, backdrop: Backdrop, modifier: Modifier, action: (String,Double)->Unit) {
-    val ink=chromeColor(s.ink);val accent=chromeColor(s.accent)
+    val palette = remember(s.light, s.backdropColor, s.ink, s.accent) { resolveStagePlayerPalette(s) }
+    val secondaryInk = palette.ink.copy(alpha = .92f)
     Column(
-        modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),StageFill, interfaceTheme = false)
+        modifier.chromeGlass(
+            backdrop = backdrop,
+            light = palette.light,
+            radius = 28.dp,
+            spec = ChromeGlassPresets.active(),
+            surfaceFill = StageFill,
+            interfaceTheme = false,
+            surfaceOverride = palette.glassSurface,
+            highlightScale = palette.highlightScale,
+            ambientScale = palette.ambientScale,
+        )
             .padding(horizontal=14.dp,vertical=7.dp),
         verticalArrangement=Arrangement.SpaceBetween,
     ) {
@@ -61,31 +164,30 @@ private val StageFill = 1.06f   // 舞台背景更花，表面比底栏厚 6%，
         ) {
             // 播放模式 / 上一首 / 播放暂停 / 下一首 / 队列 —— 五个都保留，均不含文字标签。
             ChromeButton(s.label("loop","播放模式"),enabled=!s.disabled,size=44.dp,reduced=s.reducedMotion,onClick={action("loop",0.0)}) {
-                ChromeGlyph(s.loop,if(modeIsActive(s.loop))mintActive(s.light)else ink,Modifier.size(22.dp))
+                ChromeGlyph(s.loop,if(modeIsActive(s.loop))palette.activeMode else secondaryInk,Modifier.size(22.dp))
             }
             ChromeButton(s.label("previous","上一首"),enabled=!s.disabled&&s.canPrevious,size=44.dp,reduced=s.reducedMotion,onClick={action("previous",0.0)}) {
-                ChromeGlyph("previous",ink,Modifier.size(24.dp))
+                ChromeGlyph("previous",secondaryInk,Modifier.size(24.dp))
             }
-            StagePlayButton(s,ink,accent,onToggle={action("toggle",0.0)})
+            StagePlayButton(s,palette,onToggle={action("toggle",0.0)})
             ChromeButton(s.label("next","下一首"),enabled=!s.disabled&&s.canNext,size=44.dp,reduced=s.reducedMotion,onClick={action("next",0.0)}) {
-                ChromeGlyph("next",ink,Modifier.size(24.dp))
+                ChromeGlyph("next",secondaryInk,Modifier.size(24.dp))
             }
             ChromeButton(s.label("queue","播放队列"),size=44.dp,reduced=s.reducedMotion,onClick={action("queue",0.0)}) {
-                ChromeGlyph("queue",ink,Modifier.size(22.dp))
+                ChromeGlyph("queue",secondaryInk,Modifier.size(22.dp))
             }
         }
-        ChromeSeek(s,timeline,accent,ink,action)
+        ChromeSeek(s,timeline,palette.accent,palette.ink,action,palette.seekTrack,palette.timeInk)
     }
 }
 
 /**
  * 中央播放键：46dp 圆形液态玻璃片。
  *
- * 不用第二块 backdrop —— 舞台上 backdrop 是每帧重录的 WebView，若再采样会有一帧滞后。
- * 这里用「基膜 + 左上镜面 + 下缘微暗」三层叠出玻璃片的体积，不画描边（避免白硬边）。
+ * 与胶囊共享舞台色阶（主墨色 + 轻微主题点缀 + 柔和镜面与极轻内缘），不出现灰白死色。
  * 按压缩放 0.90、spring damping 0.38，抬手有轻微回弹。
  */
-@Composable private fun StagePlayButton(s: ChromeSurface, ink: Color, accent: Color, onToggle: ()->Unit) {
+@Composable private fun StagePlayButton(s: ChromeSurface, palette: StagePlayerPalette, onToggle: ()->Unit) {
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -104,35 +206,44 @@ private val StageFill = 1.06f   // 舞台背景更花，表面比底栏厚 6%，
         Canvas(Modifier.fillMaxSize()) {
             val r=size.minDimension/2f
             val center=Offset(size.width/2f,size.height/2f)
-            // ① 玻璃基膜
-            drawCircle(if(s.light)Color.White.copy(alpha=.34f) else Color.White.copy(alpha=.15f),r,center)
+            // ① 舞台统一色调的半透玻璃底膜
+            drawCircle(palette.playSurface,r,center)
             // ② 左上镜面：光从左上打过来
             drawCircle(
                 brush=Brush.linearGradient(
-                    0f to Color.White.copy(alpha=if(s.light).30f else .18f),
+                    0f to palette.playSheen,
                     .55f to Color.Transparent,
                     start=Offset(0f,0f),
                     end=Offset(size.width,size.height),
                 ),
                 radius=r,center=center,
             )
-            // ③ 下缘微暗，给圆片一点厚度（不是描边）
+            // ③ 极轻内缘与下缘微暗，保住圆片质感而不显灰白硬边
+            drawCircle(palette.playBorder,radius=r-.5.dp.toPx(),center=center,style=Stroke(.75.dp.toPx()))
             drawCircle(
                 brush=Brush.linearGradient(
                     0f to Color.Transparent,
                     .62f to Color.Transparent,
-                    1f to (if(s.light)Color.Black else Color.White).copy(alpha=.07f),
+                    1f to (if(palette.light)Color.Black else Color.White).copy(alpha=.06f),
                     start=Offset(0f,0f),
                     end=Offset(size.width,size.height),
                 ),
                 radius=r,center=center,
             )
         }
-        ChromeGlyph(if(s.playing)"pause" else "play",ink,Modifier.size(21.dp))
+        ChromeGlyph(if(s.playing)"pause" else "play",palette.ink,Modifier.size(21.dp))
     }
 }
 
-@Composable internal fun ChromeSeek(s: ChromeSurface, timeline: ChromeTimeline?, accent: Color, ink: Color, action: (String,Double)->Unit) {
+@Composable internal fun ChromeSeek(
+    s: ChromeSurface,
+    timeline: ChromeTimeline?,
+    accent: Color,
+    ink: Color,
+    action: (String,Double)->Unit,
+    trackColor: Color = ink.copy(alpha = .20f),
+    timeColor: Color = ink.copy(alpha = .62f),
+) {
     val now=rememberChromeNow(timeline);var dragged by remember(s.trackKey){mutableStateOf<Double?>(null)}
     val current by remember(timeline) { derivedStateOf { chromeTime(timeline?.at(now.value)?:0.0) } }
     val enabled=!s.disabled&&s.duration>0
@@ -149,15 +260,15 @@ private val StageFill = 1.06f   // 舞台背景更花，表面比底栏厚 6%，
             val y=size.height/2
             val track=3.dp.toPx()
             val thumbX=size.width*fraction
-            drawLine(ink.copy(alpha=.20f),Offset(0f,y),Offset(size.width,y),track,StrokeCap.Round)
+            drawLine(trackColor,Offset(0f,y),Offset(size.width,y),track,StrokeCap.Round)
             drawLine(accent,Offset(0f,y),Offset(thumbX,y),track,StrokeCap.Round)
             // 拖动态给小圆点一圈柔光，静止时只留实心点（不画描边）。
             if(dragged!=null)drawCircle(accent.copy(alpha=.22f),8.dp.toPx(),Offset(thumbX,y))
             drawCircle(accent,4.5.dp.toPx(),Offset(thumbX,y))
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            Text(dragged?.let{chromeTime(it)}?:current,color=ink.copy(alpha=.62f),fontSize=10.sp,lineHeight=12.sp)
-            Text(chromeTime(s.duration),color=ink.copy(alpha=.62f),fontSize=10.sp,lineHeight=12.sp)
+            Text(dragged?.let{chromeTime(it)}?:current,color=timeColor,fontSize=10.sp,lineHeight=12.sp)
+            Text(chromeTime(s.duration),color=timeColor,fontSize=10.sp,lineHeight=12.sp)
         }
     }
 }
