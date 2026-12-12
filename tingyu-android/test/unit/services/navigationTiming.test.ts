@@ -4,24 +4,50 @@ const native=vi.hoisted(()=>({navigationDiagnostics:vi.fn()}));
 vi.mock('@/services/nativeChrome',()=>({chromeNative:native}));
 
 // test/unit/services/navigationTiming.test.ts
-beforeEach(()=>{vi.resetModules();localStorage.clear();native.navigationDiagnostics.mockReset();delete (window as any).Capacitor});
+beforeEach(()=>{vi.resetModules();localStorage.clear();native.navigationDiagnostics.mockReset().mockImplementation(async ({command})=>({enabled:true,recording:command==='start'}));delete (window as any).Capacitor});
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();delete (window as any).Capacitor});
-it('does no continuous sampling when off, stops after sixty seconds, and clears when disabled',async()=>{
+it('uses event start time for attribution and one sample per Chromium interaction',async()=>{
+    let listener: PerformanceObserverCallback | undefined;
+    vi.stubGlobal('PerformanceObserver',class {
+        static supportedEntryTypes=['longtask','event'];
+        constructor(callback:PerformanceObserverCallback){listener=callback;}
+        observe(){} disconnect(){}
+    });
+    const recorder=await import('@/services/navigationTiming');
+    await recorder.updatePerformanceRecording('start');
+    recorder.navigationSurface('settings-section-appearance');
+    const start=performance.now();
+    await new Promise(resolve=>setTimeout(resolve,4));
+    recorder.navigationSurface('player-stage');
+    const deliver=(entries:object[])=>listener?.({getEntries:()=>entries} as PerformanceObserverEntryList,{} as PerformanceObserver);
+    deliver([
+        {entryType:'longtask',startTime:start,duration:273},
+        {entryType:'event',startTime:start,duration:40,interactionId:19,name:'private-text'},
+        {entryType:'event',startTime:start,duration:96,interactionId:19,name:'private-text'},
+    ]);
+    const report=recorder.webPerformanceSnapshot();
+    expect(report.longTasksBySurface['settings-section-appearance']?.maxMs).toBe(273);
+    expect(report.recentInteractions).toEqual([{kind:'interaction',surface:'settings-section-appearance',atMs:start,durationMs:96}]);
+    expect(JSON.stringify(report)).not.toContain('private-text');
+    await recorder.updatePerformanceRecording('stop');
+});
+it('samples only during an explicit foreground recording and caps it at thirty minutes',async()=>{
     vi.useFakeTimers();
     const observe=vi.fn(),disconnect=vi.fn(),construct=vi.fn();
-    vi.stubGlobal('PerformanceObserver',class{constructor(){construct()}observe=observe;disconnect=disconnect});
+    vi.stubGlobal('PerformanceObserver',class{static supportedEntryTypes=['longtask'];constructor(){construct()}observe=observe;disconnect=disconnect});
     const recorder=await import('@/services/navigationTiming');
     expect(construct).not.toHaveBeenCalled();
     recorder.navigationMark('off');expect(recorder.navigationTimingSnapshot()).toEqual([]);
-    await recorder.setNavigationDiagnostics(true);expect(observe).toHaveBeenCalledOnce();
+    await recorder.setNavigationDiagnostics(true);expect(observe).not.toHaveBeenCalled();
+    await recorder.updatePerformanceRecording('start');expect(observe).toHaveBeenCalledOnce();
     recorder.navigationMark('first-touch');expect(recorder.navigationTimingSnapshot().some(s=>s.phase==='first-touch')).toBe(true);
-    await vi.advanceTimersByTimeAsync(10000);expect(disconnect).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(50001);expect(disconnect).toHaveBeenCalledOnce();
-    await recorder.setNavigationDiagnostics(false);expect(recorder.navigationTimingSnapshot()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);expect(disconnect).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(29*60_000+1);expect(disconnect).toHaveBeenCalledOnce();
+    await recorder.updatePerformanceRecording('clear');expect(recorder.navigationTimingSnapshot()).toEqual([]);
     await vi.advanceTimersByTimeAsync(10000);expect(observe).toHaveBeenCalledOnce();
 });
 it('preserves startup evidence with a bounded recent tail and merges native timestamps into export',async()=>{
-    const recorder=await import('@/services/navigationTiming');await recorder.setNavigationDiagnostics(true);
+    const recorder=await import('@/services/navigationTiming');await recorder.updatePerformanceRecording('start');
     for(let i=0;i<400;i++)recorder.navigationMark(`phase-${i}`);
     recorder.navigationMark('https://private.example/token');
     const samples=recorder.navigationTimingSnapshot();
@@ -35,7 +61,7 @@ it('preserves startup evidence with a bounded recent tail and merges native time
 });
 
 it('does not attribute a later gesture callback to an earlier unhandled touch',async()=>{
-    const recorder=await import('@/services/navigationTiming');await recorder.setNavigationDiagnostics(true);
+    const recorder=await import('@/services/navigationTiming');await recorder.updatePerformanceRecording('start');
     recorder.navigationMark('chrome-business-start',undefined,2);
     (window as any).Capacitor={getPlatform:()=> 'android'};
     const at=performance.timeOrigin+performance.now();
@@ -46,4 +72,30 @@ it('does not attribute a later gesture callback to an earlier unhandled touch',a
     expect(report).toContain('first touch received -> same-gesture business callback: not observed');
     expect(report).toContain('chrome-business-start gesture=2');
     await recorder.setNavigationDiagnostics(false);
+});
+
+it('correlates the native monotonic clock and attributes a late shell acknowledgement to the requested surface',async()=>{
+    native.navigationDiagnostics.mockImplementation(async ({command})=>({
+        enabled:true,recording:command==='start',nativeMonotonicMs:123,
+    }));
+    const recorder=await import('@/services/navigationTiming');
+    await recorder.updatePerformanceRecording('start');
+    recorder.navigationSurface('settings-section-appearance');
+    const sent = performance.timeOrigin + performance.now();
+    recorder.navigationSurface('player-stage');
+    await new Promise(resolve=>setTimeout(resolve,12));
+    recorder.navigationMark('shell-bridge-round-trip',sent,undefined,{
+        correlationId:'42:3',surface:'settings-section-appearance',renderer:'compose-bridge',
+        superseded:true,trace:{mainQueueMs:3,hostUntilAckMs:7},
+    });
+    expect(recorder.webPerformanceSnapshot().clockAnchor).toMatchObject({nativeMonotonicMs:123});
+    expect(recorder.webPerformanceSnapshot().recentWork).toMatchObject([{
+        surface:'settings-section-appearance',shell:{correlationId:'42:3',superseded:true,trace:{hostUntilAckMs:7}},
+    }]);
+    await recorder.updatePerformanceRecording('start');
+    recorder.navigationMark('shell-bridge-round-trip',sent,undefined,{
+        correlationId:'42:3',surface:'settings-section-appearance',renderer:'compose-bridge',superseded:true,trace:undefined,
+    });
+    expect(recorder.webPerformanceSnapshot().recentWork).toHaveLength(0);
+    await recorder.updatePerformanceRecording('stop');
 });
