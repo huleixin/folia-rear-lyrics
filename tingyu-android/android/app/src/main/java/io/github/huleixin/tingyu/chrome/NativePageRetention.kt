@@ -27,10 +27,12 @@ internal fun pageBelongsToRoute(page:NativePage,route:String,selected:Int,target
         (route!="home"||page.key.startsWith(if(selected==1)"library:"else"home:"))&&
         (route!="collection"||target.isEmpty()||page.key==target)&&
         (route!="settings"||target!="settings:index"||page.key in setOf("settings:index","settings:document:rear-guide"))&&
+        (route!="settings"||!target.startsWith("settings:catalog:")||page.key==target)&&
         (route!="settings"||!target.startsWith("settings:document:")||page.key.startsWith(target))&&
         (route!="settings"||!target.startsWith("settings:rear:")||page.key==target)
 internal class NativeRouteMotion {
     private val trail=mutableListOf<String>()
+    fun previous(key:String):String? = trail.indexOfLast { it == key }.takeIf { it > 0 }?.let { trail[it - 1] }
     fun visit(key:String):Boolean {
         if(trail.lastOrNull()==key)return false
         val previous=trail.indexOfLast{it==key};val back=previous>=0
