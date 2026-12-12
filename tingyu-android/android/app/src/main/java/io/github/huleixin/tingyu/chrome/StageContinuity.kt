@@ -87,3 +87,9 @@ internal class StageDrawFence(private val web: WebView) {
         web.postInvalidateOnAnimation()
     }
 }
+
+@androidx.compose.runtime.Composable
+internal fun Modifier.stageSettingsParent(coverage: State<Float>): Modifier {
+    val direction = nativeRouteDirection()
+    return graphicsLayer { translationX = direction * size.width * settingsOffset(coverage.value) }
+}

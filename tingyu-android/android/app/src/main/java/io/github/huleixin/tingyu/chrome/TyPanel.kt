@@ -1133,8 +1133,12 @@ internal fun TyPanelHostView(
     onClose: () -> Unit,
 ) {
     if (panel.id == "stage-menu" && panel.kind == "menu") {
-        val glass = LocalStageGlass.current
-        val stage = LocalStageMenuSurface.current
+        // An exiting menu still owns the opening material and geometry, even
+        // when the live stage surface was retired by the new destination.
+        val openingGlass = LocalStageGlass.current
+        val openingStage = LocalStageMenuSurface.current
+        val glass = remember(panel.session) { openingGlass }
+        val stage = remember(panel.session) { openingStage }
         if (glass != null && stage != null) {
             StageOptionsMenu(panel, stage, glass, onAction, onClose)
             return

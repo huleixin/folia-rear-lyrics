@@ -2706,8 +2706,9 @@ export default function App() {
     const stageRequested = !minimalStageActive || stageHeldForExit;
     const playerForeground = currentView === 'player' && !isSettingsModalOpen;
     const reusableSettings = currentView === 'player' && isSettingsModalOpen &&
-        (settingsModalState.initialSubview === 'appearance' || settingsModalState.initialSubview === 'playback') &&
-        !settingsModalState.initialVisualizerSection && settingsModalState.catalogCategory !== 'lyrics-stage';
+        (settingsModalState.initialSubview === 'visualizer' ||
+            ((settingsModalState.initialSubview === 'appearance' || settingsModalState.initialSubview === 'playback') &&
+                !settingsModalState.initialVisualizerSection && settingsModalState.catalogCategory !== 'lyrics-stage'));
     const nativeStagePresentation = useNativeStagePresentation(
         playerForeground && stageRequested, mainStageActive,
         { inputs:sceneInputs, startup:stageStartup },

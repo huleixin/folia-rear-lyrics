@@ -1,3 +1,4 @@
+import { playerSceneCommitted } from '../utils/nativeStageCommit';
 import { scheduleUiWarmup } from '../services/uiWarmup';
 import { navigationMark } from '../services/navigationTiming';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -96,5 +97,16 @@ export function useLyricStageStartup(mode: string) {
     const failed = useCallback(() => {
         usePlayerViewModeStore.getState().failStageEntry(request, 'renderer-initialization-error');
     }, [request]);
-    return { surfaceRequest: request, onSurfaceReady: preparing ? ready : undefined, onSurfaceError: detour ? failed : undefined };
+    const visit = useSettingsModalStore(s => s.settingsModalState);
+    const returning = PREHIDE_COMPOSE_CHROME && view === 'player' && !visit.isOpen && visit.origin?.view === 'player';
+    const resumed = useCallback(() => {
+        if (mode === useVisualizerSettingsStore.getState().visualizerMode &&
+            visit === useSettingsModalStore.getState().settingsModalState) playerSceneCommitted(visit, true);
+    }, [visit, mode]);
+    const resumeFailed = useCallback(() => playerSceneCommitted(visit, false), [visit]);
+    return {
+        surfaceRequest: request,
+        onSurfaceReady: preparing ? ready : returning ? resumed : undefined,
+        onSurfaceError: !preparing && returning ? resumeFailed : detour ? failed : undefined,
+    };
 }

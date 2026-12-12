@@ -16,3 +16,22 @@ export const canPublishNativeStage = (
         || !!root.querySelector('[data-player-surface-ready="true"]')
         || composeOwnsMinimal;
 };
+
+// Only the player scene inside Suspense can complete this request. Preview WebViews
+// own a separate document and never publish the player's settings visit.
+let pending: {visit: object; done: (ok:boolean) => void; timeout: number} | undefined;
+export function awaitPlayerScene(visit: object, done: (ok:boolean) => void) {
+    if (pending?.visit === visit) return;
+    cancelPlayerSceneWait();
+    pending = {visit, done, timeout: window.setTimeout(() => playerSceneCommitted(visit, false), 5000)};
+}
+export function cancelPlayerSceneWait() {
+    if (pending) window.clearTimeout(pending.timeout);
+    pending = undefined;
+}
+export function playerSceneCommitted(visit: object, ok: boolean) {
+    if (pending?.visit !== visit) return;
+    const { done } = pending;
+    cancelPlayerSceneWait();
+    done(ok);
+}

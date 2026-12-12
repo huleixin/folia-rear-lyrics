@@ -62,7 +62,9 @@ internal fun StageOptionsMenu(panel: TyPanel, stage: ChromeSurface, glass: Stage
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
         val footerTop = NativeFooterLayout.rect("stage", maxWidth.value, maxHeight.value,
             safe?.top ?: 0f, safe?.bottom ?: 0f, false).top
-        val bounds = stageMenuBounds(glass.right, glass.width, glass.headerBottom, footerTop)
+        val bounds = remember(panel.session, maxWidth, maxHeight, glass.width > 0f && glass.headerBottom > 0f) {
+            stageMenuBounds(glass.right, glass.width, glass.headerBottom, footerTop)
+        }
         if (bounds.width <= 0f || bounds.maxHeight <= 0f) return@BoxWithConstraints
         LaunchedEffect(panel.session) { focus.requestFocus(); manager.moveFocus(FocusDirection.Next) }
         Column(Modifier.absoluteOffset(bounds.x.dp, bounds.y.dp).width(bounds.width.dp)
@@ -94,7 +96,7 @@ internal fun StageOptionsMenu(panel: TyPanel, stage: ChromeSurface, glass: Stage
                 }
                 val enabled = !panel.busy && !item.disabled
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = if (enabled) 1f else .45f }
-                    .chromeClickable(enabled = enabled, onClick = {
+                    .chromeClickable(enabled = enabled && !chosen, tint = ink.copy(alpha = .12f), scaleTo = 1f, onClick = {
                         if (!chosen) {
                             chosen = true
                             onAction(TyPanelEvent.action(item.id), "", 0.0)

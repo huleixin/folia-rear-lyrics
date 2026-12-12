@@ -160,3 +160,14 @@ internal fun SettingsFrames(
         }
     }
 }
+
+// Share the existing route clock. The browsing model held under a full player
+// is not the visual parent of an editor opened directly from that player.
+@Composable
+internal fun SettingsRouteMotion.stageCoverage(active: Boolean, reduced: Boolean): State<Float> =
+    transition.animateFloat(
+        transitionSpec = {
+            if (active && !reduced) tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)
+            else snap()
+        }, label = "stage-settings-cover",
+    ) { if (it?.id == "settings") 1f else 0f }

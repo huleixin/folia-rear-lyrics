@@ -46,9 +46,11 @@ internal class TyPanelHost {
     /** 当前面板；null = 没有面板。 */
     var panel by mutableStateOf<TyPanel?>(null)
         private set
+    private var retiredMenu: String? = null
+    var stageMenuPresent by mutableStateOf(false)
     var sheetPresent by mutableStateOf(false)
     var pagePresent by mutableStateOf(false)
-    val isPresent: Boolean get() = panel != null || sheetPresent || pagePresent
+    val isPresent: Boolean get() = panel != null || sheetPresent || pagePresent || stageMenuPresent
 
     /** 最后一次受理的 (session, revision)，用于拒收迟到的旧包。 */
     private var session: String = ""
@@ -66,6 +68,7 @@ internal class TyPanelHost {
      * @return 是否受理。`enabled=false` 表示关闭同 id 的面板。
      */
     fun update(next: TyPanel): Boolean {
+        if (next.enabled && next.id == "stage-menu" && next.session == retiredMenu) return false
         if (next.revision < revision && next.session == session) return false
         if (!next.enabled) {
             if (next.session == session || session.isEmpty()) {
@@ -116,6 +119,8 @@ internal class TyPanelHost {
 
     fun clear() {
         panel = null
+        retiredMenu = null
+        stageMenuPresent = false
         sheetPresent = false
         pagePresent = false
         session = ""
@@ -124,6 +129,11 @@ internal class TyPanelHost {
 
     fun dispatch(action: String, text: String, value: Double) {
         val current = panel ?: return
+        // Begin the local exit immediately. JS can prepare the target in parallel.
+        if (current.id == "stage-menu") {
+            retiredMenu = current.session
+            panel = null
+        }
         onAction?.invoke(current.id, current.session, current.navigationKey.ifEmpty { current.id }, action, text, value)
     }
 }
@@ -139,7 +149,26 @@ internal fun TyPanelLayer(
     light: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val current = host.panel
+    val menu = host.panel?.takeIf { it.id == "stage-menu" }
+    // A following sheet gets its own entrance even when JS supplies the model
+    // before the anchored popup has finished shrinking.
+    var lastMenu by androidx.compose.runtime.remember { mutableStateOf<TyPanel?>(null) }
+    if (menu != null) SideEffect { lastMenu = menu }
+    TyPanelOverlay(
+        visible = menu != null, light = light, modifier = modifier, motionKind = "menu", stageMenu = true,
+        onClose = { if (menu != null && host.panel?.session == menu.session) host.dismissFromUser() },
+        onPresenceChanged = { mounted ->
+            host.stageMenuPresent = mounted
+            if (!mounted) lastMenu = null
+        },
+    ) {
+        (menu ?: lastMenu)?.let { shown ->
+            TyPanelHostView(shown, light, { action, text, value ->
+                if (host.panel === shown) host.dispatch(action, text, value)
+            }, { if (host.panel === shown) host.dismissFromUser() })
+        }
+    }
+    val current = host.panel?.takeUnless { it.id == "stage-menu" }
     if(current?.id=="benchmark-progress"){
         StageBenchmarkStatus(current,modifier){if(host.panel?.session==current.session)host.dismissFromUser()}
         return
@@ -173,8 +202,7 @@ internal fun TyPanelLayer(
         light = light,
         modifier = modifier,
         motionKind = (current ?: lastPanel)?.kind,
-        stageMenu = (current ?: lastPanel)?.id == "stage-menu",
-        onClose = { host.dismissFromUser() },
+        onClose = { if (current != null && host.panel === current) host.dismissFromUser() },
         onPresenceChanged = { host.sheetPresent = it },
     ) {
         (current ?: lastPanel)?.takeUnless { it.kind == "page" }?.let { panel ->

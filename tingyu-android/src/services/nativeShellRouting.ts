@@ -14,7 +14,7 @@ import { collectionKey } from '../library/core/model/collectionIdentity';
 import { useMotionSettingsStore, readReducedMotion, resolveReducedMotion } from '../stores/useMotionSettingsStore';
 import { useAndroidLayoutSettingsStore } from '../stores/useAndroidLayoutSettingsStore';
 import {currentPrimaryRequest,setNativeShellPublisher,scheduleNativeShellRoute,flushNativeShellRoute} from './nativeShellCommit';
-import {canPublishNativeStage} from '../utils/nativeStageCommit';
+import {awaitPlayerScene,cancelPlayerSceneWait,canPublishNativeStage} from '../utils/nativeStageCommit';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
 import { composeMinimalOwnsSurface } from './nativeMinimalPlayer';
 import { installNativeMotionPreferences } from './nativeMotionPreferences';
@@ -36,6 +36,9 @@ export function installNativeShellRouting() {
         }
     }).catch(error => console.warn('[NativeShell] Settings split listener unavailable', error));
     const generation=newChromeGeneration();let revision=0,last='',lastRoute='',navigationRevision=0;
+    let stageCovered = false;
+    let lastStageVisible = false;
+    let readyVisit: object | undefined;
     const publish=()=>{
         const preparingAt = navigationDiagnosticsEnabled() ? performance.now() : undefined;
         const view=useAppViewStore.getState(),settingsState=useSettingsModalStore.getState(),settings=settingsState.settingsModalState;
@@ -74,6 +77,30 @@ export function installNativeShellRouting() {
         const playerPresentation=playerView.mode;
         // Preference stays minimal during a temporary stage visit. Publish the actual surface separately.
         const stageVisible=playerView.mode==='stage'||playerView.stageReady&&(playerView.detour||playerView.stageTransition==='to-minimal');
+        const returning = route === 'stage' && stageVisible && stageCovered && settings.origin?.view === 'player';
+        const restoreEditor = () => {
+            if (useSettingsModalStore.getState().settingsModalState !== settings ||
+                useAppViewStore.getState().view !== 'player') return;
+            document.documentElement.dataset.nativeRoute = 'settings';
+            useSettingsModalStore.setState({ settingsModalState: {...settings, isOpen:true}, isSubSettingsViewOpen:true });
+            void nativePages.statusMessage({visible:true,type:'error',text:'舞台尚未就绪，请再次返回重试'}).catch(() => {});
+        };
+        if (returning && readyVisit !== settings) {
+            // Restore CSS and resume the real renderer beneath the opaque native page.
+            // A committed preview or an unmounted lazy placeholder cannot authorize a pop.
+            document.documentElement.dataset.nativeRoute = 'stage';
+            awaitPlayerScene(settings, ok => {
+                if (useSettingsModalStore.getState().settingsModalState !== settings) return;
+                if (!ok) { restoreEditor(); return; }
+                readyVisit = settings;
+                flushNativeShellRoute();
+            });
+            return;
+        }
+        cancelPlayerSceneWait();
+        if (route === 'settings') stageCovered ||= lastStageVisible;
+        else stageCovered = false;
+        lastStageVisible = route === 'stage' && stageVisible;
         const stageDisplayActive=route==='stage'&&stageVisible&&playerView.stageTransition!=='to-minimal'&&!webOverlay&&!view.isPanelOpen;
         // 集合详情（非歌手）按页面层级判定：route==='collection' 即栈内有集合页。
         // 歌手页维持自身产品规则（全隐藏，与 WebView data-artist-detail 一致）。
@@ -104,6 +131,7 @@ export function installNativeShellRouting() {
         const packet = {primaryRequest,generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
         void nativePages.shell(bridgeStarted === undefined ? packet : {...packet, performanceTrace:true}).then(trace=>{
             const ack=trace||undefined;
+            if (returning && sent === revision && ack?.committed === false && !ack.superseded) restoreEditor();
             const superseded=sent!==revision||ack?.superseded===true||ack?.committed===false;
             if(bridgeStarted!==undefined)navigationMark('shell-bridge-round-trip',bridgeStarted,undefined,{
                 correlationId:`${generation}:${sent}`, surface:performanceId, renderer:performanceRenderer, trace, preparationMs,
