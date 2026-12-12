@@ -1,3 +1,4 @@
+import { scheduleUiWarmup } from '../services/uiWarmup';
 import { navigationMark } from '../services/navigationTiming';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
@@ -27,6 +28,16 @@ export function useLyricStageStartup(mode: string) {
     const detour = usePlayerViewModeStore(s => s.detour);
     const view = useAppViewStore(s => s.view);
     const settingsOpen = useSettingsModalStore(s => s.settingsModalState.isOpen);
+    // Use the same import function as the explicit request. The idle queue
+    // already handles startup gates, interaction cooldown, cancellation and
+    // deduplication. No renderer, texture or extra player is mounted here.
+    const idleLyrics = usePlayerViewModeStore(s => s.mode === 'minimal' && s.page === 'lyrics'
+        && !s.detour && s.stageTransition === 'idle');
+    useEffect(() => {
+        if (!PREHIDE_COMPOSE_CHROME || !idleLyrics || view !== 'player' || settingsOpen) return;
+        const load = scenes[selectedScenePath(mode)];
+        if (load) return scheduleUiWarmup(load, 'stage');
+    }, [idleLyrics, mode, view, settingsOpen]);
     const track=usePlaybackStore(s=>preparing && s.currentSong ? getPlaybackSongKey(s.currentSong) : '');
     const [layout,updateLayout]=useState(0);
     const inFlight = useRef<object | null>(null);

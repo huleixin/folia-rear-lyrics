@@ -8,6 +8,10 @@ import { useAppViewStore } from '@/stores/useAppViewStore';
 import { StageRenderCommit } from '@/components/visualizer/StageRenderLifecycle';
 
 // test/unit/hooks/lyricStageStartup.test.tsx
+const idle = vi.hoisted(() => vi.fn(() => vi.fn()));
+vi.mock('@/services/uiWarmup', async original => ({
+    ...await original<typeof import('@/services/uiWarmup')>(), scheduleUiWarmup: idle,
+}));
 const prepare=vi.hoisted(()=>vi.fn());
 vi.mock('@/services/nativeChrome',()=>({PREHIDE_COMPOSE_CHROME:true,chromeNative:{prepareStageSurface:prepare}}));
 vi.mock('@/services/diagnostics/diagnosticLog',()=>({diagnosticEvent:vi.fn()}));
@@ -15,7 +19,7 @@ vi.mock('@/services/diagnostics/diagnosticLog',()=>({diagnosticEvent:vi.fn()}));
 let host:HTMLDivElement, root:ReturnType<typeof createRoot>, callback:(()=>void)|undefined;
 function Probe(){const s=useLyricStageStartup('classic');callback=s.onSurfaceReady;return null}
 beforeEach(()=>{
-    prepare.mockReset();vi.useFakeTimers();store.getState().endStageTransition();
+    idle.mockClear();prepare.mockReset();vi.useFakeTimers();store.getState().endStageTransition();
     store.setState({mode:'minimal',page:'lyrics',detour:false,preparingStage:false,stageReady:false,stageTransition:'idle',stageTransitionId:0});
     useAppViewStore.setState({view:'player'});
     host=document.createElement('div');document.body.append(host);root=createRoot(host);
@@ -70,4 +74,13 @@ it('retiring a layout drops both success and failure from the previous draw fenc
     expect(store.getState().preparingStage).toBe(true);
     await act(async()=>finish[1]({accepted:true,request}));
     expect(store.getState().stageReady).toBe(true);
+});
+
+it('queues just the requested scene module on the lyric page and cancels on departure', () => {
+    act(() => root.render(h(Probe)));
+    expect(idle).toHaveBeenCalledWith(expect.any(Function), 'stage');
+    const cancel = idle.mock.results[0].value;
+    act(() => store.setState({ page: 'cover' }));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(prepare).not.toHaveBeenCalled();
 });

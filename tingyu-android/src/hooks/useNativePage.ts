@@ -149,6 +149,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null> | null, id: Nat
             const source = bridgeStarted === undefined ? '' : getNavigationPerformanceSurface();
             const value = {...packet, revision:sent};
             if(coalesceSettings){
+                sentSettingsKey = current.model.key;
                 settingsInFlight={revision:sent,key:current.model.key,navigation};settingsDirty=false;
                 clearTimeout(settingsWatchdog);
                 // A missing callback cannot freeze the latest presentation.
@@ -193,7 +194,23 @@ export function useNativePage(ref: RefObject<HTMLElement | null> | null, id: Nat
             if (!started || frame || disposed || !isMainStageActive()) return;
             frame = requestAnimationFrame(() => { frame = 0; measure(); });
         };
-        sync.current = schedule;
+        // New semantic settings documents have host-owned bounds. Once the
+        // layout effect publishes a real model there is no browser geometry
+        // to wait a frame for. Keep continuous form edits on the normal RAF.
+        let queued = false;
+        let sentSettingsKey: string | undefined;
+        sync.current = () => {
+            const key = latest.current.model?.key;
+            if (!nativeViewport || id !== 'settings' || !key || key === sentSettingsKey) return schedule();
+            if (queued || !started || disposed) return;
+            queued = true;
+            queueMicrotask(() => {
+                queued = false;
+                if (disposed || !latest.current.active || !isMainStageActive()) return;
+                if (frame) { cancelAnimationFrame(frame); frame = 0; }
+                measure();
+            });
+        };
         let setupFailures=0;
         const setup=()=>{void canUseNativePages().then(async supported => {
             if (!supported || disposed) return;

@@ -6,7 +6,7 @@ function bridge() {
     let offset = 0;
     return {
         chunks,
-        beginOwnedExport: vi.fn(async () => ({ jobId: 'test' })),
+        beginOwnedExport: vi.fn(async () => { offset = 0; return { jobId: 'test' }; }),
         appendOwnedExport: vi.fn(async (args: { chunk: string; offset: number }) => {
             expect(args.offset).toBe(offset);
             expect(args.chunk.length).toBeLessThanOrEqual(32768);
