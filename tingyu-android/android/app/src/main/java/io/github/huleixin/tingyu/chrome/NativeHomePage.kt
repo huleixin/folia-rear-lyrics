@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
         val colors=page.surfaceColors()
         val headerTop=if(short)8 else if(discovery)12 else 36
         val list = rememberLazyListState()
-        val collapseProgress by if (discovery) rememberCollapsingProgress(list, 88.dp, LocalLiquidReduced.current) else remember { mutableFloatStateOf(0f) }
+        val collapseProgress = rememberPlatformHeaderProgress(list, "discovery-sources")
         val glass=rememberTyTopGlassState(estimateHeaderBottomDp=page.safeTop+(if(discovery)88f else headerTop+(if(short)60 else 72)+6f))
         val platformSection = if (discovery) sections.firstOrNull { it.id == "discovery-sources" } else null
         val contentTopPadding = if (discovery) (page.safeTop + 88f).dp else glass.contentTop
@@ -81,7 +81,23 @@ import kotlinx.coroutines.launch
                 onRefresh={action(page.refreshAction,"",0.0)},
                 modifier=Modifier.fillMaxSize().testTag("home-pull-refresh-box"),
             ) { pullOffsetPx ->
-            LazyColumn(Modifier.fillMaxSize().graphicsLayer{translationY=pullOffsetPx}.testTag("native-home-list"),state=list,contentPadding=PaddingValues(top=contentTopPadding,bottom=bottomPadding)) {
+            LazyColumn(
+                Modifier.fillMaxSize().padding(top = if (discovery) (page.safeTop + 56f).dp else 0.dp)
+                    .graphicsLayer { translationY = pullOffsetPx }.testTag("native-home-list"),
+                state = list,
+                contentPadding = PaddingValues(top = if (discovery) 0.dp else contentTopPadding, bottom = bottomPadding)
+            ) {
+                if (discovery) {
+                    item(key = "discovery-sources") {
+                        Column {
+                            Spacer(Modifier.height(32.dp))
+                            if (platformSection != null && platformSection.items.isNotEmpty()) {
+                                UnifiedPlatformFilterBar(platformSection, Modifier.padding(top = 8.dp),
+                                    horizontalPadding = start, progress = collapseProgress, action = action)
+                            }
+                        }
+                    }
+                }
                 sections.forEach { section ->
                     when {
                         section.layout=="discoveryHero" && section.items.isNotEmpty() -> item(key=section.id){DiscoveryHero(section,Modifier.padding(start=start,end=end,top=12.dp,bottom=4.dp),action)}
@@ -91,17 +107,7 @@ import kotlinx.coroutines.launch
                         }}
                         section.layout=="textActions" && section.items.isNotEmpty() -> item(key=section.id){DiscoveryTextActions(section,Modifier.padding(start=start,end=end),action)}
                         section.layout=="hero" && section.items.isNotEmpty() -> item(key=section.id){NativeHeroRail(section,viewport,start,end,wide,short,action)}
-                        section.layout=="chips" && section.id=="discovery-sources" && section.items.isNotEmpty() -> item(key=section.id){
-                            val platformAlpha = (1f - (collapseProgress - 0.25f) / 0.55f).coerceIn(0f, 1f)
-                            UnifiedPlatformFilterBar(
-                                section,
-                                Modifier.padding(top=8.dp),
-                                horizontalPadding=start,
-                                alpha=platformAlpha,
-                                interactive=platformAlpha > 0.05f,
-                                action=action
-                            )
-                        }
+                        discovery && section.id=="discovery-sources" -> Unit // part of measured header
                         section.layout=="chips" -> item(key=section.id){
                             NativeSourceTabs(section,Modifier.padding(start=start,end=end,bottom=8.dp),action=action)
                         }

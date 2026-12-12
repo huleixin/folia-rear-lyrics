@@ -172,18 +172,10 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                 savedDirectoryScroll[scrollKey] = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
             }
         }
-        LaunchedEffect(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) {
-            savedDirectoryScroll[scrollKey] = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
-        }
-
         val colors = page.surfaceColors()
         val bottomClearance = maxOf((page.bottomClearance + page.safeBottom).dp, with(LocalDensity.current) { LocalNativePageBottomPx.current.toDp() })
-        val collapseProgress by if (isUnifiedLibrary && !searchExpanded) {
-            rememberCollapsingProgress(list, 72.dp, reduced)
-        } else {
-            remember { mutableFloatStateOf(if (searchExpanded) 1f else 0f) }
-        }
-
+        val collapseProgress = rememberPlatformHeaderProgress(list, "library-sources")
+        val searchList = rememberLazyListState()
         val platformSection = page.sections.firstOrNull { it.id == "library-sources" }
         val categoriesSection = page.sections.firstOrNull { it.id == "library-categories" }
         val sortSection = page.sections.firstOrNull { it.id == "sort" || it.id == "song-sort" }
@@ -194,7 +186,7 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
         // 计算顶部栏实时高度以定位吸顶工具栏或 LazyColumn 内容起始位置
         val expandedHeaderDp = if (isUnifiedLibrary) 72f else if (isLocalLibrary) 240f else 52f
         val collapsedHeaderDp = if (isUnifiedLibrary) 56f else if (isLocalLibrary) 240f else 52f
-        val currentHeaderDp = if (searchExpanded) 56f else lerp(expandedHeaderDp, collapsedHeaderDp, collapseProgress)
+        val currentHeaderDp = if (searchExpanded || isUnifiedLibrary) 56f else expandedHeaderDp
 
         val glass = rememberTyTopGlassState(estimateHeaderBottomDp = page.safeTop + currentHeaderDp)
         val localListTop by animateDpAsState(if (isLocalLibrary && searchExpanded) NativeSearchBarHeight + 16.dp else 0.dp, tween(if (reduced) 0 else 240), label = "dir-list-top")
@@ -237,9 +229,13 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
             TyTopGlassContentLayer(glass, colors, ambientImage = null, ambientViewportHeight = null, modifier = Modifier.fillMaxSize()) {
                 val listContent: LazyListScope.() -> Unit = {
                     if (isUnifiedLibrary && !searchExpanded) {
-                        if (platformSection != null) {
-                            item(key = "library-sources") {
-                                UnifiedPlatformFilterBar(platformSection, Modifier.padding(top = 8.dp), horizontalPadding = start, action = action)
+                        item(key = "library-sources", contentType = "library-sources") {
+                            Column {
+                                Spacer(Modifier.height((expandedHeaderDp - collapsedHeaderDp).dp))
+                                if (platformSection != null && platformSection.items.isNotEmpty()) {
+                                    UnifiedPlatformFilterBar(platformSection, Modifier.padding(top = 8.dp),
+                                        horizontalPadding = start, progress = collapseProgress, action = action)
+                                }
                             }
                         }
                         if (shortcutsSection != null && shortcutsSection.items.isNotEmpty()) {
@@ -262,8 +258,11 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                         }
                         if (categoriesSection != null) {
                             stickyHeader(key = "library-toolbar-sticky") {
-                                val hasFootprint = footprintOverviewSection != null && footprintOverviewSection.items.isNotEmpty()
-                                val toolbarPinned = list.firstVisibleItemIndex >= (if (hasFootprint) 3 else 2)
+                                val toolbarPinned by remember(list) {
+                                    derivedStateOf {
+                                        list.layoutInfo.visibleItemsInfo.any { it.key == "library-toolbar-sticky" && it.offset <= 0 }
+                                    }
+                                }
                                 Column(
                                     Modifier
                                         .fillMaxWidth()
@@ -461,37 +460,40 @@ private fun NativeDirectoryContent(page: NativePage, modifier: Modifier, action:
                                 }
                             )
                         } else {
-                            UnifiedCollapsingHeader(
-                                title = page.title,
-                                safeTopDp = page.safeTop.toFloat(),
-                                expandedHeightDp = expandedHeaderDp,
-                                collapsedHeightDp = collapsedHeaderDp,
-                                progress = collapseProgress,
-                                horizontalPadding = start,
-                                headerBackgroundColor = colors.first(),
-                                platformSection = platformSection,
-                                action = action,
-                                trailingActions = {
-                                    if (searchSection != null) {
-                                        UnifiedHeaderIconButton("搜索我的资料库", "search", PageInk) {
-                                            searchExpanded = true
-                                        }
-                                    }
-                                    if (page.trailing.isNotBlank()) {
-                                        UnifiedHeaderIconButton(
-                                            description = page.trailingLabel.ifBlank { "资料库管理" },
-                                            icon = page.trailingIcon.ifBlank { "folder-cog" },
-                                            tint = PageInk
-                                        ) { action(page.trailing, "", 0.0) }
-                                    }
-                                }
-                            )
+                            Spacer(Modifier.height((page.safeTop + collapsedHeaderDp).dp))
                         }
                         LazyColumn(
-                            Modifier.weight(1f).fillMaxWidth(),
-                            state = list,
+                            Modifier.weight(1f).fillMaxWidth().testTag("unified-library-list"),
+                            state = if (searchExpanded) searchList else list,
                             contentPadding = PaddingValues(bottom = bottomClearance),
                             content = listContent
+                        )
+                    }
+                    if (!searchExpanded) {
+                        UnifiedCollapsingHeader(
+                            title = page.title,
+                            safeTopDp = page.safeTop.toFloat(),
+                            expandedHeightDp = expandedHeaderDp,
+                            collapsedHeightDp = collapsedHeaderDp,
+                            progress = collapseProgress,
+                            horizontalPadding = start,
+                            headerBackgroundColor = colors.first(),
+                            platformSection = platformSection,
+                            action = action,
+                            trailingActions = {
+                                if (searchSection != null) {
+                                    UnifiedHeaderIconButton("搜索我的资料库", "search", PageInk) {
+                                        searchExpanded = true
+                                    }
+                                }
+                                if (page.trailing.isNotBlank()) {
+                                    UnifiedHeaderIconButton(
+                                        description = page.trailingLabel.ifBlank { "资料库管理" },
+                                        icon = page.trailingIcon.ifBlank { "folder-cog" },
+                                        tint = PageInk
+                                    ) { action(page.trailing, "", 0.0) }
+                                }
+                            }
                         )
                     }
                 } else {
