@@ -47,6 +47,22 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
     const currentLineIndex = usePreviewLineIndex(currentTime, fixture, props.mode);
     useVisPlaygroundPreviewPlayback({currentTime, audioPower, ...audioBands, visualizerMode: props.mode,
         loopDuration: fixture.loopDuration, playbackKey: text, isPaused: paused});
+    // AndroidView can report a non-zero innerHeight while a 100%-height
+    // ancestor resolves to zero. Use the measured CSS viewport, never a phone preset.
+    const shell = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+        const node = shell.current;
+        if (!node) return;
+        const resize = () => {
+            if (innerWidth > 0 && innerHeight > 0) {
+                node.style.width = innerWidth + 'px';
+                node.style.height = innerHeight + 'px';
+            }
+        };
+        resize();
+        window.addEventListener('resize',resize);
+        return () => window.removeEventListener('resize',resize);
+    }, []);
     const canvas = React.useRef<HTMLDivElement>(null);
     const [area, setArea] = React.useState<ReturnType<typeof resolveRearReadingBox>>();
     React.useLayoutEffect(() => {
@@ -102,13 +118,14 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
         });
     }, [ready, ticket, props.mode]);
 
-    return <div data-folia-stage-preview="true" style={{contain:'layout paint',isolation:'isolate'}}
-        className="relative h-full w-full overflow-hidden rounded-[28px] border border-white/10 bg-black/20">
+    return <div data-folia-stage-preview="true" ref={shell}
+        style={{position:'fixed',left:0,top:0,contain:'layout paint',isolation:'isolate',boxSizing:'border-box'}}
+        className="w-full overflow-hidden rounded-[28px] border border-white/10 bg-black/20">
         <div className="absolute left-4 top-4 z-20 inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs uppercase tracking-[0.22em] backdrop-blur-md" style={{color:'rgba(255,255,255,0.78)'}}>
             <Sparkles size={13} /><span>{config.caption}</span>
         </div>
         <div className="absolute right-4 top-4 z-20 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs backdrop-blur-md" style={{color:'rgba(255,255,255,0.78)'}}>{config.label}</div>
-        <div className="absolute inset-0" data-request={ticket} ref={canvas}>
+        <div style={{position:'absolute',inset:0}} data-request={ticket} ref={canvas}>
             {(!rear || area) && <VisualizerRenderer {...props} key={props.mode}
                 sceneOwner={rear ? 'rear-editor' : 'stage-editor'} rearSafeArea={rear ? area : undefined}
                 currentTime={currentTime} currentLineIndex={currentLineIndex} lines={fixture.lines}
