@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import io.github.huleixin.tingyu.minimal.style.PlayerStyle
@@ -27,7 +29,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.AnimatedVisibility
@@ -223,6 +224,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private val clocks = mutableStateMapOf<String, ChromeTimeline>()
     private val pages = mutableStateMapOf<String, NativePage>()
     private val pageNavigations=mutableMapOf<String,String>()
+    // 设置页刷新是兜底，不应和入场转场叠在一起；新一代路由提交会作废旧回调。
+    private var settingsRefreshGeneration=0
     var pageListener: NativePageActionListener? = null
     // 「支持与交流」sheets: opened from settings page actions (support:coffee / support:group).
     private var sleepMenuOpen by mutableStateOf(false)
@@ -498,6 +501,20 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         nativeTop=nextTop;nativeBottom=nextBottom
     }
     private fun recordMotion(key:String){if(motionKey!=key){motionKey=key;backwards=routeMotion.visit(key)}}
+    /**
+     * The parent page for a settings predictive-back preview comes from the
+     * same route trail that drives [backwards], not from a guessed depth. The
+     * retained frame still has the exact parent pixels; if it was evicted we
+     * disable preview rather than seek to a wrong destination.
+     */
+    private fun previousSettingsPage(current: NativePage?): NativePage? {
+        val currentKey = current?.key ?: return null
+        val parentKey = routeMotion.previous(currentKey) ?: return null
+        for (route in listOf("settings", "home", "collection", "search")) {
+            retained.find(route, selectedTab, parentKey)?.let { return it }
+        }
+        return null
+    }
     private fun resolvePage(){
         if(destination in setOf("stage","web")){
             recordMotion(destination);presented=null;return
@@ -727,6 +744,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     }
     private fun commitShell(value:JSONObject) {
         navigationTrace("route-native-commit")
+        settingsRefreshGeneration++
         pendingStageEntry=false;stageEntryRequest++
         val from=destination
         val next=value.optString("route","home")
@@ -831,11 +849,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val expectedNav = navigation
             val expectedSession = presented?.session ?: ""
             val expectedKey = presented?.key ?: ""
+            val refreshGeneration = settingsRefreshGeneration
             web.postDelayed({
-                if (active && destination == "settings" && navigation == expectedNav && pageNavigations["settings"] != expectedNav) {
+                if (active && destination == "settings" && navigation == expectedNav &&
+                    refreshGeneration == settingsRefreshGeneration &&
+                    pageNavigations["settings"] != expectedNav) {
                     pageListener?.onAction("settings", expectedSession, expectedKey, "__refresh", "route-commit", 0.0)
                 }
-            }, 180L)
+            }, 600L)
         }
         if(next!="home")firstHomeFrame=false
     }
@@ -1087,7 +1108,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // activity-resume 计数，一次 logcat 即可区分冷启动、暖恢复与 recreate。
         android.util.Log.i("TingyuEntry","host-attach cold-start pages=${pages.size} surfaces=${surfaces.size}")
         StartupTrace.detail("host-attach"){put("pages",pages.size);put("surfaces",surfaces.size);put("webWidth",web.width);put("webHeight",web.height)}
-        compose.setContent { Scene() }
+        compose.setContent {
+            // Third-round overscroll: Miuix spring-backed OverscrollEffect replaces the
+            // platform stretch for Compose scroll containers (Apache-2.0 port, see
+            // TingYuOverscroll.kt). WebView content is outside Compose and stays untouched.
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.foundation.LocalOverscrollFactory provides TingYuOverscrollFactory,
+            ) { Scene() }
+        }
     }
     @Composable private fun Scene() {
         if (NavigationTiming.enabled()) {
@@ -1131,7 +1159,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         LaunchedEffect(destination, returningFromSettings) {
             if(destination=="stage"&&returningFromSettings) {
-                delay(TingYuMotion.SettingsPageMs.toLong())
+                delay(TingYuMotion.MiuixNavProgrammaticMs.toLong())
                 returningFromSettings=false
             }
         }
@@ -1566,14 +1594,39 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 retainedPlayerDetail && stageRoute && !stageExit.active -> null
                 else -> nativeSettings?.page(page ?: bootPage, width, height) ?: underlayPage
             }
-            val settingsMotion = rememberSettingsRouteMotion(routePage)
+            val settingsPageActive = nativeSettings != null ||
+                (routePage?.id == "settings" &&
+                    NativeMotionPolicy.pageRouteKey(routePage.key) != "settings:index")
+            val settingsParentPage = when {
+                !settingsPageActive -> null
+                nativeSettings?.kind == "entitlements" && entitlementsFromEffects -> null
+                nativeSettings?.kind == "entitlements" ->
+                    previousSettingsPage(routePage)
+                        ?: entitlementsParent?.page(page ?: bootPage, width, height)
+                        ?: retainedSettingsRoot?.takeIf { underlayPage?.id == "settings" }
+                else -> previousSettingsPage(routePage) ?: if (nativeSettings != null) {
+                    retainedSettingsRoot?.takeIf { underlayPage?.id == "settings" }
+                        ?: underlayPage?.takeIf { it.id in setOf("home", "collection", "search") }
+                } else null
+            }
+            val settingsPredictiveEnabled = settingsPageActive && settingsParentPage != null &&
+                !motionReduced && !webOverlay && !footerHiddenForIme &&
+                !PadWindow(width, height).settingsDualPane
+            val settingsMotion = rememberSettingsRouteMotion(
+                page = routePage,
+                parentPage = settingsParentPage,
+                predictiveEnabled = settingsPredictiveEnabled,
+            )
+            LaunchedEffect(destination, nativeSettings) {
+                if (destination != "settings" && nativeSettings == null) retainedSettingsRoot = null
+            }
             val routeTransition = settingsMotion.transition
             val detailHandoff = retainedPlayerDetail && (playerDetailEntering || (stageRoute && !stageExit.active))
             val detailRevealingPlayer = retainedPlayerDetail && stageRoute && !stageExit.active &&
                 (routeTransition.currentState!=null || routeTransition.targetState!=null || routeTransition.isRunning)
             LaunchedEffect(playerDetailSession,routePage?.key,routeTransition.currentState,routeTransition.targetState,routeTransition.isRunning){
-                if(playerDetailEntering && routePage?.key==pageTarget && routeTransition.currentState?.key==routePage?.key &&
-                    routeTransition.targetState?.key==routePage?.key && !routeTransition.isRunning)playerDetailEntering=false
+                if(playerDetailEntering && routePage?.key==pageTarget && routeTransition.currentState?.key==routePage.key &&
+                    routeTransition.targetState?.key==routePage.key && !routeTransition.isRunning)playerDetailEntering=false
             }
             val stageSurface=visible.firstOrNull{it.id=="stage"}
             val stageShown=stageSurface!=null&&!stageSurface.controlsHidden
@@ -1582,7 +1635,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             // 新路由/旋转从实际姿态起步；只有舞台内的显隐切换播放跟随动画。
             val stagePresenceState = key(destination=="stage",stageVisible,width>height) {
                 animateFloatAsState(if(stageShown)1f else 0f,
-                    tween(if(stageReduced)0 else STAGE_CONTROLS_MOTION_MS),label="stage-controls-presence")
+                    tween(if(stageReduced)0 else TingYuMotion.StageControlsMs),label="stage-controls-presence")
             }
             val stageShownActive by remember(stagePresenceState) { derivedStateOf { stagePresenceState.value > 0.001f } }
             val stageLayoutActive = destination == "stage" && stageVisible
@@ -1655,13 +1708,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val navPresence = animateFloatAsState(
                 targetValue = if (navTarget) 1f else 0f,
                 animationSpec = if (motionReduced || compactSettingsLayer || navTarget && stageExit.active) snap()
-                    else if (destination=="settings") tween(TingYuMotion.SettingsPageMs,easing=TingYuMotion.Quick)
+                    else if (destination=="settings") tween(TingYuMotion.MiuixNavProgrammaticMs,easing=TingYuMotion.MiuixNavProgrammaticEasing)
                     else if (navTarget) tween(
-                        durationMillis = NativeFooterLayout.FooterEnterMs,
+                        durationMillis = TingYuMotion.FooterEnterMs,
                         easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
                     )
                     else tween(
-                        durationMillis = NativeFooterLayout.FooterExitMs,
+                        durationMillis = TingYuMotion.FooterExitMs,
                         easing = androidx.compose.animation.core.CubicBezierEasing(0.32f, 0f, 0.67f, 0f),
                     ),
                 label = "nav-footer-presence",
@@ -1694,13 +1747,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val miniPresence = animateFloatAsState(
                 targetValue = if (miniTarget || playerPanel.dragging) 1f else 0f,
                 animationSpec = if (motionReduced || compactSettingsLayer) snap()
-                    else if (destination=="settings") tween(TingYuMotion.SettingsPageMs,easing=TingYuMotion.Quick)
+                    else if (destination=="settings") tween(TingYuMotion.MiuixNavProgrammaticMs,easing=TingYuMotion.MiuixNavProgrammaticEasing)
                     else if (miniTarget) tween(
-                        durationMillis = NativeFooterLayout.FooterEnterMs,
+                        durationMillis = TingYuMotion.FooterEnterMs,
                         easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
                     )
                     else tween(
-                        durationMillis = NativeFooterLayout.FooterExitMs,
+                        durationMillis = TingYuMotion.FooterExitMs,
                         easing = androidx.compose.animation.core.CubicBezierEasing(0.32f, 0f, 0.67f, 0f),
                     ),
                 label = "mini-footer-presence",
@@ -1943,33 +1996,53 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         }
                         val travel=with(density){28.dp.roundToPx()}
                         val tabTravel=with(density){8.dp.roundToPx()}
-                        val position=tween<IntOffset>(TingYuMotion.PushMs,easing=ease)
+                        // 2026-12-11: page motion is spring-driven. The old tween clock
+                        // reached its endpoint without inheriting finger velocity and
+                        // never produced the small iOS-style settle. Fades stay tweened
+                        // because opacity should not overshoot.
+                        val position=TingYuMotion.StandardOffsetSpring
+                        val tabPosition=TingYuMotion.StandardOffsetSpring
+                        val enterScale=scaleIn(TingYuMotion.StandardSpring, initialScale=.988f)
+                        val exitScale=scaleOut(TingYuMotion.StandardSpring, targetScale=.992f)
+                        val enterFade=fadeIn(tween(TingYuMotion.MediumMs, easing=ease))
+                        val exitFade=fadeOut(tween(TingYuMotion.MediumMs, easing=ease))
+                        // Miuix MiuixDefault page clock: 500 ms NavSettleEasing, entering
+                        // page full-width, covered page 25% parallax + alpha .9.
+                        // No extra scale: the reference geometry has none for this preset.
+                        val pageSlide=tween<androidx.compose.ui.unit.IntOffset>(
+                            TingYuMotion.MiuixNavProgrammaticMs,
+                            easing=TingYuMotion.MiuixNavProgrammaticEasing,
+                        )
+                        val pageFade=tween<Float>(
+                            TingYuMotion.MiuixNavProgrammaticMs,
+                            easing=TingYuMotion.MiuixNavProgrammaticEasing,
+                        )
+                        val back = settingsMotion.isPopping || NativeSettingsDestination.returning(from,to,backwards)
                         val opaqueSettingsEntry=from=="stage"&&to.startsWith("settings:")&&(stageVisible||settingsDrawHandoff!=null)
                         val minimalSettingsReturn=returningFromSettings&&playerPresentation=="minimal"&&!stageVisible
-                        val back = settingsMotion.isPopping || NativeSettingsDestination.returning(from,to,backwards)
                         val kind = NativeMotionPolicy.kind(from,to,back,motionReduced||(returningFromSettings&&!minimalSettingsReturn)||opaqueSettingsEntry||stageExit.suppressReturnMotion&&from=="stage")
                         (if (detailHandoff) {
                             if(motionReduced) EnterTransition.None togetherWith ExitTransition.None
                             else if(stageRoute) EnterTransition.None togetherWith
-                                (slideOutHorizontally(tween(220,easing=ease)){travel}+fadeOut(tween(200,easing=ease)))
-                            else (slideInHorizontally(position){travel}+fadeIn(tween(TingYuMotion.PushMs,easing=ease))) togetherWith ExitTransition.None
+                                (slideOutHorizontally(position){travel}+exitFade+exitScale)
+                            else (slideInHorizontally(position){travel}+enterFade+enterScale) togetherWith ExitTransition.None
                         } else if (NativeMotionPolicy.usesSettingsLayer(from,to,kind)) {
                             if (initialState?.id=="settings" && targetState?.id=="settings") {
                                 settingsLayerTransform(back,motionReduced)
                             } else if (targetState?.id=="settings" && !back) {
                                 if (motionReduced) (EnterTransition.None togetherWith ExitTransition.None)
-                                else scaleIn(tween(TingYuMotion.SettingsPageMs,easing=LinearEasing), initialScale = 1f) togetherWith ExitTransition.KeepUntilTransitionsFinished
+                                else scaleIn(TingYuMotion.StandardSpring, initialScale = 1f) togetherWith ExitTransition.KeepUntilTransitionsFinished
                             } else {
                                 if (motionReduced) (EnterTransition.None togetherWith ExitTransition.None)
-                                else (EnterTransition.None togetherWith scaleOut(tween(TingYuMotion.SettingsPageMs,easing=LinearEasing), targetScale = 1f))
+                                else (EnterTransition.None togetherWith scaleOut(TingYuMotion.StandardSpring, targetScale = 1f))
                                     .apply { targetContentZIndex = -1f }
                             }
                         } else when(kind){
                             NativeMotionKind.NONE->EnterTransition.None togetherWith ExitTransition.None
-                            NativeMotionKind.STAGE->fadeIn(tween(140,easing=ease)) togetherWith fadeOut(tween(if(to=="stage")1 else 100,delayMillis=if(to=="stage")520 else 0,easing=ease))
-                            NativeMotionKind.TAB->(slideInHorizontally(tween(TingYuMotion.TabInMs,easing=ease)){tabTravel}+fadeIn(tween(TingYuMotion.TabInMs,easing=ease))) togetherWith (slideOutHorizontally(tween(TingYuMotion.TabOutMs,easing=ease)){-tabTravel}+fadeOut(tween(TingYuMotion.TabOutMs,easing=ease)))
-                            NativeMotionKind.PUSH->(slideInHorizontally(position){travel}+fadeIn(tween(TingYuMotion.PushMs,easing=ease))) togetherWith (slideOutHorizontally(position){-travel/3}+fadeOut(tween(200,easing=ease)))
-                            NativeMotionKind.POP->((slideInHorizontally(tween(220,easing=ease)){-travel/3}+fadeIn(tween(220,easing=ease))) togetherWith (slideOutHorizontally(tween(220,easing=ease)){travel}+fadeOut(tween(200,easing=ease)))).apply{targetContentZIndex=-1f}
+                            NativeMotionKind.STAGE->fadeIn(tween(TingYuMotion.PageFadeMs,easing=ease)) togetherWith fadeOut(tween(if(to=="stage")1 else TingYuMotion.PageExitFadeMs,delayMillis=if(to=="stage")520 else 0,easing=ease))
+                            NativeMotionKind.TAB->(slideInHorizontally(tabPosition){tabTravel}+enterFade+enterScale) togetherWith (slideOutHorizontally(tabPosition){-tabTravel}+exitFade+exitScale)
+                            NativeMotionKind.PUSH->(slideInHorizontally(pageSlide){it}) togetherWith (slideOutHorizontally(pageSlide){-it/4}+fadeOut(pageFade,targetAlpha=.9f))
+                            NativeMotionKind.POP->((slideInHorizontally(pageSlide){-it/4}+fadeIn(pageFade,initialAlpha=.9f)) togetherWith (slideOutHorizontally(pageSlide){it})).apply{targetContentZIndex=-1f}
                         }).using(null)
                     }) routeContent@ { slot ->
                 val original = slot?.let { settingsMotion.latestPageFor(it) } ?: slot
@@ -2672,10 +2745,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     targetState = activeToolsPage,
                     transitionSpec = {
                         val dir = if (initialState == "quality" && (targetState == "effects" || targetState == "lx")) 1 else -1
-                        (slideInHorizontally(tween(220, easing = TingYuMotion.Quick)) { it * dir / 5 } +
-                            fadeIn(tween(180, easing = TingYuMotion.Quick))) togetherWith
-                            (slideOutHorizontally(tween(180, easing = TingYuMotion.Quick)) { -it * dir / 6 } +
-                                fadeOut(tween(140, easing = TingYuMotion.Quick)))
+                        (slideInHorizontally(TingYuMotion.MiuixSheetSlideOffsetSpring) { it * dir / 5 } +
+                            fadeIn(tween(TingYuMotion.ControlFadeMs, easing = TingYuMotion.Quick))) togetherWith
+                            (slideOutHorizontally(TingYuMotion.MiuixSheetSlideOffsetSpring) { -it * dir / 6 } +
+                                fadeOut(tween(TingYuMotion.PageFadeMs, easing = TingYuMotion.Quick)))
                     },
                     label = "minimal-tools-sheet-page",
                 ) { pageName ->
@@ -3109,8 +3182,12 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.rememberSettingsS
     val activeSettingsLayer = NativeMotionPolicy.usesSettingsLayer(slotSegFromKey, slotSegToKey, slotSegKind)
     val slideFactorState = this.transition.animateFloat(
         transitionSpec = {
-            if (activeSettingsLayer) tween(TingYuMotion.SettingsPageMs, easing = TingYuMotion.Quick)
-            else snap()
+            // Miuix miuix-nav: programmatic depth is one NavSettle clock (500 ms,
+            // response .8 / damping .95). Keep translationX on graphicsLayer only.
+            if (activeSettingsLayer) tween(
+                durationMillis = TingYuMotion.MiuixNavProgrammaticMs,
+                easing = TingYuMotion.MiuixNavProgrammaticEasing,
+            ) else snap()
         },
         label = "settings-layer-slide",
     ) { state ->
