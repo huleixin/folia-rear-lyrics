@@ -1,8 +1,8 @@
-# 手机版 105 项核查表 · 1.5.334 → 1.5.335
+# 手机版 105 项核查表 · 1.5.334 → 1.5.335 → 1.5.336（仅第 14 项）
 
 原始登记顺序取 16:38 报告。前两列次数分别取无版本号的 15:11 记录与 1.5.333 的 16:38 记录。两次合并只见 21 个标识，零次不等于不可达。此表按入口列出当前实现，不按页数计算完成率。 右侧三列增补 551。路径未变时沿用左侧组件，按 551 责任列判断所有者。B/S/P 仍有桥，不能算成可断开 WebView 的页面。新 S 仅涵盖已支持的明确范围。
 
-目标为界面、首次可用状态、输入、测量、转场及可恢复栈均归 Android。仅实际歌词舞台保留 Web 渲染。所有条目仍待同机 120 Hz 真机验证。下文的状态码给出各行的状态来源、测量、导航和剩余 Web 责任。未注明实测均仅静态追踪。
+目标为界面、首次可用状态、输入、测量、转场及可恢复栈均归 Android。552 允许播放舞台核心和设置页顶部实时舞台画面保留 Web 渲染。第 14 项覆盖 551 的预览结论，主表其余各项沿用原证据。所有条目仍待同机 120 Hz 真机验证。下文的状态码给出各行的状态来源、测量、导航和剩余 Web 责任。未注明实测均仅静态追踪。
 
 - **N** 原生｜Android 状态、窗口、交互，数据命令仍可能跨桥，逐入口检查恢复
 - **B** 原生带桥｜JS store 和列表模型 → NativePageView，Android 测量、滚动和绘制，路由及业务栈仍依赖 JS
@@ -14,7 +14,7 @@
 - **U** 登记别名或可达性未定｜不计为通过
 - **X** 手机不适用或受平台门控｜不为凑数开放桌面功能
 
-|序|登记 ID 和入口|15:11|16:38|550 状态|550 实际绘制路径|550 范围或未验项|550 改动|551 状态|551 责任与依赖|551 路径变更及验证|
+|序|登记 ID 和入口|15:11|16:38|550 状态|550 实际绘制路径|550 范围或未验项|550 改动|551 状态|551 责任与依赖|551 路径变更及验证（第 14 项更新至 552）|
 |---:|---|---:|---:|---|---|---|---|---|---|---|
 |1|`home` 推荐|2|2|B|NativeDiscoveryHome → NativeHomePage|推荐与底栏返回已测，冷启动仍依赖 BridgeActivity|d54df2458|B|Compose 测量与绘制，JS 数据、首模和业务游标。根页面退出由 Activity 分发，既有服务完成提交，启动仍需 JS|复用前列绘制器，PhoneRouteBack 校验当前页，mobileRouteCursor 不再遍历浏览器历史 d6b3ba69f。冷启动及切页|
 |2|`library` 资料库|7|0|B|NativeUnifiedLibrary → NativeDirectoryPage|模拟器 10 轮，实际歌单内容及恢复另验|d54df2458|B|Compose 测量与绘制，JS 数据、首模和业务游标。Android 判定浏览返回，既有服务完成提交，启动仍需 JS|复用前列绘制器，PhoneRouteBack 校验当前页，mobileRouteCursor 不再遍历浏览器历史 d6b3ba69f。本地目录|
@@ -29,7 +29,7 @@
 |11|`settings-other` 其他设置|0|0|U|NativePageView 的 settings 分支|需按实际 key 分解|—|U|未建立独立控件或独立返回归属，按真实目标复核|不同 key 共用的其余设置归类，需按具体子页查证|
 |12|`settings-rear` 背屏设置|1|0|M|NativeRearControlPage，RearStandbyEditor 另嵌 WebView|需有背屏设备|—|M|Android 编辑和返回，媒体解码走 Android。背屏宿主另有 WebView|RearStandbyEditor → StandbyPreview，图片、动图、视频预览及裁剪已脱离 WebView。独立背屏运行层另查，硬件待测 4577b29f8|
 |13|`settings-web-preview` 设置实时预览|0|0|M|ThemeParkPreview、偏移预览、背屏预览|编辑、撤销、应用待验|131c1d3db|M|Compose 控件与手势，React 表单提供状态及动作，设置栈回写 JS。仍有 DOM 或 Web 预览|待机预览已迁移。ThemeParkPreview 和偏移预览仍有 Web 内容，需拆开验证|
-|14|`settings-lyric-animation` 舞台样式与字体|2|0|M|VisPlayground → SettingsLayoutPreview 和 VisualizerRenderer|新诊断明确 3 次预览、6 次长任务，预览及表单仍需迁移|131c1d3db|M|Compose 控件与手势，React 表单提供状态及动作，设置栈回写 JS。仍有 DOM 或 Web 预览|普通动态预览 NativeStageSample，用户主动试听才挂 VisualizerRenderer。模型、参数、保存及部分弹层仍取自 VisPlayground 语义树。10 轮及 3 次单独诊断 6b98fde14 / 63c0cffa3|
+|14|[552 修正](../native-1.5.336/README.md) `settings-lyric-animation` 舞台样式与字体|2|0|M|VisPlayground → SettingsLayoutPreview 和 VisualizerRenderer|新诊断明确 3 次预览、6 次长任务，预览及表单仍需迁移|131c1d3db|M|Compose 控件与手势，React 表单提供状态及动作，设置栈回写 JS。仍有 DOM 或 Web 预览|551 曾用 NativeStageSample。552 已撤下近似小样，Compose 槽位在转场后自动加载独立 WebView 与原版 VisualizerRenderer。表单语义、保存和部分弹层仍依赖 VisPlayground。716994147，流光与花火各 10 轮及另 3 次诊断。长帧仍待处理|
 |15|`platform-accounts` 音乐平台账号|0|2|S|PlatformAccountsPage → AccountControls.ProviderRow|10 轮列表和 QQ 选择往返，未执行真实授权或解绑|061e9180f|S|Compose 排版输入，JS 状态与动作。Android 分发手势，设置目的地由 store 确认，仍需模型桥|账号列表十轮|
 |16|`platform-accounts-qr` 扫码登录|0|0|S|AccountQr → NativeSettingsSvg 或 Coil|酷狗 SVG 显示、刷新和取消已测，其他提供方待验|d1337a32e|S|Compose 排版输入，JS 状态与动作。Android 分发手势，设置目的地由 store 确认，仍需模型桥|复用前列实现，本轮静态复核。未独立操作|
 |17|`device-performance-check` 设备性能检测|0|0|W|PerfCheckOverlay → PerfCheckApp → PerfCheckResults|独立设备检测，非诊断中心|131c1d3db|P|TyPanel 展示和返回，PerfCheckApp 执行真实 Web 舞台及统计|StageBenchmarkPanel 负责进度、错误及结果，真实负载保留 PerfCheckApp，模型与结束命令仍经 JS。编译及单测，待设备跑分 4437b33aa|
