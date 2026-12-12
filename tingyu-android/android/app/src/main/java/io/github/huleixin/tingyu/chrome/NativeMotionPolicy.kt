@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativeMotionPolicy.kt
 // Tab replacement has no spatial direction. Only navigation depth moves a page.
 internal enum class NativeMotionKind { NONE, TAB, PUSH, POP, STAGE }
@@ -8,6 +10,9 @@ internal object NativeMotionPolicy {
     val Stiffness=TingYuMotion.SpringStiffness
     val Damping=TingYuMotion.SpringDamping // Critically damped: nonlinear deceleration without overshoot.
     private fun root(key:String)=key in setOf("home","library","search","settings:index")||key.startsWith("home:")||key.startsWith("library:")||key.startsWith("search:")
+    fun usesSettingsLayer(from:String,to:String,kind:NativeMotionKind):Boolean =
+        kind != NativeMotionKind.NONE && kind != NativeMotionKind.TAB &&
+            (from.startsWith("settings:") || to.startsWith("settings:"))
     /**
      * 页面身份：`home:qq:2473297053:false` → `home:qq`。
      *

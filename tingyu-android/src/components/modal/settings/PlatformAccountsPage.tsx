@@ -15,10 +15,7 @@ import MobileSheet from '../../shared/MobileSheet';
 import { useLiquidReduced } from '../../shared/useLiquidReduced';
 import { TY_DURATION, TY_EASE } from '../../shared/motionTokens';
 import { useSheetThemeTokens } from '../../../library/suites/mobile/native/sheetThemeTokens';
-import { NATIVE_FIRST } from '../../../services/nativePages';
-import { useNativeSettingsDocument } from '../../../hooks/useNativeSettingsDocument';
-import type { NativeSettingsFlow, NativeSettingsFlowNode } from '../../../types/nativeSettingsDocument';
-import { handleSettingsPaneBack, useTabletSettingsDualPane } from './settingsSplitNavigation';
+import { handleSettingsPaneBack } from './settingsSplitNavigation';
 import qqIcon from '../../../assets/providers/qq.svg';
 import wechatIcon from '../../../assets/providers/wechat.svg';
 
@@ -148,16 +145,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const reduced = useLiquidReduced();
     const accounts = useOnlineProviderAccountStore(s => s.accounts);
     useSyncExternalStore(omni.subscribeProviders, omni.getProviderRegistryVersion);
-    const providers = omni.getProviderSummaries();
+    const providers = omni.getProviderSummaries().filter(provider => provider.requiresAccount !== false);
     const fromIndex = useSettingsModalStore(s => s.settingsModalState.returnToIndex);
-    const subviewStackLen = useSettingsModalStore(s => s.settingsModalState.subviewBackStack?.length ?? 0);
-    const catalogParent = useSettingsModalStore(s => {
-        const last = s.settingsModalState.subviewBackStack?.at(-1);
-        return last?.catalogPage || last?.catalogCategory;
-    });
-    const dualPane = useTabletSettingsDualPane();
-    const nativeSplitPane = NATIVE_FIRST && (Boolean(catalogParent) || dualPane && (Boolean(fromIndex) || subviewStackLen > 0));
-    const rootRef = useRef<HTMLDivElement>(null);
     const [closing, setClosing] = useState(false);
     const closingRef = useRef(false);
     const closedRef = useRef(false);
@@ -169,12 +158,12 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const back = useCallback(() => {
         if (closingRef.current || closedRef.current) return;
         closingRef.current = true;
-        if (reduced || nativeSplitPane) {
+        if (reduced) {
             commitBack();
             return;
         }
         setClosing(true);
-    }, [reduced, nativeSplitPane, commitBack]);
+    }, [reduced, commitBack]);
     const finishClose = useCallback(() => {
         if (closing) commitBack();
     }, [closing, commitBack]);
@@ -363,9 +352,15 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                 setQrLogin(cur => cur ? { ...cur, statusText: '授权尚未生效，请重新扫码', expired: true } : null);
                                 return;
                             }
+                            const existingAccount = useOnlineProviderAccountStore.getState().accounts[providerId];
+                            const existingUserMatch = existingAccount?.user && String(existingAccount.user.id) === String(user.id);
+                            const prevCollections = existingUserMatch ? (existingAccount.collections || []) : [];
+                            const prevLikes = existingUserMatch ? (existingAccount.likedSongIds || []) : [];
                             useOnlineProviderAccountStore.getState().updateAccount(providerId, {
                                 status: 'authenticated',
                                 user,
+                                collections: prevCollections,
+                                likedSongIds: prevLikes,
                                 error: undefined,
                                 hydration: 'ready',
                                 freshness: 'fresh',
@@ -373,12 +368,17 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                             });
                             await saveProviderAccountSnapshot(providerId, {
                                 user,
-                                collections: [],
-                                likedSongIds: [],
+                                collections: prevCollections,
+                                likedSongIds: prevLikes,
                             }).catch(() => {});
+                            void import('../../../services/nativePlaylistSync')
+                                .then(({ syncNativePlaybackAccount }) => syncNativePlaybackAccount(providerId))
+                                .catch(() => {});
                             activeQrRef.current = null;
                             setQrLogin(null);
                             setNotice(`${omni.getProviderLabel(providerId, false)}登录成功`);
+                            // Sync collections and likes after QR re-login without holding the modal open.
+                            void refreshProviderAccountRef.current(providerId);
                             return;
                         }
                         if (res.state === 'expired') {
@@ -522,7 +522,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                     </label>
                 ))}
                 {formErrorKey && (
-                    <div className="rounded-xl px-3 py-2 text-[12px] text-red-500" style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.32)' }}>
+                    <div className="rounded-xl px-3 py-2 text-[12px] text-red-500" style={{ background: 'var(--ty-ui-danger-surface)', color: 'var(--ty-ui-danger)' }}>
                         {t(formErrorKey)}
                     </div>
                 )}
@@ -541,238 +541,6 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
 
     const managingAccount = managingId ? accounts[managingId] : undefined;
     const managingDisplay = managingId ? resolveAccountDisplayState(managingAccount) : null;
-    const qrOverlayActive = Boolean(methodPicker || qrLogin || formLogin);
-    const accountsFlow: NativeSettingsFlow | null = nativeSplitPane ? (() => {
-        if (managingId) {
-            const managedLabel = omni.getProviderLabel(managingId, false);
-            const managingHasUser = Boolean(managingAccount?.user);
-            const isNetworkError = managingDisplay?.phase === 'network-error';
-            const syncHint = isNetworkError
-                ? (managingHasUser ? '网络异常，已保留本地凭证' : '网络异常，暂时无法验证登录状态')
-                : managingDisplay?.phase === 'auth-required'
-                    ? '登录凭证已过期，请重新登录'
-                    : managingAccount?.lastUpdatedAt
-                        ? `最近同步：${new Date(managingAccount.lastUpdatedAt).toLocaleString()}`
-                        : '已登录';
-            const infoTitle = managingHasUser
-                ? `${managingAccount?.user?.nickname || String(managingAccount?.user?.id ?? '') || '已授权账号'} · ${syncHint}`
-                : syncHint;
-            const nodes: NativeSettingsFlowNode[] = [
-                ...(notice ? [{ id: 'accounts-notice', kind: 'note' as const, title: notice }] : []),
-                { id: 'manage-info-group', kind: 'group', title: '账号信息' },
-                { id: 'manage-info', kind: 'note', title: infoTitle },
-                { id: 'manage-actions-group', kind: 'group', title: '账号操作' },
-                { id: 'manage-refresh', kind: 'action', title: '重新校验', hint: '重新验证登录状态并同步歌单', icon: 'refresh-cw' },
-                {
-                    id: 'manage-reauth',
-                    kind: 'action',
-                    title: managingHasUser ? '重新登录 / 切换账号' : '重新登录',
-                    hint: '直接打开登录流程，无需等待网络重试',
-                    icon: 'key-round',
-                },
-                { id: 'manage-danger-group', kind: 'group', title: '退出登录' },
-                ...(confirmLogoutId !== managingId
-                    ? [{ id: 'manage-logout', kind: 'action' as const, title: '退出登录', hint: '清除当前平台本地登录凭证', value: 'danger', icon: 'log-out' }]
-                    : [
-                        { id: 'manage-logout-confirm', kind: 'action' as const, title: '确认退出该平台账号', hint: '退出后需重新登录', value: 'danger', icon: 'log-out' },
-                        { id: 'manage-logout-cancel', kind: 'action' as const, title: '取消退出', icon: 'x' },
-                    ]),
-            ];
-            return { key: `accounts:manage:${managingId}`, title: managedLabel, nodes };
-        }
-        const providerNodes: NativeSettingsFlowNode[] = providers.map(provider => {
-            const account = accounts[provider.providerId];
-            const display = resolveAccountDisplayState(account);
-            const label = omni.getProviderLabel(provider.providerId, false);
-            const busy = busyId === provider.providerId;
-            return {
-                id: `provider:${provider.providerId}`,
-                kind: 'action',
-                title: label,
-                hint: display.statusText,
-                value: busy ? '处理中' : display.buttonLabel,
-                icon: 'user-round',
-            };
-        });
-        return {
-            key: subviewStackLen > 0 ? 'accounts:nested' : 'accounts',
-            title: '音乐平台账号',
-            nodes: [
-                { id: 'accounts-desc', kind: 'note', title: '统一管理各音乐平台的登录状态，同步个人歌单、收藏及高音质播放权限。不会影响自定义音源导入。' },
-                ...(notice ? [{ id: 'accounts-notice', kind: 'note' as const, title: notice }] : []),
-                { id: 'accounts-group', kind: 'group', title: '音乐平台' },
-                ...providerNodes,
-            ],
-        };
-    })() : null;
-
-    useNativeSettingsDocument(
-        rootRef,
-        nativeSplitPane,
-        managingId ? `accounts:manage:${managingId}` : (subviewStackLen > 0 ? 'accounts:nested' : 'accounts'),
-        managingId ? omni.getProviderLabel(managingId, false) : '音乐平台账号',
-        accountsFlow,
-        id => {
-            if (id.startsWith('provider:')) {
-                const pid = id.slice('provider:'.length) as OnlineProviderId;
-                const display = resolveAccountDisplayState(accounts[pid]);
-                if (display.canManage && display.phase !== 'auth-required') {
-                    setConfirmLogoutId(null);
-                    setManagingId(pid);
-                } else {
-                    void startProviderLogin(pid, { forceLogin: display.phase === 'auth-required' });
-                }
-                return;
-            }
-            if (!managingId) return;
-            if (id === 'manage-refresh') {
-                const pid = managingId;
-                setManagingId(null);
-                void refreshProviderAccount(pid);
-            } else if (id === 'manage-reauth' || id === 'manage-switch') {
-                const pid = managingId;
-                setManagingId(null);
-                void startProviderLogin(pid, { forceLogin: true });
-            } else if (id === 'manage-logout') {
-                setConfirmLogoutId(managingId);
-            } else if (id === 'manage-logout-confirm') {
-                void performLogout(managingId);
-            } else if (id === 'manage-logout-cancel') {
-                setConfirmLogoutId(null);
-            }
-        },
-        () => {
-            if (managingId) {
-                setConfirmLogoutId(null);
-                setManagingId(null);
-            } else {
-                back();
-            }
-        },
-    );
-
-    if (nativeSplitPane) {
-        return createPortal(
-            <div
-                ref={rootRef}
-                className="fixed inset-0"
-                style={{ zIndex: 136, pointerEvents: qrOverlayActive ? 'auto' : 'none' }}
-                data-folia-settings-overlay="true"
-                data-folia-keyboard-window="true"
-                data-native-accounts-qr-modal={qrOverlayActive ? 'true' : undefined}
-            >
-                {methodPicker && (
-                    <MobileSheet
-                        title={`登录 ${omni.getProviderLabel(methodPicker.providerId, false)}`}
-                        subtitle="请选择登录方式"
-                        onClose={() => setMethodPicker(null)}
-                    >
-                        <div
-                            className="flex flex-col overflow-hidden rounded-2xl"
-                            style={{ background: tokens.cardBg, border: `1px solid ${tokens.border}` }}
-                        >
-                            {methodPicker.methods.map((method, index) => {
-                                const iconSrc = method.id === 'wechat' ? wechatIcon : method.id === 'qq' ? qqIcon : undefined;
-                                return (
-                                    <button
-                                        key={method.id}
-                                        type="button"
-                                        onClick={() => void beginQrSession(methodPicker.providerId, method, methodPicker.methods, true)}
-                                        className="flex items-center gap-3 w-full text-left"
-                                        style={{
-                                            minHeight: 60,
-                                            padding: '10px 16px',
-                                            borderTop: index > 0 ? `1px solid ${tokens.border}` : 'none',
-                                        }}
-                                    >
-                                        <span className="flex items-center justify-center shrink-0" style={{ width: 24, height: 24 }}>
-                                            {iconSrc
-                                                ? <img src={iconSrc} alt="" style={{ width: 22, height: 22 }} />
-                                                : <LogIn size={20} color={tokens.accent} />}
-                                        </span>
-                                        <div className="min-w-0 flex-1">
-                                            <div className="font-medium" style={{ fontSize: 15 }}>{qrMethodLabel(method)}</div>
-                                            <div className="truncate" style={{ fontSize: 12, color: tokens.muted }}>
-                                                {qrMethodPrompt(methodPicker.providerId, method)}
-                                            </div>
-                                        </div>
-                                        <ChevronRight size={18} color={tokens.muted} className="shrink-0" />
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </MobileSheet>
-                )}
-
-                {formLoginSheet}
-                {qrLogin && (
-                    <MobileSheet
-                        title={qrLogin.method
-                            ? `${omni.getProviderLabel(qrLogin.providerId, false)} · ${qrMethodLabel(qrLogin.method)}`
-                            : `登录 ${omni.getProviderLabel(qrLogin.providerId, false)}`}
-                        subtitle={qrMethodPrompt(qrLogin.providerId, qrLogin.method)}
-                        onClose={() => {
-                            const returnMethods = qrLogin.canReturnToMethods ? { providerId: qrLogin.providerId, methods: qrLogin.methods } : null;
-                            stopActiveQr();
-                            setQrLogin(null);
-                            if (returnMethods) setMethodPicker(returnMethods);
-                        }}
-                    >
-                        <div className="flex flex-col items-center py-3 gap-3">
-                            {qrLogin.imageUrl ? (
-                                <img
-                                    src={qrLogin.imageUrl}
-                                    alt="登录二维码"
-                                    className="rounded-2xl bg-white p-2"
-                                    style={{ width: 200, height: 200, objectFit: 'contain' }}
-                                />
-                            ) : (
-                                <div
-                                    className="rounded-2xl flex flex-col items-center justify-center gap-2 p-4 text-center"
-                                    style={{ width: 200, height: 140, background: tokens.cardBg, border: `1px solid ${tokens.border}` }}
-                                >
-                                    <Loader2 className="animate-spin opacity-70" size={26} />
-                                    <span className="text-[12px] opacity-75">正在等待登录确认…</span>
-                                </div>
-                            )}
-                            <p className="text-[13px] m-0 font-medium" style={{ color: qrLogin.expired ? '#EF4444' : tokens.muted }}>
-                                {qrLogin.statusText}
-                            </p>
-                            <div className="flex items-center gap-3">
-                                {qrLogin.canReturnToMethods && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const returnMethods = { providerId: qrLogin.providerId, methods: qrLogin.methods };
-                                            stopActiveQr();
-                                            setQrLogin(null);
-                                            setMethodPicker(returnMethods);
-                                        }}
-                                        className="px-4 py-2 rounded-full text-[13px] font-medium"
-                                        style={{ background: tokens.secondaryBtnBg, color: tokens.secondaryBtnText }}
-                                    >
-                                        更换登录方式
-                                    </button>
-                                )}
-                                {qrLogin.expired && (
-                                    <button
-                                        type="button"
-                                        onClick={() => void beginQrSession(qrLogin.providerId, qrLogin.method, qrLogin.methods, qrLogin.canReturnToMethods)}
-                                        className="px-4 py-2 rounded-full text-[13px] font-medium"
-                                        style={{ background: tokens.primaryBtnBg, color: tokens.primaryBtnText }}
-                                    >
-                                        刷新二维码
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                    </MobileSheet>
-                )}
-            </div>,
-            document.body,
-        );
-    }
-
     return createPortal(
         <motion.div
             initial={reduced ? false : { x: '100%', opacity: 0.92 }}
@@ -781,7 +549,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 ? { duration: TY_DURATION.panelExit, ease: TY_EASE.exit }
                 : { duration: TY_DURATION.slow, ease: TY_EASE.emphasized }}
             onAnimationComplete={finishClose}
-            className="fixed inset-0 overflow-y-auto"
+            className="fixed inset-0 overflow-hidden"
             style={{
                 zIndex: 136,
                 background: tokens.pageBg,
@@ -794,12 +562,13 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
         >
             <div
                 style={{
+                    height: '100%', overflowY: 'auto', overscrollBehavior: 'contain',
                     paddingLeft: 'max(20px, var(--folia-main-inset-left, env(safe-area-inset-left, 0px)))',
                     paddingRight: 'max(20px, var(--folia-main-inset-right, env(safe-area-inset-right, 0px)))',
                 }}
             >
                 {/* 二级顶部栏：高度 56dp，标题 22sp */}
-                <div className="flex items-center" style={{ height: 56 }}>
+                <div className="flex items-center" style={{ height: 56, position: 'sticky', top: 0, zIndex: 2, background: tokens.pageBg }}>
                     <button
                         type="button"
                         aria-label="返回"
@@ -842,7 +611,9 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                         const warningState = display.phase === 'auth-required' || display.phase === 'network-error';
                         const brand = BRAND_STYLES[provider.providerId] ?? { bg: tokens.accent, fg: '#FFFFFF', abbr: provider.displayName.slice(0, 1) };
                         const label = omni.getProviderLabel(provider.providerId, false);
-                        const statusText = display.statusText;
+                        const statusText = provider.providerId === 'appleMusic'
+                            ? ['曲库与歌单同步 · 支持跨平台接力', display.statusText].join(' · ')
+                            : display.statusText;
                         const primaryStyle = !loggedIn && display.phase !== 'network-error';
 
                         return (
@@ -873,8 +644,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-1.5">
                                             <span className="truncate font-semibold" style={{ fontSize: 15 }}>{label}</span>
-                                            {loggedIn && !warningState && <CheckCircle2 size={14} color="#12B76A" className="shrink-0" />}
-                                            {warningState && <AlertCircle size={14} color="#F59E0B" className="shrink-0" />}
+                                            {loggedIn && !warningState && <CheckCircle2 size={14} color="var(--ty-ui-success, #12B76A)" className="shrink-0" />}
+                                            {warningState && <AlertCircle size={14} color="var(--ty-ui-warning, #F59E0B)" className="shrink-0" />}
                                             {!loggedIn && display.phase === 'resolving' && <Loader2 size={13} className="animate-spin shrink-0 opacity-70" />}
                                         </div>
                                         <div className="mt-0.5 leading-snug break-words" style={{ fontSize: 12, color: tokens.muted }}>
@@ -919,6 +690,12 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                     onClose={() => { setManagingId(null); setConfirmLogoutId(null); }}
                 >
                     <div className="flex flex-col gap-3">
+                        {managingId === 'appleMusic' && (
+                            <div className="px-1 text-[13px] leading-relaxed" style={{ color: tokens.muted }}>
+                                <div className="font-medium" style={{ color: tokens.text }}>关于 Apple Music 播放</div>
+                                <div>Apple Music 用于同步音乐资料库和歌单。播放时，听屿将自动匹配其他可用音乐来源。</div>
+                            </div>
+                        )}
                         {/* 账号信息卡片 */}
                         <div
                             className="flex items-center gap-3 rounded-2xl"
@@ -947,8 +724,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                             : (managingDisplay?.phase === 'network-error' ? '暂未验证登录状态' : '登录状态异常')}
                                     </span>
                                     {managingDisplay?.phase === 'network-error' || managingDisplay?.phase === 'auth-required'
-                                        ? <AlertCircle size={14} color="#F59E0B" className="shrink-0" />
-                                        : <CheckCircle2 size={14} color="#12B76A" className="shrink-0" />}
+                                        ? <AlertCircle size={14} color="var(--ty-ui-warning, #F59E0B)" className="shrink-0" />
+                                        : <CheckCircle2 size={14} color="var(--ty-ui-success, #12B76A)" className="shrink-0" />}
                                 </div>
                                 <div className="mt-0.5 leading-snug break-words" style={{ fontSize: 12, color: tokens.muted }}>
                                     {managingDisplay?.phase === 'network-error'
