@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { assertNoOwnedWebUi } from '../../services/nativeUiAudit';
+import { isAndroidNativeRuntime } from '../../utils/platform';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { useLiquidReduced } from './useLiquidReduced';
@@ -28,6 +30,7 @@ export default function MobileSheet({
     onBack?: () => void;
     preventDismiss?: boolean;
 }>) {
+    if (import.meta.env.VITE_NATIVE_UI_AUDIT === '1') assertNoOwnedWebUi('MobileSheet',isAndroidNativeRuntime());
     const ref = useRef<HTMLDivElement>(null);
     const reduced = useLiquidReduced();
     const [closing, setClosing] = useState(false);

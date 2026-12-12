@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect } from 'react';
+import { assertNoOwnedWebUi } from '../../../services/nativeUiAudit';
 import { useActiveLibrarySuiteId } from '../../../library/app/librarySuiteChoice';
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
@@ -80,6 +81,9 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
     }
     if (NATIVE_FIRST && !index && props.initialTab === 'options' && scopes && supportsDirectSettings(scopes)) {
         return <DirectSettings scopes={scopes} onClose={props.onClose}/>;
+    }
+    if (!index && import.meta.env.VITE_NATIVE_UI_AUDIT === '1') {
+        assertNoOwnedWebUi('SettingsModal/' + (props.initialSubview ?? props.initialTab ?? 'other'), NATIVE_FIRST);
     }
     return index ? <MobileSettingsLanding onClose={props.onClose} />
         : <Suspense fallback={NATIVE_FIRST?<NativeSettingsLoading section={props.initialSubview} onClose={props.onClose}/>:suite === 'mobile' ? <MobileSettingsLanding onClose={props.onClose} /> : null}>

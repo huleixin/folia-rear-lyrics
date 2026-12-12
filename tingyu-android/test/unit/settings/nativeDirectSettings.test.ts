@@ -57,6 +57,7 @@ afterEach(() => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
 });
 
 describe('Android direct settings publication', () => {
@@ -65,6 +66,7 @@ describe('Android direct settings publication', () => {
         ['appearance-interaction', 390], ['system-support', 390],
         ['appearance-interaction', 1024], ['system-support', 1024],
     ] as const)('routes %s at %i dp without loading the mixed editor', (category, width) => {
+        vi.stubEnv('VITE_NATIVE_UI_AUDIT','1');
         vi.stubGlobal('innerWidth', width);
         vi.stubGlobal('innerHeight', 800);
         vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -120,6 +122,21 @@ describe('Android direct settings publication', () => {
             expect(el.childNodes).toHaveLength(0);
             expect(capture).not.toHaveBeenCalled();
         } finally { act(()=>root.unmount()); }
+    });
+
+    it('rejects legacy settings in strict diagnostic builds before loading their module',()=>{
+        vi.stubEnv('VITE_NATIVE_UI_AUDIT','1');
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        const el = document.createElement('div');
+        const root = createRoot(el);
+        useSettingsModalStore.setState({settingsModalState:{isOpen:true,initialTab:'options',initialSubview:'graphics',
+            catalogScopes:['graphicsPerformance']}});
+        const props={initialTab:'options',initialSubview:'graphics',onClose:vi.fn()} as unknown as ComponentProps<typeof SettingsDialogHost>;
+        try {
+            expect(()=>act(()=>root.render(createElement(SettingsDialogHost,props)))).toThrow(/native-ui-audit.*graphics/);
+            expect(guard.blocked).not.toHaveBeenCalled();
+            expect(capture).not.toHaveBeenCalled();
+        } finally {act(()=>root.unmount());}
     });
 
     it('never discards unknown siblings or accepts an empty route', () => {
