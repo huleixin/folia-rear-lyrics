@@ -1,3 +1,4 @@
+import { navigationMark } from '../services/navigationTiming';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { PREHIDE_COMPOSE_CHROME } from '../services/nativeChrome';
 import { setVisualizerRenderingSuspended } from '../utils/visualizerFrameChannel';
@@ -19,6 +20,9 @@ export function useNativeStagePresentation<T>(visible: boolean, active: boolean,
     useLayoutEffect(() => {
         if (!PREHIDE_COMPOSE_CHROME) return;
         if (visible || !active) {
+            if (visible && active && (coveredAt.current !== null || !retained)) {
+                navigationMark(coveredAt.current !== null && retained ? 'stage:resume' : 'stage:activate');
+            }
             coveredAt.current = null;
             setRetained(visible && active); setVisualizerRenderingSuspended(false); return;
         }
@@ -36,6 +40,7 @@ export function useNativeStagePresentation<T>(visible: boolean, active: boolean,
                 coveredAt.current ??= performance.now();
                 // Reuse at most the last scene. The graphics channel pauses both
                 // animation queues and Pixi tickers. Audio and the lyric clock keep running.
+                navigationMark(cover === 'minimal' ? 'stage:suspend-minimal' : 'stage:suspend-settings');
                 suspended = true;
                 setVisualizerRenderingSuspended(true);
                 timer = window.setTimeout(() => setRetained(false),

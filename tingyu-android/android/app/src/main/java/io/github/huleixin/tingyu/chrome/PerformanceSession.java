@@ -19,6 +19,10 @@ final class PerformanceSession {
     }
     private final Map<String, Surface> surfaces = new LinkedHashMap<>();
     private final ArrayDeque<JSONObject> events = new ArrayDeque<>();
+    // Retain the existing event objects by reference so noisy input cannot erase
+    // every visit and handoff. Neither deque grows with the session length.
+    private final ArrayDeque<JSONObject> routeEvents = new ArrayDeque<>();
+    private long routeEventsSeen;
     private String current = "launch";
     private String previous = "launch";
     private Surface active;
@@ -120,10 +124,18 @@ final class PerformanceSession {
     synchronized void event(String kind, long at, double duration, String correlationId) {
         try {
             if (events.size() == MAX_EVENTS) events.removeFirst();
-            events.addLast(new JSONObject().put("kind", kind).put("at", at)
+            JSONObject event = new JSONObject().put("kind", kind).put("at", at)
                 .put("sinceSessionMs", Math.max(0, at-sessionStart))
                 .put("surface", current).put("from", previous).put("durationMs", duration)
-                .put("correlationId", correlationId));
+                .put("correlationId", correlationId);
+            events.addLast(event);
+            if ("enter".equals(kind) || "exit".equals(kind) || "model-handoff".equals(kind)
+                || "compose-content-drawn".equals(kind) || "first-completed-window-frame".equals(kind)
+                || kind.startsWith("motion-")) {
+                if (routeEvents.size() >= 384) routeEvents.removeFirst();
+                routeEvents.addLast(event);
+                routeEventsSeen++;
+            }
         } catch (Exception ignored) { }
     }
 
@@ -157,6 +169,7 @@ final class PerformanceSession {
                     .put("contentDrawnSamples",r.drawnCount).put("contentDrawnMeanMs",r.drawnCount==0?JSONObject.NULL:r.drawnMs/r.drawnCount));
             }
             out.put("current", current).put("visited", surfaces.size()).put("measured", measured)
+                .put("routeEvents", new JSONArray(routeEvents)).put("routeEventsSeen", routeEventsSeen)
                 .put("pages", rows).put("events", new JSONArray(events)).put("duplicateSlowEvents", duplicateSlowEvents)
                 .put("attributedFrames",attributed).put("unattributedFrames",unattributed)
                 .put("readyEvidence","Model handoff, first completed window frame and content drawn are distinct. None alone establishes interactive readiness or physical presentation.");

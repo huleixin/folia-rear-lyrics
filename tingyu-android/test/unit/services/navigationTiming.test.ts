@@ -9,7 +9,7 @@ afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();del
 it('uses event start time for attribution and one sample per Chromium interaction',async()=>{
     let listener: PerformanceObserverCallback | undefined;
     vi.stubGlobal('PerformanceObserver',class {
-        static supportedEntryTypes=['longtask','event'];
+        static supportedEntryTypes=['longtask','event','long-animation-frame'];
         constructor(callback:PerformanceObserverCallback){listener=callback;}
         observe(){} disconnect(){}
     });
@@ -22,13 +22,17 @@ it('uses event start time for attribution and one sample per Chromium interactio
     const deliver=(entries:object[])=>listener?.({getEntries:()=>entries} as PerformanceObserverEntryList,{} as PerformanceObserver);
     deliver([
         {entryType:'longtask',startTime:start,duration:273},
+        {entryType:'long-animation-frame',startTime:start,duration:284,blockingDuration:225,
+            scripts:[{duration:90,forcedStyleAndLayoutDuration:30,invokerType:'user-callback',sourceURL:'private-text'}]},
         {entryType:'event',startTime:start,duration:40,interactionId:19,name:'private-text'},
         {entryType:'event',startTime:start,duration:96,interactionId:19,name:'private-text'},
     ]);
     const report=recorder.webPerformanceSnapshot();
     expect(report.longTasksBySurface['settings-section-appearance']?.maxMs).toBe(273);
     expect(report.recentInteractions).toEqual([{kind:'interaction',surface:'settings-section-appearance',atMs:start,durationMs:96}]);
-    expect(JSON.stringify(report)).not.toContain('private-text');
+    const exported=recorder.webPerformanceSnapshot(true);
+    expect(exported.recentAnimationFrames).toMatchObject([{surface:'settings-section-appearance',scriptMs:90,forcedLayoutMs:30}]);
+    expect(JSON.stringify(exported)).not.toContain('private-text');
     await recorder.updatePerformanceRecording('stop');
 });
 it('samples only during an explicit foreground recording and caps it at thirty minutes',async()=>{
@@ -86,8 +90,11 @@ it('correlates the native monotonic clock and attributes a late shell acknowledg
     await new Promise(resolve=>setTimeout(resolve,12));
     recorder.navigationMark('shell-bridge-round-trip',sent,undefined,{
         correlationId:'42:3',surface:'settings-section-appearance',renderer:'compose-bridge',
-        superseded:true,trace:{mainQueueMs:3,hostUntilAckMs:7},
+        superseded:true,trace:{receivedMonotonicMs:124,mainQueueMs:3,hostUntilAckMs:7},
     });
+    const work=recorder.webPerformanceSnapshot(true).recentWork[0];
+    expect(work).toMatchObject({estimatedReturnMs:expect.any(Number),estimatedOutboundMs:expect.any(Number)});
+    expect(work.estimatedReturnMs!+work.estimatedOutboundMs!+10).toBeCloseTo(work.durationMs);
     expect(recorder.webPerformanceSnapshot().clockAnchor).toMatchObject({nativeMonotonicMs:123});
     expect(recorder.webPerformanceSnapshot().recentWork).toMatchObject([{
         surface:'settings-section-appearance',shell:{correlationId:'42:3',superseded:true,trace:{hostUntilAckMs:7}},

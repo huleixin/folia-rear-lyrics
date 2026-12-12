@@ -127,9 +127,12 @@ export default function StartupDiagnosticsControl() {
         const result = await updatePerformanceRecording();
         const { performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount } = result;
         await exportDiagnosticReport(JSON.stringify({ schemaVersion:5,
+            build:result.build??null,
+            evidence:{presentation:'unknown without a matched display timeline',
+                systemDeadline:'Only accepted samples. Check sessionBudgetCoverage before interpreting overruns.'},
             registered:[...registeredPerformanceSurfaces].map(id=>({id,name:label(id)})),
             performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount,
-            webView:webPerformanceSnapshot(),
+            webView:webPerformanceSnapshot(true),
         },null,2),'性能诊断');
         return result;
     });

@@ -31,7 +31,10 @@ internal fun settingsReleaseVelocity(remaining: Float, velocity: Float): Float {
 /** A single depth coordinate for all visible phone settings slots. Keep departing
  * entries until the driver settles, including when a new command interrupts it. */
 @Stable
-internal class SettingsLayers(private val scope: CoroutineScope) {
+internal class SettingsLayers(
+    private val scope: CoroutineScope,
+    private val traceMotion: (String) -> Unit = {},
+) {
     private var confirmed: SettingsEntry? = null
     private var job: Job? = null
     var slots by mutableStateOf(emptyList<SettingsEntry>())
@@ -68,6 +71,7 @@ internal class SettingsLayers(private val scope: CoroutineScope) {
                 if (anchor == null) {
                     if (g == 0f) return@collect
                     job?.cancel()
+                    traceMotion("motion-settings-drag")
                     anchor = depth
                     dragging = true
                     popping = true
@@ -157,6 +161,12 @@ internal class SettingsLayers(private val scope: CoroutineScope) {
         val start = depth
         if (start == end) return rest(target)
         job = scope.launch {
+            traceMotion(when {
+                interrupted && popping -> "motion-settings-live-spring-pop"
+                interrupted -> "motion-settings-live-spring-forward"
+                popping -> "motion-settings-miuix-tween-pop"
+                else -> "motion-settings-miuix-tween-push"
+            })
             animate(start, end, initialVelocity = velocity, animationSpec = if (interrupted) TingYuMotion.MiuixNavLiveSpring
                 else tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)
             ) { value, _ -> depth = value }

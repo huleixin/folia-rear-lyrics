@@ -1,3 +1,4 @@
+import { navigationMark } from '../../services/navigationTiming';
 import React, { useEffect } from 'react';
 import { afterStageDomCommit } from '../../utils/stageSurfaceFrame';
 
@@ -5,7 +6,12 @@ import { afterStageDomCommit } from '../../utils/stageSurfaceFrame';
 // This sentinel commits inside the lazy scene's Suspense boundary, never in its fallback.
 export function StageRenderCommit({ ready, request }: { ready?: () => void; request?: number }) {
     useEffect(() => {
+        navigationMark('stage:scene-mounted');
+        return () => navigationMark('stage:scene-retired');
+    }, []);
+    useEffect(() => {
         if (!ready) return;
+        navigationMark('stage:scene-commit');
         return afterStageDomCommit(ready);
     }, [ready, request]);
     return null;

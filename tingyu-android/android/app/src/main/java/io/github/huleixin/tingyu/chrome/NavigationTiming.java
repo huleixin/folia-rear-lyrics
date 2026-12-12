@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.FrameMetrics;
 import android.view.Window;
+import io.github.huleixin.tingyu.BuildConfig;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -225,6 +226,10 @@ public final class NavigationTiming {
         JSONObject result=new JSONObject();try{return result.put("enabled",enabled).put("startedAt",originEpoch)
             .put("nativeNow",epochNow()).put("nativeMonotonicMs",monotonicMs())
             .put("samples",timeline).put("samplingWindowMs",MAX_SESSION_MS)
+            .put("build",new JSONObject().put("versionName",BuildConfig.VERSION_NAME)
+                .put("versionCode",BuildConfig.VERSION_CODE).put("buildType",BuildConfig.BUILD_TYPE)
+                .put("buildId",BuildConfig.BUILD_ID)
+                .put("gitCommit",BuildConfig.BUILD_ID.substring(BuildConfig.BUILD_ID.lastIndexOf('@')+1).replace("-dirty","")))
             .put("recording",recording && SystemClock.elapsedRealtime() < sessionEnd)
             .put("performance",pageSnapshot).put("device",deviceState())
             .put("javaHeapUsedBytes",Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())

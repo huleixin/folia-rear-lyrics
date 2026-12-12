@@ -37,6 +37,7 @@ export const chromeNative = registerPlugin<{
     addListener(name:'stageControlBlock',callback:(value:{blocked:boolean})=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'stageLayout',callback:(value:NativeStageLayout)=>void):Promise<{remove:()=>Promise<void>}>;
     navigationDiagnostics(value:{enabled?:boolean; command?:'start'|'stop'|'clear'}):Promise<{
+        build?:{versionName:string;versionCode:number;buildType:string;buildId:string;gitCommit:string};
         enabled:boolean; recording?:boolean; nativeNow:number; nativeMonotonicMs?:number; startedAt:number; frames?:Record<string,number|null>;
         frameWindowStartedAt?:number; recordingStoppedAt?:number|null; frameSamplingActive?:boolean; device?:Record<string,unknown>;
         javaHeapUsedBytes?:number; gcCount?:string; performance?:{

@@ -11,6 +11,20 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class FrameWindowStatsTest {
+    @Test public void timelineSharingDoesNotEraseDistinctSubmissions() throws Exception {
+        FrameWindowStats stats = new FrameWindowStats();
+        for (long id : new long[]{91,92,92,92,-1}) {
+            long duration = id == 92 && stats.snapshot().optInt("observedFrames") >= 2 ? 201L : 200L;
+            stats.add(duration,8000000L,0,10,20,2000L,8333333L,true,1000L,id,3000L);
+        }
+        JSONObject result = stats.snapshot();
+        assertEquals(4, result.getInt("observedFrames"));
+        assertEquals(1, result.getInt("duplicateReports"));
+        assertEquals(3, result.getInt("sharedVsyncSubmissions"));
+        assertEquals(1, result.getInt("sharedTimelineSubmissions"));
+        assertEquals(.75, result.getDouble("timelineIdCoverage"), 0);
+    }
+
     @Test public void distributionIncludesFastFramesAndUsesEachFramesBudget() throws Exception {
         FrameWindowStats stats = new FrameWindowStats();
         for (int i=1;i<=100;i++) stats.add(i * 1000000L, 16666667L, 0, 1000000L, 2000000L);

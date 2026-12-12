@@ -1,3 +1,4 @@
+import { navigationMark } from '../services/navigationTiming';
 import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
 import { chromeNative, PREHIDE_COMPOSE_CHROME } from '../services/nativeChrome';
@@ -26,7 +27,9 @@ export function useLyricStageStartup(mode: string) {
         inFlight.current = request;
         diagnosticEvent('ui', 'info', 'stage-renderer-initialized', { request, mode });
         if (!PREHIDE_COMPOSE_CHROME) { s.stageSurfaceReady(request); return; }
+        const start = performance.timeOrigin + performance.now();
         void chromeNative.prepareStageSurface({ request }).then(result => {
+            navigationMark(result.accepted ? 'stage:visual-ack' : 'stage:visual-rejected',start);
             if (result.accepted && result.request === request) usePlayerViewModeStore.getState().stageSurfaceReady(request);
             else usePlayerViewModeStore.getState().failStageEntry(request, result.reason || 'visual-state-rejected');
         }).catch(() => usePlayerViewModeStore.getState().failStageEntry(request, 'visual-state-bridge-error'));

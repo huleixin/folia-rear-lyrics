@@ -22,6 +22,14 @@ const routes: { atMs:number; surface:string }[] = [{atMs:0,surface}];
 const interactions = new Map<number, WebSample>();
 const webTotals = new Map<string,{count:number; totalMs:number; maxMs:number}>();
 const webWork: WebSample[] = [];
+type AnimationScript = {duration:number; invokerType?:string; forcedStyleAndLayoutDuration?:number; sourceCharPosition?:number};
+const animationFrames: {surface:string;atMs:number;durationMs:number;blockingMs?:number;
+    scriptMs:number;forcedLayoutMs:number;largestInvoker?:string;sourceCharPosition?:number}[] = [];
+const phases: {phase:string;surface:string;atMs:number;durationMs?:number;compareMs?:number}[] = [];
+function recordPhase(phase:string, durationMs?:number, compareMs?:number) {
+    if (phases.length >= 128) phases.shift();
+    phases.push({phase,surface,atMs:performance.now(),durationMs,compareMs});
+}
 let webSamplesSeen = 0;
 let webTypes: string[] = [];
 const samples: NavigationSample[] = [];
@@ -33,24 +41,31 @@ function add(sample: NavigationSample) {
     samples.push(sample);
 }
 export function navigationMark(phase: string, startedAt?: number, gestureId?: number, shell?:ShellTrace) {
-    if (!enabled) return;
+    if (!navigationDiagnosticsEnabled()) return;
     const at = now();
     const elapsedMs = startedAt === undefined ? undefined : Math.max(0, at - startedAt);
     const startedMonotonicMs = startedAt === undefined ? undefined : startedAt - performance.timeOrigin;
     if (shell && (startedMonotonicMs === undefined || startedMonotonicMs < sessionStartedAt)) return;
     add({ phase, at, gestureId, elapsedMs });
+    if (phase.startsWith('stage:') || phase === 'page-layout-capture') recordPhase(phase,elapsedMs);
     if ((phase === 'shell-bridge-round-trip' || phase === 'page-bridge-round-trip') && elapsedMs !== undefined) {
-        recordPerformanceWork(phase,elapsedMs,shell);
+        recordPerformanceWork(phase,elapsedMs,shell,startedMonotonicMs);
     }
 }
 export function navigationTimingSnapshot() { return samples.slice(); }
-export function navigationDetail(phase:string,detail:Record<string,unknown>){add({phase,at:now(),detail});}
+export function navigationDetail(phase:string,detail:Record<string,unknown>){
+    if (!navigationDiagnosticsEnabled()) return;
+    if (phase === 'settings:semantic-capture' && typeof detail.captureMs === 'number') {
+        recordPhase(phase,detail.captureMs,typeof detail.compareMs === 'number' ? detail.compareMs : undefined);
+    }
+    add({phase,at:now(),detail});
+}
 export function navigationDiagnosticsEnabled() { return recording && performance.now() < sessionEndsAt; }
 export const getNavigationPerformanceSurface = () => surface;
-export function recordPerformanceWork(phase:'shell-bridge-round-trip'|'page-bridge-round-trip'|'settings-semantic-capture'|'cache-usage-scan', durationMs:number, shell?:ShellTrace) {
+export function recordPerformanceWork(phase:'shell-bridge-round-trip'|'page-bridge-round-trip'|'settings-semantic-capture'|'cache-usage-scan', durationMs:number, shell?:ShellTrace, startedAtMs?:number) {
     if (!navigationDiagnosticsEnabled() || durationMs < 8 || !Number.isFinite(durationMs)) return;
     if (webWork.length >= 96) webWork.shift();
-    webWork.push({kind:phase,surface:shell?.surface??surface,atMs:performance.now()-durationMs,durationMs,shell});
+    webWork.push({kind:phase,surface:shell?.surface??surface,atMs:startedAtMs??performance.now()-durationMs,durationMs,shell});
 }
 export function navigationSurface(id: string) {
     if (surface === id) return;
@@ -66,6 +81,22 @@ function captureWebEntry(entry: PerformanceEntry) {
     const atMs = entry.startTime;
     const durationMs = entry.duration;
     if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    if (entry.entryType === 'long-animation-frame') {
+        const frame = entry as PerformanceEntry & {scripts?:AnimationScript[];blockingDuration?:number};
+        let scriptMs=0, forcedLayoutMs=0, largest:AnimationScript|undefined;
+        for (const script of frame.scripts ?? []) {
+            scriptMs += script.duration;
+            forcedLayoutMs += script.forcedStyleAndLayoutDuration ?? 0;
+            if (!largest || script.duration > largest.duration) largest=script;
+        }
+        // No URLs, handler names or user text. This describes overlapping work, not causality.
+        const invoker = largest?.invokerType ?? '';
+        if (animationFrames.length >= 64) animationFrames.shift();
+        animationFrames.push({surface:owner,atMs,durationMs,blockingMs:frame.blockingDuration,
+            scriptMs,forcedLayoutMs,sourceCharPosition:largest?.sourceCharPosition,
+            largestInvoker:/^(classic-script|module-script|event-listener|user-callback|resolve-promise|reject-promise)$/.test(invoker)?invoker:undefined});
+        return;
+    }
     if (entry.entryType === 'event') {
         const id = (entry as PerformanceEntry & {interactionId?:number}).interactionId;
         if (!id) return; // Timing entries without an interaction ID cannot be counted as unique gestures.
@@ -101,7 +132,7 @@ function sampling() {
             }
         });
         webTypes = [];
-        for (const type of ['longtask', 'event']) {
+        for (const type of ['longtask', 'event', 'long-animation-frame']) {
             if (!PerformanceObserver.supportedEntryTypes?.includes(type)) continue;
             observer.observe({ type, ...(type === 'event' ? { durationThreshold: 24 } : {}) });
             webTypes.push(type);
@@ -126,6 +157,7 @@ export async function updatePerformanceRecording(command?: 'start'|'stop'|'clear
         webSamples.length = 0;
         webSamplesSeen = 0;
         webWork.length = 0;
+        phases.length = animationFrames.length = 0;
         interactions.clear();
         webTotals.clear();
         routes.splice(0,routes.length,{atMs:after,surface});
@@ -145,10 +177,27 @@ export async function updatePerformanceRecording(command?: 'start'|'stop'|'clear
     }
     return native;
 }
-export function webPerformanceSnapshot() {
+function splitWork(item:WebSample): WebSample & {
+    estimatedReturnMs?:number;estimatedOutboundMs?:number;clockUncertaintyMs?:number
+} {
+    const trace = item.shell?.trace;
+    if (!clockAnchor || !trace || trace.receivedMonotonicMs === undefined ||
+        trace.mainQueueMs === undefined || trace.hostUntilAckMs === undefined) return item;
+    const sent = clockAnchor.nativeMonotonicMs + (item.atMs - clockAnchor.webMonotonicMs);
+    const estimatedOutboundMs = trace.receivedMonotonicMs - sent;
+    // Host work is nested within hostUntilAck. Shell has no separate parse phase.
+    const estimatedReturnMs = item.durationMs - estimatedOutboundMs -
+        (trace.parseMs ?? 0) - trace.mainQueueMs - trace.hostUntilAckMs;
+    return {...item,estimatedOutboundMs,estimatedReturnMs,clockUncertaintyMs:clockAnchor.uncertaintyMs};
+}
+export function webPerformanceSnapshot(detailed=false) {
     return { supportedEntries:[...webTypes], longTaskCount:webSamplesSeen, longTasksBySurface:Object.fromEntries(webTotals),
         samples:[...webSamples], recentInteractions:[...interactions.values()],
-        recentWork:[...webWork], clockAnchor:clockAnchor??null,
+        recentWork:detailed?webWork.map(splitWork):[...webWork], clockAnchor:clockAnchor??null,
+        ...(detailed ? {sessionStartedAtMs:sessionStartedAt, currentSurface:surface,
+            recentRoutes:routes.map((entry,i)=>({...entry,from:routes[i-1]?.surface??null})),
+            recentPhases:[...phases],recentAnimationFrames:[...animationFrames],
+            attribution:'Web monotonic ms. Compare overlapping intervals only. Unknown script unless browser reports it. Bridge estimates include queues and clock error.'} : {}),
         scope:'WebView long tasks and unique interaction IDs. Recent events bounded separately from session totals.' };
 }
 export async function navigationDiagnosticLines(): Promise<string[]> {

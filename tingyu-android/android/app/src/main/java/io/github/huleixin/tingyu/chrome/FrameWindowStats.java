@@ -25,17 +25,19 @@ final class FrameWindowStats {
     private final long[][] identities = new long[IDENTITY_CAPACITY][7];
     private int identityCursor, identityCount;
     private long firstIntendedNs=Long.MAX_VALUE, lastIntendedNs;
-    private long sharedVsyncSubmissions;
+    private long sharedVsyncSubmissions, timelineFrames, sharedTimelineSubmissions;
     private boolean duplicate(long vsync,long intended,long timeline,long duration,long layout,long draw,long deadline) {
         if(vsync<=0)return false;
-        boolean shared=false;
+        boolean shared=false, sharedTimeline=false;
         for(int i=0;i<identityCount;i++){
             long[] r=identities[i];
+            if(timeline>0 && r[2]==timeline) sharedTimeline=true;
             if(r[0]!=vsync)continue;
             shared=true;
             if(r[1]==intended&&r[2]==timeline&&r[3]==duration&&r[4]==layout&&r[5]==draw&&r[6]==deadline)return true;
         }
         if(shared)sharedVsyncSubmissions++;
+        if(sharedTimeline)sharedTimelineSubmissions++;
         long[] r=identities[identityCursor];r[0]=vsync;r[1]=intended;r[2]=timeline;r[3]=duration;r[4]=layout;r[5]=draw;r[6]=deadline;
         identityCursor=(identityCursor+1)%IDENTITY_CAPACITY;identityCount=Math.min(IDENTITY_CAPACITY,identityCount+1);
         return false;
@@ -94,6 +96,7 @@ final class FrameWindowStats {
         if (duplicate(vsyncNs,intendedNs,timelineId,duration,layoutNs,drawNs,rawDeadline)) {
             duplicateReports++; return false;
         }
+        if(timelineId>0)timelineFrames++;
         if(clockValid&&intendedNs>0){
             firstIntendedNs=Math.min(firstIntendedNs,intendedNs);lastIntendedNs=Math.max(lastIntendedNs,intendedNs);
         }
@@ -165,6 +168,9 @@ final class FrameWindowStats {
                 .put("invalidDurationReports", invalidDuration).put("duplicateReports", duplicateReports)
                 .put("callbackReports", callbacks).put("listenerAttachments", attachments)
                 .put("sharedVsyncSubmissions",sharedVsyncSubmissions)
+                .put("timelineIdFrames",timelineFrames).put("sharedTimelineSubmissions",sharedTimelineSubmissions)
+                .put("submissionIdentityWindow",IDENTITY_CAPACITY)
+                .put("timelineIdCoverage",observed==0?JSONObject.NULL:(double)timelineFrames/observed)
                 .put("observedIntendedVsyncSpanMs",firstIntendedNs==Long.MAX_VALUE?JSONObject.NULL:(lastIntendedNs-firstIntendedNs)/1e6)
                 .put("uncorrelatedFrames", uncorrelatedFrames)
                 .put("rejectedSystemDeadlines", rejectedDeadline)
