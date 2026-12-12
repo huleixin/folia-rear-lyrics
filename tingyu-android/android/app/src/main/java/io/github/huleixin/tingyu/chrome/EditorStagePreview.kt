@@ -88,13 +88,17 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
     var capture by remember { mutableStateOf(false) }
     val recorded = remember { booleanArrayOf(false) }
     val cover = remember(scene, frame.size) { Animatable(1f) }
-    val cached = remember(frame) { LastEditorFrame.find(frame) }
+    val cached = remember(frame,active) { LastEditorFrame.find(frame) }
+    // Keep Chromium out of the moving layer after a verified frame is available.
+    // On gesture cancellation the same document resumes under this static frame.
+    val frozen = !active && cached != null
     val drawn = session.drawn
 
     DisposableEffect(session) { onDispose { session.release() } }
     LaunchedEffect(active, frame) {
         if (!active || session.gone) {
-            session.pause()
+            session.pause(freeze = frozen)
+            if (frozen) cover.snapTo(1f)
             return@LaunchedEffect
         }
         session.activate(frame.payload)
@@ -116,7 +120,8 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
     }
     if (mounted && !session.gone) {
         // Isolate the actively updating child from the scrolling form display list.
-        Box(Modifier.fillMaxSize().graphicsLayer().drawWithContent {
+        Box(Modifier.fillMaxSize().drawWithContent {
+            if (frozen || !session.paint) return@drawWithContent
             if (capture) {
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)
@@ -159,7 +164,7 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
     LaunchedEffect(scene, frame.size) {
         if (frame.size != IntSize.Zero) session.mark("cover","cached" to (cached != null))
     }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (session.gone || session.failed) 1f else cover.value }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (frozen || session.gone || session.failed) 1f else cover.value }
         .background(base).then(if(session.failed || session.gone) Modifier.padding(top=38.dp) else Modifier), contentAlignment = Alignment.TopCenter) {
         cached?.let { Image(it,null,Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
         if (session.failed || session.gone) {

@@ -30,15 +30,17 @@ async function apply(ticket: number, config: EditorStageConfig) {
 }
 
 Object.assign(window, {
-    tyEditor(ticket: number, config: EditorStageConfig | null) {
+    tyEditor(ticket: number, config: EditorStageConfig | null, freeze = false) {
         if (ticket <= current) return;
         current = ticket;
         running = config !== null;
         cancelAnimationFrame(pending);
         if (!config) {
             runtime?.suspend(true);
+            if (freeze) document.documentElement.style.visibility = 'hidden';
             return;
         }
+        document.documentElement.style.visibility = '';
         pending = requestAnimationFrame(() => { if (active(ticket)) void apply(ticket,config); });
     },
 });

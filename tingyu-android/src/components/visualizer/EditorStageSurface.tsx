@@ -122,7 +122,8 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
     }, [ready, ticket, props.mode]);
 
     return <div data-folia-stage-preview="true" ref={shell}
-        style={{position:'fixed',left:0,top:0,contain:'layout paint',isolation:'isolate',boxSizing:'border-box'}}
+        style={{position:'fixed',left:0,top:0,transform:'translate3d(0,0,0)',
+            contain:'layout paint',isolation:'isolate',boxSizing:'border-box'}}
         className="w-full overflow-hidden rounded-[28px] border border-white/10 bg-black/20">
         <div className="absolute left-4 top-4 z-20 inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs uppercase tracking-[0.22em] backdrop-blur-md" style={{color:'rgba(255,255,255,0.78)'}}>
             <Sparkles size={13} /><span>{config.caption}</span>

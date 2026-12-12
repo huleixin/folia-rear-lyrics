@@ -141,6 +141,8 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
     private var start = SystemClock.elapsedRealtime()
     private val id = SystemClock.elapsedRealtimeNanos()
     private val trace = NavigationTiming.enabled() || Log.isLoggable("TingyuSettings",Log.DEBUG)
+    var paint by mutableStateOf(true)
+        private set
     var drawn by mutableLongStateOf(0L)
         private set
     var failed by mutableStateOf(false)
@@ -172,6 +174,8 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
         if (recent != null) {
             started = true
             booted = true
+            // Do not submit the detached document's stale GPU display list on attach.
+            paint = false
             mark("reuse")
         } else mark("create")
         return (recent ?: WebView(context)).also { view ->
@@ -254,6 +258,7 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
             "resources", "committed", "layout", "fonts", "decoded" -> mark(event)
             "failed" -> { failed = true; mark("failed") }
             "ready" -> {
+                paint = true
                 mark("ready")
                 view.postVisualStateCallback(token, object: WebView.VisualStateCallback() {
                     override fun onComplete(requestId: Long) {
@@ -281,11 +286,12 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
         }
     }
 
-    fun pause() {
+    fun pause(freeze: Boolean = false) {
         if (!requests.update(null)) return
         fence?.clear()
         mark("pause")
-        if (booted) web?.evaluateJavascript("window.tyEditor(${requests.ticket},null)",null)
+        if (freeze) paint = false
+        if (booted) web?.evaluateJavascript("window.tyEditor(${requests.ticket},null,$freeze)",null)
         web?.onPause() // pauseTimers would freeze the player and the settings model too.
     }
 
