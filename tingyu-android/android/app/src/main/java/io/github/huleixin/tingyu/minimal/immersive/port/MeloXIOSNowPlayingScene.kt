@@ -388,8 +388,11 @@ internal fun MeloXIOSNowPlayingScene(
     //   现在每一段计时都可以被 `lyricsControlsActivity` 的一次发射重置，
     //   发射源是场景根节点的指针嗅探（见 `meloXUserActivityPing`），覆盖整页。
     //   ⚠ 只在「真的等满一整段没有任何活动」时才隐藏，语义仍是静置自动隐藏。
-    LaunchedEffect(page, state.mediaId, showsLyricsControls) {
-        if (!bottomControlsAutoHide || !showsLyricsControls) return@LaunchedEffect
+    // A stage visit isn't idle time on this page. Preserve the source visibility
+    // during the reveal and restart the normal timeout on cancellation or return.
+    val visitingStage = page == MeloXNowPlayingPage.Lyrics && state.controls.detour
+    LaunchedEffect(page, state.mediaId, showsLyricsControls, visitingStage) {
+        if (visitingStage || !bottomControlsAutoHide || !showsLyricsControls) return@LaunchedEffect
         val autoHideMs = MeloXSettingsRuntime.lyricInterfaceAutoHideDelayMs.toLong()
         var idleMs = 0L
         while (true) {
