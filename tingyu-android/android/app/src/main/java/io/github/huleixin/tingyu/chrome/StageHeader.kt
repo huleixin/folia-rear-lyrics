@@ -117,7 +117,14 @@ internal fun StageHeader(
             }
             ChromeButton(s.label("rotate","旋转"),controls,enabled && s.labels["pending"]!="1",side,
                 onClick={action("stageRotate",0.0)}){
-                PageIcon(if(s.labels["landscape"]=="1")"rectangle-vertical" else "rectangle-horizontal",ink,Modifier.size(21.dp))
+                val portraitTarget=s.labels["landscape"]=="1"
+                Canvas(Modifier.size(21.dp)) {
+                    val w=size.width * if(portraitTarget) .62f else .90f
+                    val h=size.height * if(portraitTarget) .90f else .62f
+                    drawRoundRect(ink, androidx.compose.ui.geometry.Offset((size.width-w)/2,(size.height-h)/2),
+                        androidx.compose.ui.geometry.Size(w,h), androidx.compose.ui.geometry.CornerRadius(2.5.dp.toPx()),
+                        style=androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()))
+                }
             }
             ChromeButton(s.label("like","喜欢"),controls,enabled && s.labels["likeDisabled"]!="1",side,
                 onClick={action("stageLike",0.0)}){
