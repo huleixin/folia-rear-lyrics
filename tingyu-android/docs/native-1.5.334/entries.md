@@ -1,6 +1,22 @@
 # 实际入口、回退和外部授权
 
-## 宿主与可达分支
+## 551 新增分支与原入口修订
+
+以下变更优先于下方保留的 550 记录。入口按调用分支归类，避免同一控件重复计数。
+
+|真实入口|551 最终路径|边界|
+|---|---|---|
+|主标签、集合页、搜索返回|MainActivity → ComposeChromeHost.commitBrowsingBack → PhoneRouteBack，mobileRouteCursor 替代 Android 浏览器 push/pop|Android 检查活动页及遮罩。业务游标、恢复数据、首屏列表仍来自 JS。没有独立无 Web 启动证据|
+|极简歌词、沉浸歌词 → 舞台|MinimalPlayerRuntime / ImmersivePlayerHost → StageContinuity / StageDrawFence → StageHeader|标准头和更多菜单已原生。舞台内容、会话提交、隐藏栏分支和背景资源仍需 Web|
+|舞台更多 → 播放设置、来源排序、定时、播放动画预览|OperationPanel → PlaybackPreferences 或 RelayPreferences → SettingsFlowPage / TySettingsContent|复用原 store、顺序确认、登录门控、原生定时器、停止播放并应用引擎入口。未提交账号或实际更换引擎。关联的脚本管理、离线缓存和响度页单列|
+|资料库显示、管理、平台排序|NativeUnifiedLibrary 和 LibraryDisplaySettingsSheet → TyPanel / SettingsOrder|排序、开关走 Compose，业务仍经原状态源。需自定义库和账号实测|
+|编辑器普通预览、左下完整试看、暂停|SettingsLayoutPreview → NativeStageSample。主动开启后挂独立 VisualizerRenderer|普通预览按原词表、配色、字体及部分参数动态绘制，非全部模式的等价复刻。表单尚需语义树，实际试看保持原舞台|
+|设备性能检测的进行中、失败、结果|StageBenchmarkPanel / TyPanel|实际测试负载保留，启动与取消通过现有 JS，待多档设备核验|
+|背屏待机静图、动图、视频裁剪|RearStandbyEditor → StandbyPreview|编辑窗口已移除 WebView。RearHostView 和实际背屏播放、歌词另验|
+|诊断构建|VITE_NATIVE_UI_AUDIT=1 对 SettingsModal、MobileSheet 入口主动失败|仅用于测试，不能证明所有 portal 或非可见节点已清除。正式内测构建不拦截，不隐藏功能|
+|平台账号、授权及二维码|沿用 550 结果，551 复测列表|Apple Music 及必要第三方授权单列，确认、错误、回调仍需提供方环境|
+
+## 550 宿主与可达分支
 
 |入口|源码和实际状态|仍需核实或迁移|
 |---|---|---|
