@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -50,7 +51,9 @@ internal fun SettingsLayoutPreview(node:TySettingNode,layout:SettingsLayoutNode,
             }
             val hotspot=child.style.overlay in setOf("background","visualizer","subtitle")
             val shape=RoundedCornerShape(if(hotspot)24.dp else 999.dp)
-            Box(area.clip(shape).then(if(!hotspot)Modifier.background(Color.Black.copy(alpha=.45f)).border(1.dp,Color.White.copy(alpha=.15f),shape)else Modifier)
+            // Subtitle and background hit areas overlap the two corner buttons. Give
+            // the buttons priority even if a later DOM sibling supplied a hotspot.
+            Box(area.zIndex(if(hotspot)0f else 1f).clip(shape).then(if(!hotspot)Modifier.background(Color.Black.copy(alpha=.45f)).border(1.dp,Color.White.copy(alpha=.15f),shape)else Modifier)
                 .semantics{contentDescription=control.title}.chromeClickable(enabled=!control.disabled){action(TySettingEvent.action(control.action),"",0.0)},contentAlignment=Alignment.Center){
                 if(!hotspot){
                     fun icon(n:SettingsLayoutNode):String?=if(n.kind=="icon")n.icon else n.children.firstNotNullOfOrNull{icon(it)}
