@@ -1671,7 +1671,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val phoneSettings = routePage?.id == "settings" && !PadWindow(width, height).settingsDualPane
             val settingsEntry = if (phoneSettings) remember(routePage, presentedPath, nativeSettings, entitlementsParent) {
                 val path = buildList {
-                    addAll(settingsScenePath(presentedPath, presented?.key ?: routePage.key))
+                    addAll(settingsScenePath(presentedPath, if (nativeSettings == null) routePage.key else page?.key.orEmpty()))
                     if (nativeSettings?.kind == "entitlements") entitlementsParent?.let { add(it.key) }
                     if (nativeSettings != null || isEmpty()) add(routePage.key)
                 }

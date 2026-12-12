@@ -95,7 +95,15 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
         const id=settingId(element);
         return [{id:focused?`focus:${id}`:id,kind,style,children,text:swatch??undefined}];
     };
-    const body=source.querySelector<HTMLElement>('[data-settings-page-body]')??source;
+    // A suspended editor can still have an old, hidden page body in the
+    // tree. Jumping straight to childrenOf() would bypass its hidden ancestor
+    // and attach the previous preview underneath the incoming theme header.
+    const body = [...source.querySelectorAll<HTMLElement>('[data-settings-page-body]')].find(candidate => {
+        for (let node: HTMLElement | null = candidate; node && node !== source; node = node.parentElement) {
+            if (excludedSet.has(node) || node.matches(excluded) || !displayed(node)) return false;
+        }
+        return true;
+    }) ?? source;
     const children=includeRoot ? visit(source)
         : (body!==source?[...source.querySelectorAll('[data-settings-toolbar]')].flatMap(visit):[]).concat(childrenOf(body));
     return {id:`page:${settingId(source)}`,kind:'column',style:includeRoot ? undefined : {padding:[22,0,22,0],...styleOf(body)},children};
