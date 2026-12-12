@@ -2,6 +2,7 @@ import { searchSources, type SourcePages } from '../services/search/aggregateSea
 import { aggregateSearchSources, searchableSources, useSearchSettingsStore } from './useSearchSettingsStore';
 import { appendRankedSearch } from '../services/search/searchRanking';
 import { providerSearchScopeKey } from '../services/onlineMusic/providerResourceScope';
+import { searchCacheScope, searchDataIdentity } from '../services/search/searchCacheScope';
 import { useOnlineProviderAccountStore } from './useOnlineProviderAccountStore';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { create } from 'zustand';
@@ -65,6 +66,7 @@ interface SearchNavigationState {
     hasMore: boolean;
     scrollTop: number;
     searchCache: Record<string, SearchCacheEntry>;
+    activeSearchKey: string | null;
     sourcePages: SourcePages<UnifiedSong>;
     setHomeViewTab: (tab: HomeViewTab) => void;
     setSearchQuery: (query: string) => void;
@@ -75,12 +77,16 @@ interface SearchNavigationState {
     hideSearchOverlay: () => void;
     resetRuntime: (onlineProviderId?: OnlineProviderId) => void;
     followOnlineProvider: (providerId: OnlineProviderId) => void;
-    submitSearch: (payload: { query?: string; sourceTab: SearchSource; deps: SearchExecutorDeps; returnView?: SearchReturnView; }) => Promise<boolean>;
+    submitSearch: (payload: { query?: string; sourceTab: SearchSource; deps: SearchExecutorDeps; returnView?: SearchReturnView; reuse?: boolean; }) => Promise<boolean>;
     loadMoreSearchResults: (payload: { deps: SearchExecutorDeps; }) => Promise<void>;
 }
 
 const searchSourcesFor = (source: SearchSource): string[] => source === 'aggregate' ? aggregateSearchSources() : [source];
-const getSearchCacheKey = (query: string, source: SearchSource) => JSON.stringify([query.trim().toLowerCase(), source, providerSearchScopeKey(searchSourcesFor(source))]);
+let localSongScope: number[] = [];
+export function updateLocalSearchScope(songs: readonly LocalSong[], catalog?: LocalLibraryDisplayCatalog) {
+    localSongScope = [searchDataIdentity(songs), searchDataIdentity(catalog?.entities), searchDataIdentity(catalog?.assignments)];
+}
+const getSearchCacheKey = (query: string, source: SearchSource) => searchCacheScope(query, source, searchSourcesFor(source), localSongScope);
 const CACHE_TTL = 5 * 60_000;
 let controller: AbortController | null = null;
 const cancelSearch = () => { controller?.abort(); controller = null; };
@@ -280,7 +286,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     limit: DEFAULT_SEARCH_LIMIT,
     hasMore: false,
     scrollTop: 0,
-    searchCache: {}, sourcePages: {},
+    searchCache: {}, activeSearchKey: null, sourcePages: {},
     setHomeViewTab: (tab) => {
         if (typeof window !== 'undefined') {
             localStorage.setItem(LAST_HOME_VIEW_TAB_KEY, tab);
@@ -290,7 +296,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     setSearchQuery: (query) => { if(query !== get().searchQuery) cancelSearch(); set(state => query === state.searchQuery ? state : ({
         searchQuery: query, requestId: state.requestId + 1,
         isSearching: false, isLoadingMore: false, searchError: null,
-        searchResults: null, resultTab: 'overview', hasMore: false, offset: 0, scrollTop: 0, sourcePages: {},
+        searchResults: null, resultTab: 'overview', hasMore: false, offset: 0, scrollTop: 0, activeSearchKey: null, sourcePages: {},
     })); },
     selectResultTab: (tab) => set(state => state.resultTab === tab ? state : { resultTab: tab }),
     selectSearchSource: (source) => {
@@ -303,15 +309,15 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             preferredSearchSource: normalized,
             searchSourceTab: effective, requestId: state.requestId + 1,
             searchResults: null, resultTab: 'overview', isSearching: false, isLoadingMore: false,
-            searchError: null, offset: 0, hasMore: false, scrollTop: 0, sourcePages: {},
+            searchError: null, offset: 0, hasMore: false, scrollTop: 0, activeSearchKey: null, sourcePages: {},
         }));
     },
     setSearchScrollTop: (scrollTop) => set(state => {
-        const cacheKey = getSearchCacheKey(state.searchQuery, state.searchSourceTab);
-        const cached = state.searchCache[cacheKey];
+        const cacheKey = state.activeSearchKey;
+        const cached = cacheKey === null ? undefined : state.searchCache[cacheKey];
         return {
             scrollTop,
-            searchCache: cached
+            searchCache: cached && cacheKey !== null
                 ? {
                     ...state.searchCache,
                     [cacheKey]: { ...cached, scrollTop },
@@ -328,14 +334,15 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             return;
         }
         cancelSearch();
-        const cached = cacheEntry(state.searchCache[getSearchCacheKey(query, effectiveSource)]);
+        const key = getSearchCacheKey(query, effectiveSource);
+        const cached = cacheEntry(state.searchCache[key]);
         set({
             searchQuery: query,
             requestId: state.requestId + 1,
             searchSourceTab: effectiveSource,
             searchReturnView: returnView,
             resultTab: 'overview',
-            searchResults: cached?.results ?? null, sourcePages: cached?.pages ?? {},
+            searchResults: cached?.results ?? null, activeSearchKey: cached ? key : null, sourcePages: cached?.pages ?? {},
             offset: cached?.offset ?? 0,
             hasMore: cached?.hasMore ?? false,
             scrollTop: cached?.scrollTop ?? 0,
@@ -361,29 +368,39 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         requestId: state.requestId + 1,
         offset: 0,
         hasMore: false,
-        scrollTop: 0, sourcePages: {}, searchCache: {},
+        scrollTop: 0, activeSearchKey: null, sourcePages: {}, searchCache: {},
     })); },
     // 搜索来源严格独立于首页/资料库当前在线平台，禁止被全局平台切换反向覆盖。
     followOnlineProvider: (_providerId) => set(state => state),
-    submitSearch: async ({ query, sourceTab, deps, returnView = 'home' }) => {
+    submitSearch: async ({ query, sourceTab, deps, returnView = 'home', reuse = false }) => {
         const trimmed = (query ?? get().searchQuery).trim();
         if (!trimmed) return false;
         const effectiveTab = resolveEffectiveSearchSource(sourceTab);
-        cancelSearch(); controller = new AbortController(); const signal = controller.signal;
-        const requestId = get().requestId + 1;
+        updateLocalSearchScope(deps.localSongs, deps.localLibraryCatalog);
+        const state = get();
+        const requestId = state.requestId + 1;
         const sources = searchSourcesFor(effectiveTab), scope = providerSearchScopeKey(sources);
         const key = getSearchCacheKey(trimmed, effectiveTab);
+        const cached = reuse ? cacheEntry(state.searchCache[key]) : undefined;
         useSearchHistoryStore.getState().remember(effectiveTab, trimmed);
+        cancelSearch();
+        if (cached) {
+            set({ searchQuery: trimmed, searchSourceTab: effectiveTab, searchReturnView: returnView, resultTab: 'overview',
+                isSearchOpen: true, isSearching: false, isLoadingMore: false, searchError: null, requestId,
+                searchResults: cached.results, activeSearchKey: key, sourcePages: cached.pages, offset: cached.offset, hasMore: cached.hasMore, scrollTop: cached.scrollTop });
+            return true;
+        }
+        controller = new AbortController(); const signal = controller.signal;
+        const settings = useSearchSettingsStore.getState();
         set({ searchQuery: trimmed, searchSourceTab: effectiveTab, searchReturnView: returnView, resultTab: 'overview',
             isSearchOpen: true, isSearching: true, isLoadingMore: false, searchError: null, requestId,
-            searchResults: null, sourcePages: {}, offset: 0, hasMore: false, scrollTop: 0 });
+            searchResults: null, activeSearchKey: key, sourcePages: {}, offset: 0, hasMore: false, scrollTop: 0 });
         const valid = () => get().requestId === requestId && providerSearchScopeKey(sources) === scope && !signal.aborted;
         await searchSources<UnifiedSong>({ sources, signal, valid,
             fetch: async (source, offset, child) => {
                 const result = await executeSearch(trimmed, source as SearchSource, offset, get().limit, deps, child);
                 return { items: result.results, hasMore: result.hasMore, nextOffset: result.nextOffset };
             }, key: getPlaybackSongKey, publish: pages => set(state => {
-                const settings = useSearchSettingsStore.getState();
                 const results = appendRankedSearch(state.searchResults ?? [], Object.values(pages).flatMap(page => page.items), trimmed, settings.sort, settings.priority);
                 const pending = Object.values(pages).some(page => page.status === 'loading');
                 const hasMore = Object.values(pages).some(page => page.hasMore);
@@ -391,17 +408,25 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                 const failed = Object.values(pages).filter(page => page.status === 'error');
                 return { sourcePages: pages, searchResults: pending && !results.length ? null : results, hasMore, offset, isSearching: pending,
                     searchError: failed.length && failed.length === sources.length ? failed[0].error : null,
-                    searchCache: pending ? state.searchCache : boundedCache(state.searchCache, key,
+                    searchCache: pending || failed.length === sources.length && failed.length > 0 ? state.searchCache : boundedCache(state.searchCache, key,
                         { results, pages, hasMore, offset, scrollTop: 0, savedAt: Date.now() }) };
             }) });
         return valid();
     },
     loadMoreSearchResults: async ({ deps }) => {
         const state = get();
+        updateLocalSearchScope(deps.localSongs, deps.localLibraryCatalog);
         if (state.isSearching || state.isLoadingMore || !state.searchQuery.trim()
             || !state.hasMore && !Object.values(state.sourcePages).some(page => page.status === 'error')) return;
+        const key = getSearchCacheKey(state.searchQuery, state.searchSourceTab);
+        if (state.activeSearchKey !== key) {
+            await state.submitSearch({ query: state.searchQuery, sourceTab: state.searchSourceTab, deps,
+                returnView: state.searchReturnView });
+            return;
+        }
         cancelSearch(); controller = new AbortController(); const signal = controller.signal;
-        const sources = Object.keys(state.sourcePages), scope = providerSearchScopeKey(sources), key = getSearchCacheKey(state.searchQuery, state.searchSourceTab);
+        const sources = Object.keys(state.sourcePages), scope = providerSearchScopeKey(sources);
+        const settings = useSearchSettingsStore.getState();
         const valid = () => get().requestId === state.requestId && providerSearchScopeKey(sources) === scope && !signal.aborted;
         set({ isLoadingMore: true, searchError: null });
         await searchSources<UnifiedSong>({ sources, previous: state.sourcePages, signal, valid, key: getPlaybackSongKey,
@@ -409,14 +434,13 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                 const result = await executeSearch(state.searchQuery, source as SearchSource, offset, state.limit, deps, child);
                 return { items: result.results, hasMore: result.hasMore, nextOffset: result.nextOffset };
             }, publish: pages => set(latest => {
-                const settings = useSearchSettingsStore.getState();
                 const results = appendRankedSearch(latest.searchResults ?? [], Object.values(pages).flatMap(page => page.items), state.searchQuery, settings.sort, settings.priority);
                 const pending = Object.values(pages).some(page => page.status === 'loading');
                 const hasMore = Object.values(pages).some(page => page.hasMore);
                 const offset = Object.values(pages).reduce((sum, page) => sum + page.offset, 0);
                 return { sourcePages: pages, searchResults: results, isLoadingMore: pending, hasMore, offset,
                     searchError: sources.length === 1 ? pages[sources[0]]?.error ?? null : null,
-                    searchCache: pending ? latest.searchCache : boundedCache(latest.searchCache, key,
+                    searchCache: pending || !results.length && Object.values(pages).every(page => page.status === 'error') ? latest.searchCache : boundedCache(latest.searchCache, key,
                         { results, pages, hasMore, offset, scrollTop: latest.scrollTop, savedAt: Date.now() }) };
             }) });
     },
@@ -427,8 +451,14 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
 useOnlineProviderAccountStore.subscribe((state, before) => {
     const current = useSearchNavigationStore.getState();
     const sources = searchSourcesFor(current.searchSourceTab);
-    if (providerSearchScopeKey(sources, state.accounts) === providerSearchScopeKey(sources, before.accounts)) return;
+    if (providerSearchScopeKey(sources, state.accounts) === providerSearchScopeKey(sources, before.accounts)) {
+        const known = [...new Set([...Object.keys(state.accounts), ...Object.keys(before.accounts)])];
+        if (providerSearchScopeKey(known, state.accounts) !== providerSearchScopeKey(known, before.accounts)) {
+            useSearchNavigationStore.setState({ searchCache: {} });
+        }
+        return;
+    }
     cancelSearch();
     useSearchNavigationStore.setState(current => ({ requestId: current.requestId + 1, searchResults: null,
-        sourcePages: {}, searchCache: {}, isSearching: false, isLoadingMore: false, hasMore: false }));
+        activeSearchKey: null, sourcePages: {}, searchCache: {}, isSearching: false, isLoadingMore: false, hasMore: false }));
 });

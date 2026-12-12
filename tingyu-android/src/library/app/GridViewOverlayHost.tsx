@@ -36,7 +36,9 @@ import { LocalFolderSongInfoPanel } from '../../components/modal/LocalFolderSong
 import { LocalSongMetadataMatchDialog } from '../../components/modal/LocalSongMetadataMatchDialog';
 import { followEntityRedirect } from '../../utils/localLibraryIndex';
 import { buildLocalCatalogIndex, resolveLocalCatalogLink } from '../core/model/localCatalogLinks';
-import { resolveSongCatalogRef } from '../../services/onlineMusic/catalogRefs';
+import { getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
+import { assertOwnedPlaybackScope } from '../../services/ownedPlaylistService';
+import { resolveCollectionCatalogRef, resolveSongCatalogRef } from '../../services/onlineMusic/catalogRefs';
 import type { HomeSurfaceProps } from '../../components/app/home/homeSurfaceTypes';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { countRender } from '../../dev/renderCount';
@@ -349,6 +351,37 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
         surfaceProps.onStatusMessage?.({ type: 'error', text: t('search.catalogUnavailable') });
     }, [surfaceProps, t]);
 
+    const catalogRequest = useRef(0);
+    useEffect(() => () => { catalogRequest.current++; }, []);
+    const pushNestedCatalog = useCallback(async (
+        kind: 'album' | 'artist', target: SongResult['album'], track?: SongResult,
+    ) => {
+        const origin = useCollectionNavigationStore.getState().snapshot;
+        if (origin !== collectionSnapshot || !selectedCollection || (!track && selectedCollection.source !== 'online')) return;
+        const request = ++catalogRequest.current;
+        const current = () => catalogRequest.current === request
+            && useCollectionNavigationStore.getState().snapshot === origin
+            && armedBackRef.current !== origin;
+        try {
+            if (track) await assertOwnedPlaybackScope(track);
+            if (!current()) return;
+            const ref = track
+                ? await resolveSongCatalogRef(track, kind, target)
+                : selectedCollection.source === 'online'
+                    ? resolveCollectionCatalogRef(selectedCollection.providerId, kind, target.id, target.catalogRef)
+                    : null;
+            if (track && current()) await assertOwnedPlaybackScope(track);
+            if (!current()) return;
+            if (!ref) { showCatalogUnavailable(); return; }
+            handlePushCollection({
+                ...target, source: 'online', providerId: ref.providerId, id: ref.id, type: kind,
+            });
+        } catch (error) {
+            console.warn('[CatalogNavigation] Failed to resolve nested entity:', error);
+            if (current()) showCatalogUnavailable();
+        }
+    }, [collectionSnapshot, handlePushCollection, selectedCollection, showCatalogUnavailable]);
+
     const handlePushAlbumCollection = useCallback(async (
         albumId: number | string,
         album?: any,
@@ -356,46 +389,13 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     ) => {
         if (!selectedCollection) return;
 
-        const source = selectedCollection.source;
+        const source = track ? getPlaybackSourceRef(track).kind : selectedCollection.source;
         const albumName = album?.name || '';
         const albumCoverUrl = album?.coverUrl;
-        // 点的是当前正在看的这张专辑时直接返回：不必再去解析 catalog（在线路径会发请求，
-        // 解析失败还会弹「目录不可用」，而用户只是点了自己在看的那张专辑）。解析之后再比一次
-        // 由 store 的 push 兜底 —— 那条才是所有分支都绕不过的不变式。
-        if (selectedCollection.type === 'album' && String(selectedCollection.id) === String(albumId)) {
-            return;
-        }
         if (source === 'online') {
-            let resolvedAlbumId = albumId;
-            if (track) {
-                try {
-                    const ref = await resolveSongCatalogRef(track as UnifiedSong, 'album', {
-                        id: albumId,
-                        name: albumName,
-                        coverUrl: albumCoverUrl,
-                        catalogRef: album?.catalogRef,
-                    });
-                    if (!ref) {
-                        showCatalogUnavailable();
-                        return;
-                    }
-                    resolvedAlbumId = ref.id;
-                } catch (error) {
-                    console.warn('[CatalogNavigation] Failed to resolve nested album:', error);
-                    showCatalogUnavailable();
-                    return;
-                }
-            }
-            handlePushCollection({
-                ...(album && typeof album === 'object' ? album : {}),
-                source: 'online',
-                providerId: selectedCollection.providerId,
-                id: resolvedAlbumId,
-                name: albumName,
-                type: 'album',
-                coverUrl: albumCoverUrl,
-            });
+            await pushNestedCatalog('album', { ...album, id: album?.id ?? albumId, name: albumName, coverUrl: albumCoverUrl }, track);
         } else if (source === 'navidrome') {
+            if (selectedCollection.source === 'navidrome' && selectedCollection.type === 'album' && String(selectedCollection.id) === String(albumId)) return;
             handlePushCollection({
                 source: 'navidrome',
                 id: String(albumId),
@@ -408,16 +408,16 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             const link = resolveLocalCatalogLink(localLibraryCatalog, surfaceProps.localSongs, {
                 kind: 'album',
                 entityId: String(albumId),
-                name: album?.name,
+                name: track ? undefined : album?.name,
             }, catalogIndex);
-            if (!link) return;
+            if (!link) { showCatalogUnavailable(); return; }
             const localAlbumEntity = link.entity;
-            const selectedAlbumSourceId = selectedCollection.entityId
-                || (selectedCollection.type === 'album' ? String(selectedCollection.id) : undefined);
+            const selectedAlbumSourceId = selectedCollection.source === 'local' && selectedCollection.type === 'album'
+                ? selectedCollection.entityId || String(selectedCollection.id) : undefined;
             const selectedAlbumEntityId = selectedAlbumSourceId
                 ? followEntityRedirect(selectedAlbumSourceId, catalogIndex.entitiesById)
                 : undefined;
-            if (selectedCollection.type === 'album' && selectedAlbumEntityId === localAlbumEntity.id) {
+            if (selectedCollection.source === 'local' && selectedCollection.type === 'album' && selectedAlbumEntityId === localAlbumEntity.id) {
                 return;
             }
             const localAlbumName = localAlbumEntity.displayName;
@@ -439,7 +439,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                 songIds: albumSongs.map(song => song.id),
             });
         }
-    }, [handlePushCollection, surfaceProps.localSongs, localLibraryCatalog, selectedCollection, showCatalogUnavailable]);
+    }, [handlePushCollection, surfaceProps.localSongs, localLibraryCatalog, selectedCollection, pushNestedCatalog, showCatalogUnavailable]);
 
     const handlePushArtistCollection = useCallback(async (
         artistId: number | string,
@@ -448,42 +448,14 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     ) => {
         if (!selectedCollection) return;
 
-        const source = selectedCollection.source;
+        const source = track ? getPlaybackSourceRef(track).kind : selectedCollection.source;
         const artistName = artist?.name || String(artistId);
-        // 同上：歌手页的曲目卡片带着同一张歌手的入口，点它不该再压一层同样的歌手页。
-        if (selectedCollection.type === 'artist' && String(selectedCollection.id) === String(artistId)) {
-            return;
-        }
         if (source === 'online') {
-            let resolvedArtistId = artistId;
-            if (track) {
-                try {
-                    const ref = await resolveSongCatalogRef(track as UnifiedSong, 'artist', {
-                        id: artistId,
-                        name: artistName,
-                        catalogRef: artist?.catalogRef,
-                    });
-                    if (!ref) {
-                        showCatalogUnavailable();
-                        return;
-                    }
-                    resolvedArtistId = ref.id;
-                } catch (error) {
-                    console.warn('[CatalogNavigation] Failed to resolve nested artist:', error);
-                    showCatalogUnavailable();
-                    return;
-                }
-            }
-            handlePushCollection({
-                source: 'online',
-                providerId: selectedCollection.providerId,
-                id: resolvedArtistId,
-                name: artistName,
-                type: 'artist',
-            });
+            await pushNestedCatalog('artist', { ...artist, id: artist?.id ?? artistId, name: artistName }, track);
             return;
         }
         if (source === 'navidrome') {
+            if (selectedCollection.source === 'navidrome' && selectedCollection.type === 'artist' && String(selectedCollection.id) === String(artistId)) return;
             handlePushCollection({
                 source: 'navidrome',
                 id: String(artistId),
@@ -493,12 +465,13 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             return;
         }
 
+        if (source !== 'local') return;
         const link = resolveLocalCatalogLink(localLibraryCatalog, surfaceProps.localSongs, {
             kind: 'artist',
             entityId: String(artistId),
-            name: artistName,
+            name: track ? undefined : artistName,
         });
-        if (!link) return;
+        if (!link) { showCatalogUnavailable(); return; }
         const artistEntity = link.entity;
         const artistSongs = link.songs;
         handlePushCollection({
@@ -509,7 +482,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             type: 'artist',
             songIds: artistSongs.map(song => song.id),
         });
-    }, [handlePushCollection, surfaceProps.localSongs, localLibraryCatalog, selectedCollection, showCatalogUnavailable]);
+    }, [handlePushCollection, surfaceProps.localSongs, localLibraryCatalog, selectedCollection, pushNestedCatalog, showCatalogUnavailable]);
 
     useEffect(() => {
         if (!selectedCollection || !isLocalGridViewCollection(selectedCollection)) {
@@ -646,6 +619,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             <LibrarySuiteStageSlot
                 onLibraryHome={handleLibraryHome}
                 onCloseSearch={surfaceProps.onCloseSearch}
+                onNavigateHome={surfaceProps.onNavigateHome}
                 onSearchCommitted={surfaceProps.onSearchCommitted}
                 stage={stage}
                 isInteractive={isInteractive}
