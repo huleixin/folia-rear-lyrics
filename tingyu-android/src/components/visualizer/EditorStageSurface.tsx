@@ -58,15 +58,49 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
         observer.observe(node);
         return () => observer.disconnect();
     }, [rear]);
+    const pending = React.useRef<AbortController | null>(null);
+    React.useLayoutEffect(() => () => pending.current?.abort(), [ticket]);
     const committed = useCallback(async () => {
         const node = canvas.current;
         if (!node || !node.isConnected) return;
-        await Promise.all([document.fonts.ready, ...Array.from(node.querySelectorAll('img'), image =>
-            image.decode().catch(() => undefined))]);
-        requestAnimationFrame(() => {
-            if (node.isConnected && node.clientWidth && node.clientHeight && node.childElementCount) ready();
+        const wait = new AbortController();
+        pending.current?.abort();
+        pending.current = wait;
+        const {signal} = wait;
+        const valid = () => !signal.aborted && node.isConnected && node.dataset.request === String(ticket);
+        const report = (step: string) => {
+            if (location.search === '?trace') console.debug('TY.editor:' + step + ':' + ticket);
+        };
+        report('committed');
+        // A lazy scene may commit while the WebView still has a zero-size viewport.
+        // Wait for actual layout and (for Hanabi) the asynchronously mounted Pixi canvas.
+        const drawable = () => node.clientWidth && node.clientHeight && node.childElementCount &&
+            (props.mode !== 'hanabi' || node.querySelector('.z-10 > canvas'));
+        if (!drawable()) await new Promise<void>(resolve => {
+            const check = () => { if (!valid() || drawable()) finish(); };
+            const resized = new ResizeObserver(check);
+            const attached = new MutationObserver(check);
+            function finish() { resized.disconnect(); attached.disconnect(); resolve(); }
+            signal.addEventListener('abort',finish,{once:true});
+            resized.observe(node);
+            attached.observe(node,{subtree:true,childList:true});
+            check();
         });
-    }, [ready]);
+        if (!valid()) return;
+        report('layout');
+        await document.fonts.ready;
+        if (!valid()) return;
+        report('fonts');
+        // Lazy images outside the canvas may never decode while covered.
+        await Promise.all(Array.from(node.querySelectorAll('img'), image =>
+            image.currentSrc && image.loading !== 'lazy' && !image.complete ?
+                image.decode().catch(() => undefined) : undefined));
+        if (!valid()) return;
+        report('decoded');
+        window.requestAnimationFrame(() => {
+            if (valid() && drawable()) ready();
+        });
+    }, [ready, ticket, props.mode]);
 
     return <div data-folia-stage-preview="true" style={{contain:'layout paint',isolation:'isolate'}}
         className="relative h-full w-full overflow-hidden rounded-[28px] border border-white/10 bg-black/20">
@@ -74,7 +108,7 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
             <Sparkles size={13} /><span>{config.caption}</span>
         </div>
         <div className="absolute right-4 top-4 z-20 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs backdrop-blur-md" style={{color:'rgba(255,255,255,0.78)'}}>{config.label}</div>
-        <div className="absolute inset-0" ref={canvas}>
+        <div className="absolute inset-0" data-request={ticket} ref={canvas}>
             {(!rear || area) && <VisualizerRenderer {...props} key={props.mode}
                 sceneOwner={rear ? 'rear-editor' : 'stage-editor'} rearSafeArea={rear ? area : undefined}
                 currentTime={currentTime} currentLineIndex={currentLineIndex} lines={fixture.lines}

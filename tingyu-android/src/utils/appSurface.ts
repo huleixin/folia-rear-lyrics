@@ -13,4 +13,5 @@ export const isRemoteControlSurface = false;
 
 export const isRearLyricsSurface = typeof window !== 'undefined' && window.location.pathname === '/rear-lyrics.html';
 
-export const isMainAppSurface = typeof window !== 'undefined' && !isObsBrowserSourceSurface && !isRemoteControlSurface && !isRearLyricsSurface;
+export const isMainAppSurface = typeof window !== 'undefined' && !isObsBrowserSourceSurface && !isRemoteControlSurface && !isRearLyricsSurface
+    && window.location.pathname !== '/editor-stage.html';

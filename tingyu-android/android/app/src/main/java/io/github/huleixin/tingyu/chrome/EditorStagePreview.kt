@@ -28,6 +28,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 
+internal val LocalEditorStageSlot = staticCompositionLocalOf<@Composable (TySettingNode) -> Unit> {
+    { node -> EditorStagePreview(node) }
+}
+
 internal data class EditorFrameKey(val payload: String, val size: IntSize, val density: Int, val night: Int, val fontScale: Float) {
     val cacheable get() = size.width > 0 && size.height > 0 && size.width.toLong() * size.height <= 2_200_000 && payload.length <= 128_000
 }
@@ -61,19 +65,22 @@ internal fun EditorStagePreview(node: TySettingNode) {
             .getOrDefault(Color(0xff15231f))
     }
     var attempt by remember { mutableIntStateOf(0) }
+    val placeholder = remember(base) {
+        Brush.radialGradient(listOf(lerp(base, Color(0xff64748b), .42f), lerp(base, Color(0xff334155), .25f), base))
+    }
     Box(Modifier.fillMaxSize().background(base).onGloballyPositioned { coordinates ->
         size = coordinates.size
         val clip = coordinates.boundsInWindow().intersect(viewport.translate(origin?.invoke() ?: Offset.Zero))
         visible = clip.width > 0f && clip.height > 0f
     }) {
         key(attempt) {
-            EditorStageContent(frame, node.detail, base, active) { attempt++ }
+            EditorStageContent(frame, node.detail, placeholder, active) { attempt++ }
         }
     }
 }
 
 @Composable
-private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Color, active: Boolean, retry: () -> Unit) {
+private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush, active: Boolean, retry: () -> Unit) {
     val session = remember { EditorStageSession() }
     val layer = rememberGraphicsLayer()
     var mounted by remember { mutableStateOf(false) }
@@ -98,6 +105,13 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Color
         }
         withFrameNanos { }
         session.load()
+    }
+    LaunchedEffect(active,frame,drawn) {
+        if (active && !session.matches(drawn,frame.payload)) {
+            // Failure recovery only. Never force an unconfirmed frame onto the screen.
+            kotlinx.coroutines.delay(12000)
+            if (!session.matches(session.drawn,frame.payload)) session.timeout()
+        }
     }
     if (mounted && !session.gone) {
         Box(Modifier.fillMaxSize().drawWithContent {
@@ -144,7 +158,7 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Color
         if (frame.size != IntSize.Zero) session.mark("cover","cached" to (cached != null))
     }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (session.gone || session.failed) 1f else cover.value }
-        .background(base), contentAlignment = Alignment.Center) {
+        .background(base).then(if(session.failed || session.gone) Modifier.padding(top=38.dp) else Modifier), contentAlignment = Alignment.TopCenter) {
         cached?.let { Image(it,null,Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
         if (session.failed || session.gone) {
             Text("重新加载预览", Modifier.background(Color.Black.copy(alpha = .6f))

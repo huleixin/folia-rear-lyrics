@@ -144,6 +144,11 @@ internal fun SettingsFlowPage(
     }
     val density = LocalDensity.current
     val cutouts = remember(flow.key) { SettingsPreviewCutouts() }
+    // The semantic tree can replace entire keyed form branches on a mode change.
+    // Keep the AndroidView at page scope even when its layout slot changes.
+    val editor = remember(flow.key) {
+        androidx.compose.runtime.movableContentOf<TySettingNode> { node -> EditorStagePreview(node) }
+    }
     val live = LocalSettingsTraceIdentity.current.liveEnabled
     BoxWithConstraints(modifier) {
         val viewportWidth = constraints.maxWidth.toFloat()
@@ -175,6 +180,7 @@ internal fun SettingsFlowPage(
                 lightweight = true,
             ) {
                 CompositionLocalProvider(
+                    LocalEditorStageSlot provides editor,
                     LocalSettingsPreviewCutouts provides cutouts,
                     LocalSettingsPreviewViewport provides localViewport,
                     LocalSettingsPreviewOrigin provides readOrigin,

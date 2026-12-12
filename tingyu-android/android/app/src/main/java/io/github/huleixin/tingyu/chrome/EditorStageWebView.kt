@@ -124,6 +124,8 @@ internal class EditorStageSession {
             }
             view.webChromeClient = object: WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    if (trace && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                        mark("script-error","line" to message.lineNumber())
                     val line = message.message()
                     if (line.startsWith("TY.editor:") && web === view) signal(view,line.split(':'))
                     return true
@@ -149,6 +151,18 @@ internal class EditorStageSession {
         mark("send")
         // A single native-to-web command per accepted change. Never evaluate model text as code.
         view.evaluateJavascript("window.tyEditor($sent,JSON.parse(" + JSONObject.quote(requests.payload) + "))",null)
+        if (trace) {
+            val token = sent
+            view.postDelayed({
+                if (web === view && requests.accepts(token) && drawn != token) {
+                    view.evaluateJavascript("""(() => {
+                        const el=document.querySelector('[data-request]');
+                        return [document.visibilityState,document.fonts.status,innerWidth,innerHeight,
+                            el?.clientWidth,el?.clientHeight,el?.childElementCount,el?.querySelectorAll('canvas').length];
+                    })()""") { value -> mark("pending","geometry" to value.take(100)) }
+                }
+            },2000L)
+        }
     }
 
     private fun signal(view: WebView, parts: List<String>) {
@@ -163,7 +177,7 @@ internal class EditorStageSession {
         }
         if (!requests.accepts(token)) return
         when (event) {
-            "resources" -> mark("resources")
+            "resources", "committed", "layout", "fonts", "decoded" -> mark(event)
             "failed" -> { failed = true; mark("failed") }
             "ready" -> {
                 mark("ready")
@@ -173,6 +187,7 @@ internal class EditorStageSession {
                         fence?.afterDraw { success ->
                             if (requests.accepts(requestId) && web === view) {
                                 if (success) {
+                                    failed = false
                                     drawn = requestId
                                     mark("drawn")
                                 } else failed = true
@@ -181,6 +196,13 @@ internal class EditorStageSession {
                     }
                 })
             }
+        }
+    }
+
+    fun timeout() {
+        if (requests.running) {
+            failed = true
+            mark("timeout")
         }
     }
 

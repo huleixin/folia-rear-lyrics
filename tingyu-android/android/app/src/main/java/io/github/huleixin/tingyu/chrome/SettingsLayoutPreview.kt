@@ -24,7 +24,7 @@ internal fun SettingsLayoutPreview(node:TySettingNode,layout:SettingsLayoutNode,
     BoxWithConstraints(modifier.fillMaxWidth()){
     val height=when(layout.style.preview){"rear-stage"->maxWidth.value*596f/976f;"stage"->(screen*.32f).coerceIn(180f,300f);"theme"->(screen*.46f).coerceIn(300f,460f);"offset"->132f;else->240f}
     Box(Modifier.fillMaxWidth().height(height.dp).clip(RoundedCornerShape(28.dp))){
-        if (node.inputType == "editor-stage") EditorStagePreview(node)
+        if (node.inputType == "editor-stage") LocalEditorStageSlot.current(node)
         else SettingsPreview(node.copy(min=height),action)
         layout.children.forEach { child->controls[child.ref]?.let { control->
             val area=when(child.style.overlay){
