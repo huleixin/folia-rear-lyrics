@@ -1,16 +1,12 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { UnifiedSong } from '../../../types';
-import type { MediaId } from '../../../types/onlineMusic';
 import type { SearchArtistHit, SearchAlbumHit, SearchPlaylistHit, SearchSuggestion } from '../../../types/search';
 import type { SearchSource } from '../../../stores/useSearchNavigationStore';
 import type { ExploreCategory, ExploreKind } from '../../../stores/useSearchExploreStore';
 import { useSearchHistoryStore } from '../../../stores/useSearchHistoryStore';
 import { useNativePage } from '../../../hooks/useNativePage';
 import { NATIVE_FIRST, absolutePageImage } from '../../../services/nativePages';
-import { getProviderSongMetadata } from '../../../services/onlineMusic/songMetadata';
-import { canResolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
-import { isSongUnavailable } from '../../../services/onlineMusic/songAvailability';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { pageRowActions } from '../../../utils/nativePageActions';
 import type { NativePageModel, PageActions, PageItem, PageSection } from '../../../types/nativePages';
@@ -20,9 +16,9 @@ import { useSearchAuxiliaryKey } from './useSearchAuxiliaryKey';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { PlayerState } from '../../../types';
-import { groupMusicSources } from '../../../services/musicIdentity';
+import { groupMusicSources, type SongIdentityGroup } from '../../../services/musicIdentity';
 import { bestSearchMatch } from '../../../services/search/searchRanking';
-import { nativeSearchGroupItem, nativeSearchSongItem, searchDisplayPlaybackKey } from './nativeSearchSongs';
+import { nativeSearchGroupItem, searchDisplayPlaybackKey } from './nativeSearchSongs';
 import type { SourcePages } from '../../../services/search/aggregateSearch';
 import { searchSourceStatus } from './searchSourceStatus';
 
@@ -41,9 +37,8 @@ type Props = {
     close():void; change(text:string,composing:boolean):void; submit(text?:string):void; selectTab(tab:Tab):void;
     switchSource(source:SearchSource):void; sourceLabel(source:SearchSource):string; loadMore():void;
     loadExplore(kind:ExploreKind):void; openHit(kind:ExploreKind,hit:Hit):void;
-    openMenu?(song:UnifiedSong):void; play(song:UnifiedSong):void; enqueue(song:UnifiedSong):void;
-    openArtist(song:UnifiedSong,name:string,id?:MediaId,entityId?:string):void;
-    openAlbum(song:UnifiedSong,name:string,id?:MediaId,entityId?:string):void;
+    openMenu(song:UnifiedSong):void; play(song:UnifiedSong):void;
+    chooseSources(group:SongIdentityGroup<UnifiedSong>):void;
 };
 const EMPTY: string[]=[];
 export function useNativeSearchPage(p: Props) {
@@ -52,12 +47,10 @@ export function useNativeSearchPage(p: Props) {
     const pendingKey=usePlaybackStore(s=>s.pendingSongKey);
     const playing=usePlaybackStore(s=>s.playerState===PlayerState.PLAYING);
     const [offset,setOffset]=useState(0);
-    const [menu,setMenu]=useState<UnifiedSong|null>(null);
-    const [sourceGroupKey,setSourceGroupKey]=useState<string|null>(null);
     const groups=useMemo(()=>groupMusicSources(p.results),[p.results]);
     const best=useMemo(()=>bestSearchMatch(p.query,p.results,p.artists.items,p.albums.items,p.playlists.items),
         [p.query,p.results,p.artists.items,p.albums.items,p.playlists.items]);
-    const callbacks={play:p.play,menu:(song:UnifiedSong)=>{if(p.openMenu)p.openMenu(song);else setMenu(song)},label:p.sourceLabel};
+    const callbacks={play:p.play,menu:p.openMenu};
     const discoveryScope=useSearchAuxiliaryKey(p.source,'discovery');
     const [discoverySnapshot,setDiscoverySnapshot]=useState<{key:string;data:SearchDiscovery}|null>(null);
     const discovery=discoverySnapshot?.key===discoveryScope?discoverySnapshot.data:null;
@@ -65,7 +58,7 @@ export function useNativeSearchPage(p: Props) {
     const [retry,setRetry]=useState(0);
     const [hotExpanded,setHotExpanded]=useState(false);
     const terms=useSearchHistoryStore(s=>s.terms[p.source]??EMPTY);
-    useEffect(()=>{setOffset(0);setMenu(null);setSourceGroupKey(null)},[p.source,p.query,p.tab,p.active]);
+    useEffect(()=>{setOffset(0)},[p.source,p.query,p.tab,p.active]);
     useEffect(()=>{
         if(!NATIVE_FIRST||!p.active||p.query.trim())return;
         let alive=true;setDiscoverySnapshot(null);setDiscoveryError(false);setHotExpanded(false);
@@ -73,20 +66,16 @@ export function useNativeSearchPage(p: Props) {
             .then(value=>{if(alive)setDiscoverySnapshot({key:discoveryScope,data:value})}).catch(()=>{if(alive)setDiscoveryError(true)});
         return()=>{alive=false};
     },[p.source,p.active,p.query,retry,discoveryScope]);
-    useEffect(()=>{
-        if((!menu&&!sourceGroupKey)||!p.active)return;
-        const back=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setMenu(null);setSourceGroupKey(null)}};
-        window.addEventListener('keydown',back,true);return()=>window.removeEventListener('keydown',back,true);
-    },[menu,sourceGroupKey,p.active]);
     const actions:PageActions={close:p.close,change:event=>p.change(event.text??'',event.value===1),submit:event=>p.submit(event.text),
         range:event=>setOffset(Math.max(0,Math.floor((event.value??0)/100)*100)),
         retry:()=>p.submit(),more:p.loadMore,settings:()=>useSettingsModalStore.getState().openSettings('options','search'),
-        clearHistory:()=>p.clearHistory?.(),discoveryRetry:()=>setRetry(v=>v+1),back:()=>{setMenu(null);setSourceGroupKey(null)},hotExpand:()=>setHotExpanded(value=>!value)};
+        clearHistory:()=>p.clearHistory?.(),discoveryRetry:()=>setRetry(v=>v+1),hotExpand:()=>setHotExpanded(value=>!value)};
     const sections:PageSection[]=[{id:'query',layout:'input',value:p.query,placeholder:t('search.placeholder'),action:'change',submit:'submit'},
         {id:'sources',title:t('mobileLibrary.sources'),layout:'chips',items:p.sources.map(source=>{
             actions[`source:${source}`]=()=>p.switchSource(source);
             return{id:source,title:p.sourceLabel(source),action:`source:${source}`,selected:source===p.source};
         })}];
+    if(p.source==='appleMusic')sections.push({id:'appleMusicPlaybackInfo',layout:'message',text:'Apple Music 曲库搜索，播放时自动匹配其他来源。'});
     const words=(id:string,title:string,words:string[],history=false)=>{
         if(!words.length)return;
         sections.push({id,title,layout:history?'rows':'chips',more:history?'clearHistory':undefined,moreLabel:history?t('mobileEnhancements.clearHistory'):undefined,
@@ -132,7 +121,7 @@ export function useNativeSearchPage(p: Props) {
                 let item:PageItem;
                 if(best.kind==='song'){
                     const group=groups.find(group=>group.sources.includes(best.song))!;
-                    item=nativeSearchGroupItem(group,actions,callbacks,setSourceGroupKey,t);
+                    item=nativeSearchGroupItem(group,actions,callbacks,p.chooseSources,t,p.source==='aggregate');
                 }else{
                     const match=best, key=`best:${match.kind}:${match.hit.providerId}:${match.hit.id}`;
                     actions[key]=()=>p.openHit(match.kind,match.hit);
@@ -149,8 +138,9 @@ export function useNativeSearchPage(p: Props) {
                     activeKey:searchDisplayPlaybackKey(groups,activeKey),playing,pendingKey:searchDisplayPlaybackKey(groups,pendingKey),
                     busy:p.searching||p.loadingMore,more:p.error?'retry':p.tab==='overview'?(groups.length>3||p.hasMore?'allSongs':undefined):p.hasMore?'more':undefined,
                     moreLabel:t(p.error?'search.retry':p.tab==='overview'?'search.seeAll':'home.loadMore'),
-                    items:songs.slice(start,start+100).map(group=>nativeSearchGroupItem(group,actions,callbacks,setSourceGroupKey,t))});
-                if(!p.searching&&!p.results.length)sections.push({id:'songsEmpty',layout:'message',text:t(p.error?'search.error':'home.noResults')});
+                    items:songs.slice(start,start+100).map(group=>nativeSearchGroupItem(group,actions,callbacks,p.chooseSources,t,p.source==='aggregate'))});
+                if(!p.searching&&!p.results.length)sections.push({id:'songsEmpty',layout:'message',text:t(p.error?'search.error':'home.noResults'),
+                    action:p.error?'retry':undefined});
             }
             for(const kind of ['artist','album','playlist'] as const) {
                 if(p.tab!==kind&&p.tab!=='overview'||!p.tabs.includes(kind))continue;
@@ -173,26 +163,7 @@ export function useNativeSearchPage(p: Props) {
     }
     // Input, suggestions and results are updates to one editable screen. A new
     // route key disposes BasicTextField and its IME composition after the first key.
-    let model:NativePageModel={key:`search:${p.source}`,title:t('search.title','搜索'),trailing:'settings',trailingLabel:t('searchSettings.title'),trailingIcon:'sliders-horizontal',bottomClearance:122,sections};
-    const sourceGroup=groups.find(group=>group.key===sourceGroupKey);
-    if(sourceGroup){
-        model={key:`search:sources:${sourceGroup.key}`,title:t('search.choosePlaybackSource'),leading:'back',bottomClearance:122,
-            sections:[{id:'sourceChoices',layout:'rows',items:sourceGroup.sources.map(song=>nativeSearchSongItem(song,actions,{...callbacks,
-                play:song=>{setSourceGroupKey(null);p.play(song)},menu:song=>{setSourceGroupKey(null);callbacks.menu(song)}},t))},
-                {id:'identityEvidence',layout:'message',text:t(sourceGroup.evidence==='metadata'?'search.metadataMatchNote':'search.catalogMatchNote')}]};
-    }
-    if(menu) {
-        const song=menu,meta=getProviderSongMetadata(song),items:PageItem[]=[];
-        const add=(id:string,title:string,callback:()=>void,disabled=false)=>{items.push({id,title,action:id,disabled});actions[id]=()=>{setMenu(null);callback()}};
-        add('menuPlay',t('search.playTrack'),()=>p.play(song),isSongUnavailable(song));
-        add('menuQueue',t('navidrome.addToQueue'),()=>p.enqueue(song),isSongUnavailable(song));
-        meta.artists.filter(a=>song.isLocal?a.entityId:song.isNavidrome?song.navidromeData?.artistId:canResolveSongCatalogRef(song,'artist',a)).forEach((a,index)=>
-            add(`menuArtist:${index}`,`${t('search.tabArtist')} · ${a.name}`,()=>p.openArtist(song,a.name,a.id,a.entityId)));
-        const album=meta.album;
-        if(album?.name&&(song.isLocal?album.entityId:song.isNavidrome?song.navidromeData?.albumId:canResolveSongCatalogRef(song,'album',album)))
-            add('menuAlbum',`${t('search.tabAlbum')} · ${album.name}`,()=>p.openAlbum(song,album.name,album.id,album.entityId));
-        model={key:`search:menu:${getPlaybackSongKey(song)}`,title:song.name,leading:'back',sections:[{id:'songActions',layout:'rows',items}],bottomClearance:122};
-    }
+    const model:NativePageModel={key:`search:${p.source}`,title:t('search.title','搜索'),trailing:'settings',trailingLabel:t('searchSettings.title'),trailingIcon:'sliders-horizontal',bottomClearance:122,sections};
     const dispatch=pageRowActions(actions,()=>undefined);
     return useNativePage(p.root,'search',p.active,model,dispatch);
 }

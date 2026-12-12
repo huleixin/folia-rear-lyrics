@@ -4,7 +4,8 @@ import type { NativePageModel } from '../types/nativePages';
 import type { NativeSettingsFlow } from '../types/nativeSettingsDocument';
 import { useStableNativeData } from './useStableNativeData';
 import { NATIVE_FIRST } from '../services/nativePages';
-import { nativeCoverThumbnail, peekNativeCoverThumbnail } from '../services/nativeCoverThumbnail';
+import { nativeCoverThumbnail, peekNativeCoverThumbnail, prewarmNativeOriginalArtwork, peekNativeOriginalArtwork } from '../services/nativeCoverThumbnail';
+import { getDevicePerformanceTier } from '../utils/stageQualityRuntime';
 // src/hooks/useNativePageImages.ts
 const flowImages=(flow:NativeSettingsFlow|undefined):string[]=>flow
     ?[...flow.nodes.filter(node=>node.kind==='image').map(node=>node.value??''),...flowImages(flow.modal)]:[];
@@ -21,24 +22,41 @@ export function useNativePageImages(model:NativePageModel|null,active:boolean):N
     const [images,setImages]=useState<Record<string,string>>({});
     // model 为 null 表示「数据未就绪、暂不发包」：url 收集与最终替换都安全空过，
     // hook 顺序不能变（model 会在水合完成后 null→非 null 翻转）。
-    const urls=useStableNativeData(useMemo(()=>model?[...new Set([...model.sections.flatMap(section=>section.items??[]).map(item=>item.image),
-        ...(model.document?.paints.map(paint=>paint.image)??[]),...flowImages(model.document?.flow)].filter(isWebManagedArtwork))]:[], [model]));
+    const targets=useStableNativeData(useMemo(()=>{
+        if(!model)return {} as Record<string,number>;
+        const result:Record<string,number>={};
+        const add=(url:string|undefined,size:number)=>{if(isWebManagedArtwork(url))result[url]=Math.max(size,result[url]??0);};
+        const pixels=(typeof window==='undefined'?390:window.innerWidth)*.29*(typeof window==='undefined'?1:window.devicePixelRatio||1);
+        const cardSize=pixels>500?600:pixels>300?500:300;
+        for(const section of model.sections){
+            for(const item of section.items??[])add(item.image,section.layout==='rows'?160:cardSize);
+            // Only the single actual detail header requests original bytes; no whole-page/queue high staging.
+            add(section.image,800);add(section.creatorImage,300);
+        }
+        for(const url of [...(model.document?.paints.map(paint=>paint.image)??[]),...flowImages(model.document?.flow)])add(url,96);
+        return result;
+    },[model]));
+    const urls=useStableNativeData(useMemo(()=>Object.keys(targets),[targets]));
+    const peek=(url:string)=>targets[url]===800?peekNativeOriginalArtwork(url)||peekNativeCoverThumbnail(url,600):peekNativeCoverThumbnail(url,targets[url]??96);
     useEffect(()=>{
         if(!NATIVE_FIRST||!active)return;
         const list=urls;if(!list.length)return;
+        if(list.every(url=>Boolean(peek(url))))return;
         navigationMark('native-thumbnail-batch-start');const started=performance.timeOrigin+performance.now();
         let alive=true,timer=0;const resolved:Record<string,string>={};
         const failed=new Set<string>();
         const publish=()=>{timer=0;if(alive)setImages({...resolved})};
-        // 单批处理：并发 4，按模型顺序（即可见顺序）推进；失败项记入 failed，不发布空串。
+        // Work follows model order. The shared device tier limits speculative list decoding.
         const process=(batch:string[]):Promise<void>=>{
             let index=0;
-            const worker=async()=>{while(alive&&index<batch.length){const url=batch[index++];const value=await nativeCoverThumbnail(url);
+            const tier=getDevicePerformanceTier();
+            const slots=tier==='low'?1:tier==='balanced'?2:4;
+            const worker=async()=>{while(alive&&index<batch.length){const url=batch[index++];const size=targets[url]??96;const value=peek(url)||(size===800?await prewarmNativeOriginalArtwork(url)||await nativeCoverThumbnail(url,600):await nativeCoverThumbnail(url,size));
                 if(value)resolved[url]=value;else failed.add(url);
                 // Coalesce arrivals without making a fast cover wait for every slow cover in the page.
                 if(alive&&!timer)timer=window.setTimeout(publish,48);
             }};
-            return Promise.all(Array.from({length:Math.min(4,batch.length)},worker)).then(()=>{});
+            return Promise.all(Array.from({length:Math.min(slots,batch.length)},worker)).then(()=>{});
         };
         void process(list).then(()=>{navigationMark('native-thumbnail-batch-end',started);clearTimeout(timer);publish()});
         // 封面失败自动恢复（2026-11-06 首页封面专项）：冷启动 Service Worker 未认领页面或
@@ -57,11 +75,11 @@ export function useNativePageImages(model:NativePageModel|null,active:boolean):N
         if(typeof window!=='undefined')window.addEventListener('folia-local-music-updated',retry);
         return()=>{alive=false;clearTimeout(timer);container?.removeEventListener?.('controllerchange',retry);
             if(typeof window!=='undefined')window.removeEventListener('folia-local-music-updated',retry);};
-    },[urls,active]);
+    },[urls,targets,active]);
     return useMemo(()=>{if(!model)return model;if(!urls.length)return model;
-    const image=(url:string)=>images[url]||peekNativeCoverThumbnail(url)||'';
+    const image=(url:string)=>peek(url)||images[url]||'';
     return {...model,document:model.document?{...model.document,flow:mapFlowImages(model.document.flow,image),paints:model.document.paints.map(paint=>isWebManagedArtwork(paint.image)?{...paint,image:image(paint.image)}:paint)}:undefined,
-        sections:model.sections.map(section=>({...section,items:section.items?.map(item=>
+        sections:model.sections.map(section=>({...section,image:isWebManagedArtwork(section.image)?image(section.image):section.image,creatorImage:isWebManagedArtwork(section.creatorImage)?image(section.creatorImage):section.creatorImage,items:section.items?.map(item=>
         isWebManagedArtwork(item.image)?{...item,image:image(item.image)}:item)}))};
-    },[model,images,urls]);
+    },[model,images,urls,targets]);
 }

@@ -1,4 +1,4 @@
-import {useMediaQuery} from './hooks/useMediaQuery';
+import { useDiscoveryRoaming } from './services/discovery/roaming';
 import { consumeRecoveryPresentation } from './services/androidSessionRecovery';
 import { usePlaybackSessionPersistence } from './hooks/usePlaybackSessionPersistence';
 import { usePlaybackDeck } from './hooks/usePlaybackDeck';
@@ -10,6 +10,7 @@ import { ChevronLeft } from 'lucide-react';
 import { loadCachedOrFetchCover } from './services/coverCache';
 import VisualizerRenderer from './components/visualizer/VisualizerRenderer';
 import CommandPalette from './components/command-palette/CommandPalette';
+import SongOperationsHost, { openSongOperations } from './components/app/SongOperationsHost';
 import AddToPlaylistHost from './components/app/AddToPlaylistHost';
 import { useCommandPalette } from './components/command-palette/useCommandPalette';
 import { useCommandPaletteContext } from './hooks/useCommandPaletteContext';
@@ -43,6 +44,7 @@ import { buildDebugSnapshot } from './components/app/presentation/buildDebugSnap
 import { buildHomeSurfacePresentation } from './components/app/presentation/buildHomeSurfacePresentation';
 import { useMainStageActive } from './hooks/useStageActivity';
 import { shouldMountPlayerVisualizer } from './components/app/presentation/playerVisualizerMount';
+import { useLyricStageStartup } from './hooks/useLyricStageStartup';
 import { resolveWallHandoffPresentation } from './components/app/presentation/wallHandoffPresentation';
 import { useWallHandoffDirector } from './components/app/presentation/wallHandoffDirector';
 import WallToolsDockHost from './components/wall/WallToolsDock';
@@ -55,6 +57,7 @@ import { useLyricWordSegmentation } from './hooks/useLyricWordSegmentation';
 import { useIcuFoliaSegmentation } from './hooks/useIcuFoliaSegmentation';
 import { createOnlineRecoveryController } from './components/app/playback/createOnlineRecoveryController';
 import { handleOnlineMediaFailure } from './components/app/playback/handleOnlineMediaFailure';
+import { loadOnlineSongLyrics } from './services/onlinePlayback';
 import { persistPlaybackCache } from './components/app/playback/persistPlaybackCache';
 import { useAppOverlaysModel } from './components/app/overlays/useAppOverlaysModel';
 import { resolveNextUpTrack } from './components/app/overlays/now-playing-toast/resolveNextUpTrack';
@@ -139,7 +142,7 @@ import { useOnlineProviderAccountStore } from './stores/useOnlineProviderAccount
 import { useShallow } from 'zustand/react/shallow';
 import { clampMediaVolume, toSafeRemoteUrl } from './utils/appPlaybackHelpers';
 import { shownLoopMode } from './utils/loopMode';
-import { getSizedCoverUrl } from './utils/coverUrl';
+import { coverForScene } from './utils/coverUrl';
 import { prewarmCoverImage } from './utils/coverPrewarm';
 import { resolvePlaybackNeighbors } from './utils/playbackNeighbors';
 import { getOnlineProviderIdForSong, getPlaybackSongKey, isLocalPlaybackSong, isNavidromePlaybackSong, isStagePlaybackSong } from './utils/appPlaybackGuards';
@@ -551,7 +554,8 @@ export default function App() {
     // control below keeps editing the per-song value alone.
     const effectiveLyricTimelineOffsetMs = lyricTimelineOffsetMs + globalLyricTimelineOffsetMs;
 
-    const effectiveLoopMode: StageLoopMode = shownLoopMode(loopMode, isFmMode);
+    const discoveryRoaming = useDiscoveryRoaming(state => state.active);
+    const effectiveLoopMode: StageLoopMode = discoveryRoaming ? 'off' : shownLoopMode(loopMode, isFmMode);
 
     const getTargetPlaybackVolume = useCallback(() => (isMuted ? 0 : volume), [isMuted, volume]);
 
@@ -632,7 +636,39 @@ export default function App() {
         playQueue,
         onlineAudioUrlTtlMs: ONLINE_AUDIO_URL_TTL_MS,
         onlineAudioUrlRefreshBufferMs: ONLINE_AUDIO_URL_REFRESH_BUFFER_MS,
-    }), [audioQuality, audioSrc, audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, currentSong, currentSongRef, lastAudioRecoverySourceRef, onlinePlaybackRecoveryRef, pendingResumeTimeRef, persistLastPlaybackCache, playQueue, playbackGenerationRef, setAudioSrc, setCurrentSong, setPlayQueue, shouldAutoPlay]);
+        onPositionApplied: seconds => {
+            currentTime.set(seconds);
+        },
+        onSourceSwitched: ({ song, playbackCandidate, resetReason }) => {
+            const state = usePlaybackStore.getState();
+            if (
+                playbackCandidate
+                && !song.album?.coverUrl
+                && !state.cachedCoverUrl
+                && playbackCandidate.album?.coverUrl
+            ) {
+                setCachedCoverUrl(playbackCandidate.album.coverUrl);
+            }
+            const hasUsableLyrics = Boolean(state.lyrics?.lines?.length);
+            if (playbackCandidate && (resetReason !== null || !hasUsableLyrics)) {
+                const songKey = getPlaybackSongKey(song);
+                const generation = playbackGenerationRef.current;
+                const isCurrent = () => currentSongRef.current === songKey && playbackGenerationRef.current === generation;
+                void loadOnlineSongLyrics(playbackCandidate, null, undefined, {
+                    isCurrent,
+                    onLyrics: nextLyrics => {
+                        if (isCurrent() && nextLyrics?.lines?.length) {
+                            setLyricsStable(nextLyrics);
+                        }
+                    },
+                    onPureMusicChange: () => {},
+                    onStateChange: () => {},
+                    onAutoMatchStart: () => {},
+                    onDone: () => {},
+                }).catch(() => {});
+            }
+        },
+    }), [audioQuality, audioSrc, audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, currentSong, currentSongRef, currentTime, lastAudioRecoverySourceRef, onlinePlaybackRecoveryRef, pendingResumeTimeRef, persistLastPlaybackCache, playQueue, playbackGenerationRef, setAudioSrc, setCachedCoverUrl, setLyricsStable, shouldAutoPlay]);
 
     useAudioQualitySwitch(recoverOnlinePlaybackSource);
 
@@ -646,8 +682,8 @@ export default function App() {
     // 换歌时预解码要显示的封面：512 就是各处以 getSizedCoverUrl(coverUrl, 512) 显示的那张，
     // 「点开专辑封面卡一下」的解码 + 首次纹理上传代价因此落在换歌这一刻，而不是用户点开那一帧。
     useEffect(() => {
-        prewarmCoverImage(getSizedCoverUrl(coverUrl, 512));
-    }, [coverUrl]);
+        prewarmCoverImage(coverForScene(getSongCoverUrl(currentSong)||coverUrl,'mini'));
+    }, [coverUrl,currentSong]);
 
     // Theme Controller
     // manages current theme, daylight mode, and related actions like generating AI themes 
@@ -657,7 +693,7 @@ export default function App() {
         daylightTheme: DAYLIGHT_THEME,
         isDaylight,
         setDaylightPreference,
-        coverUrl,
+        coverUrl:coverForScene(getSongCoverUrl(currentSong)||coverUrl,'palette')||null,
         t,
     });
     const {
@@ -1526,6 +1562,12 @@ export default function App() {
         activeDeck: automix.activeDeck,
     });
 
+    const mediaSessionPrevTrack = useCallback(() => {
+        handlePrevTrack({ shouldNavigateToPlayer: false });
+    }, [handlePrevTrack]);
+    const mediaSessionNextTrack = useCallback(() => (
+        handleNextTrack({ shouldNavigateToPlayer: false })
+    ), [handleNextTrack]);
     const {
         mediaSessionPlayRef,
         mediaSessionPauseRef,
@@ -1533,7 +1575,12 @@ export default function App() {
         mediaSessionNextRef,
         taskbarHasTrackRef,
         taskbarPlayerStateRef,
-    } = useTransportCommandRefs({ resumePlayback, pausePlayback, handlePrevTrack, handleNextTrack });
+    } = useTransportCommandRefs({
+        resumePlayback,
+        pausePlayback,
+        handlePrevTrack: mediaSessionPrevTrack,
+        handleNextTrack: mediaSessionNextTrack,
+    });
 
     useMediaSessionBridge({
         audioRef,
@@ -1670,8 +1717,8 @@ export default function App() {
         play: resumePlayback,
         pause: pausePlayback,
         toggle: () => togglePlay(),
-        next: () => { void handleNextTrack(); },
-        previous: () => { void handlePrevTrack(); },
+        next: () => { void handleNextTrack({ shouldNavigateToPlayer: false }); },
+        previous: () => { void handlePrevTrack({ shouldNavigateToPlayer: false }); },
         seek: position => {
             if (seekDuringTransitionRef.current(position)) return;
             if (audioRef.current) { audioRef.current.currentTime = position; currentTime.set(position); }
@@ -2305,6 +2352,7 @@ export default function App() {
         playSong,
         navigateToPlayer,
         onCloseSearch: closeSearchView,
+        onNavigateHome: navigateToHome,
         navigateToLattice,
         togglePlayback: togglePlay,
         nextTrack: () => { void handleNextTrack({ shouldNavigateToPlayer: false }); },
@@ -2445,6 +2493,7 @@ export default function App() {
         get playQueue() { return nativeQueueHandlersRef.current.playQueue; },
         onPlaySong: (song, queue) => nativeQueueHandlersRef.current.onPlaySong(song, queue),
         onRemoveSong: index => nativeQueueHandlersRef.current.onRemoveSong(index),
+        onSongOperations: (song, remove) => { openSongOperations(song, useAppViewStore.getState().view === 'player' ? 'player' : 'home', remove); },
         onMoveSongToNext: index => nativeQueueHandlersRef.current.onMoveSongToNext(index),
         onMoveSongToEnd: index => nativeQueueHandlersRef.current.onMoveSongToEnd(index),
         onMoveSong: (from, to) => nativeQueueHandlersRef.current.onMoveSong?.(from, to),
@@ -2504,6 +2553,7 @@ export default function App() {
     const playerViewMode = usePlayerViewModeStore(state => state.mode);
     const playerViewDetour = usePlayerViewModeStore(state => state.detour);
     const playerStageTransition = usePlayerViewModeStore(state => state.stageTransition);
+    const playerStagePreparing = usePlayerViewModeStore(state => state.preparingStage);
     const minimalStageActive = playerViewMode === 'minimal' && !playerViewDetour;
 
     // 进入舞台先让控制栏可见：原版规则是"出现 → 3 秒自动隐藏 → 点空白唤出"。
@@ -2627,8 +2677,7 @@ export default function App() {
     const wallHandoffSession = useWallHandoffStore(state => state.session);
     const wallHandoff = resolveWallHandoffPresentation(wallHandoffSession);
 
-    const padControlsWindow=useMediaQuery('(min-width:840px)');
-    const keepNativeControlsMounted=PREHIDE_COMPOSE_CHROME&&padControlsWindow&&isSettingsModalOpen;
+    const keepNativeControlsMounted=PREHIDE_COMPOSE_CHROME&&isSettingsModalOpen;
     const { shouldKeepHomeMounted, shouldShowHomeSurface, shouldRevealHomeSurface } = buildHomeSurfacePresentation({
         keepNativeControlsMounted,
         currentView,
@@ -2652,6 +2701,7 @@ export default function App() {
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const mainStageActive = useMainStageActive();
     const nativeStagePresentation = useNativeStagePresentation(currentView === 'player' && (!PREHIDE_COMPOSE_CHROME || !isSettingsModalOpen), mainStageActive, visualizerRendererModel);
+    const stageStartup = useLyricStageStartup(visualizerRendererModel.mode);
     // The minimal stage replaces the visualizer on the player surface: leaving the renderer unmounted
     // is what keeps the mode cheap — its GPU scenes and shaders are not merely hidden, they are gone.
     // Everything else about the pipeline (deck, clock, lyrics, MediaSession) is untouched.
@@ -2948,6 +2998,7 @@ export default function App() {
                         audioElement, failedSrc, song: currentSong, recoverOnlinePlaybackSource, skipAfterPlaybackFailure,
                         playbackGeneration: playbackGenerationRef.current,
                         autoplay: (!audioElement.paused && !audioElement.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                        setStatusMsg,
                     });
                     return;
                 }
@@ -3030,13 +3081,13 @@ export default function App() {
                 className={`absolute inset-0 z-0${shouldHidePlayerCursor ? ' cursor-auto-hidden' : ''}`}
                 data-testid="player-visual-surface"
                 data-stage-detour={playerViewDetour || stageHeldForExit || undefined}
-                data-stage-motion={playerStageTransition === 'idle' ? undefined : playerStageTransition}
+                data-stage-motion={playerStagePreparing || playerStageTransition === 'idle' ? undefined : playerStageTransition}
                 data-library-backdrop-blur={blursVisualizerBackdrop || undefined}
                 style={{...visualizerBackdropStyle(blursVisualizerBackdrop),...(PREHIDE_COMPOSE_CHROME && currentView !== 'player' ? {visibility:'hidden',pointerEvents:'none'} : {})}}
                 onClick={handleContainerClick}
             >
                 <PlayerBottomBarLayoutContext.Provider value={currentView === 'player'}>
-                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : visualizerRendererModel)} />}
+                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : visualizerRendererModel)} {...stageStartup} />}
                 </PlayerBottomBarLayoutContext.Provider>
             </div>
 
@@ -3088,6 +3139,7 @@ export default function App() {
 
             {/* Mounted here rather than inside the panel that used to own it: the picker answers a
                 question about the current song, and a shortcut has to reach it with the panel shut. */}
+            <SongOperationsHost onEnqueue={addOnlineSongToQueue} onOpen={navigateToCollection} />
             <AddToPlaylistHost
                 isDaylight={isDaylight}
                 localPlaylists={localPlaylists}

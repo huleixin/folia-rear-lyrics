@@ -6,39 +6,150 @@ import { isAndroidNativeRuntime } from '../utils/platform';
 export type NavigationSample = { phase: string; at: number; elapsedMs?: number; gestureId?: number; detail?: Record<string,unknown> };
 let enabled = false;
 try { enabled = localStorage.getItem('tingyu_navigation_diagnostics') === '1'; } catch { /* Storage unavailable. */ }
+let recording = enabled;
+const sessionLimit = 30 * 60_000;
+let sessionStartedAt = performance.now();
+let sessionEndsAt = sessionStartedAt + sessionLimit;
+let surface = 'launch';
+let hostVisible = true;
+type ShellPhases = {receivedMonotonicMs?:number; parseMs?:number; mainQueueMs?:number; hostUntilAckMs?:number};
+type ShellTrace = {correlationId:string; surface:string; renderer:string; trace:ShellPhases|void; superseded:boolean; preparationMs?:number};
+type ClockAnchor = {webMonotonicMs:number; nativeMonotonicMs:number; uncertaintyMs:number};
+let clockAnchor: ClockAnchor | undefined;
+type WebSample = {kind:string; surface:string; atMs:number; durationMs:number; shell?:ShellTrace};
+const webSamples: WebSample[] = [];
+const routes: { atMs:number; surface:string }[] = [{atMs:0,surface}];
+const interactions = new Map<number, WebSample>();
+const webTotals = new Map<string,{count:number; totalMs:number; maxMs:number}>();
+const webWork: WebSample[] = [];
+let webSamplesSeen = 0;
+let webTypes: string[] = [];
 const samples: NavigationSample[] = [];
 let observer: PerformanceObserver | undefined, stopTimer: ReturnType<typeof setTimeout> | undefined;
 const now = () => performance.timeOrigin + performance.now();
 function add(sample: NavigationSample) {
-    if (!enabled || !/^[a-z0-9:-]{1,80}$/.test(sample.phase)) return;
+    if (!navigationDiagnosticsEnabled() || !/^[a-z0-9:-]{1,80}$/.test(sample.phase)) return;
     if (samples.length >= 256) samples.splice(128, 1);
     samples.push(sample);
 }
-export function navigationMark(phase: string, startedAt?: number, gestureId?: number) {
+export function navigationMark(phase: string, startedAt?: number, gestureId?: number, shell?:ShellTrace) {
     if (!enabled) return;
-    add({ phase, at: now(), gestureId, elapsedMs: startedAt === undefined ? undefined : Math.max(0, now() - startedAt) });
+    const at = now();
+    const elapsedMs = startedAt === undefined ? undefined : Math.max(0, at - startedAt);
+    const startedMonotonicMs = startedAt === undefined ? undefined : startedAt - performance.timeOrigin;
+    if (shell && (startedMonotonicMs === undefined || startedMonotonicMs < sessionStartedAt)) return;
+    add({ phase, at, gestureId, elapsedMs });
+    if ((phase === 'shell-bridge-round-trip' || phase === 'page-bridge-round-trip') && elapsedMs !== undefined) {
+        recordPerformanceWork(phase,elapsedMs,shell);
+    }
 }
 export function navigationTimingSnapshot() { return samples.slice(); }
 export function navigationDetail(phase:string,detail:Record<string,unknown>){add({phase,at:now(),detail});}
-export function navigationDiagnosticsEnabled() { return enabled; }
+export function navigationDiagnosticsEnabled() { return recording && performance.now() < sessionEndsAt; }
+export const getNavigationPerformanceSurface = () => surface;
+export function recordPerformanceWork(phase:'shell-bridge-round-trip'|'page-bridge-round-trip'|'settings-semantic-capture'|'cache-usage-scan', durationMs:number, shell?:ShellTrace) {
+    if (!navigationDiagnosticsEnabled() || durationMs < 8 || !Number.isFinite(durationMs)) return;
+    if (webWork.length >= 96) webWork.shift();
+    webWork.push({kind:phase,surface:shell?.surface??surface,atMs:performance.now()-durationMs,durationMs,shell});
+}
+export function navigationSurface(id: string) {
+    if (surface === id) return;
+    surface = id;
+    if (!navigationDiagnosticsEnabled()) return;
+    if (routes.length === 256) routes.shift();
+    routes.push({ atMs:performance.now(), surface });
+}
+function captureWebEntry(entry: PerformanceEntry) {
+    let index = routes.length - 1;
+    while (index >= 0 && routes[index].atMs > entry.startTime) index--;
+    const owner = routes[index]?.surface ?? 'unattributed';
+    const atMs = entry.startTime;
+    const durationMs = entry.duration;
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    if (entry.entryType === 'event') {
+        const id = (entry as PerformanceEntry & {interactionId?:number}).interactionId;
+        if (!id) return; // Timing entries without an interaction ID cannot be counted as unique gestures.
+        const prior = interactions.get(id);
+        if (prior) {
+            if (atMs < prior.atMs) Object.assign(prior, { atMs, surface:owner });
+            prior.durationMs = Math.max(prior.durationMs, durationMs);
+        } else {
+            if (interactions.size === 256) interactions.delete(interactions.keys().next().value!);
+            interactions.set(id,{kind:'interaction',surface:owner,atMs,durationMs});
+        }
+        return;
+    }
+    if (entry.entryType !== 'longtask') return;
+    const key = webTotals.has(owner) || webTotals.size < 127 ? owner : 'other';
+    const aggregate = webTotals.get(key) ?? {count:0,totalMs:0,maxMs:0};
+    aggregate.count++; aggregate.totalMs += durationMs; aggregate.maxMs = Math.max(aggregate.maxMs, durationMs);
+    webTotals.set(key,aggregate);
+    webSamplesSeen++;
+    if (webSamples.length >= 256) webSamples.shift();
+    webSamples.push({kind:'longtask',surface:owner,atMs,durationMs});
+    add({phase:'js-long-task',at:performance.timeOrigin + atMs,elapsedMs:durationMs});
+}
 function sampling() {
     observer?.disconnect(); observer = undefined; clearTimeout(stopTimer);
-    const remaining = 60000, startedAt=performance.now();
-    if (!enabled || remaining <= 0 || typeof PerformanceObserver === 'undefined') return;
+    const startedAt=performance.now(), remaining = sessionEndsAt - startedAt;
+    if (!navigationDiagnosticsEnabled() || !hostVisible || document.hidden || typeof PerformanceObserver === 'undefined') return;
     try {
         observer = new PerformanceObserver(list => {
-            for (const entry of list.getEntries()) if (entry.startTime >= startedAt)
-                add({ phase: 'js-long-task', at: performance.timeOrigin + entry.startTime, elapsedMs: entry.duration });
+            for (const entry of list.getEntries()) {
+                if (entry.startTime < startedAt || !navigationDiagnosticsEnabled() || !hostVisible || document.hidden) continue;
+                captureWebEntry(entry);
+            }
         });
-        observer.observe({ type: 'longtask', buffered: true });
-        stopTimer = setTimeout(() => { observer?.disconnect(); observer = undefined; }, remaining);
+        webTypes = [];
+        for (const type of ['longtask', 'event']) {
+            if (!PerformanceObserver.supportedEntryTypes?.includes(type)) continue;
+            observer.observe({ type, ...(type === 'event' ? { durationThreshold: 24 } : {}) });
+            webTypes.push(type);
+        }
+        stopTimer = setTimeout(() => { recording=false; observer?.disconnect(); observer = undefined; }, remaining);
     } catch { /* Unsupported WebView entry type. */ }
 }
 export async function setNavigationDiagnostics(value: boolean) {
     if (isAndroidNativeRuntime()) await chromeNative.navigationDiagnostics({ enabled: value });
     localStorage.setItem('tingyu_navigation_diagnostics', value ? '1' : '0');
-    enabled = value; if (!value) samples.length = 0;
-    sampling(); navigationMark('diagnostics-enabled-next-cold-start');
+    enabled = value;
+    if (!value) recording = false;
+    sampling();
+}
+export async function updatePerformanceRecording(command?: 'start'|'stop'|'clear') {
+    const before = performance.now();
+    const native = await chromeNative.navigationDiagnostics({ command });
+    const after = performance.now();
+    enabled = native.enabled;
+    if (command === 'start' || command === 'clear') {
+        samples.length = 0;
+        webSamples.length = 0;
+        webSamplesSeen = 0;
+        webWork.length = 0;
+        interactions.clear();
+        webTotals.clear();
+        routes.splice(0,routes.length,{atMs:after,surface});
+        sessionStartedAt = after;
+        sessionEndsAt = after + sessionLimit;
+        clockAnchor = undefined;
+    }
+    if (typeof native.nativeMonotonicMs === 'number' && Number.isFinite(native.nativeMonotonicMs)) {
+        const uncertaintyMs = (after-before)/2;
+        if (!clockAnchor || uncertaintyMs < clockAnchor.uncertaintyMs) {
+            clockAnchor = {webMonotonicMs:(before+after)/2,nativeMonotonicMs:native.nativeMonotonicMs,uncertaintyMs};
+        }
+    }
+    if (command || recording !== Boolean(native.recording)) {
+        recording = Boolean(native.recording);
+        sampling();
+    }
+    return native;
+}
+export function webPerformanceSnapshot() {
+    return { supportedEntries:[...webTypes], longTaskCount:webSamplesSeen, longTasksBySurface:Object.fromEntries(webTotals),
+        samples:[...webSamples], recentInteractions:[...interactions.values()],
+        recentWork:[...webWork], clockAnchor:clockAnchor??null,
+        scope:'WebView long tasks and unique interaction IDs. Recent events bounded separately from session totals.' };
 }
 export async function navigationDiagnosticLines(): Promise<string[]> {
     const before = now();
@@ -61,11 +172,18 @@ export async function navigationDiagnosticLines(): Promise<string[]> {
         `  first touch received -> same-gesture business callback: ${gap(touch,business)}`,
  `  enabled: js=${enabled} native=${native?.enabled ?? 'unavailable'}`,
         `  originEpochMs=${origin.toFixed(1)} nativeMinusJsMs=${offset.toFixed(1)} alignmentUncertaintyMs<=${((after-before)/2).toFixed(1)}`,
-        '  sampling: 60 seconds after startup/enabling; first 128 + recent 128 events retained per runtime',
+        '  sampling: up to 30 minutes with foreground frame and WebView sampling; most recent bounded frame window',
         '  FrameMetrics/Compose frame boundaries are app-frame evidence, not physical screen presentation',
         `  app-frame distribution (latest sampling window): ${JSON.stringify(native?.frames ?? {status:'unavailable'})}`,
         `  frame window: startedAt=${native?.frameWindowStartedAt ?? 'unavailable'} active=${native?.frameSamplingActive ?? 'unavailable'}`,
         ...combined.map(s=>`  +${(s.at-origin).toFixed(1)}ms ${s.source} ${s.phase}${s.gestureId?` gesture=${s.gestureId}`:''}${s.elapsedMs===undefined?'':` durationOrLagMs=${s.elapsedMs.toFixed(1)}`}${s.detail?` detail=${JSON.stringify(s.detail)}`:''}`)];
 }
 sampling();
+document.addEventListener('visibilitychange', sampling);
+window.addEventListener('tingyu-main-stage-activity', () => {
+    const visible = (window as Window & {__tingyuMainVisible?:boolean}).__tingyuMainVisible !== false;
+    if (visible === hostVisible) return;
+    hostVisible = visible;
+    sampling();
+});
 navigationMark('js-module-graph-ready');
