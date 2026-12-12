@@ -3,6 +3,10 @@ package io.github.huleixin.tingyu.chrome
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -10,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -28,11 +33,38 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 
+internal val LocalEditorInteraction = staticCompositionLocalOf<EditorInteraction?> { null }
+
+// Observe, never consume. Only the deferred preview job reads these states.
+internal class EditorInteraction(private val scroll: ScrollState) {
+    private var touching by mutableStateOf(false)
+    private var generation by mutableIntStateOf(0)
+    val observe = Modifier.pointerInput(this) {
+        try {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.any { it.pressed }
+                    if (down != touching) { touching = down; generation++ }
+                }
+            }
+        } finally { touching = false }
+    }
+    suspend fun idleFrame() {
+        var before: Int
+        do {
+            snapshotFlow { !touching && !scroll.isScrollInProgress }.first { it }
+            before = generation
+            withFrameNanos { }
+        } while (touching || scroll.isScrollInProgress || before != generation)
+    }
+}
+
 internal val LocalEditorStageSlot = staticCompositionLocalOf<@Composable (TySettingNode) -> Unit> {
     { node -> EditorStagePreview(node) }
 }
 
-internal data class EditorFrameKey(val payload: String, val size: IntSize, val density: Int, val night: Int, val fontScale: Float) {
+internal data class EditorFrameKey(val payload: String, val size: IntSize, val density: Int, val night: Int, val fontScale: Float, val orientation: Int = 0) {
     val cacheable get() = size.width > 0 && size.height > 0 && size.width.toLong() * size.height <= 2_200_000 && payload.length <= 128_000
 }
 
@@ -59,7 +91,7 @@ internal fun EditorStagePreview(node: TySettingNode) {
     }
     val active = visible && foreground && identity.liveEnabled && !LocalWebOverlayActive.current
     val configuration = LocalConfiguration.current
-    val frame = EditorFrameKey(node.value, size, configuration.densityDpi, configuration.uiMode, configuration.fontScale)
+    val frame = EditorFrameKey(node.value, size, configuration.densityDpi, configuration.uiMode, configuration.fontScale, configuration.orientation)
     val base = remember(node.hint) {
         runCatching { Color(android.graphics.Color.parseColor(node.hint)).copy(alpha = 1f) }
             .getOrDefault(Color(0xff15231f))
@@ -81,13 +113,14 @@ internal fun EditorStagePreview(node: TySettingNode) {
 
 @Composable
 private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush, active: Boolean, retry: () -> Unit) {
+    val interaction = LocalEditorInteraction.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val session = remember(lifecycle) { EditorStageSession(lifecycle) }
     val layer = rememberGraphicsLayer()
     var mounted by remember { mutableStateOf(false) }
     var capture by remember { mutableStateOf(false) }
     val recorded = remember { booleanArrayOf(false) }
-    val cover = remember(scene, frame.size) { Animatable(1f) }
+    val cover = remember(scene, frame.size, frame.orientation) { Animatable(1f) }
     val cached = remember(frame,active) { LastEditorFrame.find(frame) }
     // Keep Chromium out of the moving layer after a verified frame is available.
     // On gesture cancellation the same document resumes under this static frame.
@@ -95,24 +128,27 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
     val drawn = session.drawn
 
     DisposableEffect(session) { onDispose { session.release() } }
-    LaunchedEffect(active, frame) {
+    LaunchedEffect(active, frame, interaction) {
         if (!active || session.gone) {
             session.pause(freeze = frozen)
             if (frozen) cover.snapTo(1f)
             return@LaunchedEffect
         }
-        session.activate(frame.payload)
-        // Actual navigation completion is the gate. Separate mounting, document load
-        // and renderer import into distinct rendering opportunities after that edge.
+        // liveEnabled is owned by the completed MIUIX transition. Yield again to
+        // touches/flings before allocating Chromium and before loading the document.
+        suspend fun yieldToForm() = interaction?.idleFrame() ?: withFrameNanos { }
+        if (!mounted) yieldToForm()
+        session.activate(frame.payload, cached != null)
         if (!mounted) {
-            withFrameNanos { }
             mounted = true
+            yieldToForm()
         }
+        // A parameter edit on a mounted renderer supersedes older tickets immediately.
         withFrameNanos { }
         session.load()
     }
-    LaunchedEffect(active,frame,drawn) {
-        if (active && !session.matches(drawn,frame.payload)) {
+    LaunchedEffect(active,frame,drawn,mounted) {
+        if (active && mounted && !session.matches(drawn,frame.payload)) {
             // Failure recovery only. Never force an unconfirmed frame onto the screen.
             kotlinx.coroutines.delay(12000)
             if (!session.matches(session.drawn,frame.payload)) session.timeout()
@@ -134,10 +170,12 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
     LaunchedEffect(drawn, active, frame) {
         if (!active || !session.matches(drawn,frame.payload)) return@LaunchedEffect
         if (cover.value > 0f) {
-            cover.animateTo(0f, tween(180))
+            cover.animateTo(0f, tween(if (cached == null) 160 else 120))
             session.mark("revealed")
         }
-        if (!frame.cacheable) return@LaunchedEffect
+        // Re-entry already has a verified still for this exact configuration.
+        if (!frame.cacheable || cached != null) return@LaunchedEffect
+        interaction?.idleFrame()
         // Record only the WebView subtree, never the window, controls, dialogs or other apps.
         try {
             recorded[0] = false
@@ -164,12 +202,34 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
     LaunchedEffect(scene, frame.size) {
         if (frame.size != IntSize.Zero) session.mark("cover","cached" to (cached != null))
     }
+    val covered by remember(cover) { derivedStateOf { cover.value > 0f } }
+    if (!covered && !frozen && !session.failed && !session.gone) return
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (frozen || session.gone || session.failed) 1f else cover.value }
         .background(base).then(if(session.failed || session.gone) Modifier.padding(top=38.dp) else Modifier), contentAlignment = Alignment.TopCenter) {
         cached?.let { Image(it,null,Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+        if (cached == null && frame.size != IntSize.Zero && !session.failed && !session.gone) {
+            EditorWave(active, Modifier.align(Alignment.Center))
+        }
         if (session.failed || session.gone) {
             Text("重新加载预览", Modifier.background(Color.Black.copy(alpha = .6f))
                 .chromeClickable(enabled = active, onClick = retry).padding(12.dp), color = Color.White)
         }
     }
+}
+
+@Composable
+private fun EditorWave(active: Boolean, modifier: Modifier) {
+    val simple = LocalLiquidReduced.current ||
+        io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
+    val clock = remember { mutableFloatStateOf(0f) }
+    if (active && !simple) LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { clock.floatValue = (it - start) / 1_000_000f }
+    }
+    Box(modifier.size(36.dp, 24.dp).graphicsLayer().drawWithCache {
+        val bars = WaveBars(5, 11.dp.toPx(), 5.5.dp.toPx(), 2.5.dp.toPx())
+        onDrawBehind {
+            with(bars) { paint(center, clock.floatValue, .94f, Color(0xffc7ebff)) }
+        }
+    })
 }

@@ -160,6 +160,8 @@ internal fun SettingsFlowPage(
         val bottomPad = if (splitPane) maxOf(hostBottom, (page.safeBottom + if (LocalPadWindow.current.expanded) 96 else 36).dp) else maxOf(hostBottom, (24 + page.safeBottom).dp)
         val glass = rememberTyTopGlassState(estimateHeaderBottomDp = safeTopPad.value + 56f)
         val scrollState = key(flow.key) { rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) } }
+        val editorGate = remember(scrollState) { EditorInteraction(scrollState) }
+        val hasStage = remember(flow.nodes) { flow.nodes.any { it.inputType == "editor-stage" } }
         val isScrolled by remember(scrollState) { derivedStateOf { scrollState.value > 0 } }
         val maxDetailWidthPx = with(density) { LocalPadWindow.current.settingsDetailMaxWidth.dp.toPx() }
         val effectiveViewportWidth = if (splitPane) minOf(viewportWidth, maxDetailWidthPx) else viewportWidth
@@ -181,6 +183,7 @@ internal fun SettingsFlowPage(
             ) {
                 CompositionLocalProvider(
                     LocalEditorStageSlot provides editor,
+                    LocalEditorInteraction provides editorGate,
                     LocalSettingsPreviewCutouts provides cutouts,
                     LocalSettingsPreviewViewport provides localViewport,
                     LocalSettingsPreviewOrigin provides readOrigin,
@@ -188,7 +191,8 @@ internal fun SettingsFlowPage(
                 key(flow.key) { TySettingsPageView(
                     page = flow,
                     theme = theme,
-                    modifier = Modifier.fillMaxSize().padding(start=railInset),
+                    modifier = Modifier.fillMaxSize().padding(start=railInset)
+                        .then(if (hasStage) editorGate.observe else Modifier),
                     contentTop = glass.contentTop,
                     bottomPadding = bottomPad,
                     scrollState = scrollState,

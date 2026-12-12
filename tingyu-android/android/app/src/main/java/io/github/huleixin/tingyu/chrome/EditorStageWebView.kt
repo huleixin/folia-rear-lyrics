@@ -135,6 +135,8 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
     private var web: WebView? = null
     private var fence: StageDrawFence? = null
     private var validPayload: String? = null
+    private var canResume = false
+    private var retainedPayload: String? = null
     private var booted = false
     private var started = false
     private var sent = -1L
@@ -157,11 +159,12 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
 
     fun matches(ticket: Long, payload: String) = requests.accepts(ticket) && requests.payload == payload
 
-    fun activate(payload: String) {
+    fun activate(payload: String, cached: Boolean = false) {
         if (!requests.update(payload)) return
         start = SystemClock.elapsedRealtime()
         failed = false
         validPayload = null
+        canResume = cached
         fence?.clear()
         mark("active")
         web?.onResume()
@@ -176,6 +179,7 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
             booted = true
             // Do not submit the detached document's stale GPU display list on attach.
             paint = false
+            retainedPayload = requests.payload
             mark("reuse")
         } else mark("create")
         return (recent ?: WebView(context)).also { view ->
@@ -226,6 +230,20 @@ internal class EditorStageSession(private val lifecycle: Lifecycle) {
         val view = web ?: return
         if (gone || !booted || sent == requests.ticket || !requests.running) return
         sent = requests.ticket
+        val resume = canResume && retainedPayload == requests.payload
+        retainedPayload = null
+        if (resume) {
+            // Only the exact verified detached document can take this path.
+            val resumeTicket = sent
+            mark("resume")
+            view.evaluateJavascript("window.tyResume?.($sent) === true") { accepted ->
+                if (accepted != "true" && web === view && requests.accepts(resumeTicket) && sent == resumeTicket) {
+                    sent = -1L
+                    send()
+                }
+            }
+            return
+        }
         mark("send")
         // A single native-to-web command per accepted change. Never evaluate model text as code.
         view.evaluateJavascript("window.tyEditor($sent,JSON.parse(" + JSONObject.quote(requests.payload) + "))",null)
