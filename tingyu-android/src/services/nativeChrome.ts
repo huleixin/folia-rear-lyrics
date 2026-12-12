@@ -110,6 +110,7 @@ export const chromeNative = registerPlugin<{
      */
     panelUpdate(frame:import('../types/nativePanels').NativePanelFrame):Promise<{accepted:boolean;session:string}>;
     panelRemove(value:{id:string;session:string}):Promise<void>;
+    panelDeliveryProblem(value:{session:string;locked:boolean}):Promise<{retry:boolean}>;
     shell(value:{generation:number;revision:number;route:string;webOverlay:boolean;webSheetOverlay?:boolean;selectedTab:number;pageTarget?:string;entryKey?:string;settingsRoot?:boolean;reducedMotion?:boolean;navigation?:string;collectionDetail?:boolean;collectionOrigin?:string;playerSession?:string;playerPresentation?:'minimal'|'stage';stageVisible?:boolean;stageDisplayActive?:boolean;minimalPage?:'cover'|'lyrics';lyricsAutoRotate?:boolean;minimalLyricsKeepOn?:boolean;performanceId?:string;performanceRenderer?:string;performanceTrace?:boolean}):Promise<{
         receivedMonotonicMs?:number; parseMs?:number; mainQueueMs?:number; hostUntilAckMs?:number;
         modelWaitMs?:number; drawWaitMs?:number; hostWorkMs?:number; committed?:boolean; superseded?:boolean;

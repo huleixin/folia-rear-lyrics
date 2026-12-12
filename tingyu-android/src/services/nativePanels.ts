@@ -10,9 +10,7 @@ import { diagnosticEvent } from './diagnostics/diagnosticLog';
 // 但通道独立 —— 页面包描述"一整页内容"，面板包描述"一张二级面板"。分开的好处是
 // 面板开合不会改动页面包的 revision，反之亦然；两条流的乱序各管各的。
 //
-// 失败语义：**不允许静默降级**。面板包被拒（乱序 / 路由不匹配）时 accepted=false，
-// 调用方保持 WebView 版本可见；桥直接抛错时同样回落到 DOM —— 用户永远看得见菜单，
-// 只是这一次由谁画。
+// Android uses a native retry dialog on delivery failure. The web fallback is browser-only.
 
 export const NATIVE_PANELS = COMPOSE_CHROME;
 

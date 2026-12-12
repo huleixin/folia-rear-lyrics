@@ -30,6 +30,8 @@ React 负责数据、路由、业务动作与原生桥接；Compose 负责绘制
 | 设置二级页（语义化，已迁移分区） | `chrome/SettingsFlowPage.kt`（底色 + 毛玻璃顶栏）+ `chrome/TySettings.kt`（内容） | `components/modal/settings/flow/*`（声明式模型）→ `hooks/useNativeSettingsDocument.ts` 的 `flow` 参数 | `chrome/SettingsFlowPage.kt`、`chrome/TySettings*.kt`、`chrome/SettingsLayoutView.kt` 与 `chrome/SettingsLayoutControls.kt`。带声明式布局的页面读取 `settingsPageLayout.ts` 捕获的语义结构 |
 | 桌面/车载歌词、咖啡支持、交流群 | `chrome/NativeSettingsDestination.kt` + `SettingsFullScreenFrame.kt`；同宿主路由转场 | 歌词设置沿用原生配置；支持页由原生设置动作打开 | `chrome/LyricsSettingsSheet.kt`、`BluetoothLyricsSettingsSheet.kt`、`SupportSheets.kt`；不得另开设置 Dialog |
 | 历史设置显示列表兼容（当前路由不再生产） | `chrome/NativeSettingsDocumentView.kt`（显示列表复刻） | `services/nativeSettingsDocument.ts`、`hooks/useNativeSettingsDocument.ts` | `chrome/NativeSettingsDocument*.kt`；**DOM 是排版真值源，只改样式不改结构** |
+| 平台账号和登录确认 | `chrome/AccountControls.kt` + `SettingsFlowPage.kt` | `PlatformAccountsPage.tsx` 提供平台会话及动作，飞牛自建服务器直交原插件 | Android 只渲染原生控件，第三方授权另计 |
+| 外观与交互、系统与支持 | `PreferenceCards.kt` + `TySettings.kt` | `DirectSettings.ts` | 原生表单和示意图，设置依旧通过业务 store 保存 |
 | 二级操作面板（歌曲 ⋯ / 歌单 ⋯ / 音源选择…） | `chrome/TyPanel.kt` + `TyPanelHost.kt` | `components/shared/OperationPanel.tsx`（声明式模型） | `chrome/TyPanel*.kt` |
 | 经典极简播放器 | `minimal/ui/MinimalPlayerScreen.kt`，`chrome/MinimalPlayerPage.kt` 统一宿主 | `hooks/useNativeMinimalPlayer.ts`、`AppOverlays.tsx`；共享 MinimalPlayerRuntime | `minimal/ui/`、`minimal/`；保留经典布局、手势及动画 |
 | 沉浸极简播放器（1.5.55） | `minimal/immersive/ImmersivePlayerHost.kt`、`port/MeloXIOSNowPlayingScene.kt` | 同一 MinimalPlayerRuntime/Commands/Queue；无独立播放服务 | `minimal/immersive/`；仅当前风格持续渲染，无 WebView 播放器 |
@@ -44,13 +46,11 @@ React 负责数据、路由、业务动作与原生桥接；Compose 负责绘制
 
 | 面 | 文件 | 为什么保留 |
 |---|---|---|
-| 音乐平台账号 | `components/modal/settings/PlatformAccountsPage.tsx` | 返工按用户要求直接复用原有完整账号页及全部登录方式；所有入口一致，不注册简化原生账号列表；系统安全区、主题和设置返回由共享宿主约束 |
 | 设备性能检测 | `components/perfCheck/PerfCheckApp.tsx`、`PerfCheckOverlay.tsx` | 复用已有真实 WebGL 歌词测试舞台及报告；显式让出原生显示/触摸层，临时测试配置完成后恢复，用户确认才持久化；不作为普通设置页兜底 |
 | Folia 歌词 / 可视化舞台 | `App.tsx`（`player-visual-surface`）、`components/visualizer/*` | 唯一渲染器 |
 | 舞台顶栏 + 更多菜单 | `components/app/overlays/mobile-stage/MobileStageChrome.tsx:109-175` | 无 Compose 等价物 |
 | 背屏歌词 | `rearLyrics.tsx`、`components/rear/*`、`RearLyricsActivity.java` | 独立 Activity 与 bundle |
 | 系统主题背屏 | `theme-stage/entry.tsx`、原 `components/visualizer/*` + MAML 原生 AOD | 系统背屏 WebView 的独立 ZIP，仅主题模式启用；设置仍由 Compose 绘制，禁止作为 App 页面兜底 |
-| 二级操作面板的 DOM 兜底 | `components/shared/OperationPanel.tsx` | 面板渲染的唯一入口：原生能力位不可用/包被拒时用 `.ml-sheet` 兜底（桌面与网页版也走它）。**不得**在具体功能里另起一层 `.ml-sheet` |
 | 本地导入工具（`MobileLocalTools`） | `library/suites/mobile/native/NativeLocalLibrary.tsx` | 文件选择依赖 HTML `input[type=file]`，原生 SAF 选择器尚未实现 |
 | 歌单「管理歌曲」、登录二维码、其它确认框 | `LocalPlaylistManageSheet.tsx`、`account/*`、`components/shared/ConfirmDialog` 等 | 列表型 / 二维码 / 富内容面板，本轮不在统一面板的六种块之内 |
 | 设置实时预览岛 | `VisPlayground`、`ThemePark`、`GlobalLyricOffsetPreview` 的 `data-native-live` 节点 | 设置页唯一的真实像素预览 |

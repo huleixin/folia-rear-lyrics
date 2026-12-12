@@ -1,3 +1,4 @@
+import { createFlowBuilder, type FlowBuilder } from './settings/flow/flowBuilder';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { setNavigationDiagnostics, updatePerformanceRecording, webPerformanceSnapshot } from '../../services/navigationTiming';
@@ -45,7 +46,7 @@ const percent = (value:unknown)=>hasNumber(value)?(value*100).toFixed(1)+'%':'�
 const count = (value:unknown)=>hasNumber(value)?String(value):'暂无数据';
 const ms = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) + ' ms' : '暂无样本';
 
-export default function StartupDiagnosticsControl() {
+export default function StartupDiagnosticsControl({renderPage}: {renderPage?: (builder:FlowBuilder)=>React.ReactElement} = {}) {
     const { i18n } = useTranslation();
     const [snapshot,setSnapshot] = useState<Snapshot>();
     const [busy,setBusy] = useState(false);
@@ -86,16 +87,6 @@ export default function StartupDiagnosticsControl() {
         await setNavigationDiagnostics(true);
         return updatePerformanceRecording('start');
     });
-    const button = (title:string, action:()=>void, disabled=false) => (
-        <button type="button" disabled={disabled||busy} data-settings-layout="row" data-settings-style={buttonStyle} onClick={action}>{title}</button>
-    );
-    const text = (value:string) => <p data-settings-layout="wrap" data-settings-style='{"tone":"muted","font":12}'>{value}</p>;
-    const section = (title:string, content:React.ReactNode) => <section data-settings-layout="column" data-settings-style={card}>
-        <h3 data-settings-style='{"font":18,"weight":700,"tone":"text"}'>{title}</h3>{content}
-    </section>;
-    const value = (title:string, contents:string) => <div data-settings-layout="column" data-settings-style='{"grow":true,"gap":4}'>
-        {text(title)}<p data-settings-style='{"font":16,"weight":600,"tone":"text"}'>{contents}</p>
-    </div>;
     const frames = snapshot?.frames;
     const fullBound = (value:unknown) => !hasNumber(value) && (frames?.observedFrames??0)>0 && (frames?.sessionDurationOver2000MsCount??0)>0
         ? '超过 2000 ms（分桶上界不可得）' : ms(value);
@@ -137,73 +128,89 @@ export default function StartupDiagnosticsControl() {
         return result;
     });
     const toggle = (key:typeof detail) => setDetail(detail===key ? undefined : key);
-    const confirmation = (mode:'replace'|'clear') => confirm === mode && section(
-        mode==='replace'?'替换已有记录？':'清空本次记录？',<>
-            {text('此操作会删除当前记录。需要保留时，请先导出。')}
-            {button('取消',()=>setConfirm(undefined))}
-            {button(mode==='replace'?'确认开始新诊断':'确认清空',()=>{
-                if(mode==='replace')start();else void run(()=>updatePerformanceRecording('clear'));
-                setConfirm(undefined);
-            })}
-        </>);
-    return <div data-settings-anchor="performanceDiagnostics" data-settings-layout="column" data-settings-style='{"gap":14}'>
-        {section('诊断状态',<>
-            {text(`${snapshot?.recording?'正在记录':data?'记录完成':'未开始'} · ${Math.floor(elapsed/60000)} 分 ${Math.floor(elapsed/1000)%60} 秒`)}
-            {text(`窗口帧 ${frames?.observedFrames??0} 个 · 每次最多记录 30 分钟`)}
-            {snapshot?.recording ? button('停止记录',stop) : button(data?'开始新诊断':'开始诊断',()=>data?setConfirm('replace'):start())}
-            {error && text(error)}
-            {refreshError && text(refreshError)}
-        </>)}
-        {confirmation('replace')}
-        {section('性能概览',<>
-            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('最近窗平均耗时',ms(frames?.meanMs))}{value('最近窗 P95 耗时',ms(frames?.p95Ms))}</div>
-            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('全会话平均耗时',ms(frames?.sessionMeanMs))}{value('全会话 P95 上界',fullBound(frames?.sessionP95MsUpperBound))}</div>
-            <div data-settings-layout="row" data-settings-style='{"gap":12}'>{value('WebView 长任务',data&&web.supportedEntries.includes('longtask')?String(web.longTaskCount):'暂无数据')}{value('最长 WebView 主线程任务',longestJs?ms(longestJs):'暂无数据')}</div>
-            {text(`最近窗口 ${frames?.retainedFrames??0} 个应用完成帧报告；全会话 ${frames?.observedFrames??0} 个。最近窗分位数为精确样本；全会话 P95 为 1 ms 分桶上界。`)}
-            {Boolean(frames?.observedFrames) && <>
-                {text(`全会话系统截止：有效样本 ${count(frames?.sessionBudgetFrames)} / ${count(frames?.observedFrames)}（覆盖 ${percent(frames?.sessionBudgetCoverage)}）；超限 ${count(frames?.sessionBudgetFrames?frames.sessionDeadlineOverruns:null)}，超限率 ${percent(frames?.sessionBudgetFrames?frames.sessionDeadlineOverrunRatio:null)}。`)}
-                {text(`最近窗口系统截止：有效样本 ${count(frames?.recentBudgetFrames)} / ${count(frames?.retainedFrames)}（覆盖 ${percent(frames?.recentBudgetCoverage)}）；超限 ${count(frames?.recentBudgetFrames?frames.budgetOverruns:null)}，超限率 ${percent(frames?.recentBudgetFrames?frames.budgetOverrunRatio:null)}。`)}
-                {!frames?.sessionBudgetFrames && text('系统截止时间未提供有效样本，不能判断截止超限；下方刷新周期对照仅用于了解窗口处理耗时。')}
-                {text(`全会话超过显示刷新周期：${count(frames?.sessionBeyondDisplayInterval)} / ${count(frames?.sessionCadenceFrames)}（${percent(frames?.sessionBeyondDisplayIntervalRatio)}）；覆盖 ${percent(frames?.sessionCadenceCoverage)}。`)}
-                {text(`最近窗口超过显示刷新周期：${count(frames?.recentBeyondDisplayInterval)} / ${count(frames?.recentCadenceFrames)}（${percent(frames?.recentBeyondDisplayIntervalRatio)}）；覆盖 ${percent(frames?.recentCadenceCoverage)}。`)}
-                {text('显示刷新周期按当时观测的刷新模式计算。窗口帧耗时超周期、系统截止超限均不等于物理掉帧率，完成帧报告数也不是显示帧率。')}
-            </>}
-            {device && data && text(`设备分档 ${({low:'低',balanced:'均衡',high:'高'} as Record<string,string>)[String(device.performanceTier)]??'待测'} · ${typeof device.lastDisplayRefreshHz==='number'?device.lastDisplayRefreshHz.toFixed(1)+' Hz':'刷新率待测'} · WebView ${device.webViewVersion??'版本待测'}`)}
-        </>)}
-        {section('页面覆盖',<>
-            {text(`登记 ${registeredPerformanceSurfaces.size} · 访问 ${current?.visited??0} · 已测量 ${current?.measured??0} · 有有效帧预算 ${current?.pages.filter(page=>page.budgetFrames>0).length??0}`)}
-            {Boolean(frames?.observedFrames) && text(`页面归属 ${count(current?.attributedFrames)} 个完成帧；未归属 ${count(current?.unattributedFrames)} 个（含跨页延迟和无法关联的时钟样本）。`)}
-            {cadenceRank.slice(0,3).map(row=><div key={'rank-'+row.id}>{text(`${label(row.id)}：超过刷新周期 ${count(row.cadenceOver)} / ${count(row.cadenceFrames)}（${percent(row.cadenceOverrunRatio)}），最高 ${ms(row.maxMs)}`)}</div>)}
-            {button(detail==='coverage'?'收起页面列表':'查看页面列表',()=>toggle('coverage'))}
-            {detail==='coverage' && [...registeredPerformanceSurfaces].map(id=>{
-                const row = current?.pages.find(page=>page.id===id);
-                return <div key={id}>{text(row?.frames
-                    ? `${label(id)} · ${row.frames} 个完成帧 · ${rendererLabels[row.renderer]??'架构待确认'}；系统截止覆盖 ${count(row.budgetFrames)} / ${row.frames}，超限率 ${percent(row.deadlineOverrunRatio)}；刷新周期 ${count(row.cadenceOver)} / ${count(row.cadenceFrames)}（${percent(row.cadenceOverrunRatio)}）；首帧 ${ms(row.firstFrameMeanMs)}，模型交接 ${ms(row.readyMeanMs)}，内容绘制 ${ms(row.contentDrawnMeanMs)}`
-                    : `${label(id)} · ${row?'已访问，尚无有效窗口帧':'未访问'}`)}</div>;
-
-            })}
-        </>)}
-        {section('性能异常',<>
-            {groups.length?groups.slice(0,detail==='issues'?groups.length:3).map(e=><div key={e.surface+e.kind}>
-                {text(`${label(e.surface)} · ${e.kind} · ${e.count} 次${e.max>=0?' · 最长 '+ms(e.max):''}`)}
-            </div>):text('暂无异常样本')}
-            {groups.length>0 && button(detail==='issues'?'收起异常详情':'查看异常详情',()=>toggle('issues'))}
-            {detail==='issues' && events.slice(-12).reverse().map((e,i)=><div key={i}>
-                {text(`${label(e.from)} → ${label(e.surface)} · ${issueLabels[e.kind]} · 会话内 +${e.sinceSessionMs??'—'} ms`)}
-            </div>)}
-        </>)}
-        {section('报告管理',<>
-            {button('查看完整统计',()=>toggle('report'),!data)}
-            {detail==='report' && <>
-                {text(`最近窗口耗时：P50 ${ms(frames?.p50Ms)} · P90 ${ms(frames?.p90Ms)} · P99 ${ms(frames?.p99Ms)} · 最高 ${ms(frames?.maxMs)}`)}
-                {text(`全会话耗时上界（1 ms 分桶）：P50 ${fullBound(frames?.sessionP50MsUpperBound)} · P90 ${fullBound(frames?.sessionP90MsUpperBound)} · P99 ${fullBound(frames?.sessionP99MsUpperBound)} · 最高 ${ms(frames?.sessionMaxMs)}`)}
-                {text(`超过两个显示刷新周期：全会话 ${count(frames?.sessionBeyondTwoDisplayIntervals)}，最近窗 ${count(frames?.recentBeyondTwoDisplayIntervals)}；超过 2000 ms 的报告 ${count(frames?.sessionDurationOver2000MsCount)}。`)}
-                {text(`全会话丢失回调 ${count(frames?.callbackReportsLost)} · 重复报告 ${count(frames?.duplicateReports)} · 共享 VSync 提交 ${count(frames?.sharedVsyncSubmissions)} · 延长截止 ${count(frames?.extendedSystemDeadlines)} · 时钟异常 ${count(frames?.invalidDeadlineClock)}。回调丢失不是屏幕掉帧。`)}
-                {text(`原始截止最大值 ${ms(frames?.rawDeadlineMaxMs)}，异常或缺失的系统截止未纳入有效预算。模型交接、内容绘制及首个应用完成帧分别统计，均不是实测交互就绪或物理呈现。`)}
-            </>}
-            {button('导出脱敏报告',report,!data)}
-            {button('清空诊断记录',()=>setConfirm('clear'),!data||snapshot?.recording)}
-        </>)}
-        {confirmation('clear')}
+    // One data model for the Android page and the independent browser fallback.
+    const b = createFlowBuilder('diagnostic', '性能诊断');
+    const action = (id:string, title:string, run:()=>void, disabled = false) =>
+        b.action(id, title, run, {disabled:disabled || busy});
+    const confirmation = (mode:'replace'|'clear') => {
+        if (confirm !== mode) return;
+        b.group(mode === 'replace' ? '替换已有记录？' : '清空本次记录？');
+        b.note('此操作会删除当前记录。需要保留时，请先导出。');
+        action('cancel', '取消', () => setConfirm(undefined));
+        action('confirm-' + mode,mode === 'replace' ? '确认开始新诊断' : '确认清空', () => {
+            if (mode === 'replace') void start();
+            else void run(() => updatePerformanceRecording('clear'));
+            setConfirm(undefined);
+        });
+    };
+    b.group('诊断状态');
+    b.note(`${snapshot?.recording?'正在记录':data?'记录完成':'未开始'} · ${Math.floor(elapsed/60000)} 分 ${Math.floor(elapsed/1000)%60} 秒`);
+    b.note(`窗口帧 ${frames?.observedFrames??0} 个 · 每次最多记录 30 分钟`);
+    if (snapshot?.recording) action('stop','停止记录',stop);
+    else action('start',data?'开始新诊断':'开始诊断',()=>data?setConfirm('replace'):start());
+    if (error) b.note(error,'error');
+    if (refreshError) b.note(refreshError,'error');
+    confirmation('replace');
+    b.group('性能概览');
+    b.note('最近窗平均耗时  ' + (ms(frames?.meanMs)));
+    b.note('最近窗 P95 耗时  ' + (ms(frames?.p95Ms)));
+    b.note('全会话平均耗时  ' + (ms(frames?.sessionMeanMs)));
+    b.note('全会话 P95 上界  ' + (fullBound(frames?.sessionP95MsUpperBound)));
+    b.note('WebView 长任务  ' + (data&&web.supportedEntries.includes('longtask')?String(web.longTaskCount):'暂无数据'));
+    b.note('最长 WebView 主线程任务  ' + (longestJs?ms(longestJs):'暂无数据'));
+    b.note(`最近窗口 ${frames?.retainedFrames??0} 个应用完成帧报告；全会话 ${frames?.observedFrames??0} 个。最近窗分位数为精确样本；全会话 P95 为 1 ms 分桶上界。`);
+    if (frames?.observedFrames) {
+        b.note(`全会话系统截止：有效样本 ${count(frames?.sessionBudgetFrames)} / ${count(frames?.observedFrames)}（覆盖 ${percent(frames?.sessionBudgetCoverage)}）；超限 ${count(frames?.sessionBudgetFrames?frames.sessionDeadlineOverruns:null)}，超限率 ${percent(frames?.sessionBudgetFrames?frames.sessionDeadlineOverrunRatio:null)}。`);
+        b.note(`最近窗口系统截止：有效样本 ${count(frames?.recentBudgetFrames)} / ${count(frames?.retainedFrames)}（覆盖 ${percent(frames?.recentBudgetCoverage)}）；超限 ${count(frames?.recentBudgetFrames?frames.budgetOverruns:null)}，超限率 ${percent(frames?.recentBudgetFrames?frames.budgetOverrunRatio:null)}。`);
+        if (!frames.sessionBudgetFrames) b.note('系统截止时间未提供有效样本，不能判断截止超限；下方刷新周期对照仅用于了解窗口处理耗时。');
+        b.note(`全会话超过显示刷新周期：${count(frames?.sessionBeyondDisplayInterval)} / ${count(frames?.sessionCadenceFrames)}（${percent(frames?.sessionBeyondDisplayIntervalRatio)}）；覆盖 ${percent(frames?.sessionCadenceCoverage)}。`);
+        b.note(`最近窗口超过显示刷新周期：${count(frames?.recentBeyondDisplayInterval)} / ${count(frames?.recentCadenceFrames)}（${percent(frames?.recentBeyondDisplayIntervalRatio)}）；覆盖 ${percent(frames?.recentCadenceCoverage)}。`);
+        b.note('显示刷新周期按当时观测的刷新模式计算。窗口帧耗时超周期、系统截止超限均不等于物理掉帧率，完成帧报告数也不是显示帧率。');
+    }
+    if (device && data) b.note(`设备分档 ${({low:'低',balanced:'均衡',high:'高'} as Record<string,string>)[String(device.performanceTier)]??'待测'} · ${typeof device.lastDisplayRefreshHz==='number'?device.lastDisplayRefreshHz.toFixed(1)+' Hz':'刷新率待测'} · WebView ${device.webViewVersion??'版本待测'}`);
+    b.group('页面覆盖');
+    b.note(`登记 ${registeredPerformanceSurfaces.size} · 访问 ${current?.visited??0} · 已测量 ${current?.measured??0} · 有有效帧预算 ${current?.pages.filter(page=>page.budgetFrames>0).length??0}`);
+    if (frames?.observedFrames) b.note(`页面归属 ${count(current?.attributedFrames)} 个完成帧；未归属 ${count(current?.unattributedFrames)} 个（含跨页延迟和无法关联的时钟样本）。`);
+    for (const row of cadenceRank.slice(0,3)) b.note(`${label(row.id)}：超过刷新周期 ${count(row.cadenceOver)} / ${count(row.cadenceFrames)}（${percent(row.cadenceOverrunRatio)}），最高 ${ms(row.maxMs)}`);
+    action('coverage', detail==='coverage'?'收起页面列表':'查看页面列表', () => toggle('coverage'));
+    if (detail === 'coverage') {
+        const byId = new Map(current?.pages.map(row => [row.id, row]));
+        for (const id of registeredPerformanceSurfaces) {
+            const row = byId.get(id);
+            b.note(row?.frames
+                ? `${label(id)} · ${row.frames} 个完成帧 · ${rendererLabels[row.renderer]??'架构待确认'}；系统截止覆盖 ${count(row.budgetFrames)} / ${row.frames}，超限率 ${percent(row.deadlineOverrunRatio)}；刷新周期 ${count(row.cadenceOver)} / ${count(row.cadenceFrames)}（${percent(row.cadenceOverrunRatio)}）；首帧 ${ms(row.firstFrameMeanMs)}，模型交接 ${ms(row.readyMeanMs)}，内容绘制 ${ms(row.contentDrawnMeanMs)}`
+                : `${label(id)} · ${row?'已访问，尚无有效窗口帧':'未访问'}`);
+        }
+    }
+    b.group('性能异常');
+    if (groups.length) {
+        for (const e of groups.slice(0,detail === 'issues' ? groups.length : 3)) {
+            b.note(`${label(e.surface)} · ${e.kind} · ${e.count} 次${e.max>=0?' · 最长 '+ms(e.max):''}`);
+        }
+        action('issues',detail==='issues'?'收起异常详情':'查看异常详情',()=>toggle('issues'));
+    } else b.note('暂无异常样本');
+    if (detail === 'issues') {
+        for (const e of events.slice(-12).reverse()) {
+            b.note(`${label(e.from)} → ${label(e.surface)} · ${issueLabels[e.kind]} · 会话内 +${e.sinceSessionMs??'—'} ms`);
+        }
+    }
+    b.group('报告管理');
+    action('report','查看完整统计',()=>toggle('report'),!data);
+    if (detail === 'report') {
+        b.note(`最近窗口耗时：P50 ${ms(frames?.p50Ms)} · P90 ${ms(frames?.p90Ms)} · P99 ${ms(frames?.p99Ms)} · 最高 ${ms(frames?.maxMs)}`);
+        b.note(`全会话耗时上界（1 ms 分桶）：P50 ${fullBound(frames?.sessionP50MsUpperBound)} · P90 ${fullBound(frames?.sessionP90MsUpperBound)} · P99 ${fullBound(frames?.sessionP99MsUpperBound)} · 最高 ${ms(frames?.sessionMaxMs)}`);
+        b.note(`超过两个显示刷新周期：全会话 ${count(frames?.sessionBeyondTwoDisplayIntervals)}，最近窗 ${count(frames?.recentBeyondTwoDisplayIntervals)}；超过 2000 ms 的报告 ${count(frames?.sessionDurationOver2000MsCount)}。`);
+        b.note(`全会话丢失回调 ${count(frames?.callbackReportsLost)} · 重复报告 ${count(frames?.duplicateReports)} · 共享 VSync 提交 ${count(frames?.sharedVsyncSubmissions)} · 延长截止 ${count(frames?.extendedSystemDeadlines)} · 时钟异常 ${count(frames?.invalidDeadlineClock)}。回调丢失不是屏幕掉帧。`);
+        b.note(`原始截止最大值 ${ms(frames?.rawDeadlineMaxMs)}，异常或缺失的系统截止未纳入有效预算。模型交接、内容绘制及首个应用完成帧分别统计，均不是实测交互就绪或物理呈现。`);
+    }
+    action('export','导出脱敏报告',report,!data);
+    action('clear','清空诊断记录',()=>setConfirm('clear'),!data || snapshot?.recording);
+    confirmation('clear');
+    if (renderPage) return renderPage(b);
+    return <div data-settings-anchor="performanceDiagnostics" data-settings-layout="column" data-settings-style={card}>
+        {b.nodes.map(node => node.kind === 'group' ? <h3 key={node.id}>{node.title}</h3> :
+            node.kind === 'note' ? <p key={node.id} data-settings-layout="wrap">{node.title}</p> :
+            <button key={node.id} type="button" disabled={node.disabled} data-settings-layout="row"
+                data-settings-style={buttonStyle} onClick={() => b.handlers[node.id]?.()}>{node.title}</button>)}
     </div>;
 }

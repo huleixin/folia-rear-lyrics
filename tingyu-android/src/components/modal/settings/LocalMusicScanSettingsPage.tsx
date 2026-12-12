@@ -1,3 +1,4 @@
+import { NATIVE_FIRST } from '../../../services/nativePages';
 // src/components/modal/settings/LocalMusicScanSettingsPage.tsx
 // Unified「本地音乐扫描设置」page shared by Local Music menu and Settings -> Storage.
 
@@ -109,6 +110,7 @@ export default function LocalMusicScanSettingsPage({ onClose }: { onClose: () =>
   }, [viewMode, fromIndex, onClose]);
 
   useEffect(() => {
+    if (NATIVE_FIRST) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         if (runTopModalBack()) {
@@ -541,7 +543,14 @@ export default function LocalMusicScanSettingsPage({ onClose }: { onClose: () =>
 
   if (typeof document === 'undefined') return null;
 
-  return createPortal(
+  const nativePanel = <OperationPanel
+        id="local-music-scan-settings-panel"
+        panel={panelModel}
+        onClose={() => setDialog(null)}
+        onAction={handlePanelAction}
+      />;
+    if (NATIVE_FIRST) return nativePanel;
+    return createPortal(
     <div
       ref={root}
       className="fixed inset-0"
@@ -550,12 +559,7 @@ export default function LocalMusicScanSettingsPage({ onClose }: { onClose: () =>
       data-folia-keyboard-window="true"
       data-settings-layout="column"
     >
-      <OperationPanel
-        id="local-music-scan-settings-panel"
-        panel={panelModel}
-        onClose={() => setDialog(null)}
-        onAction={handlePanelAction}
-      />
+      {nativePanel}
     </div>,
     document.body
   );

@@ -384,7 +384,47 @@ public class TingyuChromePlugin extends Plugin {
             }); } catch(Exception error) { call.reject(error.getMessage(),error); }
         });
     }
+    private android.app.AlertDialog deliveryDialog;
+    private String deliverySession;
+
+    private void clearDeliveryDialog(String session) {
+        if (deliveryDialog != null && (session == null || session.equals(deliverySession))) {
+            deliveryDialog.dismiss();
+        }
+    }
+
+    // Recovery stays usable even if the original structured panel cannot be parsed.
+    // No provider labels, user-entered text or panel data are copied into this dialog.
+    @PluginMethod public void panelDeliveryProblem(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            android.app.Activity activity = getActivity();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("activity-stopped");
+                return;
+            }
+            clearDeliveryDialog(null);
+            boolean locked = Boolean.TRUE.equals(call.getBoolean("locked", false));
+            java.util.concurrent.atomic.AtomicBoolean retry = new java.util.concurrent.atomic.AtomicBoolean(false);
+            android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(activity)
+                .setTitle("未能打开面板").setMessage("请重试以重新载入当前操作。")
+                .setPositiveButton("重试", (dialog, which) -> retry.set(true))
+                .setCancelable(!locked);
+            if (!locked) builder.setNegativeButton(android.R.string.cancel, null);
+            android.app.AlertDialog dialog = builder.create();
+            deliveryDialog = dialog;
+            deliverySession = call.getString("session", "");
+            dialog.setOnDismissListener(ignored -> {
+                if (deliveryDialog == dialog) { deliveryDialog = null; deliverySession = null; }
+                JSObject result = new JSObject();
+                result.put("retry", retry.get());
+                call.resolve(result);
+            });
+            dialog.show();
+        });
+    }
+
     @PluginMethod public void panelRemove(PluginCall call) { getActivity().runOnUiThread(() -> {
+        clearDeliveryDialog(call.getString("session", ""));
         if(host!=null)host.panelRemove(call.getString("id",""),call.getString("session",""));call.resolve();
     }); }
     private final NativeDispatchOrder shellDispatchOrder = new NativeDispatchOrder("shell");
@@ -467,6 +507,7 @@ public class TingyuChromePlugin extends Plugin {
         if (host != null) host.resume();
     }
     @Override protected void handleOnDestroy() {
+        clearDeliveryDialog(null);
         pageDispatchOrder.close();
         shellDispatchOrder.close();
         if (systemMotionPreference != null) systemMotionPreference.close();

@@ -1,3 +1,4 @@
+import { NATIVE_FIRST } from '../../../services/nativePages';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +33,7 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
     const [confirm, setConfirm] = useState<string | null>(null);
     const back = () => handleSettingsPaneBack(fromIndex, onClose);
     useEffect(() => {
+        if (NATIVE_FIRST) return;
         const onKey = (event: KeyboardEvent) => {
             if (event.key === 'Escape' && !event.defaultPrevented) {
                 if (runTopModalBack()) {
@@ -105,16 +107,7 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
                 ? '仅恢复推荐来源的默认排列顺序，保留当前开关、推荐权重与账号状态？'
                 : '恢复探索、跨歌手、熟悉音乐及来源权重的默认值？';
 
-    return createPortal(
-        <div
-            ref={root}
-            className="fixed inset-0"
-            style={{ zIndex: 136 }}
-            data-folia-settings-overlay="true"
-            data-folia-keyboard-window="true"
-            data-settings-layout="column"
-        >
-            <OperationPanel
+    const nativePanel = <OperationPanel
                 id="discovery-settings-confirm"
                 panel={confirm ? {
                     title: '确认操作',
@@ -131,8 +124,19 @@ export default function DiscoverySettingsPage({ onClose }: { onClose: () => void
                     }
                     setConfirm(null);
                 }}
-            />
-        </div>,
+            />;
+    if (NATIVE_FIRST) return nativePanel;
+    return createPortal(
+        <div
+            ref={root}
+            className="fixed inset-0"
+            style={{ zIndex: 136 }}
+            data-folia-settings-overlay="true"
+            data-folia-keyboard-window="true"
+            data-settings-layout="column"
+        >
+            {nativePanel}
+    </div>,
         document.body,
     );
 }

@@ -20,6 +20,7 @@ import LyricsStageSettingsPage from '../../modal/settings/LyricsStageSettingsPag
 
 // src/components/app/dialogs/SettingsDialogHost.tsx
 const SettingsModal = lazy(loadSettingsModule);
+const DiagnosticPage = lazy(() => import('../../modal/NativeDiagnostics'));
 export default function SettingsDialogHost(props: React.ComponentProps<typeof SettingsModalType>) {
     useEffect(scheduleSettingsWarmup, []);
     const suite = useActiveLibrarySuiteId();
@@ -67,6 +68,11 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
     if (props.initialSubview === 'discovery') return <DiscoverySettingsPage onClose={props.onClose}/>;
     if (props.initialSubview === 'localMusicScan') return <LocalMusicScanSettingsPage onClose={props.onClose}/>;
     const scopes = settingsDocumentScopes(catalogScopes, props.initialAnchor ?? undefined, NATIVE_FIRST);
+    if (NATIVE_FIRST && scopes?.length === 1 && scopes[0] === 'performanceDiagnostics') {
+        return <Suspense fallback={<NativeSettingsLoading section="general" onClose={props.onClose}/>}>
+            <DiagnosticPage onClose={props.onClose}/>
+        </Suspense>;
+    }
     if (NATIVE_FIRST && !index && props.initialTab === 'options' && scopes && supportsDirectSettings(scopes)) {
         return <DirectSettings scopes={scopes} onClose={props.onClose}/>;
     }

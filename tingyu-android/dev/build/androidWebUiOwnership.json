@@ -96,20 +96,42 @@
       "file": "src/hooks/useNativeSettingsDocument.ts",
       "mustContain": "if(hasFlow){",
       "why": "有 flow 的分区不得启动 captureSettingsDocument（否则又回到 DOM 测量）"
+    },
+    {
+      "id": "native-account-document",
+      "file": "src/components/modal/settings/PlatformAccountsPage.tsx",
+      "mustContain": "useNativePage(null,'settings',true,{key:'settings:document:accounts'",
+      "why": "账号表单、二维码及管理确认走独立设置页"
+    },
+    {
+      "id": "native-panel-retry",
+      "file": "src/components/shared/OperationPanel.tsx",
+      "mustContain": "if (PREHIDE_COMPOSE_CHROME) return null;",
+      "why": "手机版面板投递失败由原生重试处理"
+    },
+    {
+      "id": "direct-appearance",
+      "file": "src/components/app/dialogs/SettingsDialogHost.tsx",
+      "mustContain": "return <DirectSettings scopes=",
+      "why": "外观与系统设置不得回到隐藏表单"
+    },
+    {
+      "id": "host-viewport",
+      "file": "src/hooks/useNativePage.ts",
+      "mustContain": "const nativeViewport = NATIVE_FIRST;",
+      "why": "实际窗口几何由 Android 负责"
     }
   ],
   "webviewAllowlist": [
     "theme-stage/entry.tsx",
     "src/components/perfCheck/PerfCheckApp.tsx",
     "src/components/perfCheck/PerfCheckOverlay.tsx",
-    "src/components/modal/settings/PlatformAccountsPage.tsx",
     "src/components/app/overlays/minimal-stage/MinimalStage.tsx",
     "src/components/app/overlays/mobile-stage/MobileStageChrome.tsx",
     "src/components/modal/SettingsModal.tsx",
     "src/components/modal/settings/MobileSettingsLanding.tsx",
     "src/components/shared/MobileSheet.tsx",
     "src/App.tsx",
-    "src/components/shared/OperationPanel.tsx",
     "src/library/suites/mobile/native/NativeLocalLibrary.tsx",
     "index.html"
   ]

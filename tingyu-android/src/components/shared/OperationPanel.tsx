@@ -1,3 +1,4 @@
+import { chromeNative, PREHIDE_COMPOSE_CHROME } from '../../services/nativeChrome';
 import { AnimatePresence } from 'framer-motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import MobileSheet from './MobileSheet';
@@ -63,13 +64,14 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
     const [artistPicker, setArtistPicker] = useState<NativePanelModel | null>(null);
     useEffect(() => { if (!panel) setArtistPicker(null); }, [panel]);
     // null = 还在探测；探测过一次之后就记住结论，后续面板不再等一个微任务。
-    const [native, setNative] = useState<boolean | null>(() => (nativePanelsReady() ? true : null));
+    const [native, setNative] = useState<boolean | null>(() => (PREHIDE_COMPOSE_CHROME || nativePanelsReady() ? true : null));
     const session = useRef<string>('');
     if (!session.current) session.current = newPanelSession();
     const revision = useRef(0);
     const lastPushed = useRef('');
-    /** 原生这一帧没接住（乱序 / 路由不匹配 / 桥报错）→ 立刻改用 DOM，绝不留白。 */
+    // Android offers a native retry on delivery failure. Browser clients keep their independent renderer.
     const [rejected, setRejected] = useState(false);
+    const [retry, setRetry] = useState(0);
     const latest = useRef<{ onAction: PanelActionHandler; onClose: () => void; navigationKey?: string }>({ onAction, onClose });
 
     useEffect(() => {
@@ -84,8 +86,9 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
     }, [native]);
 
     // 原生可用时订阅动作回传。session/id 不匹配的事件直接丢弃 —— 那是上一张面板的尾巴。
+    const open = panel !== null;
     useEffect(() => {
-        if (native !== true) return;
+        if (!open || native !== true) return;
         let listener: { remove(): Promise<void> } | undefined;
         let disposed = false;
         void onNativePanelAction(event => {
@@ -97,9 +100,8 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
             else latest.current.onAction(decoded.id, { text: decoded.text });
         }).then(value => { if (disposed) void value.remove(); else listener = value; });
         return () => { disposed = true; void listener?.remove(); };
-    }, [native, id]);
+    }, [native, id, open]);
 
-    const open = panel !== null;
     const displayedPanel = artistPicker ?? panel;
     const displayedAction: PanelActionHandler = (action, payload) => {
         if (action === 'operation-panel-artist-back' && artistPicker) { setArtistPicker(null); return; }
@@ -135,19 +137,19 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
             kind: displayedPanel.kind ?? 'sheet',
             ...(displayedPanel.selectionPage ? { selectionPage: displayedPanel.selectionPage } : {}),
             heightFraction: displayedPanel.heightFraction ?? 0.86,
-            anchor: displayedPanel.kind === 'menu' ? readAnchor(anchorRef?.current) : undefined,
+            anchor: !PREHIDE_COMPOSE_CHROME && displayedPanel.kind === 'menu' ? readAnchor(anchorRef?.current) : undefined,
             blocks: displayedPanel.blocks,
         };
     }, [displayedPanel, id, anchorRef]);
 
-    // 面板关闭时清掉"被拒"标记：下一次打开是新的机会，不能因为上一张被拒就一直画 DOM。
+    // A rejection belongs to this presentation only.
     useEffect(() => { if (!open) setRejected(false); }, [open]);
 
     // 内容变化就推一帧；内容不变不重复过桥（revision 在推送时才自增，
     // 否则每次渲染都会生成"看起来不同"的帧，形成无休止的推送）。
     useEffect(() => {
-        if (native !== true) return;
-        const serialized = JSON.stringify(frame);
+        if (native !== true || (!frame && !lastPushed.current)) return;
+        const serialized = frame ? JSON.stringify(frame) : '';
         if (serialized === lastPushed.current) return;
         lastPushed.current = serialized;
         if (!frame) { void removeNativePanel(id, session.current); return; }
@@ -157,13 +159,25 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
             .then(result => { if (alive && !result.accepted) setRejected(true); })
             .catch(() => { if (alive) setRejected(true); });
         return () => { alive = false; };
-    }, [frame, native, id]);
+    }, [frame, native, id, retry]);
+
+    useEffect(() => {
+        if (!PREHIDE_COMPOSE_CHROME || !rejected || !open) return;
+        let current = true;
+        void chromeNative.panelDeliveryProblem({session:session.current,locked:!!preventDismiss}).then(result => {
+            if (!current) return;
+            setRejected(false);
+            if (!result.retry) { latest.current.onClose(); return; }
+            lastPushed.current = '';
+            setRetry(value => value + 1);
+        }).catch(() => { if (current && !preventDismiss) latest.current.onClose(); });
+        return () => { current = false; };
+    }, [rejected, open, preventDismiss]);
 
     // 卸载时清掉原生面板（页面整体退场、路由切换）。
-    useEffect(() => () => { if (native === true) void removeNativePanel(id, session.current); }, [native, id]);
+    useEffect(() => () => { if (native === true && lastPushed.current) void removeNativePanel(id, session.current); }, [native, id]);
 
-    // 只有"确定原生不可用"或"这一帧被拒"才画 DOM。探测期什么都不画 ——
-    // 画了再撤会让用户看到一次闪动，而探测本身只占一个微任务。
+    if (PREHIDE_COMPOSE_CHROME) return null;
     const drawDom = native === false || rejected;
     return <AnimatePresence>{displayedPanel && drawDom ? <DomPanel key={id} panel={displayedPanel} onAction={displayedAction} onClose={displayedClose} preventDismiss={preventDismiss} /> : null}</AnimatePresence>;
 }
