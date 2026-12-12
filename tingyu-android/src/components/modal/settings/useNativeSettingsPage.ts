@@ -1,5 +1,6 @@
 import { useMemo, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { NATIVE_FIRST } from '../../../services/nativePages';
 import { useNativePage } from '../../../hooks/useNativePage';
 import {buildRearControlPage,hasRearDisplayCapability,rearEntrySubtitle,shouldShowRearLyricsEntry,type RearSettingsPage} from './rearControlModel';
 import {rearControlActions} from './rearControlActions';
@@ -80,7 +81,7 @@ export function useNativeSettingsPage(root:RefObject<HTMLElement|null>,page:Rear
     const rearSections=rearModel?.sections.filter(section=>rearScopes?.includes(section.id))??[];
     const model:NativePageModel=rearModel ? {...rearModel,sections:rearSections.length?rearSections:rearModel.sections}
         : catalogModel??{key:'settings:index',title:t('ui.settingsNav')==='ui.settingsNav'?'设置':t('ui.settingsNav'),bottomClearance:74,sections:[...sections,support]};
-    return useNativePage(root,'settings',page!=='guide'&&page!=='diagnostics'&&!page.startsWith('appearance'),model,actions);
+    return useNativePage(NATIVE_FIRST ? null : root,'settings',page!=='guide'&&page!=='diagnostics'&&!page.startsWith('appearance'),model,actions);
 }
 
 function buildSupportSection(t: ReturnType<typeof useTranslation>['t']): PageSection {

@@ -988,7 +988,9 @@ internal fun TySettingsContent(page: TySettingsPage, theme: TyPanelTheme, onActi
                     key(node.id) { TySettingItemView(theme, node, onAction) }
                 }
             }
-            if (group != null) SettingsGroup(theme, group.title, group.hint) { Items() } else Items()
+            if (group != null && group.id.startsWith("anchor:") && group.id == page.subtitle) {
+                FocusedPreferenceGroup(page.key) { SettingsGroup(theme, group.title, group.hint) { Items() } }
+            } else if (group != null) SettingsGroup(theme, group.title, group.hint) { Items() } else Items()
         }
     }
 }
@@ -1021,7 +1023,9 @@ private fun TySettingItemView(
         "switch" -> SettingsSwitch(theme, node.title, node.hint, node.value == "1", !node.disabled) { next ->
             onAction(TySettingEvent.set(node.action), if (next) "1" else "0", 0.0)
         }
-        "select" -> SettingsSelect(
+        "select" -> if (node.inputType == "illustrated") {
+            PreferenceCards(theme, node, onAction)
+        } else SettingsSelect(
             theme, node.title, node.hint, node.value, node.options, !node.disabled, node.placeholder,
             onOpen = { onAction("open:${node.action}", "", 0.0) },
         ) { picked -> onAction(TySettingEvent.set(node.action), picked, 0.0) }

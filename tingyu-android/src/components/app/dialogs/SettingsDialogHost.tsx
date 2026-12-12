@@ -3,6 +3,8 @@ import { useActiveLibrarySuiteId } from '../../../library/app/librarySuiteChoice
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { DirectSettings, supportsDirectSettings } from '../../modal/settings/DirectSettings';
+import { settingsDocumentScopes } from '../../modal/settings/navigation/settingsCatalogRoute';
 import MobileSettingsLanding from '../../modal/settings/MobileSettingsLanding';
 import PlatformAccountsPage from '../../modal/settings/PlatformAccountsPage';
 import DiscoverySettingsPage from '../../modal/settings/DiscoverySettingsPage';
@@ -63,6 +65,10 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
     if (props.initialSubview === 'search') return <SearchSettingsPage onClose={props.onClose}/>;
     if (props.initialSubview === 'discovery') return <DiscoverySettingsPage onClose={props.onClose}/>;
     if (props.initialSubview === 'localMusicScan') return <LocalMusicScanSettingsPage onClose={props.onClose}/>;
+    const scopes = settingsDocumentScopes(catalogScopes, props.initialAnchor ?? undefined, NATIVE_FIRST);
+    if (NATIVE_FIRST && !index && props.initialTab === 'options' && scopes && supportsDirectSettings(scopes)) {
+        return <DirectSettings scopes={scopes} onClose={props.onClose}/>;
+    }
     return index ? <MobileSettingsLanding onClose={props.onClose} />
         : <Suspense fallback={NATIVE_FIRST?<NativeSettingsLoading section={props.initialSubview} onClose={props.onClose}/>:suite === 'mobile' ? <MobileSettingsLanding onClose={props.onClose} /> : null}>
             <ResolvedSettingsModal key={destinationKey} {...props} />

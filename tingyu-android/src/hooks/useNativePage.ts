@@ -48,7 +48,7 @@ export function useNativePagesAvailable() {
 // A page sends discrete models only. Scrolling, IME, image loading and list recycling are native.
 // model 为 null 表示「数据未就绪、暂不发包」（2026-11-06 启动专项）：measure 直接短路，
 // 原生继续呈递上一包 / NativeShellCache 缓存页，直到调用方给出真实模型。
-export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePageId, active: boolean,
+export function useNativePage(ref: RefObject<HTMLElement | null> | null, id: NativePageId, active: boolean,
     model: NativePageModel | null, actions: PageActions, onReady?: (ready: boolean) => void) {
     model=useNativePageImages(useStableNativeData(useNativeAudioCacheBadges(model,active)),active);
     // 页面进入的统一记账：sinceTapMs 是从最近一次触摸算起，正好回答「首次打开设置/搜索/
@@ -62,12 +62,14 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
     const [ready, setReady] = useState(NATIVE_FIRST);
     const latest = useRef({ active, model, actions, onReady }); latest.current = { active, model, actions, onReady };
     const sync = useRef<() => void>(() => {});
-    useLayoutEffect(() => { if(NATIVE_FIRST&&ref.current)ref.current.dataset.nativePage='true';sync.current(); },[model,active,ref]);
+    useLayoutEffect(() => { if(NATIVE_FIRST&&ref?.current)ref.current.dataset.nativePage='true';sync.current(); },[model,active,ref]);
     // Adapters may live below the element owning ref. Its DOM ref is attached after
     // descendant layout effects; subscribe after commit so cold-start data is never missed.
     useEffect(() => {
-        const node = ref.current; if (!node || !active) return;
-        if(NATIVE_FIRST)node.dataset.nativePage='true';
+        const node = ref?.current;
+        const nativeViewport = NATIVE_FIRST && (id === 'settings' || id === 'search');
+        if ((!node && !nativeViewport) || !active) return;
+        if(NATIVE_FIRST && node)node.dataset.nativePage='true';
         const session = crypto.randomUUID(), generation = newChromeGeneration();
         let disposed = false, started = false, revision = 0, frame = 0;
         let last: object | undefined;
@@ -85,7 +87,9 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             // 页下面露出来）；但 ready 只上报真实结果 —— 不允许"强制 ready=true 假装接管成功"。
             // Android 上旧 DOM 分支已改为编译期剔除，ready=false 不会复活旧页面，
             // 失败面由原生 NativePageFallbackPanel 承担（错误状态 + 重试）。
-            if (NATIVE_FIRST||value) node.dataset.nativePage = 'true'; else delete node.dataset.nativePage;
+            if (node) {
+                if (NATIVE_FIRST||value) node.dataset.nativePage = 'true'; else delete node.dataset.nativePage;
+            }
             setReady(value); latest.current.onReady?.(value);
         };
         const remove = () => nativePages.pageRemove({ id, session }).catch(() => {});
@@ -118,20 +122,23 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
                 ? (document.querySelector('[data-folia-player-presentation]')?.getAttribute('data-folia-player-presentation') ?? '')
                 : '';
             if (presentation === 'minimal') return;
-            const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+            // Compose owns the whole settings/search window and resolves insets after resize.
+            // Older native clients still require positive viewport dimensions in the envelope.
+            const rect = nativeViewport ? {left:0,top:0,width:innerWidth,height:innerHeight} : node!.getBoundingClientRect();
+            const style = nativeViewport ? undefined : getComputedStyle(node!);
             // CSS can still be hiding the home host when the shell has already returned.
             // The next measurable frame resumes the same session; never publish player geometry.
             if (NATIVE_FIRST && id === 'collection' &&
-                (style.visibility === 'hidden' || rect.width === 0 || rect.height === 0)) return;
+                (style?.visibility === 'hidden' || rect.width === 0 || rect.height === 0)) return;
             const padLibrary = NATIVE_FIRST && id === 'home' && current.model.key.startsWith('library:')
                 && window.matchMedia('(min-width:840px) and (min-height:480px) and (orientation:landscape)').matches
                 && document.documentElement.dataset.nativeRoute === 'collection';
-            const enabled = current.active && isMainStageActive() && (NATIVE_FIRST&&id==='collection'||padLibrary||!node.closest('[inert]'))
-                && (padLibrary||style.visibility !== 'hidden'||node.dataset.nativeDocumentRoot==='true'||(NATIVE_FIRST&&id==='settings')) && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+            const enabled = current.active && isMainStageActive() && (NATIVE_FIRST&&id==='collection'||padLibrary||nativeViewport||!node?.closest('[inert]'))
+                && (padLibrary||style?.visibility !== 'hidden'||node?.dataset.nativeDocumentRoot==='true'||(NATIVE_FIRST&&id==='settings')) && style?.display !== 'none' && rect.width > 0 && rect.height > 0;
             const rootStyle = document.documentElement.style;
             const inlineTop = rootStyle.getPropertyValue('--folia-main-inset-top');
             const inlineBottom = rootStyle.getPropertyValue('--folia-main-inset-bottom');
-            const computedRoot = (!inlineTop || !inlineBottom) ? getComputedStyle(document.documentElement) : null;
+            const computedRoot = !nativeViewport && (!inlineTop || !inlineBottom) ? getComputedStyle(document.documentElement) : null;
             const safeTop = parseFloat(inlineTop || computedRoot?.getPropertyValue('--folia-main-inset-top') || '') || 0;
             const safeBottom = parseFloat(inlineBottom || computedRoot?.getPropertyValue('--folia-main-inset-bottom') || '') || 0;
             const packet = { id, session, generation, enabled, left: rect.left, top: rect.top, width: rect.width,
@@ -208,7 +215,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
                     return;
                 }
                 const bypassSessionMatch = id === 'settings' && event.action === 'close';
-                const reason=(!bypassSessionMatch&&event.session!==session)?'session-mismatch':(!bypassSessionMatch&&event.key!==current.model?.key)?'key-mismatch':node.dataset.nativePage!=='true'?'ownership-mismatch':!current.actions[event.action]?'unknown-control':'';
+                const reason=(!bypassSessionMatch&&event.session!==session)?'session-mismatch':(!bypassSessionMatch&&event.key!==current.model?.key)?'key-mismatch':node&&node.dataset.nativePage!=='true'?'ownership-mismatch':!current.actions[event.action]?'unknown-control':'';
                 settingsDiagnostic(reason?'action-rejected':'action-accepted',{id,session,key:current.model?.key??'',eventSession:event.session,eventKey:event.key,control:event.action,route:document.documentElement.dataset.nativeRoute,navigation:document.documentElement.dataset.nativeNavigation,reason});
                 if(reason){last=undefined;refreshNativeSettingsDocument(reason);schedule();return;}
                 noteUiInteraction();
@@ -220,13 +227,15 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             navigationDetail('page-lifecycle-owner', { route:id, ...nativePageLifecycles[id] });
             if (disposed) { void listener.remove(); return; }
             started = true;
-            resize = new ResizeObserver(schedule); resize.observe(node);
-            mutation = new MutationObserver(records => {
-                if (records.some(record => record.type === 'childList'
-                    ? (hasMatchingChildElement(record.addedNodes, '[data-folia-keyboard-window]') || hasMatchingChildElement(record.removedNodes, '[data-folia-keyboard-window]'))
-                    : record.attributeName === 'data-folia-keyboard-window' || record.target instanceof Element && record.target.contains(node))) schedule();
-            });
-            mutation.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert', 'data-folia-keyboard-window'] });
+            if (!nativeViewport && node) {
+                resize = new ResizeObserver(schedule); resize.observe(node);
+                mutation = new MutationObserver(records => {
+                    if (records.some(record => record.type === 'childList'
+                        ? (hasMatchingChildElement(record.addedNodes, '[data-folia-keyboard-window]') || hasMatchingChildElement(record.removedNodes, '[data-folia-keyboard-window]'))
+                        : record.attributeName === 'data-folia-keyboard-window' || record.target instanceof Element && record.target.contains(node))) schedule();
+                });
+                mutation.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert', 'data-folia-keyboard-window'] });
+            }
             unsubscribe = subscribeMainStageActivity(schedule);
             window.addEventListener('resize', schedule); window.visualViewport?.addEventListener('resize', schedule);
             document.addEventListener('tingyu-native-navigation',schedule);
@@ -242,7 +251,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             disposed = true; window.clearTimeout(retryTimer); clearTimeout(settingsWatchdog); settingsInFlight=undefined;settingsDirty=false; cancelAnimationFrame(frame); resize?.disconnect(); mutation?.disconnect(); unsubscribe?.();
             window.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('resize', schedule);
             document.removeEventListener('tingyu-native-navigation',schedule);
-            if(!NATIVE_FIRST)delete node.dataset.nativePage;
+            if(!NATIVE_FIRST && node)delete node.dataset.nativePage;
             setReady(NATIVE_FIRST); latest.current.onReady?.(NATIVE_FIRST);
             void listener?.remove(); if (started) void remove(); sync.current = () => {};
         };

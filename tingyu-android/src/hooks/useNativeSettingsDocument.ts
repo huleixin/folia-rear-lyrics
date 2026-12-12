@@ -181,5 +181,5 @@ export function useNativeSettingsDocument(root:RefObject<HTMLElement|null>,enabl
     // 显式模型与表单投影模型都只有 flow；后者使用当前页面的 snapshot。
     const document=useMemo(()=>flow?flowOnlyDocument(flow):(snapshot?.key===key?snapshot.document:undefined),[flow,snapshot,key]);
     const model=useMemo(()=>document?{key:`settings:document:${key}`,title,sections:[],document}:null,[key,title,document]);
-    useNativePage(root,'settings',NATIVE_FIRST&&enabled,model,handlers);
+    useNativePage(flow && NATIVE_FIRST ? null : root,'settings',NATIVE_FIRST&&enabled,model,handlers);
 }

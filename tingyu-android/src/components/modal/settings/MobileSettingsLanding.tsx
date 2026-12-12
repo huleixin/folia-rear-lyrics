@@ -8,6 +8,7 @@ import { writeLastSettingsSection } from './navigation/settingsLastSection';
 import { settingsLandingDestination } from './navigation/settingsCatalogRoute';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { runTopModalBack } from '../../../services/modalBackStack';
+import { NATIVE_FIRST } from '../../../services/nativePages';
 import { useNativeSettingsPage } from './useNativeSettingsPage';
 import { scheduleSettingsWarmup } from '../../app/dialogs/settingsModule';
 import { useNativeSettingsDocument } from '../../../hooks/useNativeSettingsDocument';
@@ -51,6 +52,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
     const guide=page==='guide'||page==='diagnostics'||appearance;
     const groups = useMemo(() => buildSettingsNavGroups(t, { isElectron: false }), [t]);
     useEffect(() => {
+        if (NATIVE_FIRST && !guide) return;
         const before = document.activeElement as HTMLElement | null;
         const key = (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return;
@@ -77,6 +79,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
         isAndroidNativeRuntime()?()=>useSettingsModalStore.getState().openSettingsFromIndex('search'):undefined,
         isAndroidNativeRuntime()?()=>useSettingsModalStore.getState().openSettingsFromIndex('accounts'):undefined);
     useNativeSettingsDocument(root,guide,`rear-${page}`,t(appearance?appearanceTitle:page==='diagnostics'?'rearControl.diagnostics':'mobileSettings.startupGuide'));
+    if (NATIVE_FIRST && !guide) return null;
     return createPortal(<div ref={root} data-folia-settings-overlay="true" data-mobile-settings="true"
         data-folia-keyboard-window="true" data-testid="mobile-settings-landing" className="fixed inset-0" style={{ zIndex: 136 }} data-settings-layout="column">
         {(!native||guide)&&<div data-folia-settings-panel="true" role="dialog" aria-modal="true" aria-label={t('ui.options')}
