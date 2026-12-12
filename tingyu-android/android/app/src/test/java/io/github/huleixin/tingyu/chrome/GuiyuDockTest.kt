@@ -277,15 +277,24 @@ class GuiyuDockTest {
         compose.onNodeWithText("第一句归屿歌词").assertExists()
 
         // Switching GUIYU <-> ISLAND keeps live lyrics without re-loading.
-        dockStyle.value = ChromeDockStyle.ISLAND
+        compose.runOnIdle {
+            dockStyle.value = ChromeDockStyle.ISLAND
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
         compose.mainClock.advanceTimeBy(250)
         compose.onNodeWithText("第一句归屿歌词").assertExists()
-        dockStyle.value = ChromeDockStyle.GUIYU
+        compose.runOnIdle {
+            dockStyle.value = ChromeDockStyle.GUIYU
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
         compose.mainClock.advanceTimeBy(250)
         compose.onNodeWithText("第一句归屿歌词").assertExists()
 
         // Track without lyrics falls back to artist name.
-        activeKey.value = noLyricKey
+        compose.runOnIdle {
+            activeKey.value = noLyricKey
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
         compose.mainClock.advanceTimeBy(250)
         compose.onNodeWithText("原唱歌手").assertExists()
     }

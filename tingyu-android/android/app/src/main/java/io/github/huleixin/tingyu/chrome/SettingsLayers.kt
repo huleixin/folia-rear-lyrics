@@ -30,6 +30,21 @@ internal fun settingsScenePath(path: List<String>, key: String): List<String> {
 internal fun settingsOffset(relativeDepth: Float): Float =
     if (relativeDepth < 0) (-relativeDepth).coerceAtMost(1f) else -.25f * relativeDepth.coerceAtMost(1f)
 
+// SettingsFrames paints the accepted slots. A new route is accepted in SideEffect,
+// so for one composition the requested root can disagree with the painted root.
+internal enum class SettingsDockPhase(val visible: Boolean, val interactive: Boolean) {
+    Covered(false, false), Underlay(true, false), Root(true, true)
+}
+
+internal fun settingsDockPhase(firstKey: String?, moving: Boolean, requestedRoot: Boolean): SettingsDockPhase {
+    val showingRoot = firstKey?.let { it == "settings:index" } ?: requestedRoot
+    return when {
+        !showingRoot -> SettingsDockPhase.Covered
+        moving || !requestedRoot -> SettingsDockPhase.Underlay
+        else -> SettingsDockPhase.Root
+    }
+}
+
 // Stack depth describes real ancestry. Adjacent visual planes always cover
 // exactly one viewport, even for a direct jump or a same-depth replacement.
 @Stable

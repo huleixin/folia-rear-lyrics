@@ -5,7 +5,7 @@ import { useMobileLibraryStore } from '../../../stores/useMobileLibraryStore';
 import { useSearchNavigationStore } from '../../../stores/useSearchNavigationStore';
 import { resolveHomeSearchSource } from '../../../stores/useHomeSourceStore';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
-import { scheduleNativeShellRoute } from '../../../services/nativeShellCommit';
+import { commitPrimaryNavigation } from '../../../services/nativeShellCommit';
 import MobileMiniPlayer from './MobileMiniPlayer';
 import TingyuNavIcon from './TingyuNavIcon';
 import './mobileLibrary.css';
@@ -42,7 +42,7 @@ function MobileLibraryStage(props: LibrarySuiteStageProps) {
     const navRef = useRef<HTMLElement>(null);
     const footerRef = useRef<HTMLElement>(null);
     useMobileFooterMotion(footerRef, navRef, collectionDetail);
-    const nativeNavigate = useCallback((index: number) => {
+    const nativeNavigate = useCallback((index: number, request?: number) => commitPrimaryNavigation(() => {
         // Settings covers search without resetting its query, results or return route.
         const search=useSearchNavigationStore.getState();
         const settings=useSettingsModalStore.getState();
@@ -69,8 +69,7 @@ function MobileLibraryStage(props: LibrarySuiteStageProps) {
                 props.onNavigateHome?.();
             }
         }
-        scheduleNativeShellRoute();
-    }, [props.onCloseSearch, props.onLibraryHome, props.onNavigateHome, props.onSearchCommitted, props.navigation.depth, localMusicOpen]);
+    }, request), [props.onCloseSearch, props.onLibraryHome, props.onNavigateHome, props.onSearchCommitted, props.navigation.depth, localMusicOpen]);
     const nativeGlass = useNativeGlassNav(navRef, !COMPOSE_CHROME && props.isInteractive && !settingsOpen && !searchOpen, `${collectionDetail}:${page}`, nativeNavigate);
     const reducedMotion = useReducedMotionFor('uiMicroMotion');
     const panelOpen = useAppViewStore(state => state.isPanelOpen);

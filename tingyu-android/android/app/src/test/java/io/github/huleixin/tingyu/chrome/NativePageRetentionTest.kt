@@ -6,6 +6,24 @@ import org.junit.Test
 
 // android/app/src/test/java/io/github/huleixin/tingyu/chrome/NativePageRetentionTest.kt
 class NativePageRetentionTest {
+    @Test fun tabPreselectionRejectsRetiredIntentAndLateModelsButAcceptsDataRefresh() {
+        val cache = NativePageRetention()
+        val home = page("home:discovery:all", id = "home")
+        val library = page("library:unified:all", id = "home")
+        cache.update(home)
+        assertNull(cache.find("home", 1, ""))
+        cache.update(library)
+        assertEquals(home, cache.find("home", 0, ""))
+        assertFalse(currentPrimaryRequest(7, 8))
+        assertTrue(currentPrimaryRequest(8, 8))
+        assertTrue(currentPrimaryRequest(0, 8))
+        assertFalse(cache.updateForRoute(library, "home", 0, "", "now", "now"))
+        assertFalse(cache.updateForRoute(home, "home", 0, "", "before", "now"))
+        val revised = home.copy(revision = home.revision + 1)
+        assertTrue(cache.updateForRoute(revised, "home", 0, "", "now", "now"))
+        assertEquals(revised, cache.find("home", 0, ""))
+    }
+
     @Test fun libraryGeometrySurvivesThePlayerWhileRetiredControlsStayBlocked(){
         val frames=NativePageRetention();val library=page("library:qq:playlist",id="home")
         frames.update(library);frames.update(page("collection:qq:one"));frames.update(library.copy(enabled=false))

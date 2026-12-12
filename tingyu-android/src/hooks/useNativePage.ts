@@ -12,7 +12,7 @@ import '../styles/nativePages.css';
 import { useNativePageImages } from './useNativePageImages';
 import { useStableNativeData } from './useStableNativeData';
 import { sameNativeEnvelope } from '../utils/nativePacketData';
-import {flushNativeShellRoute,flushPendingNativeShellRoute} from '../services/nativeShellCommit';
+import {inPrimaryNavigation,flushNativeShellRoute,flushPendingNativeShellRoute} from '../services/nativeShellCommit';
 import { refreshNativeSettingsDocument, settingsDiagnostic } from '../services/settingsDiagnostics';
 import { useAppViewStore } from '../stores/useAppViewStore';
 
@@ -96,6 +96,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null> | null, id: Nat
         const behindPlayer = () => NATIVE_FIRST && (id === 'search' || id === 'collection') && useAppViewStore.getState().view === 'player';
         const measure = () => {
             if (disposed || !started) return;
+            if (inPrimaryNavigation()) { queueMicrotask(measure); return; }
             // Keep the existing adapter alive. The native underlay owns pixels while the player covers it.
             if(!isMainStageActive() || behindPlayer())return;
             const current = latest.current;

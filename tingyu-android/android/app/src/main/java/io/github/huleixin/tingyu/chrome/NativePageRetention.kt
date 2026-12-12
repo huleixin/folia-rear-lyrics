@@ -53,3 +53,7 @@ internal fun pageInteractionRejection(current:NativePage,shown:NativePage):Strin
     current.key!=shown.key->"key-mismatch"
     else->""
 }
+
+// Optional for startup and older bridge clients. A later tap can preselect its
+// cached page before the earlier JS callback reaches the Android main thread.
+internal fun currentPrimaryRequest(request: Long, latest: Long) = request == 0L || request == latest

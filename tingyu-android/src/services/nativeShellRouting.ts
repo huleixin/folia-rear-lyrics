@@ -13,7 +13,7 @@ import { nativeShellRoute, nativeShellWebOverlay, resolveSettingsOverlayBacking,
 import { collectionKey } from '../library/core/model/collectionIdentity';
 import { useMotionSettingsStore, readReducedMotion, resolveReducedMotion } from '../stores/useMotionSettingsStore';
 import { useAndroidLayoutSettingsStore } from '../stores/useAndroidLayoutSettingsStore';
-import {setNativeShellPublisher,scheduleNativeShellRoute,flushNativeShellRoute} from './nativeShellCommit';
+import {currentPrimaryRequest,setNativeShellPublisher,scheduleNativeShellRoute,flushNativeShellRoute} from './nativeShellCommit';
 import {canPublishNativeStage} from '../utils/nativeStageCommit';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
 import { composeMinimalOwnsSurface } from './nativeMinimalPlayer';
@@ -87,7 +87,8 @@ export function installNativeShellRouting() {
         const minimalPage=playerView.page;
         // 「极简歌词页常亮」的开关值随 shell 包下发；页面状态由宿主自己判断。
         const {lyricsAutoRotate,minimalLyricsKeepOnEnabled:minimalLyricsKeepOn}=useAndroidLayoutSettingsStore.getState();
-        const key=JSON.stringify({route,webOverlay,webSheetOverlay,editor,accountsQrOpen,perfCheckOpen,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate});if(key===last)return;last=key;
+        const primaryRequest = currentPrimaryRequest();
+        const key=JSON.stringify({route,webOverlay,webSheetOverlay,editor,accountsQrOpen,perfCheckOpen,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate});if(key===last && !primaryRequest)return;last=key;
         navigationMark('route-publish');
         const sent=++revision;
         const [performanceId,performanceRenderer] = performanceSurface({
@@ -100,7 +101,7 @@ export function installNativeShellRouting() {
         if(!leavingStage)document.documentElement.dataset.nativeRoute=route;
         const bridgeStarted = navigationDiagnosticsEnabled() ? performance.timeOrigin + performance.now() : undefined;
         const preparationMs = preparingAt === undefined ? undefined : performance.now() - preparingAt;
-        const packet = {generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
+        const packet = {primaryRequest,generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
         void nativePages.shell(bridgeStarted === undefined ? packet : {...packet, performanceTrace:true}).then(trace=>{
             const ack=trace||undefined;
             const superseded=sent!==revision||ack?.superseded===true||ack?.committed===false;

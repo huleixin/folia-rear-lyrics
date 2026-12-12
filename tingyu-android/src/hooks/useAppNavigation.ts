@@ -1,4 +1,5 @@
 import { PREHIDE_COMPOSE_CHROME } from '../services/nativeChrome';
+import { inPrimaryNavigation } from '../services/nativeShellCommit';
 import { mobileRouteCursor } from '../services/mobileRouteCursor';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LocalLibraryGroup } from '../types';
@@ -650,11 +651,21 @@ export function useAppNavigation() {
      * 再跑 beforeBack。上一次跳层 / 折叠的 popstate 还没落地时忽略。
      */
     const popCollectionTo = useCallback((depth: number) => {
+        // Explicitly selecting a root is not Back. A queued history traversal could
+        // restore a search/player origin after the tab has already been presented.
+        if (phone && depth === 0 && inPrimaryNavigation()) {
+            finishCollectionTraversal();
+            if (useCollectionNavigationStore.getState().snapshot) {
+                notifyCollectionPop(null);
+                pushNavigationState({ view: 'home', replace: true, hash: '#home' });
+            }
+            return;
+        }
         if (pendingTraversalRef.current !== null) return;
         const to = resolveCollectionPopTo(useCollectionNavigationStore.getState().snapshot, depth);
         if (to === undefined) return;
         traverseCollectionTo(to);
-    }, [traverseCollectionTo]);
+    }, [traverseCollectionTo, phone, finishCollectionTraversal, pushNavigationState]);
 
     const backCollection = useCallback(() => {
         popCollectionLayer();

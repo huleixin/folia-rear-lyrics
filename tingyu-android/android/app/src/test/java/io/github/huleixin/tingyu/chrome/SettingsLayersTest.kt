@@ -16,6 +16,26 @@ class SettingsLayersTest {
         return SettingsEntry(path.toList(), page)
     }
 
+    @Test fun rootDockUsesPaintedSlotsAcrossCommitReversalAndReentry() {
+        val child = "settings:catalog:audio"
+        fun frame(first: String, moving: Boolean, requested: Boolean, visible: Boolean, input: Boolean) {
+            val phase = settingsDockPhase(first, moving, requested)
+            assertEquals(visible, phase.visible)
+            assertEquals(input, phase.interactive)
+        }
+        frame(root, false, true, true, true)
+        frame(root, false, false, true, false) // route arrived before SideEffect
+        frame(root, true, false, true, false)
+        frame(child, false, false, false, false)
+        frame(child, true, false, false, false) // nested transition
+        frame(child, false, true, false, false) // pop before first root frame
+        frame(root, true, true, true, false)
+        frame(root, true, false, true, false) // reversed push
+        frame(root, false, true, true, true)
+        assertEquals(-50f, 400f * settingsOffset(1f - .5f), .001f)
+        assertEquals(200f, computeSettingsRevealRightPx(.5f, 400f, 0f, 400f), .001f)
+    }
+
     @Test fun childIsAlwaysAboveItsActualParent() {
         for (target in listOf("playback-queue", "audio")) {
             val index = entry(root)

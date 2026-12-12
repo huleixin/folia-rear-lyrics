@@ -19,7 +19,9 @@ public class TingyuChromePlugin extends Plugin {
     @PluginMethod public void motionPreference(PluginCall call) {
         call.resolve(new JSObject().put("reducedMotion", SystemMotionPreference.read(getContext().getContentResolver())));
     }
-    private static void traceDispatch(JSObject event) {
+    private void traceDispatch(JSObject event) {
+        if ("nav".equals(event.optString("id")) && "navigate".equals(event.optString("action")) && host != null)
+            event.put("primaryRequest", host.primaryRequest());
         if(NavigationTiming.enabled()||android.util.Log.isLoggable("TingyuNavigation",android.util.Log.DEBUG)) {
             event.put("nativeDispatchedAt",NavigationTiming.epochNow());
             event.put("nativeGestureId",NavigationTiming.gestureId());

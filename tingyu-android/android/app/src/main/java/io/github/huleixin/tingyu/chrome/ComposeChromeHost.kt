@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -377,6 +378,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private var startupSelected by mutableStateOf<Int?>(null)
     private var startupToast:android.widget.Toast?=null
     private var navigationActionSerial=0L
+    fun primaryRequest() = navigationActionSerial
     private fun clearStartupNavigation(){startupNavigation.clear();startupSelected=null;startupToast?.cancel();startupToast=null}
 
     private val stageExit=NativeStageExit()
@@ -696,11 +698,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     fun shell(value:JSONObject,complete:((ShellCommitAck)->Unit)?=null, ingressCurrent:()->Boolean={true}) {
         val next=value.optString("route","home")
         require(next in setOf("home","collection","search","settings","stage","web"))
-        if(!ingressCurrent()){complete?.invoke(ShellCommitAck(false,true,"superseded"));return}
+        val primaryRequest = value.optLong("primaryRequest")
+        if(!ingressCurrent() || !currentPrimaryRequest(primaryRequest, navigationActionSerial)){
+            complete?.invoke(ShellCommitAck(false,true,"superseded"));return
+        }
         val generation=value.optLong("generation");val revision=value.optLong("revision")
         val ticket=routeFence.request(generation,revision)
         if(ticket==null){complete?.invoke(ShellCommitAck(false,true,"superseded"));return}
-        val current={routeFence.current(ticket)&&ingressCurrent()}
+        val current={routeFence.current(ticket)&&ingressCurrent()&&currentPrimaryRequest(primaryRequest,navigationActionSerial)}
         if(requestedShellTicket==ticket) {
             val committed=completedShellTicket==ticket
             complete?.invoke(ShellCommitAck(committed,false,if(committed)"duplicate-committed"else"duplicate-pending"))
@@ -1764,8 +1769,18 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val segFromKey = layerSeg.segFromKey
             val segToKey = layerSeg.segToKey
             val compactSettingsLayer = innerMotion || layerSeg.compactSettingsLayer
-            val rootReveal = innerMotion && layers.rootBelow && width < 840f &&
-                !footerBlockedByWeb && !footerHiddenForIme && footerDestination == "settings"
+            val guiyuDock = dockStyle == ChromeDockStyle.GUIYU && width < 840f
+            val dockPhase = if (guiyuDock && phoneSettings && !motionReduced && footerDestination == "settings" &&
+                !footerBlockedByWeb && !footerHiddenForIme && !layerSeg.settingsLayerMoving && !pendingStageEntry)
+                settingsDockPhase(layers.slots.firstOrNull()?.page?.key, layers.moving, settingsRoot)
+            else null
+            val dockUnderlay = dockPhase == SettingsDockPhase.Underlay
+            val rootReveal = dockUnderlay || (innerMotion && layers.rootBelow && width < 840f &&
+                !footerBlockedByWeb && !footerHiddenForIme && footerDestination == "settings")
+            // Same parent plane and same depth clock as SettingsFrames. The outer
+            // clip stays in window coordinates, the glass and its content move inside it.
+            val dockDirection = nativeRouteDirection()
+            fun dockParentX() = dockDirection * width * density.density * settingsOffset(1f - layers.reveal.value)
             val segFromHasNav = layerSeg.segFromHasNav
             val segFromHasMini = layerSeg.segFromHasMini
             val enteringSettingsForeground = !innerMotion && layerSeg.enteringSettingsForeground
@@ -1819,6 +1834,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             fun navVisualPresence() = when {
                 minimalBase -> if (NativeFooterLayout.visible("nav", browsingRoute, footerDetail, width)) 1f - playerPanel.progress else 0f
                 stageExit.active -> exitProgress.value
+                dockPhase != null -> if (dockPhase.visible) 1f else 0f
                 innerMotion -> if (rootReveal) 1f else 0f
                 phoneSettings && footerDestination == "settings" && !layerSeg.settingsLayerMoving -> if (navTarget) 1f else 0f
                 enteringSettingsForeground -> if (segFromHasNav) 1f else 0f
@@ -1883,7 +1899,6 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val miniVisibleDuringWebExit by remember(exitProgress) { derivedStateOf(structuralEqualityPolicy()) {
                 stageExit.active && !stageExit.minimal && miniExitPresence() > 0.001f
             } }
-            val guiyuDock = dockStyle == ChromeDockStyle.GUIYU && width < 840f
             val guiyuStageFreeze = guiyuDock && guiyuStageAnchor != null &&
                 (stageRoute || stageExit.active || playerPanel.dragging || navStageHandoff && miniTarget)
             fun guiyuNavProgress() = when {
@@ -2425,7 +2440,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 selectedTab = pendingSettingsTab ?: selectedTab,
                 startupSelected = startupSelected,
             )
-            val effectiveNavSelection = if (rootReveal) layers.navSelection(resolvedNavSelection) else if (enteringSettingsForeground) {
+            val effectiveNavSelection = if (dockUnderlay) 3 else if (rootReveal) layers.navSelection(resolvedNavSelection) else if (enteringSettingsForeground) {
                 when {
                     segFromKey == "library" -> 1
                     segFromKey == "search" -> 2
@@ -2449,7 +2464,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         unboundSlide = if (enteringSettingsForeground) 1f else 0f,
                         screenWidthDp = width,
                     )
-                    .graphicsLayer { alpha = guiyuPanelOpacity() },
+                    .graphicsLayer {
+                        if (dockUnderlay) translationX = dockParentX()
+                        alpha = guiyuPanelOpacity()
+                    },
                     clocks["mini"].takeIf { miniMountAllowed }, miniMountAllowed && (miniTarget || miniPhase.value != FooterPresencePhase.HIDDEN || enteringSettingsForeground && segFromHasMini),
                     { guiyuPlayerProgress() }, { guiyuMiniOpacity() })
             }
@@ -2474,14 +2492,24 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 // 两路数据里最多只有一个存在：live 优先，缺席时才用 seed；都没有就不画。
                 // Keep the pointer owner alive until an expansion drag releases or cancels.
-                val original = if (id == "mini" && !miniMountAllowed && !playerPanel.dragging) null
+                val original = if (id == "nav" && dockPhase == SettingsDockPhase.Covered) null
+                    else if (id == "mini" && !miniMountAllowed && !playerPanel.dragging) null
                     else live ?: seeded ?: if(retainFooter) (retainedFooter[id] ?: if(id=="nav")lastSettingsNav else null) else null
                 if (original != null) {
                 if(id=="nav"&&live!=null)SideEffect{lastSettingsNav=live;retainedFooter["nav"]=live}
                 if(id=="mini"&&live!=null)SideEffect{retainedFooter["mini"]=live}
                 val navSelection = effectiveNavSelection
                 val surface = original.interfacePaint(palette)
-                    .let{if(id=="nav")it.copy(vertical=width>=840f,selected=navSelection,disabled=innerMotion||NativeFooterLayout.imeHides(id,width,footerHiddenForIme)||live!=null&&it.disabled||(footerDestination=="settings"&&!settingsRoot&&width<840f&&!enteringSettingsForeground))else it}
+                    .let {
+                        if (id != "nav") it else it.copy(
+                            vertical = width >= 840f,
+                            selected = navSelection,
+                            // A covered root still paints its selected tab. Input is gated separately below.
+                            disabled = !dockUnderlay && (innerMotion || NativeFooterLayout.imeHides(id,width,footerHiddenForIme) ||
+                                live != null && it.disabled || (footerDestination == "settings" && !settingsRoot &&
+                                width < 840f && !enteringSettingsForeground))
+                        )
+                    }
                 // seed 与 live 共用同一个定位入口，而且**只在 dp 空间里算一次**：JS 的 innerWidth
                 // 是整数（375），真实 dp 宽是 375.38，走 CSS px × scale 会让交接时整条底栏
                 // 上台 0.8dp（23:02 报告实测）。现在两路只有 density 一个比例，矩形逐位相同。
@@ -2524,6 +2552,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         ) else Modifier
                     )
                     .graphicsLayer {
+                        if (id == "nav" && dockUnderlay) translationX = dockParentX()
                         val sp = stagePresenceState.value
                         if(id=="stage" && !nativeDetour)translationY=8f*density.density*(1f-sp)
                         alpha = when {
@@ -2600,11 +2629,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         lastMiniPanelBounds = androidx.compose.ui.geometry.Rect(topLeft,
                             androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
                     } else placement
-                    val interactivePlacement = measuredPlacement.chromeInteraction(actions)
+                    val dockInputBlocked = id == "nav" && dockPhase?.interactive == false
+                    val interactivePlacement = if (dockInputBlocked) measuredPlacement.clearAndSetSemantics {}
+                        else measuredPlacement.chromeInteraction(actions)
                     when(id) {
                         "nav" -> ChromeNavigation(surface,backdrop,interactivePlacement,
                             dockStyle=dockStyle,
-                            navigationEnabled=navTarget && !webOverlay && !panelHost.isPresent,
+                            navigationEnabled=navTarget && !dockInputBlocked && !webOverlay && !panelHost.isPresent,
                             safeBottom=safeBottom.dp,
                             action=actions)
                         "mini" -> ChromeMiniPlayer(surface,if(live==null)null else clocks[id],backdrop,interactivePlacement,

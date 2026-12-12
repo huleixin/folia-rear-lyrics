@@ -16,7 +16,7 @@ it.each([
 ] as const)('restores the entry presentation without a sheet transition: %j',origin=>{
  useAppViewStore.setState({view:'player'});
  for(let i=0;i<10;i++){
-  usePlayerViewModeStore.setState({...origin,stageTransition:'idle'});
+  usePlayerViewModeStore.setState({...origin,stageReady:origin.detour,stageTransition:'idle'});
   useSettingsModalStore.getState().openSettings('options','playback');
   expect(useSettingsModalStore.getState().settingsModalState.origin).toMatchObject({view:'player',...origin});
   usePlayerViewModeStore.setState({page:origin.page==='cover'?'lyrics':'cover',detour:!origin.detour,stageTransition:'to-stage'});
@@ -68,4 +68,15 @@ it('does not retain index return semantics when opened directly from stage',()=>
     const store=useSettingsModalStore;store.getState().openSettingsFromIndex('general');
     store.getState().openSettings('options','playback');expect(store.getState().settingsModalState.returnToIndex).not.toBe(true);
     store.getState().openSettings('options','visualizer','visualizer');expect(store.getState().settingsModalState.returnToIndex).not.toBe(true);
+});
+
+it('does not expose an unready stage after closing settings', () => {
+    useAppViewStore.setState({view:'player'});
+    usePlayerViewModeStore.setState({mode:'minimal',page:'lyrics',detour:true,stageReady:true});
+    useSettingsModalStore.getState().openSettings('options','playback');
+    usePlayerViewModeStore.setState({stageReady:false});
+    useSettingsModalStore.getState().closeSettings();
+    expect(usePlayerViewModeStore.getState()).toMatchObject({
+        mode:'minimal',page:'lyrics',detour:false,stageReady:false,stageTransition:'idle',
+    });
 });
