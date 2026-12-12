@@ -53,24 +53,6 @@ export function bindSemanticPreview(element: HTMLElement, id: string, actions: P
     }
 }
 
-export function releaseSamplePreview(element: HTMLElement) {
-    if (!priorStyles.has(element)) return;
-    const previous = priorStyles.get(element);
-    priorStyles.delete(element);
-    delete element.dataset.nativePreview;
-    delete element.dataset.nativePreviewReady;
-    delete element.dataset.nativePreviewX;
-    delete element.dataset.nativePreviewY;
-    previewVisibility(element,false);
-    delete element.dataset.nativePreviewVisible;
-    if (previous == null) element.removeAttribute('style'); else element.setAttribute('style', previous);
-    for (let carrier=element.parentElement;carrier;carrier=carrier.parentElement) {
-        if (carrier.querySelector('[data-native-preview]')) break;
-        delete carrier.dataset.nativeLiveCarrier;
-        if (carrier.hasAttribute('data-native-document-root')) break;
-    }
-}
-
 export function clearSemanticPreviews() {
     document.querySelectorAll<HTMLElement>('[data-native-preview]').forEach(element => {
         delete element.dataset.nativePreview; delete element.dataset.nativePreviewReady;

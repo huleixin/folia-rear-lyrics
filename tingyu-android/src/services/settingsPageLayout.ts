@@ -54,10 +54,11 @@ export function captureSettingsPageLayout(source:HTMLElement,nodes:NativeSetting
         }
         if(!(element instanceof HTMLElement))return [];
         if(element.tagName==='BR')return [{id:settingId(element),kind:'break'}];
-        if(element.matches('[data-native-live="true"],[data-ty-sample]')){
+        if(element.matches('[data-native-live="true"],[data-ty-editor-stage]')){
             const id=settingId(element);
-            if(!byId.has(id))append(element.dataset.tySample
-                ? {id,kind:'preview',title:'',min:240,inputType:'stage-sample',value:element.dataset.tySample}
+            if(!byId.has(id))append(element.dataset.tyEditorStage
+                ? {id,kind:'preview',title:'',min:240,inputType:'editor-stage',value:element.dataset.tyEditorStage,
+                    hint:element.dataset.tyEditorColor,detail:element.dataset.tyEditorScene}
                 : element.dataset.previewDrag==='true'
                 ? {id,kind:'preview',title:'',min:160,inputType:'preview-drag'}
                 : {id,kind:'preview',title:'',min:style.preview==='offset'?132:240});

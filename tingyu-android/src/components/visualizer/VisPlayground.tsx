@@ -1,4 +1,4 @@
-import { useStageSample } from './useStageSample';
+import type { EditorStageConfig } from './editorStageConfig';
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
 import { DEFAULT_NEBBIA_TUNING, type NebbiaTuning } from './nebbia/types';
 import { DEFAULT_MACHI_TUNING, type MachiTuning } from './machi/types';
@@ -467,8 +467,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     },[rearScope]);
     const previewVisible=useNativePreviewVisible(previewRoot);
     const [isPreviewPaused, setIsPreviewPaused] = useState(false);
-    const sample = useStageSample(visualizerMode, previewPlaceholderId, NATIVE_FIRST);
-    const previewReady = !NATIVE_FIRST || sample.requested;
+    const previewReady = !NATIVE_FIRST;
     const currentLineIndex = usePreviewLineIndex(currentTime, previewPlaceholder, visualizerMode);
     const [fontPickerTarget, setFontPickerTarget] = useState<'lyrics' | 'subtitle' | 'none'>('none');
     const isFontPickerOpen = fontPickerTarget !== 'none';
@@ -1216,6 +1215,38 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
             tuning: draftLatentBackgroundTuning,
         },
     };
+    // One source for the original web preview and the isolated Android document.
+    // Lyrics, artwork fixtures and the per-frame clock stay inside the renderer.
+    const editorStage: EditorStageConfig = {
+        label: modeLabel, caption: t('ui.livePreview'), text: previewPlaceholderId,
+        paused: isPreviewPaused, rear: rearScope,
+        props: {
+            showText: true, isPreviewMode: true,
+            mode: visualizerMode,
+            theme: previewTheme,
+            subtitleTheme: previewSubtitleTheme,
+            isDaylight,
+            staticMode,
+            visualizerOpacity: draftVisualizerOpacity,
+            background: draftBackgroundConfig,
+            lyricsFontScale: normalizedFontScale,
+            subtitleFontScale: normalizedSubtitleFontScale,
+            subtitleOverlayOpacity: draftSubtitleOverlayOpacity,
+            subtitleOverlayBackground,
+            subtitleUpcomingLyricsBlur,
+            showHarmonySubtitle,
+            harmonySubtitleBackground,
+            hideTranslationSubtitle,
+            showSubtitleTranslation,
+            subtitleContentMode: resolvedSubtitleContentMode,
+            subtitleOverlayLayout,
+            visualizerTunings: draftVisualizerTunings,
+            cappellaCustomEmojiImages,
+            cappellaCustomAvatarImages,
+            monetPortraitImage,
+            seed: getVisualizerScopedSeed(visualizerMode, 'vis-playground'),
+        },
+    };
     const draftBackgroundActions: VisualizerBackgroundActions = {
         ...backgroundActions,
         common: {
@@ -1287,16 +1318,10 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                 </div>}
 
                 <div data-settings-page-body data-settings-layout="column" data-settings-style='{"padding":[18,0,18,0],"gap":16}' className="ty-stage-editor-content grid min-h-0 flex-1 gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.25fr)_360px]">
-                    <div data-folia-stage-preview="true" data-settings-style={rearScope?'{"preview":"rear-stage"}':'{"preview":"stage"}'} data-native-live={NATIVE_FIRST && sample.requested ? 'true' : undefined}
-                        data-ty-sample={NATIVE_FIRST ? sample.packet({
-                            label: modeLabel, caption:t('ui.livePreview'), paused:isPreviewPaused, staticMode,
-                            theme:previewTheme, subtitle:previewSubtitleTheme, background:draftBackgroundConfig,
-                            fontScale:normalizedFontScale, subtitleScale:normalizedSubtitleFontScale,
-                            opacity:draftVisualizerOpacity, weight:draftFontWeight,
-                            showTranslation: !hideTranslationSubtitle && showSubtitleTranslation !== false,
-                            showHarmony:showHarmonySubtitle, subtitleOpacity:draftSubtitleOverlayOpacity,
-                            tuning:draftVisualizerTunings[visualizerMode as keyof typeof draftVisualizerTunings],
-                        }) : undefined} style={{contain:'layout paint',isolation:'isolate',...(rearScope?{aspectRatio:'976 / 596'}:{})}} className={'relative '+(rearScope?'':'min-h-[320px] ')+'overflow-hidden rounded-[28px] border border-white/10 bg-black/20'} data-settings-layout="card">
+                    <div data-folia-stage-preview="true" data-settings-style={rearScope?'{"preview":"rear-stage"}':'{"preview":"stage"}'}
+                        data-ty-editor-color={previewTheme.backgroundColor}
+                        data-ty-editor-scene={visualizerMode + '/' + previewPlaceholderId}
+                        data-ty-editor-stage={NATIVE_FIRST ? JSON.stringify(editorStage) : undefined} style={{contain:'layout paint',isolation:'isolate',...(rearScope?{aspectRatio:'976 / 596'}:{})}} className={'relative '+(rearScope?'':'min-h-[320px] ')+'overflow-hidden rounded-[28px] border border-white/10 bg-black/20'} data-settings-layout="card">
                         <div className="absolute left-4 top-4 z-20 inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs uppercase tracking-[0.22em] backdrop-blur-md" style={{ color: 'rgba(255,255,255,0.78)' }} data-settings-style='{"align":"center","gap":8,"radius":64,"border":true,"fill":true,"font":12,"padding":[12,6,12,6]}' data-settings-layout="row">
                             <Sparkles size={13} />
                             <span data-settings-layout="wrap">{t('ui.livePreview')}</span>
@@ -1307,46 +1332,19 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
 
                         <div ref={previewCanvas} className="absolute inset-0" data-settings-layout="column">
                             {previewReady&&previewVisible&&(!rearScope||rearPreviewArea)&&<VisualizerRenderer
-                                {...(NATIVE_FIRST ? {surfaceRequest:sample.request,onSurfaceReady:sample.ready,onSurfaceError:sample.fail} : {})} sceneOwner={rearScope ? 'rear-editor' : 'stage-editor'} key={visualizerMode}
-                                mode={visualizerMode}
+                                {...editorStage.props}
+                                sceneOwner={rearScope ? 'rear-editor' : 'stage-editor'} key={visualizerMode}
                                 rearSafeArea={rearScope?rearPreviewArea:undefined}
                                 currentTime={currentTime}
                                 currentLineIndex={currentLineIndex}
                                 lines={previewPlaceholder.lines}
-                                theme={previewTheme}
-                                subtitleTheme={previewSubtitleTheme}
-                                isDaylight={isDaylight}
                                 audioPower={audioPower}
                                 audioBands={audioBands}
                                 songTitle={previewPlaceholder.title}
-                                showText
-                                staticMode={staticMode}
-                                isPreviewMode
-                                visualizerOpacity={draftVisualizerOpacity}
                                 coverUrl={previewPlaceholder.coverUrl}
-                                background={draftBackgroundConfig}
-                                lyricsFontScale={normalizedFontScale}
-                                subtitleFontScale={normalizedSubtitleFontScale}
-                                subtitleOverlayOpacity={draftSubtitleOverlayOpacity}
-                                subtitleOverlayBackground={subtitleOverlayBackground}
-                                subtitleUpcomingLyricsBlur={subtitleUpcomingLyricsBlur}
-                                showHarmonySubtitle={showHarmonySubtitle}
-                                harmonySubtitleBackground={harmonySubtitleBackground}
-                                hideTranslationSubtitle={hideTranslationSubtitle}
-                                showSubtitleTranslation={showSubtitleTranslation}
-                                subtitleContentMode={resolvedSubtitleContentMode}
-                                subtitleOverlayLayout={subtitleOverlayLayout}
-                                visualizerTunings={draftVisualizerTunings}
                                 onMonetTuningChange={handleMonetTuningDraft}
-                                cappellaCustomEmojiImages={cappellaCustomEmojiImages}
-                                cappellaCustomAvatarImages={cappellaCustomAvatarImages}
-                                monetPortraitImage={monetPortraitImage}
-                                seed={getVisualizerScopedSeed(visualizerMode, 'vis-playground')}
                             />}
                         </div>
-                        {NATIVE_FIRST && <button type="button" data-settings-overlay="audition"
-                            aria-label={sample.requested ? t('ui.back',{defaultValue:'返回预览'}) : t('ui.stageAudition',{defaultValue:'完整舞台试看'})}
-                            onClick={event=>{event.stopPropagation();sample.toggle();}}><Sparkles/></button>}
                         <VisPlaygroundPreviewHotspots
                             activeSection={activeEditSection}
                             onSectionChange={setActiveEditSection}

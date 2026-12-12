@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <style>html,body,#root{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;text-size-adjust:none;-webkit-text-size-adjust:none}</style>
+  <script>
+    if (location.search === '?trace' && window.PerformanceObserver &&
+        PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+      new PerformanceObserver(list => {
+        for (const e of list.getEntries()) console.debug('TY.editor:long:' + Math.round(e.duration) + ':' + Math.round(e.startTime));
+      }).observe({type:'longtask',buffered:true});
+    }
+  </script>
+</head>
+<body><div id="root"></div><script type="module" src="/src/editorStage.ts"></script></body>
+</html>
