@@ -16,6 +16,8 @@ function mapFlowImages(flow:NativeSettingsFlow|undefined,image:(url:string)=>str
 export function isWebManagedArtwork(url:string|undefined):url is string {
     if(!url)return false;
     if(url.startsWith('blob:'))return true;
+    // Never parse potentially large, inline data URIs as relative cover paths.
+    if(url.startsWith('data:'))return false;
     try{const parsed=new URL(url,location.href);return parsed.origin===location.origin&&parsed.pathname.startsWith('/__folia_cover/');}catch{return false;}
 }
 export function useNativePageImages(model:NativePageModel|null,active:boolean):NativePageModel|null {
@@ -43,16 +45,23 @@ export function useNativePageImages(model:NativePageModel|null,active:boolean):N
         const list=urls;if(!list.length)return;
         if(list.every(url=>Boolean(peek(url))))return;
         navigationMark('native-thumbnail-batch-start');const started=performance.timeOrigin+performance.now();
-        let alive=true,timer=0;const resolved:Record<string,string>={};
+        let alive=true,timer=0,changed=false;const resolved:Record<string,string>={};
         const failed=new Set<string>();
-        const publish=()=>{timer=0;if(alive)setImages({...resolved})};
+        const publish=()=>{
+            timer=0;
+            if(!alive||!changed)return;
+            changed=false;
+            setImages({...resolved});
+        };
         // Work follows model order. The shared device tier limits speculative list decoding.
         const process=(batch:string[]):Promise<void>=>{
             let index=0;
             const tier=getDevicePerformanceTier();
             const slots=tier==='low'?1:tier==='balanced'?2:4;
             const worker=async()=>{while(alive&&index<batch.length){const url=batch[index++];const size=targets[url]??96;const value=peek(url)||(size===800?await prewarmNativeOriginalArtwork(url)||await nativeCoverThumbnail(url,600):await nativeCoverThumbnail(url,size));
-                if(value)resolved[url]=value;else failed.add(url);
+                if(!value){failed.add(url);continue}
+                resolved[url]=value;
+                changed=true;
                 // Coalesce arrivals without making a fast cover wait for every slow cover in the page.
                 if(alive&&!timer)timer=window.setTimeout(publish,48);
             }};
@@ -77,9 +86,11 @@ export function useNativePageImages(model:NativePageModel|null,active:boolean):N
             if(typeof window!=='undefined')window.removeEventListener('folia-local-music-updated',retry);};
     },[urls,targets,active]);
     return useMemo(()=>{if(!model)return model;if(!urls.length)return model;
+    // The first pass already validated each managed URL (including origin).
+    const managed=(url:string|undefined):url is string=>!!url&&Object.hasOwn(targets,url);
     const image=(url:string)=>peek(url)||images[url]||'';
-    return {...model,document:model.document?{...model.document,flow:mapFlowImages(model.document.flow,image),paints:model.document.paints.map(paint=>isWebManagedArtwork(paint.image)?{...paint,image:image(paint.image)}:paint)}:undefined,
-        sections:model.sections.map(section=>({...section,image:isWebManagedArtwork(section.image)?image(section.image):section.image,creatorImage:isWebManagedArtwork(section.creatorImage)?image(section.creatorImage):section.creatorImage,items:section.items?.map(item=>
-        isWebManagedArtwork(item.image)?{...item,image:image(item.image)}:item)}))};
+    return {...model,document:model.document?{...model.document,flow:mapFlowImages(model.document.flow,image),paints:model.document.paints.map(paint=>managed(paint.image)?{...paint,image:image(paint.image)}:paint)}:undefined,
+        sections:model.sections.map(section=>({...section,image:managed(section.image)?image(section.image):section.image,creatorImage:managed(section.creatorImage)?image(section.creatorImage):section.creatorImage,items:section.items?.map(item=>
+        managed(item.image)?{...item,image:image(item.image)}:item)}))};
     },[model,images,urls,targets]);
 }

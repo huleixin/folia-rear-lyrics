@@ -101,7 +101,9 @@ export function useNativePage(ref: RefObject<HTMLElement | null>, id: NativePage
             const coalesceSettings=NATIVE_FIRST&&id==='settings';
             // Initial/retired documents commit the exact shell once; repeated
             // presentations need only flush a route whose state actually changed.
-            if(coalesceSettings&&last)flushPendingNativeShellRoute();else flushNativeShellRoute();
+            if(last && NATIVE_FIRST && (coalesceSettings || id==='search' || id==='collection')) {
+                flushPendingNativeShellRoute();
+            } else flushNativeShellRoute();
             const navigation=document.documentElement.dataset.nativeNavigation??'';
             // Only same-destination presentation data waits for its previous
             // callback. User actions and a new editor/navigation never wait.

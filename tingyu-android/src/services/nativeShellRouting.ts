@@ -36,6 +36,7 @@ export function installNativeShellRouting() {
     }).catch(error => console.warn('[NativeShell] Settings split listener unavailable', error));
     const generation=newChromeGeneration();let revision=0,last='',lastRoute='',navigationRevision=0;
     const publish=()=>{
+        const preparingAt = navigationDiagnosticsEnabled() ? performance.now() : undefined;
         const view=useAppViewStore.getState(),settingsState=useSettingsModalStore.getState(),settings=settingsState.settingsModalState;
         const stack=useCollectionNavigationStore.getState().snapshot?.stack;
         const mobileLib=useMobileLibraryStore.getState();
@@ -96,12 +97,13 @@ export function installNativeShellRouting() {
         const leavingStage=document.documentElement.dataset.nativeRoute==='stage'&&route!=='stage';
         if(!leavingStage)document.documentElement.dataset.nativeRoute=route;
         const bridgeStarted = navigationDiagnosticsEnabled() ? performance.timeOrigin + performance.now() : undefined;
+        const preparationMs = preparingAt === undefined ? undefined : performance.now() - preparingAt;
         const packet = {generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
         void nativePages.shell(bridgeStarted === undefined ? packet : {...packet, performanceTrace:true}).then(trace=>{
             const ack=trace||undefined;
             const superseded=sent!==revision||ack?.superseded===true||ack?.committed===false;
             if(bridgeStarted!==undefined)navigationMark('shell-bridge-round-trip',bridgeStarted,undefined,{
-                correlationId:`${generation}:${sent}`, surface:performanceId, renderer:performanceRenderer, trace,
+                correlationId:`${generation}:${sent}`, surface:performanceId, renderer:performanceRenderer, trace, preparationMs,
                 superseded,
             });
             // Old native implementations returned no disposition. Keep that

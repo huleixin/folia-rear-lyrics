@@ -20,12 +20,16 @@ export function searchAuxiliaryKey(source: SearchSource, kind: 'suggest' | 'disc
     return JSON.stringify([source, provider, providerSearchScopeKey(provider ? [provider] : [])]);
 }
 export function clearSearchDiscoveryCache(): void { cache.clear(); pending.clear(); }
+export function peekSearchDiscovery(key: string): SearchDiscovery | null {
+    const saved = cache.get(key);
+    return saved && Date.now() - saved.saved < 600_000 ? saved.data : null;
+}
 export function loadSearchDiscovery(source: SearchSource): Promise<SearchDiscovery> {
     const providerId = searchAuxiliarySource(source, 'discovery');
     if (!providerId) return Promise.resolve({ suggestions: [], hot: [], providerId: null });
     const key = searchAuxiliaryKey(source, 'discovery');
-    const saved = cache.get(key);
-    if (saved && Date.now() - saved.saved < 600_000) return Promise.resolve(saved.data);
+    const saved = peekSearchDiscovery(key);
+    if (saved) return Promise.resolve(saved);
     const existing = pending.get(key);
     if (existing) return existing;
     let timer: ReturnType<typeof setTimeout>;

@@ -21,6 +21,24 @@ class NativeRowsCacheTest {
         assertNull(cache.get(section(1400),3));assertTrue(cache.request(3))
         assertEquals("1403",cache.get(section(1400),1403)?.id)
     }
+    @Test fun unrelatedCommitsDoNotWalkAnUnchangedWindow() {
+        val original = section(0)
+        var reads = 0
+        val counted = object : AbstractList<NativePageItem>() {
+            override val size = original.items.size
+            override fun get(index: Int): NativePageItem {
+                reads++
+                return original.items[index]
+            }
+        }
+        val incoming = original.copy(items = counted)
+        val cache = NativeRowsCache()
+        cache.accept(incoming)
+        val first = reads
+        assertTrue(first > 0)
+        repeat(10) { cache.accept(incoming) }
+        assertEquals(first, reads)
+    }
     @Test fun incomingRowsReplaceCachedMetadata() {
         val cache=NativeRowsCache();val first=section(0);cache.accept(first)
         val replacement=first.copy(items=listOf(first.items[0].copy(title="Updated")))

@@ -72,7 +72,11 @@ internal fun NativeSearchPage(
         focusManager.clearFocus()
     }
 
-    val caches = page.sections.filter { it.layout == "rows" }.associate { it.id to key(it.id) { rememberNativeRows(page.key, it) } }
+    val rowSections = remember(page.sections) { page.sections.filter { it.layout == "rows" } }
+    val contentSections = remember(page.sections) {
+        page.sections.filter { it.id != "query" && it.id != "sources" && it.id != "tabs" }
+    }
+    val caches = rowSections.associate { it.id to key(it.id) { rememberNativeRows(page.key, it) } }
     val colors = page.surfaceColors()
     val hasTabs = page.sections.any { it.id == "tabs" }
     val list = rememberLazyListState()
@@ -117,12 +121,12 @@ internal fun NativeSearchPage(
                     bottom = maxOf((page.safeBottom + 18).dp, bottomClearance)
                 )
             ) {
-                page.sections.filter { it.id !in setOf("query", "sources", "tabs") }.forEach { section ->
+                contentSections.forEach { section ->
                     val history = section.id == "history"
                     val hot = section.id == "hot"
                     val discovery = section.id == "discovery"
                     if (section.title.isNotBlank() && (!discovery || section.items.isNotEmpty())) {
-                        item(key = "${section.id}:heading") {
+                        item(key = "${section.id}:heading", contentType = "search-heading") {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -363,14 +367,14 @@ internal fun NativeSearchPage(
                         }
                     }
 
-                    if (section.busy) item(key = "${section.id}:busy") {
+                    if (section.busy) item(key = "${section.id}:busy", contentType = "search-busy") {
                         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(20.dp), color = PageAccent, strokeWidth = 2.dp)
                         }
                     }
 
                     if (!hot && !history && !section.busy && (section.more.isNotBlank() || section.layout == "rows" && section.text.isNotBlank())) {
-                        item(key = "${section.id}:more") {
+                        item(key = "${section.id}:more", contentType = "search-more") {
                             Row(
                                 Modifier
                                     .fillMaxWidth()

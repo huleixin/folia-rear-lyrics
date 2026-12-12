@@ -11,7 +11,7 @@ import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { pageRowActions } from '../../../utils/nativePageActions';
 import type { NativePageModel, PageActions, PageItem, PageSection } from '../../../types/nativePages';
 import { loadSearchDiscovery } from './SearchLanding';
-import type { SearchDiscovery } from '../../../services/search/searchAuxiliary';
+import { peekSearchDiscovery, type SearchDiscovery } from '../../../services/search/searchAuxiliary';
 import { useSearchAuxiliaryKey } from './useSearchAuxiliaryKey';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
@@ -53,7 +53,8 @@ export function useNativeSearchPage(p: Props) {
     const callbacks={play:p.play,menu:p.openMenu};
     const discoveryScope=useSearchAuxiliaryKey(p.source,'discovery');
     const [discoverySnapshot,setDiscoverySnapshot]=useState<{key:string;data:SearchDiscovery}|null>(null);
-    const discovery=discoverySnapshot?.key===discoveryScope?discoverySnapshot.data:null;
+    const cached = NATIVE_FIRST && p.active && !p.query.trim() ? peekSearchDiscovery(discoveryScope) : null;
+    const discovery = cached ?? (discoverySnapshot?.key === discoveryScope ? discoverySnapshot.data : null);
     const [discoveryError,setDiscoveryError]=useState(false);
     const [retry,setRetry]=useState(0);
     const [hotExpanded,setHotExpanded]=useState(false);
@@ -61,7 +62,14 @@ export function useNativeSearchPage(p: Props) {
     useEffect(()=>{setOffset(0)},[p.source,p.query,p.tab,p.active]);
     useEffect(()=>{
         if(!NATIVE_FIRST||!p.active||p.query.trim())return;
-        let alive=true;setDiscoverySnapshot(null);setDiscoveryError(false);setHotExpanded(false);
+        setDiscoveryError(false);setHotExpanded(false);
+        const saved = peekSearchDiscovery(discoveryScope);
+        if (saved) {
+            setDiscoverySnapshot(old => old?.key === discoveryScope && old.data === saved
+                ? old : {key: discoveryScope, data: saved});
+            return;
+        }
+        let alive=true;setDiscoverySnapshot(null);
         if(p.source!=='local'&&p.source!=='navidrome')void loadSearchDiscovery(p.source)
             .then(value=>{if(alive)setDiscoverySnapshot({key:discoveryScope,data:value})}).catch(()=>{if(alive)setDiscoveryError(true)});
         return()=>{alive=false};
@@ -90,7 +98,7 @@ export function useNativeSearchPage(p: Props) {
         words('discovery',t('mobileEnhancements.discover'),discovery?.suggestions??[]);
         words('hot',[t('mobileEnhancements.hotSearch'),discovery?.providerId?p.sourceLabel(discovery.providerId):''].filter(Boolean).join(' · '),discovery?.hot.slice(0,hotExpanded?undefined:10)??[]);
         if(discovery&&discovery.hot.length>10){const hot=sections.find(section=>section.id==='hot');if(hot){hot.more='hotExpand';hot.expanded=hotExpanded;hot.moreLabel=t(hotExpanded?'mobileLibrary.hotShowLess':'mobileLibrary.hotShowMore')}}
-        if(discoveryError)sections.push({id:'discoveryError',layout:'message',text:t('mobileEnhancements.searchUnavailable'),more:'discoveryRetry',moreLabel:t('search.retry')});
+        if(discoveryError&&!discovery)sections.push({id:'discoveryError',layout:'message',text:t('mobileEnhancements.searchUnavailable'),more:'discoveryRetry',moreLabel:t('search.retry')});
         else if(!discovery&&p.source!=='local'&&p.source!=='navidrome')sections.push({id:'discoveryLoading',layout:'message',busy:true});
     } else if(p.mode==='suggest') {
         words('searchFor',t('search.suggestions'),[p.query]);

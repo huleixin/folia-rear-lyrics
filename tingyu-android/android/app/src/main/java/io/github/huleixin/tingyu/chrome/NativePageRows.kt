@@ -13,7 +13,12 @@ internal class NativeRowsCache {
     private var owner=""
     private var total=-1
     private var keys = emptyList<String>()
+    private var accepted: NativePageSection? = null
     fun accept(section:NativePageSection){
+        // The parser publishes immutable windows. A replacement with the same
+        // identifiers can still carry updated artwork and titles.
+        if (accepted === section) return
+        accepted = section
         if(total!=section.total||keys!=section.rowKeys||section.items.withIndex().any{(i,item)->rows[section.offset+i]?.id?.let{it!=item.id}==true}){
             rows.clear();requested.clear();total=section.total;keys=section.rowKeys
         }
