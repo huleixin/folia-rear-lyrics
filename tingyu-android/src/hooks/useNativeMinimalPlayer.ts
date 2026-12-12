@@ -394,7 +394,7 @@ export function useNativeMinimalPlayer({
                 },
                 openPlaybackSettings: () => useSettingsModalStore.getState().openPlaybackCatalog(),
                 // 顺访舞台：交给 store 的既有语义（detour），退出由舞台自己 closeStage。
-                openStage: () => usePlayerViewModeStore.getState().openStage(),
+                openStage: () => usePlayerViewModeStore.getState().openStage(value > 0 ? value : undefined),
             });
             // A seek or a transport tap changes the position the next frame describes. On the
             // browser-audio channel this frame is native's only clock, so send it now instead of

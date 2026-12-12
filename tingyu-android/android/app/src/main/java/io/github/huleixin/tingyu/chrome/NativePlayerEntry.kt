@@ -34,18 +34,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 /** 0 = live source, 1 = stage. Only the committed direction is sent across the bridge. */
 @Composable internal fun rememberPlayerDetourProgress(
     enabled:Boolean, detour:Boolean, reduced:Boolean, token:Long=0L,
-    canReturn:Boolean=false, onReturn:(Long)->Unit={}, onSettled:(Boolean,Long)->Unit={_,_->}
+    canReturn:Boolean=false, onReturn:(Long)->Unit={}, waveEntry:Boolean=false, onSettled:(Boolean,Long)->Unit={_,_->}
 ):State<Float> {
     val settled by rememberUpdatedState(onSettled)
     val commit by rememberUpdatedState(onReturn)
     val current by rememberUpdatedState(token)
     val shown by rememberUpdatedState(enabled && detour && canReturn)
     val progress=remember(enabled){Animatable(if(enabled && detour)1f else 0f)}
-    LaunchedEffect(enabled,detour,reduced,token){
+    LaunchedEffect(enabled,detour,reduced,token,waveEntry && !detour){
         val target=if(enabled && detour)1f else 0f
-        if(reduced || !enabled) progress.snapTo(target)
+        // The wave already owns the handoff. Do not run the old radial reveal under it.
+        if(reduced || !enabled || waveEntry) progress.snapTo(target)
         else progress.animateTo(target,TingYuMotion.StandardSpring)
-        if(enabled && current==token)settled(detour,token)
+        if(enabled && current==token && (detour || !waveEntry)) settled(detour,token)
     }
     CommittedBackHandler(enabled = enabled && detour && canReturn) {
         if (shown) commit(current)

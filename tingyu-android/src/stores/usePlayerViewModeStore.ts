@@ -73,7 +73,7 @@ type PlayerViewModeState = {
     failStageEntry: (request: number, reason: string) => void;
     setMode: (mode: PlayerViewMode) => void;
     setPage: (page: MinimalPlayerPage) => void;
-    openStage: () => void;
+    openStage: (nativeRequest?: number) => void;
     closeStage: () => void;
     /** Only the layer that owns the hold should end it; exported for that component. */
     endStageTransition: () => void;
@@ -154,8 +154,10 @@ export const usePlayerViewModeStore = create<PlayerViewModeState>((set, get) => 
         write(MINIMAL_PLAYER_PAGE_KEY, page);
         set({ page });
     },
-    openStage: () => {
+    openStage: (nativeRequest) => {
         const state = get();
+        // A delayed native button event must never reopen a newer visit.
+        if (nativeRequest !== undefined && nativeRequest !== state.stageTransitionId + 1) return;
         if (state.detour) {
             return;
         }
@@ -166,7 +168,7 @@ export const usePlayerViewModeStore = create<PlayerViewModeState>((set, get) => 
         const request = state.stageTransitionId + 1;
         publishedStageTransition = -1;
         diagnosticEvent('ui', 'info', 'stage-entry-request', { request, page: state.page });
-        if (state.stageTransition === 'to-minimal' && state.stageReady) {
+        if (nativeRequest === undefined && state.stageTransition === 'to-minimal' && state.stageReady) {
             set({ detour: true, stageTransition: 'to-stage', stageTransitionId: request });
             startHold(() => {
                 if (document.documentElement.dataset.nativePlayerMotion === 'true') get().failStageEntry(request, 'presentation-commit-timeout');

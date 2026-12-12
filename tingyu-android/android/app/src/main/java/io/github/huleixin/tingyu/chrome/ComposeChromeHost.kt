@@ -115,11 +115,29 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     fun dockStyleId(): String = dockStyle
     // 极简播放页第一阶段：数据全部来自既有播放器与统一歌词交付点，命令走同一条动作总线。
     private val minimal = io.github.huleixin.tingyu.minimal.MinimalPlayerRuntime.get(web.context)
+    private var stageWave by mutableStateOf<StageWaveVisit?>(null)
+
+    private fun cancelWave(visit: StageWaveVisit) {
+        if (stageWave !== visit || visit.cancelled) return
+        visit.cancelled = true
+        if (visit.session == minimal.session()) {
+            listener.onAction("minimal", visit.session, "returnFromStage", visit.request.toDouble())
+        }
+    }
+
     private val minimalCommands = io.github.huleixin.tingyu.minimal.BridgeMinimalCommands(
         { action, value ->
             val session = minimal.session()
             if (session.isEmpty()) return@BridgeMinimalCommands false
-            listener.onAction("minimal", session, action, value)
+            if (action == io.github.huleixin.tingyu.minimal.MinimalActions.OPEN_STAGE) {
+                val state = minimal.state.value
+                if (stageWave != null || state.controls.detour || !active || !focused ||
+                    destination != "stage" || webOverlay || stageExit.active) return@BridgeMinimalCommands false
+                val request = state.controls.stageMotionToken + 1L
+                stageWave = StageWaveVisit(request, session, state.playback.track.key, web.width, web.height)
+                settingsTrace("wave-start", "request" to request)
+                listener.onAction("minimal", session, action, request.toDouble())
+            } else listener.onAction("minimal", session, action, value)
             true
         },
         { minimal.bridgeLive() },
@@ -646,6 +664,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         fun finish(draw:Boolean){
             val accepted=draw && current()
             if(serial==stageSurfaceRequest)stageWarming=false
+            stageWave?.takeIf { accepted && it.request == request }?.let {
+                it.drawnAt = (System.nanoTime() - it.start) / 1_000_000f
+            }
             android.util.Log.i("TingyuStageEntry","surface-draw request=$request accepted=$accepted serial=$serial")
             if(NavigationTiming.enabled())NavigationTiming.detail("stage:surface-draw",result(accepted,"webview-draw"))
             reply(result(accepted,when{accepted->"webview-draw"; !current()->"superseded";else->"draw-timeout"}))
@@ -1138,6 +1159,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
     }
     fun suspend() {
+        stageWave?.let { cancelWave(it) }
         (web.context as? io.github.huleixin.tingyu.MainActivity)?.setLyricStageBarsVisible(false)
         navigationActionSerial++
         chromeRemovalSerial.clear()
@@ -1263,7 +1285,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // 不含退场判定的那一份：退场那 280ms 里 destination 仍是 stage、presentation 仍是 minimal，
         // 差别只在 stageExit.active。播放页必须靠这一份继续留在组合里 —— 见 playerShown。
         val nativeDetour = minimalPlayerEnabled() && minimalBound && !webOverlay && destination=="stage" && playerPresentation=="minimal"
-        val detourProgress = rememberPlayerDetourProgress(nativeDetour,playerHost.stageMotionDetour,motionReduced,playerHost.stageMotionToken,
+        val wave = stageWave
+        val promoting = wave == null || (wave.promote && !wave.cancelled && playerHost.stageMotionToken == wave.request)
+        val showStage = playerHost.stageMotionDetour && promoting
+        val detourProgress = rememberPlayerDetourProgress(nativeDetour,showStage,motionReduced,playerHost.stageMotionToken,
+            waveEntry = wave != null,
             canReturn=active && focused && !queueOpen && toolsPage.isEmpty() && !sleepMenuOpen &&
                 panelHost.panel?.enabled!=true && !stageExit.active && web.height>=web.width,
             onReturn={ visit ->
@@ -1274,7 +1300,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             if(session.isNotEmpty())listener.onAction("minimal",session,"stageMotionFinished",token.toDouble()*2.0+(if(stageShown)1.0 else 0.0))
         }
         val detourAbove by remember(nativeDetour,detourProgress) { derivedStateOf { nativeDetour && detourProgress.value > .0001f } }
-        val stageAboveMinimal=playerHost.stageMotionDetour||detourAbove
+        val stageAboveMinimal=showStage||detourAbove
         val playerReady=playerPresentation!="minimal"||!minimalPlayerEnabled()||minimalBound
         val minimalBase = minimalPlayerEnabled() && destination=="stage" && playerPresentation=="minimal" && !webOverlay && minimalBound
         val playerEntry = rememberLiquidPlayerProgress(destination=="stage",
@@ -2758,6 +2784,22 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     onOpenStage = { minimalCommands.openStage() },
                     modifier = Modifier.fillMaxSize().onGloballyPositioned { playerArtwork.canvas(it) },
                 )
+            }
+            stageWave?.let { visit ->
+                if (deps.nativeDetour && active && !stageExit.active) {
+                    StageWaveOverlay(
+                        visit, deps.playerHost.stageMotionToken, deps.playerHost.stageMotionDetour,
+                        deps.stageAboveMinimal, deps.motionReduced,
+                        valid = { visit.matches(visit.request, minimal.session(), minimal.state.value.playback.track.key,
+                            web.width, web.height) },
+                        onCancel = { cancelWave(visit) },
+                        onFinish = { if (stageWave === visit) stageWave = null },
+                        modifier = Modifier.zIndex(5f),
+                    )
+                } else LaunchedEffect(visit) {
+                    cancelWave(visit)
+                    if (stageWave === visit) stageWave = null
+                }
             }
             // 页面进组合后还要等它压上来（PUSH 240ms）才摘播放页；页面迟迟不来就超时放手，
             // 让接下来的退场照常走 —— 宁可有一次普通动画，也不要一直把播放页当遮罩举着。

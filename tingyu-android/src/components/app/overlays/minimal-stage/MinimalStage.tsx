@@ -444,7 +444,7 @@ export default function MinimalStage({
                             className="min-icon min-icon--stage"
                             aria-label={t('minimalStage.openStage')}
                             title={t('minimalStage.openStage')}
-                            onClick={openStage}
+                            onClick={() => openStage()}
                             data-testid="minimal-open-stage"
                         >
                             <AudioLines size={21} strokeWidth={1.8} />
