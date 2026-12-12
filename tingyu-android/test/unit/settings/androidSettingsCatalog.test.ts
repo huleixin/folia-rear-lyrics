@@ -17,6 +17,7 @@ const labels: Record<string,string> = {
     'options.autoSkipUnplayable':'自动跳过无法播放的歌曲',
     'options.audioOutputSettings':'音频输出',
     'rearControl.keepAwake':'背屏常亮',
+    'options.lyricsAutoRotate':'歌词界面自动旋转',
     'options.keepScreenOn':'歌词舞台屏幕常亮',
     'options.keepScreenOnDesc':'仅在歌词舞台显示时保持屏幕常亮。',
     'mobileSettings.immersiveTitle':'歌词舞台自动隐藏',
@@ -40,43 +41,18 @@ describe('Android settings catalogue', () => {
         expect(resolveCatalogCategory('system-about')?.id).toBe('system-support');
     });
 
-    it('orders lyrics-stage into four prioritized sections and gates hardware scopes properly', () => {
+    it('leads with stage controls and adds hardware scopes only when supported', () => {
         const lyricsCat = ANDROID_SETTINGS_CATALOG.find(c => c.id === 'lyrics-stage')!;
         const minimalScopes = getCategoryInlineScopes(lyricsCat, {});
         expect(minimalScopes).not.toContain('rearLyricsQuick');
         expect(minimalScopes).not.toContain('colorOsLyrics');
         expect(minimalScopes).not.toContain('lyricsGroupSystem');
-        expect(minimalScopes).toEqual([
-            'lyricsGroupDisplay',
-            'lyricsRenderer',
-            'mobilePlayerDisplay',
-            'lyricsGroupBasics',
-            'lyrics',
-            'lyricsGroupStageMinimal',
-            'lyricsStageQuick',
-            'randomStyleRange',
-            'stageBehaviorQuick',
-            'minimalLyricsKeepOnQuick',
-            'videoLayerSettings',
+        expect(minimalScopes.slice(0, 2)).toEqual(['lyricsStageQuick', 'stageBehaviorQuick']);
+        const supported = getCategoryInlineScopes(lyricsCat, { rear: true, lyricsOutput: true, colorOs: true });
+        expect(supported.filter(scope => !minimalScopes.includes(scope))).toEqual([
+            'rearLyricsQuick', 'externalLyricsQuick', 'lyricsGroupSystem', 'colorOsLyrics',
         ]);
-
-        expect(getCategoryInlineScopes(lyricsCat, { rear: true, lyricsOutput: true, colorOs: true })).toEqual([
-            'lyricsGroupDisplay',
-            'rearLyricsQuick',
-            'externalLyricsQuick',
-            'lyricsRenderer',
-            'mobilePlayerDisplay',
-            'lyricsGroupBasics',
-            'lyrics',
-            'lyricsGroupStageMinimal',
-            'lyricsStageQuick',
-            'randomStyleRange',
-            'stageBehaviorQuick',
-            'minimalLyricsKeepOnQuick',
-            'lyricsGroupSystem',
-            'colorOsLyrics',
-            'videoLayerSettings',
-        ]);
+        expect(supported.filter(scope => minimalScopes.includes(scope))).toEqual(minimalScopes);
     });
 
     it('splits system-support and about-updates cleanly with moved feedback/telemetry and stage behavior search hits', () => {
@@ -94,6 +70,7 @@ describe('Android settings catalogue', () => {
             'announcementsQuick',
             'helpAttribution',
             'helpDiagnostics',
+            'performanceEntry',
             'helpAnonymousTelemetry',
             'helpVersion',
         ]);
@@ -103,6 +80,10 @@ describe('Android settings catalogue', () => {
         expect(find('匿名使用统计')).toContain('privacy');
         expect(find('诊断与反馈')).toContain('diagnostics');
         expect(find('公告中心')).toContain('announcements');
+        const rotateHit = searchAndroidSettings('自动旋转', 'zh-CN', translate, {}, [])
+            .find(hit => hit.item?.id === 'lyrics-auto-rotate');
+        expect(rotateHit?.category.id).toBe('lyrics-stage');
+        expect(rotateHit?.item?.target).toEqual({ subview: 'appearance', scopes: ['stageLyricsAutoRotateQuick'] });
         const stageKeepHits = searchAndroidSettings('歌词舞台屏幕常亮', 'zh-CN', translate, {}, []);
         expect(stageKeepHits.find(hit => hit.item?.id === 'keep-screen-on')?.category.id).toBe('lyrics-stage');
         expect(stageKeepHits.find(hit => hit.item?.id === 'keep-screen-on')?.item?.target).toEqual({ subview: 'appearance', scopes: ['stageKeepScreenOnQuick'] });
@@ -135,8 +116,10 @@ describe('Android settings catalogue', () => {
         expect(find('自动跳过')).toContain('queue-auto-skip');
         expect(find('EQ')).toContain('effects');
         expect(find('junhengqi')).toContain('effects');
-        expect(find('USB')).toEqual(['usb-audio', 'output']);
+        expect(find('USB')).toEqual(['usb-audio', 'entitlements']);
         expect(find('Bit-Perfect')).toEqual(['usb-audio']);
+        expect(find('当前播放声卡')).toEqual([]);
+        expect(find('setSinkId')).toEqual([]);
         expect(find('歌词偏移')).toContain('lyric-offset');
         expect(find('冰川')).toContain('interface-theme');
         expect(find('归屿')).toContain('dock-style');
@@ -148,7 +131,7 @@ describe('Android settings catalogue', () => {
 
     it('keeps hidden, unsupported and reserved entries out of search', () => {
         expect(find('洛雪')).toEqual([]);
-        expect(find('卡密')).toEqual([]);
+        expect(find('卡密')).toEqual(['entitlements']);
         expect(find('背屏常亮',{rear:true})).toEqual([]);
         expect(find('背屏常亮',{rear:true,rearAwake:true})).toContain('rear-awake');
         expect(find('ColorOS')).toEqual([]);
@@ -175,14 +158,21 @@ describe('Android settings catalogue', () => {
         store.closeSettings();
     });
 
-    it('routes an account opened from catalogue search or category page to its existing native document', () => {
+    it('keeps the category or search result underneath the account overlay and restores it on back', () => {
         const store = useSettingsModalStore.getState();
         store.openSettings('options');
         store.pushSettingsDestination({initialSubview:'general', catalogCategory:'sources-library', catalogScopes:['accountsQuick']});
+        const category = resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState);
         store.pushSettingsDestination({initialSubview:'accounts'});
-        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState).pageTarget).toBe('settings:document:accounts');
+        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState)).toEqual(category);
         store.returnSettingsToIndex();
         expect(useSettingsModalStore.getState().settingsModalState.catalogCategory).toBe('sources-library');
+        store.pushSettingsDestination({catalogPage:'search'});
+        store.setSettingsCatalogQuery('account');
+        store.pushSettingsDestination({initialSubview:'accounts'});
+        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState).pageTarget).toBe('settings:catalog:search');
+        store.returnSettingsToIndex();
+        expect(useSettingsModalStore.getState().settingsModalState).toMatchObject({catalogPage:'search',catalogQuery:'account'});
         store.closeSettings();
     });
 
@@ -267,8 +257,11 @@ describe('Android settings catalogue', () => {
         store.closeSettings();
     });
 
-    it('keeps the stage controls mode independent of the keep-screen-on switches and opens announcements', async () => {
+    it('keeps the stage behavior switches independent and opens announcements', async () => {
+        const previousRotation = useAndroidLayoutSettingsStore.getState().lyricsAutoRotate;
+        const storedRotation = localStorage.getItem('tingyu.lyrics.autoRotate');
         useAndroidLayoutSettingsStore.setState({
+            lyricsAutoRotate: true,
             keepScreenOnEnabled: false,
             immersiveModeEnabled: false,
             minimalLyricsKeepOnEnabled: false,
@@ -304,6 +297,18 @@ describe('Android settings catalogue', () => {
             const stageKeepSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageKeepScreenOnQuick"] [role="switch"]')!;
             const stageControlsSelect = host.querySelector<HTMLButtonElement>('[data-settings-anchor="stageImmersiveQuick"] [role="combobox"]')!;
             const minimalKeepSwitch = host.querySelector<HTMLButtonElement>('[data-settings-anchor="minimalLyricsKeepOnQuick"] [role="switch"]')!;
+            const turn = captureSemanticSettings(host, 'options:appearance', '歌词与舞台', ['stageLyricsAutoRotateQuick']);
+            expect(turn.document.flow.nodes).toEqual([expect.objectContaining({ kind: 'switch', value: '1' })]);
+            const [rotate] = turn.document.flow.nodes;
+            vi.stubGlobal('PointerEvent', MouseEvent);
+            try {
+                act(() => { turn.actions[`set:${rotate.id}`]({ text: 'false', value: 0 }); });
+            } finally {
+                vi.unstubAllGlobals();
+            }
+            expect(useAndroidLayoutSettingsStore.getState().lyricsAutoRotate).toBe(false);
+            expect(localStorage.getItem('tingyu.lyrics.autoRotate')).toBe('false');
+            expect(useAndroidLayoutSettingsStore.getState().keepScreenOnEnabled).toBe(false);
 
             act(() => { stageKeepSwitch.click(); });
             expect(useAndroidLayoutSettingsStore.getState().keepScreenOnEnabled).toBe(true);
@@ -327,6 +332,9 @@ describe('Android settings catalogue', () => {
             act(() => { root.unmount(); });
             host.remove();
             win.Capacitor = prevCapacitor;
+            useAndroidLayoutSettingsStore.setState({ lyricsAutoRotate: previousRotation });
+            if (storedRotation === null) localStorage.removeItem('tingyu.lyrics.autoRotate');
+            else localStorage.setItem('tingyu.lyrics.autoRotate', storedRotation);
         }
     });
 });

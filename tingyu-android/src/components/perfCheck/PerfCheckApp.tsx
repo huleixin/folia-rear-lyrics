@@ -10,7 +10,8 @@ import { cancelUncappedAnimationFrame, requestUncappedAnimationFrame, setGlobalV
 import { setStageRenderSettings } from '../../utils/stageQualityRuntime';
 import { FIXTURE_SECONDS, buildFixtureLines, fixtureBands } from './perfCheckFixture';
 import { readCurrentPerfCheckSettings } from './perfCheckPlatform';
-import { PerfCheckCancelled, runPerfCheck, type PerfCheckProgress } from './perfCheckRunner';
+import { runPerfCheck, type PerfCheckProgress } from './perfCheckRunner';
+import { isPerfCheckCancelled, PerfCheckCancelled } from './perfCheckTask';
 import PerfCheckResults from './PerfCheckResults';
 import { settingsLine } from './perfCheckText';
 import type { PerfCheckReport, PerfCheckSettings } from './perfCheckTypes';
@@ -40,6 +41,8 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
     const [progress, setProgress] = useState<PerfCheckProgress | null>(null);
     const [report, setReport] = useState<PerfCheckReport | null>(null);
     const [failed, setFailed] = useState(false);
+    const [failureReason,setFailureReason]=useState('');
+    const stageRoot=useRef<HTMLDivElement>(null);
     const abortRef = useRef<AbortController | null>(null);
 
     const lines = useMemo(() => buildFixtureLines(), []);
@@ -55,6 +58,7 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
     const audioBands = useMemo(() => ({ bass, lowMid, mid, vocal, treble }), [bass, lowMid, mid, vocal, treble]);
 
     useEffect(() => {
+        if(report||failed)return;
         let handle = 0;
         const started = performance.now();
         const tick = (at: number) => {
@@ -76,7 +80,7 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
         };
         handle = requestUncappedAnimationFrame(tick);
         return () => cancelUncappedAnimationFrame(handle);
-    }, [audioPower, bass, currentTime, lines, lowMid, mid, treble, vocal]);
+    }, [audioPower, bass, currentTime, lines, lowMid, mid, treble, vocal,report,failed]);
 
     const applyPreview = useCallback((next: PerfCheckSettings) => {
         setGlobalVisualizerFrameRate(next.frameRate);
@@ -101,22 +105,38 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
     useEffect(() => {
         const controller = new AbortController();
         abortRef.current = controller;
-        runPerfCheck({
+        let disposed=false,timedOut=false;
+        let watchdog:ReturnType<typeof setTimeout>;
+        const timeout=new Promise<never>((_,reject)=>{watchdog=setTimeout(()=>{timedOut=true;controller.abort();reject(Error('检测超时'));},120_000);});
+        const prepare=async()=>{
+            const started=performance.now();
+            while(!stageRoot.current?.querySelector('canvas')){
+                if(controller.signal.aborted)throw new PerfCheckCancelled();
+                if(performance.now()-started>8000)throw Error('测试舞台未能创建绘图画布');
+                await new Promise(resolve=>setTimeout(resolve,100));
+            }
+        };
+        Promise.race([prepare().then(()=>runPerfCheck({
             current: initialStore.settings,
-            apply: applyPreview,
-            onProgress: setProgress,
+            apply: next=>{if(!disposed&&!controller.signal.aborted)applyPreview(next);},
+            onProgress: next=>{if(!disposed&&!controller.signal.aborted)setProgress(next);},
             signal: controller.signal,
-        })
+        })),timeout])
             .then((result) => {
+                if(disposed)return;
+                restoreSavedSettings();
                 setReport(result);
-                applyPreview(result.steps[result.recommended].settings);
             })
             .catch((error: unknown) => {
-                if (error instanceof PerfCheckCancelled) return;
+                if(disposed)return;
+                restoreSavedSettings();
+                if (isPerfCheckCancelled(error) && !timedOut) return;
                 console.warn('[PerfCheck] failed', error instanceof Error ? error.message : String(error));
+                setFailureReason(timedOut?'检测超时，请重试':error instanceof Error?error.message:'检测环境异常');
                 setFailed(true);
-            });
+            }).finally(()=>clearTimeout(watchdog));
         return () => {
+            disposed=true;clearTimeout(watchdog);
             controller.abort();
             restoreSavedSettings();
         };
@@ -139,8 +159,8 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
         : t(progress.phase === 'picture' ? 'perfCheck.phasePicture' : 'perfCheck.phaseAnalysis');
 
     return (
-        <div className={`fixed inset-0 overflow-hidden bg-black${embedded ? ' z-[10000]' : ''}`} style={{ color: DEFAULT_THEME.primaryColor }}>
-            <VisualizerRenderer
+        <div ref={stageRoot} className={`fixed inset-0 overflow-hidden bg-black${embedded ? ' z-[10000]' : ''}`} style={{ color: DEFAULT_THEME.primaryColor }}>
+            {!report&&!failed&&<VisualizerRenderer
                 mode={REFERENCE_STYLE}
                 visualizerTunings={{}}
                 currentTime={currentTime}
@@ -157,14 +177,14 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
                 paused={false}
                 isPreviewMode={true}
                 isPlayerChromeHidden={true}
-            />
+            />}
             {!report && (
-                <div className="absolute left-4 top-4 z-50 flex w-[22rem] max-w-[calc(100%-2rem)] items-start gap-3 rounded-2xl bg-black/75 px-4 py-3 text-sm text-white shadow-xl backdrop-blur">
+                <div className="absolute left-4 z-50 flex w-[22rem] max-w-[calc(100%-2rem)] items-start gap-3 rounded-2xl bg-neutral-950 px-4 py-3 text-sm text-white shadow-xl" style={{top:'max(24px, env(safe-area-inset-top))'}}>
                     <Gauge className="mt-0.5 h-4 w-4 shrink-0 opacity-80" />
                     <div className="min-w-0 flex-1">
                         <div className="font-medium">{t('perfCheck.running')}</div>
                         {failed ? (
-                            <div className="mt-1 text-white/70">{t('perfCheck.failed')}</div>
+                            <div className="mt-1 text-white/70" role="alert">{t('perfCheck.failed')}：{failureReason}</div>
                         ) : (
                             <>
                                 <div className="mt-1 text-white/80">{phaseText}</div>
@@ -195,7 +215,7 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
                 <PerfCheckResults
                     report={report}
                     current={initialStore.settings}
-                    onPreview={applyPreview}
+                    onPreview={()=>{}}
                     onApplied={(chosen) => { appliedChoiceRef.current = chosen; }}
                     onClose={close}
                 />
