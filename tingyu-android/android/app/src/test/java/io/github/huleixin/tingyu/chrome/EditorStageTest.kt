@@ -40,6 +40,24 @@ class EditorStageTest {
         assertFalse(frame.copy(size=IntSize(3000,1500)).cacheable)
     }
 
+    @Test fun detachedDocumentCannotAcknowledgeANewOwner() {
+        val first = EditorRequests().apply { update("A") }
+        val stale = first.ticket
+        first.update(null)
+        val next = EditorRequests().apply { update("A") }
+        assertTrue(next.ticket > first.ticket)
+        assertFalse(next.accepts(stale))
+    }
+
+    @Test fun onlyTheOriginalFontRequestsCanLeaveTheLocalOrigin() {
+        val url = "https://cdn.jsdmirror.cn/npm/@fontsource/noto-serif-sc@5.2.9/files/noto-serif-sc-chinese-simplified-400-normal.woff2"
+        assertTrue(editorTypeface(url))
+        assertTrue(editorTypeface(url.replace("400","500")))
+        assertFalse(editorTypeface(url + "?redirect=1"))
+        assertFalse(editorTypeface(url.replace("400","600")))
+        assertFalse(editorTypeface("https://localhost/index.html"))
+    }
+
     @Test fun localPreviewCannotNavigateToAppOrEscapeAssets() {
         assertEquals("public/editor-stage.html",editorAsset("/editor-stage.html"))
         assertEquals("public/assets/test.js",editorAsset("/assets/test.js"))

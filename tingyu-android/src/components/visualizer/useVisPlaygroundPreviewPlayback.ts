@@ -18,6 +18,7 @@ interface VisPlaygroundPreviewPlaybackOptions {
     loopDuration: number;
     playbackKey: string;
     isPaused: boolean;
+    isolatedEditor?: boolean;
 }
 
 export const useVisPlaygroundPreviewPlayback = ({
@@ -33,9 +34,17 @@ export const useVisPlaygroundPreviewPlayback = ({
     loopDuration,
     playbackKey,
     isPaused,
+    isolatedEditor,
 }: VisPlaygroundPreviewPlaybackOptions) => {
     const elapsedRef = useRef(0);
     const lastTickRef = useRef<number | null>(null);
+    useEffect(() => {
+        if (!isolatedEditor) return;
+        // A detached document has no ticks. Do not integrate time spent hidden.
+        const resetTick = () => { lastTickRef.current = null; };
+        window.addEventListener('ty-editor-suspend',resetTick);
+        return () => window.removeEventListener('ty-editor-suspend',resetTick);
+    }, [isolatedEditor]);
 
     useEffect(() => {
         const offset = getPreviewPlaceholderStartOffset(visualizerMode, loopDuration);

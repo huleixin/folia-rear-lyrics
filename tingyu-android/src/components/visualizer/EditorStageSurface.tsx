@@ -18,7 +18,10 @@ import { shareStageValues, type EditorStageConfig } from './editorStageConfig';
 installGlobalVisualizerFrameRateLimiter(undefined, true);
 const root = createRoot(document.getElementById('root')!);
 let previous: EditorStageConfig | undefined;
-export const suspend = setVisualizerRenderingSuspended;
+export function suspend(value: boolean) {
+    if (value) window.dispatchEvent(new Event('ty-editor-suspend'));
+    setVisualizerRenderingSuspended(value);
+}
 
 export async function prepare({props}: EditorStageConfig) {
     if (!hasVisualizerMode(props.mode)) throw new Error('Unknown editor stage');
@@ -46,7 +49,7 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
         [bass, lowMid, mid, vocal, treble, spectrum]);
     const currentLineIndex = usePreviewLineIndex(currentTime, fixture, props.mode);
     useVisPlaygroundPreviewPlayback({currentTime, audioPower, ...audioBands, visualizerMode: props.mode,
-        loopDuration: fixture.loopDuration, playbackKey: text, isPaused: paused});
+        loopDuration: fixture.loopDuration, playbackKey: text, isPaused: paused, isolatedEditor: true});
     // AndroidView can report a non-zero innerHeight while a 100%-height
     // ancestor resolves to zero. Use the measured CSS viewport, never a phone preset.
     const shell = React.useRef<HTMLDivElement>(null);

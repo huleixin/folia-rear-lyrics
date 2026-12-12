@@ -81,7 +81,8 @@ internal fun EditorStagePreview(node: TySettingNode) {
 
 @Composable
 private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush, active: Boolean, retry: () -> Unit) {
-    val session = remember { EditorStageSession() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val session = remember(lifecycle) { EditorStageSession(lifecycle) }
     val layer = rememberGraphicsLayer()
     var mounted by remember { mutableStateOf(false) }
     var capture by remember { mutableStateOf(false) }
@@ -114,7 +115,8 @@ private fun EditorStageContent(frame: EditorFrameKey, scene: String, base: Brush
         }
     }
     if (mounted && !session.gone) {
-        Box(Modifier.fillMaxSize().drawWithContent {
+        // Isolate the actively updating child from the scrolling form display list.
+        Box(Modifier.fillMaxSize().graphicsLayer().drawWithContent {
             if (capture) {
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)

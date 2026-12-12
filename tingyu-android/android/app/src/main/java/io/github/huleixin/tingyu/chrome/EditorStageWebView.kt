@@ -2,7 +2,10 @@ package io.github.huleixin.tingyu.chrome
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import android.os.SystemClock
 import android.util.Log
 import android.webkit.*
@@ -19,15 +22,20 @@ internal fun editorAsset(path: String?): String? {
     return "public$path"
 }
 
+// Only the original two font files declared by index.css can leave the asset origin.
+internal fun editorTypeface(url: String) = url == EDITOR_FONT + "400-normal.woff2" || url == EDITOR_FONT + "500-normal.woff2"
+private const val EDITOR_FONT = "https://cdn.jsdmirror.cn/npm/@fontsource/noto-serif-sc@5.2.9/files/noto-serif-sc-chinese-simplified-"
+
 private class EditorClient(val gone: () -> Unit) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         gone()
         return true
     }
-    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         fun missing() = WebResourceResponse("text/plain","UTF-8",404,"Not Found",emptyMap(),ByteArrayInputStream(byteArrayOf()))
         val uri = request.url
+        if (!request.isForMainFrame && request.method == "GET" && editorTypeface(uri.toString())) return null
         if (request.method != "GET" || uri.scheme != "https" || uri.authority != "localhost") return missing()
         val asset = editorAsset(uri.path) ?: return missing()
         if (asset == "public/registerSW.js")
@@ -48,6 +56,8 @@ private class EditorClient(val gone: () -> Unit) : WebViewClient() {
 }
 
 internal class EditorRequests {
+    // A short-lived detached document may be handed to the next page owner.
+    private companion object { val sequence = java.util.concurrent.atomic.AtomicLong() }
     var ticket = 0L
         private set
     var running = false
@@ -56,7 +66,7 @@ internal class EditorRequests {
         private set
     fun update(next: String?): Boolean {
         if (running == (next != null) && payload == next) return false
-        ++ticket
+        ticket = sequence.incrementAndGet()
         running = next != null
         payload = next
         return true
@@ -64,10 +74,67 @@ internal class EditorRequests {
     fun accepts(value: Long) = running && ticket == value
 }
 
-internal class EditorStageSession {
+// One idle renderer, detached, paused, and only for a quick return to the same
+// Activity. Never keep it after backgrounding, on low RAM, or after a failed load.
+private object RecentEditor : LifecycleEventObserver {
+    private val handler = Handler(Looper.getMainLooper())
+    private var item: WebView? = null
+    private var owner: Lifecycle? = null
+    private var tracing = false
+    private var payload: String? = null
+    private val expire = Runnable { clear() }
+
+    override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: Lifecycle.Event) {
+        if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) clear()
+    }
+
+    private fun remove(): WebView? {
+        handler.removeCallbacks(expire)
+        owner?.removeObserver(this)
+        owner = null
+        payload = null
+        return item.also { item = null }
+    }
+
+    private fun clear() {
+        val view = remove() ?: return
+        Looper.myQueue().addIdleHandler {
+            view.destroy()
+            settingsTrace("editor-expired")
+            false
+        }
+    }
+
+    fun take(context: Context, lifecycle: Lifecycle, trace: Boolean, next: String?): WebView? {
+        val view = item ?: return null
+        if (context !== view.context || owner !== lifecycle || tracing != trace || payload != next) {
+            clear()
+            return null
+        }
+        return remove()
+    }
+
+    fun store(view: WebView, lifecycle: Lifecycle, trace: Boolean, current: String): Boolean {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || current.length > 128_000 ||
+            view.context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true) return false
+        clear()
+        item = view
+        owner = lifecycle
+        payload = current
+        tracing = trace
+        view.webChromeClient = null
+        view.webViewClient = EditorClient { if (item === view) clear() }
+        lifecycle.addObserver(this)
+        handler.postDelayed(expire,8000L)
+        return true
+    }
+}
+
+internal class EditorStageSession(private val lifecycle: Lifecycle) {
     private val requests = EditorRequests()
     private var web: WebView? = null
     private var fence: StageDrawFence? = null
+    private var validPayload: String? = null
     private var booted = false
     private var started = false
     private var sent = -1L
@@ -92,6 +159,7 @@ internal class EditorStageSession {
         if (!requests.update(payload)) return
         start = SystemClock.elapsedRealtime()
         failed = false
+        validPayload = null
         fence?.clear()
         mark("active")
         web?.onResume()
@@ -100,8 +168,13 @@ internal class EditorStageSession {
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context): WebView {
         check(web == null)
-        mark("create")
-        return WebView(context).also { view ->
+        val recent = RecentEditor.take(context,lifecycle,trace,requests.payload)
+        if (recent != null) {
+            started = true
+            booted = true
+            mark("reuse")
+        } else mark("create")
+        return (recent ?: WebView(context)).also { view ->
             web = view
             fence = StageDrawFence(view)
             view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -122,6 +195,7 @@ internal class EditorStageSession {
                 gone = true
                 mark("renderer-gone")
             }
+            if (recent != null) view.onResume()
             view.webChromeClient = object: WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     if (trace && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
@@ -188,6 +262,7 @@ internal class EditorStageSession {
                             if (requests.accepts(requestId) && web === view) {
                                 if (success) {
                                     failed = false
+                                    validPayload = requests.payload
                                     drawn = requestId
                                     mark("drawn")
                                 } else failed = true
@@ -224,8 +299,13 @@ internal class EditorStageSession {
         // Defer destruction past AndroidView detachment, also for interrupted gestures.
         Looper.myQueue().addIdleHandler {
             (view.parent as? android.view.ViewGroup)?.removeView(view)
-            view.destroy()
-            mark("released")
+            val current = validPayload
+            if (!gone && !failed && current != null && RecentEditor.store(view,lifecycle,trace,current)) {
+                mark("parked")
+            } else {
+                view.destroy()
+                mark("released")
+            }
             false
         }
     }
