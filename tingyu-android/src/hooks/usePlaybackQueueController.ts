@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../services/mobileRouteCursor';
 import { isDiscoveryRoamingActive, ensureDiscoveryRoamingNext, useDiscoveryRoaming, markRoamingSongFailed } from '../services/discovery/roaming';
 import { assertOwnedPlaybackScope, resolveOwnedNavidromeSong, type OwnedPlaybackSong } from '../services/ownedPlaylistService';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1316,7 +1317,7 @@ export function usePlaybackQueueController({
         navigateToSearch({
             query: trimmedQuery,
             sourceTab,
-            replace: Boolean(window.history.state?.search),
+            replace: Boolean(currentRouteSource().state?.search),
             returnView: searchReturnView,
         });
         await search;

@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../services/mobileRouteCursor';
 import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Artist, SongResult, UnifiedSong } from '../types';
@@ -15,11 +16,11 @@ export function usePlayerArtistNavigation(open: (collection: GridViewCollectionD
     const request = useRef(0);
     return useCallback(async (song: SongResult, artist: Artist) => {
         const ticket = ++request.current;
-        const history = window.history.state;
+        const history = currentRouteSource().state;
         const valid = () => {
             const current = usePlaybackStore.getState().currentSong;
             return ticket === request.current && useAppViewStore.getState().view === 'player'
-                && window.history.state === history && current !== null && getPlaybackSongKey(current) === getPlaybackSongKey(song);
+                && currentRouteSource().state === history && current !== null && getPlaybackSongKey(current) === getPlaybackSongKey(song);
         };
         try {
             const collection = await createSearchArtistCollection(song as UnifiedSong, artist.name || '', artist.id, artist.entityId);

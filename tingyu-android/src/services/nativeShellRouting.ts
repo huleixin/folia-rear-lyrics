@@ -1,3 +1,4 @@
+import { currentRouteSource } from './mobileRouteCursor';
 import { settingsRouteStack } from './settingsRouteStack';
 import { navigationDiagnosticsEnabled, navigationMark, navigationSurface } from './navigationTiming';
 import { performanceSurface } from './performanceSurfaces';
@@ -77,7 +78,7 @@ export function installNativeShellRouting() {
         // 集合详情（非歌手）按页面层级判定：route==='collection' 即栈内有集合页。
         // 歌手页维持自身产品规则（全隐藏，与 WebView data-artist-detail 一致）。
         const collectionDetail=route==='collection';
-        const historyState=window.history.state as {playerSession?:string;collection?:{origin?:string}|null}|null;
+        const historyState=currentRouteSource().state as {playerSession?:string;collection?:{origin?:string}|null}|null;
         const playerSession=historyState?.playerSession??'';
         const collectionOrigin=historyState?.collection?.origin??'';
         const routeKey=JSON.stringify({route,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,playerSession});

@@ -870,6 +870,41 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private var active by mutableStateOf(true)
     private var focused by mutableStateOf(true)
     fun windowFocusChanged(value:Boolean){focused=value;host?.invalidate()}
+    private fun selectPrimary(nextIdx:Int) {
+        navigationActionSerial++;clearStartupNavigation()
+        destination=when(nextIdx){2->"search";3->"settings";else->"home"}
+        if(destination!="settings"){splitLyricsMode=null;lastSettingsDetailPage=null;autoOpenedSettingsVisit=false;pendingSplitSettingsAction=null;activeSettingsAction="settings:accounts"}
+        settingsRootRequested=destination=="settings"
+        syncWebBackground()
+        if(nextIdx in 0..1)selectedTab=nextIdx
+        lastPrimaryTab=NativeFooterLayout.nextPrimaryTab(destination,selectedTab,lastPrimaryTab)
+        pageTarget=if(destination=="settings")"settings:index"else"";entryKey=pageTarget
+        browsingFooter=browsingFooter.follow(destination,false,pageTarget)
+        resolvePage()
+    }
+
+    fun commitBrowsingBack():Boolean {
+        if(!active || !focused || nativeSettingsLayerHeld || nativeSettings!=null || pendingStageEntry ||
+            webOverlay || stageExit.active || sleepMenuOpen || panelHost.panel?.enabled==true ||
+            toolsPage.isNotEmpty() || queueOpen) return false
+        val page=pages[destination]?.takeIf { it.enabled && pageNavigations[it.id]==navigation } ?: return false
+        val shown=presented ?: return false
+        if(!pageInteractionIsCurrent(page,shown)) return false
+        when(phoneRouteBack(destination,selectedTab,page.key,page.leading,page.document?.flow?.modal!=null)) {
+            PhoneRouteBack.LIBRARY_HOME -> {
+                val nav=surfaces["nav"]?.takeIf { it.enabled && !it.disabled } ?: return false
+                selectPrimary(0)
+                listener.onAction("nav",nav.session,"navigate",0.0)
+            }
+            PhoneRouteBack.CLOSE_SEARCH,PhoneRouteBack.POP_COLLECTION -> {
+                val target=pageListener ?: return false
+                target.onAction(page.id,page.session,page.key,if(destination=="search")"close" else "back","",0.0)
+            }
+            PhoneRouteBack.DEFER -> return false
+        }
+        return true
+    }
+
     fun requiresWebBack():Boolean=nativeSettingsLayerHeld||pendingStageEntry||destination!="home"||selectedTab!=0||webOverlay||stageExit.active
     private var host: ComposeView? = null
     private var parent: ViewGroup? = null
@@ -2500,17 +2535,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 web.postDelayed({if(request==stageEntryRequest&&destination!="stage")pendingStageEntry=false},900)
                             }
                             if(surface.id=="nav"&&action=="navigate"){
-                                navigationActionSerial++;clearStartupNavigation()
-                                val nextIdx=value.toInt().coerceIn(0,3)
-                                destination=when(nextIdx){2->"search";3->"settings";else->"home"}
-                                if(destination!="settings"){splitLyricsMode=null;lastSettingsDetailPage=null;autoOpenedSettingsVisit=false;pendingSplitSettingsAction=null;activeSettingsAction="settings:accounts"}
-                                settingsRootRequested=destination=="settings"
-                                syncWebBackground()
-                                if(nextIdx in 0..1)selectedTab=nextIdx
-                                lastPrimaryTab=NativeFooterLayout.nextPrimaryTab(destination,selectedTab,lastPrimaryTab)
-                                pageTarget=if(destination=="settings")"settings:index"else"";entryKey=pageTarget
-                                browsingFooter=browsingFooter.follow(destination,false,pageTarget)
-                                resolvePage()
+                                selectPrimary(value.toInt().coerceIn(0,3))
                             }
                             listener.onAction(surface.id,surface.session,action,value)
                         }

@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../services/mobileRouteCursor';
 import { searchSources, type SourcePages } from '../services/search/aggregateSearch';
 import { aggregateSearchSources, searchableSources, useSearchSettingsStore } from './useSearchSettingsStore';
 import { appendRankedSearch } from '../services/search/searchRanking';
@@ -254,9 +255,9 @@ const persistSearchSourceTab = (source: SearchSource): void => {
 const syncActiveHistorySearchSource = (source: SearchSource): void => {
     if (typeof window === 'undefined') return;
     try {
-        const current = window.history.state;
+        const current = currentRouteSource().state;
         if (current && typeof current === 'object' && current.search && typeof current.search === 'object') {
-            window.history.replaceState(
+            currentRouteSource().replaceState(
                 { ...current, search: { ...current.search, sourceTab: source } },
                 '',
                 window.location.hash || (window.location.pathname + window.location.search),

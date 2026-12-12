@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../../services/mobileRouteCursor';
 import {useInterfaceLight} from '../../hooks/useInterfaceAppearance';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { NATIVE_FIRST } from '../../services/nativePages';
@@ -316,7 +317,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
         onBackCollection();
     }, [activeTransitions, onBackCollection]);
     const handleLibraryHome = useCallback(() => {
-        if (surfaceProps.onCloseSearch && (useSearchNavigationStore.getState().isSearchOpen || window.history.state?.search)) {
+        if (surfaceProps.onCloseSearch && (useSearchNavigationStore.getState().isSearchOpen || currentRouteSource().state?.search)) {
             surfaceProps.onCloseSearch();
         }
         onPopCollectionTo(0);

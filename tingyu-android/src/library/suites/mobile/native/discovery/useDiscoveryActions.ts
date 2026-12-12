@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../../../../../services/mobileRouteCursor';
 import { openAddToPlaylistForSong } from '../../../../../stores/useAddToPlaylistStore';
 import { useRef, useState } from 'react';
 import type { SongResult } from '../../../../../types';
@@ -92,7 +93,7 @@ export function useDiscoveryActions(props: NativeHomeProps['props']) {
         if (!menu || acting.current || activeMenu.current !== menu) return;
         acting.current = true;
         const { song, queue } = menu;
-        const history = window.history.state;
+        const history = currentRouteSource().state;
         try {
             if (id === 'play') { endDiscoveryRoaming(false); props.onPlaySong(song, queue); }
             else if (id === 'playlist') openAddToPlaylistForSong(song);
@@ -115,7 +116,7 @@ export function useDiscoveryActions(props: NativeHomeProps['props']) {
                 if (!option) return;
                 const target = captureSongAction(song);
                 const collection = await option.resolve();
-                if (activeMenu.current !== menu || window.history.state !== history) return;
+                if (activeMenu.current !== menu || currentRouteSource().state !== history) return;
                 target.assertAccount();
                 if (collection) props.onOpenGridView(collection);
                 else setNotice('暂无可确认的歌手或专辑信息。');

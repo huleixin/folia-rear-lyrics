@@ -383,6 +383,10 @@ public class MainActivity extends BridgeActivity {
                 // Let the WebView close its own settings/effects layer first. When nothing is open the
                 // JS handler now moves the task to the background so playback keeps running; this
                 // Also preserve playback if Back arrives before the JS listener is ready.
+                if (nativeShell != null && !FoliaNativePlugin.webOverlayOwnsBack() && nativeShell.commitBrowsingBack()) {
+                    traceBackRoute("native-page",true,false);
+                    return;
+                }
                 boolean pageBack = nativeShell != null && nativeShell.requiresWebBack();
                 if (FoliaNativePlugin.emitBackPressed(pageBack)) { traceBackRoute("web-forward", true, pageBack); return; }
                 if (pageBack) { traceBackRoute("web-not-ready", true, true); return; } // A not-yet-bound stage must never background the task.

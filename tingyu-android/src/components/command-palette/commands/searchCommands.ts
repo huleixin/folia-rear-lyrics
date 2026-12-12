@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../../../services/mobileRouteCursor';
 import { providerLabel } from '../../../services/onlineMusic/providerLabel';
 import { Search } from 'lucide-react';
 import type { SearchSource } from '../../../stores/useSearchNavigationStore';
@@ -61,7 +62,7 @@ const runSearch = async (
         context.search.navigateToSearch({
             query: trimmedQuery,
             sourceTab,
-            replace: typeof window !== 'undefined' && Boolean(window.history.state?.search),
+            replace: typeof window !== 'undefined' && Boolean(currentRouteSource().state?.search),
             returnView: 'player',
         });
     }

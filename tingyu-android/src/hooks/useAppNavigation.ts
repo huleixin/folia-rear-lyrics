@@ -1,3 +1,5 @@
+import { PREHIDE_COMPOSE_CHROME } from '../services/nativeChrome';
+import { mobileRouteCursor } from '../services/mobileRouteCursor';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LocalLibraryGroup } from '../types';
 import {
@@ -169,6 +171,8 @@ export function useAppNavigation() {
     const [focusedPlaylistIndex, setFocusedPlaylistIndex] = useState(0);
     // 应用历史记录的内存日志（N1）：面包屑跳层（popCollectionTo）据此算出要后退几步。寿命与这个 hook 相同（App 只挂一份）。
     const [historyJournal] = useState(createNavigationHistoryJournal);
+    const [phone] = useState(() => PREHIDE_COMPOSE_CHROME ? mobileRouteCursor(historyJournal) : null);
+    const routes = phone?.source ?? window.history;
     const pendingTraversalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [navidromeFocusedAlbumIndex, setNavidromeFocusedAlbumIndex] = useState(0);
     const [localMusicState, setLocalMusicState] = useState<LocalMusicNavigationState>(() => {
@@ -242,7 +246,7 @@ export function useAppNavigation() {
         collection?: NavigationHistoryState['collection'];
         playerSession?: string;
     }) => {
-        const currentHistoryIndex = getAppHistoryIndex(window.history.state);
+        const currentHistoryIndex = getAppHistoryIndex(routes.state);
         const nextState = buildHistoryState(
             view,
             search,
@@ -250,9 +254,9 @@ export function useAppNavigation() {
             replace ? currentHistoryIndex : currentHistoryIndex + 1,
             playerSession,
         );
-        const method = replace ? window.history.replaceState.bind(window.history) : window.history.pushState.bind(window.history);
+        const method = replace ? routes.replaceState.bind(routes) : routes.pushState.bind(routes);
         // 当前记录可能是别处直接 pushState 写的（例如 suite 自己的面板记录），压栈前先把它同步进日志。
-        if (!replace) historyJournal.observe(window.history.state);
+        if (!replace) historyJournal.observe(routes.state);
         method(nextState, '', hash ?? window.location.hash);
         historyJournal.record(nextState, replace ? 'replace' : 'push');
         restoreHistoryState(nextState);
@@ -271,7 +275,7 @@ export function useAppNavigation() {
     useEffect(() => {
         const initialView = getStartupView();
         const initialState = buildHistoryState(initialView, null, null, 0, initialView === 'player' ? createPlayerNavigationSession() : undefined);
-        window.history.replaceState(
+        routes.replaceState(
             initialState,
             '',
             initialView === 'player' ? '#player' : initialView === 'lattice' ? '#lattice' : (window.location.pathname + window.location.search),
@@ -299,7 +303,7 @@ export function useAppNavigation() {
         if (initialView === 'player' && isStartupLatticeDeferred(startupOptions)) {
             const tryUpgrade = () => {
                 const playback = usePlaybackStore.getState();
-                const historyState = window.history.state as NavigationHistoryState | null;
+                const historyState = routes.state as NavigationHistoryState | null;
                 const stillOnStartupEntry = useAppViewStore.getState().view === 'player'
                     && historyState?.view === 'player'
                     && getAppHistoryIndex(historyState) === 0;
@@ -316,7 +320,7 @@ export function useAppNavigation() {
                 });
                 if (target !== 'lattice') return;
                 const upgradedState = buildHistoryState('lattice');
-                window.history.replaceState(upgradedState, '', '#lattice');
+                routes.replaceState(upgradedState, '', '#lattice');
                 historyJournal.record(upgradedState, 'replace');
                 restoreHistoryState(upgradedState);
             };
@@ -324,12 +328,12 @@ export function useAppNavigation() {
             deferredLatticeTimer = setTimeout(cancelDeferredLattice, STARTUP_LATTICE_RESTORE_WINDOW_MS);
         }
 
-        const handlePopState = (event: PopStateEvent) => {
+        const handlePopState = (event: Pick<PopStateEvent,'state'>) => {
             finishCollectionTraversal();
             const state = event.state as NavigationHistoryState | null;
             if (!state) {
                 const fallbackState = buildHistoryState(getStartupView());
-                window.history.replaceState(fallbackState, '', fallbackState.view === 'player' ? '#player' : fallbackState.view === 'lattice' ? '#lattice' : '#home');
+                routes.replaceState(fallbackState, '', fallbackState.view === 'player' ? '#player' : fallbackState.view === 'lattice' ? '#lattice' : '#home');
                 historyJournal.reset(fallbackState);
                 restoreHistoryState(fallbackState);
                 return;
@@ -341,11 +345,13 @@ export function useAppNavigation() {
             restoreHistoryState(state);
         };
 
-        window.addEventListener('popstate', handlePopState);
+        const detach=phone?.attach(state=>handlePopState({state}));
+        if (!phone) window.addEventListener('popstate', handlePopState);
         return () => {
             cancelDeferredLattice();
             finishCollectionTraversal();
-            window.removeEventListener('popstate', handlePopState);
+            if (detach) detach();
+            else window.removeEventListener('popstate', handlePopState);
         };
     }, []);
 
@@ -353,12 +359,12 @@ export function useAppNavigation() {
         if (pendingTraversalRef.current !== null) return;
         const collection = useCollectionNavigationStore.getState().snapshot;
         const search = getSearchHistorySnapshot();
-        const historyState = window.history.state as NavigationHistoryState | null;
+        const historyState = routes.state as NavigationHistoryState | null;
         historyJournal.observe(historyState);
         const returnSteps = findPlayerSessionTraversal(historyJournal, getAppHistoryIndex(historyState), historyState?.playerSession);
         if (historyState?.view !== 'player' && returnSteps !== null) {
             beginCollectionTraversal();
-            window.history.go(-returnSteps);
+            routes.go(-returnSteps);
             return;
         }
         pushNavigationState({
@@ -447,9 +453,9 @@ export function useAppNavigation() {
     }, [navigateToLattice, navigateToPlayer]);
 
     const navigateBackFromLattice = useCallback(() => {
-        const state = window.history.state as NavigationHistoryState | null;
+        const state = routes.state as NavigationHistoryState | null;
         if (state?.view === 'lattice' && getAppHistoryIndex(state) > 0) {
-            window.history.back();
+            routes.back();
             return;
         }
         navigateToHome();
@@ -475,9 +481,9 @@ export function useAppNavigation() {
         if (player.detour) { player.closeStage(); return; }
         if (player.stageTransition === 'to-minimal') return;
         returnFromNativeStage(()=>{
-        const historyState = window.history.state as NavigationHistoryState | null;
+        const historyState = routes.state as NavigationHistoryState | null;
         if (shouldNavigatePlayerBackThroughHistory(historyState) && historyJournal.get(getAppHistoryIndex(historyState)-1)) {
-            window.history.back();
+            routes.back();
             return;
         }
         // Missing browser history after a renderer restore is not permission to leave the app.
@@ -531,7 +537,7 @@ export function useAppNavigation() {
             hash: collectionHashPath(collection),
             search,
             collection: snapshot,
-            playerSession: origin === 'player' ? (window.history.state as NavigationHistoryState | null)?.playerSession : undefined,
+            playerSession: origin === 'player' ? (routes.state as NavigationHistoryState | null)?.playerSession : undefined,
         });
     }, [pushNavigationState]);
 
@@ -547,11 +553,11 @@ export function useAppNavigation() {
     const traverseCollectionTo = useCallback((to: CollectionNavigationSnapshot | null) => {
         const from = useCollectionNavigationStore.getState().snapshot;
         if (!from) return;
-        historyJournal.observe(window.history.state);
-        const steps = findCollectionTraversal(historyJournal, getAppHistoryIndex(window.history.state), from, to);
+        historyJournal.observe(routes.state);
+        const steps = findCollectionTraversal(historyJournal, getAppHistoryIndex(routes.state), from, to);
         if (steps !== null) {
             beginCollectionTraversal();
-            window.history.go(-steps);
+            routes.go(-steps);
             return;
         }
 
@@ -562,7 +568,7 @@ export function useAppNavigation() {
                 hash: collectionHashPath(to.stack[to.stack.length - 1]),
                 search: to.origin === 'search' ? getSearchHistorySnapshot() : null,
                 collection: to,
-                playerSession: to.origin === 'player' ? (window.history.state as NavigationHistoryState | null)?.playerSession : undefined,
+                playerSession: to.origin === 'player' ? (routes.state as NavigationHistoryState | null)?.playerSession : undefined,
             });
             return;
         }
@@ -576,7 +582,7 @@ export function useAppNavigation() {
                 : search ? `#search/${encodeURIComponent(search.query)}` : '#home',
             search,
             collection: null,
-            playerSession: view === 'player' ? (window.history.state as NavigationHistoryState | null)?.playerSession : undefined,
+            playerSession: view === 'player' ? (routes.state as NavigationHistoryState | null)?.playerSession : undefined,
         });
     }, [beginCollectionTraversal, historyJournal, pushNavigationState]);
 
@@ -589,14 +595,14 @@ export function useAppNavigation() {
         if (!snapshot) {
             return 'none';
         }
-        if (window.history.state?.collection) {
+        if (routes.state?.collection) {
             // leaveLayer（折叠往返）：当前层之上若压着 suite 自己的面板记录（同一个栈，例如 bravais 的列表面板），
             // 连它们一起退，落到上一层；只退一步会只关掉面板、留在这一层。应用内返回不传——返回先关面板。
-            const index = getAppHistoryIndex(window.history.state);
-            if (options?.leaveLayer) historyJournal.observe(window.history.state);
+            const index = getAppHistoryIndex(routes.state);
+            if (options?.leaveLayer) historyJournal.observe(routes.state);
             const steps = options?.leaveLayer ? index - findLayerBaseIndex(historyJournal, index) + 1 : 1;
-            if (steps > 1) window.history.go(-steps);
-            else window.history.back();
+            if (steps > 1) routes.go(-steps);
+            else routes.back();
             return 'history';
         }
 
@@ -633,7 +639,7 @@ export function useAppNavigation() {
             hash: collectionHashPath(collection),
             search: snapshot.origin === 'search' ? getSearchHistorySnapshot() : null,
             collection: snapshot,
-            playerSession: (window.history.state as NavigationHistoryState | null)?.playerSession,
+            playerSession: (routes.state as NavigationHistoryState | null)?.playerSession,
         });
     }, [beginCollectionTraversal, popCollectionLayer, pushNavigationState]);
 

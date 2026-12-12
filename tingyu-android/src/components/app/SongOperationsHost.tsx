@@ -1,3 +1,4 @@
+import { currentRouteSource } from '../../services/mobileRouteCursor';
 import { useRef } from 'react';
 import { create } from 'zustand';
 import type { SongResult } from '../../types';
@@ -26,7 +27,7 @@ const useSongOperations = create<{ selection: Selection | null }>(() => ({ selec
 
 export function openSongOperations(song: SongResult, origin: Selection['origin'] = 'player', remove?: Selection['remove']) {
     if (useSongOperations.getState().selection || getPlaybackSourceRef(song).kind === 'stage') return false;
-    useSongOperations.setState({ selection: { target: captureSongAction(song), history: window.history.state, origin, remove } });
+    useSongOperations.setState({ selection: { target: captureSongAction(song), history: currentRouteSource().state, origin, remove } });
     return true;
 }
 
@@ -58,7 +59,7 @@ export default function SongOperationsHost({ onEnqueue, onOpen }: {
     }
     const act = async (id: string) => {
         if (!selection || !song || pending.current || useSongOperations.getState().selection !== selection) return;
-        if (window.history.state !== selection.history) { close(); return; }
+        if (currentRouteSource().state !== selection.history) { close(); return; }
         const { target, remove, origin } = selection;
         pending.current = selection;
         try {
@@ -67,7 +68,7 @@ export default function SongOperationsHost({ onEnqueue, onOpen }: {
             else if (id === 'enqueue') { close(); onEnqueue(song); }
             else if (id === 'cacheTrack') {
                 const { cacheAudioTrack } = await import('../../services/audioPlaylistCache');
-                if (useSongOperations.getState().selection !== selection || window.history.state !== selection.history) return;
+                if (useSongOperations.getState().selection !== selection || currentRouteSource().state !== selection.history) return;
                 target.assertAccount(); close(); await cacheAudioTrack(song);
             } else if (id === 'favorite') {
                 close();
@@ -80,7 +81,7 @@ export default function SongOperationsHost({ onEnqueue, onOpen }: {
                 const option = details.find(item => item.row.id === id);
                 if (!option) return;
                 const collection = await option.resolve();
-                if (useSongOperations.getState().selection !== selection || window.history.state !== selection.history) return;
+                if (useSongOperations.getState().selection !== selection || currentRouteSource().state !== selection.history) return;
                 target.assertAccount();
                 if (collection) { close(); onOpen(collection, origin); }
                 else setStatusMessage({ type: 'error', text: '暂无可确认的歌手或专辑信息' });

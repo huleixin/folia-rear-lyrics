@@ -645,6 +645,11 @@ public class FoliaNativePlugin extends Plugin {
         handler.post(tick[0]);
     }
 
+    static boolean webOverlayOwnsBack() {
+        FoliaNativePlugin plugin = instance;
+        return plugin != null && plugin.mainBackPolicy.hasWebOverlay();
+    }
+
     static boolean emitBackPressed() {
         return emitBackPressed(false);
     }
