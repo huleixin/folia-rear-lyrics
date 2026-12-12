@@ -3,6 +3,7 @@ import { useActiveLibrarySuiteId } from '../../../library/app/librarySuiteChoice
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { PlaybackPreferences, RelayPreferences, supportsPlaybackFlow } from '../../modal/settings/PlaybackPreferences';
 import { DirectSettings, supportsDirectSettings } from '../../modal/settings/DirectSettings';
 import { settingsDocumentScopes } from '../../modal/settings/navigation/settingsCatalogRoute';
 import MobileSettingsLanding from '../../modal/settings/MobileSettingsLanding';
@@ -72,6 +73,10 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
         return <Suspense fallback={<NativeSettingsLoading section="general" onClose={props.onClose}/>}>
             <DiagnosticPage onClose={props.onClose}/>
         </Suspense>;
+    }
+    if (NATIVE_FIRST && !index && props.initialTab === 'options' && scopes && supportsPlaybackFlow(scopes)) {
+        const Page = scopes[0] === 'sourceRelay' ? RelayPreferences : PlaybackPreferences;
+        return <Page key={destinationKey} scopes={scopes} onClose={props.onClose}/>;
     }
     if (NATIVE_FIRST && !index && props.initialTab === 'options' && scopes && supportsDirectSettings(scopes)) {
         return <DirectSettings scopes={scopes} onClose={props.onClose}/>;

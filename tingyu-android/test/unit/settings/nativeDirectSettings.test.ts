@@ -4,6 +4,8 @@ import SettingsDialogHost from '@/components/app/dialogs/SettingsDialogHost';
 import { getCategoryInlineScopes, resolveCatalogCategory } from '@/components/modal/settings/navigation/androidSettingsCatalog';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { supportsPlaybackFlow } from '@/components/modal/settings/PlaybackPreferences';
+import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { DirectSettings, supportsDirectSettings } from '@/components/modal/settings/DirectSettings';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { useThemeSettingsStore } from '@/stores/useThemeSettingsStore';
@@ -46,10 +48,12 @@ const scopes = ['interfaceAppearance','dockStyle','playbackEntryView','graphicsM
     'languageSettings','androidPhoneFit','mobilePlaybackHelp'];
 const initial = useSettingsModalStore.getState();
 const theme = useThemeSettingsStore.getState();
+const audio = useAudioSettingsStore.getState();
 
 afterEach(() => {
     useSettingsModalStore.setState(initial);
     useThemeSettingsStore.setState(theme);
+    useAudioSettingsStore.setState(audio);
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -57,6 +61,7 @@ afterEach(() => {
 
 describe('Android direct settings publication', () => {
     it.each([
+        ['playback-queue', 390], ['playback-queue', 1024],
         ['appearance-interaction', 390], ['system-support', 390],
         ['appearance-interaction', 1024], ['system-support', 1024],
     ] as const)('routes %s at %i dp without loading the mixed editor', (category, width) => {
@@ -90,6 +95,31 @@ describe('Android direct settings publication', () => {
         } finally {
             act(() => root.unmount());
         }
+    });
+
+    it('keeps all queue actions on the native flow and validates provider and engine boundaries', () => {
+        expect(supportsPlaybackFlow(['queueSettings','lyrics'])).toBe(false);
+        expect(supportsPlaybackFlow(['sourceRelay'])).toBe(true);
+        expect(supportsPlaybackFlow(['sourceRelay','playbackStartup'])).toBe(false);
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        const el = document.createElement('div');
+        const root = createRoot(el);
+        const change = vi.fn();
+        useAudioSettingsStore.setState({queueAddBehavior:'append',handleSetQueueAddBehavior:change});
+        useSettingsModalStore.setState({settingsModalState:{isOpen:true, initialTab:'options',
+            initialSubview:'playback', catalogScopes:['queueSettings'],catalogFocusScope:'queueAddition'}});
+        const props = {initialTab:'options',initialSubview:'playback',onClose:vi.fn()} as unknown as ComponentProps<typeof SettingsDialogHost>;
+        try {
+            act(()=>root.render(createElement(SettingsDialogHost,props)));
+            const [anchor,,,model,actions]=publish.mock.lastCall!;
+            expect(anchor).toBeNull();
+            expect(model.document.flow.subtitle).toBe('anchor:queueSettings');
+            expect(actions['act:applyEngine']).toBeUndefined();
+            for (const text of ['append','unknown','next']) actions['set:queueAddition']({text});
+            expect(change.mock.calls).toEqual([['next']]);
+            expect(el.childNodes).toHaveLength(0);
+            expect(capture).not.toHaveBeenCalled();
+        } finally { act(()=>root.unmount()); }
     });
 
     it('never discards unknown siblings or accepts an empty route', () => {

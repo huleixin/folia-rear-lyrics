@@ -1023,7 +1023,7 @@ private fun TySettingItemView(
         "switch" -> SettingsSwitch(theme, node.title, node.hint, node.value == "1", !node.disabled) { next ->
             onAction(TySettingEvent.set(node.action), if (next) "1" else "0", 0.0)
         }
-        "select" -> if (node.inputType == "illustrated") {
+        "select" -> if (node.inputType == "illustrated" || node.inputType == "cards") {
             PreferenceCards(theme, node, onAction)
         } else SettingsSelect(
             theme, node.title, node.hint, node.value, node.options, !node.disabled, node.placeholder,

@@ -3,7 +3,7 @@ import {isCapacitorAndroid} from '../../../platform/runtime';
 import {audioCacheRequest,resumeAudioPlaylistCatalogs,type AudioCacheStatus} from '../../../services/audioPlaylistCache';
 
 // src/components/modal/settings/useAudioCacheStatus.ts
-export function useAudioCacheStatus(){
+export function useAudioCacheStatus(enabled=true){
     const [status,setStatus]=useState<AudioCacheStatus|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false);
     const usage=useRef('');
     const epoch=useRef(0),mounted=useRef(false),mutating=useRef(false);
@@ -19,11 +19,11 @@ export function useAudioCacheStatus(){
         finally{if(action){mutating.current=false;if(mounted.current)setBusy(false);}}
     },[]);
     useEffect(()=>{
-        if(!isCapacitorAndroid())return;mounted.current=true;let timer:ReturnType<typeof setTimeout>|undefined,ticket=0;
+        if(!enabled||!isCapacitorAndroid())return;mounted.current=true;let timer:ReturnType<typeof setTimeout>|undefined,ticket=0;
         const tick=async()=>{const own=ticket;if(document.visibilityState!=='visible')return;await update();void resumeAudioPlaylistCatalogs();if(mounted.current&&own===ticket&&document.visibilityState==='visible')timer=setTimeout(tick,4000);};
         const visibility=()=>{clearTimeout(timer);ticket++;epoch.current++;if(document.visibilityState==='visible')void tick();};
         document.addEventListener('visibilitychange',visibility);void tick();
         return()=>{mounted.current=false;ticket++;epoch.current++;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);};
-    },[update]);
+    },[enabled,update]);
     return {status,busy,error,update};
 }

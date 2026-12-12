@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.sp
                             "theme" -> if (option.value == "custom") 18 else 44
                             else -> 69
                         }
-                        Canvas(Modifier.fillMaxWidth().height(height.dp)) {
+                        if (node.inputType == "illustrated") Canvas(Modifier.fillMaxWidth().height(height.dp)) {
                             val w = size.width
                             val h = size.height
                             fun rect(x: Float, y: Float, width: Float, height: Float, c: Color, r: Float = 3f) {
