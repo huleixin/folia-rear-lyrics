@@ -1,3 +1,4 @@
+import { settingsRouteStack } from './settingsRouteStack';
 import { navigationDiagnosticsEnabled, navigationMark, navigationSurface } from './navigationTiming';
 import { performanceSurface } from './performanceSurfaces';
 import { NATIVE_FIRST, nativePages } from './nativePages';
@@ -64,6 +65,7 @@ export function installNativeShellRouting() {
             route==='collection'?(hasStack?`collection:${stack?.at(-1)?.type==='artist'?'artist:':''}${collectionKey(stack?.at(-1))}`:'collection:local-music'):'';
         // Navigation follows the exact store destination, even while React replaces an old editor.
         const entryKey=pageTarget;
+        const settingsStack=route==='settings' && !dualPane ? settingsRouteStack(settings,pageTarget) : undefined;
         const reducedMotion=readReducedMotion('uiMicroMotion');
         const playerView=usePlayerViewModeStore.getState();
         const playerPresentation=playerView.mode;
@@ -76,13 +78,13 @@ export function installNativeShellRouting() {
         const historyState=window.history.state as {playerSession?:string;collection?:{origin?:string}|null}|null;
         const playerSession=historyState?.playerSession??'';
         const collectionOrigin=historyState?.collection?.origin??'';
-        const routeKey=JSON.stringify({route,selectedTab,pageTarget,entryKey,settingsRoot,playerSession});
+        const routeKey=JSON.stringify({route,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,playerSession});
         if(routeKey!==lastRoute){lastRoute=routeKey;document.documentElement.dataset.nativeNavigation=`${generation}:${++navigationRevision}`;document.dispatchEvent(new Event('tingyu-native-navigation'));}
         const navigation=document.documentElement.dataset.nativeNavigation??'';
         const minimalPage=playerView.page;
         // 「极简歌词页常亮」的开关值随 shell 包下发；页面状态由宿主自己判断。
         const {lyricsAutoRotate,minimalLyricsKeepOnEnabled:minimalLyricsKeepOn}=useAndroidLayoutSettingsStore.getState();
-        const key=JSON.stringify({route,webOverlay,webSheetOverlay,accountsQrOpen,perfCheckOpen,selectedTab,pageTarget,entryKey,settingsRoot,reducedMotion,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate});if(key===last)return;last=key;
+        const key=JSON.stringify({route,webOverlay,webSheetOverlay,accountsQrOpen,perfCheckOpen,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate});if(key===last)return;last=key;
         navigationMark('route-publish');
         const sent=++revision;
         const [performanceId,performanceRenderer] = performanceSurface({
@@ -94,7 +96,7 @@ export function installNativeShellRouting() {
         const leavingStage=document.documentElement.dataset.nativeRoute==='stage'&&route!=='stage';
         if(!leavingStage)document.documentElement.dataset.nativeRoute=route;
         const bridgeStarted = navigationDiagnosticsEnabled() ? performance.timeOrigin + performance.now() : undefined;
-        const packet = {generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
+        const packet = {generation,revision:sent,route,webOverlay,webSheetOverlay,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,navigation,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate,performanceId,performanceRenderer};
         void nativePages.shell(bridgeStarted === undefined ? packet : {...packet, performanceTrace:true}).then(trace=>{
             const ack=trace||undefined;
             const superseded=sent!==revision||ack?.superseded===true||ack?.committed===false;

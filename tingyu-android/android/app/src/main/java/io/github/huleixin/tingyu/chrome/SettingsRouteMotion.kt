@@ -9,33 +9,29 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
 
 // SettingsRouteMotion.kt: one confirmed-route transition for phone and tablet settings.
 internal val LocalSettingsNavigationBack = staticCompositionLocalOf { false }
@@ -45,7 +41,7 @@ internal val LocalSettingsPredictiveBack = compositionLocalOf<SettingsBackSeek?>
 
 internal data class SettingsRouteMotion(
     val transition: Transition<NativePage?>,
-    val isPopping: Boolean,
+    val layers: SettingsLayers,
     val predictiveBack: SettingsBackSeek?,
     private val latestPagesByRoute: Map<String, NativePage> = emptyMap(),
 ) {
@@ -56,94 +52,31 @@ internal data class SettingsRouteMotion(
 private fun settingsMotionRouteKey(page: NativePage?): String? =
     page?.let { NativeMotionPolicy.pageRouteKey(it.key) }
 
-private data class PendingSettingsBack(
-    val parent: NativePage,
-    val commit: () -> Unit,
-)
-
-/**
- * Settings route clock.
- *
- * Miuix's programmatic depth transition is one 500 ms NavSettleEasing clock; the
- * predictive-back preview must be able to drive that same clock into an earlier
- * state without committing the route. [SeekableTransitionState] therefore owns
- * the confirmed destination, and [parentPage] is only the preview target for a
- * gesture. No non-settings route uses this clock.
- */
+// The outer transition continues to own tabs, external entry and the tablet.
+// Phone settings use one content slot with stable, keyed children. No second
+// EnterExit animation runs on the depth axis.
 @Composable
 internal fun rememberSettingsRouteMotion(
     page: NativePage?,
-    parentPage: NativePage? = null,
-    predictiveEnabled: Boolean = false,
+    entry: SettingsEntry?,
+    reduced: Boolean,
 ): SettingsRouteMotion {
-    // The confirmed route is the sole normal animation target. Model revisions
-    // keep the route instance and update their live content below; a seek only
-    // moves the clock and is committed by the back owner.
     val destination = remember(settingsMotionRouteKey(page)) { page }
     val latestPages = remember { mutableStateMapOf<String, NativePage>() }
-    SideEffect { page?.let { latestPages[NativeMotionPolicy.pageRouteKey(it.key)] = it } }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val layers = remember { SettingsLayers(scope) }
+    SideEffect {
+        page?.let { latestPages[NativeMotionPolicy.pageRouteKey(it.key)] = it }
+        layers.accept(entry, reduced)
+    }
     val seekState = remember { SeekableTransitionState(destination) }
     val transition = rememberTransition(seekState, label = "native-route")
     LaunchedEffect(destination) {
-        if (seekState.currentState != destination) seekState.animateTo(destination)
-    }
-
-    val latestParent = rememberUpdatedState(parentPage)
-    val latestDestination = rememberUpdatedState(destination)
-    val pendingBack = remember { mutableStateOf<PendingSettingsBack?>(null) }
-    // The release animation must outlive the page-level PredictiveBackHandler:
-    // when the seek reaches the parent, AnimatedContent may dispose the outgoing
-    // slot, and that disposal cancels the gesture coroutine. Host-owned finish
-    // keeps the route clock authoritative and commits after the settle frame.
-    LaunchedEffect(pendingBack.value) {
-        val request = pendingBack.value ?: return@LaunchedEffect
-        try {
-            seekState.animateTo(request.parent, TingYuMotion.MiuixNavLiveSpring)
-            pendingBack.value = null
-            request.commit()
-        } catch (cancelled: CancellationException) {
-            pendingBack.value = null
-            throw cancelled
+        if (seekState.currentState != destination || seekState.targetState != destination) {
+            seekState.animateTo(destination)
         }
     }
-    val predictiveBack: SettingsBackSeek? = remember(seekState, parentPage, predictiveEnabled) {
-        if (!predictiveEnabled || parentPage == null) null else {
-            val seek: SettingsBackSeek = { progress, commit ->
-                val origin = latestDestination.value
-                val parent = latestParent.value
-                if (parent == null || origin == null || origin == parent) {
-                    commit()
-                } else {
-                    var hadProgress = false
-                    try {
-                        progress.collect { event ->
-                            hadProgress = true
-                            seekState.seekTo(event.progress.coerceIn(0f, 1f), parent)
-                        }
-                        if (hadProgress) {
-                            pendingBack.value = PendingSettingsBack(parent, commit)
-                        } else {
-                            // A hardware/button back has no gesture progress. Commit
-                            // immediately and let the normal 500 ms route clock play,
-                            // instead of starting the live gesture spring at zero.
-                            pendingBack.value = null
-                            commit()
-                        }
-                    } catch (cancelled: CancellationException) {
-                        pendingBack.value = null
-                        // The gesture was cancelled: the coroutine is already cancelled,
-                        // so the return-to-origin clock must run outside its Job.
-                        withContext(NonCancellable) {
-                            seekState.animateTo(origin, TingYuMotion.MiuixNavLiveSpring)
-                        }
-                        throw cancelled
-                    }
-                }
-            }
-            seek
-        }
-    }
-    return SettingsRouteMotion(transition, false, predictiveBack, latestPages)
+    return SettingsRouteMotion(transition, layers, null, latestPages)
 }
 
 /** Settings depth changes share the page clock. Outside settings the existing footer owns motion. */
@@ -221,4 +154,3 @@ internal fun SettingsBackHandler(enabled: Boolean = true, predictive: Boolean = 
         BackHandler(enabled = enabled, onBack = onBack)
     }
 }
-

@@ -500,20 +500,23 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         nativeTop=nextTop;nativeBottom=nextBottom
     }
-    private fun recordMotion(key:String){if(motionKey!=key){motionKey=key;backwards=routeMotion.visit(key)}}
-    /**
-     * The parent page for a settings predictive-back preview comes from the
-     * same route trail that drives [backwards], not from a guessed depth. The
-     * retained frame still has the exact parent pixels; if it was evicted we
-     * disable preview rather than seek to a wrong destination.
-     */
-    private fun previousSettingsPage(current: NativePage?): NativePage? {
-        val currentKey = current?.key ?: return null
-        val parentKey = routeMotion.previous(currentKey) ?: return null
-        for (route in listOf("settings", "home", "collection", "search")) {
-            retained.find(route, selectedTab, parentKey)?.let { return it }
+    private var pendingPath: List<String>? = null
+    private var presentedPath by mutableStateOf(emptyList<String>())
+
+    private fun recordMotion(key: String) {
+        if (motionKey != key) {
+            motionKey = key
+            backwards = routeMotion.visit(key)
         }
-        return null
+        // Called only for an accepted packet or exact retained hit. A shell
+        // waiting on a new model must not reclassify the outgoing pixels.
+        presentedPath = when {
+            !key.startsWith("settings:") -> emptyList()
+            pendingPath != null -> pendingPath!!
+            // Older bridges and local host tests only have the retained trail.
+            else -> generateSequence(key) { routeMotion.previous(it) }
+                .takeWhile { it.startsWith("settings:") }.toList().asReversed()
+        }
     }
     private fun resolvePage(){
         if(destination in setOf("stage","web")){
@@ -830,6 +833,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         syncWebBackground()
         pageTarget=value.optString("pageTarget");entryKey=value.optString("entryKey");reducedMotion=value.optBoolean("reducedMotion")
         navigation=value.optString("navigation")
+        pendingPath = value.optJSONArray("settingsStack")?.let { array ->
+            List(array.length()) { array.optString(it) }.takeIf { it.lastOrNull() == pageTarget }
+        }
         collectionDetail=value.optBoolean("collectionDetail")
         collectionOrigin=value.optString("collectionOrigin")
         playerSession=value.optString("playerSession")
@@ -1594,29 +1600,18 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 retainedPlayerDetail && stageRoute && !stageExit.active -> null
                 else -> nativeSettings?.page(page ?: bootPage, width, height) ?: underlayPage
             }
-            val settingsPageActive = nativeSettings != null ||
-                (routePage?.id == "settings" &&
-                    NativeMotionPolicy.pageRouteKey(routePage.key) != "settings:index")
-            val settingsParentPage = when {
-                !settingsPageActive -> null
-                nativeSettings?.kind == "entitlements" && entitlementsFromEffects -> null
-                nativeSettings?.kind == "entitlements" ->
-                    previousSettingsPage(routePage)
-                        ?: entitlementsParent?.page(page ?: bootPage, width, height)
-                        ?: retainedSettingsRoot?.takeIf { underlayPage?.id == "settings" }
-                else -> previousSettingsPage(routePage) ?: if (nativeSettings != null) {
-                    retainedSettingsRoot?.takeIf { underlayPage?.id == "settings" }
-                        ?: underlayPage?.takeIf { it.id in setOf("home", "collection", "search") }
-                } else null
-            }
-            val settingsPredictiveEnabled = settingsPageActive && settingsParentPage != null &&
-                !motionReduced && !webOverlay && !footerHiddenForIme &&
-                !PadWindow(width, height).settingsDualPane
-            val settingsMotion = rememberSettingsRouteMotion(
-                page = routePage,
-                parentPage = settingsParentPage,
-                predictiveEnabled = settingsPredictiveEnabled,
-            )
+            val phoneSettings = routePage?.id == "settings" && !PadWindow(width, height).settingsDualPane
+            val settingsEntry = if (phoneSettings) {
+                val path = buildList {
+                    addAll(presentedPath)
+                    if (nativeSettings?.kind == "entitlements") entitlementsParent?.let { add(it.key) }
+                    if (nativeSettings != null || isEmpty()) add(routePage.key)
+                }
+                SettingsEntry(path, routePage)
+            } else null
+            val settingsMotion = rememberSettingsRouteMotion(routePage, settingsEntry, motionReduced)
+            val layers = settingsMotion.layers
+            val innerMotion = phoneSettings && layers.moving && !motionReduced
             LaunchedEffect(destination, nativeSettings) {
                 if (destination != "settings" && nativeSettings == null) retainedSettingsRoot = null
             }
@@ -1660,7 +1655,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 segTo = routeTransition.segment.targetState,
                 isRunning = routeTransition.isRunning,
                 firstHomeFrame = firstHomeFrame,
-                isPopping = settingsMotion.isPopping,
+                phoneSettings = phoneSettings,
                 backwards = backwards,
                 stageVisible = stageVisible,
                 hasSettingsDrawHandoff = settingsDrawHandoff != null,
@@ -1674,12 +1669,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             )
             val segFromKey = layerSeg.segFromKey
             val segToKey = layerSeg.segToKey
-            val settingsLayerMoving = layerSeg.settingsLayerMoving
-            val compactSettingsLayer = layerSeg.compactSettingsLayer
+            val compactSettingsLayer = innerMotion || layerSeg.compactSettingsLayer
+            val rootReveal = innerMotion && layers.rootBelow && width < 840f &&
+                !footerBlockedByWeb && !footerHiddenForIme && footerDestination == "settings"
             val segFromHasNav = layerSeg.segFromHasNav
             val segFromHasMini = layerSeg.segFromHasMini
-            val enteringSettingsForeground = layerSeg.enteringSettingsForeground
-            val exitingSettingsForeground = layerSeg.exitingSettingsForeground
+            val enteringSettingsForeground = !innerMotion && layerSeg.enteringSettingsForeground
+            val exitingSettingsForeground = !innerMotion && layerSeg.exitingSettingsForeground
             var foregroundSettingsSlide by remember { mutableStateOf<State<Float>?>(null) }
             val navTarget = NativeFooterLayout.targetVisible(
                 id = "nav",
@@ -1722,13 +1718,15 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             // Within settings, footer presence moves on the same clock as the two pages.
             // Seeking this clock also restores the footer smoothly on gesture cancellation.
             val routeNavPresence = settingsMotion.navPresence(navPresence, motionReduced,
-                width < 840f && !webOverlay && !footerHiddenForIme && routePage?.id == "settings")
+                !phoneSettings && width < 840f && !webOverlay && !footerHiddenForIme && routePage?.id == "settings")
             // During player collapse, use the player's single exit clock for the
             // navigation bar. Its route target is already available at frame zero;
             // an independent delayed tween caused the bar to pop in near the end.
             fun navVisualPresence() = when {
                 minimalBase -> if (NativeFooterLayout.visible("nav", browsingRoute, footerDetail, width)) 1f - playerPanel.progress else 0f
                 stageExit.active -> exitProgress.value
+                innerMotion -> if (rootReveal) 1f else 0f
+                phoneSettings && footerDestination == "settings" && !layerSeg.settingsLayerMoving -> if (navTarget) 1f else 0f
                 enteringSettingsForeground -> if (segFromHasNav) 1f else 0f
                 exitingSettingsForeground -> if (navTarget) 1f else 0f
                 else -> routeNavPresence.value
@@ -1857,7 +1855,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 if (guiyuDock) Brush.verticalGradient(nativePageColors) else null
             }
             val settingsInTransition = routeTransition.currentState?.id == "settings" || routePage?.id == "settings"
-            val settingsMoving = settingsInTransition && (
+            val settingsMoving = innerMotion || settingsInTransition && (
                 routeTransition.isRunning ||
                     routeTransition.currentState?.let { NativeMotionPolicy.pageRouteKey(it.key) } !=
                     routePage?.let { NativeMotionPolicy.pageRouteKey(it.key) }
@@ -1979,6 +1977,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     contentKey={candidate->
                         when {
                             candidate==null -> "stage"
+                            !splitSettingsKey && candidate.id=="settings" -> "settings:phone"
                             splitSettingsKey && candidate.id=="settings" && !candidate.isFullscreenSettingsEditor() && NativeSettingsDestination.fromKey(candidate.key)==null -> "settings:split"
                             else -> NativeMotionPolicy.pageRouteKey(candidate.key)
                         }
@@ -2017,7 +2016,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             TingYuMotion.MiuixNavProgrammaticMs,
                             easing=TingYuMotion.MiuixNavProgrammaticEasing,
                         )
-                        val back = settingsMotion.isPopping || NativeSettingsDestination.returning(from,to,backwards)
+                        val back = NativeSettingsDestination.returning(from,to,backwards)
                         val opaqueSettingsEntry=from=="stage"&&to.startsWith("settings:")&&(stageVisible||settingsDrawHandoff!=null)
                         val minimalSettingsReturn=returningFromSettings&&playerPresentation=="minimal"&&!stageVisible
                         val kind = NativeMotionPolicy.kind(from,to,back,motionReduced||(returningFromSettings&&!minimalSettingsReturn)||opaqueSettingsEntry||stageExit.suppressReturnMotion&&from=="stage")
@@ -2028,7 +2027,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             else (slideInHorizontally(position){travel}+enterFade+enterScale) togetherWith ExitTransition.None
                         } else if (NativeMotionPolicy.usesSettingsLayer(from,to,kind)) {
                             if (initialState?.id=="settings" && targetState?.id=="settings") {
-                                settingsLayerTransform(back,motionReduced)
+                                if (splitSettingsKey) settingsLayerTransform(back,motionReduced)
+                                else EnterTransition.None togetherWith ExitTransition.None
                             } else if (targetState?.id=="settings" && !back) {
                                 if (motionReduced) (EnterTransition.None togetherWith ExitTransition.None)
                                 else scaleIn(TingYuMotion.StandardSpring, initialScale = 1f) togetherWith ExitTransition.KeepUntilTransitionsFinished
@@ -2045,23 +2045,33 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             NativeMotionKind.POP->((slideInHorizontally(pageSlide){-it/4}+fadeIn(pageFade,initialAlpha=.9f)) togetherWith (slideOutHorizontally(pageSlide){it})).apply{targetContentZIndex=-1f}
                         }).using(null)
                     }) routeContent@ { slot ->
-                val original = slot?.let { settingsMotion.latestPageFor(it) } ?: slot
+                // Stable content identity preserves scroll and local editors on cancellation.
+                val stacked = slot?.id == "settings" && phoneSettings && layers.slots.isNotEmpty()
+                val frames = if (stacked) layers.slots else listOf(null)
+                for (frame in frames) {
+                val original = frame?.page ?: slot?.let { settingsMotion.latestPageFor(it) }
                 val shown = original?.settingsViewport(width,height,safeTop,safeBottom)
                 // The outgoing browsing slot belongs beneath the live player during its detour.
-                if(retainedPlayerDetail && playerDetailEntering && original?.key!=pageTarget)return@routeContent
+                if(retainedPlayerDetail && playerDetailEntering && original?.key!=pageTarget)continue
+                key(frame?.path) {
                 // 空态也占满整屏（透明）：two states same size —— AnimatedContent 的
                 // SizeTransform 没有尺寸差可动画，首页退场就不会被缩成小卡片（拖影）。
                 if(shown==null){Box(Modifier.fillMaxSize())}
                 if(original!=null && shown!=null) {
                     val isCurrent = shown.key == routePage?.key
-                    val slotWrapperModifier = if (shown.id == "settings") {
+                    val slotWrapperModifier = if (frame != null && (innerMotion || !layerSeg.settingsLayerMoving)) {
+                        val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
+                            androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
+                        Modifier.fillMaxSize().zIndex(frame.level.toFloat()).graphicsLayer {
+                            translationX = direction * size.width * settingsOffset(layers.depth - frame.level)
+                        }
+                    } else if (shown.id == "settings") {
                         this@routeContent.rememberSettingsSlotWrapperModifier(
                             shown = shown,
                             isCurrent = isCurrent,
                             segFrom = routeTransition.segment.initialState,
                             segTo = routeTransition.segment.targetState,
                             firstHomeFrame = firstHomeFrame,
-                            isPopping = settingsMotion.isPopping,
                             backwards = backwards,
                             stageVisible = stageVisible,
                             hasSettingsDrawHandoff = settingsDrawHandoff != null,
@@ -2084,7 +2094,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     } else Modifier.fillMaxSize()
                     Box(slotWrapperModifier) {
                     CompositionLocalProvider(LocalWebOverlayActive provides (webOverlay || !isCurrent),
-                        LocalSettingsNavigationBack provides (settingsMotion.isPopping || backwards),
+                        LocalSettingsNavigationBack provides (if (stacked) layers.popping else backwards),
                         LocalSettingsPredictiveBack provides (if(isCurrent)settingsMotion.predictiveBack else null)) {
                     val nativeKind=NativeSettingsDestination.fromKey(shown.key)
                     if(nativeKind!=null){
@@ -2300,6 +2310,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 }
             }
+            } } // keyed settings frame
             } } } } } // Shared route scope and per-route cover identity.
             if(firstHomeFrame&&destination=="home"&&!webOverlay) {
                 LaunchedEffect(Unit){withFrameNanos{NavigationTiming.mark("cached-shell-frame-boundary")}}
@@ -2332,7 +2343,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 selectedTab = pendingSettingsTab ?: selectedTab,
                 startupSelected = startupSelected,
             )
-            val effectiveNavSelection = if (enteringSettingsForeground) {
+            val effectiveNavSelection = if (rootReveal) layers.navSelection(resolvedNavSelection) else if (enteringSettingsForeground) {
                 when {
                     segFromKey == "library" -> 1
                     segFromKey == "search" -> 2
@@ -2351,7 +2362,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     }
                     .settingsRevealClip(
                         active = compactSettingsLayer,
-                        slide = foregroundSettingsSlide,
+                        slide = if (innerMotion) layers.reveal else foregroundSettingsSlide,
+                        mirror = innerMotion,
                         unboundSlide = if (enteringSettingsForeground) 1f else 0f,
                         screenWidthDp = width,
                     )
@@ -2371,7 +2383,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 }
                 val miniStageVisible by remember(miniStageOpacity) { derivedStateOf { miniStageOpacity.value > .001f } }
                 val retainFooter = when(id) {
-                    "nav" -> navTarget || navPhase.value != FooterPresencePhase.HIDDEN || settingsMotion.isPopping || (enteringSettingsForeground && segFromHasNav)
+                    "nav" -> navTarget || navPhase.value != FooterPresencePhase.HIDDEN || rootReveal || (enteringSettingsForeground && segFromHasNav)
                     "mini" -> playerPanel.dragging ||
                         (enteringSettingsForeground && segFromHasMini) ||
                         (miniTarget || miniPhase.value != FooterPresencePhase.HIDDEN || miniVisibleDuringWebExit) &&
@@ -2387,7 +2399,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 if(id=="mini"&&live!=null)SideEffect{retainedFooter["mini"]=live}
                 val navSelection = effectiveNavSelection
                 val surface = original.interfacePaint(palette)
-                    .let{if(id=="nav")it.copy(vertical=width>=840f,selected=navSelection,disabled=NativeFooterLayout.imeHides(id,width,footerHiddenForIme)||live!=null&&it.disabled||(footerDestination=="settings"&&!settingsRoot&&width<840f&&!enteringSettingsForeground))else it}
+                    .let{if(id=="nav")it.copy(vertical=width>=840f,selected=navSelection,disabled=innerMotion||NativeFooterLayout.imeHides(id,width,footerHiddenForIme)||live!=null&&it.disabled||(footerDestination=="settings"&&!settingsRoot&&width<840f&&!enteringSettingsForeground))else it}
                 // seed 与 live 共用同一个定位入口，而且**只在 dp 空间里算一次**：JS 的 innerWidth
                 // 是整数（375），真实 dp 宽是 375.38，走 CSS px × scale 会让交接时整条底栏
                 // 上台 0.8dp（23:02 报告实测）。现在两路只有 density 一个比例，矩形逐位相同。
@@ -2422,7 +2434,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     .then(
                         if (id != "stage") Modifier.settingsRevealClip(
                             active = compactSettingsLayer,
-                            slide = foregroundSettingsSlide,
+                            slide = if (innerMotion) layers.reveal else foregroundSettingsSlide,
+                            mirror = innerMotion,
                             unboundSlide = if (enteringSettingsForeground) 1f else 0f,
                             screenWidthDp = width,
                             leftDp = rect.left,
@@ -3068,7 +3081,7 @@ private fun resolveSettingsLayerSegment(
     segTo: NativePage?,
     isRunning: Boolean,
     firstHomeFrame: Boolean,
-    isPopping: Boolean,
+    phoneSettings: Boolean,
     backwards: Boolean,
     stageVisible: Boolean,
     hasSettingsDrawHandoff: Boolean,
@@ -3082,7 +3095,7 @@ private fun resolveSettingsLayerSegment(
 ): SettingsLayerSegment {
     val segFromKey = segFrom?.let { NativeMotionPolicy.pageRouteKey(it.key) } ?: if (firstHomeFrame) "" else "stage"
     val segToKey = segTo?.let { NativeMotionPolicy.pageRouteKey(it.key) } ?: "stage"
-    val segBack = isPopping || NativeSettingsDestination.returning(segFromKey, segToKey, backwards)
+    val segBack = NativeSettingsDestination.returning(segFromKey, segToKey, backwards)
     val segOpaqueEntry = segFromKey == "stage" && segToKey.startsWith("settings:") && (stageVisible || hasSettingsDrawHandoff)
     val segMinimalReturn = returningFromSettings && playerPresentation == "minimal" && !stageVisible
     val segKind = NativeMotionPolicy.kind(
@@ -3090,7 +3103,8 @@ private fun resolveSettingsLayerSegment(
         motionReduced || (returningFromSettings && !segMinimalReturn) || segOpaqueEntry || suppressStageReturnMotion && segFromKey == "stage",
     )
     val settingsLayerTransition = NativeMotionPolicy.usesSettingsLayer(segFromKey, segToKey, segKind)
-    val settingsLayerMoving = settingsLayerTransition && isRunning
+    val settingsLayerMoving = settingsLayerTransition && isRunning &&
+        !(phoneSettings && segFrom?.id == "settings")
     val compactSettingsLayer = settingsLayerMoving && width < 840f
     val segFromFooterRoute = segFrom?.id ?: if (firstHomeFrame) "" else "stage"
     val segFromDetail = segFrom?.id == "collection"
@@ -3126,13 +3140,15 @@ internal fun Modifier.settingsRevealClip(
     unboundSlide: Float,
     screenWidthDp: Float,
     leftDp: Float = 0f,
+    mirror: Boolean = false,
 ): Modifier = if (!active) this else this.drawWithContent {
     val scale = density
     val slideFactor = slide?.value ?: unboundSlide
+    val rtl = mirror && layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
     val revealRightPx = computeSettingsRevealRightPx(
         slideFactor = slideFactor,
         screenWidthPx = screenWidthDp * scale,
-        leftPx = leftDp * scale,
+        leftPx = if (rtl) (screenWidthDp - leftDp) * scale - size.width else leftDp * scale,
         widthPx = size.width,
     )
     if (revealRightPx >= size.width - 0.5f) {
@@ -3141,9 +3157,9 @@ internal fun Modifier.settingsRevealClip(
         // Applied after offset/size placement so DrawScope matches footer bounds, then clipped horizontally only.
         val leftPadPx = leftDp.coerceIn(0f, 24f) * scale
         clipRect(
-            left = -leftPadPx,
+            left = if (rtl) size.width - revealRightPx else -leftPadPx,
             top = -64f * scale,
-            right = revealRightPx,
+            right = if (rtl) size.width + leftPadPx else revealRightPx,
             bottom = size.height + 64f * scale,
         ) {
             this@drawWithContent.drawContent()
@@ -3158,7 +3174,6 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.rememberSettingsS
     segFrom: NativePage?,
     segTo: NativePage?,
     firstHomeFrame: Boolean,
-    isPopping: Boolean,
     backwards: Boolean,
     stageVisible: Boolean,
     hasSettingsDrawHandoff: Boolean,
@@ -3172,7 +3187,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.rememberSettingsS
     val slotSegFromKey = segFrom?.let { NativeMotionPolicy.pageRouteKey(it.key) } ?: if (firstHomeFrame) "" else "stage"
     val slotSegToKey = segTo?.let { NativeMotionPolicy.pageRouteKey(it.key) } ?: "stage"
     val segSubSettings = segFrom?.id == "settings" && segTo?.id == "settings"
-    val slotSegBack = isPopping || NativeSettingsDestination.returning(slotSegFromKey, slotSegToKey, backwards)
+    val slotSegBack = NativeSettingsDestination.returning(slotSegFromKey, slotSegToKey, backwards)
     val slotSegOpaqueEntry = slotSegFromKey == "stage" && slotSegToKey.startsWith("settings:") && (stageVisible || hasSettingsDrawHandoff)
     val slotSegMinimalReturn = returningFromSettings && playerPresentation == "minimal" && !stageVisible
     val slotSegKind = NativeMotionPolicy.kind(
