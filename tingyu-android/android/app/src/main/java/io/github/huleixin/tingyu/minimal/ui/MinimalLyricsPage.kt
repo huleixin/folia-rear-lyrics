@@ -1,7 +1,6 @@
 package io.github.huleixin.tingyu.minimal.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -9,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -57,11 +58,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.huleixin.tingyu.chrome.TingYuMotion
 import io.github.huleixin.tingyu.minimal.MinimalArtwork
 import io.github.huleixin.tingyu.minimal.MinimalGraphemeTimeline
 import io.github.huleixin.tingyu.minimal.MinimalLyricLine
@@ -85,7 +91,9 @@ import kotlin.math.min
 //     一字之内也平滑填入（卡拉OK感），时间基准与行高亮完全同源。
 //   · **景深**：距当前行越远越淡，距离在图层属性块里读状态 ——
 //     换行时只写透明度属性，不重组任何一行。
-//   · **字体大小真的在变**（20 → 30sp），和 CSS 一致；只有当前行一个 Text 重新排版。
+//   · **字号不再参与排版**（2026-12-11）：行内文字始终按基准字号布局，当前行用
+//     graphicsLayer 放大。行高在换行/聚焦时保持不变，滚动目标不需要再预测“落定高度”，
+//     动画期间也不会触发布局测量。
 //   · **自动滚动是 240–460ms 的缓动**；手动滚动后 4 秒内不抢位置。
 //   · **两级亮度**（第 19 轮）：当前行的未唱是柔和灰白、已唱是满亮度白；浅色页面同理
 //     用深灰与近黑。之前两者都接近纯白，逐字高亮几乎没有对比。
@@ -93,9 +101,8 @@ import kotlin.math.min
 //     getLineEnd / getLineRight 换算，第一行唱完就锁死在满格，不再跟着后面的行重算。
 
 private const val ACTIVE_LINE_ANCHOR = 0.32f
+internal val LocalMinimalLyricBottomOverlay = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
 private const val MANUAL_HOLD_MS = 4000L
-private const val SCROLL_BASE_MS = 240
-private const val SCROLL_MAX_MS = 460
 
 /** 锚点抖动吸收窗（秒）：小于它的倒退按抖动忽略，大于它按真实 seek 处理。 */
 private const val SEEK_RESET_SEC = 0.35
@@ -130,16 +137,18 @@ fun MinimalLyricsPage(
     pagerBusy: Boolean,
     onSeek: (Double) -> Unit,
     modifier: Modifier = Modifier,
+    scroll: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val playback = state.playback
     val lyrics = state.lyrics
-    Column(modifier.fillMaxSize()) {
-        if(!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer)Header(playback, artwork, ink)
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!io.github.huleixin.tingyu.chrome.LocalPadWindow.current.landscape) Header(playback, artwork, ink)
+        Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f)) {
             when {
                 lyrics.status == MinimalLyricsStatus.NONE -> CenteredHint("这首歌没有同步歌词", ink)
                 lyrics.lines.isEmpty() -> CenteredHint("正在取词", ink)
                 else -> LyricColumn(
+                    scroll = scroll,
                     lyrics = lyrics.lines,
                     playback = playback,
                     clock = clock,
@@ -165,7 +174,7 @@ private fun CenteredHint(text: String, ink: MinimalInk) {
 private fun Header(playback: MinimalPlayback, artwork: MinimalArtwork, ink: MinimalInk) {
     val track = playback.track
     Column(Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 2.dp, bottom = 6.dp)) {
-        val pad=io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitPlayer
+        val pad=io.github.huleixin.tingyu.chrome.LocalPadWindow.current.splitLyrics
         Row(Modifier.then(if(pad)Modifier.align(Alignment.CenterHorizontally).widthIn(max=320.dp)else Modifier),verticalAlignment = Alignment.CenterVertically) {
             val bitmap = artwork.bitmap
             Box(
@@ -221,6 +230,7 @@ private fun Header(playback: MinimalPlayback, artwork: MinimalArtwork, ink: Mini
 
 @Composable
 private fun LyricColumn(
+    scroll: androidx.compose.foundation.lazy.LazyListState,
     lyrics: List<MinimalLyricLine>,
     playback: MinimalPlayback,
     clock: State<Long>,
@@ -230,15 +240,11 @@ private fun LyricColumn(
     onSeek: (Double) -> Unit,
 ) {
     val heights = remember(lyrics) { FloatArray(lyrics.size) }
-    // 每行**测量时**的字号：行高 ≈ 行数×字号×系数 + 固定内衬，据此把动画中的
-    // 测量值换算成落定值 —— 滚动目标在切换瞬间就能算准，不需要事后修正。
-    val measuredSizes = remember(lyrics) { FloatArray(lyrics.size) }
     val androidDensity=androidx.compose.ui.platform.LocalDensity.current.density
     var viewport by remember { mutableFloatStateOf(0f) }
     var manualUntil by remember { mutableLongStateOf(0L) }
     var autoScrolling by remember { mutableStateOf(false) }
     val autoScrollTarget = remember(lyrics) { intArrayOf(Int.MIN_VALUE) }
-    val lastActiveRef = remember(lyrics) { intArrayOf(-1) }
 
     val latestPlayback by rememberUpdatedState(playback)
     val indexState = remember(lyrics, playback.epoch) {
@@ -274,7 +280,7 @@ private fun LyricColumn(
         }
     }
     val index by indexState
-    val scroll = rememberLazyListState(initialFirstVisibleItemIndex=index.coerceAtLeast(0))
+    val clearBottom = with(androidx.compose.ui.platform.LocalDensity.current) { LocalMinimalLyricBottomOverlay.current.toPx() }
 
     // 手动滚动后 4 秒内不抢位置；自动滚动自己不算"手动"。
     LaunchedEffect(scroll) {
@@ -283,12 +289,9 @@ private fun LyricColumn(
         }
     }
 
-    // 切行自动滚动。目标位置按**落定布局**预测：切换瞬间旧活动行还占着放大后的
-    // 高度、新活动行还没长起来，直接用测量值会系统性偏移几十像素（长行更甚）；
-    // 这里按测量字号比例把两行的落定高度换算出来，一次滚到位，动画结束后不再修正。
-    LaunchedEffect(index, lyrics, active, pagerBusy,viewport) {
-        val previousActive = lastActiveRef[0]
-        lastActiveRef[0] = index
+    // 切行自动滚动。行高现在只由基准字号决定，聚焦缩放走 graphicsLayer、不参与布局，
+    // 所以切换瞬间不再需要预测“放大后/缩小后”的落定高度，直接按当前测量值滚到位。
+    LaunchedEffect(index, lyrics, active, pagerBusy, viewport, clearBottom) {
         if (pagerBusy || viewport <= 0f) return@LaunchedEffect
         val target = index
         if (target < 0 || target >= lyrics.size) return@LaunchedEffect
@@ -297,34 +300,21 @@ private fun LyricColumn(
         if (System.currentTimeMillis() < manualUntil) return@LaunchedEffect
         val targetItem=scroll.layoutInfo.visibleItemsInfo.firstOrNull{it.index==target}
 
-        // 行高换算模型：height(字号 s) ≈ height(测量值) × s / 测量字号。
-        fun settledHeight(row: Int, targetSize: Float): Float {
-            val measured = heights[row]
-            val at = measuredSizes[row]
-            return if (measured > 0f && at > 1f) measured * (targetSize / at) else measured
-        }
-
-        // 目标上方的旧活动行正在缩小：目标行会**上移**，提前把这段算进目标。
-        var shift = 0f
-        if (previousActive in 0 until target) {
-            val wasCredit = isProductionCreditLine(lyrics[previousActive], previousActive)
-            val shrinkTo = if (wasCredit) 12.5f else 20f
-            shift += settledHeight(previousActive, shrinkTo) - heights[previousActive]
-        }
-        // 目标行自己的落定高度（活动字号），行中心锚点用它。
-        val targetCredit = isProductionCreditLine(lyrics[target], target)
-        val targetSettledHeight = settledHeight(target, if (targetCredit) 14f else 30f)
-
-        val targetHeight=if(targetSettledHeight>0f)targetSettledHeight else targetItem?.size?.toFloat()?:56f*androidDensity
-        val anchorOffset=(targetHeight/2f-viewport*ACTIVE_LINE_ANCHOR).toInt()
-        val distance=targetItem?.let{it.offset+shift+targetHeight/2f-viewport*ACTIVE_LINE_ANCHOR}
+        val targetHeight=targetItem?.size?.toFloat()
+            ?: heights[target].takeIf { it > 0f }
+            ?: 56f*androidDensity
+        // Use one anchor in landscape whether the controls are shown or hidden.
+        val focus = viewport * ACTIVE_LINE_ANCHOR
+        val anchor = if (clearBottom > 0f) min(focus, (viewport - clearBottom - targetHeight / 2f)
+            .coerceAtLeast(28f * androidDensity)) else focus
+        val anchorOffset = (targetHeight / 2f - anchor).toInt()
+        val distance = targetItem?.let { it.offset + targetHeight / 2f - anchor }
         if(distance!=null&&abs(distance)<2f)return@LaunchedEffect
-        val duration = min(SCROLL_MAX_MS, SCROLL_BASE_MS + ((abs(distance?:viewport)) / 1000f * 130f).toInt())
         autoScrolling = true
         autoScrollTarget[0] = target
         try {
             if(!active)scroll.scrollToItem(target,anchorOffset)
-            else if(distance!=null)scroll.animateScrollBy(distance,tween(duration,easing=CubicBezierEasing(0.2f,0.7f,0.2f,1f)))
+            else if(distance!=null)scroll.animateScrollBy(distance,TingYuMotion.SoftSpring)
             else scroll.animateScrollToItem(target,anchorOffset)
 
         } finally {
@@ -371,10 +361,9 @@ private fun LyricColumn(
                     clock = clock,
                     ink = ink,
                     onSeek = onSeek,
-                    onMeasured = { _, height, atSize ->
+                    onMeasured = { _, height, _ ->
                         if (lineIndex in heights.indices) {
                             heights[lineIndex] = height
-                            measuredSizes[lineIndex] = atSize
                         }
                     },
                 )
@@ -398,23 +387,19 @@ private fun LyricLineRow(
 ) {
     val baseSize = if (credit) 12.5f else 20f
     val activeSize = if (credit) 14f else 30f
-    // 当前行放大 / 上一行缩小：字号动画就是过渡本身（380/340ms 缓出，350-450ms
-    // 目标带内）。纯 tween 无弹簧，不会过冲回弹。
-    val sizeState by animateFloatAsState(
-        targetValue = if (active) activeSize else baseSize,
-        animationSpec = tween(
-            durationMillis = if (active) 380 else 340,
-            easing = CubicBezierEasing(0.2f, 0.7f, 0.2f, 1f),
-        ),
-        label = "minimal-line-size",
-    )
+    // 2026-12-11: 行内文字始终按基准字号排版，聚焦只改 graphicsLayer 缩放。
+    // 换行/缩放不再改变行高，因此 LazyColumn 不会在动画期间 measure/layout 整列。
+    // 基准字号布局的宽度与原来的未聚焦态一致；放大只影响绘制，长行仍由父布局裁边。
+    // 聚焦放大必须给长行留出横向余量：用基准字号量一次文本，按可用宽度限制最大缩放，
+    // 否则 20→30sp 的 1.5 倍会把 11 个汉字以上的行裁掉右边缘。测量只在行内容变化时发生，
+    // 不参与动画帧。
     val baseColor = if (credit) ink.mutedAlpha(78) else ink.muted
     // 当前行的未唱部分：柔和灰白。已唱部分用满亮度（KaraokeLine 的 sungColor），
     // 两种颜色之间是逐字推进的分界线（第 19 轮）。
     val currentColor = if (credit) ink.mutedAlpha(88) else ink.lyricUnsung()
     val colorState by animateColorAsState(
         targetValue = if (active) currentColor else baseColor,
-        animationSpec = tween(380),
+        animationSpec = tween(TingYuMotion.LongMs, easing = TingYuMotion.Standard),
         label = "minimal-line-color",
     )
 
@@ -426,7 +411,7 @@ private fun LyricLineRow(
                 onMeasured(
                     coordinates.positionInParent().y,
                     coordinates.size.height.toFloat(),
-                    sizeState,
+                    baseSize,
                 )
             }
             // 景深：当前行最清晰，相邻稍弱，远处继续淡化。
@@ -448,24 +433,54 @@ private fun LyricLineRow(
             )
             .padding(top = if (credit) 2.dp else 5.dp, bottom = if (credit) 2.dp else 5.dp),
     ) {
-        if (active && !credit) {
-            KaraokeLine(
-                line = line,
-                playback = playback,
-                clock = clock,
-                color = colorState,
-                sungColor = ink.inkBright,
-                fontSize = sizeState.sp,
+        BoxWithConstraints {
+            val measured = rememberTextMeasurer().measure(
+                text = AnnotatedString(line.text),
+                style = TextStyle(
+                    fontSize = baseSize.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = (baseSize * if (credit) 0.02f else 0.008f).sp,
+                ),
+                constraints = Constraints(maxWidth = constraints.maxWidth),
             )
-        } else {
-            Text(
-                text = line.text,
-                color = colorState,
-                fontSize = sizeState.sp,
-                fontWeight = FontWeight.Medium,
-                lineHeight = sizeState.sp * (if (credit) 1.4f else 1.34f),
-                letterSpacing = (sizeState * if (credit) 0.02f else 0.008f).sp,
+            val fitScale = if (measured.lineCount <= 1 && measured.size.width > 0) {
+                constraints.maxWidth.toFloat() / measured.size.width
+            } else {
+                1f
+            }
+            val targetScale = if (active) min(activeSize / baseSize, fitScale).coerceAtLeast(1f) else 1f
+            val scaleState by animateFloatAsState(
+                targetValue = targetScale,
+                animationSpec = TingYuMotion.SoftSpring,
+                label = "minimal-line-scale",
             )
+            Box(
+                Modifier.graphicsLayer {
+                    scaleX = scaleState
+                    scaleY = scaleState
+                    transformOrigin = TransformOrigin(0f, 0f)
+                },
+            ) {
+                if (active && !credit) {
+                    KaraokeLine(
+                        line = line,
+                        playback = playback,
+                        clock = clock,
+                        color = colorState,
+                        sungColor = ink.inkBright,
+                        fontSize = baseSize.sp,
+                    )
+                } else {
+                    Text(
+                        text = line.text,
+                        color = colorState,
+                        fontSize = baseSize.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = baseSize.sp * (if (credit) 1.4f else 1.34f),
+                        letterSpacing = (baseSize * if (credit) 0.02f else 0.008f).sp,
+                    )
+                }
+            }
         }
         val translation = line.translation
         if (!translation.isNullOrBlank() && !credit) {
