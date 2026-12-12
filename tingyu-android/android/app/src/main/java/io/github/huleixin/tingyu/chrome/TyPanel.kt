@@ -699,7 +699,13 @@ internal fun TyPanelBlocks(
     panel.blocks.forEach { block ->
         when (block) {
             is TyPanelBlock.Actions -> {
-                TyPanelActions(theme, block, !busy) { id ->
+                if(panel.id=="library-platform-order" && block.id=="order"){
+                    val node=remember(block.items){
+                        TySettingNode("order","order","","","","",false,"",0f,0f,1f,"","","",false,
+                            block.items.map { TySettingOption(it.id,it.label) },"order",inputType="inline-order")
+                    }
+                    SettingsOrder(theme,node,{ _,text,_->onAction(TyPanelEvent.select(block.id),text,0.0) },false)
+                }else TyPanelActions(theme, block, !busy) { id ->
                     onAction(TyPanelEvent.action(id), "", 0.0)
                 }
             }
@@ -1131,7 +1137,8 @@ internal fun TyPanelHostView(
     val hasNativeAnchor = remember(panel.session) { origin.recent() != null }
     val kind = resolvePanelKind(panel, hasNativeAnchor)
     when (kind) {
-        "page" -> panel.selectionPage?.let { NativeSelectionPageView(theme, panel, it, onAction, onClose) }
+        "page" -> if(panel.id=="benchmark-results")StageBenchmarkReport(panel,onAction,onClose)
+        else panel.selectionPage?.let { NativeSelectionPageView(theme, panel, it, onAction, onClose) }
         "menu" -> TyMenuFrame(theme, panel, onAction, onClose)
         "dialog" -> TyDialogFrame(theme, panel.title, panel.subtitle, onClose) {
             key(panel.session) { TyPanelBlocks(theme, panel, onAction) }

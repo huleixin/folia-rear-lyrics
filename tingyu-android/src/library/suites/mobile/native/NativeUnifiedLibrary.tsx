@@ -1,3 +1,4 @@
+import { PREHIDE_COMPOSE_CHROME } from '../../../../services/nativeChrome';
 import { useTranslation } from 'react-i18next';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -665,6 +666,27 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
         setDragOffsetY(0);
     };
 
+    const savePlatformOrder=()=>{
+        // 将可见平台的新顺序合并回推荐设置的完整 sourceOrder（保留已隐藏平台与 local 的原有相对槽位）
+        const prevFull = discoverySettings.sourceOrder.length > 0
+            ? discoverySettings.sourceOrder
+            : [...availableProviderIds, 'local'];
+        const visibleQueue = [...draftOrder];
+        const visibleSet = new Set(draftOrder);
+        const mergedSourceOrder: string[] = [];
+        for (const id of prevFull) {
+            if (visibleSet.has(id)) {
+                const nextVis = visibleQueue.shift();
+                if (nextVis) mergedSourceOrder.push(nextVis);
+            } else {
+                mergedSourceOrder.push(id);
+            }
+        }
+        for (const rem of visibleQueue) mergedSourceOrder.push(rem);
+        discoverySettings.patch({ sourceOrder: mergedSourceOrder });
+        organization.patch({ platformOrder: mergedSourceOrder.filter(id => id !== 'local') });
+        setPlatformOrderOpen(false);
+    };
     const manageRows: Array<{ id: string; title: string; subtitle: string; icon: React.ReactNode; onClick: () => void }> = [
         ...(ownedEnabled ? [
             { id: 'create-owned', title: '新建我的歌单', subtitle: '将不同来源的歌曲收录到同一个歌单', icon: <ListPlus size={20} />,
@@ -845,7 +867,15 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
                 if (id !== 'pin') setMenu(null);
             }} /> : null}
 
-        {manageOpen && (
+        {PREHIDE_COMPOSE_CHROME && <OperationPanel id="library-management" panel={manageOpen?{
+            title:'资料库管理',blocks:[{kind:'actions',id:'manage',items:manageRows.map(row=>({
+                id:row.id,label:row.title,hint:row.subtitle,
+                icon:({'create-owned':'list-plus','export-owned':'layout-grid','restore-owned':'refresh-cw','create-smart':'sparkles',
+                    'manage-smart':'sliders-horizontal','platform-order':'list-ordered',refresh:'refresh-cw','display-settings':'settings',
+                    layout:'layout-grid','local-manage':'folder','reset-org':'rotate-ccw'} as Record<string,string>)[row.id],
+            }))}]
+        }:null} onAction={id=>manageRows.find(row=>row.id===id)?.onClick()} onClose={()=>setManageOpen(false)}/>}
+        {!PREHIDE_COMPOSE_CHROME && manageOpen && (
             <MobileSheet title="资料库管理" onClose={() => setManageOpen(false)}>
                 <div className="flex flex-col gap-1 pb-6">
                     {manageRows.map(row => (
@@ -889,7 +919,22 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             </MobileSheet>
         )}
 
-        {platformOrderOpen && (
+        {PREHIDE_COMPOSE_CHROME && <OperationPanel id="library-platform-order"
+            panel={platformOrderOpen?{title:'平台排序',subtitle:'长按右侧手柄，拖动调整平台显示顺序。',blocks:[
+                {kind:'actions',id:'order',items:draftOrder.map(id=>({id,label:omni.getProviderLabel(id,false)}))},
+                {kind:'actions',id:'save',items:[{id:'default',label:'恢复默认顺序'},{id:'done',label:'完成'}],compact:true},
+            ]}:null} onClose={()=>setPlatformOrderOpen(false)} onAction={(id,payload)=>{
+                if(id==='done')savePlatformOrder();
+                else if(id==='default')setDraftOrder(availableProviderIds.filter(key=>discoverySettings.enabled[key]!==false));
+                else if(id==='order'){
+                    try{
+                        const keys:unknown=JSON.parse(payload?.text??'null');
+                        if(Array.isArray(keys)&&keys.length===draftOrder.length&&new Set(keys).size===keys.length
+                            &&keys.every(key=>draftOrder.includes(key)))setDraftOrder(keys);
+                    }catch{ /* Ignore stale malformed drag events. */ }
+                }
+            }}/>}
+        {!PREHIDE_COMPOSE_CHROME && platformOrderOpen && (
             <MobileSheet
                 title="平台排序"
                 subtitle="长按右侧手柄，拖动调整平台显示顺序。"
@@ -913,25 +958,7 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
                         <button
                             type="button"
                             onClick={() => {
-                                // 将可见平台的新顺序合并回推荐设置的完整 sourceOrder（保留已隐藏平台与 local 的原有相对槽位）
-                                const prevFull = discoverySettings.sourceOrder.length > 0
-                                    ? discoverySettings.sourceOrder
-                                    : [...availableProviderIds, 'local'];
-                                const visibleQueue = [...draftOrder];
-                                const visibleSet = new Set(draftOrder);
-                                const mergedSourceOrder: string[] = [];
-                                for (const id of prevFull) {
-                                    if (visibleSet.has(id)) {
-                                        const nextVis = visibleQueue.shift();
-                                        if (nextVis) mergedSourceOrder.push(nextVis);
-                                    } else {
-                                        mergedSourceOrder.push(id);
-                                    }
-                                }
-                                for (const rem of visibleQueue) mergedSourceOrder.push(rem);
-                                discoverySettings.patch({ sourceOrder: mergedSourceOrder });
-                                organization.patch({ platformOrder: mergedSourceOrder.filter(id => id !== 'local') });
-                                setPlatformOrderOpen(false);
+                                savePlatformOrder();
                             }}
                             className="flex-1 flex items-center justify-center select-none"
                             style={{

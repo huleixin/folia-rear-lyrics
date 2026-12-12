@@ -1,3 +1,5 @@
+import OperationPanel from '../../../../components/shared/OperationPanel';
+import { PREHIDE_COMPOSE_CHROME } from '../../../../services/nativeChrome';
 import React from 'react';
 import { ListMusic, Sparkles } from 'lucide-react';
 import MobileSheet from '../../../../components/shared/MobileSheet';
@@ -183,6 +185,20 @@ export default function LibraryDisplaySettingsSheet({
     open: boolean;
     onClose: () => void;
 }) {
+    const ownedEnabled=useOwnedPlaylistSettings(state=>state.enabled);
+    const showOwned=useLibraryOrganization(state=>state.showOwnedGroup!==false);
+    const showSmart=useLibraryOrganization(state=>state.showSmartGroup!==false);
+    const patch=useLibraryOrganization(state=>state.patch);
+    if(PREHIDE_COMPOSE_CHROME)return <OperationPanel id="library-display" panel={open?{
+        title:'资料库显示设置',subtitle:'歌单分组',blocks:[
+            {kind:'toggle',id:'owned',label:'显示我的歌单',icon:'list-music',disabled:!ownedEnabled,value:showOwned,
+                hint:ownedEnabled?'显示自己创建的跨平台歌单':'已在「听屿自建歌单」功能开关中关闭，重新开启后恢复此偏好'},
+            {kind:'toggle',id:'smart',label:'显示智能歌单',icon:'sparkles',value:showSmart,hint:'按规则自动整理歌曲'},
+            {kind:'note',id:'notice',text:'隐藏分组不会删除歌单或影响正在播放的音乐。'},
+        ]}:null} onClose={onClose} onAction={(id,payload)=>{
+            if(id==='owned'&&ownedEnabled)patch({showOwnedGroup:payload?.text==='1'});
+            if(id==='smart')patch({showSmartGroup:payload?.text==='1'});
+        }}/>;
     if (!open) return null;
     return (
         <MobileSheet title="资料库显示设置" onClose={onClose}>
