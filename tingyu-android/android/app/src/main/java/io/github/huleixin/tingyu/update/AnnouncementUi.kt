@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.update
 
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,8 +41,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.huleixin.tingyu.chrome.LocalInterfacePalette
+import io.github.huleixin.tingyu.chrome.LocalLiquidReduced
 import io.github.huleixin.tingyu.chrome.SettingsFullScreenFrame
 import io.github.huleixin.tingyu.chrome.settingsFlowTheme
+import io.github.huleixin.tingyu.chrome.settingsPageTransform
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -231,12 +234,22 @@ internal fun AnnouncementCenterPage(
     val state by manager.state.collectAsState()
     val theme = settingsFlowTheme()
     val context = LocalContext.current
-    val detail = state.selectedDetailItem
+    val reduced = LocalLiquidReduced.current
+    AnimatedContent(
+        targetState = state.selectedDetailItem,
+        contentKey = { it?.id },
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = { settingsPageTransform(targetState == null, reduced) },
+        label = "announcement-settings-detail",
+    ) { detail ->
+    val ownsBack = state.selectedDetailItem?.id == detail?.id
     SettingsFullScreenFrame(
         theme = theme,
         title = if (detail == null) "公告中心" else "公告详情",
         subtitle = state.activeNodeLabel.takeIf { it.isNotBlank() }?.let { "当前节点：$it" }.orEmpty(),
-        onClose = { if (detail == null) manager.closeCenter() else manager.closeDetail() },
+        onClose = { if (ownsBack) { if (detail == null) manager.closeCenter() else manager.closeDetail() } },
+        predictiveBack = detail == null,
+        ownsBack = ownsBack,
         actions = {
             if (state.loading) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = theme.accent)
@@ -331,6 +344,7 @@ internal fun AnnouncementCenterPage(
                 }
             }
         }
+    }
     }
 }
 
