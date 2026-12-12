@@ -28,6 +28,15 @@ class StageWaveTest {
         assertEquals(0f, wave.opacity(216f), .001f)
     }
 
+    @Test fun aFastDrawStillNeedsTheMatchingPresentationBeforeReveal() {
+        val wave = WaveTimeline().apply { fastDraw = true }
+        assertFalse(wave.canPromote(200f))
+        wave.ready(204f)
+        assertTrue(wave.canPromote(204f))
+        wave.reveal(220f)
+        assertEquals(0f, wave.opacity(320f), 0f)
+    }
+
     @Test fun cancellingBeforeReadyCannotIncreaseDimOrPromote() {
         val wave = WaveTimeline()
         wave.cancel(64f)

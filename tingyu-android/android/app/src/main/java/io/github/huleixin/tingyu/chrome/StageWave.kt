@@ -22,6 +22,8 @@ private fun ease(value: Float): Float {
 
 // Frame time is presentation only. Only the token-checked renderer can authorize promotion.
 internal class WaveTimeline {
+    // A warm renderer can beat publication by several frames. Do not flash
+    // a label between the native draw and the JS presentation acknowledgement.
     var fastDraw = false
     var readyAt = -1f
         private set
@@ -45,7 +47,7 @@ internal class WaveTimeline {
     }
     fun retreat(ms: Float): Float {
         if (releaseAt < 0f) return 0f
-        val duration = if (hot) 98f else 110f + 114f * ease((readyAt - 122f) / 126f)
+        val duration = if (hot) 96f else 118f + 106f * ease((readyAt - 130f) / 122f)
         return ease((ms - releaseAt) / duration)
     }
     fun opacity(ms: Float) = (1f - retreat(ms)) *
@@ -87,7 +89,7 @@ internal fun StageWaveOverlay(
                 val t = ((nanos - visit.start) / 1_000_000f).coerceAtLeast(0f)
                 if (!visit.cancelled && (!currentValid() || currentToken > visit.request || t >= 8400f)) cancel()
                 if (visit.cancelled) clock.cancel(t)
-                if (visit.drawnAt in 0f..120f) clock.fastDraw = true
+                if (visit.drawnAt in 0f..180f) clock.fastDraw = true
                 if (currentReady && currentToken == visit.request && !visit.cancelled) {
                     // Distinguish fast native draws from a late presentation ACK.
                     // Never advance the dim ramp until both have arrived.
@@ -179,18 +181,18 @@ internal fun StageWaveOverlay(
                 drawLine(edge, Offset(x, 0f), Offset(x, h), 4f * unit, alpha = edgeStrength,
                     colorFilter = if (side == 0) leftTint else rightTint)
             }
-            val strength = ease((t - 126f) / 90f) * opacity * (1f - ease(exit / .74f))
-            if (!clock.hot && strength > 0f) {
+            val strength = ease((t - 138f) / 72f) * opacity * (1f - ease(exit / .74f))
+            if (strength > 0f) {
                 with(bars) { paint(center, t, strength, Color.White) }
-                if (!simple) {
+                if (!simple && !clock.hot) {
                     val ring = ease((t - 135f) / 260f)
                     pen.strokeWidth = unit
                     pen.color = 0xff88baff.toInt()
                     pen.alpha = (44f * strength * (1f - ring)).toInt()
                     if (ring < 1f) canvas.drawCircle(cx, cy, (23f + ring * 160f) * unit, pen)
                 }
-                if (t >= 146f) {
-                    label.alpha = (236f * strength * ease((t - 146f) / 65f)).toInt()
+                if (!clock.hot && t >= 194f) {
+                    label.alpha = (236f * strength * ease((t - 194f) / 48f)).toInt()
                     canvas.drawText("歌词舞台", cx, cy + 54f * unit, label)
                 }
             }
