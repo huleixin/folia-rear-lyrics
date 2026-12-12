@@ -46,10 +46,10 @@ class ChromeStagePlayerPaletteTest {
 
         assertFalse(resolved.light)
         assertTrue("Dark stage glass must stay dark, got lum=${resolved.glassSurface.luminance()}", resolved.glassSurface.luminance() < 0.12f)
-        assertTrue("Dark stage glass must remain translucent, got alpha=${resolved.glassSurface.alpha}", resolved.glassSurface.alpha in 0.48f..0.64f)
+        assertTrue("Dark stage glass must remain translucent, got alpha=${resolved.glassSurface.alpha}", resolved.glassSurface.alpha in 0.33f..0.39f)
         assertTrue("Dark stage foreground ink must remain bright, got lum=${resolved.ink.luminance()}", resolved.ink.luminance() > 0.80f)
-        assertTrue("Dark stage white rim highlight must be softened, got ${resolved.highlightScale}", resolved.highlightScale <= 0.35f)
-        assertTrue("Dark stage ambient glare must be restrained, got ${resolved.ambientScale}", resolved.ambientScale <= 0.45f)
+        assertTrue("Dark stage white rim highlight must be softened, got ${resolved.highlightScale}", resolved.highlightScale in .55f..0.65f)
+        assertTrue("Dark stage ambient glare must be restrained, got ${resolved.ambientScale}", resolved.ambientScale in .49f..0.59f)
         assertEquals("Active playback mode must unify with seek/stage accent", resolved.accent, resolved.activeMode)
     }
 
@@ -60,10 +60,38 @@ class ChromeStagePlayerPaletteTest {
 
         assertTrue("Bright stage background must infer light mode", resolved.light)
         assertTrue("Light stage glass must stay bright frosted, got lum=${resolved.glassSurface.luminance()}", resolved.glassSurface.luminance() > 0.70f)
-        assertTrue("Light stage glass opacity must ensure legibility, got alpha=${resolved.glassSurface.alpha}", resolved.glassSurface.alpha in 0.64f..0.78f)
+        assertTrue("Light stage glass opacity must ensure legibility, got alpha=${resolved.glassSurface.alpha}", resolved.glassSurface.alpha in 0.33f..0.39f)
         assertTrue("White ink on light stage must adapt to dark contrast ink, got lum=${resolved.ink.luminance()}", resolved.ink.luminance() < 0.15f)
         assertTrue("Bright pastel accent on light stage must darken for contrast, got lum=${resolved.accent.luminance()}", resolved.accent.luminance() < 0.36f)
         assertEquals(resolved.accent, resolved.activeMode)
+    }
+
+    @Test fun edgesOverrideCenterAndKeepControlsReadable() {
+        val scene = stageSurface(true, "#ffffff").copy(labels = mapOf("stageTop" to "#121214", "stageBottom" to "#eeeeee"))
+        val header = resolveStagePlayerPalette(scene, StageRegion.Header)
+        val footer = resolveStagePlayerPalette(scene)
+        val menu = resolveStagePlayerPalette(scene, StageRegion.Menu)
+        assertFalse(header.light)
+        assertTrue(footer.light)
+        assertTrue(header.ink.luminance() > .85f)
+        assertTrue(footer.ink.luminance() < .12f)
+        assertTrue(header.glassSurface.alpha < footer.glassSurface.alpha && footer.glassSurface.alpha < menu.glassSurface.alpha)
+    }
+
+    @Test fun menuTracksRightEdgeAndNeverCoversTransport() {
+        for (width in listOf(184f, 320f, 421f)) {
+            val b = stageMenuBounds(width+10, width, 96f, 248f)
+            assertEquals(width+10, b.x+b.width, .01f)
+            assertEquals(104f,b.y,.01f)
+            assertEquals(240f,b.y+b.maxHeight,.01f)
+        }
+    }
+
+    @Test fun noticesAvoidTheHeaderLyricsAndOpenMenu() {
+        assertEquals(106f, stageFeedbackY(800f,106f,674f,40f,0f,-1f,-1f)!!, .01f)
+        assertEquals(634f, stageFeedbackY(800f,106f,674f,40f,540f,-1f,-1f)!!, .01f)
+        assertEquals(634f, stageFeedbackY(800f,106f,674f,40f,0f,.16f,.25f)!!, .01f)
+        assertNull(stageFeedbackY(345f,106f,232f,40f,199f,-1f,-1f))
     }
 
     @Test

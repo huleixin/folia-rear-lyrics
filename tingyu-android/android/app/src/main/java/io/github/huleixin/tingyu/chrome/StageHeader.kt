@@ -3,7 +3,6 @@ package io.github.huleixin.tingyu.chrome
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -53,7 +52,7 @@ internal fun Modifier.visitCover(anchor:StageCoverAnchor?,bitmap:Bitmap?,radius:
 
 @Composable
 internal fun StageHeader(
-    s:ChromeSurface, art:MinimalArtwork, inset:Float, progress:State<Float>?, presence:State<Float>,
+    s:ChromeSurface, art:MinimalArtwork, inset:Float, barWidth:Float, progress:State<Float>?, presence:State<Float>,
     fromLyrics:Boolean, action:(String,Double)->Unit
 ){
     val anchor=LocalStageCover.current
@@ -67,23 +66,35 @@ internal fun StageHeader(
         if(anchor!=null)anchor.paired=pair!=null
         onDispose { if(anchor!=null)anchor.paired=false }
     }
-    val palette=resolveStagePlayerPalette(s)
+    val glass = requireNotNull(LocalStageGlass.current)
+    val palette = resolveStagePlayerPalette(s, StageRegion.Header)
     val ink=palette.ink
     val controls=Modifier.graphicsLayer {
         alpha=presence.value*(progress?.let { stageControls(it.value) } ?: 1f)
     }
     val enabled=!s.controlsHidden && s.playerTransition=="idle"
     val liked=s.labels["liked"]=="1"
-    val sides=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-    BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(sides).padding(top=maxOf(10f,inset).dp)){
-        val compact=maxWidth<360.dp
-        val side=if(compact)42.dp else 48.dp
-        Row(Modifier.fillMaxWidth().height(60.dp).padding(start=8.dp,end=12.dp),
-            horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
+    val top = maxOf(inset, with(androidx.compose.ui.platform.LocalDensity.current) {
+        WindowInsets.safeDrawing.getTop(this).toDp().value
+    }) + 6f
+    // Only the background is clipped. The shared cover must travel outside the pill.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxWidth().height((top + 18f).dp).then(controls).background(
+            Brush.verticalGradient(listOf((if (palette.light) Color.White else Color.Black).copy(alpha=.32f), Color.Transparent))))
+        BoxWithConstraints(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal=10.dp).padding(top=top.dp).width(barWidth.dp)) {
+        val compact = maxWidth < 360.dp
+        val side = if (compact) 44.dp else 48.dp
+        Box(Modifier.matchParentSize().then(controls).stageGlass(glass.backdrop, palette, 32.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min= if (compact) 56.dp else 60.dp)
+            .onSizeChanged { glass.headerBottom = top + it.height / density; glass.width = it.width / density }
+            .onGloballyPositioned { if (s.playerTransition == "idle") glass.right = it.boundsInRoot().right / density }
+            .padding(horizontal=if(compact) 2.dp else 5.dp, vertical=5.dp),
+            horizontalArrangement=Arrangement.spacedBy(if(compact) 0.dp else 2.dp),verticalAlignment=Alignment.CenterVertically){
             ChromeButton(s.label("collapse","返回"),controls,enabled,44.dp,onClick={action("collapseStage",0.0)}){
                 PageIcon("chevron-down",ink,Modifier.size(23.dp))
             }
-            Box(Modifier.size(side).onGloballyPositioned { target.value=it.boundsInRoot() }
+            Box(Modifier.size(if(compact)38.dp else 46.dp).onGloballyPositioned { target.value=it.boundsInRoot() }
                 .graphicsLayer {
                     val p=progress?.value?.coerceIn(0f,1f) ?: 1f
                     val end=target.value
@@ -109,10 +120,10 @@ internal fun StageHeader(
                 }
             }
             Column(controls.weight(1f).padding(horizontal=3.dp)){
-                val shadow=Shadow(Color.Black.copy(alpha=.45f),blurRadius=7f)
+                val shadow=Shadow((if(palette.light) Color.White else Color.Black).copy(alpha=.38f),blurRadius=5f)
                 Text(s.title,style=androidx.compose.ui.text.TextStyle(shadow=shadow),color=ink,fontSize=15.sp,
                     fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(s.artist,style=androidx.compose.ui.text.TextStyle(shadow=shadow),color=ink.copy(alpha=.68f),
+                Text(s.artist,style=androidx.compose.ui.text.TextStyle(shadow=shadow),color=ink.copy(alpha=.82f),
                     fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             ChromeButton(s.label("rotate","旋转"),controls,enabled && s.labels["pending"]!="1",side,
@@ -128,8 +139,8 @@ internal fun StageHeader(
             }
             ChromeButton(s.label("like","喜欢"),controls,enabled && s.labels["likeDisabled"]!="1",side,
                 onClick={action("stageLike",0.0)}){
-                Box(Modifier.fillMaxSize().background(if(liked)Color(0x24ff7182) else Color.Transparent,CircleShape),contentAlignment=Alignment.Center){
-                    if(liked) Text("♥",color=Color(0xffff7182),fontSize=24.sp)
+                Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+                    if(liked) Text("♥",color=Color(0xffff7182),fontSize=25.sp,style=androidx.compose.ui.text.TextStyle(shadow=Shadow(Color(0x442b1920),blurRadius=4f)))
                     else PageIcon("heart",ink,Modifier.size(21.dp))
                 }
             }
@@ -137,5 +148,6 @@ internal fun StageHeader(
                 PageIcon("ellipsis",ink,Modifier.size(22.dp))
             }
         }
+    }
     }
 }

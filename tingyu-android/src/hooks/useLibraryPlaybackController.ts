@@ -1583,7 +1583,7 @@ export function useLibraryPlaybackController({
         const localSong = resolveLocalSongRecord(currentSong);
         if (isLocalPlaybackSong(currentSong) && localSong) {
             const token = beginOptimisticFavorite(favKey, nextLiked);
-            setStatusMsg({ type: 'success', text: nextLiked ? t('status.liked') : (t('status.unliked') || '') });
+            setStatusMsg({ type: 'success', feedback: 'favorite', text: nextLiked ? t('status.liked') : (t('status.unliked') || '') });
             await runSerializedFavoriteMutation(favKey, async () => {
                 try {
                     await setLocalSongFavorite(localSong, nextLiked);
@@ -1614,7 +1614,7 @@ export function useLibraryPlaybackController({
             const songId = navidromeSong.navidromeData.id;
             const token = beginOptimisticFavorite(favKey, nextLiked);
             setStatusMsg({
-                type: 'success',
+                type: 'success', feedback: 'favorite',
                 text: nextLiked ? t('status.liked') : (t('status.unliked') || ''),
             });
 
@@ -1666,7 +1666,7 @@ export function useLibraryPlaybackController({
         }
 
         const token = beginOptimisticFavorite(favKey, nextLiked);
-        setStatusMsg({ type: 'success', text: nextLiked ? t('status.liked') : t('status.unliked') || 'Removed from Liked' });
+        setStatusMsg({ type: 'success', feedback: 'favorite', text: nextLiked ? t('status.liked') : t('status.unliked') || 'Removed from Liked' });
 
         await runSerializedFavoriteMutation(favKey, async () => {
             try {

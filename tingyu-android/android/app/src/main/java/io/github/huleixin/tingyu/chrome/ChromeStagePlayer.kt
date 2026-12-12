@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -47,7 +48,7 @@ import io.github.huleixin.tingyu.minimal.ui.modeIsActive
 //
 // 尺寸契约：外框 96dp（NativeFooterLayout.rect("stage")），左右各 10dp 安全边距，
 // 内部 padding 14/7；第一行 46dp（侧键 44dp 触控、中心 46dp 圆片），第二行 18dp 轨道 + 12dp 时间。
-private val StageFill = 1.06f
+internal enum class StageRegion { Header, Player, Menu }
 
 internal data class StagePlayerPalette(
     val light: Boolean,
@@ -73,19 +74,28 @@ private val StageDarkInk = Color(0xFF15221E)
 private val StageLightInk = Color(0xFFFFFDF6)
 private val StageDefaultAccent = Color(0xFFF3D17E)
 
-internal fun resolveStagePlayerPalette(s: ChromeSurface?): StagePlayerPalette {
-    val lightHint = s?.light == true
-    val defaultBackdrop = if (lightHint) StageDefaultLightBackdrop else StageDefaultDarkBackdrop
-    val backdropColor = s?.backdropColor?.takeIf { it.isNotBlank() }
-        ?.let { chromeColor(it, defaultBackdrop) }
-        ?: defaultBackdrop
-    val weightedSrgbLuma = 0.2126f * backdropColor.red + 0.7152f * backdropColor.green + 0.0722f * backdropColor.blue
-    val lightStage = lightHint || weightedSrgbLuma > 170f / 255f
-    val glassSurface = if (lightStage) {
-        lerp(StageLightGlassBase, backdropColor, .24f).copy(alpha = .72f)
-    } else {
-        lerp(StageDarkGlassBase, backdropColor, .28f).copy(alpha = .56f)
+internal fun resolveStagePlayerPalette(s: ChromeSurface?, region: StageRegion = StageRegion.Player): StagePlayerPalette {
+    val fallback = if (s?.light == true) StageDefaultLightBackdrop else StageDefaultDarkBackdrop
+    val base = chromeColor(s?.backdropColor.orEmpty(), fallback)
+    val top = chromeColor(s?.labels?.get("stageTop").orEmpty(), base)
+    val bottom = chromeColor(s?.labels?.get("stageBottom").orEmpty(), base)
+    val backdropColor = when (region) {
+        StageRegion.Header -> top
+        StageRegion.Player -> bottom
+        StageRegion.Menu -> lerp(top, bottom, .35f)
     }
+    val fill = when (region) {
+        StageRegion.Header -> .30f
+        StageRegion.Player -> .36f
+        StageRegion.Menu -> .61f
+    }
+    // Use the local composite, not the interface mode or a central highlight.
+    // Stable scene colors keep foreground polarity independent of beat pulses.
+    val frosted = lerp(StageLightGlassBase, backdropColor, .36f).copy(alpha = fill)
+    val smoke = lerp(StageDarkGlassBase, backdropColor, .18f).copy(alpha = fill)
+    val lightStage = smoke.compositeOver(backdropColor).luminance() > .18f ||
+        backdropColor.luminance() > .36f
+    val glassSurface = if (lightStage) frosted else smoke
     val rawInk = s?.ink?.takeIf { it.isNotBlank() }?.let { chromeColor(it, StageLightInk) } ?: StageLightInk
     val ink = when {
         lightStage && rawInk.luminance() > .45f -> StageDarkInk
@@ -110,9 +120,9 @@ internal fun resolveStagePlayerPalette(s: ChromeSurface?): StagePlayerPalette {
         playSheen = ink.copy(alpha = if (lightStage) .22f else .15f),
         playBorder = lerp(ink, accent, .20f).copy(alpha = if (lightStage) .18f else .16f),
         seekTrack = ink.copy(alpha = if (lightStage) .18f else .22f),
-        timeInk = ink.copy(alpha = .66f),
-        highlightScale = if (lightStage) .52f else .28f,
-        ambientScale = if (lightStage) .48f else .38f,
+        timeInk = ink.copy(alpha = .84f),
+        highlightScale = if (lightStage) .55f else .60f,
+        ambientScale = if (lightStage) .44f else .54f,
     )
 }
 
@@ -122,7 +132,7 @@ internal fun resolveStagePlayerPalette(s: ChromeSurface?): StagePlayerPalette {
  * sampling the hidden browsing page underneath or stale HWUI WebView functor tiles.
  */
 internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) {
-    val baseAlpha = if (palette.light) .20f else .18f
+    val baseAlpha = if (palette.light) .12f else .10f
     drawRect(
         brush = Brush.verticalGradient(
             0f to palette.backdropColor.copy(alpha = baseAlpha * .85f),
@@ -131,7 +141,7 @@ internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) 
     )
     drawRect(
         brush = Brush.radialGradient(
-            0f to palette.accent.copy(alpha = if (palette.light) .08f else .10f),
+            0f to palette.accent.copy(alpha = if (palette.light) .045f else .055f),
             1f to Color.Transparent,
             center = Offset(size.width * .5f, size.height * .2f),
             radius = size.width.coerceAtLeast(size.height) * .85f,
@@ -140,20 +150,10 @@ internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) 
 }
 
 @Composable fun ChromeStagePlayer(s: ChromeSurface, timeline: ChromeTimeline?, backdrop: Backdrop, modifier: Modifier, action: (String,Double)->Unit) {
-    val palette = remember(s.light, s.backdropColor, s.ink, s.accent) { resolveStagePlayerPalette(s) }
+    val palette = remember(s.light, s.backdropColor, s.ink, s.accent, s.labels["stageBottom"]) { resolveStagePlayerPalette(s) }
     val secondaryInk = palette.ink.copy(alpha = .92f)
     Column(
-        modifier.chromeGlass(
-            backdrop = backdrop,
-            light = palette.light,
-            radius = 28.dp,
-            spec = ChromeGlassPresets.active(),
-            surfaceFill = StageFill,
-            interfaceTheme = false,
-            surfaceOverride = palette.glassSurface,
-            highlightScale = palette.highlightScale,
-            ambientScale = palette.ambientScale,
-        )
+        modifier.stageGlass(backdrop, palette, 28.dp)
             .padding(horizontal=14.dp,vertical=7.dp),
         verticalArrangement=Arrangement.SpaceBetween,
     ) {

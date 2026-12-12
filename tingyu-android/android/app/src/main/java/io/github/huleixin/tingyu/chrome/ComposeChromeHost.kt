@@ -451,13 +451,16 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private var playerCollapseSettled = false
     private var nativeStatusToast by mutableStateOf<NativeStatusToastState?>(null)
     private var statusToastSeq = 0L
-    fun showStatusToast(type: String, text: String, persistent: Boolean) {
+    fun showStatusToast(type: String, text: String, persistent: Boolean,
+                        favorite: Boolean, durationMs: Int, lyricTop: Float, lyricBottom: Float) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             clearStatusToast()
             return
         }
-        nativeStatusToast = NativeStatusToastState(type = type, text = trimmed, token = ++statusToastSeq, persistent = persistent)
+        nativeStatusToast = NativeStatusToastState(type = type, text = trimmed, token = ++statusToastSeq, persistent = persistent,
+            stageSession = if (destination == "stage" && stageVisible) surfaces["stage"]?.session else null,
+            favorite = favorite, durationMs = durationMs, lyricTop = lyricTop, lyricBottom = lyricBottom)
     }
     fun clearStatusToast() {
         nativeStatusToast = null
@@ -1328,7 +1331,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // （active=false）都会让这个表达式变 false → 立即释放，交还系统自动息屏规则。
         // 与全局「屏幕常亮」不冲突：两个来源都交给 NativeKeepScreenOn 统一裁决（or 关系）。
         val classicLandscape = !immersiveStyle && configuration.screenWidthDp > configuration.screenHeightDp
-        val playerBarsLight = if (minimalOwns && classicLandscape) playerHost.light ?: interfaceLight
+        val playerBarsLight = if (stageVisible && stageDisplayActive && !minimalOwns)
+            resolveStagePlayerPalette(surfaces["stage"], StageRegion.Header).light
+            else if (minimalOwns && classicLandscape) playerHost.light ?: interfaceLight
             else surfaces["stage"]?.light ?: false
         DisposableEffect(interfaceLight, destination, playerBarsLight) {
             activity?.let { InterfaceAppearance.route(it, destination == "stage", playerBarsLight) }
@@ -1572,6 +1577,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 windowManager?.currentWindowMetrics?.bounds?.height()?.div(LocalDensity.current.density)
                     ?: if (Build.VERSION.SDK_INT >= 30) height else height + (if (nativeIme > 0f) nativeIme else 0f)),
             LocalChromeRendering provides (active&&focused),LocalMiniSleepUi provides sleepUi,LocalInterfacePalette provides palette,LocalLiquidReduced provides motionReduced,LocalMotionOrigin provides motionOrigin,LocalPlayerReveal provides playerReveal,LocalPlayerArtworkAnchor provides playerArtwork,
+            LocalStageGlass provides remember(stageBackdrop,width,height,surfaces["stage"]?.session) {
+                StageGlassLayout(stageBackdrop)
+            },
             LocalStageCover provides remember(playerArtwork,detourProgress,immersiveStyle){StageCoverAnchor(detourProgress)},
             LocalMinimalMorph provides minimalMorph,LocalPlayerPanelState provides playerPanel,io.github.huleixin.tingyu.minimal.immersive.LocalImmersiveMorph provides (if(immersiveStyle)immersiveMorph else null)) {
             SceneViewportTree(width, height, deps)
@@ -2601,7 +2609,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             Box(Modifier.fillMaxSize().zIndex(2.6f).then(chromeTransform)){
                                 if(surface.labels["nativeHeader"]=="1"){
                                     val art by minimal.artwork.collectAsState()
-                                    StageHeader(surface,art,safeTop,if(nativeDetour)detourProgress else null,
+                                    StageHeader(surface,art,safeTop,rect.width,if(nativeDetour)detourProgress else null,
                                         stagePresenceState,nativeDetour && minimalCurrentPage==1 && width<height,actions)
                                 }
                                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=if(nativeDetour)stageControls(detourProgress.value) else 1f }){
@@ -2895,7 +2903,11 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             }
             // 二级操作面板：盖在底栏/迷你播放器/极简页之上，任何路由都可呈现。
             CompositionLocalProvider(LocalSettingsSafeInsets provides SettingsSafeInsets(safeTop, safeBottom)) {
-                TyPanelLayer(panelHost,interfaceLight,Modifier.fillMaxSize().zIndex(9f))
+                CompositionLocalProvider(LocalStageMenuSurface provides surfaces["stage"]?.takeIf {
+                    destination == "stage" && stageVisible && it.labels["nativeHeader"] == "1"
+                }) {
+                    TyPanelLayer(panelHost,interfaceLight,Modifier.fillMaxSize().zIndex(9f))
+                }
             }
             // 全局设置模态弹窗宿主（问题反馈等）：挂在整个应用窗口最高业务层（zIndex 11f），
             // 遮罩覆盖全局导航栏、中间设置列表、右侧详情与迷你播放器，不再被裁切或困在右侧分栏内。
@@ -2957,6 +2969,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             )
             NativeStatusToastHost(
                 state = nativeStatusToast,
+                stage = surfaces["stage"]?.takeIf { destination == "stage" && stageVisible && !stageExit.active && it.enabled },
+                safeBottomDp = safeBottom,
+                menuOpen = panelHost.panel?.id == "stage-menu",
                 light = if (destination == "stage") (surfaces["stage"]?.light ?: interfaceLight) else interfaceLight,
                 safeTopDp = safeTop,
                 onDismiss = { token -> if (nativeStatusToast?.token == token) nativeStatusToast = null },

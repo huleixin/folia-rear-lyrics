@@ -1132,6 +1132,14 @@ internal fun TyPanelHostView(
     onAction: (String, String, Double) -> Unit,
     onClose: () -> Unit,
 ) {
+    if (panel.id == "stage-menu" && panel.kind == "menu") {
+        val glass = LocalStageGlass.current
+        val stage = LocalStageMenuSurface.current
+        if (glass != null && stage != null) {
+            StageOptionsMenu(panel, stage, glass, onAction, onClose)
+            return
+        }
+    }
     val theme = if (panel.id == "add-owned-playlist") playerPanelTheme() else TyPanelTheme.from(LocalInterfacePalette.current)
     val origin = LocalMotionOrigin.current
     val hasNativeAnchor = remember(panel.session) { origin.recent() != null }

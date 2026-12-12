@@ -476,7 +476,10 @@ public class TingyuChromePlugin extends Plugin {
             } else {
                 String type = call.getString("type", "info");
                 boolean persistent = Boolean.TRUE.equals(call.getBoolean("persistent", false));
-                host().showStatusToast(type != null ? type : "info", text, persistent);
+                host().showStatusToast(type != null ? type : "info", text, persistent,
+                    call.getBoolean("favorite", false), call.getInt("durationMs", 0),
+                    (float)call.getData().optDouble("lyricTop", -1),
+                    (float)call.getData().optDouble("lyricBottom", -1));
             }
             call.resolve();
         } catch (Exception error) {

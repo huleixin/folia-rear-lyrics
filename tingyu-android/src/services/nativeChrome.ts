@@ -116,7 +116,7 @@ export const chromeNative = registerPlugin<{
         modelWaitMs?:number; drawWaitMs?:number; hostWorkMs?:number; committed?:boolean; superseded?:boolean;
         commitReason?:'host-applied'|'settings-drawn'|'settings-fallback-drawn'|'visual-state-commit'|'superseded'|'duplicate-pending'|'duplicate-committed'|'commit-failed';
     }|void>;
-    statusMessage(value:{visible:boolean;type?:'success'|'error'|'info';text?:string;persistent?:boolean}):Promise<void>;
+    statusMessage(value:{visible:boolean;favorite?:boolean;lyricTop?:number;lyricBottom?:number;durationMs?:number;type?:'success'|'error'|'info';text?:string;persistent?:boolean}):Promise<void>;
     collapseStage():Promise<{committed:boolean}>;
     addListener(name:'action',callback:(value:ChromeAction)=>void):Promise<{remove:()=>Promise<void>}>;
     addListener(name:'pageAction',callback:(value:NativePageEvent)=>void):Promise<{remove:()=>Promise<void>}>;

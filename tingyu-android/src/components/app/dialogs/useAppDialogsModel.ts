@@ -1,7 +1,7 @@
 import {useInterfaceLight} from '../../../hooks/useInterfaceAppearance';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStatusMessage } from '../../../stores/useStatusMessageStore';
+import { useWebStatusMessage } from '../../../stores/useStatusMessageStore';
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { useDesktopSettingsStore } from '../../../stores/useDesktopSettingsStore';
 import { buildAppDialogsModel, type AppDialogsDeps } from './buildAppDialogsModel';
@@ -15,7 +15,7 @@ import { buildAppDialogsModel, type AppDialogsDeps } from './buildAppDialogsMode
  * it could hand them straight back here.
  */
 export const useAppDialogsModel = (deps: AppDialogsDeps) => {
-    const statusMsg = useStatusMessage();
+    const statusMsg = useWebStatusMessage();
     const isDaylight = useInterfaceLight();
     const currentSong = usePlaybackStore(state => state.currentSong);
     const wallpaperEntryConfirmDialog = useWallpaperEntryConfirmDialog(isDaylight);

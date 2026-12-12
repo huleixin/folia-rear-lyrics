@@ -54,7 +54,8 @@ export default function MobileStageMenu({
     const ref = useRef<HTMLDivElement>(null);
     const closeRef = useRef(onClose);
     useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
-    useEffect(() => registerModalBack(() => closeRef.current()), []);
+    // OperationPanel already has a native Back owner, including its exit.
+    useEffect(() => nativeAnchor ? undefined : registerModalBack(() => closeRef.current()), [nativeAnchor]);
     useEffect(() => {
         if(nativeAnchor)return;
         const previous = document.activeElement as HTMLElement | null;

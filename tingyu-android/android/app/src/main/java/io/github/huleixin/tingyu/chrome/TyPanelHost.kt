@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.zIndex
@@ -172,6 +173,7 @@ internal fun TyPanelLayer(
         light = light,
         modifier = modifier,
         motionKind = (current ?: lastPanel)?.kind,
+        stageMenu = (current ?: lastPanel)?.id == "stage-menu",
         onClose = { host.dismissFromUser() },
         onPresenceChanged = { host.sheetPresent = it },
     ) {
@@ -200,6 +202,7 @@ internal fun TyPanelOverlay(
     light: Boolean,
     modifier: Modifier = Modifier,
     motionKind: String? = null,
+    stageMenu: Boolean = false,
     onClose: () -> Unit,
     onPresenceChanged: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
@@ -262,7 +265,8 @@ internal fun TyPanelOverlay(
                 awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
             })
         }
-        TyPanelScrim(visible = visible, light = light, onClose = onClose)
+        TyPanelScrim(visible = visible, light = light, onClose = onClose,
+            modifier = if (stageMenu) Modifier.graphicsLayer { alpha = .22f } else Modifier)
         if (mounted) {
             CompositionLocalProvider(LocalPanelProgress provides progressState) {
                 Box(Modifier.fillMaxSize().zIndex(1f)) { content() }

@@ -1216,6 +1216,7 @@ export enum PlayerState {
 }
 
 export interface StatusMessage {
+  feedback?: 'favorite';
   type: 'error' | 'success' | 'info';
   text: string;
   nonce?: number;

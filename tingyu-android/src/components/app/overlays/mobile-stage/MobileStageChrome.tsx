@@ -17,7 +17,8 @@ import { usePlayerViewModeStore } from '../../../../stores/usePlayerViewModeStor
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import { PlayerState } from '../../../../types';
 import { colorWithAlpha, mixColors } from '../../../visualizer/colorMix';
-import { resolveMobileStagePalette } from './mobileStagePalette';
+import { useVisualizerSettingsStore } from '../../../../stores/useVisualizerSettingsStore';
+import { resolveStageEdgeColors, resolveMobileStagePalette } from './mobileStagePalette';
 import ProgressBar from '../../../ProgressBar';
 import type { AppOverlaysModel } from '../buildAppOverlaysModel';
 import MobileStageMenu from './MobileStageMenu';
@@ -81,6 +82,12 @@ export default function MobileStageChrome({
         });
     };
     const { bg, ink, rawAccent, accent, lightBackground, backdropColor } = resolveMobileStagePalette(controls);
+    const scene = useVisualizerSettingsStore(s => s.visualizerMode);
+    const nightSky = useVisualizerSettingsStore(s => !s.hanabiTuning.textOnly && s.hanabiTuning.sky >= .5);
+    const windowScene = useVisualizerSettingsStore(s => s.nebbiaTuning.behind);
+    const vignette = useVisualizerSettingsStore(s => s.visualizerBackgroundMode === 'common' && !s.disableVisualizerVignette);
+    const edges = React.useMemo(() => resolveStageEdgeColors(controls?.theme, backdropColor, scene, nightSky, windowScene, vignette),
+        [controls?.theme, backdropColor, scene, nightSky, windowScene, vignette]);
     const style = {
         '--mps-ink': ink,
         '--mps-muted': colorWithAlpha(ink, 0.65),
@@ -105,7 +112,7 @@ export default function MobileStageChrome({
         controlsHidden:hidden||!!controls?.hideControlBar,
         playerTransition:stageTransition,playing:controls?.playerState===PlayerState.PLAYING,disabled:disabled||moving,duration:controls?.duration||0,
         trackKey:song?getPlaybackSongKey(song):'',canNext:!!controls?.trackNavigation?.canNext,canPrevious:!!controls?.trackNavigation?.canPrev,
-        loop,light:lightBackground,backdropColor,accent,ink,reducedMotion,labels:{nativeHeader:nativeHeader?'1':'0',collapse:t('mobileStage.back'),
+        loop,light:lightBackground,backdropColor,accent,ink,reducedMotion,labels:{...edges,nativeHeader:nativeHeader?'1':'0',collapse:t('mobileStage.back'),
         rotate:t(orientation.landscape?'mobileStage.restoreOrientation':'mobileStage.landscape'),
         landscape:orientation.landscape?'1':'0',pending:orientation.pending?'1':'0',
         like:t(controls?.slotContext.isLiked?'mobileStage.unlike':'mobileStage.like'),liked:controls?.slotContext.isLiked?'1':'0',
