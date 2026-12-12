@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import io.github.huleixin.tingyu.chrome.detourSource
+import io.github.huleixin.tingyu.chrome.visitCover
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalDensity
@@ -230,7 +231,9 @@ internal fun ImmersivePlayerHost(
                         gesturesEnabled = foreground && active && !shellTransitioning.value,
                         orientTransition = orient, columnCenterProgress = { center.value },
                         playerMotion = outer,
-                        movingArtwork = Modifier.detourSource(continuity).immersiveMovingCover(anchor, outer),
+                        movingArtwork = Modifier.detourSource(continuity)
+                            .visitCover(if(page==MeloXNowPlayingPage.Lyrics && !preview)io.github.huleixin.tingyu.chrome.LocalStageCover.current else null,
+                                state.artworkBitmap,12f).immersiveMovingCover(anchor, outer),
                         onArtworkPositioned = anchor::artwork)
                 }
             }

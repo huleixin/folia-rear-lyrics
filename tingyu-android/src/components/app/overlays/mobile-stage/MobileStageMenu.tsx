@@ -1,3 +1,4 @@
+import OperationPanel from '../../../shared/OperationPanel';
 import { motion } from 'framer-motion';
 import { useLiquidReduced } from '../../../shared/useLiquidReduced';
 import { TY_DURATION, TY_SPRING } from '../../../shared/motionTokens';
@@ -28,6 +29,7 @@ export default function MobileStageMenu({
     /** true = 正在播 160ms 退场动画；播完回调 onClosed，由宿主摘除。 */
     closing = false,
     onClosed,
+    nativeAnchor = false,
     hasFixedQueue = false,
     backdrop,
     lightBackdrop = true,
@@ -35,6 +37,7 @@ export default function MobileStageMenu({
     onClose: () => void;
     closing?: boolean;
     onClosed?: () => void;
+    nativeAnchor?: boolean;
     hasFixedQueue?: boolean;
     backdrop?: string;
     lightBackdrop?: boolean;
@@ -53,6 +56,7 @@ export default function MobileStageMenu({
     useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
     useEffect(() => registerModalBack(() => closeRef.current()), []);
     useEffect(() => {
+        if(nativeAnchor)return;
         const previous = document.activeElement as HTMLElement | null;
         ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
         const outside = (event: MouseEvent) => {
@@ -132,6 +136,40 @@ export default function MobileStageMenu({
     const runNative = (page: 'quality' | 'effects' | 'lyrics', fallback: () => void) => {
         run(() => { void openNativeToolPage(page).then(handled => { if (!handled) fallback(); }); });
     };
+    if(nativeAnchor){
+        const items=[
+            {id:'quality',label:t('mobileStage.audioQuality'),icon:'audio-lines',badge:QUALITY_LABELS[quality]},
+            {id:'effects',label:t('mobileStage.audioEffects'),icon:'sliders-horizontal',badge:t(effectsEnabled?'mobileStage.effectsOn':'mobileStage.effectsOff')},
+            {id:'appearance',label:t('mobileStage.stageAppearance'),icon:'palette',dividerBefore:true},
+            {id:'lyrics',label:t('mobileStage.lyricsTools'),icon:'captions'},
+            {id:'sleep',label:t('mobileStage.sleepTimer'),icon:'timer',badge:timerLabel,dividerBefore:true},
+            ...(!hasFixedQueue?[{id:'queue',label:t('mobileStage.queueMenu'),icon:'list-music'}]:[]),
+            {id:'settings',label:t('mobileStage.playbackSettings'),icon:'settings-2'},
+            ...(displayed?[{id:'add',label:t('localMusic.addToPlaylist'),icon:'list-plus',dividerBefore:true},
+                {id:'song',label:'歌曲操作',icon:'music'}]:[]),
+        ];
+        const dismiss=()=>{onClose();onClosed?.()};
+        return <OperationPanel id="stage-menu" panel={closing?null:{kind:'menu',title:t('mobileStage.more'),
+            blocks:[{kind:'actions',id:'tools',items}]}} onClose={dismiss} onAction={id=>{
+                if(completed.current)return;
+                completed.current=true;
+                dismiss();
+                const fallback=(tab:'queue'|'onlineLyrics')=>{
+                    const state=useAppViewStore.getState();state.setPanelTab(tab);state.setIsPanelOpen(true);
+                };
+                switch(id){
+                    case 'quality':void openNativeToolPage('quality').then(ok=>{if(!ok)useAudioToolsStore.getState().show()});break;
+                    case 'effects':void openNativeToolPage('effects').then(ok=>{if(!ok)useAudioSettingsStore.getState().openAudioEqualizer()});break;
+                    case 'lyrics':void openNativeToolPage('lyrics').then(ok=>{if(!ok)fallback('onlineLyrics')});break;
+                    case 'appearance':openSettings('options','visualizer','visualizer');break;
+                    case 'sleep':void openNativeSleepTimer().then(ok=>{if(!ok)useSleepTimerStore.setState({sleepTimerSheetOpen:true})});break;
+                    case 'queue':void openNativeQueueSheet().then(ok=>{if(!ok)fallback('queue')});break;
+                    case 'settings':useSettingsModalStore.getState().openPlaybackCatalog();break;
+                    case 'add':if(displayed)openCapturedAddToPlaylist(captureSongAction(displayed));break;
+                    case 'song':if(displayed)openSongOperations(displayed);break;
+                }
+            }}/>;
+    }
     return (
         <motion.div
             initial={{ opacity: reduced ? 1 : 0, scale: reduced ? 1 : .9, y: reduced ? 0 : -6 }}

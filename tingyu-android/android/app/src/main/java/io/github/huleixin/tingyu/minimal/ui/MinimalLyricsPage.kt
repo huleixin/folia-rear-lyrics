@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import io.github.huleixin.tingyu.chrome.visitCover
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextLayoutResult
@@ -180,6 +181,7 @@ private fun Header(playback: MinimalPlayback, artwork: MinimalArtwork, ink: Mini
             Box(
                 Modifier
                     .size(46.dp)
+                    .visitCover(io.github.huleixin.tingyu.chrome.LocalStageCover.current,bitmap,11f)
                     .clip(RoundedCornerShape(11.dp))
                     .background(ink.ink.copy(alpha = 0.05f)),
             ) {

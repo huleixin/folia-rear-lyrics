@@ -1,5 +1,5 @@
 // src/services/nativeChromeActions.ts
-type Command = 'toggle' | 'previous' | 'next' | 'loop' | 'queue' | 'quality' | 'openStage';
+type Command = 'toggle' | 'previous' | 'next' | 'loop' | 'queue' | 'quality' | 'openStage' | 'stageRotate' | 'stageLike' | 'stageMore' | 'collapseStage';
 export type ChromeActionHandlers = Partial<Record<Command, () => void>> & {
     seek?: (seconds: number) => void;
     navigate?: (tab: number) => void;

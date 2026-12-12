@@ -1571,7 +1571,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             LocalPadWindow provides padLayoutWindow(width, height,
                 windowManager?.currentWindowMetrics?.bounds?.height()?.div(LocalDensity.current.density)
                     ?: if (Build.VERSION.SDK_INT >= 30) height else height + (if (nativeIme > 0f) nativeIme else 0f)),
-            LocalChromeRendering provides (active&&focused),LocalMiniSleepUi provides sleepUi,LocalInterfacePalette provides palette,LocalLiquidReduced provides motionReduced,LocalMotionOrigin provides motionOrigin,LocalPlayerReveal provides playerReveal,LocalPlayerArtworkAnchor provides playerArtwork,LocalMinimalMorph provides minimalMorph,LocalPlayerPanelState provides playerPanel,io.github.huleixin.tingyu.minimal.immersive.LocalImmersiveMorph provides (if(immersiveStyle)immersiveMorph else null)) {
+            LocalChromeRendering provides (active&&focused),LocalMiniSleepUi provides sleepUi,LocalInterfacePalette provides palette,LocalLiquidReduced provides motionReduced,LocalMotionOrigin provides motionOrigin,LocalPlayerReveal provides playerReveal,LocalPlayerArtworkAnchor provides playerArtwork,
+            LocalStageCover provides remember(playerArtwork,detourProgress,immersiveStyle){StageCoverAnchor(detourProgress)},
+            LocalMinimalMorph provides minimalMorph,LocalPlayerPanelState provides playerPanel,io.github.huleixin.tingyu.minimal.immersive.LocalImmersiveMorph provides (if(immersiveStyle)immersiveMorph else null)) {
             SceneViewportTree(width, height, deps)
         }
     }
@@ -2530,7 +2532,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             }
                             return@actions
                         }
-                        if (active && surfaces[surface.id]?.enabled==true && surfaces[surface.id]?.session == surface.session && (action !in setOf("next","previous","toggle","seek","padLike") || surfaces[surface.id]?.trackKey == surface.trackKey)) {
+                        if (active && surfaces[surface.id]?.enabled==true && surfaces[surface.id]?.session == surface.session && (action !in setOf("next","previous","toggle","seek","padLike","stageLike") || surfaces[surface.id]?.trackKey == surface.trackKey)) {
                             if(action=="navigate"||action=="openStage"||action=="queue"||action=="quality")sleepMenuOpen=false
                             if(surface.id=="mini"&&action=="padLike"){toolActions.send("padLike",0.0);return@actions}
                             if(surface.id=="mini"&&action=="seek"){
@@ -2593,7 +2595,20 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             dockStyle=dockStyle,
                             embedded=guiyuDock,
                             action=actions)
-                        "stage" -> if(stageShownActive) Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress,handoffAlpha=guiyuDock)).graphicsLayer { alpha=if(nativeDetour)stageControls(detourProgress.value) else 1f }){ChromeStagePlayer(surface,clocks[id],stageBackdrop,interactivePlacement,actions)}
+                        "stage" -> if(stageShownActive) {
+                            val chromeTransform=if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph)
+                                else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress,handoffAlpha=guiyuDock)
+                            Box(Modifier.fillMaxSize().zIndex(2.6f).then(chromeTransform)){
+                                if(surface.labels["nativeHeader"]=="1"){
+                                    val art by minimal.artwork.collectAsState()
+                                    StageHeader(surface,art,safeTop,if(nativeDetour)detourProgress else null,
+                                        stagePresenceState,nativeDetour && minimalCurrentPage==1 && width<height,actions)
+                                }
+                                Box(Modifier.fillMaxSize().graphicsLayer { alpha=if(nativeDetour)stageControls(detourProgress.value) else 1f }){
+                                    ChromeStagePlayer(surface,clocks[id],stageBackdrop,interactivePlacement,actions)
+                                }
+                            }
+                        }
                     }
                 }
             }

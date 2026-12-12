@@ -99,13 +99,21 @@ export default function MobileStageChrome({
     // booleans, so the two views cannot show different modes for the same state.
     const mode = resolvePlaybackMode(controls?.shuffleEnabled, controls?.loopMode);
     const loop = playbackModeLegacyToken(mode);
+    const nativeHeader=PREHIDE_COMPOSE_CHROME && !!controls && !controls.hideControlBar;
     const compose = useComposeChrome(playerRef,'stage',!preparingStage&&!!controls&&!controls.hideControlBar&&(PREHIDE_COMPOSE_CHROME||!hidden),{
+        ...(nativeHeader?{title:chrome.song?.title||t('mobileLibrary.nothingPlaying'),artist:chrome.song?.artist||t('mobileLibrary.chooseMusic'),cover:chrome.song?.coverUrl||''}:{}),
         controlsHidden:hidden||!!controls?.hideControlBar,
         playerTransition:stageTransition,playing:controls?.playerState===PlayerState.PLAYING,disabled:disabled||moving,duration:controls?.duration||0,
         trackKey:song?getPlaybackSongKey(song):'',canNext:!!controls?.trackNavigation?.canNext,canPrevious:!!controls?.trackNavigation?.canPrev,
-        loop,light:lightBackground,backdropColor,accent,ink,reducedMotion,labels:{play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileStage.queue'),seek:t('mobileStage.seek'),loop:t('mobileStage.loop'),loopValue:t(playbackModeLabelKey(mode)),
+        loop,light:lightBackground,backdropColor,accent,ink,reducedMotion,labels:{nativeHeader:nativeHeader?'1':'0',collapse:t('mobileStage.back'),
+        rotate:t(orientation.landscape?'mobileStage.restoreOrientation':'mobileStage.landscape'),
+        landscape:orientation.landscape?'1':'0',pending:orientation.pending?'1':'0',
+        like:t(controls?.slotContext.isLiked?'mobileStage.unlike':'mobileStage.like'),liked:controls?.slotContext.isLiked?'1':'0',
+        likeDisabled:controls?.slotContext.likeDisabled?'1':'0',more:t('mobileStage.more'),play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileStage.queue'),seek:t('mobileStage.seek'),loop:t('mobileStage.loop'),loopValue:t(playbackModeLabelKey(mode)),
         previous:controls?.trackNavigation?.prevLabel||t('ui.previousTrack'),next:controls?.trackNavigation?.nextLabel||t('ui.nextTrack')},
-    },{toggle:controls?.onTogglePlay,previous:controls?.trackNavigation?.onPrev,next:controls?.trackNavigation?.onNext,loop:controls?.onToggleLoop,queue:openQueue,seek:controls?.onSeek},controls?.currentTime);
+    },{collapseStage:chrome.onBack,stageRotate:()=>{closeMenu();void orientation.toggle()},
+        stageLike:()=>controls?.slotContext.onLike(),stageMore:()=>setMenuOpen(value=>!value),
+        toggle:controls?.onTogglePlay,previous:controls?.trackNavigation?.onPrev,next:controls?.trackNavigation?.onNext,loop:controls?.onToggleLoop,queue:openQueue,seek:controls?.onSeek},controls?.currentTime);
     useMobileGlass(playerRef,!compose&&!hidden&&!!controls&&!controls.hideControlBar);
     return (
         <div
@@ -122,7 +130,9 @@ export default function MobileStageChrome({
             onPointerUp={() => stageControlHold('web-controls', false)}
             onPointerCancel={() => stageControlHold('web-controls', false)}
         >
-            <header className="mps-header">
+            {nativeHeader && menuRendered && <MobileStageMenu nativeAnchor onClose={closeMenu} closing={!menuOpen}
+                onClosed={()=>setMenuRendered(false)} lightBackdrop={lightBackground} backdrop={backdropColor} hasFixedQueue/>}
+            {!nativeHeader && <header className="mps-header">
                 {/* Collapse, on its own, where the minimal page keeps it. It used to be a chevron
                     laid over the artwork: the same pixels answered "go back" and "that is the
                     sleeve", the cover could not be shown whole, and the gesture the listener had
@@ -194,7 +204,7 @@ export default function MobileStageChrome({
                         hasFixedQueue={Boolean(controls && !controls.hideControlBar)}
                     />
                 )}
-            </header>
+            </header>}
             {controls && !controls.hideControlBar && (
                 <section ref={playerRef} className="mps-player" style={compose?{height:96,boxSizing:"border-box"}:undefined} aria-label={t('mobileStage.playback')}>
                     {!compose && <>
