@@ -249,7 +249,6 @@ internal fun AnnouncementCenterPage(
         title = if (detail == null) "公告中心" else "公告详情",
         subtitle = state.activeNodeLabel.takeIf { it.isNotBlank() }?.let { "当前节点：$it" }.orEmpty(),
         onClose = { if (ownsBack) { if (detail == null) manager.closeCenter() else manager.closeDetail() } },
-        predictiveBack = detail == null,
         ownsBack = ownsBack,
         actions = {
             if (state.loading) {

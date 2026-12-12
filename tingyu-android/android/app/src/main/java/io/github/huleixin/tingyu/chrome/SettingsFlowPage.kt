@@ -139,7 +139,7 @@ internal fun SettingsFlowPage(
     val colors = page.surfaceColors()
     // 返回：更内层的面板/弹层各自有 BackHandler，会先吃掉；到这里才是退设置分区。
     // 当 WebView 覆盖层（如音乐平台账号页）处于前台时，不得拦截系统返回手势。
-    SettingsBackHandler(enabled = !LocalWebOverlayActive.current && (!splitPane || (!globalModalHosted && flow.modal != null) || showBack), predictive = flow.modal == null && flow.backPreview) {
+    SettingsBackHandler(enabled = !LocalWebOverlayActive.current && (!splitPane || (!globalModalHosted && flow.modal != null) || showBack)) {
         action(if (flow.modal != null) "dismiss" else "back", "", 0.0)
     }
     val density = LocalDensity.current

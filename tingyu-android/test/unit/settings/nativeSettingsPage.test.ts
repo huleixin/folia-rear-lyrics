@@ -11,7 +11,7 @@ import {useRearSettingsController} from '@/components/modal/settings/useRearSett
 // test/unit/settings/nativeSettingsPage.test.ts
 const state=vi.hoisted(()=>({model:null as any,actions:null as any,snapshot:null as any,change:vi.fn(),refresh:vi.fn()}));
 vi.mock('@/hooks/useNativePage',()=>({useNativePage:(_root:any,_id:any,_active:any,model:any,actions:any)=>{state.model=model;state.actions=actions;return true}}));
-vi.mock('@/services/nativePages',()=>({absolutePageImage:(image:string)=>image}));
+vi.mock('@/services/nativePages',()=>({NATIVE_FIRST:false,absolutePageImage:(image:string)=>image}));
 vi.mock('@/services/rearLyricsControl', async importOriginal => ({
     ...await importOriginal<typeof import('@/services/rearLyricsControl')>(),
     setRearLyricsBackend: state.change,

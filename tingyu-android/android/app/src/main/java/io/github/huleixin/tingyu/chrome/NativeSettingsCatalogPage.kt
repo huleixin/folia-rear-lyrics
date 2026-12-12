@@ -31,7 +31,7 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
     val palette = LocalInterfacePalette.current
     val root = page.key == "settings:index"
     val back = if (root) "close" else "back"
-    SettingsBackHandler(enabled = showBack && !LocalWebOverlayActive.current, predictive = !root) { action(back, "", 0.0) }
+    SettingsBackHandler(enabled = showBack && !LocalWebOverlayActive.current) { action(back, "", 0.0) }
     val bottom = with(LocalDensity.current) { LocalNativePageBottomPx.current.toDp() }
     val rail = if (!splitPane && LocalPadWindow.current.expanded) 104.dp else 0.dp
     Box(modifier.padding(start = rail).imePadding(), contentAlignment = Alignment.TopCenter) {

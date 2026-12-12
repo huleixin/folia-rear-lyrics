@@ -30,12 +30,11 @@ import androidx.compose.ui.unit.sp
     splitPane:Boolean=false,
     showBack:Boolean=!splitPane,
     scrollResetKey:Any?=null,
-    predictiveBack:Boolean=true,
     ownsBack:Boolean=true,
     actions:@Composable RowScope.()->Unit={},
     content:@Composable ColumnScope.()->Unit,
 ){
-    SettingsBackHandler(enabled = ownsBack && (!splitPane || showBack) && !LocalWebOverlayActive.current, predictive = predictiveBack){onClose()}
+    SettingsBackHandler(enabled = ownsBack && (!splitPane || showBack) && !LocalWebOverlayActive.current){onClose()}
     val colors=LocalInterfacePalette.current.settingsBackgrounds
     val density=LocalDensity.current
     val safe=LocalSettingsSafeInsets.current

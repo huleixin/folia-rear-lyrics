@@ -27,7 +27,12 @@ internal fun SettingsMultiSelect(theme: TyPanelTheme, node: TySettingNode, actio
     SettingsAction(theme, node.title, detail = "已选择 ${selected().size}/${node.options.size}") {
         draft = selected(); notice = ""; open = true
     }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false }, containerColor = theme.surface) {
+    val dialogSheet = if (open) androidx.compose.material3.rememberModalBottomSheetState() else null
+    if (dialogSheet != null) androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = { open = false }, containerColor = theme.surface, sheetState = dialogSheet,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+    ) {
+        CommittedSheetBack(dialogSheet) { open = false }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(node.title, color = theme.text, fontSize = 18.sp)
             Text("已选择 ${draft.size}/${node.options.size}", color = theme.muted)

@@ -82,16 +82,19 @@ internal fun EntitlementProductsSheet(
     }
 
     val sheetHeight = (LocalConfiguration.current.screenHeightDp * .86f).dp
+    val dialogSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("pro-purchase-sheet"),
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = dialogSheet,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         sheetGesturesEnabled = false,
         dragHandle = null,
         containerColor = theme.surface.copy(alpha = 1f),
         contentColor = theme.text,
         contentWindowInsets = { WindowInsets.safeDrawing },
     ) {
+        CommittedSheetBack(dialogSheet, onDismiss)
         Column(
             Modifier.widthIn(max = 700.dp).fillMaxWidth().heightIn(max = sheetHeight)
                 .align(Alignment.CenterHorizontally)

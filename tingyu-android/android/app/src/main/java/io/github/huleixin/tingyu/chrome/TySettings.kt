@@ -336,7 +336,12 @@ internal fun SettingsSelect(
                 }
             },
         )
-        if(sheet&&expanded)androidx.compose.material3.ModalBottomSheet(onDismissRequest={expanded=false},containerColor=theme.surface){
+        val dialogSheet = if (sheet && expanded) androidx.compose.material3.rememberModalBottomSheetState() else null
+        if (dialogSheet != null) androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { expanded = false }, containerColor = theme.surface, sheetState = dialogSheet,
+            properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+        ) {
+            CommittedSheetBack(dialogSheet) { expanded = false }
             Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).heightIn(max=520.dp).verticalScroll(rememberScrollState())){
                 Text(title,color=theme.text,fontSize=18.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(vertical=12.dp))
                 options.forEach { option ->

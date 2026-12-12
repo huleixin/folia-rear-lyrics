@@ -8,6 +8,13 @@ export const performanceSurfaceKinds = {
     'collection-local': 'compose-bridge', 'collection-other': 'compose-bridge',
     'settings-index': 'compose-bridge', 'settings-other': 'compose-bridge',
     'settings-rear': 'compose-bridge', 'settings-web-preview': 'mixed',
+    'settings-rear-guide': 'compose-bridge',
+    'settings-rear-diagnostics': 'compose-bridge',
+    'settings-rear-advanced': 'compose-bridge',
+    'settings-rear-appearance': 'compose-bridge',
+    'settings-rear-appearance-editor': 'compose-bridge',
+    'settings-rear-appearance-theme': 'compose-bridge',
+    'settings-rear-appearance-backup': 'compose-bridge',
     'settings-lyric-animation': 'mixed',
     'platform-accounts': 'compose-bridge', 'platform-accounts-qr': 'compose-bridge', 'device-performance-check': 'webview',
     'performance-center': 'compose-bridge',
@@ -63,7 +70,12 @@ export function performanceSurface(input: RouteInput): [string, string] {
     if (input.route !== 'settings') return kind('web');
     const target = input.target ?? '';
     if (target === 'settings:index') return kind('settings-index');
+    if (target.startsWith('settings:rear:advanced')) return kind('settings-rear-advanced');
     if (target.startsWith('settings:rear')) return kind('settings-rear');
+    if (target.startsWith('settings:document:rear-')) {
+        const id = 'settings-' + target.split(':')[2];
+        if (Object.hasOwn(performanceSurfaceKinds, id)) return kind(id as keyof typeof performanceSurfaceKinds);
+    }
     const [, family, first, section, destination, scopes] = target.split(':');
     if (family === 'document' && first === 'lyrics-stage') return ['settings-catalog-lyrics-stage', 'compose-bridge'];
     if (family === 'catalog' && catalogCategories.has(first)) return ['settings-catalog-' + first, 'compose-bridge'];

@@ -55,9 +55,12 @@ internal fun SettingsOrder(theme: TyPanelTheme, node: TySettingNode, onAction: P
         detail = "", enabled = !node.disabled) {
         draft = node.options; open = true
     }
-    if (open) androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = { open = false }, containerColor = theme.surface,
+    val dialogSheet = if (open) androidx.compose.material3.rememberModalBottomSheetState() else null
+    if (dialogSheet != null) androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = { open = false }, containerColor = theme.surface, sheetState = dialogSheet,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
     ) {
+        CommittedSheetBack(dialogSheet) { open = false }
         val scroll = androidx.compose.foundation.rememberScrollState()
         var bounds by remember { mutableStateOf(Rect.Zero) }
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).onGloballyPositioned { bounds = it.boundsInWindow() }) {

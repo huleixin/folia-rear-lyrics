@@ -1671,15 +1671,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val phoneSettings = routePage?.id == "settings" && !PadWindow(width, height).settingsDualPane
             val settingsEntry = if (phoneSettings) remember(routePage, presentedPath, nativeSettings, entitlementsParent) {
                 val path = buildList {
-                    addAll(presentedPath)
+                    addAll(settingsScenePath(presentedPath, presented?.key ?: routePage.key))
                     if (nativeSettings?.kind == "entitlements") entitlementsParent?.let { add(it.key) }
                     if (nativeSettings != null || isEmpty()) add(routePage.key)
                 }
                 SettingsEntry(path, routePage)
             } else null
-            val settingsMotion = rememberSettingsRouteMotion(routePage, settingsEntry, motionReduced,
-                predictiveEnabled = phoneSettings && !webOverlay && !footerHiddenForIme &&
-                    !panelHost.isPresent && !entitlementsFromEffects && routePage?.key != "settings:index")
+            val settingsMotion = rememberSettingsRouteMotion(routePage, settingsEntry, motionReduced, backwards)
             val layers = settingsMotion.layers
             val innerMotion = phoneSettings && layers.moving && !motionReduced
             LaunchedEffect(destination, nativeSettings) {
@@ -2121,8 +2119,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         routeTransition.segment.initialState?.id == "settings" && routeTransition.segment.targetState?.id == "settings")) {
                         val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
                             androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
-                        Modifier.fillMaxSize().zIndex(frame.level.toFloat()).graphicsLayer {
-                            translationX = direction * size.width * settingsOffset(layers.depth - frame.level)
+                        Modifier.fillMaxSize().zIndex(frame.plane.toFloat()).graphicsLayer {
+                            translationX = direction * size.width * settingsOffset(layers.depth - frame.plane)
                         }
                     } else if (shown.id == "settings") {
                         this@routeContent.rememberSettingsSlotWrapperModifier(
@@ -2153,8 +2151,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     } else Modifier.fillMaxSize()
                     Box(slotWrapperModifier) {
                     CompositionLocalProvider(LocalWebOverlayActive provides (webOverlay || !isCurrent),
-                        LocalSettingsNavigationBack provides (if (stacked) layers.popping else backwards),
-                        LocalSettingsPredictiveBack provides (if(isCurrent)settingsMotion.predictiveBack else null)) {
+                        LocalSettingsNavigationBack provides (if (stacked) layers.popping else backwards)) {
                     val nativeKind=NativeSettingsDestination.fromKey(shown.key)
                     if(nativeKind!=null){
                         CompositionLocalProvider(LocalSettingsSafeInsets provides SettingsSafeInsets(safeTop,safeBottom),

@@ -180,7 +180,6 @@ internal fun BluetoothLyricsSettingsSheet(
             splitPane = splitPane,
             showBack = if (current == CarLyricsPage.Main) showBack else true,
             scrollResetKey = current,
-            predictiveBack = current == CarLyricsPage.Main,
             ownsBack = current == page,
         ) {
                 Column(Modifier.fillMaxWidth()) {

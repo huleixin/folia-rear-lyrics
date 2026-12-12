@@ -2,8 +2,6 @@ package io.github.huleixin.tingyu.chrome
 
 import io.github.huleixin.tingyu.chrome.TingYuMotion
 
-import androidx.activity.BackEventCompat
-import androidx.activity.compose.PredictiveBackHandler
 import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -29,20 +27,15 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
-import kotlinx.coroutines.flow.Flow
 
 // SettingsRouteMotion.kt: one confirmed-route transition for phone and tablet settings.
 internal val LocalSettingsNavigationBack = staticCompositionLocalOf { false }
 internal val LocalSettingsTransitionBlurPaused = compositionLocalOf { false }
-internal typealias SettingsBackSeek = suspend (Flow<BackEventCompat>, () -> Unit) -> Unit
-internal val LocalSettingsPredictiveBack = compositionLocalOf<SettingsBackSeek?> { null }
 
 internal data class SettingsRouteMotion(
     val transition: Transition<NativePage?>,
     val layers: SettingsLayers,
-    val predictiveBack: SettingsBackSeek?,
     private val latestPagesByRoute: Map<String, NativePage> = emptyMap(),
 ) {
     fun latestPageFor(candidate: NativePage): NativePage =
@@ -60,20 +53,19 @@ internal fun rememberSettingsRouteMotion(
     page: NativePage?,
     entry: SettingsEntry?,
     reduced: Boolean,
-    predictiveEnabled: Boolean,
+    backwards: Boolean,
 ): SettingsRouteMotion {
     val destination = remember(settingsMotionRouteKey(page)) { page }
     val latestPages = remember { mutableStateMapOf<String, NativePage>() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val layers = remember {
-        SettingsLayers(scope, onReturn = { phase, ticket, origin ->
-            if (NavigationTiming.enabled()) settingsTrace("return-$phase","returnId" to ticket,
-                "editor" to origin.page.session,"depth" to origin.level)
-        }) { path -> if (NavigationTiming.enabled()) NavigationTiming.contextEvent(path, -1.0) }
+        SettingsLayers(scope) { phase, id ->
+            if (NavigationTiming.enabled()) NavigationTiming.settingsTransition(phase, id)
+        }
     }
     SideEffect {
         page?.let { latestPages[NativeMotionPolicy.pageRouteKey(it.key)] = it }
-        layers.accept(entry, reduced)
+        layers.accept(entry, reduced, backwards)
     }
     val seekState = remember { SeekableTransitionState(destination) }
     val transition = rememberTransition(seekState, label = "native-route")
@@ -82,11 +74,7 @@ internal fun rememberSettingsRouteMotion(
             seekState.animateTo(destination)
         }
     }
-    val back: SettingsBackSeek? = if (predictiveEnabled && !reduced && entry != null &&
-        entry.level in 1..2 && layers.parentOf(entry) != null) {
-        { events, commit -> layers.back(entry, events, commit) }
-    } else null
-    return SettingsRouteMotion(transition, layers, back, latestPages)
+    return SettingsRouteMotion(transition, layers, latestPages)
 }
 
 /** Settings depth changes share the page clock. Outside settings the existing footer owns motion. */
@@ -151,28 +139,12 @@ internal fun AnimatedContentTransitionScope<*>.settingsLayerTransform(back: Bool
         .using(null)
 }
 
-/**
- * Settings page back boundary.
- *
- * Predictive back is only offered by the route-owned current page (the
- * provider is non-null only for that slot). When the page opts out, or the
- * system gesture is unavailable, the existing commit-only behavior remains.
- */
 @Composable
-internal fun SettingsBackHandler(enabled: Boolean = true, predictive: Boolean = true, onBack: () -> Unit) {
-    val seek = if (predictive) LocalSettingsPredictiveBack.current else null
-    if (seek != null) {
-        val latestOnBack = rememberUpdatedState(onBack)
-        PredictiveBackHandler(enabled = enabled) { progress ->
-            seek(progress) { latestOnBack.value() }
-        }
-    } else {
-        BackHandler(enabled = enabled, onBack = onBack)
-    }
+internal fun SettingsBackHandler(enabled: Boolean = true, onBack: () -> Unit) {
+    BackHandler(enabled = enabled, onBack = onBack)
 }
 
-// Keep the gesture owner at its existing composition position when the parent
-// appears. The scene z-index, not insertion order, determines which page draws on top.
+// Keep slots stable on reversal. The scene z-index determines draw order.
 @Composable
 internal fun SettingsFrames(
     slots: List<SettingsEntry>,

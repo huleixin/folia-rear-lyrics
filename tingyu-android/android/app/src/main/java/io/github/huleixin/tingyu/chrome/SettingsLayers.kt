@@ -1,12 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.activity.BackEventCompat
 import androidx.compose.animation.core.animate
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
-import kotlin.math.sqrt
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import kotlinx.coroutines.CoroutineScope
@@ -15,29 +9,39 @@ import kotlinx.coroutines.launch
 
 /** Identities are supplied by the settings store (plus any native-only pushes).
  * A revision of an editor model is not an extra level. */
-internal data class SettingsEntry(val path: List<String>, val page: NativePage) {
+internal data class SettingsEntry(val path: List<String>, val page: NativePage, val plane: Int = path.lastIndex) {
     val level get() = path.lastIndex
     fun above(parent: SettingsEntry) = level > parent.level && path.take(parent.path.size) == parent.path
+}
+
+// Only the three fullscreen flags produce child routes. Dialogs, local
+// tabs, form revisions and the history-presence flag stay in the same slot.
+internal fun settingsScenePath(path: List<String>, key: String): List<String> {
+    if (":editor:" !in key || path.isEmpty() || !key.startsWith(path.last())) return path
+    val flags = key.substringAfter(":editor:").split(':', limit = 4)
+    return buildList {
+        addAll(path)
+        if (flags.getOrNull(0) == "true") add("editor:stage")
+        if (flags.getOrNull(1) == "true") add("editor:stage-theme")
+        if (flags.getOrNull(2) == "true") add("editor:theme-park")
+    }
 }
 
 internal fun settingsOffset(relativeDepth: Float): Float =
     if (relativeDepth < 0) (-relativeDepth).coerceAtMost(1f) else -.25f * relativeDepth.coerceAtMost(1f)
 
-internal fun settingsReleaseVelocity(remaining: Float, velocity: Float): Float {
-    val limit = sqrt(TingYuMotion.MiuixNavLiveSpring.stiffness) * remaining.coerceAtLeast(0f)
-    return velocity.coerceIn(-limit, 0f)
-}
-
-/** A single depth coordinate for all visible phone settings slots. Keep departing
- * entries until the driver settles, including when a new command interrupts it. */
+// Stack depth describes real ancestry. Adjacent visual planes always cover
+// exactly one viewport, even for a direct jump or a same-depth replacement.
 @Stable
 internal class SettingsLayers(
     private val scope: CoroutineScope,
-    private val onReturn: (String, Long, SettingsEntry) -> Unit = { _,_,_ -> },
-    private val traceMotion: (String) -> Unit = {},
+    private val trace: (String, String) -> Unit = { _, _ -> },
 ) {
     private var confirmed: SettingsEntry? = null
     private var job: Job? = null
+    private var sequence = 0L
+    private var activeId = ""
+    private var loggedRefresh = false
     var slots by mutableStateOf(emptyList<SettingsEntry>())
         private set
     var depth by mutableFloatStateOf(0f)
@@ -47,143 +51,76 @@ internal class SettingsLayers(
     val moving get() = slots.size > 1
     val rootBelow get() = moving && slots.first().page.key == "settings:index"
     fun navSelection(fallback: Int) = if (rootBelow) 3 else fallback
-    val reveal = derivedStateOf { (1f - depth).coerceIn(0f, 1f) }
+    val reveal = derivedStateOf { (1f + (slots.firstOrNull()?.plane ?: 0) - depth).coerceIn(0f, 1f) }
 
-    // Retain only the confirmed ancestry. Previews never visit the business
-    // trail, mutate the saved-page history or publish a route.
-    private val parents = mutableMapOf<List<String>, SettingsEntry>()
-    private var awaiting: SettingsEntry? = null
-    private var owner = 0L
-    private var dragging = false
+    private fun route(entry: SettingsEntry?) = entry?.path?.hashCode()?.toUInt()?.toString(36) ?: "none"
 
-    fun parentOf(entry: SettingsEntry) = parents[entry.path.dropLast(1)]
-
-    suspend fun back(origin: SettingsEntry, events: Flow<BackEventCompat>, commit: () -> Unit) {
-        val parent = parentOf(origin)
-        val ticket = ++owner
-        fun traceReturn(phase:String) = onReturn(phase,ticket,origin)
-        traceReturn("start")
-        var anchor: Float? = null
-        var lastAt = 0L
-        var velocity = 0f
-        fun current() = ticket == owner && confirmed?.path == origin.path && awaiting == null
-        try {
-            events.collect { event ->
-                if (!current() || parent == null) return@collect
-                val g = event.progress.coerceIn(0f, 1f)
-                if (anchor == null) {
-                    if (g == 0f) return@collect
-                    job?.cancel()
-                    traceMotion("motion-settings-drag")
-                    anchor = depth
-                    dragging = true
-                    popping = true
-                    slots = listOf(parent) + slots.filter { it.above(parent) }
-                }
-                val now = (System.nanoTime() / 1_000_000L)
-                val position = (anchor - g).coerceAtLeast(parent.level.toFloat())
-                if (lastAt != 0L && now > lastAt) velocity = (position - depth) * 1000f / (now - lastAt)
-                depth = position
-                lastAt = now
-            }
-            currentCoroutineContext().ensureActive()
-        } catch (cancelled: CancellationException) {
-            if (current() && dragging) {
-                traceReturn("cancel")
-                traceMotion("motion-settings-cancel")
-                dragging = false
-                popping = false
-                runTo(origin, interrupted = true)
-            }
-            throw cancelled
-        }
-        if (!current()) return
-        traceReturn("commit")
-        if (parent != null && anchor != null) {
-            dragging = false
-            traceMotion("motion-settings-commit")
-            awaiting = parent
-            val seed = if ((System.nanoTime() / 1_000_000L) - lastAt > 100L) 0f else velocity
-            runTo(parent, interrupted = true, velocity = settingsReleaseVelocity(depth - parent.level, seed))
-        }
-        // A zero-event back dispatches immediately. For a gesture the host
-        // owns the remaining motion, even if the leaving handler is disposed.
-        commit()
-    }
-
-    fun accept(next: SettingsEntry?, reduced: Boolean) {
+    fun accept(next: SettingsEntry?, reduced: Boolean, backwards: Boolean = false) {
         val old = confirmed
-        // The host also commits unrelated footer and playback changes. Only a new
-        // model or a reduced-motion override needs to reconcile the path again.
-        if (old === next && !reduced) return
-        if (next == null || reduced || old?.path != next.path) {
-            if (dragging) traceMotion("motion-settings-superseded")
-            owner++
-            dragging = false
-        }
+        if (old === next && (!reduced || !moving)) return
         confirmed = next
-        if (next == null) parents.clear() else {
-            parents.keys.removeAll { it != next.path.take(it.size) }
-            parents[next.path] = next
-        }
-        if (next == null || old == null || reduced) {
-            awaiting = null
-            rest(next)
+        if (old != null && next != null && old.path == next.path && !(reduced && moving)) {
+            slots = slots.map { if (it.path == next.path) next.copy(plane = it.plane) else it }
+            if (!loggedRefresh) trace("skip-model", "$sequence:${route(next)}")
+            loggedRefresh = true
             return
         }
-        if (next.path == old.path) {
-            slots = slots.map { if (it.path == next.path) next else it }
-            return
-        }
-        val expected = awaiting
-        awaiting = null
-        if (expected?.path == next.path) {
-            // Confirmation updates the live model only. The release animation
-            // might have finished already or still be moving.
-            slots = slots.map { if (it.path == next.path) next else it }
-            return
-        }
-        // A replacement at the same depth is not a new back-stack entry.
-        if (!next.above(old) && !old.above(next)) {
-            rest(next)
-            return
-        }
-        val interrupted = moving
-        popping = old.above(next)
-        slots = if (popping) listOf(next) + slots.filter { it.above(next) }
-                else slots.filter { next.above(it) } + next
-        runTo(next, interrupted)
-    }
-
-    private fun rest(entry: SettingsEntry?) {
+        loggedRefresh = false
         job?.cancel()
         job = null
+        if (moving) trace("interrupted", activeId)
+        activeId = "${++sequence}:${route(old)}:${route(next)}"
+        if (next == null || old == null || reduced || next.page.key == old.page.key) {
+            trace(when {
+                reduced -> "skip-reduced"
+                old != null && next != null -> "skip-same-page"
+                else -> "skip-outer"
+            }, activeId)
+            settle(next)
+            return
+        }
+        popping = old.above(next) || (!next.above(old) && backwards)
+        val liveTarget = slots.find { it.path == next.path || it.page.key == next.page.key }
+        if (liveTarget != null) {
+            // Reverse in place. No jumping to the endpoint on a second Back.
+            slots = slots.map { if (it === liveTarget) next.copy(plane = it.plane) else it }
+        } else {
+            val origin = slots.first { it.path == old.path }.plane
+            val destination = origin + if (popping) -1 else 1
+            val layer = next.copy(plane = destination)
+            slots = if (popping) listOf(layer) + slots.filter { it.plane >= origin }
+                    else slots.filter { it.plane <= origin } + layer
+        }
+        val start = depth
+        val end = slots.first { it.path == next.path }.plane.toFloat()
+        if (start == end) {
+            trace("skip-endpoint", activeId)
+            settle(next)
+            return
+        }
+        val id = activeId
+        trace(if (popping) "miuix-tween-pop" else "miuix-tween-push", id)
+        job = scope.launch {
+            var first = true
+            animate(start, end, animationSpec = tween(
+                TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing
+            )) { value, _ ->
+                depth = value
+                if (first && start != value) {
+                    trace("first-change", id)
+                    first = false
+                }
+            }
+            if (id == activeId) {
+                settle(confirmed)
+                trace("end", id)
+            }
+        }
+    }
+
+    private fun settle(entry: SettingsEntry?) {
         depth = entry?.level?.toFloat() ?: 0f
         slots = listOfNotNull(entry)
         popping = false
-    }
-
-    private fun runTo(target: SettingsEntry, interrupted: Boolean, velocity: Float = 0f) {
-        job?.cancel()
-        val end = target.level.toFloat()
-        val start = depth
-        if (start == end) {
-            traceMotion("motion-settings-at-endpoint")
-            return rest(target)
-        }
-        job = scope.launch {
-            traceMotion(when {
-                interrupted && popping -> "motion-settings-live-spring-pop"
-                interrupted -> "motion-settings-live-spring-forward"
-                popping -> "motion-settings-miuix-tween-pop"
-                else -> "motion-settings-miuix-tween-push"
-            })
-            animate(start, end, initialVelocity = velocity, animationSpec = if (interrupted) TingYuMotion.MiuixNavLiveSpring
-                else tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)
-            ) { value, _ -> depth = value }
-            depth = end
-            slots = listOf(slots.firstOrNull { it.path == target.path } ?: target)
-            popping = false
-        }
     }
 }

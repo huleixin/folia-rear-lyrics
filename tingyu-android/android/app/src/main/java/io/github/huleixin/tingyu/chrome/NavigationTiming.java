@@ -178,6 +178,9 @@ public final class NavigationTiming {
     public static void contextEvent(String kind, double duration) {
         if (enabled && recording) performance.event(kind,SystemClock.uptimeMillis(),duration);
     }
+    static void settingsTransition(String phase, String id) {
+        if (enabled && recording) performance.event("motion-settings-" + phase, SystemClock.uptimeMillis(), -1, id);
+    }
     public static void shellCommitted(JSONObject packet) {
         if (enabled() && packet.optBoolean("performanceTrace")) {
             performance.event("bridge-shell-commit", SystemClock.uptimeMillis(), -1,

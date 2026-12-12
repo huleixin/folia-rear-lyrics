@@ -58,20 +58,36 @@ class CommittedBackHandlerTest {
         assertEquals(1, pages)
     }
 
-    @Test fun settingsPageSeeksParentDuringHoldAndCommitsOnlyOnRelease() {
-        var pops=0;var preview=0
-        ui.setContent {
-            androidx.compose.runtime.CompositionLocalProvider(LocalSettingsPredictiveBack provides { events, commit -> preview++;events.collect{};commit() }) {
-                SettingsBackHandler {pops++}
-            }
+    @Test fun stageProgressStaysFixedWhileGestureIsPendingAndAfterCancellation() {
+        var pops = 0
+        lateinit var stage: androidx.compose.runtime.State<Float>
+        ui.setContent { stage = rememberPlayerDetourProgress(true, true, false, 8L, true, { pops++ }) }
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        ui.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 10f, 0f, 1))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(100f, 10f, .85f, 1))
         }
+        ui.waitForIdle()
+        assertEquals(1f, stage.value, 0f)
+        ui.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+        ui.waitForIdle()
+        assertEquals(1f, stage.value, 0f)
+        assertEquals(0, pops)
+        ui.runOnUiThread { dispatcher.onBackPressed() }
+        ui.waitForIdle()
+        assertEquals(1, pops)
+    }
+
+    @Test fun settingsPageWaitsForConfirmationEvenAtFullProgress() {
+        var pops=0
+        ui.setContent { SettingsBackHandler { pops++ } }
         ui.runOnUiThread {
             val d=ui.activity.onBackPressedDispatcher
             d.dispatchOnBackStarted(BackEventCompat(0f,100f,0f,0))
             d.dispatchOnBackProgressed(BackEventCompat(200f,100f,1f,0))
         }
         ui.mainClock.advanceTimeBy(60_000);ui.waitForIdle()
-        assertEquals(0,pops);assertEquals(1,preview)
+        assertEquals(0,pops)
         ui.runOnUiThread{ui.activity.onBackPressedDispatcher.dispatchOnBackCancelled()}
         ui.waitForIdle();assertEquals(0,pops)
         ui.runOnUiThread{ui.activity.onBackPressedDispatcher.onBackPressed()}

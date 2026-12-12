@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { createFlowBuilder, hintOf, toFlow } from '../../../src/components/modal/settings/flow/flowBuilder';
 import { buildSettingsFlow } from '../../../src/components/modal/settings/flow';

@@ -2,9 +2,6 @@ package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.*
-import androidx.activity.compose.PredictiveBackHandler
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 
@@ -44,44 +41,14 @@ import androidx.compose.ui.graphics.graphicsLayer
     val current by rememberUpdatedState(token)
     val shown by rememberUpdatedState(enabled && detour && canReturn)
     val progress=remember(enabled){Animatable(if(enabled && detour)1f else 0f)}
-    val scope=rememberCoroutineScope()
-    val release=remember { floatArrayOf(0f) }
     LaunchedEffect(enabled,detour,reduced,token){
         val target=if(enabled && detour)1f else 0f
-        val speed=release[0]
-        release[0]=0f
         if(reduced || !enabled) progress.snapTo(target)
-        else progress.animateTo(target,TingYuMotion.StandardSpring,initialVelocity=if(speed!=0f)speed else progress.velocity)
+        else progress.animateTo(target,TingYuMotion.StandardSpring)
         if(enabled && current==token)settled(detour,token)
     }
-    PredictiveBackHandler(enabled=enabled && detour && canReturn){
-        val visit=token
-        var start:Float?=null
-        var last=0L
-        var velocity=0f
-        try {
-            it.collect { event->
-                if(current!=visit || !shown || reduced)return@collect
-                val anchor=start ?: progress.value.also { value->start=value }
-                val value=anchor*(1f-event.progress.coerceIn(0f,1f))
-                val now=System.nanoTime()
-                if(last!=0L && now>last)velocity=((value-progress.value)*1e9f/(now-last)).coerceIn(-6f,6f)
-                last=now
-                progress.snapTo(value)
-            }
-            if(current==visit && shown) {
-                release[0]=velocity.coerceAtMost(0f)
-                commit(visit)
-            }
-        } catch(cancelled:CancellationException){
-            if(start!=null && current==visit && shown)scope.launch {
-                if(current==visit && shown){
-                    progress.animateTo(1f,TingYuMotion.StandardSpring,initialVelocity=velocity.coerceAtLeast(0f))
-                    if(current==visit && shown)settled(true,visit)
-                }
-            }
-            throw cancelled
-        }
+    CommittedBackHandler(enabled = enabled && detour && canReturn) {
+        if (shown) commit(current)
     }
     return progress.asState()
 }
