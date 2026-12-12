@@ -3,7 +3,6 @@ package io.github.huleixin.tingyu.chrome
 import android.graphics.BitmapFactory
 import android.content.SharedPreferences
 import android.net.Uri
-import android.webkit.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,17 +19,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.huleixin.tingyu.StandbyMedia
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntSize
@@ -86,33 +80,6 @@ import androidx.compose.ui.unit.IntOffset
     if(show) StandbyEditor(saved){ latest -> if(latest!=null)saved=latest; show=false }
 }
 
-private const val ORIGIN="https://standby.invalid"
-private class PreviewClient(val context:android.content.Context,val media:JSONObject):WebViewClient(){
-    override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=true
-    override fun shouldInterceptRequest(v:WebView,r:WebResourceRequest):WebResourceResponse {
-        fun missing()=WebResourceResponse("text/plain","utf-8",404,"Not found",emptyMap(),ByteArrayInputStream(byteArrayOf()))
-        if(r.url.host!="standby.invalid")return missing()
-        return try{
-            when(val path=r.url.path){
-                "/preview.html","/surface.js" -> WebResourceResponse(if(path.endsWith(".js"))"text/javascript" else "text/html","utf-8",context.assets.open("standby"+path))
-                "/media/"+media.getString("id")+"/poster" -> WebResourceResponse("image/jpeg",null,StandbyMedia.open(context,media,"poster"))
-                "/media/"+media.getString("id")+"/motion" -> {
-                    val stream=StandbyMedia.open(context,media,"motion")
-                    val size=stream.available().toLong()
-                    val from=r.requestHeaders.entries.firstOrNull { it.key.equals("Range",true) }?.value
-                        ?.let { Regex("bytes=(\\d+)-").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-                    if(from!=null && from in 0 until size){
-                        stream.skip(from)
-                        WebResourceResponse(media.getString("mime"),null,206,"Partial Content",mapOf("Accept-Ranges" to "bytes","Content-Range" to "bytes $from-${size-1}/$size","Content-Length" to (size-from).toString()),stream)
-                    }else WebResourceResponse(media.getString("mime"),null,200,"OK",mapOf("Content-Length" to size.toString(),"Accept-Ranges" to "bytes"),stream)
-                }
-                else->missing()
-            }
-        }catch(_:Exception){missing()}
-    }
-
-}
-
 @Composable private fun StandbyEditor(saved:JSONObject,close:(JSONObject?)->Unit){
     val c=LocalContext.current.applicationContext
     val scope=rememberCoroutineScope()
@@ -124,16 +91,9 @@ private class PreviewClient(val context:android.content.Context,val media:JSONOb
     val importProgress = remember { MutableStateFlow<StandbyMedia.ImportProgress?>(null) }
     val importing by importProgress.collectAsState()
     var message by rememberSaveable {mutableStateOf("")}
-    var web by remember {mutableStateOf<WebView?>(null)}
     var previewReady by remember(draftJson,reset){mutableStateOf(false)}
-    val lifecycle=LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle,web){
-        val v=web
-        val observer=LifecycleEventObserver{_,event->
-            if(event==Lifecycle.Event.ON_PAUSE){v?.evaluateJavascript("window.surfaceStop?.()",null);v?.onPause()}
-            if(event==Lifecycle.Event.ON_RESUME){v?.onResume();v?.evaluateJavascript("window.resumePreview?.()",null)}
-        };lifecycle.addObserver(observer);onDispose{lifecycle.removeObserver(observer)}
-    }
+    val crop=remember(draftJson,reset){ mutableStateOf(StandbyCrop(draft.optDouble("x",.5).toFloat(),
+        draft.optDouble("y",.5).toFloat(),draft.optDouble("zoom",1.0).toFloat().coerceIn(1f,5f))) }
     fun discardDraft(){val id=draft.optString("id");if(id!=saved.optString("id"))StandbyMedia.discard(c,id)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri:Uri?->
         if(uri!=null && !busy){
@@ -171,20 +131,8 @@ private class PreviewClient(val context:android.content.Context,val media:JSONOb
             verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("待机画面",color=theme.text,fontSize=22.sp,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
             key(draftJson,reset){
-                AndroidView(factory={ctx->WebView(ctx).apply{
-                    setBackgroundColor(android.graphics.Color.BLACK);settings.javaScriptEnabled=true;settings.allowFileAccess=false
-                    settings.allowContentAccess=false;settings.mediaPlaybackRequiresUserGesture=false
-                    val client=PreviewClient(c,draft)
-                    webViewClient=object:WebViewClient(){
-                        override fun shouldInterceptRequest(v:WebView,r:WebResourceRequest)=client.shouldInterceptRequest(v,r)
-                        override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=true
-                        override fun onPageFinished(v:WebView,u:String){if (web === v && u == ORIGIN + "/preview.html") {
-                            v.evaluateJavascript("paint($draft)") { if (web === v) previewReady = true }
-                        }}
-                    }
-                    setOnTouchListener{v,_->v.parent?.requestDisallowInterceptTouchEvent(true);false}
-                    web=this;loadUrl(ORIGIN+"/preview.html")
-                }},onRelease={it.stopLoading();it.destroy()},modifier=Modifier.fillMaxWidth().aspectRatio(976f/596f).clip(RoundedCornerShape(16.dp)))
+                StandbyPreview(draft,loop,crop,Modifier.fillMaxWidth().aspectRatio(976f/596f).clip(RoundedCornerShape(16.dp)),
+                    ready={previewReady=true},failure={message="预览读取失败，请检查素材或更换素材"})
             }
             val dynamic=draft.optString("kind")!="photo"
             val format=when(draft.optString("kind")){
@@ -227,18 +175,17 @@ private class PreviewClient(val context:android.content.Context,val media:JSONOb
                 DialogButton(theme,"取消",false,false,Modifier.weight(1f),enabled=!busy){cancel()}
                 DialogButton(theme,"保存",true,false,Modifier.weight(1f),enabled=!busy&&previewReady) save@{
                     if (busy || !previewReady) return@save
-                    val v=web?:return@save
                     busy=true
-                    v.evaluateJavascript("surface.crop()"){result->
-                        scope.launch{
-                            try {
-                                val crop=JSONObject(result)
-                                val next=JSONObject(draftJson).put("loop",loop)
-                                for(k in listOf("x","y","zoom"))next.put(k,crop.getDouble(k))
-                                val committed=withContext(Dispatchers.IO){StandbyMedia.save(c,next)}
-                                close(committed)
-                            }catch(_:Exception){message="保存失败，请重试"}finally{busy=false}
-                        }
+                    val selection=crop.value
+                    scope.launch {
+                        try {
+                            val next=JSONObject(draftJson).put("loop",loop)
+                                .put("x",selection.x.toDouble()).put("y",selection.y.toDouble())
+                                .put("zoom",selection.zoom.toDouble())
+                            val committed=withContext(Dispatchers.IO){StandbyMedia.save(c,next)}
+                            close(committed)
+                        } catch (e:CancellationException) { throw e }
+                        catch (_:Exception){message="保存失败，请重试"} finally {busy=false}
                     }
                 }
             }
