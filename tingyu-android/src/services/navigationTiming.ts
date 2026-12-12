@@ -16,7 +16,8 @@ type ShellPhases = {receivedMonotonicMs?:number; parseMs?:number; mainQueueMs?:n
 type ShellTrace = {correlationId:string; surface:string; renderer:string; trace:ShellPhases|void; superseded:boolean; preparationMs?:number};
 type ClockAnchor = {webMonotonicMs:number; nativeMonotonicMs:number; uncertaintyMs:number};
 let clockAnchor: ClockAnchor | undefined;
-type WebSample = {kind:string; surface:string; atMs:number; durationMs:number; shell?:ShellTrace};
+type WebSample = {kind:string; surface:string; atMs:number; durationMs:number; shell?:ShellTrace;
+    estimatedReturnMs?:number;estimatedOutboundMs?:number;clockUncertaintyMs?:number};
 const webSamples: WebSample[] = [];
 const routes: { atMs:number; surface:string }[] = [{atMs:0,surface}];
 const interactions = new Map<number, WebSample>();
@@ -177,9 +178,7 @@ export async function updatePerformanceRecording(command?: 'start'|'stop'|'clear
     }
     return native;
 }
-function splitWork(item:WebSample): WebSample & {
-    estimatedReturnMs?:number;estimatedOutboundMs?:number;clockUncertaintyMs?:number
-} {
+function splitWork(item:WebSample): WebSample {
     const trace = item.shell?.trace;
     if (!clockAnchor || !trace || trace.receivedMonotonicMs === undefined ||
         trace.mainQueueMs === undefined || trace.hostUntilAckMs === undefined) return item;
