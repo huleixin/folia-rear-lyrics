@@ -1,6 +1,11 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,7 +57,41 @@ import kotlinx.coroutines.withContext
     }
 }
 
-@Composable internal fun AccountQr(node: TySettingNode) {
+@Composable internal fun AccountQr(node: TySettingNode) = key(node.value) {
+    if (node.value.startsWith("data:image/svg+xml")) LocalAccountQr(node)
+    else AccountRasterQr(node)
+}
+
+// qrImage.js uses the packaged encoder's M/h/v/z runs and includes the four-module quiet
+// zone. Use the existing Android vector parser, never send this image to a remote service.
+@Composable private fun LocalAccountQr(node: TySettingNode) {
+    val decoded by produceState<Result<NativeSettingsSvg>?>(null, node.value) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                require(node.value.length <= 512 * 1024)
+                val payload = node.value.substringAfter(',')
+                val xml = if (node.value.substringBefore(',').contains(";base64")) {
+                    android.util.Base64.decode(payload, android.util.Base64.DEFAULT).toString(Charsets.UTF_8)
+                } else android.net.Uri.decode(payload)
+                NativeSettingsSvg(xml, "#000000").also { require(it.hasContent) }
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+        val vector = decoded?.getOrNull()
+        val paint = remember { android.graphics.Paint().apply { isAntiAlias = false } }
+        Canvas(Modifier.size(230.dp).background(Color.White, RoundedCornerShape(12.dp))
+            .padding(12.dp).semantics { contentDescription = node.title }) {
+            if (vector != null) drawIntoCanvas { target ->
+                vector.draw(target.nativeCanvas, SettingRect(0f, 0f, size.width, size.height), 1f, paint)
+            }
+        }
+        if (decoded == null) CircularProgressIndicator()
+        else if (vector == null) Text("二维码加载失败，请刷新", color = Color.Black)
+    }
+}
+
+@Composable private fun AccountRasterQr(node: TySettingNode) {
     val context = LocalContext.current
     var failed by remember(node.value) { mutableStateOf(false) }
     val data = pageImage(node.value)

@@ -48,6 +48,7 @@ internal class NativeSettingsSvg(xml:String,private val color:String) {
             event=parser.next()
         }
     }.onFailure{vectors.clear()} }
+    internal val hasContent: Boolean get() = vectors.isNotEmpty()
     fun draw(canvas:Canvas,r:SettingRect,opacity:Float,paint:Paint){
         canvas.save();canvas.clipRect(r.x,r.y,r.x+r.w,r.y+r.h);canvas.translate(r.x,r.y)
         val fit=viewport.placement(r.w,r.h);canvas.translate(fit[2],fit[3]);canvas.scale(fit[0],fit[1])
