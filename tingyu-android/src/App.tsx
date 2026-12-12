@@ -2700,14 +2700,20 @@ export default function App() {
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const mainStageActive = useMainStageActive();
-    const nativeStagePresentation = useNativeStagePresentation(currentView === 'player' && (!PREHIDE_COMPOSE_CHROME || !isSettingsModalOpen), mainStageActive, visualizerRendererModel);
     const stageStartup = useLyricStageStartup(visualizerRendererModel.mode);
-    // The minimal stage replaces the visualizer on the player surface: leaving the renderer unmounted
-    // is what keeps the mode cheap — its GPU scenes and shaders are not merely hidden, they are gone.
-    // Everything else about the pipeline (deck, clock, lyrics, MediaSession) is untouched.
-    // Keep the real stage painted until its downward sheet motion finishes.
+    // The returning sheet still needs live pixels until the existing motion acknowledgement.
     const stageHeldForExit = playerStageTransition === 'to-minimal';
-    const shouldMountVisualizer = mainStageActive && (!minimalStageActive || stageHeldForExit) && (PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.mounted : shouldMountPlayerVisualizer({
+    const stageRequested = !minimalStageActive || stageHeldForExit;
+    const playerForeground = currentView === 'player' && !isSettingsModalOpen;
+    const reusableSettings = currentView === 'player' && isSettingsModalOpen &&
+        (settingsModalState.initialSubview === 'appearance' || settingsModalState.initialSubview === 'playback') &&
+        !settingsModalState.initialVisualizerSection && settingsModalState.catalogCategory !== 'lyrics-stage';
+    const nativeStagePresentation = useNativeStagePresentation(
+        playerForeground && stageRequested, mainStageActive,
+        { ...visualizerRendererModel, ...stageStartup },
+        playerForeground && !stageRequested ? 'minimal' : reusableSettings ? 'settings' : undefined,
+    );
+    const shouldMountVisualizer = mainStageActive && (PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.mounted : stageRequested && shouldMountPlayerVisualizer({
         currentView,
         hasLatticeExited,
         shouldRevealHomeSurface,
@@ -3083,11 +3089,11 @@ export default function App() {
                 data-stage-detour={playerViewDetour || stageHeldForExit || undefined}
                 data-stage-motion={playerStagePreparing || playerStageTransition === 'idle' ? undefined : playerStageTransition}
                 data-library-backdrop-blur={blursVisualizerBackdrop || undefined}
-                style={{...visualizerBackdropStyle(blursVisualizerBackdrop),...(PREHIDE_COMPOSE_CHROME && currentView !== 'player' ? {visibility:'hidden',pointerEvents:'none'} : {})}}
+                style={{...visualizerBackdropStyle(blursVisualizerBackdrop),...(PREHIDE_COMPOSE_CHROME && (currentView !== 'player' || !stageRequested) ? {visibility:'hidden',pointerEvents:'none'} : {})}}
                 onClick={handleContainerClick}
             >
                 <PlayerBottomBarLayoutContext.Provider value={currentView === 'player'}>
-                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : visualizerRendererModel)} {...stageStartup} />}
+                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : { ...visualizerRendererModel, ...stageStartup })} />}
                 </PlayerBottomBarLayoutContext.Provider>
             </div>
 

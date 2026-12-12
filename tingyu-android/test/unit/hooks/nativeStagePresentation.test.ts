@@ -10,8 +10,8 @@ vi.mock('@/services/nativeChrome',()=>({PREHIDE_COMPOSE_CHROME:true}));
 vi.mock('@/utils/visualizerFrameChannel',()=>({setVisualizerRenderingSuspended:suspend}));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let root:Root,host:HTMLDivElement,raf:Map<number,FrameRequestCallback>,id=0;
-function Probe({visible,active=true,model='stage'}:{visible:boolean;active?:boolean;model?:string}){
-    const value=useNativeStagePresentation(visible,active,model);
+function Probe({visible,active=true,model='stage',cover}:{visible:boolean;active?:boolean;model?:string;cover?:'minimal'|'settings'}){
+    const value=useNativeStagePresentation(visible,active,model,cover);
     return h('div',null,value.mounted?value.model:'unmounted');
 }
 const frame=()=>act(()=>{const callbacks=[...raf.values()];raf.clear();callbacks.forEach(cb=>cb(0))});
@@ -50,4 +50,40 @@ it('keeps rendering after returning before the settings reply',async()=>{
     await act(async()=>{document.documentElement.dataset.nativeRoute='settings'});
     frame();frame();act(()=>vi.advanceTimersByTime(2000));
     expect(host.textContent).toBe('returned');
+});
+
+it('does not preload a scene for a cold minimal player and retires a covered scene once',()=>{
+    act(()=>root.render(h(Probe,{visible:false,cover:'minimal'})));
+    expect(host.textContent).toBe('unmounted');
+    act(()=>root.render(h(Probe,{visible:true})));
+    act(()=>root.render(h(Probe,{visible:false,cover:'minimal',model:'other'})));
+    expect(suspend).toHaveBeenLastCalledWith(true);
+    act(()=>vi.advanceTimersByTime(4001));
+    expect(host.textContent).toBe('unmounted');
+    expect(suspend).toHaveBeenLastCalledWith(false);
+});
+it('preserves one scene for ten short detours and updates the model on resume',()=>{
+    act(()=>root.render(h(Probe,{visible:true})));
+    for(let i=0;i<10;i++){
+        act(()=>root.render(h(Probe,{visible:false,cover:'minimal',model:'covered'})));
+        act(()=>vi.advanceTimersByTime(2300));
+        expect(host.textContent).not.toBe('unmounted');
+        expect(host.textContent).not.toBe('covered');
+        expect(suspend).toHaveBeenLastCalledWith(true);
+        act(()=>root.render(h(Probe,{visible:true,model:'track'+i})));
+        expect(host.textContent).toBe('track'+i);
+        expect(suspend).toHaveBeenLastCalledWith(false);
+    }
+    act(()=>vi.advanceTimersByTime(5000));
+    expect(host.textContent).toBe('track9');
+});
+it('waits for settings to own pixels, then pauses work and releases on background',async()=>{
+    act(()=>root.render(h(Probe,{visible:true})));
+    act(()=>root.render(h(Probe,{visible:false,cover:'settings'})));
+    expect(suspend).not.toHaveBeenCalledWith(true);
+    await act(async()=>{document.documentElement.dataset.nativeRoute='settings'});
+    expect(suspend).toHaveBeenLastCalledWith(true);
+    act(()=>root.render(h(Probe,{visible:false,active:false,cover:'settings'})));
+    expect(suspend).toHaveBeenLastCalledWith(false);
+    expect(host.textContent).toBe('unmounted');
 });
