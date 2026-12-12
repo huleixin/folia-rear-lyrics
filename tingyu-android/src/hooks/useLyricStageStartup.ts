@@ -6,6 +6,17 @@ import { diagnosticEvent } from '../services/diagnostics/diagnosticLog';
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 
+import { useVisualizerSettingsStore } from '../stores/useVisualizerSettingsStore';
+
+// Resolve only the exact entry requested by the player. Vite reuses the same module as
+// React.lazy; no second renderer, image decode or WebGL context is created here.
+const scenes = import.meta.glob('../components/visualizer/*/Visualizer*.tsx');
+export function selectedScenePath(mode: string) {
+    if (!/^[a-z]+$/.test(mode)) return '';
+    const suffix = mode === 'classic' ? '' : mode[0].toUpperCase() + mode.slice(1);
+    return '../components/visualizer/' + mode + '/Visualizer' + suffix + '.tsx';
+}
+
 // src/hooks/useLyricStageStartup.ts
 // A lazy scene commit and Chromium's visual-state acknowledgement precede the shared native motion.
 export function useLyricStageStartup(mode: string) {
@@ -15,6 +26,19 @@ export function useLyricStageStartup(mode: string) {
     const view = useAppViewStore(s => s.view);
     const settingsOpen = useSettingsModalStore(s => s.settingsModalState.isOpen);
     const inFlight = useRef(-1);
+    useEffect(() => {
+        if (!PREHIDE_COMPOSE_CHROME) return;
+        return usePlayerViewModeStore.subscribe((next, previous) => {
+            if (!next.preparingStage || previous.preparingStage && previous.stageTransitionId === next.stageTransitionId) return;
+            const requestId = next.stageTransitionId;
+            const load = scenes[selectedScenePath(useVisualizerSettingsStore.getState().visualizerMode)];
+            if (!load) return;
+            const start = performance.timeOrigin + performance.now();
+            void load().then(() => {
+                if (usePlayerViewModeStore.getState().stageTransitionId === requestId) navigationMark('stage:module-ready', start);
+            }, () => { /* The scene boundary owns the normal lazy load error and retry. */ });
+        });
+    }, []);
     useEffect(() => {
         if (!preparing) return;
         if (view !== 'player' || settingsOpen) { usePlayerViewModeStore.getState().failStageEntry(request, 'navigation-interrupted'); return; }
