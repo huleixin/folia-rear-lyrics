@@ -1,11 +1,13 @@
 import { navigationMark } from '../services/navigationTiming';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
 import { chromeNative, PREHIDE_COMPOSE_CHROME } from '../services/nativeChrome';
 import { diagnosticEvent } from '../services/diagnostics/diagnosticLog';
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 
+import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { useVisualizerSettingsStore } from '../stores/useVisualizerSettingsStore';
 
 // Resolve only the exact entry requested by the player. Vite reuses the same module as
@@ -25,7 +27,22 @@ export function useLyricStageStartup(mode: string) {
     const detour = usePlayerViewModeStore(s => s.detour);
     const view = useAppViewStore(s => s.view);
     const settingsOpen = useSettingsModalStore(s => s.settingsModalState.isOpen);
-    const inFlight = useRef(-1);
+    const track=usePlaybackStore(s=>preparing && s.currentSong ? getPlaybackSongKey(s.currentSong) : '');
+    const [layout,updateLayout]=useState(0);
+    const inFlight = useRef<object | null>(null);
+    const identity = useRef<object | null>(null);
+    useEffect(()=>{
+        if(!preparing || !PREHIDE_COMPOSE_CHROME)return;
+        const resized=()=>{ inFlight.current=null; updateLayout(value=>value+1); };
+        window.addEventListener('resize',resized);
+        return ()=>window.removeEventListener('resize',resized);
+    },[preparing]);
+    useEffect(()=>{
+        const visit={request,layout,track,mode};
+        identity.current=visit;
+        inFlight.current=null;
+        return ()=>{if(identity.current===visit)identity.current=null};
+    },[request,layout,track,mode]);
     useEffect(() => {
         if (!PREHIDE_COMPOSE_CHROME) return;
         return usePlayerViewModeStore.subscribe((next, previous) => {
@@ -45,19 +62,26 @@ export function useLyricStageStartup(mode: string) {
         diagnosticEvent('ui', 'info', 'stage-body-mount', { request, mode });
     }, [preparing, request, mode, view, settingsOpen]);
     const ready = useCallback(() => {
-        if (inFlight.current === request) return;
+        const visit=identity.current;
+        if (!visit || inFlight.current===visit) return;
+        const current=()=>identity.current===visit && inFlight.current===visit;
         const s = usePlayerViewModeStore.getState();
         if (!s.detour || !s.preparingStage || s.stageTransitionId !== request) return;
-        inFlight.current = request;
+        inFlight.current = visit;
         diagnosticEvent('ui', 'info', 'stage-renderer-initialized', { request, mode });
         if (!PREHIDE_COMPOSE_CHROME) { s.stageSurfaceReady(request); return; }
         const start = performance.timeOrigin + performance.now();
         void chromeNative.prepareStageSurface({ request }).then(result => {
-            navigationMark(result.accepted ? 'stage:visual-ack' : 'stage:visual-rejected',start);
+            if(!current())return;
+            const song=usePlaybackStore.getState().currentSong;
+            if((song ? getPlaybackSongKey(song) : '')!==track)return;
+            navigationMark(result.accepted ? 'stage:webview-draw' : 'stage:visual-rejected',start);
             if (result.accepted && result.request === request) usePlayerViewModeStore.getState().stageSurfaceReady(request);
             else usePlayerViewModeStore.getState().failStageEntry(request, result.reason || 'visual-state-rejected');
-        }).catch(() => usePlayerViewModeStore.getState().failStageEntry(request, 'visual-state-bridge-error'));
-    }, [request, mode]);
+        }).catch(() => {
+            if(current())usePlayerViewModeStore.getState().failStageEntry(request, 'visual-state-bridge-error');
+        });
+    }, [request, mode, layout, track]);
     const failed = useCallback(() => {
         usePlayerViewModeStore.getState().failStageEntry(request, 'renderer-initialization-error');
     }, [request]);

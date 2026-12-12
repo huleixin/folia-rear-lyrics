@@ -45,6 +45,7 @@ fun MinimalPlayerSurface(
     coverStack: CoverStackState? = null,
     coverArtwork: CoverStackArtwork? = null,
     active: Boolean = true,
+    continuity: androidx.compose.runtime.State<Float>? = null,
     /** pager 停留页变化时上报宿主。 */
     onPageChanged: (Int) -> Unit = {},
     light: Boolean,
@@ -80,6 +81,7 @@ fun MinimalPlayerSurface(
         var actions by remember { mutableStateOf(false) }
         ImmersivePlayerHost(state, artwork, commands, queue, active, resetToken,
             onCollapse, reportPage, { actions = true }, { onOpenTools("quality") }, Modifier,
+            continuity = continuity,
             safeTop = safeTop,
             safeBottom = safeBottom,
             queueCommands = queueCommands,
@@ -109,6 +111,8 @@ fun MinimalPlayerSurface(
         safeTop = safeTop,
         safeBottom = safeBottom,
         detour = state.controls.detour || !active,
+        continuity = continuity,
+        sourceVisible = active,
         onCollapse = onCollapse,
         onOpenStage = onOpenStage,
         modifier = Modifier,

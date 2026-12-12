@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import io.github.huleixin.tingyu.chrome.detourSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
@@ -165,6 +166,8 @@ fun MinimalPlayerScreen(
     safeTop: Float,
     safeBottom: Float,
     detour: Boolean,
+    sourceVisible: Boolean = !detour,
+    continuity: State<Float>? = null,
     onCollapse: () -> Unit,
     onOpenStage: () -> Unit,
     modifier: Modifier = Modifier,
@@ -183,9 +186,9 @@ fun MinimalPlayerScreen(
         buildMinimalPalette(artwork.colors, !dark)
     }
     val palette = state.palette ?: local
-    val clock = rememberMinimalClock(playback,!detour)
+    val clock = rememberMinimalClock(playback,sourceVisible)
     val liveLyrics by rememberUpdatedState<@Composable (Boolean, Boolean) -> Unit> { visible, pagerBusy ->
-        MinimalLyricsPage(state, artwork, palette, ink, clock, active = visible && !detour,
+        MinimalLyricsPage(state, artwork, palette, ink, clock, active = visible && sourceVisible,
             pagerBusy = pagerBusy, onSeek = { commands.seekTo(it) }, scroll = lyricScroll)
     }
     // Keep manual scroll hold and the lyric timeline while moving out of the portrait pager.
@@ -412,13 +415,14 @@ fun MinimalPlayerScreen(
         MinimalAmbience(
             colors = paletteColors(palette),
             light = !dark,
-            paused = !playback.playing || detour,
+            paused = !playback.playing || !sourceVisible,
             still = still,
             modifier = Modifier.fillMaxSize().minimalBackground().background(Color(palette.base)),
         )
 
         Box(
             Modifier.fillMaxSize()
+                .detourSource(continuity)
                 .then(if (lyricsSideBySide) {
                     Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 } else Modifier)
@@ -468,7 +472,7 @@ fun MinimalPlayerScreen(
                         Spacer(Modifier.weight(1f))
                         MinimalLandscapeLyrics(
                             trackKey = playback.track.key,
-                            active = !detour,
+                            active = sourceVisible,
                             playing = playback.playing,
                             keepControls = playback.buffering || state.controls.disabled || menuOpen || menuClosing,
                             reducedMotion = still,

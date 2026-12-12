@@ -348,6 +348,11 @@ export function useNativeMinimalPlayer({
                 openAddToPlaylistForTrackKey(action.slice('addToPlaylist:'.length));
                 return;
             }
+            if(action==='returnFromStage'){
+                const view=usePlayerViewModeStore.getState();
+                if(view.detour && view.stageTransitionId===value)view.closeStage();
+                return;
+            }
             if(action==='stageMotionFinished'){
                 if(Number.isSafeInteger(value) && value>=0)usePlayerViewModeStore.getState().acknowledgeStageTransition(value%2===1,Math.floor(value/2)); return;
             }

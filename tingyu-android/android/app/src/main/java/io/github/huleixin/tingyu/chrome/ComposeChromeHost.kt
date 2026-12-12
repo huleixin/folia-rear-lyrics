@@ -617,10 +617,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     var lastHomeReject by mutableStateOf("")
     private var stageEntryRequest=0L
     private var stageSurfaceRequest=0L
+    private val stageDrawFence=StageDrawFence(web)
+    private var stageWarming by mutableStateOf(false)
     private var lastSurfacePresentationFlags = -1
     private var surfacePresentation=JSONObject()
     fun prepareStageSurface(request:Long, reply:(JSONObject)->Unit) {
         val serial=++stageSurfaceRequest
+        stageDrawFence.clear()
+        stageWarming=false
         fun result(accepted:Boolean, reason:String) = JSONObject().put("accepted",accepted).put("request",request).put("reason",reason)
         if(request<=0||!active||destination!="stage"||webOverlay||!web.isAttachedToWindow||web.width<=0||web.height<=0) {
             io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("ui","warn","stage-native-rejected",JSONObject().put("request",request).put("reason","surface-not-attached"))
@@ -629,12 +633,25 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         webSamplingLayer.update(true)
         android.util.Log.i("TingyuStageEntry","surface-request request=$request serial=$serial size=${web.width}x${web.height} layer=${web.layerType}")
         io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("ui","info","stage-native-preparing",JSONObject().put("request",request).put("width",web.width).put("height",web.height).put("layer",web.layerType))
+        val size=web.width to web.height
+        val track=minimal.state.value.playback.track.key
+        val visit=activePlayerSession
+        fun current()=serial==stageSurfaceRequest && active && destination=="stage" && !webOverlay &&
+            web.isAttachedToWindow && visit==activePlayerSession && size.first==web.width && size.second==web.height &&
+            track==minimal.state.value.playback.track.key
+        stageWarming=true
+        fun finish(draw:Boolean){
+            val accepted=draw && current()
+            if(serial==stageSurfaceRequest)stageWarming=false
+            android.util.Log.i("TingyuStageEntry","surface-draw request=$request accepted=$accepted serial=$serial")
+            if(NavigationTiming.enabled())NavigationTiming.detail("stage:surface-draw",result(accepted,"webview-draw"))
+            reply(result(accepted,when{accepted->"webview-draw"; !current()->"superseded";else->"draw-timeout"}))
+        }
         web.postVisualStateCallback(serial,object:WebView.VisualStateCallback(){
             override fun onComplete(requestId:Long) {
-                val accepted=serial==stageSurfaceRequest&&active&&destination=="stage"&&!webOverlay
-                android.util.Log.i("TingyuStageEntry","surface-first-frame request=$request accepted=$accepted layer=${web.layerType}")
-                io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event("ui",if(accepted)"info" else "warn","stage-native-first-frame",JSONObject().put("request",request).put("accepted",accepted).put("layer",web.layerType))
-                reply(result(accepted,if(accepted)"visual-state-complete" else "superseded"))
+                if(!current()){finish(false);return}
+                if(NavigationTiming.enabled())NavigationTiming.detail("stage:visual-state",result(true,"ready-to-draw"))
+                stageDrawFence.afterDraw(::finish)
             }
         })
     }
@@ -1243,11 +1260,17 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         // 不含退场判定的那一份：退场那 280ms 里 destination 仍是 stage、presentation 仍是 minimal，
         // 差别只在 stageExit.active。播放页必须靠这一份继续留在组合里 —— 见 playerShown。
         val nativeDetour = minimalPlayerEnabled() && minimalBound && !webOverlay && destination=="stage" && playerPresentation=="minimal"
-        val detourOffset = rememberPlayerDetourProgress(nativeDetour,playerHost.stageMotionDetour,motionReduced,playerHost.stageMotionToken) { stageShown, token ->
+        val detourProgress = rememberPlayerDetourProgress(nativeDetour,playerHost.stageMotionDetour,motionReduced,playerHost.stageMotionToken,
+            canReturn=active && focused && !queueOpen && toolsPage.isEmpty() && !sleepMenuOpen &&
+                panelHost.panel?.enabled!=true && !stageExit.active && web.height>=web.width,
+            onReturn={ visit ->
+                val session=minimal.session()
+                if(session.isNotEmpty())listener.onAction("minimal",session,"returnFromStage",visit.toDouble())
+            }) { stageShown, token ->
             val session=minimal.session()
             if(session.isNotEmpty())listener.onAction("minimal",session,"stageMotionFinished",token.toDouble()*2.0+(if(stageShown)1.0 else 0.0))
         }
-        val detourAbove by remember(nativeDetour,detourOffset) { derivedStateOf { nativeDetour && detourOffset.value < .9999f } }
+        val detourAbove by remember(nativeDetour,detourProgress) { derivedStateOf { nativeDetour && detourProgress.value > .0001f } }
         val stageAboveMinimal=playerHost.stageMotionDetour||detourAbove
         val playerReady=playerPresentation!="minimal"||!minimalPlayerEnabled()||minimalBound
         val minimalBase = minimalPlayerEnabled() && destination=="stage" && playerPresentation=="minimal" && !webOverlay && minimalBound
@@ -1448,7 +1471,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             playerHost = playerHost,
             queueState = queueState,
             nativeDetour = nativeDetour,
-            detourOffset = detourOffset,
+            detourProgress = detourProgress,
             stageAboveMinimal = stageAboveMinimal,
             playerReady = playerReady,
             minimalBase = minimalBase,
@@ -1511,7 +1534,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         val playerHost = deps.playerHost
         val queueState = deps.queueState
         val nativeDetour = deps.nativeDetour
-        val detourOffset = deps.detourOffset
+        val detourProgress = deps.detourProgress
         val stageAboveMinimal = deps.stageAboveMinimal
         val playerReady = deps.playerReady
         val minimalBase = deps.minimalBase
@@ -1575,7 +1598,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         val playerHost = deps.playerHost
         val queueState = deps.queueState
         val nativeDetour = deps.nativeDetour
-        val detourOffset = deps.detourOffset
+        val detourProgress = deps.detourProgress
         val stageAboveMinimal = deps.stageAboveMinimal
         val minimalBase = deps.minimalBase
         val playerEntry = deps.playerEntry
@@ -1987,9 +2010,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     playerEntry = playerEntry,
                     stageExit = stageExit,
                     exitProgress = exitProgress,
-                    heightDp = height,
-                    densityScale = density.density,
-                    detourOffset = detourOffset,
+                    warming = stageWarming,
+                    detourProgress = detourProgress,
                 )
             val settingsGlassChromeActive = destination != "settings" ||
                 routeTransition.currentState?.key == "settings:index" ||
@@ -2470,7 +2492,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     )
                     .graphicsLayer {
                         val sp = stagePresenceState.value
-                        if(id=="stage")translationY=8f*density.density*(1f-sp)
+                        if(id=="stage" && !nativeDetour)translationY=8f*density.density*(1f-sp)
                         alpha = when {
                             NativeFooterLayout.imeHides(id,width,footerHiddenForIme) -> 0f
                             id=="mini" -> if (miniMounted) rect.alpha * miniPaintOpacity() else 0f
@@ -2571,7 +2593,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             dockStyle=dockStyle,
                             embedded=guiyuDock,
                             action=actions)
-                        "stage" -> if(stageShownActive) Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress,handoffAlpha=guiyuDock)).graphicsLayer { translationY=if(nativeDetour)height*density.density*detourOffset.value else 0f }){ChromeStagePlayer(surface,clocks[id],stageBackdrop,interactivePlacement,actions)}
+                        "stage" -> if(stageShownActive) Box(Modifier.fillMaxSize().zIndex(2.6f).then(if(nativeDetour)Modifier else if(webMorph!=null)Modifier.minimalSection("controls", webMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress,handoffAlpha=guiyuDock)).graphicsLayer { alpha=if(nativeDetour)stageControls(detourProgress.value) else 1f }){ChromeStagePlayer(surface,clocks[id],stageBackdrop,interactivePlacement,actions)}
                     }
                 }
             }
@@ -2670,9 +2692,12 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 },
                 modifier = Modifier.fillMaxSize().zIndex(playerZ).then(if(immersiveStyle)Modifier else if(minimalMorph!=null)Modifier.minimalPlayerContainer(minimalMorph) else Modifier.liquidPlayer(playerOrigin,playerEntry,stageExit,exitProgress)),
             ) {
+                val progress=deps.detourProgress
+                val sourceVisible by remember(progress){derivedStateOf { progress.value < .9999f }}
                 MinimalPlayerSurface(
                     runtime = minimal,
-                    active = active && focused && minimalOwns,
+                    continuity = if(deps.nativeDetour)progress else null,
+                    active = active && focused && (minimalOwns || deps.nativeDetour && sourceVisible && !stageExit.active),
                     playerStyle = playerStyle,
                     onOpenStyle = { playerStyles.open() },
                     commands = minimalCommands,
@@ -2924,6 +2949,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             )
     }
     fun destroy() {
+        stageSurfaceRequest++
+        stageDrawFence.clear()
         settingsHandoff?.cancel();settingsHandoff=null;handoffFooter=null
         settingsDrawHandoff?.cancel();settingsDrawHandoff=null
         pendingVisualShell?.second?.invoke(ShellCommitAck(false,true,"superseded"));pendingVisualShell=null
@@ -2971,7 +2998,7 @@ private class SceneRootBindings(
     val playerHost: PlayerHostPresentation,
     val queueState: io.github.huleixin.tingyu.minimal.MinimalQueue,
     val nativeDetour: Boolean,
-    val detourOffset: State<Float>,
+    val detourProgress: State<Float>,
     val stageAboveMinimal: Boolean,
     val playerReady: Boolean,
     val minimalBase: Boolean,
@@ -3269,9 +3296,8 @@ private fun StageWebLayerSurface(
     playerEntry: State<Float>,
     stageExit: NativeStageExit,
     exitProgress: State<Float>,
-    heightDp: Float,
-    densityScale: Float,
-    detourOffset: State<Float>,
+    warming: Boolean,
+    detourProgress: State<Float>,
 ) {
     val containerZ = when {
         brandActive -> 100f
@@ -3299,14 +3325,11 @@ private fun StageWebLayerSurface(
                 )
                 .then(
                     when {
-                        nativeDetour -> Modifier.graphicsLayer { alpha = if (webStagePixelsVisible) 1f else 0f }
+                        nativeDetour -> Modifier.revealStage(detourProgress,warming,webStagePixelsVisible)
                         stageDirectMorph -> Modifier.minimalStageCanvas(webMorph, webStagePixelsVisible)
                         else -> Modifier.liquidPlayer(playerOrigin, playerEntry, stageExit, exitProgress, webStagePixelsVisible)
                     }
-                )
-                .graphicsLayer {
-                    translationY = if (nativeDetour && !webOverlay) heightDp * densityScale * detourOffset.value else 0f
-                },
+                ),
         )
         if (brandActive) {
             BrandLaunchSurface(palette = palette, reduced = brandReduced)

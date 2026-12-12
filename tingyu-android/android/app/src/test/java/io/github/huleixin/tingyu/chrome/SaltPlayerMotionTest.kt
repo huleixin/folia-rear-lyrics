@@ -104,7 +104,7 @@ class SaltPlayerMotionTest {
         val detour=mutableStateOf(false);lateinit var value:State<Float>
         compose.mainClock.autoAdvance=false
         compose.setContent { value=rememberPlayerDetourProgress(true,detour.value,false);Box{} }
-        assertEquals(1f,value.value,0f)
+        assertEquals(0f,value.value,0f)
         compose.runOnIdle{detour.value=true}
         compose.mainClock.advanceTimeBy(160);compose.waitForIdle()
         assertTrue(value.value in .01f.. .99f)
@@ -113,7 +113,7 @@ class SaltPlayerMotionTest {
         compose.mainClock.advanceTimeByFrame();compose.waitForIdle()
         assertTrue(kotlin.math.abs(value.value-visible)<.1f)
         compose.mainClock.advanceTimeBy(500);compose.waitForIdle()
-        assertEquals(1f,value.value,.001f)
+        assertEquals(0f,value.value,.001f)
     }
     @Test fun onlyTheCurrentReversalCanSendACompletionAcknowledgment() {
         val detour=mutableStateOf(false);val token=mutableStateOf(0L);val acknowledgments=mutableListOf<Pair<Boolean,Long>>()
@@ -133,9 +133,9 @@ class SaltPlayerMotionTest {
         compose.mainClock.advanceTimeBy(80)
         compose.runOnIdle{reduced.value=true}
         compose.mainClock.advanceTimeBy(32);compose.waitForIdle()
-        assertEquals(0f,value.value,.001f)
+        assertEquals(1f,value.value,.001f)
         compose.runOnIdle{detour.value=false}
         repeat(12) { compose.mainClock.advanceTimeByFrame();compose.waitForIdle() }
-        assertEquals(1f,value.value,.001f)
+        assertEquals(0f,value.value,.001f)
     }
 }

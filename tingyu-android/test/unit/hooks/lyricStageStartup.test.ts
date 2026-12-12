@@ -56,3 +56,18 @@ it('the readiness sentinel stays suspended until the lazy renderer commits',asyn
         expect(host.textContent).toBe('real scene');act(()=>frame?.(0));expect(ready).toHaveBeenCalledOnce();
     } finally {vi.unstubAllGlobals()}
 });
+
+it('retiring a layout drops both success and failure from the previous draw fence',async()=>{
+    const finish:Array<(value:unknown)=>void>=[];
+    prepare.mockImplementation(()=>new Promise(resolve=>finish.push(resolve)));
+    act(()=>{store.getState().openStage();root.render(h(Probe))});
+    const request=store.getState().stageTransitionId;
+    act(()=>callback?.());
+    act(()=>{window.dispatchEvent(new Event('resize'))});
+    act(()=>callback?.());
+    expect(finish).toHaveLength(2);
+    await act(async()=>finish[0]({accepted:true,request}));
+    expect(store.getState().preparingStage).toBe(true);
+    await act(async()=>finish[1]({accepted:true,request}));
+    expect(store.getState().stageReady).toBe(true);
+});

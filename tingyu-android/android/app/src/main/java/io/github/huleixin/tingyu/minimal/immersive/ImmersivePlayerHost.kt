@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import io.github.huleixin.tingyu.chrome.detourSource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalDensity
@@ -51,6 +52,7 @@ internal fun ImmersivePlayerHost(
     onShowQuality: () -> Unit,
     modifier: Modifier = Modifier,
     preview: Boolean = false,
+    continuity: androidx.compose.runtime.State<Float>? = null,
     initialPage: MeloXNowPlayingPage = MeloXNowPlayingPage.Artwork,
     safeTop: Float = 0f,
     queueCommands: MinimalPlayerCommands = commands,
@@ -96,7 +98,7 @@ internal fun ImmersivePlayerHost(
             .putLong("immersive_visible_since", System.currentTimeMillis()).apply()
         onDispose { if (!preview) prefs.edit().putBoolean("immersive_visible", false).apply() }
     }
-    SideEffect { if (!preview) MeloXAppVisibility.isForeground = foreground && active && !snapshot.controls.detour }
+    SideEffect { if (!preview) MeloXAppVisibility.isForeground = foreground && active }
     DisposableEffect(Unit) {
         onDispose {
             if (!preview) MeloXUiMotionRuntime.orientationTransition = false
@@ -104,7 +106,7 @@ internal fun ImmersivePlayerHost(
             if (!preview) MeloXUiMotionRuntime.shellTransition = false
         }
     }
-    BackHandler(enabled = active && !preview) { if (page != MeloXNowPlayingPage.Artwork) select(page) else onCollapse() }
+    BackHandler(enabled = active && !preview && !snapshot.controls.detour) { if (page != MeloXNowPlayingPage.Artwork) select(page) else onCollapse() }
     val backdrop = rememberLayerBackdrop()
     val anchor = LocalPlayerArtworkAnchor.current
     val outer = LocalImmersiveMorph.current
@@ -212,7 +214,7 @@ internal fun ImmersivePlayerHost(
                         }
                         CompositionLocalProvider(LocalMeloXPlayerControlsEnabled provides
                             (active && foreground && !preview && !shellTransitioning.value)) {
-                            Box(Modifier.fillMaxSize().immersiveSceneReveal(outer)) {
+                            Box(Modifier.fillMaxSize().detourSource(continuity).immersiveSceneReveal(outer)) {
                                 MeloXIOSNowPlayingScene(state, page, sourcePage, onCollapse, ::select,
                                     onShowActions, onShowQuality, grabberDragModifier = grabber,
                                     // Keep the lyric renderer active through the pull; its own
@@ -228,7 +230,7 @@ internal fun ImmersivePlayerHost(
                         gesturesEnabled = foreground && active && !shellTransitioning.value,
                         orientTransition = orient, columnCenterProgress = { center.value },
                         playerMotion = outer,
-                        movingArtwork = Modifier.immersiveMovingCover(anchor, outer),
+                        movingArtwork = Modifier.detourSource(continuity).immersiveMovingCover(anchor, outer),
                         onArtworkPositioned = anchor::artwork)
                 }
             }
