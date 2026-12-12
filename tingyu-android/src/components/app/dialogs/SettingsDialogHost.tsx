@@ -39,6 +39,7 @@ export default function SettingsDialogHost(props: React.ComponentProps<typeof Se
     const ResolvedSettingsModal = peekSettingsModule()?.default ?? SettingsModal;
     if (props.initialSubview === 'lxSources') return <LxSourceDialog isDaylight={false}/>;
     if (props.initialSubview === 'accounts') {
+        if (NATIVE_FIRST) return <PlatformAccountsPage onClose={props.onClose}/>;
         const parent = accountsParent;
         let underlay: React.ReactNode = null;
         if (parent?.initialSubview === 'discovery') {

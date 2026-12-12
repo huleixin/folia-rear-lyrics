@@ -1048,7 +1048,12 @@ private fun TySettingItemView(
         "sourceOrder" -> DiscoverySourceOrder(theme, node, onAction)
         "moduleOrder" -> DiscoveryModuleOrder(theme, node, onAction)
         "preview" -> SettingsPreview(node, onAction)
-        "image" -> SettingsImage(node)
+        "image" -> if (node.inputType == "qr") AccountQr(node) else SettingsImage(node)
+        "action" -> when (node.inputType) {
+            "provider" -> ProviderRow(theme, node, onAction)
+            "fnmusic-server" -> ServerConnection(theme, node, onAction)
+            else -> DefaultSettingsAction(theme, node, onAction)
+        }
         "note" -> Text(
             node.title.ifEmpty { node.hint },
             color = if (node.value == "error") theme.danger else theme.muted,
@@ -1056,10 +1061,15 @@ private fun TySettingItemView(
             lineHeight = 16.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
         )
-        else -> if (node.inputType == "choice") SettingsChoice(theme, node.title, node.detail == "✓", !node.disabled) {
+        else -> DefaultSettingsAction(theme, node, onAction)
+    }
+}
+
+@Composable
+private fun DefaultSettingsAction(theme: TyPanelTheme, node: TySettingNode, onAction: PageAction) {
+        if (node.inputType == "choice") SettingsChoice(theme, node.title, node.detail == "✓", !node.disabled) {
             onAction(TySettingEvent.action(node.action), "", 0.0)
         } else SettingsAction(
             theme, node.title, node.hint, node.detail, node.icon, !node.disabled, node.value == "danger",
         ) { onAction(TySettingEvent.action(node.action), "", 0.0) }
-    }
 }

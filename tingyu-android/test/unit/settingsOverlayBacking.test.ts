@@ -16,7 +16,7 @@ describe('resolveSettingsOverlayBacking & nested settings back stack', () => {
         });
     });
 
-    it('keeps settings:document:discovery underneath accounts when entered from DiscoverySettingsPage (never appearance)', () => {
+    it('owns accounts and restores the exact discovery parent', () => {
         const store = useSettingsModalStore.getState();
         store.openSettingsFromIndex('discovery');
         expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState)).toEqual({
@@ -32,7 +32,7 @@ describe('resolveSettingsOverlayBacking & nested settings back stack', () => {
         expect(backing).toEqual({
             settingsOwnsRoute: true,
             settingsIndex: false,
-            pageTarget: 'settings:document:discovery',
+            pageTarget: 'settings:document:accounts',
         });
         expect(backing.pageTarget).not.toContain('appearance');
 
@@ -44,22 +44,22 @@ describe('resolveSettingsOverlayBacking & nested settings back stack', () => {
         expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState).pageTarget).toBe('settings:index');
     });
 
-    it('keeps settings:index underneath accounts when entered directly from Settings Index', () => {
+    it('uses the same native accounts route from the index', () => {
         const store = useSettingsModalStore.getState();
         store.openSettingsFromIndex('accounts');
         const backing = resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState);
         expect(backing).toEqual({
             settingsOwnsRoute: true,
-            settingsIndex: true,
-            pageTarget: 'settings:index',
+            settingsIndex: false,
+            pageTarget: 'settings:document:accounts',
         });
     });
 
-    it('preserves underlying home/library/search route when accounts is opened directly from a browsing page', () => {
+    it('opens the native route directly from library and keeps its tab', () => {
         const store = useSettingsModalStore.getState();
         store.openSettings('options', 'accounts');
         const backing = resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState);
-        expect(backing.settingsOwnsRoute).toBe(false);
+        expect(backing.settingsOwnsRoute).toBe(true);
 
         const shell = nativeShellRoute({
             settingsOpen: backing.settingsOwnsRoute,
@@ -69,7 +69,7 @@ describe('resolveSettingsOverlayBacking & nested settings back stack', () => {
             view: 'home',
             libraryPage: 'library',
         });
-        expect(shell).toEqual({ route: 'home', selectedTab: 1 });
+        expect(shell).toEqual({ route: 'settings', selectedTab: 1 });
     });
 
     it('returns directly from integration subview back to discovery without passing through appearance', () => {

@@ -158,19 +158,20 @@ describe('Android settings catalogue', () => {
         store.closeSettings();
     });
 
-    it('keeps the category or search result underneath the account overlay and restores it on back', () => {
+    it('pushes accounts above the category or search result and restores it on back', () => {
         const store = useSettingsModalStore.getState();
         store.openSettings('options');
         store.pushSettingsDestination({initialSubview:'general', catalogCategory:'sources-library', catalogScopes:['accountsQuick']});
         const category = resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState);
         store.pushSettingsDestination({initialSubview:'accounts'});
-        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState)).toEqual(category);
+        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState).pageTarget).toBe('settings:document:accounts');
         store.returnSettingsToIndex();
+        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState)).toEqual(category);
         expect(useSettingsModalStore.getState().settingsModalState.catalogCategory).toBe('sources-library');
         store.pushSettingsDestination({catalogPage:'search'});
         store.setSettingsCatalogQuery('account');
         store.pushSettingsDestination({initialSubview:'accounts'});
-        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState).pageTarget).toBe('settings:catalog:search');
+        expect(resolveSettingsOverlayBacking(useSettingsModalStore.getState().settingsModalState).pageTarget).toBe('settings:document:accounts');
         store.returnSettingsToIndex();
         expect(useSettingsModalStore.getState().settingsModalState).toMatchObject({catalogPage:'search',catalogQuery:'account'});
         store.closeSettings();

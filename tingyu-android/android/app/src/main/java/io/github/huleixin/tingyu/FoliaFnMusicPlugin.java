@@ -462,6 +462,10 @@ public class FoliaFnMusicPlugin extends Plugin {
     }
 
     private void fail(PluginCall call, String code, String message) {
+        call.resolve(failure(code, message));
+    }
+
+    private JSObject failure(String code, String message) {
         JSObject out = new JSObject();
         out.put("ok", false);
         out.put("status", 0);
@@ -469,7 +473,74 @@ public class FoliaFnMusicPlugin extends Plugin {
         failure.put("code", code);
         failure.put("message", message);
         out.put("error", failure);
-        call.resolve(out);
+        return out;
+    }
+
+    // Called on Dispatchers.IO by the native server dialog. Only a result code leaves it.
+    public String connectServer(String address, String user, String secret) {
+        try {
+            JSObject params = new JSObject();
+            params.put("base", address);
+            params.put("username", user);
+            params.put("password", secret);
+            JSObject response = login(params);
+            if (response.optBoolean("ok", false)) return "ok";
+            JSONObject error = response.optJSONObject("error");
+            return error == null ? "network" : error.optString("code", "network");
+        } catch (Exception ignored) {
+            return "network";
+        }
+    }
+
+    private JSObject login(JSObject params) throws Exception {
+        String rawBase = params.getString("base", "");
+        String username = params.getString("username", "");
+        String password = params.getString("password", "");
+        if (rawBase.isEmpty() || username.isEmpty() || password.isEmpty()) {
+            return failure("invalid-params", "登录缺少服务器地址 / 账号 / 密码");
+        }
+        JSONObject body = new JSONObject();
+        body.put("username", username);
+        body.put("password", sha256Hex(password));
+        body.put("deviceId", deviceId());
+        JSObject result = null;
+        String base = null;
+        for (String candidate : resolveServerCandidates(rawBase)) {
+            String normalized = normalizeBase(candidate);
+            if (normalized == null) continue;
+            base = normalized;
+            result = perform(normalized, "POST", "/music/api/v1/user/password-login", null, body, null);
+            if (Boolean.TRUE.equals(result.getBool("ok"))) break;
+            Object failure = result.opt("error");
+            String code = failure instanceof JSObject ? ((JSObject) failure).optString("code", "") : "";
+            boolean answered = !code.isEmpty() && !"network".equals(code) && !"invalid-response".equals(code);
+            if (answered) break;
+        }
+        if (result == null || base == null) {
+            return failure("invalid-base", "服务器地址无效");
+        }
+        if (!Boolean.TRUE.equals(result.getBool("ok"))) {
+            return result;
+        }
+        Object rawData = result.opt("data");
+        JSONObject data = rawData instanceof JSONObject ? (JSONObject) rawData : null;
+        String token = data == null ? "" : data.optString("userToken", "");
+        JSONObject user = data == null ? null : data.optJSONObject("user");
+        if (token.isEmpty() || user == null) {
+            return failure("invalid-response", "登录响应缺少 userToken 或 user");
+        }
+        String userId = user.optString("guid", user.optString("id", user.optString("uid", "")));
+        String nickname = user.optString("name", user.optString("nickname", user.optString("username", "")));
+        putSecureBatch(base, username, token, userId, nickname);
+        ensureProxy();
+        JSObject answer = new JSObject();
+        answer.put("ok", true);
+        answer.put("status", 200);
+        JSObject payload = new JSObject();
+        payload.put("user", user);
+        payload.put("proxyBase", proxyBase());
+        answer.put("data", payload);
+        return answer;
     }
 
     @PluginMethod
@@ -490,59 +561,7 @@ public class FoliaFnMusicPlugin extends Plugin {
                         return;
                     }
                     case "login": {
-                        String rawBase = params.getString("base", "");
-                        String username = params.getString("username", "");
-                        String password = params.getString("password", "");
-                        if (rawBase.isEmpty() || username.isEmpty() || password.isEmpty()) {
-                            fail(call, "invalid-params", "登录缺少服务器地址 / 账号 / 密码");
-                            return;
-                        }
-                        JSONObject body = new JSONObject();
-                        body.put("username", username);
-                        body.put("password", sha256Hex(password));
-                        body.put("deviceId", deviceId());
-                        JSObject result = null;
-                        String base = null;
-                        for (String candidate : resolveServerCandidates(rawBase)) {
-                            String normalized = normalizeBase(candidate);
-                            if (normalized == null) continue;
-                            base = normalized;
-                            result = perform(normalized, "POST", "/music/api/v1/user/password-login", null, body, null);
-                            if (Boolean.TRUE.equals(result.getBool("ok"))) break;
-                            Object failure = result.opt("error");
-                            String code = failure instanceof JSObject ? ((JSObject) failure).optString("code", "") : "";
-                            boolean answered = !code.isEmpty() && !"network".equals(code) && !"invalid-response".equals(code);
-                            if (answered) break;
-                        }
-                        if (result == null || base == null) {
-                            fail(call, "invalid-base", "服务器地址无效");
-                            return;
-                        }
-                        if (!Boolean.TRUE.equals(result.getBool("ok"))) {
-                            call.resolve(result);
-                            return;
-                        }
-                        Object rawData = result.opt("data");
-                        JSONObject data = rawData instanceof JSONObject ? (JSONObject) rawData : null;
-                        String token = data == null ? "" : data.optString("userToken", "");
-                        JSONObject user = data == null ? null : data.optJSONObject("user");
-                        if (token.isEmpty() || user == null) {
-                            fail(call, "invalid-response", "登录响应缺少 userToken 或 user");
-                            return;
-                        }
-                        String userId = user.optString("guid", user.optString("id", user.optString("uid", "")));
-                        String nickname = user.optString("name", user.optString("nickname", user.optString("username", "")));
-                        putSecureBatch(base, username, token, userId, nickname);
-                        ensureProxy();
-                        Log.i(TAG, "login ok base=" + base + " user=" + (userId.isEmpty() ? "(none)" : "present"));
-                        JSObject answer = new JSObject();
-                        answer.put("ok", true);
-                        answer.put("status", 200);
-                        JSObject payload = new JSObject();
-                        payload.put("user", user);
-                        payload.put("proxyBase", proxyBase());
-                        answer.put("data", payload);
-                        call.resolve(answer);
+                        call.resolve(login(params));
                         return;
                     }
                     case "logout": {

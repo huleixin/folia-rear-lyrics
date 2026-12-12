@@ -54,10 +54,10 @@ export function installNativeShellRouting() {
         // Settings portals are captured into the same native document.
         // 设置弹窗本体不计入（第 12 轮）：关闭后退场动画还会把标记留在 DOM 上一两百毫秒，
         // 不排除的话路由会先发一帧 webOverlay=true 的 stage，极简页/舞台要多黑一拍才回来。
-        const accountsQrOpen = Boolean(document.querySelector('[data-native-accounts-qr-modal="true"]'));
+        const accountsQrOpen = settings.isOpen && settings.initialSubview === 'accounts' && accountQrActive;
         const perfCheckOpen = Boolean(settings.isOpen && document.querySelector('[data-native-perf-check="true"]'));
         const overlay = settings.isOpen
-            ? (settings.initialSubview==='accounts'||perfCheckOpen ? 'blocking' : 'none')
+            ? (perfCheckOpen ? 'blocking' : 'none')
             : nativeShellWebOverlay([...document.querySelectorAll<HTMLElement>('[data-folia-keyboard-window="true"]')]
                 .filter(node=>!node.closest('[data-folia-settings-overlay]')));
         const webOverlay = overlay !== 'none';
@@ -143,8 +143,15 @@ export function installNativeShellRouting() {
     const observer=new MutationObserver(records=>{if(records.some(record=>record.type==='attributes'
         ? record.target instanceof Element&&record.oldValue!==record.target.getAttribute(record.attributeName??'')
         : [...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&
-        (node.matches('[data-folia-keyboard-window],[data-native-accounts-qr-modal]')||node.querySelector('[data-folia-keyboard-window],[data-native-accounts-qr-modal]')))))scheduleNativeShellRoute()});
-    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-folia-keyboard-window','data-native-page','data-native-chrome-overlay','data-native-accounts-qr-modal']});
+        (node.matches('[data-folia-keyboard-window]')||node.querySelector('[data-folia-keyboard-window]')))))scheduleNativeShellRoute()});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-folia-keyboard-window','data-native-page','data-native-chrome-overlay']});
     window.addEventListener('resize', scheduleNativeShellRoute);
     publish();
+}
+
+let accountQrActive = false;
+export function setAccountQrActive(active: boolean) {
+    if (accountQrActive === active) return;
+    accountQrActive = active;
+    scheduleNativeShellRoute();
 }

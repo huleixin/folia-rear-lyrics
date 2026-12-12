@@ -210,5 +210,5 @@ export default function LyricsStageSettingsPage({ onClose, onToggleTransparent }
         layout: { id: lyricsStageSettingsKey, kind: 'column', style: scopedSettingsPageStyle, children: groups },
     }, (id, event) => { void handlers.get(id)?.(event.text); },
     () => handleSettingsPaneBack(destination.returnToIndex, onClose));
-    return <div ref={root} className="fixed inset-0" data-folia-settings-overlay="true" />;
+    return null;
 }

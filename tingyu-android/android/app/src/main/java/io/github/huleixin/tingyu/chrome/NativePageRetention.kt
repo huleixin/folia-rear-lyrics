@@ -9,6 +9,8 @@ internal class NativePageRetention(private val limit:Int=12) {
         pageBelongsToRoute(page,route,selected,target,packetNavigation,navigation)&&update(page)
     fun update(page:NativePage):Boolean{
         if(!nativePageReady(page))return false
+        // Never replay a retired QR/session or account identity on the next visit.
+        if (page.key == "settings:document:accounts") return true
         frames.remove(page.key);frames[page.key]=page
         while(frames.size>limit)frames.remove(frames.keys.first())
         return true

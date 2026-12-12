@@ -11,6 +11,12 @@ import { registerModalBack, runTopModalBack } from '../../../services/modalBackS
 import { OnlineProviderError, type OnlineProviderId, type ProviderLoginForm, type QrLoginMethod } from '../../../types/onlineMusic';
 import { useTranslation } from 'react-i18next';
 import { fnMusicBridgeStatus } from '../../../services/onlineMusic/fnmusic/fnmusicTransport';
+import { NATIVE_FIRST } from '../../../services/nativePages';
+import { setAccountQrActive } from '../../../services/nativeShellRouting';
+import { useNativePage } from '../../../hooks/useNativePage';
+import { dispatchSettingsSplitAction } from './settingsSplitNavigation';
+import type { PageActions } from '../../../types/nativePages';
+import type { NativeSettingsFlow, NativeSettingsFlowNode } from '../../../types/nativeSettingsDocument';
 import MobileSheet from '../../shared/MobileSheet';
 import { useLiquidReduced } from '../../shared/useLiquidReduced';
 import { TY_DURATION, TY_EASE } from '../../shared/motionTokens';
@@ -158,7 +164,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     const back = useCallback(() => {
         if (closingRef.current || closedRef.current) return;
         closingRef.current = true;
-        if (reduced) {
+        if (NATIVE_FIRST || reduced) {
             commitBack();
             return;
         }
@@ -208,6 +214,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
     useEffect(() => () => { stopActiveQr(); }, [stopActiveQr]);
 
     useEffect(() => {
+        if (NATIVE_FIRST) return;
         const unregister = registerModalBack(() => {
             back();
         });
@@ -499,6 +506,117 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             setFormBusy(false);
         }
     };
+
+    const qrActive = Boolean(qrLogin);
+    useEffect(() => {
+        if (!NATIVE_FIRST || !qrActive) return;
+        setAccountQrActive(true);
+        return () => setAccountQrActive(false);
+    }, [qrActive]);
+
+    if (NATIVE_FIRST) {
+        const actions: PageActions = {
+            back, close: onClose,
+            __splitSelect: event => { if (event.text) dispatchSettingsSplitAction(event.text); },
+        };
+        const nodes: NativeSettingsFlowNode[] = [{
+            id:'intro', kind:'note', title:'统一管理各音乐平台的登录状态，同步个人歌单、收藏及高音质播放权限。不会影响自定义音源导入。',
+        }];
+        if (notice) nodes.push({id:'notice',kind:'note',title:notice});
+        nodes.push({id:'accounts',kind:'group',title:''});
+        for (const {providerId, displayName} of providers) {
+            const display = resolveAccountDisplayState(accounts[providerId]);
+            const id = 'provider-' + providerId;
+            const brand = BRAND_STYLES[providerId];
+            nodes.push({id, kind:'action', inputType:'provider', title:omni.getProviderLabel(providerId, false),
+                hint:(providerId === 'appleMusic' ? '曲库与歌单同步 · 支持跨平台接力 · ' : '') + display.statusText,
+                detail:busyId === providerId ? '处理中' : display.buttonLabel, disabled:busyId === providerId,
+                value:brand?.bg, icon:brand?.abbr ?? displayName.slice(0,1), placeholder:display.phase});
+            actions['act:' + id] = () => {
+                if (busyId === providerId) return;
+                if (display.canManage && display.phase !== 'auth-required') setManagingId(providerId);
+                else void startProviderLogin(providerId, {forceLogin:display.phase === 'auth-required'});
+            };
+        }
+        const flow: NativeSettingsFlow = {key:'accounts',title:'音乐平台账号',nodes};
+        const panel: NativeSettingsFlowNode[] = [];
+        const button = (id:string, title:string, action:()=>void, hint?:string, danger=false) => {
+            panel.push({id,kind:'action',title,hint,value:danger?'danger':''});
+            actions['act:' + id] = action;
+        };
+        const show = (key:string, title:string, dismiss:()=>void, subtitle?:string) => {
+            flow.modal = {key,title,subtitle,nodes:panel};
+            actions.dismiss = dismiss;
+            actions.back = dismiss;
+        };
+        if (qrLogin) {
+            const qr = qrLogin;
+            const label = omni.getProviderLabel(qr.providerId,false);
+            const cancel = () => {
+                stopActiveQr();
+                setQrLogin(null);
+                if (qr.canReturnToMethods) setMethodPicker({providerId:qr.providerId,methods:qr.methods});
+            };
+            show('qr',qr.method ? label + ' · ' + qrMethodLabel(qr.method) : '登录 ' + label,
+                cancel,qrMethodPrompt(qr.providerId,qr.method));
+            if (qr.imageUrl) panel.push({id:'qr',kind:'image',inputType:'qr',value:qr.imageUrl,title:'登录二维码'});
+            panel.push({id:'status',kind:'note',title:qr.statusText,value:qr.expired?'error':''});
+            if (qr.canReturnToMethods) button('methods','更换登录方式',cancel);
+            if (qr.expired || qr.imageUrl) button('refresh','刷新二维码',() => {
+                if (!busyId) void beginQrSession(qr.providerId,qr.method,qr.methods,qr.canReturnToMethods);
+            });
+        } else if (methodPicker) {
+            const picker = methodPicker;
+            show('method','登录 ' + omni.getProviderLabel(picker.providerId,false),() => {
+                stopActiveQr(); setMethodPicker(null);
+            },'请选择登录方式');
+            for (const method of picker.methods) {
+                button('method-' + method.id,qrMethodLabel(method),() => {
+                    if (!busyId) void beginQrSession(picker.providerId,method,picker.methods,true);
+                }, qrMethodPrompt(picker.providerId,method));
+            }
+        } else if (formLogin) {
+            // The only registered server form is the user's own fnOS server. No password
+            // or secret is part of the page packet, action or saved state.
+            const {providerId, form} = formLogin;
+            show('server','登录 ' + omni.getProviderLabel(providerId,false),() => {
+                setFormLogin(null); setFormValues({}); setFormErrorKey(null);
+            },form.noteKey ? t(form.noteKey) : undefined);
+            panel.push({id:'server',kind:'action',inputType:'fnmusic-server',
+                title:form.submitLabelKey ? t(form.submitLabelKey) : '登录',
+                options:form.fields.map(field => ({value:field.key,label:field.labelKey ? t(field.labelKey) : field.label ?? field.key,
+                    subtitle:field.placeholderKey ? t(field.placeholderKey) : field.placeholder})),
+                value:formValues.base, detail:formValues.username, hint:formErrorKey ? t(formErrorKey) : undefined});
+            actions['act:server'] = event => {
+                if (event.text !== 'ok') {
+                    setFormErrorKey(form.errorKeys?.[event.text ?? ''] ?? 'login.formErrorUnknown');
+                    return;
+                }
+                setFormLogin(null); setFormValues({}); setFormErrorKey(null);
+                void refreshProviderAccount(providerId);
+            };
+        } else if (managingId) {
+            const id = managingId;
+            const account = accounts[id];
+            const display = resolveAccountDisplayState(account);
+            show('manage',omni.getProviderLabel(id,false),() => { setManagingId(null); setConfirmLogoutId(null); });
+            if (id === 'appleMusic') panel.push({id:'apple',kind:'note',title:'Apple Music 用于同步音乐资料库和歌单。播放时，听屿将自动匹配其他可用音乐来源。'});
+            if (account?.user?.avatarUrl) panel.push({id:'avatar',kind:'image',title:'账号头像',value:account.user.avatarUrl});
+            panel.push({id:'status',kind:'note',title:[account?.user?.nickname || account?.user?.id, display.statusText,
+                account?.lastUpdatedAt && '最近同步：' + new Date(account.lastUpdatedAt).toLocaleString()].filter(Boolean).join(' · ')});
+            button('validate','重新校验',() => { setManagingId(null); void refreshProviderAccount(id); },'重新验证登录状态并同步歌单收藏');
+            const reauth = () => { setManagingId(null); void startProviderLogin(id,{forceLogin:true}); };
+            button('reauth',account?.user ? '重新授权' : '重新登录',reauth);
+            if (account?.user) button('switch','切换账号',reauth);
+            if (confirmLogoutId !== id) button('logout','退出登录',() => setConfirmLogoutId(id),undefined,true);
+            else {
+                panel.push({id:'confirm',kind:'note',title:'确认退出登录并清除本机此平台的登录状态？'});
+                button('cancel','取消',() => setConfirmLogoutId(null));
+                button('confirmLogout','确认退出',() => { if (!busyId) void performLogout(id); },undefined,true);
+            }
+        }
+        return <AccountDocument flow={flow} actions={actions}/>;
+    }
 
     const formLoginSheet = formLogin ? (
         <MobileSheet
@@ -944,4 +1062,10 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
         </motion.div>,
         document.body,
     );
+}
+
+function AccountDocument({flow,actions}:{flow:NativeSettingsFlow;actions:PageActions}) {
+    useNativePage(null,'settings',true,{key:'settings:document:accounts',title:flow.title,sections:[],
+        document:{flow,areas:[],controls:[],paints:[],live:[]}},actions);
+    return null;
 }

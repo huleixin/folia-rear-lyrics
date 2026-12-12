@@ -139,7 +139,7 @@ it('keeps one search bridge over 20 player visits and does no covered layouts or
             await route('home',`search:${i}`);
             expect(bridge.update.mock.calls.at(-1)?.[0]).toMatchObject({session,navigation:`search:${i}`});
         }
-        expect(measure).toHaveBeenCalledTimes(baselineMeasures+20);
+        expect(measure).toHaveBeenCalledTimes(baselineMeasures);
         expect(bridge.update).toHaveBeenCalledTimes(21);
         expect(bridge.remove).not.toHaveBeenCalled();
     }finally{

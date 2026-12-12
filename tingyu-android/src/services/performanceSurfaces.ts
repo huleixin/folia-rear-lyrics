@@ -9,7 +9,7 @@ export const performanceSurfaceKinds = {
     'settings-index': 'compose-bridge', 'settings-other': 'compose-bridge',
     'settings-rear': 'compose-bridge', 'settings-web-preview': 'mixed',
     'settings-lyric-animation': 'mixed',
-    'platform-accounts': 'webview', 'platform-accounts-qr': 'webview', 'device-performance-check': 'webview',
+    'platform-accounts': 'compose-bridge', 'platform-accounts-qr': 'compose-bridge', 'device-performance-check': 'webview',
     'performance-center': 'compose-bridge',
     'player-minimal': 'compose', 'player-stage': 'mixed', 'mini-player': 'compose',
     'native-panel': 'compose-bridge', 'web-panel': 'webview', 'web-overlay': 'webview',

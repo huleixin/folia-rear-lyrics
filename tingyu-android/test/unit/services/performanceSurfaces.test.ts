@@ -32,8 +32,8 @@ describe('Android performance routing', () => {
             .toEqual(['settings-section-audio', 'compose-bridge']);
         expect(performanceSurface({ route:'collection', collection:'album', target:secret }))
             .toEqual(['collection-album', 'compose-bridge']);
-        expect(performanceSurface({route:'settings', accounts:true})).toEqual(['platform-accounts', 'webview']);
-        expect(performanceSurface({route:'settings', accounts:true, qr:true})).toEqual(['platform-accounts-qr', 'webview']);
+        expect(performanceSurface({route:'settings', accounts:true})).toEqual(['platform-accounts', 'compose-bridge']);
+        expect(performanceSurface({route:'settings', accounts:true, qr:true})).toEqual(['platform-accounts-qr', 'compose-bridge']);
         expect(performanceSurface({route:'stage', stage:true})).toEqual(['player-stage', 'mixed']);
     });
 });
