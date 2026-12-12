@@ -160,7 +160,7 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
 
     return (
         <div ref={stageRoot} className={`fixed inset-0 overflow-hidden bg-black${embedded ? ' z-[10000]' : ''}`} style={{ color: DEFAULT_THEME.primaryColor }}>
-            {!report&&!failed&&<VisualizerRenderer
+            {!report&&!failed&&<VisualizerRenderer sceneOwner="benchmark"
                 mode={REFERENCE_STYLE}
                 visualizerTunings={{}}
                 currentTime={currentTime}

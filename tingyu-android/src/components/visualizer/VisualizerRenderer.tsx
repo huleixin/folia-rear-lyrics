@@ -15,12 +15,13 @@ import { StageRenderBoundary, StageRenderCommit } from './StageRenderLifecycle';
 
 interface VisualizerRendererProps extends VisualizerSharedProps {
     mode: VisualizerMode;
+    sceneOwner?: import('../../services/navigationTiming').SceneIdentity['owner'];
     surfaceRequest?: number;
     onSurfaceReady?: () => void;
     onSurfaceError?: () => void;
 }
 
-const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, surfaceRequest, onSurfaceReady, onSurfaceError, ...props }) => {
+const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, sceneOwner, surfaceRequest, onSurfaceReady, onSurfaceError, ...props }) => {
     useGraphicsStageProbe(mode,props);
     useStageQualityMonitor(mode, props.isPreviewMode, props.paused || props.staticMode);
     /* eslint-disable-next-line no-warning-comments -- @AI: KEEP THIS EXACTLY AS IS */
@@ -46,7 +47,7 @@ const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, surfaceRe
               */}
             <React.Suspense fallback={null}>
                 {getVisualizerRegistryEntry(mode).render(resolvedProps)}
-                <StageRenderCommit ready={onSurfaceReady} request={surfaceRequest} />
+                <StageRenderCommit owner={sceneOwner} ready={onSurfaceReady} request={surfaceRequest} />
             </React.Suspense>
             <VisualizerHarmonyOverlay
                 currentTime={resolvedProps.currentTime}

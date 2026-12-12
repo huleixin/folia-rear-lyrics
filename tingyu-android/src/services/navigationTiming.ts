@@ -23,13 +23,17 @@ const routes: { atMs:number; surface:string }[] = [{atMs:0,surface}];
 const interactions = new Map<number, WebSample>();
 const webTotals = new Map<string,{count:number; totalMs:number; maxMs:number}>();
 const webWork: WebSample[] = [];
-type AnimationScript = {duration:number; invokerType?:string; forcedStyleAndLayoutDuration?:number; sourceCharPosition?:number};
+type AnimationScript = {sourceURL?:string;duration:number; invokerType?:string; forcedStyleAndLayoutDuration?:number; sourceCharPosition?:number};
 const animationFrames: {surface:string;atMs:number;durationMs:number;blockingMs?:number;
-    scriptMs:number;forcedLayoutMs:number;largestInvoker?:string;sourceCharPosition?:number}[] = [];
-const phases: {phase:string;surface:string;atMs:number;durationMs?:number;compareMs?:number}[] = [];
-function recordPhase(phase:string, durationMs?:number, compareMs?:number) {
+    scriptMs:number;forcedLayoutMs:number;largestInvoker?:string;sourceCharPosition?:number;bundle?:string}[] = [];
+export type SceneIdentity = {
+    owner: 'player' | 'stage-editor' | 'rear-editor' | 'theme-editor' | 'benchmark' | 'external';
+    instance: number;
+};
+const phases: {phase:string;surface:string;atMs:number;durationMs?:number;compareMs?:number;scene?:SceneIdentity}[] = [];
+function recordPhase(phase:string, durationMs?:number, compareMs?:number, scene?:SceneIdentity) {
     if (phases.length >= 128) phases.shift();
-    phases.push({phase,surface,atMs:performance.now(),durationMs,compareMs});
+    phases.push({phase,surface,atMs:performance.now(),durationMs,compareMs,scene});
 }
 let webSamplesSeen = 0;
 let webTypes: string[] = [];
@@ -41,14 +45,14 @@ function add(sample: NavigationSample) {
     if (samples.length >= 256) samples.splice(128, 1);
     samples.push(sample);
 }
-export function navigationMark(phase: string, startedAt?: number, gestureId?: number, shell?:ShellTrace) {
+export function navigationMark(phase: string, startedAt?: number, gestureId?: number, shell?:ShellTrace, scene?:SceneIdentity) {
     if (!navigationDiagnosticsEnabled()) return;
     const at = now();
     const elapsedMs = startedAt === undefined ? undefined : Math.max(0, at - startedAt);
     const startedMonotonicMs = startedAt === undefined ? undefined : startedAt - performance.timeOrigin;
     if (shell && (startedMonotonicMs === undefined || startedMonotonicMs < sessionStartedAt)) return;
     add({ phase, at, gestureId, elapsedMs });
-    if (phase.startsWith('stage:') || phase === 'page-layout-capture') recordPhase(phase,elapsedMs);
+    if (phase.startsWith('stage:') || phase === 'page-layout-capture') recordPhase(phase,elapsedMs,undefined,scene);
     if ((phase === 'shell-bridge-round-trip' || phase === 'page-bridge-round-trip') && elapsedMs !== undefined) {
         recordPerformanceWork(phase,elapsedMs,shell,startedMonotonicMs);
     }
@@ -95,6 +99,9 @@ function captureWebEntry(entry: PerformanceEntry) {
         if (animationFrames.length >= 64) animationFrames.shift();
         animationFrames.push({surface:owner,atMs,durationMs,blockingMs:frame.blockingDuration,
             scriptMs,forcedLayoutMs,sourceCharPosition:largest?.sourceCharPosition,
+            // Only record the signed app's bundled filename, never a URL or query string.
+            bundle:largest?.sourceURL?.startsWith(location.origin + '/assets/')
+                ? largest.sourceURL.match(/\/assets\/([A-Za-z0-9_.-]{1,100}\.js)$/)?.[1] : undefined,
             largestInvoker:/^(classic-script|module-script|event-listener|user-callback|resolve-promise|reject-promise)$/.test(invoker)?invoker:undefined});
         return;
     }

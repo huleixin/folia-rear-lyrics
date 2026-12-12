@@ -91,7 +91,7 @@ const ThemePreviewLayer: React.FC<{
                 }}
              data-settings-layout="column">
                 <div className="absolute inset-0" data-settings-layout="column">
-                    <VisualizerRenderer
+                    <VisualizerRenderer sceneOwner="theme-editor"
                         mode={visualizerMode}
                         visualizerTunings={visualizerTunings}
                         currentTime={currentTime}

@@ -1,17 +1,22 @@
-import { navigationMark } from '../../services/navigationTiming';
+import { navigationMark, type SceneIdentity } from '../../services/navigationTiming';
 import React, { useEffect } from 'react';
 import { afterStageDomCommit } from '../../utils/stageSurfaceFrame';
 
 // src/components/visualizer/StageRenderLifecycle.tsx
 // This sentinel commits inside the lazy scene's Suspense boundary, never in its fallback.
-export function StageRenderCommit({ ready, request }: { ready?: () => void; request?: number }) {
+let sequence = 0;
+export function StageRenderCommit({ ready, request, owner = 'player' }: {
+    ready?: () => void; request?: number; owner?: SceneIdentity['owner'];
+}) {
+    const instance = React.useRef<SceneIdentity | undefined>(undefined);
     useEffect(() => {
-        navigationMark('stage:scene-mounted');
-        return () => navigationMark('stage:scene-retired');
-    }, []);
+        const scene = instance.current = {owner, instance:++sequence};
+        navigationMark('stage:scene-mounted', undefined, undefined, undefined, scene);
+        return () => navigationMark('stage:scene-retired', undefined, undefined, undefined, scene);
+    }, [owner]);
     useEffect(() => {
         if (!ready) return;
-        navigationMark('stage:scene-commit');
+        navigationMark('stage:scene-commit', undefined, undefined, undefined, instance.current);
         return afterStageDomCommit(ready);
     }, [ready, request]);
     return null;

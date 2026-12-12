@@ -33,7 +33,7 @@ export const registeredPerformanceSurfaces = new Set([
 
 type RouteInput = {
     route: string; tab?: number; target?: string; collection?: string;
-    stage?: boolean; accounts?: boolean; qr?: boolean; perfCheck?: boolean; overlay?: string;
+    stage?: boolean; accounts?: boolean; qr?: boolean; editor?: string | null; perfCheck?: boolean; overlay?: string;
 };
 
 /** Uses app-owned route vocabulary. Raw collection IDs, text and URL data never leave the router. */
@@ -42,6 +42,9 @@ export function performanceSurface(input: RouteInput): [string, string] {
     if (input.qr) return kind('platform-accounts-qr');
     if (input.accounts) return kind('platform-accounts');
     if (input.perfCheck) return kind('device-performance-check');
+    // Unscoped editor shortcuts otherwise share the default appearance backing key.
+    if (input.route === 'settings' && input.editor === 'visualizer') return kind('settings-lyric-animation');
+    if (input.route === 'settings' && input.editor === 'themePark') return kind('settings-web-preview');
     if (input.overlay === 'sheet') return kind('web-panel');
     if (input.overlay === 'blocking') return kind('web-overlay');
     if (input.route === 'stage') return kind(input.stage ? 'player-stage' : 'player-minimal');

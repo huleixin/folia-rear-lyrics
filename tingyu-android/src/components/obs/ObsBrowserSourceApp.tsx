@@ -302,7 +302,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                 color: config.theme.primaryColor,
             }}
         >
-            <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>{surfaceActive && <VisualizerRenderer
+            <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>{surfaceActive && <VisualizerRenderer sceneOwner="external"
                 mode={displayMode}
                 visualizerTunings={config.visualizerTunings}
                 currentTime={currentTime}

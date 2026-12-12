@@ -1298,7 +1298,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                         </div>
 
                         <div ref={previewCanvas} className="absolute inset-0" data-settings-layout="column">
-                            {previewReady&&previewVisible&&(!rearScope||rearPreviewArea)&&<VisualizerRenderer key={visualizerMode}
+                            {previewReady&&previewVisible&&(!rearScope||rearPreviewArea)&&<VisualizerRenderer sceneOwner={rearScope ? 'rear-editor' : 'stage-editor'} key={visualizerMode}
                                 mode={visualizerMode}
                                 rearSafeArea={rearScope?rearPreviewArea:undefined}
                                 currentTime={currentTime}

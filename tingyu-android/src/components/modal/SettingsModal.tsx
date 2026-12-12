@@ -54,7 +54,7 @@ import RearLyricsGuide from './settings/RearLyricsGuide';
 import { useActiveLibrarySuiteId } from '../../library/app/librarySuiteChoice';
 import SettingsSidebarWide from './settings/navigation/SettingsSidebarWide';
 import { settingsAnchorSubview } from './settings/navigation/settingsAnchorModel';
-import { lyricAnimationEditorScope, settingsDocumentDestinationKey, settingsDocumentScopes } from './settings/navigation/settingsCatalogRoute';
+import { settingsDocumentDestinationKey, settingsDocumentScopes } from './settings/navigation/settingsCatalogRoute';
 import SettingsSectionHeader from './settings/SettingsSectionHeader';
 import MobilePlaybackHelp from './help/MobilePlaybackHelp';
 import { buildSettingsNavGroups, findSettingsNavItem, type SettingsSectionId } from './settings/navigation/settingsNavModel';
@@ -1511,7 +1511,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             onMouseDown={handleOverlayMouseDown}
             onClick={(event: React.MouseEvent<HTMLDivElement>) => handleBackdropClose(event, onClose)}
          data-settings-style='{"align":"center","center":true,"padding":[16,32,16,32]}' data-settings-layout="row">
-            {!(NATIVE_FIRST && showVisPlayground && documentScopes?.includes(lyricAnimationEditorScope)) && <ShellSurface
+            {/* A full-page editor already has a native parent slot. Do not also mount and
+                project the entire appearance form behind its preview. */}
+            {!(NATIVE_FIRST && isMobileSettings && (showVisPlayground || showThemePark)) && <ShellSurface
                 {...(NATIVE_FIRST ? {} : { ...panelMotion, transition: shellTransition })}
                 className={NATIVE_FIRST
                     ? 'w-full relative flex flex-col max-h-[90vh] overflow-hidden'

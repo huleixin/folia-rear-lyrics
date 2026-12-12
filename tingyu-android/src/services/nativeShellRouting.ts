@@ -66,6 +66,7 @@ export function installNativeShellRouting() {
             route==='collection'?(hasStack?`collection:${stack?.at(-1)?.type==='artist'?'artist:':''}${collectionKey(stack?.at(-1))}`:'collection:local-music'):'';
         // Navigation follows the exact store destination, even while React replaces an old editor.
         const entryKey=pageTarget;
+        const editor=settings.isOpen ? settings.initialSubview : null;
         const settingsStack=route==='settings' && !dualPane ? settingsRouteStack(settings,pageTarget) : undefined;
         const reducedMotion=readReducedMotion('uiMicroMotion');
         const playerView=usePlayerViewModeStore.getState();
@@ -85,13 +86,13 @@ export function installNativeShellRouting() {
         const minimalPage=playerView.page;
         // 「极简歌词页常亮」的开关值随 shell 包下发；页面状态由宿主自己判断。
         const {lyricsAutoRotate,minimalLyricsKeepOnEnabled:minimalLyricsKeepOn}=useAndroidLayoutSettingsStore.getState();
-        const key=JSON.stringify({route,webOverlay,webSheetOverlay,accountsQrOpen,perfCheckOpen,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate});if(key===last)return;last=key;
+        const key=JSON.stringify({route,webOverlay,webSheetOverlay,editor,accountsQrOpen,perfCheckOpen,selectedTab,pageTarget,entryKey,settingsRoot,settingsStack,reducedMotion,collectionDetail,collectionOrigin,playerSession,playerPresentation,stageVisible,stageDisplayActive,minimalPage,minimalLyricsKeepOn,lyricsAutoRotate});if(key===last)return;last=key;
         navigationMark('route-publish');
         const sent=++revision;
         const [performanceId,performanceRenderer] = performanceSurface({
             route, tab:selectedTab, target:pageTarget, collection:localMusicSubpage?'local':stack?.at(-1)?.type,
             stage:stageVisible, accounts:settings.isOpen&&settings.initialSubview==='accounts', qr:accountsQrOpen,
-            perfCheck:perfCheckOpen, overlay,
+            perfCheck:perfCheckOpen, editor, overlay,
         });
         navigationSurface(performanceId);
         const leavingStage=document.documentElement.dataset.nativeRoute==='stage'&&route!=='stage';

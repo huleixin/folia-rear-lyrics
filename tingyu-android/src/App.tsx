@@ -8,7 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from 'lucide-react';
 import { loadCachedOrFetchCover } from './services/coverCache';
-import VisualizerRenderer from './components/visualizer/VisualizerRenderer';
+import { PlayerScene } from './components/visualizer/PlayerScene';
 import CommandPalette from './components/command-palette/CommandPalette';
 import SongOperationsHost, { openSongOperations } from './components/app/SongOperationsHost';
 import AddToPlaylistHost from './components/app/AddToPlaylistHost';
@@ -188,7 +188,7 @@ import { useWallHandoffStore } from './stores/useWallHandoffStore';
 import { countRender } from './dev/renderCount';
 import { resolveSongLiked } from './utils/resolveSongLiked';
 import StageSessionEmptyState from './components/app/stage/StageSessionEmptyState';
-import { useVisualizerRendererModel } from './components/visualizer/useVisualizerRendererModel';
+
 import { useVisualizerTunings } from './components/visualizer/useVisualizerTunings';
 import { usePlaybackRuntimeRefs } from './hooks/usePlaybackRuntimeRefs';
 import { useElectronWindowChrome } from './hooks/useElectronWindowChrome';
@@ -2276,7 +2276,7 @@ export default function App() {
         controlsDisabled: isNowPlayingControlDisabled,
     });
 
-    const visualizerRendererModel = useVisualizerRendererModel({
+    const sceneInputs = {
         theme: visualizerTheme,
         subtitleTheme: visualizerSubtitleTheme,
         seed: visualizerGeometrySeed,
@@ -2286,7 +2286,7 @@ export default function App() {
         isPlayerPageTransparent,
         onLyricLineSeek: handleMonetLyricLineSeek,
         onBack: navigateBackFromPlayer,
-    });
+    };
 
     const handlePlayerPanelAlbumSelect = useCallback(async (song: SongResult, album: Album) => {
         try {
@@ -2700,7 +2700,7 @@ export default function App() {
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const mainStageActive = useMainStageActive();
-    const stageStartup = useLyricStageStartup(visualizerRendererModel.mode);
+    const stageStartup = useLyricStageStartup(visualizerMode);
     // The returning sheet still needs live pixels until the existing motion acknowledgement.
     const stageHeldForExit = playerStageTransition === 'to-minimal';
     const stageRequested = !minimalStageActive || stageHeldForExit;
@@ -2710,7 +2710,7 @@ export default function App() {
         !settingsModalState.initialVisualizerSection && settingsModalState.catalogCategory !== 'lyrics-stage';
     const nativeStagePresentation = useNativeStagePresentation(
         playerForeground && stageRequested, mainStageActive,
-        { ...visualizerRendererModel, ...stageStartup },
+        { inputs:sceneInputs, startup:stageStartup },
         playerForeground && !stageRequested ? 'minimal' : reusableSettings ? 'settings' : undefined,
     );
     const shouldMountVisualizer = mainStageActive && (PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.mounted : stageRequested && shouldMountPlayerVisualizer({
@@ -3093,7 +3093,9 @@ export default function App() {
                 onClick={handleContainerClick}
             >
                 <PlayerBottomBarLayoutContext.Provider value={currentView === 'player'}>
-                    {shouldMountVisualizer && <VisualizerRenderer {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : { ...visualizerRendererModel, ...stageStartup })} />}
+                    {shouldMountVisualizer && <PlayerScene
+                        {...(PREHIDE_COMPOSE_CHROME ? nativeStagePresentation.model : { inputs:sceneInputs, startup:stageStartup })}
+                        covered={PREHIDE_COMPOSE_CHROME && !(playerForeground && stageRequested)} />}
                 </PlayerBottomBarLayoutContext.Provider>
             </div>
 

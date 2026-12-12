@@ -37,3 +37,10 @@ describe('Android performance routing', () => {
         expect(performanceSurface({route:'stage', stage:true})).toEqual(['player-stage', 'mixed']);
     });
 });
+
+it('attributes standalone preview shortcuts independently of their appearance backing section', () => {
+    const route = {route:'settings',target:'settings:document:options:appearance:destination:%5B%5B%5D%2C%22%22%5D:'};
+    expect(performanceSurface(route)).toEqual(['settings-section-appearance','compose-bridge']);
+    expect(performanceSurface({...route,editor:'visualizer'})).toEqual(['settings-lyric-animation','mixed']);
+    expect(performanceSurface({...route,editor:'themePark'})).toEqual(['settings-web-preview','mixed']);
+});
