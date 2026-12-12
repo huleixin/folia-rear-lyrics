@@ -1,3 +1,5 @@
+import OperationPanel from '../shared/OperationPanel';
+import { PREHIDE_COMPOSE_CHROME } from '../../services/nativeChrome';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -178,7 +180,16 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
                 isPreviewMode={true}
                 isPlayerChromeHidden={true}
             />}
-            {!report && (
+            {embedded && PREHIDE_COMPOSE_CHROME && !report && <OperationPanel id="benchmark-progress"
+                panel={{title:t('perfCheck.running'),subtitle:failed?t('perfCheck.failed'):[
+                    phaseText,progress && progress.phase!=='warmup' ? t('perfCheck.trying',{
+                        step:progress.step+1,steps:progress.steps,settings:settingsLine(t,progress.settings)}) : '',
+                    t('perfCheck.keepWindow'),
+                ].filter(Boolean).join('\n'),error:failed?failureReason:undefined,
+                blocks:[{kind:'note',id:'progress',text:String(done/total)}],
+                headerAction:{id:'cancel',label:t(failed?'perfCheck.close':'perfCheck.cancel')}}}
+                onClose={close} onAction={close}/>}
+            {(!embedded || !PREHIDE_COMPOSE_CHROME) && !report && (
                 <div className="absolute left-4 z-50 flex w-[22rem] max-w-[calc(100%-2rem)] items-start gap-3 rounded-2xl bg-neutral-950 px-4 py-3 text-sm text-white shadow-xl" style={{top:'max(24px, env(safe-area-inset-top))'}}>
                     <Gauge className="mt-0.5 h-4 w-4 shrink-0 opacity-80" />
                     <div className="min-w-0 flex-1">
@@ -212,7 +223,7 @@ const PerfCheckApp: React.FC<PerfCheckAppProps> = ({ embedded = false, onClose }
                 </div>
             )}
             {report && (
-                <PerfCheckResults
+                <PerfCheckResults native={embedded && PREHIDE_COMPOSE_CHROME}
                     report={report}
                     current={initialStore.settings}
                     onPreview={()=>{}}

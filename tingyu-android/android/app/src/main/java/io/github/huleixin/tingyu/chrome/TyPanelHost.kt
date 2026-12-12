@@ -139,6 +139,10 @@ internal fun TyPanelLayer(
     modifier: Modifier = Modifier,
 ) {
     val current = host.panel
+    if(current?.id=="benchmark-progress"){
+        StageBenchmarkStatus(current,modifier){if(host.panel?.session==current.session)host.dismissFromUser()}
+        return
+    }
     // 关闭时内容要留在组合里播 200ms 退场，所以用 lastPanel 记住最后一张面板。
     // 在 LaunchedEffect 里写（而不是组合期直接写），避免"组合期改状态"引发的额外重组。
     var lastPanel by androidx.compose.runtime.remember { mutableStateOf<TyPanel?>(null) }

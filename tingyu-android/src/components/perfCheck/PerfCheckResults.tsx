@@ -1,3 +1,5 @@
+import OperationPanel from '../shared/OperationPanel';
+import { PREHIDE_COMPOSE_CHROME } from '../../services/nativeChrome';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, Gauge, X } from 'lucide-react';
@@ -24,6 +26,7 @@ const RATING_TONE: Record<PerfCheckRating, string> = {
 };
 
 interface PerfCheckResultsProps {
+    native?:boolean;
     report: PerfCheckReport;
     current: PerfCheckSettings;
     onPreview: (settings: PerfCheckSettings) => void;
@@ -31,7 +34,7 @@ interface PerfCheckResultsProps {
     onClose: () => void;
 }
 
-const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, onPreview, onApplied, onClose }) => {
+const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, onPreview, onApplied, onClose, native }) => {
     const { t } = useTranslation();
     const [selected, setSelected] = useState(report.recommended);
     const [applied, setApplied] = useState<number | null>(null);
@@ -74,6 +77,49 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
             setApplyFailed(true);
         }
     };
+
+    if(native && PREHIDE_COMPOSE_CHROME){
+        const format=(value:PerfCheckFrames)=>value.fps>0?
+            [fps(value)+' '+t('perfCheck.fpsUnit'),(1000/value.fps).toFixed(1)+' ms',
+                '卡顿 '+(value.droppedShare*100).toFixed(1)+'%',
+                details?t('perfCheck.lowFps',{low:Math.round(value.lowFps)}):''].filter(Boolean).join(' · '):'未取得有效帧样本';
+        const info=t('perfCheck.hardwareDetails',{displayHz:report.displayRefreshHz?Math.round(report.displayRefreshHz):'—',
+            rafHz:Math.round(report.rafHz),gpu:report.gpuRenderer??'WebGL2 unavailable',
+            heap:report.memory.heapMb!==null?Math.round(report.memory.heapMb)+' MB':'—'});
+        return <OperationPanel id="benchmark-results" panel={{kind:'page',title:t('perfCheck.resultTitle'),
+            subtitle:'推荐歌词渲染画质：自定义 · '+settingsText(recommended.settings)+'。结论仅适用于本次内置测试舞台。',
+            blocks:[
+                {kind:'actions',id:'choices',compact:true,items:[
+                    {id:'recommended',label:'应用推荐配置',disabled:!report.gpuAnalysis},
+                    {id:'close',label:applied===null?'保留当前设置':'完成'}]},
+                {kind:'note',id:'verdict',text:verdict.title+'\n'+verdict.body,tone:verdict.tone==='poor'?'error':'accent'},
+                {kind:'note',id:'compare',text:t('perfCheck.compareTitle')+'\n'+t('perfCheck.compareHint')},
+                {kind:'actions',id:'steps',items:report.steps.map((step,index)=>{
+                    const yours=sameSettings(step.settings,current);
+                    const mops=step.inference.beatsMs;
+                    return {id:'choose-'+index,label:settingsText(step.settings),selected:selected===index,
+                        hint:[t('perfCheck.columnPicture')+'  '+format(step.picture),
+                            t('perfCheck.columnWithAnalysis')+'  '+format(step.withAnalysis),
+                            t('perfCheck.columnCpuLoad')+'  '+(mops===null?'—':t('perfCheck.cpuIndex_'+report.cpuIndex)+' ('+mops+' M/s)')].join('\n'),
+                        badge:[t('perfCheck.rating_'+rateStep(step)),yours?t('perfCheck.yours'):index===report.recommended?t('perfCheck.recommended'):'',
+                            applied===index?t('perfCheck.applied'):''].filter(Boolean).join(' · '),
+                        secondary:!yours && applied!==index?{id:'apply-'+index,label:t('perfCheck.apply')}:undefined};
+                })},
+                {kind:'actions',id:'details',items:[{id:'toggle',label:t(details?'perfCheck.hideDetails':'perfCheck.showDetails')}]},
+                ...(details?[{kind:'note' as const,id:'info',text:info+'\n'+t('perfCheck.detailsHow',{hz:Math.round(report.refreshHz)})}]:[]),
+                ...(applyFailed?[{kind:'note' as const,id:'error',tone:'error' as const,text:t('perfCheck.applyFailed',names)}]:[]),
+            ]}} onClose={onClose} onAction={id=>{
+                if(id==='close')onClose();
+                else if(id==='toggle')setDetails(value=>!value);
+                else if(id==='recommended'&&report.gpuAnalysis)void apply(report.recommended);
+                else {
+                    const index=Number(id.split('-')[1]);
+                    if(!Number.isInteger(index)||!report.steps[index])return;
+                    if(id.startsWith('choose-'))choose(index);
+                    else if(id.startsWith('apply-'))void apply(index);
+                }
+            }}/>;
+    }
 
     const framesCell = (frames: PerfCheckFrames) => (
         <div>
