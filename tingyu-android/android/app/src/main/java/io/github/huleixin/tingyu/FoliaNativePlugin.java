@@ -128,6 +128,8 @@ public class FoliaNativePlugin extends Plugin {
     private LocalAudioServer localAudioServer;
     private boolean isAudioPickerOpen = false;
     private boolean isSaveDialogOpen = false;
+    private OwnedPlaylistExport ownedExport;
+    private String pendingOwnedJob;
     private boolean isSourcePickerOpen = false;
     private boolean isSettingsFilePickerOpen = false;
     private boolean isScanDirectoryPickerOpen = false;
@@ -138,6 +140,8 @@ public class FoliaNativePlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
+        ownedExport = new OwnedPlaylistExport(getContext().getNoBackupFilesDir());
+        getBridge().execute(() -> ownedExport.prune(System.currentTimeMillis()));
         RearLyricsCoordinator.get(getContext());
     }
 
@@ -1522,6 +1526,95 @@ public class FoliaNativePlugin extends Plugin {
         } catch (Exception error) {
             call.reject("Could not share diagnostics: " + error.getMessage(), error);
         }
+    }
+
+    @PluginMethod public void beginOwnedExport(PluginCall call) {
+        try { call.resolve(new JSObject().put("jobId", ownedExport.begin())); }
+        catch (Exception error) { call.reject("Cannot prepare playlist backup"); }
+    }
+
+    @PluginMethod public void appendOwnedExport(PluginCall call) {
+        String id = call.getString("jobId");
+        try {
+            ownedExport.append(id, call.getInt("offset", -1), call.getString("chunk"));
+            call.resolve();
+        } catch (Exception error) {
+            ownedExport.discard(id);
+            call.reject("Cannot stage playlist backup");
+        }
+    }
+
+    @PluginMethod public void discardOwnedExport(PluginCall call) {
+        ownedExport.discard(call.getString("jobId"));
+        call.resolve();
+    }
+
+    @PluginMethod public void saveOwnedExport(PluginCall call) {
+        String id = call.getString("jobId");
+        try {
+            if (call.getData().length() != 1) throw new IllegalArgumentException();
+            ownedExport.seal(id);
+        } catch (Exception error) { call.reject("Incomplete playlist backup"); return; }
+        Activity activity = getActivity();
+        if (activity == null) {
+            ownedExport.discard(id);
+            call.reject("Activity unavailable");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (isSaveDialogOpen || activity.isFinishing() || activity.isDestroyed()) {
+                ownedExport.discard(id);
+                call.reject("Save dialog unavailable");
+                return;
+            }
+            isSaveDialogOpen = true;
+            pendingOwnedJob = id;
+            try { startActivityForResult(call, OwnedPlaylistExport.picker(), "handleOwnedExport"); }
+            catch (Exception error) {
+                pendingOwnedJob = null;
+                isSaveDialogOpen = false;
+                ownedExport.discard(id);
+                call.reject("Cannot open document picker");
+            }
+        });
+    }
+
+    @Override protected android.os.Bundle saveInstanceState() {
+        android.os.Bundle state = super.saveInstanceState();
+        if (pendingOwnedJob != null) {
+            if (state == null) state = new android.os.Bundle();
+            state.putString("ownedExportJob", pendingOwnedJob);
+        }
+        return state;
+    }
+
+    @Override protected void restoreState(android.os.Bundle state) {
+        super.restoreState(state);
+        pendingOwnedJob = state.getString("ownedExportJob");
+        if (pendingOwnedJob != null) isSaveDialogOpen = true;
+    }
+
+    @ActivityCallback private void handleOwnedExport(PluginCall call, ActivityResult result) {
+        String id = pendingOwnedJob;
+        pendingOwnedJob = null;
+        if (id == null) return;
+        Uri uri = result.getResultCode() == Activity.RESULT_OK && result.getData() != null ?
+            result.getData().getData() : null;
+        ContentResolver resolver = getContext().getContentResolver();
+        getBridge().execute(() -> {
+            try {
+                if (call == null || !id.equals(call.getString("jobId"))) return;
+                if (uri == null) { call.resolve(new JSObject().put("saved", false)); return; }
+                if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) throw new SecurityException();
+                ownedExport.write(id, () -> resolver.openOutputStream(uri, "wt"));
+                call.resolve(new JSObject().put("saved", true));
+            } catch (Exception error) {
+                if (call != null) call.reject("Cannot write playlist backup");
+            } finally {
+                ownedExport.discard(id);
+                getBridge().executeOnMainThread(() -> isSaveDialogOpen = false);
+            }
+        });
     }
 
     /** Save an exported playlist through Android's document provider. */

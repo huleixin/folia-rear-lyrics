@@ -65,13 +65,43 @@ export async function playlistSourceThumbnail(file: File): Promise<Blob> {
     } finally { URL.revokeObjectURL(url); }
 }
 
+export interface OwnedExportBridge {
+    beginOwnedExport(): Promise<{ jobId: string }>;
+    appendOwnedExport(options: { jobId: string; offset: number; chunk: string }): Promise<void>;
+    saveOwnedExport(options: { jobId: string }): Promise<{ saved: boolean }>;
+    discardOwnedExport(options: { jobId: string }): Promise<void>;
+}
+
+let exporting = false;
+
+// Only saveOwnedExport waits for an Activity result. The other calls never
+// become Capacitor's restorable call. Do not split a UTF-16 surrogate pair.
+export async function stageOwnedExport(native: OwnedExportBridge, content: string): Promise<boolean> {
+    if (exporting) return false;
+    exporting = true;
+    let jobId: string | undefined;
+    try {
+        ({ jobId } = await native.beginOwnedExport());
+        for (let offset = 0; offset < content.length;) {
+            let end = Math.min(offset + 32768, content.length);
+            const last = content.charCodeAt(end - 1);
+            if (end < content.length && last >= 0xd800 && last <= 0xdbff) end--;
+            await native.appendOwnedExport({ jobId, offset, chunk: content.slice(offset, end) });
+            offset = end;
+        }
+        return (await native.saveOwnedExport({ jobId })).saved;
+    } catch (error) {
+        if (jobId) await native.discardOwnedExport({ jobId }).catch(() => undefined);
+        throw error;
+    } finally {
+        exporting = false;
+    }
+}
+
 export async function saveOwnedPlaylistBackup(content: string): Promise<boolean> {
     const filename = 'tingyu-my-playlists.json';
     const mimeType = 'application/json';
-    if (isAndroidNativeRuntime()) {
-        const native = getFoliaNative<{ saveTextFile(options: { filename: string; content: string; mimeType: string }): Promise<{ saved: boolean }> }>();
-        return (await native.saveTextFile({ filename, content, mimeType })).saved;
-    }
+    if (isAndroidNativeRuntime()) return stageOwnedExport(getFoliaNative<OwnedExportBridge>(), content);
     const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
     const link = document.createElement('a');
     link.href = url;

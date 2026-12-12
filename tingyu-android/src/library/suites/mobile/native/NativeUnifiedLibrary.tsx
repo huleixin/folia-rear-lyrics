@@ -88,6 +88,7 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
     }, [owned]);
     const [newPlaylist, setNewPlaylist] = useState(false);
     const [restoreOpen, setRestoreOpen] = useState(false);
+    const exportingOwned = React.useRef(false);
     const reportBackupFailure = () => setStatusMessage({ type: 'error', text: '歌单备份操作失败，请检查文件后重试。' });
     const [importRequest, setImportRequest] = useState<{ target: { id: string; name: string } | { name: string; description?: string; coverUrl?: string }; seeds?: PlaylistImportSource[] } | null>(null);
     const [ownedManageId, setOwnedManageId] = useState<string | null>(null);
@@ -694,9 +695,11 @@ export default function NativeUnifiedLibrary({ root, props, sources, onSources, 
             { id: 'export-owned', title: '导出我的歌单备份', subtitle: '保存歌曲来源、顺序和自定义封面', icon: <LayoutGrid size={20} />,
                 onClick: () => {
                     setManageOpen(false);
+                    if (exportingOwned.current) return;
+                    exportingOwned.current = true;
                     void exportOwnedPlaylistBackup().then(saveOwnedPlaylistBackup).then(saved => {
                         if (saved) setStatusMessage({ type: 'success', text: '歌单备份已导出' });
-                    }).catch(reportBackupFailure);
+                    }).catch(reportBackupFailure).finally(() => { exportingOwned.current = false; });
                 } },
             { id: 'restore-owned', title: '恢复我的歌单备份', subtitle: '添加备份中的歌单，保留本机已有歌单', icon: <RefreshCw size={20} />,
                 onClick: () => { setManageOpen(false); setRestoreOpen(true); } },
