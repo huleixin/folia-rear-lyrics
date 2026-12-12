@@ -1,15 +1,22 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.zIndex
 import org.json.JSONObject
 
@@ -38,6 +45,9 @@ internal class TyPanelHost {
     /** 当前面板；null = 没有面板。 */
     var panel by mutableStateOf<TyPanel?>(null)
         private set
+    var sheetPresent by mutableStateOf(false)
+    var pagePresent by mutableStateOf(false)
+    val isPresent: Boolean get() = panel != null || sheetPresent || pagePresent
 
     /** 最后一次受理的 (session, revision)，用于拒收迟到的旧包。 */
     private var session: String = ""
@@ -77,9 +87,14 @@ internal class TyPanelHost {
         return true
     }
 
-    /** 面板自身发起的关闭（遮罩/返回/关闭键）：先本地收起，再通知 JS 对齐状态。 */
+    /** A nested sheet can handle Back in place. Otherwise close locally and notify JS. */
     fun dismissFromUser() {
         val current = panel ?: return
+        if (current.id == "add-owned-playlist" && current.busy) return
+        if (current.backAction.isNotEmpty()) {
+            dispatch(TyPanelEvent.action(current.backAction), "", 0.0)
+            return
+        }
         panel = null
         onDismiss?.invoke(current.id, current.session, current.id)
     }
@@ -100,13 +115,15 @@ internal class TyPanelHost {
 
     fun clear() {
         panel = null
+        sheetPresent = false
+        pagePresent = false
         session = ""
         revision = 0L
     }
 
     fun dispatch(action: String, text: String, value: Double) {
         val current = panel ?: return
-        onAction?.invoke(current.id, current.session, current.id, action, text, value)
+        onAction?.invoke(current.id, current.session, current.navigationKey.ifEmpty { current.id }, action, text, value)
     }
 }
 
@@ -126,17 +143,47 @@ internal fun TyPanelLayer(
     // 在 LaunchedEffect 里写（而不是组合期直接写），避免"组合期改状态"引发的额外重组。
     var lastPanel by androidx.compose.runtime.remember { mutableStateOf<TyPanel?>(null) }
     androidx.compose.runtime.LaunchedEffect(current) { if (current != null) lastPanel = current }
-    val visible = current != null
-    TyPanelOverlay(visible, light, modifier, onClose = { host.dismissFromUser() }) {
-        (current ?: lastPanel)?.let { panel ->
+    // Full-screen destinations occupy the secondary-page layer. The parent page stays mounted.
+    val page = current?.takeIf { it.kind == "page" }
+    val reduced = LocalLiquidReduced.current
+    AnimatedVisibility(
+        visible = page != null,
+        modifier = modifier.zIndex(10f),
+        enter = if (reduced) EnterTransition.None else slideInHorizontally(tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)) { it / 8 } + fadeIn(tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)),
+        exit = if (reduced) ExitTransition.None else slideOutHorizontally(tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)) { it / 8 } + fadeOut(tween(TingYuMotion.MiuixNavProgrammaticMs, easing = TingYuMotion.MiuixNavProgrammaticEasing)),
+    ) {
+        DisposableEffect(host) {
+            host.pagePresent = true
+            onDispose { host.pagePresent = false }
+        }
+        (page ?: lastPanel?.takeIf { it.kind == "page" })?.let { shown ->
+            TyPanelHostView(shown, light, { action, text, value ->
+                if (host.panel?.session == shown.session && host.panel?.kind == "page") host.dispatch(action, text, value)
+            }, { if (host.panel?.session == shown.session && host.panel?.kind == "page") host.dismissFromUser() })
+        }
+    }
+    val visible = current != null && page == null
+    TyPanelOverlay(
+        visible = visible,
+        light = light,
+        modifier = modifier,
+        motionKind = (current ?: lastPanel)?.kind,
+        onClose = { host.dismissFromUser() },
+        onPresenceChanged = { host.sheetPresent = it },
+    ) {
+        (current ?: lastPanel)?.takeUnless { it.kind == "page" }?.let { panel ->
             TyPanelHostView(
                 panel = panel,
                 light = light,
                 onAction = { action, text, value ->
                     // 关闭类动作先本地收起，避免"确认删除后面板还挂在那里等网络"。
-                    if(host.panel?.session==panel.session)host.dispatch(action, text, value)
+                    val active = host.panel
+                    if (active?.session == panel.session && active.navigationKey == panel.navigationKey) host.dispatch(action, text, value)
                 },
-                onClose = { if(host.panel?.session==panel.session)host.dismissFromUser() },
+                onClose = {
+                    val active = host.panel
+                    if (active?.session == panel.session && active.navigationKey == panel.navigationKey) host.dismissFromUser()
+                },
             )
         }
     }
@@ -148,41 +195,71 @@ internal fun TyPanelOverlay(
     visible: Boolean,
     light: Boolean,
     modifier: Modifier = Modifier,
+    motionKind: String? = null,
     onClose: () -> Unit,
+    onPresenceChanged: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val reduced = LocalLiquidReduced.current
+    val focusManager = LocalFocusManager.current
+    val latestReduced by rememberUpdatedState(reduced)
+    val latestVisible by rememberUpdatedState(visible)
     val progress = androidx.compose.runtime.remember { Animatable(if (visible) 1f else 0f) }
     var keepMounted by androidx.compose.runtime.remember { mutableStateOf(visible) }
-    androidx.compose.runtime.LaunchedEffect(visible, reduced) {
+    // Miuix component-specific physics: sheet, dialog and anchored menu use different
+    // springs. Source: miuix-ui/.../layout/SheetMotion.kt, DialogMotion.kt;
+    // miuix-glass/.../glass/GlassMotion.kt @ 5acd6ec (Apache-2.0).
+    val enterSpec: AnimationSpec<Float> = when (motionKind) {
+        "dialog" -> TingYuMotion.MiuixDialogEnterSpring
+        "menu" -> TingYuMotion.MiuixPopupMorphEnterSpring
+        else -> TingYuMotion.MiuixSheetSlideSpring
+    }
+    val exitSpec: AnimationSpec<Float> = when (motionKind) {
+        "dialog" -> tween(TingYuMotion.MiuixDialogExitMs, easing = TingYuMotion.MiuixDecelerate)
+        "menu" -> TingYuMotion.MiuixPopupExitSpring
+        else -> TingYuMotion.MiuixSheetSlideSpring
+    }
+    androidx.compose.runtime.LaunchedEffect(visible, reduced, motionKind) {
         if (visible) {
             keepMounted = true
             if (reduced) {
                 progress.snapTo(1f)
             } else {
                 if (progress.value <= 0.001f) progress.snapTo(0f)
-                progress.animateTo(
-                    1f,
-                    spring(dampingRatio = TingYuMotion.PanelDamping, stiffness = TingYuMotion.PanelStiffness),
-                )
+                progress.animateTo(1f, enterSpec)
             }
         } else {
+            if (!keepMounted && progress.value <= 0.001f) return@LaunchedEffect
+            // Release text-field focus as soon as dismissal starts so the IME hides in lockstep
+            // with the sheet instead of staying anchored for the entire exit transition.
+            focusManager.clearFocus(force = true)
+            // Drop the retained hit-test/content layer once the exit is visually gone (0.5% of
+            // travel, already covered by the 120 ms body fade). The spring can keep settling
+            // its invisible tail without holding the whole panel in composition.
+            keepMounted = false
             if (reduced) {
                 progress.snapTo(0f)
             } else {
-                progress.animateTo(0f, tween(TingYuMotion.PanelExitMs, easing = TingYuMotion.StageExit))
+                progress.animateTo(0f, exitSpec)
             }
-            keepMounted = false
         }
     }
-    val progressState = androidx.compose.runtime.remember(reduced, visible) {
+    val progressState = androidx.compose.runtime.remember {
         androidx.compose.runtime.derivedStateOf {
-            if (reduced) (if (visible) 1f else 0f) else progress.value
+            if (latestReduced) (if (latestVisible) 1f else 0f) else progress.value
         }
     }
+    val mounted = visible || keepMounted || progressState.value > 0.005f
+    SideEffect { onPresenceChanged(mounted) }
     Box(modifier.fillMaxSize().zIndex(9f)) {
+        if (mounted) {
+            // Keep the hit-test layer until the body finishes its exit, even when the scrim is gone.
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+            })
+        }
         TyPanelScrim(visible = visible, light = light, onClose = onClose)
-        if (visible || keepMounted || progressState.value > 0.001f) {
+        if (mounted) {
             CompositionLocalProvider(LocalPanelProgress provides progressState) {
                 Box(Modifier.fillMaxSize().zIndex(1f)) { content() }
             }
