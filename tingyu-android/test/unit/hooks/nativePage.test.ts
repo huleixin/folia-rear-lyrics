@@ -96,7 +96,7 @@ it('republishes the same document when the native route token changes',async()=>
     expect(bridge.update.mock.calls.at(-1)![0].navigation).toBe('route:new');
     delete document.documentElement.dataset.nativeNavigation;
 });
-it('coalesces route and DOM geometry invalidations into one measurement', async () => {
+it('coalesces native route changes without measuring transient DOM geometry', async () => {
     await act(async () => root.render(h(Probe)));
     const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
     measure.mockClear();
@@ -109,7 +109,7 @@ it('coalesces route and DOM geometry invalidations into one measurement', async 
         host.removeAttribute('inert');
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     });
-    expect(measure).toHaveBeenCalledTimes(1);
+    expect(measure).not.toHaveBeenCalled();
     expect(bridge.update).toHaveBeenCalledTimes(1);
     expect(bridge.update.mock.calls[0][0]).toMatchObject({ enabled: true, navigation: 'route:coalesced' });
     delete document.documentElement.dataset.nativeNavigation;

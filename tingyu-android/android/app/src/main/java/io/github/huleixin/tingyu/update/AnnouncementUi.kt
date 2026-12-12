@@ -235,11 +235,12 @@ internal fun AnnouncementCenterPage(
     val theme = settingsFlowTheme()
     val context = LocalContext.current
     val reduced = LocalLiquidReduced.current
+    val routeDirection = io.github.huleixin.tingyu.chrome.nativeRouteDirection()
     AnimatedContent(
         targetState = state.selectedDetailItem,
         contentKey = { it?.id },
         modifier = Modifier.fillMaxSize(),
-        transitionSpec = { settingsPageTransform(targetState == null, reduced) },
+        transitionSpec = { settingsPageTransform(targetState == null, reduced, routeDirection) },
         label = "announcement-settings-detail",
     ) { detail ->
     val ownsBack = state.selectedDetailItem?.id == detail?.id

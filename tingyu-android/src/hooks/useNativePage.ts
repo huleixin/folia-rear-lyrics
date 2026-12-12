@@ -67,7 +67,7 @@ export function useNativePage(ref: RefObject<HTMLElement | null> | null, id: Nat
     // descendant layout effects; subscribe after commit so cold-start data is never missed.
     useEffect(() => {
         const node = ref?.current;
-        const nativeViewport = NATIVE_FIRST && (id === 'settings' || id === 'search');
+        const nativeViewport = NATIVE_FIRST;
         if ((!node && !nativeViewport) || !active) return;
         if(NATIVE_FIRST && node)node.dataset.nativePage='true';
         const session = crypto.randomUUID(), generation = newChromeGeneration();
@@ -122,19 +122,15 @@ export function useNativePage(ref: RefObject<HTMLElement | null> | null, id: Nat
                 ? (document.querySelector('[data-folia-player-presentation]')?.getAttribute('data-folia-player-presentation') ?? '')
                 : '';
             if (presentation === 'minimal') return;
-            // Compose owns the whole settings/search window and resolves insets after resize.
+            // The Compose host owns page bounds and resolves window insets after resize.
             // Older native clients still require positive viewport dimensions in the envelope.
             const rect = nativeViewport ? {left:0,top:0,width:innerWidth,height:innerHeight} : node!.getBoundingClientRect();
             const style = nativeViewport ? undefined : getComputedStyle(node!);
-            // CSS can still be hiding the home host when the shell has already returned.
-            // The next measurable frame resumes the same session; never publish player geometry.
-            if (NATIVE_FIRST && id === 'collection' &&
-                (style?.visibility === 'hidden' || rect.width === 0 || rect.height === 0)) return;
-            const padLibrary = NATIVE_FIRST && id === 'home' && current.model.key.startsWith('library:')
-                && window.matchMedia('(min-width:840px) and (min-height:480px) and (orientation:landscape)').matches
-                && document.documentElement.dataset.nativeRoute === 'collection';
-            const enabled = current.active && isMainStageActive() && (NATIVE_FIRST&&id==='collection'||padLibrary||nativeViewport||!node?.closest('[inert]'))
-                && (padLibrary||style?.visibility !== 'hidden'||node?.dataset.nativeDocumentRoot==='true'||(NATIVE_FIRST&&id==='settings')) && style?.display !== 'none' && rect.width > 0 && rect.height > 0;
+            // Never derive a native detail's visibility from the outgoing browser tree.
+            // The host checks the shell navigation stamp, including split-pane library ownership.
+            const enabled = current.active && isMainStageActive() && (nativeViewport ||
+                (!node?.closest('[inert]') && style?.visibility !== 'hidden' && style?.display !== 'none')) &&
+                rect.width > 0 && rect.height > 0;
             const rootStyle = document.documentElement.style;
             const inlineTop = rootStyle.getPropertyValue('--folia-main-inset-top');
             const inlineBottom = rootStyle.getPropertyValue('--folia-main-inset-bottom');

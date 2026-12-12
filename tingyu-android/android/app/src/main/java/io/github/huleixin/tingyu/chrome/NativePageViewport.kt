@@ -6,9 +6,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 // Physical pixels from the host, converted only inside each page's CSS density.
 internal val LocalNativePageBottomPx = staticCompositionLocalOf { 0f }
 
-/** Semantic settings have no browser geometry: retained and live pages use the same native window. */
+internal fun usesHostViewport(id: String) = id == "settings" || id == "home" || id == "collection" || id == "search"
+
+/** Native panels own their insets and split layout. Never replay the old orientation's DOM bounds. */
 internal fun NativePage.settingsViewport(width: Float, height: Float, top: Float, bottom: Float): NativePage =
-    if (id != "settings") this else copy(
+    if (width <= 0f || height <= 0f || !usesHostViewport(id)) this else copy(
         rect = ChromeRect(0f, 0f, width, height, 1f), viewport = width, safeTop = top, safeBottom = bottom,
     )
 

@@ -26,6 +26,14 @@ class NativePageViewportTest {
         assertEquals(480f,nativePageHeightPx("settings",true,700f,20f,500f),0f)
         assertEquals(852f,nativePageHeightPx("settings",true,500f,0f,852f),0f)
     }
+    @Test fun nativePagesUseWindowBoundsAfterRotationEvenForStalePackets() {
+        for (id in listOf("home", "search", "collection", "settings")) {
+            val stale = NativePage.parse(org.json.JSONObject("""{"id":"$id","session":"layout","width":390,"height":720,"top":42,"left":5,"viewportWidth":393,"model":{"key":"$id:test","sections":[]}}"""))
+            val next = stale.settingsViewport(852f,393f,14f,20f)
+            assertEquals(ChromeRect(0f,0f,852f,393f,1f),next.rect)
+            assertEquals(20f,next.safeBottom,0f)
+        }
+    }
     @Test fun settingsIgnoreHiddenFormOffsetsAndLateWebInsetsAtEveryDepth() {
         for (key in listOf("settings:index","settings:document:options:playback:false", "settings:rear:control", "settings:native:desktop")) {
             val page = NativePage.parse(org.json.JSONObject("""{"id":"settings","session":"settings-geometry","width":300,"height":500,"top":48,"left":12,"viewportWidth":393,"safeTop":0,"safeBottom":0,"model":{"key":"$key","sections":[]}}"""))

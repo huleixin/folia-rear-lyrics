@@ -156,10 +156,11 @@ internal fun BluetoothLyricsSettingsSheet(
     }
 
     Box(Modifier.fillMaxSize()) {
+        val routeDirection = nativeRouteDirection()
         AnimatedContent(
             targetState = page,
             modifier = Modifier.fillMaxSize(),
-            transitionSpec = { settingsPageTransform(targetState == CarLyricsPage.Main, reduced) },
+            transitionSpec = { settingsPageTransform(targetState == CarLyricsPage.Main, reduced, routeDirection) },
             label = "car-lyrics-pages",
         ) { current ->
         SettingsFullScreenFrame(

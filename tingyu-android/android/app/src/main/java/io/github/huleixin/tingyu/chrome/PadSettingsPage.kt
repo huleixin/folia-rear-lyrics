@@ -77,11 +77,12 @@ internal fun PadSettingsDetail(
     val back = LocalSettingsNavigationBack.current
     val reduced = LocalLiquidReduced.current
     val states = rememberSaveableStateHolder()
+    val routeDirection = nativeRouteDirection()
     AnimatedContent(
         targetState = page to lyricsMode,
         modifier = modifier.fillMaxSize().clipToBounds(),
         contentKey = { (detailPage, mode) -> settingsDetailKey(detailPage.key, mode) },
-        transitionSpec = { settingsPageTransform(back, reduced).using(null) },
+        transitionSpec = { settingsPageTransform(back, reduced, routeDirection).using(null) },
         label = "pad-settings-detail",
     ) { (detailPage, mode) ->
         states.SaveableStateProvider(settingsDetailKey(detailPage.key, mode)) {

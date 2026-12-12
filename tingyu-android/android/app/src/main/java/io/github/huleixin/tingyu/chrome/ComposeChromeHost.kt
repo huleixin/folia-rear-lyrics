@@ -1974,6 +1974,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 androidx.compose.animation.SharedTransitionLayout {
                 val sharedScope=this
                 val splitSettingsKey = PadWindow(width, height).settingsDualPane
+                val routeDirection = nativeRouteDirection()
                 routeTransition.AnimatedContent(modifier=Modifier.fillMaxSize().zIndex(1f)
                     .then(if (settingsInTransition) Modifier.clipToBounds() else Modifier),
                     contentKey={candidate->
@@ -2007,17 +2008,6 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         val exitScale=scaleOut(TingYuMotion.StandardSpring, targetScale=.992f)
                         val enterFade=fadeIn(tween(TingYuMotion.MediumMs, easing=ease))
                         val exitFade=fadeOut(tween(TingYuMotion.MediumMs, easing=ease))
-                        // Miuix MiuixDefault page clock: 500 ms NavSettleEasing, entering
-                        // page full-width, covered page 25% parallax + alpha .9.
-                        // No extra scale: the reference geometry has none for this preset.
-                        val pageSlide=tween<androidx.compose.ui.unit.IntOffset>(
-                            TingYuMotion.MiuixNavProgrammaticMs,
-                            easing=TingYuMotion.MiuixNavProgrammaticEasing,
-                        )
-                        val pageFade=tween<Float>(
-                            TingYuMotion.MiuixNavProgrammaticMs,
-                            easing=TingYuMotion.MiuixNavProgrammaticEasing,
-                        )
                         val back = NativeSettingsDestination.returning(from,to,backwards)
                         val opaqueSettingsEntry=from=="stage"&&to.startsWith("settings:")&&(stageVisible||settingsDrawHandoff!=null)
                         val minimalSettingsReturn=returningFromSettings&&playerPresentation=="minimal"&&!stageVisible
@@ -2043,8 +2033,8 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             NativeMotionKind.NONE->EnterTransition.None togetherWith ExitTransition.None
                             NativeMotionKind.STAGE->fadeIn(tween(TingYuMotion.PageFadeMs,easing=ease)) togetherWith fadeOut(tween(if(to=="stage")1 else TingYuMotion.PageExitFadeMs,delayMillis=if(to=="stage")520 else 0,easing=ease))
                             NativeMotionKind.TAB->(slideInHorizontally(tabPosition){tabTravel}+enterFade+enterScale) togetherWith (slideOutHorizontally(tabPosition){-tabTravel}+exitFade+exitScale)
-                            NativeMotionKind.PUSH->(slideInHorizontally(pageSlide){it}) togetherWith (slideOutHorizontally(pageSlide){-it/4}+fadeOut(pageFade,targetAlpha=.9f))
-                            NativeMotionKind.POP->((slideInHorizontally(pageSlide){-it/4}+fadeIn(pageFade,initialAlpha=.9f)) togetherWith (slideOutHorizontally(pageSlide){it})).apply{targetContentZIndex=-1f}
+                            NativeMotionKind.PUSH, NativeMotionKind.POP ->
+                                settingsPageTransform(kind == NativeMotionKind.POP, motionReduced, routeDirection)
                         }).using(null)
                     }) routeContent@ { slot ->
                 val outer = slot?.let { settingsMotion.latestPageFor(it) }
@@ -2126,7 +2116,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         while(savedPageKeys.size>12){val oldest=savedPageKeys.first();savedPageKeys.remove(oldest);savedPages.removeState(oldest)}
                         onDispose{}
                     }
-                    val density=LocalDensity.current;val scale=if(shown.id=="settings")density.density else web.width/shown.viewport
+                    val density=LocalDensity.current;val scale=if(usesHostViewport(shown.id))density.density else web.width/shown.viewport
                     if(scale.isFinite()&&scale>0) savedPages.SaveableStateProvider(shownRoute) {
                         val pageTopPx=shown.rect.top*scale
                         val pageHeightPx=nativePageHeightPx(shown.id,shown.document!=null,shown.rect.height*scale,pageTopPx,rootPx)

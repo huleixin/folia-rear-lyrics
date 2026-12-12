@@ -86,6 +86,7 @@ internal class SettingsLayers(
             currentCoroutineContext().ensureActive()
         } catch (cancelled: CancellationException) {
             if (current() && dragging) {
+                traceMotion("motion-settings-cancel")
                 dragging = false
                 popping = false
                 runTo(origin, interrupted = true)
@@ -95,6 +96,7 @@ internal class SettingsLayers(
         if (!current()) return
         if (parent != null && anchor != null) {
             dragging = false
+            traceMotion("motion-settings-commit")
             awaiting = parent
             val seed = if ((System.nanoTime() / 1_000_000L) - lastAt > 100L) 0f else velocity
             runTo(parent, interrupted = true, velocity = settingsReleaseVelocity(depth - parent.level, seed))
@@ -110,6 +112,7 @@ internal class SettingsLayers(
         // model or a reduced-motion override needs to reconcile the path again.
         if (old === next && !reduced) return
         if (next == null || reduced || old?.path != next.path) {
+            if (dragging) traceMotion("motion-settings-superseded")
             owner++
             dragging = false
         }
@@ -159,7 +162,10 @@ internal class SettingsLayers(
         job?.cancel()
         val end = target.level.toFloat()
         val start = depth
-        if (start == end) return rest(target)
+        if (start == end) {
+            traceMotion("motion-settings-at-endpoint")
+            return rest(target)
+        }
         job = scope.launch {
             traceMotion(when {
                 interrupted && popping -> "motion-settings-live-spring-pop"

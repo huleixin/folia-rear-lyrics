@@ -108,7 +108,10 @@ internal fun SettingsRouteMotion.navPresence(
 }
 
 /** Full-size opaque pages move in opposite directions without changing their measured bounds. */
-internal fun AnimatedContentTransitionScope<*>.settingsPageTransform(back: Boolean, reduced: Boolean): ContentTransform {
+@Composable internal fun nativeRouteDirection(): Int =
+    if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1 else 1
+
+internal fun AnimatedContentTransitionScope<*>.settingsPageTransform(back: Boolean, reduced: Boolean, direction: Int): ContentTransform {
     if (reduced) return (EnterTransition.None togetherWith ExitTransition.None).using(null)
     // Miuix MiuixDefault (miuix-nav/.../transition/NavTransitions.kt): entering page
     // full-width, covered page 25% parallax + alpha .9. The 500 ms NavSettleEasing
@@ -122,12 +125,12 @@ internal fun AnimatedContentTransitionScope<*>.settingsPageTransform(back: Boole
         easing = TingYuMotion.MiuixNavProgrammaticEasing,
     )
     return (if (back) {
-        (slideInHorizontally(slide) { -it / 4 } + fadeIn(fade, initialAlpha = .9f) togetherWith
-            slideOutHorizontally(slide) { it })
+        (slideInHorizontally(slide) { -direction * it / 4 } + fadeIn(fade, initialAlpha = .9f) togetherWith
+            slideOutHorizontally(slide) { direction * it })
             .apply { targetContentZIndex = -1f }
     } else {
-        slideInHorizontally(slide) { it } togetherWith
-            (slideOutHorizontally(slide) { -it / 4 } + fadeOut(fade, targetAlpha = .9f))
+        slideInHorizontally(slide) { direction * it } togetherWith
+            (slideOutHorizontally(slide) { -direction * it / 4 } + fadeOut(fade, targetAlpha = .9f))
     }).using(null)
 }
 
