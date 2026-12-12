@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { warmStageForm } from './stageFormModule';
 import MobileSettingsNavigation from './navigation/MobileSettingsNavigation';
 import MobileSettingsHeader from './MobileSettingsHeader';
 import { buildSettingsNavGroups, type SettingsSectionId } from './navigation/settingsNavModel';
@@ -33,6 +34,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
     const lightInterface=useInterfaceLight();
     const page=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).rearPage)??'index';
     const catalogPage=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).catalogPage);
+    useEffect(() => NATIVE_FIRST && page === 'index' && !catalogPage ? warmStageForm() : undefined, [page, catalogPage]);
     const rear=useRearSettingsController(page==='control'||page==='advanced'||Boolean(catalogPage)||!isAndroidNativeRuntime());
     const rearScopes=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).catalogScopes);
     const openPage=(next:RearSettingsPage)=>useSettingsModalStore.getState().openRearSettings(next);

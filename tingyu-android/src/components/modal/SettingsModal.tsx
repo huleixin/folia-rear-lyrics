@@ -13,7 +13,8 @@ import { DualTheme, StageStatus, StageSource, Theme, ThemeMode, type CadenzaTuni
 import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, isNavidromeEnabled, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset } from '../../services/navidromeService';
 import { fetchNavidromeServerPreset, markNavidromeConfigAsPresetIfMatching, restoreNavidromeServerPreset } from '../../services/navidromeServerPreset';
 import { NavidromeConfig, NavidromeServerProfile } from '../../types/navidrome';
-const VisPlayground = lazy(() => import('../visualizer/VisPlayground'));
+import { loadStageForm, peekStageForm } from './settings/stageFormModule';
+const LazyVisPlayground = lazy(loadStageForm);
 import FrontStageAppearancePage from './settings/FrontStageAppearancePage';
 import ThemePark from './ThemePark';
 import LyricFilterSettingsModal from './LyricFilterSettingsModal';
@@ -490,6 +491,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const settingsAnchorStore = useSettingsAnchorStore();
     const settingsAnchors = useSettingsAnchorList(settingsAnchorStore);
 
+    const VisPlayground = peekStageForm() ?? LazyVisPlayground;
     const [showVisPlayground, setShowVisPlayground] = useState(initialSubview === 'visualizer');
     const [showStageTheme, setShowStageTheme] = useState(false);
     const [showThemePark, setShowThemePark] = useState(initialSubview === 'themePark');
