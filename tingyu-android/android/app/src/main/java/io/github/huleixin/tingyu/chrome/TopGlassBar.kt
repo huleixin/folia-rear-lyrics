@@ -220,11 +220,17 @@ internal fun BoxScope.TyTopGlassContentLayer(
         }
     ) {
         // 与 NativePageView 背景同笔刷、同边界（内容层=页面根大小）→ 逐像素对齐。
-        if(paintBackground) Box(Modifier.matchParentSize().drawBehind {
-            val hole = backgroundCutout?.invoke()
-            if (hole == null) drawRect(Brush.verticalGradient(colors))
-            else clipPath(hole, ClipOp.Difference) { drawRect(Brush.verticalGradient(colors)) }
-        })
+        if (paintBackground) {
+            val background = remember(colors) { Brush.verticalGradient(colors) }
+            Box(Modifier.matchParentSize().drawWithCache {
+                // Snapshot reads invalidate the cutout on viewport/geometry changes.
+                val hole = backgroundCutout?.invoke()
+                onDrawBehind {
+                    if (hole == null) drawRect(background)
+                    else clipPath(hole, ClipOp.Difference) { drawRect(background) }
+                }
+            })
+        }
         if (ambientImage != null && ambientViewportHeight != null) {
             // 封面氛围层副本：与页面层同参数同位置（集合详情的页面级原件已移除，避免双绘）。
             Box(Modifier.fillMaxWidth()) { NativePlaylistBackdrop(ambientImage, ambientViewportHeight) }

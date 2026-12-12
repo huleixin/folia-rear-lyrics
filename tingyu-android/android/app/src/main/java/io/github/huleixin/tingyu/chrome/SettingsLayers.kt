@@ -102,6 +102,9 @@ internal class SettingsLayers(private val scope: CoroutineScope) {
 
     fun accept(next: SettingsEntry?, reduced: Boolean) {
         val old = confirmed
+        // The host also commits unrelated footer and playback changes. Only a new
+        // model or a reduced-motion override needs to reconcile the path again.
+        if (old === next && !reduced) return
         if (next == null || reduced || old?.path != next.path) {
             owner++
             dragging = false

@@ -11,7 +11,10 @@ import androidx.compose.ui.graphics.PathOperation
 // Only the background omits preview pixels; no Clear operation enters Haze's cached source.
 internal class SettingsPreviewCutouts {
     private val holes = mutableStateMapOf<String, Pair<Rect, Rect>>()
-    fun update(id: String, bounds: Rect, visible: Rect) { holes[id] = bounds to visible }
+    fun update(id: String, bounds: Rect, visible: Rect) {
+        val old = holes[id]
+        if (old == null || old.first != bounds || old.second != visible) holes[id] = bounds to visible
+    }
     fun remove(id: String) { holes.remove(id) }
 
     /** Intersect the original rounded card with a rectangular viewport, without rounding the cut edge. */

@@ -154,6 +154,7 @@ internal fun SettingsPreview(node: TySettingNode, onAction: PageAction) {
     val cutouts = LocalSettingsPreviewCutouts.current
     val lastPacket = remember(node.id) { arrayOf<String?>(null) }
     val lastVisible = remember(node.id) { arrayOf<Boolean?>(null) }
+    val lastGeometry = remember(node.id, scale) { arrayOfNulls<Rect>(2) }
     val pendingPacket = remember(node.id) { mutableStateOf<String?>(null) }
     DisposableEffect(node.id, cutouts) { onDispose { cutouts?.remove(node.id) } }
     val latestAction by rememberUpdatedState(onAction)
@@ -202,8 +203,12 @@ internal fun SettingsPreview(node: TySettingNode, onAction: PageAction) {
             val visible = liveEnabled && visibleBounds.width > 0f && visibleBounds.height > 0f
             if (visible) cutouts?.update(node.id, bounds, visibleBounds)
             else cutouts?.remove(node.id)
-            // An offscreen island needs one hide packet, not bridge traffic for every scroll pixel.
-            if (!visible && lastVisible[0] == false) return@onGloballyPositioned
+            // Skip serialization only for the same geometry and visibility.
+            // Hide/reveal and density changes still emit the first packet.
+            if (lastVisible[0] == visible && (!visible ||
+                    lastGeometry[0] == bounds && lastGeometry[1] == visibleBounds)) return@onGloballyPositioned
+            lastGeometry[0] = bounds
+            lastGeometry[1] = visibleBounds
             lastVisible[0] = visible
             val packet = JSONObject().put("x", p.x / scale).put("y", p.y / scale)
                 .put("w", coordinates.size.width / scale).put("h", height / scale)

@@ -91,6 +91,9 @@ internal fun SettingsRouteMotion.navPresence(
     reduced: Boolean,
     settingsFooterEligible: Boolean,
 ): State<Float> {
+    // Phone layers already expose the clip boundary. Do not register a
+    // parallel, unused transition animation for these slots.
+    if (!settingsFooterEligible) return fallback
     val presence = transition.animateFloat(
         transitionSpec = {
             if (!reduced && initialState?.id == "settings" && targetState?.id == "settings")
@@ -98,7 +101,7 @@ internal fun SettingsRouteMotion.navPresence(
         },
         label = "settings-nav-presence",
     ) { if (it?.key == "settings:index") 1f else 0f }
-    return if (settingsFooterEligible && transition.currentState?.id == "settings" &&
+    return if (transition.currentState?.id == "settings" &&
         transition.targetState?.id == "settings") presence else fallback
 }
 

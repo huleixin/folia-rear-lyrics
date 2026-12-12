@@ -1601,7 +1601,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 else -> nativeSettings?.page(page ?: bootPage, width, height) ?: underlayPage
             }
             val phoneSettings = routePage?.id == "settings" && !PadWindow(width, height).settingsDualPane
-            val settingsEntry = if (phoneSettings) {
+            val settingsEntry = if (phoneSettings) remember(routePage, presentedPath, nativeSettings, entitlementsParent) {
                 val path = buildList {
                     addAll(presentedPath)
                     if (nativeSettings?.kind == "entitlements") entitlementsParent?.let { add(it.key) }
@@ -2052,7 +2052,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 if(retainedPlayerDetail && playerDetailEntering && outer?.key!=pageTarget)return@routeContent
                 val stacked = slot?.id == "settings" && phoneSettings && layers.slots.isNotEmpty()
                 SettingsFrames(if (stacked) layers.slots else emptyList(), outer, splitSettingsKey) { frame, original ->
-                val shown = original?.settingsViewport(width,height,safeTop,safeBottom)
+                val shown = remember(original, width, height, safeTop, safeBottom) {
+                    original?.settingsViewport(width,height,safeTop,safeBottom)
+                }
                 // 空态也占满整屏（透明）：two states same size —— AnimatedContent 的
                 // SizeTransform 没有尺寸差可动画，首页退场就不会被缩成小卡片（拖影）。
                 if(shown==null){Box(Modifier.fillMaxSize())}
