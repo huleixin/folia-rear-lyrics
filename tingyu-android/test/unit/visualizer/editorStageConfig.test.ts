@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shareStageValues } from './editorStageConfig';
+import { shareStageValues } from '../../../src/components/visualizer/editorStageConfig';
 
 describe('editor scene updates', () => {
     it('reuses all unchanged props without mutating previous state', () => {
