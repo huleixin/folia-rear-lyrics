@@ -11,6 +11,9 @@ import {
     removeNativePanel,
 } from '../../services/nativePanels';
 import type { NativePanelBlock, NativePanelModel } from '../../types/nativePanels';
+import { Check, ChevronRight, Ellipsis } from 'lucide-react';
+import { useLucideIcons } from '../../hooks/useLucideIcons';
+import { resolveLucideIcon } from '../../services/lucideIconResolver';
 
 // src/components/shared/OperationPanel.tsx
 //
@@ -35,6 +38,7 @@ type Props = {
     panel: NativePanelModel | null;
     onAction: PanelActionHandler;
     onClose: () => void;
+    preventDismiss?: boolean;
     /** 面板身份，用于会话对账；同名面板会互相替换。 */
     id?: string;
     /** menu 形态的锚点元素（取 boundingClientRect 交给原生定位）。 */
@@ -55,7 +59,9 @@ function newPanelSession(): string {
     return `panel-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export default function OperationPanel({ panel, onAction, onClose, id = 'overlay', anchorRef }: Props) {
+export default function OperationPanel({ panel, onAction, onClose, id = 'overlay', anchorRef, preventDismiss }: Props) {
+    const [artistPicker, setArtistPicker] = useState<NativePanelModel | null>(null);
+    useEffect(() => { if (!panel) setArtistPicker(null); }, [panel]);
     // null = 还在探测；探测过一次之后就记住结论，后续面板不再等一个微任务。
     const [native, setNative] = useState<boolean | null>(() => (nativePanelsReady() ? true : null));
     const session = useRef<string>('');
@@ -64,8 +70,7 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
     const lastPushed = useRef('');
     /** 原生这一帧没接住（乱序 / 路由不匹配 / 桥报错）→ 立刻改用 DOM，绝不留白。 */
     const [rejected, setRejected] = useState(false);
-    const latest = useRef({ onAction, onClose });
-    latest.current = { onAction, onClose };
+    const latest = useRef<{ onAction: PanelActionHandler; onClose: () => void; navigationKey?: string }>({ onAction, onClose });
 
     useEffect(() => {
         if (native !== null) return;
@@ -87,31 +92,55 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
             if (disposed || event.id !== id || event.session !== session.current) return;
             const decoded = decodePanelAction(event);
             if (decoded.kind === 'dismiss') { latest.current.onClose(); return; }
+            if (latest.current.navigationKey && event.key !== latest.current.navigationKey) return;
             if (decoded.kind === 'action') latest.current.onAction(decoded.id);
             else latest.current.onAction(decoded.id, { text: decoded.text });
         }).then(value => { if (disposed) void value.remove(); else listener = value; });
         return () => { disposed = true; void listener?.remove(); };
     }, [native, id]);
 
+    const open = panel !== null;
+    const displayedPanel = artistPicker ?? panel;
+    const displayedAction: PanelActionHandler = (action, payload) => {
+        if (action === 'operation-panel-artist-back' && artistPicker) { setArtistPicker(null); return; }
+        if (action === 'artist-picker' && panel) {
+            const rows = panel.blocks.flatMap(block => block.kind === 'actions' ? block.items : [])
+                .find(item => item.id === 'artist-picker')?.choices ?? [];
+            if (rows.length > 2) setArtistPicker({ title: '选择歌手', subtitle: panel.title,
+                ...(panel.navigationKey ? { navigationKey: panel.navigationKey + ':artists', backAction: 'operation-panel-artist-back', dragHandle: true } : {}),
+                blocks: [{ kind: 'actions', id: 'artist-choices', items: rows }] });
+            return;
+        }
+        setArtistPicker(null);
+        onAction(action, payload);
+    };
+    const displayedClose = () => { if (artistPicker) setArtistPicker(null); else onClose(); };
+    latest.current = { onAction: displayedAction, navigationKey: displayedPanel?.navigationKey,
+        onClose: panel?.navigationKey ? () => { setArtistPicker(null); onClose(); } : displayedClose };
+
     const frame = useMemo(() => {
-        if (!panel) return null;
+        if (!displayedPanel) return null;
         return {
             id,
             session: session.current,
-            title: panel.title,
-            subtitle: panel.subtitle ?? '',
-            busy: panel.busy ?? false,
-            error: panel.error ?? '',
-            ...(panel.headerAction ? { headerAction: panel.headerAction } : {}),
-            kind: panel.kind ?? 'sheet',
-            heightFraction: panel.heightFraction ?? 0.86,
-            anchor: panel.kind === 'menu' ? readAnchor(anchorRef?.current) : undefined,
-            blocks: panel.blocks,
+            title: displayedPanel.title,
+            subtitle: displayedPanel.subtitle ?? '',
+            ...(displayedPanel.image ? { image: displayedPanel.image } : {}),
+            ...(displayedPanel.dragHandle ? { dragHandle: displayedPanel.dragHandle } : {}),
+            ...(displayedPanel.navigationKey ? { navigationKey: displayedPanel.navigationKey } : {}),
+            ...(displayedPanel.backAction ? { backAction: displayedPanel.backAction } : {}),
+            busy: displayedPanel.busy ?? false,
+            error: displayedPanel.error ?? '',
+            ...(displayedPanel.headerAction ? { headerAction: displayedPanel.headerAction } : {}),
+            kind: displayedPanel.kind ?? 'sheet',
+            ...(displayedPanel.selectionPage ? { selectionPage: displayedPanel.selectionPage } : {}),
+            heightFraction: displayedPanel.heightFraction ?? 0.86,
+            anchor: displayedPanel.kind === 'menu' ? readAnchor(anchorRef?.current) : undefined,
+            blocks: displayedPanel.blocks,
         };
-    }, [panel, id, anchorRef]);
+    }, [displayedPanel, id, anchorRef]);
 
     // 面板关闭时清掉"被拒"标记：下一次打开是新的机会，不能因为上一张被拒就一直画 DOM。
-    const open = panel !== null;
     useEffect(() => { if (!open) setRejected(false); }, [open]);
 
     // 内容变化就推一帧；内容不变不重复过桥（revision 在推送时才自增，
@@ -136,13 +165,14 @@ export default function OperationPanel({ panel, onAction, onClose, id = 'overlay
     // 只有"确定原生不可用"或"这一帧被拒"才画 DOM。探测期什么都不画 ——
     // 画了再撤会让用户看到一次闪动，而探测本身只占一个微任务。
     const drawDom = native === false || rejected;
-    return <AnimatePresence>{panel && drawDom ? <DomPanel key={id} panel={panel} onAction={onAction} onClose={onClose} /> : null}</AnimatePresence>;
+    return <AnimatePresence>{displayedPanel && drawDom ? <DomPanel key={id} panel={displayedPanel} onAction={displayedAction} onClose={displayedClose} preventDismiss={preventDismiss} /> : null}</AnimatePresence>;
 }
 
 /** 非原生环境的等价渲染：消费同一份 spec，产出与 .ml-sheet 一致的 DOM。 */
-function DomPanel({ panel, onAction, onClose }: { panel: NativePanelModel; onAction: PanelActionHandler; onClose: () => void }) {
+function DomPanel({ panel, onAction, onClose, preventDismiss }: { panel: NativePanelModel; onAction: PanelActionHandler; onClose: () => void; preventDismiss?: boolean }) {
     return (
-        <MobileSheet title={panel.title} onClose={onClose}>
+        <MobileSheet key={panel.navigationKey ? 'nested-sheet' : panel.title} title={panel.title} image={panel.image} onClose={onClose}
+            onBack={panel.backAction ? () => onAction(panel.backAction!) : undefined} preventDismiss={preventDismiss}>
             {panel.subtitle || panel.headerAction ? (
                 <div className="ml-sheet-subrow">
                     {panel.subtitle ? <p className="ml-sheet-hint">{panel.subtitle}</p> : <span />}
@@ -158,6 +188,7 @@ function DomPanel({ panel, onAction, onClose }: { panel: NativePanelModel; onAct
                     ) : null}
                 </div>
             ) : null}
+            {panel.selectionPage && <p className="ml-error" role="alert">无法打开原生管理页面，请关闭后重试。</p>}
             {panel.blocks.map(block => (
                 <DomBlock key={block.id} block={block} onAction={onAction} onClose={onClose} />
             ))}
@@ -179,9 +210,15 @@ function DomBlock({
     onAction: PanelActionHandler;
     onClose: () => void;
 }) {
+    useLucideIcons(block.kind === 'actions' ? block.items.flatMap(item => item.icon ? [item.icon] : [])
+        : block.kind === 'toggle' && block.icon ? [block.icon] : []);
     const [draft, setDraft] = useState(block.kind === 'input' ? block.value : '');
+    const [formValues, setFormValues] = useState<Record<string, string>>(() => (
+        block.kind === 'form' ? Object.fromEntries(block.fields.map(field => [field.id, field.value])) : {}
+    ));
     useEffect(() => {
         if (block.kind === 'input') setDraft(block.value);
+        if (block.kind === 'form' && !block.cover) setFormValues(Object.fromEntries(block.fields.map(field => [field.id, field.value])));
     }, [block]);
 
     if (block.kind === 'tabs') {
@@ -253,24 +290,44 @@ function DomBlock({
         );
     }
     if (block.kind === 'actions') {
+        const iconFor = (name?: string) => {
+            if (!name) return null;
+            const Icon = resolveLucideIcon(name);
+            return Icon ? <Icon size={22} strokeWidth={1.8} /> : null;
+        };
+        const quick = block.layout === 'quick';
         return (
             <>
+                {block.separated ? <div style={{ height: 1, background: 'var(--ty-ui-line)', margin: '6px 0' }} /> : null}
                 {block.label ? <p className="ml-sheet-hint">{block.label}</p> : null}
+                <div style={quick ? { display: 'grid', gridTemplateColumns: 'repeat(' + block.items.length + ', minmax(0, 1fr))', gap: 8 } : block.compact && block.items.length > 1 ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 7em), 1fr))', gap: 6 } : undefined}>
                 {block.items.map(item => (
-                    <button
-                        key={item.id}
-                        className="ml-sheet-action"
-                        disabled={item.disabled}
-                        aria-pressed={item.selected || undefined}
-                        onClick={() => onAction(item.id)}
-                    >
-                        <span>
-                            <strong>{item.label}</strong>
-                            {item.hint ? <small>{item.hint}</small> : null}
-                        </span>
-                        {item.badge ? <small>{item.badge}</small> : null}
-                    </button>
+                    <React.Fragment key={item.id}>
+                        {item.dividerBefore ? <div style={{ height: 1, background: 'var(--ty-ui-line)', margin: '6px 0' }} /> : null}
+                        <ActionRowLayout secondary={item.secondary} onAction={onAction}>
+                        <button
+                            className="ml-sheet-action"
+                            style={quick ? { minHeight: 76, justifyContent: 'center', textAlign: 'center', flexDirection: 'column', gap: 6,
+                                padding: '10px 2px', color: item.selected ? 'var(--ty-ui-accent)' : undefined,
+                                background: item.selected ? 'var(--ty-ui-info-surface)' : undefined } : item.selected ? { color: 'var(--ty-ui-accent)', background: 'var(--ty-ui-selected)' } : item.tone === 'danger' ? { color: 'var(--ty-ui-danger)' } : undefined}
+                            disabled={item.disabled}
+                            aria-pressed={item.selected || undefined}
+                            onClick={() => onAction(item.id)}
+                        >
+                            {item.image && !quick ? <img src={item.image} alt="" loading="lazy" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+                                : item.icon ? <span style={{ display: 'grid', placeItems: 'center', flexShrink: 0, color: item.tone === 'danger' ? undefined : 'var(--ty-ui-accent)' }}>{iconFor(item.icon)}</span> : null}
+                            <span style={quick ? { maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 12 } : { flex: 1, minWidth: 0 }}>
+                                <strong>{item.label}</strong>
+                                {item.hint ? <small>{item.hint}</small> : null}
+                            </span>
+                            {item.badge ? <small>{item.badge}</small> : null}
+                            {item.selected && !quick ? <Check size={18} style={{ flexShrink: 0 }} /> : null}
+                            {item.disclosure && !item.selected && !quick ? <ChevronRight size={18} style={{ flexShrink: 0 }} /> : null}
+                        </button>
+                        </ActionRowLayout>
+                    </React.Fragment>
                 ))}
+                </div>
             </>
         );
     }
@@ -295,6 +352,7 @@ function DomBlock({
         );
     }
     if (block.kind === 'toggle') {
+        const ToggleIcon = resolveLucideIcon(block.icon);
         return (
             <button
                 className="ml-sheet-action"
@@ -302,12 +360,70 @@ function DomBlock({
                 aria-pressed={block.value}
                 onClick={() => onAction(block.id, { text: block.value ? '0' : '1' })}
             >
+                {ToggleIcon ? <span style={{ color: 'var(--ty-ui-accent)', flexShrink: 0 }}><ToggleIcon size={22} strokeWidth={1.8} /></span> : null}
                 <span>
                     <strong>{block.label}</strong>
                     {block.hint ? <small>{block.hint}</small> : null}
                 </span>
                 <small>{block.value ? '开' : '关'}</small>
             </button>
+        );
+    }
+    if (block.kind === 'form') {
+        const canSubmit = block.fields.every(field => !field.required || (formValues[field.id] ?? '').trim().length > 0);
+        return (
+            <form
+                className="ml-prompt"
+                onSubmit={event => {
+                    event.preventDefault();
+                    if (canSubmit) onAction(block.id, { text: JSON.stringify(formValues) });
+                }}
+            >
+                {block.cover && <div className="ml-sheet-subrow">
+                    {block.cover.image && <img src={block.cover.image} alt="当前歌单封面" width={84} height={84} />}
+                    <div>
+                        <strong>歌单封面</strong>
+                        <button type="button" className="ml-text-button" onClick={() => onAction('cover', { text: JSON.stringify(formValues) })}>{block.cover.changeLabel}</button>
+                        {block.cover.resetLabel && <button type="button" className="ml-text-button" onClick={() => onAction('auto', { text: JSON.stringify(formValues) })}>{block.cover.resetLabel}</button>}
+                    </div>
+                </div>}
+                {block.fields.map((field, index) => (
+                    <div key={field.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <label>{field.label}</label>
+                        {field.multiline ? (
+                            <textarea
+                                rows={3}
+                                aria-label={field.label}
+                                placeholder={field.placeholder}
+                                value={formValues[field.id] ?? ''}
+                                onChange={event => setFormValues(prev => ({ ...prev, [field.id]: event.target.value }))}
+                                style={{ borderRadius: 12, padding: '10px 12px', resize: 'vertical' }}
+                            />
+                        ) : (
+                            <input
+                                autoFocus={index === 0 && !block.cover}
+                                aria-label={field.label}
+                                placeholder={field.placeholder}
+                                value={formValues[field.id] ?? ''}
+                                onChange={event => setFormValues(prev => ({ ...prev, [field.id]: event.target.value }))}
+                            />
+                        )}
+                    </div>
+                ))}
+                <button className="ml-solid" disabled={!canSubmit}>
+                    {block.submitLabel}
+                </button>
+                {block.secondaryAction ? (
+                    <button
+                        type="button"
+                        className="ml-text-button"
+                        style={{ alignSelf: 'center' }}
+                        onClick={() => onAction(block.secondaryAction!.id, { text: JSON.stringify(formValues) })}
+                    >
+                        {block.secondaryAction.label}
+                    </button>
+                ) : null}
+            </form>
         );
     }
     if (block.kind === 'input') {
@@ -355,4 +471,15 @@ function DomBlock({
         );
     }
     return <p className={block.tone === 'error' ? 'ml-error' : 'ml-sheet-hint'}>{block.text}</p>;
+}
+
+function ActionRowLayout({ secondary, onAction, children }: React.PropsWithChildren<{
+    secondary?: { id: string; label: string }; onAction: PanelActionHandler;
+}>) {
+    if (!secondary) return <>{children}</>;
+    return <div style={{ display: 'flex', alignItems: 'center' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+        <button type="button" className="ml-icon" style={{ minWidth: 48, minHeight: 48 }}
+            aria-label={secondary.label} onClick={() => onAction(secondary.id)}><Ellipsis size={20} /></button>
+    </div>;
 }
