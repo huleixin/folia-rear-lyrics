@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { diagnosticEvent } from '../services/diagnostics/diagnosticLog';
 
 // src/stores/usePlayerViewModeStore.ts
 // Which front-stage presentation the listener asked for, and which minimal page they left on.
@@ -18,8 +19,10 @@ export const MINIMAL_PLAYER_PAGE_KEY = 'tingyu_minimal_player_page';
 
 /** Retain both surfaces beyond the 360ms sheet motion, including bridge delivery time. */
 export const STAGE_TRANSITION_MS = 400;
-/** Native keeps the real renderer until its completion ack, with a bounded lost-bridge fallback. */
-export const NATIVE_STAGE_TRANSITION_TIMEOUT_MS = 1400;
+/** Lost-ack failure deadline, not animation duration. Cold GPU/bridge work may exceed 1.4 s. */
+export const NATIVE_STAGE_TRANSITION_TIMEOUT_MS = 4000;
+/** Failure deadline only; successful entries are released by the rendered-frame acknowledgement. */
+export const STAGE_PREPARATION_TIMEOUT_MS = 8000;
 
 const isPage = (value: unknown): value is MinimalPlayerPage => value === 'cover' || value === 'lyrics';
 
@@ -63,6 +66,11 @@ type PlayerViewModeState = {
     /** The temporary stage sheet currently moving, if any. */
     stageTransition: StageTransition;
     stageTransitionId: number;
+    preparingStage: boolean;
+    stageReady: boolean;
+    stageSurfaceReady: (request: number) => void;
+    stageTransitionPublished: (request: number) => void;
+    failStageEntry: (request: number, reason: string) => void;
     setMode: (mode: PlayerViewMode) => void;
     setPage: (page: MinimalPlayerPage) => void;
     openStage: () => void;
@@ -83,19 +91,20 @@ const write = (key: string, value: string) => {
 
 /** One hold at a time, wherever it was started from. */
 let holdTimer = 0;
+let publishedStageTransition = -1;
 const cancelHold = () => {
     if (holdTimer) {
         window.clearTimeout(holdTimer);
         holdTimer = 0;
     }
 };
-const startHold = (end: () => void) => {
+const startHold = (end: () => void, timeout?: number) => {
     cancelHold();
     holdTimer = window.setTimeout(() => {
         holdTimer = 0;
         end();
-    }, typeof document !== 'undefined' && document.documentElement.dataset.nativePlayerMotion === 'true'
-        ? NATIVE_STAGE_TRANSITION_TIMEOUT_MS : STAGE_TRANSITION_MS);
+    }, timeout ?? (typeof document !== 'undefined' && document.documentElement.dataset.nativePlayerMotion === 'true'
+        ? NATIVE_STAGE_TRANSITION_TIMEOUT_MS : STAGE_TRANSITION_MS));
 };
 
 export const usePlayerViewModeStore = create<PlayerViewModeState>((set, get) => ({
@@ -105,12 +114,41 @@ export const usePlayerViewModeStore = create<PlayerViewModeState>((set, get) => 
     detour: false,
     stageTransition: 'idle',
     stageTransitionId: 0,
+    preparingStage: false,
+    stageReady: false,
+    stageSurfaceReady: (request) => {
+        const s = get();
+        if (!s.detour || !s.preparingStage || s.stageTransitionId !== request) return;
+        cancelHold();
+        diagnosticEvent('ui', 'info', 'stage-first-frame', { request });
+        startHold(() => {
+            if (get().stageTransitionId !== request) return;
+            if (document.documentElement.dataset.nativePlayerMotion === 'true') get().failStageEntry(request, 'presentation-commit-timeout');
+            else get().endStageTransition();
+        }, document.documentElement.dataset.nativePlayerMotion === 'true' ? STAGE_PREPARATION_TIMEOUT_MS : undefined);
+        set({ preparingStage: false, stageReady: true });
+    },
+    stageTransitionPublished: (request) => {
+        const s = get();
+        if (s.stageTransitionId !== request || !s.detour || !s.stageReady || s.stageTransition !== 'to-stage' || publishedStageTransition === request) return;
+        publishedStageTransition = request;
+        diagnosticEvent('ui', 'info', 'stage-transition-published', { request });
+        startHold(() => get().failStageEntry(request, 'transition-ack-timeout'));
+    },
+    failStageEntry: (request, reason) => {
+        const s = get();
+        if (!s.detour || s.stageTransitionId !== request) return;
+        cancelHold();
+        diagnosticEvent('ui', 'warn', 'stage-entry-failed', { request, reason });
+        set({ detour: false, preparingStage: false, stageReady: s.stageReady, stageTransition: s.stageReady ? 'to-minimal' : 'idle', stageTransitionId: request + 1 });
+        if (s.stageReady) startHold(() => get().endStageTransition());
+    },
     setMode: (mode) => {
         write(PLAYER_VIEW_MODE_KEY, mode);
         // A mode change is a decision, not a transition: drop any sheet transition that is still running so a
         // half-finished hold cannot leave a stale surface mounted.
         cancelHold();
-        set({ mode, modeRevision:get().modeRevision+1, detour: false, stageTransition: 'idle' });
+        set({ mode, modeRevision:get().modeRevision+1, detour: false, preparingStage: false, stageReady: false, stageTransition: 'idle', stageTransitionId:get().stageTransitionId+1 });
     },
     setPage: (page) => {
         write(MINIMAL_PLAYER_PAGE_KEY, page);
@@ -124,12 +162,28 @@ export const usePlayerViewModeStore = create<PlayerViewModeState>((set, get) => 
         // Re-entering while the return sheet transition is still running is a reversal, not a second
         // navigation: the same pair of surfaces is already mounted, so this only turns the sheet transition
         // around instead of stacking a second one.
-        startHold(() => get().endStageTransition());
-        set({ detour: true, stageTransition: 'to-stage', stageTransitionId: state.stageTransitionId + 1 });
+        cancelHold();
+        const request = state.stageTransitionId + 1;
+        publishedStageTransition = -1;
+        diagnosticEvent('ui', 'info', 'stage-entry-request', { request, page: state.page });
+        if (state.stageTransition === 'to-minimal' && state.stageReady) {
+            set({ detour: true, stageTransition: 'to-stage', stageTransitionId: request });
+            startHold(() => {
+                if (document.documentElement.dataset.nativePlayerMotion === 'true') get().failStageEntry(request, 'presentation-commit-timeout');
+                else get().endStageTransition();
+            }, document.documentElement.dataset.nativePlayerMotion === 'true' ? STAGE_PREPARATION_TIMEOUT_MS : undefined);
+        } else {
+            holdTimer = window.setTimeout(() => get().failStageEntry(request, 'surface-ready-timeout'), STAGE_PREPARATION_TIMEOUT_MS);
+            set({ detour: true, preparingStage: true, stageReady: false, stageTransition: 'to-stage', stageTransitionId: request });
+        }
     },
     closeStage: () => {
         const state = get();
         if (!state.detour) {
+            return;
+        }
+        if (state.preparingStage) {
+            get().failStageEntry(state.stageTransitionId, 'cancelled-by-back');
             return;
         }
         startHold(() => get().endStageTransition());
@@ -137,20 +191,22 @@ export const usePlayerViewModeStore = create<PlayerViewModeState>((set, get) => 
     },
     acknowledgeStageTransition: (detour, token) => {
         const state = get();
-        if (state.stageTransitionId === token && state.detour === detour && state.stageTransition === (detour ? 'to-stage' : 'to-minimal')) {
+        if (!state.preparingStage && state.stageTransitionId === token && state.detour === detour && state.stageTransition === (detour ? 'to-stage' : 'to-minimal')) {
+            diagnosticEvent('ui', 'info', 'stage-transition-complete', { request: token, shown: detour });
             get().endStageTransition();
         }
     },
     endStageTransition: () => {
         cancelHold();
         if (get().stageTransition !== 'idle') {
-            set({ stageTransition: 'idle' });
+            set({ stageTransition: 'idle', stageReady: get().detour && get().stageReady });
         }
     },
     restoreSettingsPresentation: ({mode,modeRevision,page,detour}) => {
         cancelHold();
         // An explicit display preference edited inside settings wins over the entry snapshot.
-        set(get().modeRevision===modeRevision?{mode,page,detour,stageTransition:'idle'}:{page,stageTransition:'idle'});
+        const restoredDetour = detour && get().stageReady;
+        set(get().modeRevision===modeRevision?{mode,page,detour:restoredDetour,stageTransition:'idle',preparingStage:false,stageReady:restoredDetour}:{page,stageTransition:'idle',preparingStage:false});
     },
 }));
 

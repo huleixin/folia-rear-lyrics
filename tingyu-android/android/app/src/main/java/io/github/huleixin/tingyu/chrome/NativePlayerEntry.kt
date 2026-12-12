@@ -1,8 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -11,7 +9,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 // Move the actual WebView over the retained native page; no screenshot or JS frame bridge.
 @Composable internal fun Modifier.playerEntryTransform(enter:Boolean,reduced:Boolean,height:Float):Modifier {
     val offset=remember(enter){Animatable(if(enter&&!reduced)1f else 0f)}
-    LaunchedEffect(enter,reduced){offset.animateTo(0f,tween(if(reduced)0 else 420,easing=CubicBezierEasing(.2f,.72f,.16f,1f)))}
+    // Third-round A-class: translation only (graphicsLayer), spring instead of a fixed
+    // 420 ms cubic. The applied surface is the WebView itself, so no layout is invalidated.
+    LaunchedEffect(enter,reduced){offset.animateTo(0f,if(reduced) androidx.compose.animation.core.snap() else TingYuMotion.SoftSpring)}
     return graphicsLayer{translationY=height*offset.value}
 }
 @Composable internal fun Modifier.playerDetourTransform(phase:String,reduced:Boolean,height:Float):Modifier {
@@ -23,8 +23,10 @@ import androidx.compose.ui.graphics.graphicsLayer
         val was=previous;previous=phase
         if(reduced||phase=="idle"){offset.snapTo(0f);return@LaunchedEffect}
         if(phase=="to-stage"&&was=="idle")offset.snapTo(1f)
-        offset.animateTo(if(phase=="to-minimal")1f else 0f,
-            tween(if(reduced)0 else 360,easing=if(phase=="to-minimal")CubicBezierEasing(.4f,0f,.7f,.3f)else CubicBezierEasing(.2f,.72f,.16f,1f)))
+        offset.animateTo(
+            if(phase=="to-minimal")1f else 0f,
+            if(reduced) androidx.compose.animation.core.snap() else TingYuMotion.StandardSpring,
+        )
     }
     return graphicsLayer{translationY=height*offset.value}
 }
@@ -36,7 +38,7 @@ import androidx.compose.ui.graphics.graphicsLayer
     LaunchedEffect(enabled, detour, reduced, token) {
         val target = if(enabled && !detour)1f else 0f
         if(reduced || !enabled) offset.snapTo(target)
-        else offset.animateTo(target,tween(360,easing=if(detour)CubicBezierEasing(.2f,.72f,.16f,1f)else CubicBezierEasing(.4f,0f,.7f,.3f)))
+        else offset.animateTo(target,TingYuMotion.StandardSpring)
         if(enabled)settled(detour,token)
     }
     return offset.asState()

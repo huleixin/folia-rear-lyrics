@@ -1,7 +1,9 @@
 package io.github.huleixin.tingyu.minimal.immersive
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import io.github.huleixin.tingyu.minimal.PlayerPanelState
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -52,6 +54,7 @@ internal fun ImmersivePlayerHost(
     initialPage: MeloXNowPlayingPage = MeloXNowPlayingPage.Artwork,
     safeTop: Float = 0f,
     queueCommands: MinimalPlayerCommands = commands,
+    safeBottom: Float = 0f,
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     ApplyImmersiveRenderPolicy(preview)
@@ -119,7 +122,10 @@ internal fun ImmersivePlayerHost(
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val pane = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
-        CompositionLocalProvider(LocalMeloXPaneSize provides pane, LocalImmersiveBackdrop provides backdrop, LocalImmersiveSafeTop provides safeTop) {
+        CompositionLocalProvider(
+            LocalMeloXPaneSize provides pane, LocalImmersiveBackdrop provides backdrop,
+            LocalImmersiveSafeTop provides safeTop, LocalImmersiveSafeBottom provides safeBottom,
+        ) {
             val window = rememberMeloXWindowInfo()
             var orientation by remember { mutableStateOf(window.isLandscape) }
             LaunchedEffect(window.isLandscape, closing.value) {
@@ -130,8 +136,10 @@ internal fun ImmersivePlayerHost(
             SideEffect { if (!preview) MeloXUiMotionRuntime.orientationTransition = orient.isRunning }
             val center = remember { Animatable(if (window.supportsPlayerTwoPane && !window.ultrawidePlayer) 1f else 0f) }
             LaunchedEffect(window.supportsPlayerTwoPane, window.ultrawidePlayer, page) {
-                center.animateTo(if (window.supportsPlayerTwoPane && !window.ultrawidePlayer && page == MeloXNowPlayingPage.Artwork) 1f else 0f,
-                    tween(460, easing = CubicBezierEasing(.33f, 0f, .2f, 1f)))
+                center.animateTo(
+                    if (window.supportsPlayerTwoPane && !window.ultrawidePlayer && page == MeloXNowPlayingPage.Artwork) 1f else 0f,
+                    TingYuMotion.SoftSpring,
+                )
             }
             // Mini and full-screen gestures catch the same timeline at its current position.
             // Lyrics/queue offer only unconsumed downward motion until the shell owns the drag.
@@ -193,7 +201,7 @@ internal fun ImmersivePlayerHost(
                 val shared = this
                 val miniSurface = ChromeGlassPresets.active().surface(LocalInterfacePalette.current.light, ChromeGlassPresets.MiniFill)
                 var paletteReady by remember { mutableStateOf(false) }
-                val paletteVisibility by animateFloatAsState(if (paletteReady) 1f else 0f, tween(if (outer?.reduced == true) 0 else 220), label = "immersive-palette-ready")
+                val paletteVisibility by animateFloatAsState(if (paletteReady) 1f else 0f, tween(if (outer?.reduced == true) 0 else TingYuMotion.CoverCrossfadeMs), label = "immersive-palette-ready")
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().background(miniSurface)) {
                         Box(Modifier.fillMaxSize().graphicsLayer {

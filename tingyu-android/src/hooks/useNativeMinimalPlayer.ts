@@ -1,8 +1,15 @@
+import { getSongCoverUrl } from '../services/onlineMusic/songMetadata';
+import { coverForScene } from '../utils/coverUrl';
+import { toSafeRemoteUrl } from '../utils/appPlaybackHelpers';
+import { endDiscoveryRoaming, isDiscoveryRoamingActive, useDiscoveryRoaming } from '../services/discovery/roaming';
+import { openSongOperationsForTrackKey } from '../components/app/SongOperationsHost';
+import { openAddToPlaylistForTrackKey } from '../stores/useAddToPlaylistStore';
 import { openNativeMinimalArtist } from '../services/nativeMinimalArtist';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppOverlaysModel } from '../components/app/overlays/buildAppOverlaysModel';
 import { PlayerState } from '../types';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
+import { isMainStageActive, subscribeMainStageActivity } from '../utils/stageActivity';
 import { resolvePlaybackMode } from '../utils/playbackMode';
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
@@ -11,10 +18,13 @@ import { useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import i18n from '../i18n/config';
 import { flushNativeShellRoute, scheduleNativeShellRoute } from '../services/nativeShellCommit';
-import { playbackQualityDetails, usePlayingAudioFormat } from '../services/playingAudioFormat';
+import { confirmedPlaybackSource, playbackQualityDetails, playbackSourceLabel, usePlayingAudioFormat } from '../services/playingAudioFormat';
+import { omni } from '../services/onlineMusic/omni';
 import {
     isWebManagedArtworkUrl,
     prewarmNativePlayerArtwork,
+    prewarmNativeOriginalArtwork,
+    resolveNativeDisplayArtwork,
     resolveNativePlayerArtwork,
     subscribeNativePlayerArtwork,
 } from '../services/nativeCoverThumbnail';
@@ -126,12 +136,12 @@ export function useNativeMinimalPlayer({
     const [owns, setOwns] = useState(false);
     /** 与 `owns` 同步的镜像：publish 回调里要读上一次的值，state 会读到过期快照。 */
     const ownsRef = useRef(false);
-    const latest = useRef({ chrome, controls });
-    latest.current = { chrome, controls };
+    const latest = useRef({ chrome, controls, active });
+    latest.current = { chrome, controls, active };
 
     // 配色不重算：这里调用的是 WebView 页面用的**同一个** `buildMinimalPalette`，
     // 原生只负责画。移植一份到 Kotlin 迟早会在某个封面上差一个色相 —— 上一版就是。
-    const coverColors = useCoverColors(chrome?.song?.coverUrl ?? null);
+    const coverColors = useCoverColors(coverForScene(getSongCoverUrl(chrome?.song?.track) || chrome?.song?.coverUrl,'palette') || null);
     const light = !!controls?.isDaylight;
     const palette = useMemo(() => {
         if (!coverColors) return null;
@@ -145,6 +155,7 @@ export function useNativeMinimalPlayer({
             built.lyricAccent,
         ].map(toHex) as [string, string, string, string, string, string];
     }, [coverColors, light]);
+    const heart = useDiscoveryRoaming(state => state.active);
     const paletteRef = useRef(palette);
     paletteRef.current = palette;
 
@@ -163,7 +174,7 @@ export function useNativeMinimalPlayer({
     }), []);
 
     useEffect(() => usePlayerViewModeStore.subscribe((state, previous) => {
-        if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition) publishRef.current();
+        if (state.detour !== previous.detour || state.stageTransition !== previous.stageTransition || state.stageReady !== previous.stageReady) publishRef.current();
     }), []);
 
     // Push immediate frame to Compose minimal/lyrics view as soon as optimistic favorite flips (< 16ms).
@@ -174,11 +185,13 @@ export function useNativeMinimalPlayer({
     // 本地封面是 WebView 专用地址：把它异步转成原生可读的 data:，解析完成后重推一帧，
     // 让 Compose 播放页不必等下一次定时 publish 才换掉默认音符占位图。
     const coverUrl = chrome?.song?.coverUrl ?? '';
+    const coverSource=toSafeRemoteUrl(getSongCoverUrl(chrome?.song?.track))||coverUrl;
     useEffect(() => {
-        if (!isWebManagedArtworkUrl(coverUrl)) return;
-        void prewarmNativePlayerArtwork(coverUrl);
-        return subscribeNativePlayerArtwork(() => { publishRef.current(); });
-    }, [coverUrl]);
+        if(!enabled)return;
+        if(isWebManagedArtworkUrl(coverUrl))void prewarmNativePlayerArtwork(coverUrl);
+        if(active&&isWebManagedArtworkUrl(coverSource))void prewarmNativeOriginalArtwork(coverSource);
+        return subscribeNativePlayerArtwork(url => { if(url===coverUrl||url===coverSource)publishRef.current(); });
+    }, [enabled,active,coverUrl,coverSource]);
 
     const buildFrame = useCallback((session: string): MinimalPlayerFrame | null => {
         const currentControls = latest.current.controls;
@@ -202,7 +215,9 @@ export function useNativeMinimalPlayer({
             // 本地歌封面是 WebView 专用的 blob:/__folia_cover/，原生解码不了 —— 统一入口
             // 换成 data: 后再过桥，完整播放页才会和列表 / 迷你条显示同一张图。
             album: '',
-            cover: resolveNativePlayerArtwork(song?.coverUrl),
+            cover: latest.current.active
+                ? resolveNativeDisplayArtwork(toSafeRemoteUrl(getSongCoverUrl(song?.track))||song?.coverUrl,song?.coverUrl)
+                : resolveNativePlayerArtwork(coverForScene(getSongCoverUrl(song?.track)||song?.coverUrl,'mini')),
             playing: currentControls.playerState === PlayerState.PLAYING,
             position: Number.isFinite(position) ? Math.max(0, position) : 0,
             duration: Number.isFinite(currentControls.duration) ? Math.max(0, currentControls.duration) : 0,
@@ -212,11 +227,12 @@ export function useNativeMinimalPlayer({
             preparing: !!currentControls.preparing,
             // `resolvePlaybackMode` says 'order' for plain sequential play; native's vocabulary for
             // the same state is 'off'. One mapping, in one direction.
-            mode: toNativeMode(resolvePlaybackMode(currentControls.shuffleEnabled, currentControls.loopMode)),
+            mode: isDiscoveryRoamingActive() ? 'heart' : toNativeMode(resolvePlaybackMode(currentControls.shuffleEnabled, currentControls.loopMode)),
             quality,
             qualityGold: false,
             qualityLevel,
             qualityLabelOverride: quality ? playingQuality.actual : '',
+            sourceLabel: playbackSourceLabel(confirmedPlaybackSource(song?.track,currentControls.audioSrc),id=>omni.getProviderLabel(id)),
             catalogVersions: '',
             qualityMode: QUALITY_LABELS[useAudioSettingsStore.getState().audioQuality],
             effectsOn: useAudioSettingsStore.getState().audioEqualizerSettings.enabled,
@@ -230,7 +246,7 @@ export function useNativeMinimalPlayer({
             liked: resolveOptimisticFavorite(song?.track, !!likeContext?.isLiked),
             likeDisabled: !likeContext || !!likeContext.likeDisabled,
             detour: usePlayerViewModeStore.getState().detour || webOverlayOpen(),
-            stageMotionDetour: usePlayerViewModeStore.getState().detour,
+            stageMotionDetour: usePlayerViewModeStore.getState().detour && usePlayerViewModeStore.getState().stageReady,
             stageMotionToken: usePlayerViewModeStore.getState().stageTransitionId,
             // 渲染来源诊断角标：开关在控制台 `__tingyuMinimalSource()`。真机验收后随模块一起删。
             diag: minimalSourceBadgeEnabled(),
@@ -252,6 +268,8 @@ export function useNativeMinimalPlayer({
         }
         let disposed = false;
         let timer = 0;
+        let listenerReady = false;
+        let publication = 0;
         let listener: { remove: () => Promise<void> } | undefined;
         let failures = 0;
         const session = beginMinimalPlayerSession();
@@ -259,18 +277,17 @@ export function useNativeMinimalPlayer({
         ownershipLog('session', `新会话 ${session.slice(0, 8)}（尝试握手 Compose）`);
 
         const publish = async () => {
-            if (disposed || !sessionRef.current) return;
+            if (disposed || !listenerReady || !isMainStageActive()) return;
             const frame = buildFrame(sessionRef.current);
             if (!frame) {
                 // 控制还没就绪（进场竞速）时发不了帧；不计数，不算失败。
                 return;
             }
-            // Nothing is on screen while the app is backgrounded; keep the last frame instead of
-            // spending a bridge call per second on a page nobody can see.
-            if (typeof document !== 'undefined' && document.hidden && !frame.playing) return;
+            const request = ++publication;
             const accepted = await publishMinimalPlayerFrame(frame);
-            if (disposed) return;
+            if (disposed || request !== publication) return;
             if (accepted) {
+                if (frame.stageMotionDetour && frame.stageMotionToken !== undefined) usePlayerViewModeStore.getState().stageTransitionPublished(frame.stageMotionToken);
                 if (!ownsRef.current) {
                     ownsRef.current = true;
                     setComposeMinimalOwnership(true);
@@ -323,6 +340,14 @@ export function useNativeMinimalPlayer({
         publishRef.current = () => { void publish(); };
 
         const onAction = (action: string, value: number) => {
+            if (action.startsWith('songOperations:')) {
+                openSongOperationsForTrackKey(action.slice('songOperations:'.length));
+                return;
+            }
+            if (action.startsWith('addToPlaylist:')) {
+                openAddToPlaylistForTrackKey(action.slice('addToPlaylist:'.length));
+                return;
+            }
             if(action==='stageMotionFinished'){
                 if(Number.isSafeInteger(value) && value>=0)usePlayerViewModeStore.getState().acknowledgeStageTransition(value%2===1,Math.floor(value/2)); return;
             }
@@ -351,7 +376,7 @@ export function useNativeMinimalPlayer({
                 previous: () => currentControls.trackNavigation?.onPrev(),
                 next: () => currentControls.trackNavigation?.onNext(),
                 seek: seconds => currentControls.onSeek(seconds),
-                toggleLoop: currentControls.onToggleLoop,
+                toggleLoop: () => isDiscoveryRoamingActive() ? endDiscoveryRoaming() : currentControls.onToggleLoop(),
                 collapse: () => currentChrome?.onBack(),
                 like: () => latest.current.controls?.slotContext?.onLike?.(),
                 // 五项全部复用 `MobileStageMenu` 里的**同一个** store 方法，不新建面板。
@@ -372,6 +397,17 @@ export function useNativeMinimalPlayer({
             publishRef.current();
         };
 
+        const refreshActivity = () => {
+            if (!listenerReady || disposed) return;
+            if (!isMainStageActive()) {
+                ++publication;
+                window.clearInterval(timer);
+                timer = 0;
+                return;
+            }
+            void publish();
+            if (!timer) timer = window.setInterval(() => { void publish(); }, PUBLISH_INTERVAL_MS);
+        };
         void canUseComposeChrome().then(async supported => {
             if (disposed || !supported) {
                 if (!disposed) ownershipLog('unavailable', 'Compose 桥不可用（宿主未开 / probe 失败）→ 一直停在 WebView 极简页');
@@ -383,17 +419,16 @@ export function useNativeMinimalPlayer({
                 listener = undefined;
                 return;
             }
-            void publish();
-            timer = window.setInterval(() => { void publish(); }, PUBLISH_INTERVAL_MS);
+            listenerReady = true;
+            refreshActivity();
         }).catch(() => { ownershipLog('unavailable', 'probe 抛错 → 停在 WebView 极简页'); });
 
-        const onVisibility = () => { if (typeof document !== 'undefined' && !document.hidden) void publish(); };
-        document.addEventListener('visibilitychange', onVisibility);
+        const unsubscribeStageActivity = subscribeMainStageActivity(refreshActivity);
 
         return () => {
             disposed = true;
             window.clearInterval(timer);
-            document.removeEventListener('visibilitychange', onVisibility);
+            unsubscribeStageActivity();
             void listener?.remove();
             // Tell native to stop drawing before `owns` flips: the WebView page is about to come
             // back, and a full-window native layer must not sit on top of it.
@@ -427,7 +462,9 @@ export function useNativeMinimalPlayer({
     const identity = [
         current.chrome?.song?.track ? getPlaybackSongKey(current.chrome.song.track) : '',
         current.controls?.playerState ?? '',
+        current.controls?.preparing ? 'prep' : '',
         current.controls?.loopMode ?? '',
+        heart ? 'heart' : '',
         current.controls?.shuffleEnabled ? 's' : '',
         current.controls?.trackNavigation?.canPrev ? 'p' : '',
         current.controls?.trackNavigation?.canNext ? 'n' : '',
