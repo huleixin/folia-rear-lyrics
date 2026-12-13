@@ -1,0 +1,300 @@
+{
+  "environment": {
+    "api": 35,
+    "refreshHz": 60,
+    "device": "emulator",
+    "build": "Release"
+  },
+  "557": {
+    "preClassicIn": {
+      "total": 37,
+      "jank": 8,
+      "n": 36,
+      "p95": 109.8,
+      "longest": 151.4,
+      "ui": 76.8,
+      "shared": 0
+    },
+    "preClassicOut": {
+      "total": 66,
+      "jank": 8,
+      "n": 66,
+      "p95": 69.0,
+      "longest": 184.1,
+      "ui": 74.7,
+      "shared": 0
+    },
+    "preClassic1In": {
+      "total": 41,
+      "jank": 2,
+      "n": 40,
+      "p95": 50.8,
+      "longest": 84.6,
+      "ui": 50.8,
+      "shared": 0
+    },
+    "preClassic1Out": {
+      "total": 80,
+      "jank": 3,
+      "n": 79,
+      "p95": 34.4,
+      "longest": 57.9,
+      "ui": 15.4,
+      "shared": 0
+    },
+    "preClassic2In": {
+      "total": 39,
+      "jank": 2,
+      "n": 38,
+      "p95": 67.4,
+      "longest": 67.5,
+      "ui": 30.5,
+      "shared": 0
+    },
+    "preClassic2Out": {
+      "total": 80,
+      "jank": 1,
+      "n": 79,
+      "p95": 25.5,
+      "longest": 30.0,
+      "ui": 8.6,
+      "shared": 0
+    },
+    "preClassic3In": {
+      "total": 39,
+      "jank": 2,
+      "n": 38,
+      "p95": 52.4,
+      "longest": 57.2,
+      "ui": 30.6,
+      "shared": 0
+    },
+    "preClassic3Out": {
+      "total": 80,
+      "jank": 1,
+      "n": 79,
+      "p95": 25.5,
+      "longest": 29.7,
+      "ui": 13.2,
+      "shared": 0
+    },
+    "preImmIn": {
+      "total": 34,
+      "jank": 9,
+      "n": 33,
+      "p95": 118.0,
+      "longest": 167.6,
+      "ui": 59.0,
+      "shared": 0
+    },
+    "preImmOut": {
+      "total": 76,
+      "jank": 4,
+      "n": 75,
+      "p95": 55.0,
+      "longest": 114.2,
+      "ui": 40.8,
+      "shared": 0
+    },
+    "preI1In": {
+      "total": 40,
+      "jank": 8,
+      "n": 39,
+      "p95": 81.8,
+      "longest": 84.0,
+      "ui": 45.1,
+      "shared": 0
+    },
+    "preI1Out": {
+      "total": 69,
+      "jank": 6,
+      "n": 68,
+      "p95": 34.8,
+      "longest": 67.6,
+      "ui": 16.6,
+      "shared": 0
+    },
+    "preI2In": {
+      "total": 35,
+      "jank": 6,
+      "n": 34,
+      "p95": 85.1,
+      "longest": 86.9,
+      "ui": 51.1,
+      "shared": 0
+    },
+    "preI2Out": {
+      "total": 70,
+      "jank": 10,
+      "n": 69,
+      "p95": 50.5,
+      "longest": 74.0,
+      "ui": 23.6,
+      "shared": 0
+    },
+    "preI3In": {
+      "total": 35,
+      "jank": 8,
+      "n": 34,
+      "p95": 101.3,
+      "longest": 105.2,
+      "ui": 50.8,
+      "shared": 0
+    },
+    "preI3Out": {
+      "total": 71,
+      "jank": 7,
+      "n": 70,
+      "p95": 33.9,
+      "longest": 59.6,
+      "ui": 20.3,
+      "shared": 0
+    }
+  },
+  "558": {
+    "finalClassicIn": {
+      "total": 42,
+      "jank": 2,
+      "n": 41,
+      "p95": 50.4,
+      "longest": 50.8,
+      "ui": 24.1,
+      "shared": 0
+    },
+    "finalClassicOut": {
+      "total": 80,
+      "jank": 2,
+      "n": 80,
+      "p95": 29.0,
+      "longest": 35.6,
+      "ui": 21.2,
+      "shared": 0
+    },
+    "finalClassic1In": {
+      "total": 44,
+      "jank": 0,
+      "n": 43,
+      "p95": 30.8,
+      "longest": 34.0,
+      "ui": 14.5,
+      "shared": 0
+    },
+    "finalClassic1Out": {
+      "total": 80,
+      "jank": 2,
+      "n": 80,
+      "p95": 26.6,
+      "longest": 34.1,
+      "ui": 19.6,
+      "shared": 0
+    },
+    "finalClassic2In": {
+      "total": 44,
+      "jank": 2,
+      "n": 43,
+      "p95": 44.0,
+      "longest": 44.3,
+      "ui": 22.7,
+      "shared": 0
+    },
+    "finalClassic2Out": {
+      "total": 81,
+      "jank": 1,
+      "n": 81,
+      "p95": 26.1,
+      "longest": 28.4,
+      "ui": 17.7,
+      "shared": 0
+    },
+    "finalClassic3In": {
+      "total": 43,
+      "jank": 1,
+      "n": 42,
+      "p95": 26.8,
+      "longest": 34.4,
+      "ui": 16.5,
+      "shared": 0
+    },
+    "finalClassic3Out": {
+      "total": 81,
+      "jank": 1,
+      "n": 81,
+      "p95": 24.5,
+      "longest": 26.3,
+      "ui": 16.8,
+      "shared": 0
+    },
+    "finalImmIn": {
+      "total": 84,
+      "jank": 0,
+      "n": 84,
+      "p95": 42.3,
+      "longest": 44.4,
+      "ui": 17.7,
+      "shared": 0
+    },
+    "finalImmOut": {
+      "total": 85,
+      "jank": 1,
+      "n": 84,
+      "p95": 25.4,
+      "longest": 33.9,
+      "ui": 14.4,
+      "shared": 0
+    },
+    "finalI1In": {
+      "total": 41,
+      "jank": 2,
+      "n": 40,
+      "p95": 29.8,
+      "longest": 33.7,
+      "ui": 13.7,
+      "shared": 0
+    },
+    "finalI1Out": {
+      "total": 66,
+      "jank": 13,
+      "n": 66,
+      "p95": 21.6,
+      "longest": 34.6,
+      "ui": 12.5,
+      "shared": 0
+    },
+    "finalI2In": {
+      "total": 42,
+      "jank": 2,
+      "n": 41,
+      "p95": 33.7,
+      "longest": 34.1,
+      "ui": 19.8,
+      "shared": 0
+    },
+    "finalI2Out": {
+      "total": 67,
+      "jank": 12,
+      "n": 67,
+      "p95": 20.6,
+      "longest": 24.0,
+      "ui": 13.6,
+      "shared": 0
+    },
+    "finalI3In": {
+      "total": 42,
+      "jank": 2,
+      "n": 41,
+      "p95": 27.3,
+      "longest": 34.2,
+      "ui": 12.8,
+      "shared": 0
+    },
+    "finalI3Out": {
+      "total": 66,
+      "jank": 15,
+      "n": 66,
+      "p95": 19.0,
+      "longest": 19.3,
+      "ui": 11.7,
+      "shared": 0
+    }
+  }
+}
