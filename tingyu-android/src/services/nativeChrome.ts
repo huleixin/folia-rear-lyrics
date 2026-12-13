@@ -22,7 +22,7 @@ export type ChromeData = {
     sleepPreferredMinutes?: number;
     light?: boolean; reducedMotion?: boolean; accent?: string; ink?: string; backdropColor?: string; labels?: Record<string,string>; vertical?: boolean;
 };
-export type ChromeAction = {primaryRequest?:number;nativeDispatchedAt?:number;nativeGestureId?:number;id: ChromeActionId; session: string; action: string; value: number};
+export type ChromeAction = {trackKey?:string;primaryRequest?:number;nativeDispatchedAt?:number;nativeGestureId?:number;id: ChromeActionId; session: string; action: string; value: number};
 export type ChromeFrame = {id: ChromeSurfaceId; session: string; generation: number; revision: number; enabled: boolean;
     left: number; top: number; width: number; height: number; alpha: number; viewportWidth: number; safeBottom?:number; data: ChromeData & {position?: number}};
 export const chromeNative = registerPlugin<{
@@ -100,6 +100,7 @@ export const chromeNative = registerPlugin<{
     /** Hand the minimal player surface back to the WebView (session-scoped). */
     minimalPlayerRelease(value:{session:string}): Promise<void>;
     clock(value:{id:ChromeSurfaceId;session:string;trackKey:string;position:number}):Promise<void>;
+    cancelMiniEntry(value:{session:string;request:number}):Promise<void>;
     remove(value:{id:ChromeSurfaceId;session:string}):Promise<void>;
     pageUpdate(frame:NativePageFrame & {performanceTrace?:boolean}):Promise<{accepted:boolean;session:string;reason?:string;
         performanceTrace?:{receivedMonotonicMs:number;parseMs:number;mainQueueMs:number;hostUntilAckMs:number} }>;

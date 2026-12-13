@@ -125,16 +125,36 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
             const supported=await canUseComposeChrome();
             if(!supported){mark(false);return;}
             listener?.remove().catch(()=>{});listener=await chromeNative.addListener('action',event=>{
-                if(disposed||failed||event.id!==id||event.session!==session)return;
+                if(event.id!==id||event.session!==session)return;
+                const entering = id==='mini' && event.action==='openStage';
+                const rejectEntry = () => {
+                    if (entering) void chromeNative.cancelMiniEntry({session,request:event.value}).catch(()=>{});
+                };
+                if(disposed||failed){rejectEntry();return;}
                 noteUiInteraction();
                 navigationMark('chrome-event-js',event.nativeDispatchedAt,event.nativeGestureId);
                 if(event.action==='interactionEnd'){held=false;chromeWindowInteraction('end');return;}
                 if(!latest.current.active||node.dataset.composeNative!=='true'||hasBlockingChromeWindow()){
                     navigationMark(!latest.current.active?'chrome-rejected-inactive':node.dataset.composeNative!=='true'?'chrome-rejected-ownership':'chrome-rejected-overlay');
-                    schedule();return;
+                    rejectEntry();schedule();return;
                 }
                 if(event.action==='interactionStart'){held=true;chromeWindowInteraction('start');return;}
-                navigationMark('chrome-business-start',undefined,event.nativeGestureId);chromeWindowInteraction('start');try{dispatchChromeAction(latest.current.actions,event.action,event.value,event.primaryRequest);}finally{chromeWindowInteraction('end');}
+                navigationMark('chrome-business-start',undefined,event.nativeGestureId);
+                chromeWindowInteraction('start');
+                try {
+                    if (entering) {
+                        const {data,actions,hold} = latest.current;
+                        if (hold || !event.trackKey || event.trackKey !== data.trackKey?.slice(0,400) || !actions.openStage) {
+                            rejectEntry();
+                            return;
+                        }
+                        const result: unknown = actions.openStage();
+                        if (result === false) rejectEntry();
+                    } else dispatchChromeAction(latest.current.actions,event.action,event.value,event.primaryRequest);
+                } catch(error) {
+                    rejectEntry();
+                    throw error;
+                } finally { chromeWindowInteraction('end'); }
             });
             if(disposed){void listener?.remove();return;}
             navigationMark('chrome-listener-ready');

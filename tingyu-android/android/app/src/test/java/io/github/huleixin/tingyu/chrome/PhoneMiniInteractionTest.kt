@@ -26,7 +26,7 @@ class PhoneMiniInteractionTest {
         val deltas=mutableListOf<Float>()
         var generation by mutableStateOf(1)
         val mini=NativeShellCache(compose.activity).chrome("mini",393f,852f,0f,24f)
-            .copy(title="拖动歌曲",disabled=false,canNext=true,canPrevious=true,reducedMotion=true)
+            .copy(title="拖动歌曲",trackKey="local:drag",disabled=false,canNext=true,canPrevious=true,reducedMotion=true)
         compose.setContent{
             CompositionLocalProvider(LocalPadWindow provides PadWindow(393f,852f),LocalInterfacePalette provides InterfacePalette(true,"glacier"),LocalChromeRendering provides false){
                 val captured=generation
@@ -54,10 +54,26 @@ class PhoneMiniInteractionTest {
         assertTrue(events.contains("2:previous")||events.contains("2:next"))
         assertFalse(events.any{it.endsWith(":start")||it.endsWith(":drag")})
     }
+    @Test fun emptyMiniRejectsClickAndDragButKeepsQueue(){
+        val events=mutableListOf<String>()
+        val mini=NativeShellCache(compose.activity).chrome("mini",393f,852f,0f,24f)
+            .copy(title="缓存封面",trackKey="",disabled=true)
+        compose.setContent{
+            CompositionLocalProvider(LocalPadWindow provides PadWindow(393f,852f),LocalInterfacePalette provides InterfacePalette(true,"glacier"),LocalChromeRendering provides false){
+                ChromeMiniPlayer(mini,null,rememberLayerBackdrop(),Modifier.width(370.dp).height(62.dp),
+                    onExpandDragStart={events+="drag"},action={id,_->events+=id})
+            }
+        }
+        compose.onNodeWithText("缓存封面").performTouchInput{click();swipe(center,center-Offset(0f,90f))}
+        compose.onNodeWithContentDescription("播放").performTouchInput{click()}
+        compose.onNodeWithContentDescription("播放队列").performTouchInput{click()}
+        compose.waitForIdle()
+        assertEquals(listOf("queue"),events)
+    }
     @Test fun controlsRemainClickableAfterCallbackReplacement(){
         val events=mutableListOf<String>()
         var generation by mutableStateOf(1)
-        val mini=NativeShellCache(compose.activity).chrome("mini",393f,852f,0f,24f).copy(title="测试歌曲",disabled=false,playing=false)
+        val mini=NativeShellCache(compose.activity).chrome("mini",393f,852f,0f,24f).copy(title="测试歌曲",trackKey="local:click",disabled=false,playing=false)
         compose.setContent{
             CompositionLocalProvider(LocalPadWindow provides PadWindow(393f,852f),LocalInterfacePalette provides InterfacePalette(true,"glacier"),LocalChromeRendering provides false){
                 val captured=generation

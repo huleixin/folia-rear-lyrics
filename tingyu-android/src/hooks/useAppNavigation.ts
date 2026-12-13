@@ -357,7 +357,7 @@ export function useAppNavigation() {
     }, []);
 
     const navigateToPlayer = useCallback(() => {
-        if (pendingTraversalRef.current !== null) return;
+        if (pendingTraversalRef.current !== null) return false;
         const collection = useCollectionNavigationStore.getState().snapshot;
         const search = getSearchHistorySnapshot();
         const historyState = routes.state as NavigationHistoryState | null;

@@ -22,6 +22,8 @@ public class TingyuChromePlugin extends Plugin {
     private void traceDispatch(JSObject event) {
         if ("nav".equals(event.optString("id")) && "navigate".equals(event.optString("action")) && host != null)
             event.put("primaryRequest", host.primaryRequest());
+        if ("mini".equals(event.optString("id")) && "openStage".equals(event.optString("action")) && host != null)
+            event.put("trackKey",host.miniEntryKey());
         if(NavigationTiming.enabled()||android.util.Log.isLoggable("TingyuNavigation",android.util.Log.DEBUG)) {
             event.put("nativeDispatchedAt",NavigationTiming.epochNow());
             event.put("nativeGestureId",NavigationTiming.gestureId());
@@ -505,6 +507,12 @@ public class TingyuChromePlugin extends Plugin {
         }); }
         catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
+    @PluginMethod public void cancelMiniEntry(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (host != null) host.cancelMiniEntry(call.getString("session",""),call.getData().optLong("request",-1));
+            call.resolve();
+        });
+    }
     @PluginMethod public void remove(PluginCall call) { getActivity().runOnUiThread(() -> { if (host != null) host.remove(call.getString("id",""),call.getString("session","")); call.resolve(); }); }
     @Override protected void handleOnPause() { if (host != null) host.suspend(); }
     @Override protected void handleOnResume() {

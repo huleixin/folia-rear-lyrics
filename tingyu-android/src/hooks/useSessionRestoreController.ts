@@ -100,13 +100,14 @@ export function useSessionRestoreController({
         const restoreSession = async () => {
             try {
                 if (isCapacitorAndroid()) {
+                    const generation = playbackGenerationRef.current;
                     const reply = await readPlaybackRecovery();
-                    if (!reply) return;
+                    if (!reply) { finishRecovery({status:'error', revision:0}); return; }
                     const legacy = reply.status === 'empty'
                         ? { song:await getFromCache<SongResult>('last_song'),queue:await getFromCache<SongResult[]>('last_queue')??[] }
                         : undefined;
                     const plan = chooseRecoveryPlan(reply,legacy);
-                    if (!plan || usePlaybackStore.getState().currentSong) { finishRecovery(reply); return; }
+                    if (!plan || generation !== playbackGenerationRef.current || usePlaybackStore.getState().currentSong) { finishRecovery(reply); return; }
                     shouldAutoPlayRef.current=false;
                     const settings=useAudioSettingsStore.getState();
                     const loop=plan.mode==='shuffle'?(plan.loopMode??settings.loopMode):plan.mode;

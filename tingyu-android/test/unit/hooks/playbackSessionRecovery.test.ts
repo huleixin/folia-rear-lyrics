@@ -38,7 +38,7 @@ beforeEach(()=>{
     mocks.save.mockResolvedValue({revision:2});mocks.shared.mockResolvedValue(null);mocks.checkpoint.mockResolvedValue(undefined);currentTime.set(0);
 });
 afterEach(()=>vi.useRealTimers());
-it('cold boot restores paused at song38, never resolves/starts audio, and keeps exact shuffle history through store commit',async()=>{
+it('cold boot restores paused at song38, never resolves/starts audio, and keeps the remaining shuffle order without fabricating listening history',async()=>{
     const order=[...tracks].reverse().map(key),snapshot=createQueueSnapshot(tracks[37],tracks,'shuffle',order,123456);
     mocks.read.mockResolvedValue({status:'restored',revision:1,snapshot});const p=params(),r=root();
     const Probe=()=>{useSessionRestoreController(p);return null;};
@@ -47,7 +47,9 @@ it('cold boot restores paused at song38, never resolves/starts audio, and keeps 
         const state=usePlaybackStore.getState();expect(state.playQueue).toHaveLength(100);expect(key(state.currentSong!)).toBe(key(tracks[37]));
         expect(state.playerState).toBe(PlayerState.PAUSED);expect(state.audioSrc).toBeNull();expect(p.shouldAutoPlayRef.current).toBe(false);
         expect(currentTime.get()).toBeCloseTo(123.456);expect(mocks.resolve).not.toHaveBeenCalled();expect(mocks.remember).toHaveBeenCalledOnce();expect(mocks.adopt).not.toHaveBeenCalled();
-        expect(key(shufflePlayback.previous(state.playQueue,state.currentSong!)!)).toBe(key(tracks[38]));expect(key(shufflePlayback.next(state.playQueue,state.currentSong!)!)).toBe(key(tracks[36]));
+        expect(shufflePlayback.previous(state.playQueue,state.currentSong!)).toBeNull();
+        expect(key(shufflePlayback.next(state.playQueue,state.currentSong!)!)).toBe(key(tracks[36]));
+        expect(shufflePlayback.recoveryOrder()).toEqual(order);
         expect(consumeRecoveryPosition(key(tracks[37]))).toBe(123456);expect(p.pendingResumeTimeRef.current).toBeNull();expect(consumeRecoveryPresentation(key(tracks[37]))).toBe(true);
     }finally{await act(async()=>r.unmount());}
 });
@@ -96,4 +98,25 @@ it('a delayed cold snapshot never overwrites a song the user already selected du
         expect(key(usePlaybackStore.getState().currentSong!)).toBe(key(tracks[8]));expect(usePlaybackStore.getState().audioSrc).toBe('https://user.test/8');
         expect(mocks.remember).not.toHaveBeenCalled();expect(mocks.adopt).not.toHaveBeenCalled();
     }finally{await act(async()=>r.unmount());}
+});
+
+it('ends recovery with no native reply and ignores a reply superseded by play then clear',async()=>{
+    const ready=vi.fn();
+    window.addEventListener('tingyu-playback-recovery-ready',ready);
+    try {
+        for (const stale of [false,true]) {
+            const p=params(),r=root();
+            mocks.read.mockImplementationOnce(async()=>{
+                if (!stale) return null;
+                p.playbackGenerationRef.current+=2;
+                return {status:'restored',revision:3,snapshot:createQueueSnapshot(tracks[1],tracks,'off',[])};
+            });
+            const Probe=()=>{useSessionRestoreController(p);return null;};
+            await act(async()=>r.render(h(Probe)));
+            expect(usePlaybackStore.getState().currentSong).toBeNull();
+            expect(usePlaybackStore.getState().playQueue).toEqual([]);
+            act(()=>r.unmount());
+        }
+        expect(ready).toHaveBeenCalledTimes(2);
+    } finally { window.removeEventListener('tingyu-playback-recovery-ready',ready); }
 });

@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useComposeChrome } from '@/hooks/useComposeChrome';
 
 // test/unit/hooks/composeChrome.test.ts
-const bridge=vi.hoisted(()=>({update:vi.fn(),clock:vi.fn(),remove:vi.fn(),callback:null as null|((e:any)=>void),interact:vi.fn(),supported:true}));
+const bridge=vi.hoisted(()=>({cancel:vi.fn(async (_entry:unknown)=>{}),update:vi.fn(),clock:vi.fn(),remove:vi.fn(),callback:null as null|((e:any)=>void),interact:vi.fn(),supported:true}));
 vi.mock('@/services/nativeChrome',()=>({COMPOSE_CHROME_FAILURE_EVENT:'tingyu-compose-chrome-failed',PREHIDE_COMPOSE_CHROME:true,canUseComposeChrome:async()=>bridge.supported,newChromeGeneration:()=>1,
-    chromeNative:{update:bridge.update,clock:bridge.clock,remove:bridge.remove,addListener:async(_name:string,callback:(e:any)=>void)=>{bridge.callback=callback;return{remove:async()=>{}}}},
+    chromeNative:{cancelMiniEntry:bridge.cancel,update:bridge.update,clock:bridge.clock,remove:bridge.remove,addListener:async(_name:string,callback:(e:any)=>void)=>{bridge.callback=callback;return{remove:async()=>{}}}},
     chromeWindowInteraction:bridge.interact,
     hasBlockingChromeWindow:()=>[...document.querySelectorAll<HTMLElement>('[data-folia-keyboard-window="true"]')].some(n=>n.dataset.nativeChromeOverlay!=='nonblocking'&&!n.closest('[data-folia-settings-overlay]')),
     chromeClockNeedsAnchor:(now:number,at:number,p:number,last:number,playing:boolean)=>now-at>=2000||Math.abs(p-last-(playing?(now-at)/1000:0))>.65,
@@ -16,10 +16,10 @@ vi.mock('@/services/nativeChrome',()=>({COMPOSE_CHROME_FAILURE_EVENT:'tingyu-com
 vi.mock('@/utils/stageActivity',()=>({isMainStageActive:()=>true,subscribeMainStageActivity:()=>()=>{}}));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let root:Root,host:HTMLDivElement;
-const clock=motionValue(0),queue=vi.fn();
+const clock=motionValue(0),queue=vi.fn(),openStage=vi.fn();
 function Probe({active=true,id='mini'}:{active?:boolean;id?:'mini'|'nav'|'stage'}){
     const ref=useRef<HTMLDivElement>(null);
-    useComposeChrome(ref,id,active,{trackKey:'one',playing:true,duration:200},{queue},clock);
+    useComposeChrome(ref,id,active,{trackKey:'one',playing:true,duration:200},{queue,openStage},clock);
     return h('div',{ref,style:{opacity:1},'data-testid':'control'},'Fallback');
 }
 async function settle(ms=500){await act(async()=>{await vi.advanceTimersByTimeAsync(ms)});}
@@ -147,4 +147,17 @@ it('keeps live commands and clock anchors behind the native settings host',async
         await act(async()=>{clock.set(42)});
         expect(bridge.clock.mock.calls.at(-1)![0]).toMatchObject({id:'mini',session:frame.session,position:42});
     }finally{overlay.remove();}
+});
+
+it('rejects stale, refused or failed mini entry by request without canceling newer entries',async()=>{
+    act(()=>root.render(h(Probe)));await settle();
+    const {session}=bridge.update.mock.calls.at(-1)![0];
+    const open=(value:number,trackKey='one')=>bridge.callback!({id:'mini',session,action:'openStage',value,trackKey});
+    open(1,'old');expect(openStage).not.toHaveBeenCalled();
+    openStage.mockReturnValueOnce(false);open(2);
+    openStage.mockImplementationOnce(()=>{throw Error('failed')});
+    expect(()=>open(3)).toThrow('failed');
+    open(4);
+    expect(bridge.cancel.mock.calls).toEqual([1,2,3].map(request=>[{session,request}]));
+    expect(bridge.interact).toHaveBeenLastCalledWith('end');
 });

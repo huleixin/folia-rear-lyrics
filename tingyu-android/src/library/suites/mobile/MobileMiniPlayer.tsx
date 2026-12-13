@@ -1,5 +1,5 @@
 import {useSleepTimerStore} from '../../../stores/useSleepTimerStore';
-import React, { useRef } from 'react';
+import React, { useRef, useSyncExternalStore } from 'react';
 import PlayerControlIcon from '../../../components/app/icons/PlayerControlIcon';
 import { useTranslation } from 'react-i18next';
 import type { LibrarySuiteStageProps } from '../../core/contracts/suite';
@@ -30,6 +30,18 @@ import { useAudioToolsStore, QUALITY_LABELS } from '../../../stores/useAudioTool
 import { QualityButton } from '../../../components/audio-tools/AudioToolButtons';
 import { PREHIDE_COMPOSE_CHROME } from '../../../services/nativeChrome';
 
+function subscribeRecovery(notify: () => void) {
+    window.addEventListener('tingyu-playback-recovery-ready', notify);
+    return () => window.removeEventListener('tingyu-playback-recovery-ready', notify);
+}
+
+// The outgoing deck or cached artwork can still be visible after currentSong is gone.
+// A cleared queue can also have a perfectly valid current song (including radio).
+function miniTrackKey(state: ReturnType<typeof usePlaybackStore.getState>) {
+    const current = state.currentSong;
+    return current ? getPlaybackSongKey(current) : '';
+}
+
 // src/library/suites/mobile/MobileMiniPlayer.tsx
 // Transport actions stay with the host; gestures and the tiny progress ring never re-render the page.
 export default function MobileMiniPlayer({
@@ -49,10 +61,17 @@ export default function MobileMiniPlayer({
     const state = usePlaybackStore(selectDisplayPlayerState);
     const glassRef = useRef<HTMLDivElement>(null);
 
-    useMiniPlayerSwipe(glassRef, onNextTrack, onPreviousTrack, !!song && !!canNextTrack, !!song && !!canPreviousTrack);
+    const trackKey = usePlaybackStore(miniTrackKey);
+    const stillCurrent = () => !!trackKey && trackKey === miniTrackKey(usePlaybackStore.getState());
+    const toggle = () => { if (stillCurrent()) onTogglePlayback?.(); };
+    const next = () => { if (stillCurrent() && canNextTrack) onNextTrack?.(); };
+    const previous = () => { if (stillCurrent() && canPreviousTrack) onPreviousTrack?.(); };
+    useMiniPlayerSwipe(glassRef, next, previous, !!trackKey && !!canNextTrack, !!trackKey && !!canPreviousTrack);
     const openPlayer = () => {
+        if (!stillCurrent() || !onBackToPlayer) return false;
         if(PREHIDE_COMPOSE_CHROME)useSettingsModalStore.getState().closeSettings();
-        onBackToPlayer?.();
+        const result: unknown = onBackToPlayer();
+        return result !== false;
     };
     const openQueue = () => {
         void openNativeQueueSheet().then(handled => {
@@ -72,17 +91,17 @@ export default function MobileMiniPlayer({
     // 恢复未完成且当前无歌时暂不发包：原生继续显示缓存迷你条，恢复完成后若确实
     // 无歌再发布空态。恢复必然终止（成功/清空/失败都会 finishRecovery），这个
     // 闸门只是短暂启动窗口，不是固定延迟；暖恢复时 recoveryReady() 恒为 true。
-    const recoveryHold = !recoveryReady() && !song;
+    const recoveryHold = !useSyncExternalStore(subscribeRecovery, recoveryReady, recoveryReady) && !trackKey;
     // 搜索页现在也显示迷你条（2026-11-09）：封面解析不能再看 searchOpen，
     // 否则在搜索页点「下一首」会掉封面。设置页仍不需要。
     const nativeCover = useNativeChromeCover(cover,PREHIDE_COMPOSE_CHROME || (active&&!settingsOpen));
     const compose = useComposeChrome(glassRef,'mini',PREHIDE_COMPOSE_CHROME ? (!panelOpen || settingsOpen&&settingsRoot) : (active&&!settingsOpen),{
         title:song?.name||t('mobileLibrary.nothingPlaying'),artist:song?getSongArtistLabel(song):t('mobileLibrary.chooseMusic'),cover:nativeCover,
-        trackKey:song?getPlaybackSongKey(song):'',playing:state===PlayerState.PLAYING,disabled:!song||!onTogglePlayback,
+        trackKey,playing:!!trackKey&&state===PlayerState.PLAYING,disabled:!trackKey||!onTogglePlayback,
         sleepPreferredMinutes,
-        duration,canNext:!!song&&!!canNextTrack,canPrevious:!!song&&!!canPreviousTrack,reducedMotion,ink:'#eef5ef',accent:'#86d8b8',
+        duration,canNext:!!trackKey&&!!canNextTrack,canPrevious:!!trackKey&&!!canPreviousTrack,reducedMotion,ink:'#eef5ef',accent:'#86d8b8',
         labels:{next:nextTrackLabel||t('ui.nextTrack'),previous:previousTrackLabel||t('ui.previousTrack'),play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileLibrary.queue'),quality:'音质切换',qualityValue:QUALITY_LABELS[quality]},
-    },{openStage:openPlayer,toggle:onTogglePlayback,next:onNextTrack,previous:onPreviousTrack,queue:openQueue,quality:()=>useAudioToolsStore.getState().show()},currentTime,recoveryHold);
+    },{openStage:openPlayer,toggle,next,previous,queue:openQueue,quality:()=>useAudioToolsStore.getState().show()},currentTime,recoveryHold);
     useMobileGlass(glassRef,!compose);
     return (
         <div ref={glassRef} className="ml-mini" data-testid="mobile-mini-player">
@@ -92,7 +111,7 @@ export default function MobileMiniPlayer({
                     <span data-direction="next">{nextTrackLabel || t('ui.nextTrack')}</span>
                     <span data-direction="previous">{previousTrackLabel || t('ui.previousTrack')}</span>
                 </span>
-            <button className="ml-mini-track" onClick={onBackToPlayer} aria-label={t('mobileLibrary.openStage')}>
+            <button className="ml-mini-track" disabled={!trackKey || !onBackToPlayer} onClick={openPlayer} aria-label={t('mobileLibrary.openStage')}>
                 <MobileArtwork src={cover} />
                 <span className="ml-mini-copy">
                     <strong>{song?.name || t('mobileLibrary.nothingPlaying')}</strong>
@@ -104,8 +123,8 @@ export default function MobileMiniPlayer({
             <div className="ml-mini-controls">
                 <button
                     className="ml-icon ml-mini-toggle"
-                    disabled={!song || !onTogglePlayback}
-                    onClick={onTogglePlayback}
+                    disabled={!trackKey || !onTogglePlayback}
+                    onClick={toggle}
                     aria-label={t(state === PlayerState.PLAYING ? 'mobileLibrary.pause' : 'mobileLibrary.play')}
                 >
                     <MiniPlayerProgress renderActive={!compose} />

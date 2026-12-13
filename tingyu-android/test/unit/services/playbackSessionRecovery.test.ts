@@ -64,10 +64,13 @@ it('sanitizes transport URLs and secrets but keeps provider ids, artwork and loc
     const local={...tracks[0],sourceRef:{kind:'local',mediaId:'local-38'},isLocal:true,localRef:{songId:'local-38'}} as SongResult;
     expect(persist.sanitizeRecoverySong(local)).toMatchObject({localRef:{songId:'local-38'}});
 });
-it('preserves the determined shuffle order, including previous and next, without generating randomness',()=>{
+it('restores the shuffle plan but offers Previous only after an actual play',()=>{
     const order=[...tracks].reverse().map(key),random=vi.fn(()=>.2),shuffle=createShufflePlayback(random);shuffle.setEnabled(true);
     shuffle.restorePlan(tracks,tracks[37],order);shuffle.observe(tracks,tracks[37]);
-    expect(key(shuffle.next(tracks,tracks[37])!)).toBe(key(tracks[36]));expect(key(shuffle.previous(tracks,tracks[37])!)).toBe(key(tracks[38]));
+    expect(shuffle.previous(tracks,tracks[37])).toBeNull();
+    expect(key(shuffle.next(tracks,tracks[37])!)).toBe(key(tracks[36]));
+    shuffle.observe(tracks,tracks[36]);
+    expect(key(shuffle.previous(tracks,tracks[36])!)).toBe(key(tracks[37]));
     expect(shuffle.recoveryOrder()).toEqual(order);expect(random).not.toHaveBeenCalled();
 });
 it('consumes a cold resume position only once and only for the same song',()=>{

@@ -648,6 +648,17 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     /** 入场诊断：最近一次首页包被拒的原因（正常会话应为空串）。 */
     var lastHomeReject by mutableStateOf("")
     private var stageEntryRequest=0L
+    // Only the initiating mini session may unwind an entry before shell takeover.
+    private class MiniEntry(val session:String, val trackKey:String, val reset:()->Unit)
+    private var miniEntry:MiniEntry? = null
+    fun miniEntryKey() = miniEntry?.trackKey
+    fun cancelMiniEntry(session:String, request:Long) {
+        val entry = miniEntry ?: return
+        if (request != stageEntryRequest || session != entry.session || destination == "stage") return
+        miniEntry = null
+        pendingStageEntry = false
+        entry.reset()
+    }
     private var stageSurfaceRequest=0L
     private val stageDrawFence=StageDrawFence(web)
     private var stageWarming by mutableStateOf(false)
@@ -746,6 +757,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         settingsDrawHandoff?.cancel()
         settingsHandoff=null
         settingsDrawHandoff=null
+        miniEntry = null
         stageEntryRequest++
         settingsHandoffFailed=false
         if(needsStageSettingsHandoff(destination,stageVisible,next,awaitingSettingsDraw)) {
@@ -834,6 +846,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
     private fun commitShell(value:JSONObject) {
         navigationTrace("route-native-commit")
         settingsRefreshGeneration++
+        miniEntry = null
         pendingStageEntry=false;stageEntryRequest++
         val from=destination
         val next=value.optString("route","home")
@@ -1149,6 +1162,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         }
         if (next.enabled && host == null) attach()
         val hadLive = liveChrome[next.id] == true
+        if (next.id == "mini" && next.enabled) miniEntry?.let {
+            if (next.disabled || it.session != next.session || it.trackKey != next.trackKey) cancelMiniEntry(it.session,stageEntryRequest)
+        }
         surfaces[next.id] = next
         if (next.enabled) liveChrome[next.id] = true
         StartupTrace.detail("chrome-packet"){
@@ -2666,6 +2682,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             }
                             return@actions
                         }
+                        val entering = id == "mini" && action == "openStage"
+                        if (entering && (surface.disabled || surfaces[id]?.disabled != false ||
+                            surface.trackKey.isBlank() || surfaces[id]?.trackKey != surface.trackKey)) return@actions
                         if (active && surfaces[surface.id]?.enabled==true && surfaces[surface.id]?.session == surface.session && (action !in setOf("next","previous","toggle","seek","padLike","stageLike") || surfaces[surface.id]?.trackKey == surface.trackKey)) {
                             if(action=="navigate"||action=="openStage"||action=="queue"||action=="quality")sleepMenuOpen=false
                             if(surface.id=="mini"&&action=="padLike"){toolActions.send("padLike",0.0);return@actions}
@@ -2673,7 +2692,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 toolActions.send("padSeek",value);return@actions
                             }
                             // Dismiss home chrome on the UI thread before the JS route transition starts.
-                            if (surface.id=="mini" && action=="openStage") {
+                            if (entering) {
                                 guiyuStageAnchor = if (guiyuDock) guiyuNavProgress() else null
                                 // Prefer the last real on-screen pose over a re-derived rect:
                                 // this is the coordinate the cover and shell must leave from.
@@ -2688,9 +2707,20 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                                 playerArtwork.clear()
                                 playerPanel.prepareEntry()
                                 val request=++stageEntryRequest
-                                // Hide the footer immediately, but do not promote an old WebView
-                                // frame over the outgoing native page before React commits stage.
-                                web.postDelayed({if(request==stageEntryRequest&&destination!="stage")pendingStageEntry=false},900)
+                                miniEntry = MiniEntry(surface.session,surface.trackKey) {
+                                    playerPanel.reset()
+                                    playerOrigin=null
+                                    playerPanelOrigin=null
+                                    guiyuStageAnchor=null
+                                }
+                                web.postDelayed({cancelMiniEntry(surface.session,request)},900)
+                                try {
+                                    listener.onAction(id,surface.session,action,request.toDouble())
+                                } catch (error:Exception) {
+                                    cancelMiniEntry(surface.session,request)
+                                    android.util.Log.w("TingyuNavigation","Mini entry dispatch failed",error)
+                                }
+                                return@actions
                             }
                             if(surface.id=="nav"&&action=="navigate"){
                                 selectPrimary(value.toInt().coerceIn(0,3))
@@ -2717,7 +2747,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             onExpandDragStart=dragStart@{
                                 if (webOverlay || panelHost.isPresent) return@dragStart
                                 val fromMini=destination!="stage"&&!pendingStageEntry
-                                if(fromMini)actions("openStage",0.0)
+                                if(fromMini) {
+                                    actions("openStage",0.0)
+                                    if (!pendingStageEntry) return@dragStart
+                                }
                                 if(playerPanel.initialized)playerPanel.beginDrag(if(fromMini)0f else null)
                             },
                             onExpandDrag = { delta ->
@@ -3131,6 +3164,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         stageDrawFence.clear()
         settingsHandoff?.cancel();settingsHandoff=null;handoffFooter=null
         settingsDrawHandoff?.cancel();settingsDrawHandoff=null
+        miniEntry=null
         finishStageSettings()
         pendingVisualShell?.second?.invoke(ShellCommitAck(false,true,"superseded"));pendingVisualShell=null
         if(nativeSettings?.kind == "announcements") io.github.huleixin.tingyu.update.UpdateManager.getAnnouncementManager(web.context).closeCenter(false)
