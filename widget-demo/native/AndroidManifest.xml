@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.miui.home" />
+        <package android:name="com.mi.android.globallauncher" />
+        <package android:name="com.android.thememanager" />
+        <package android:name="com.miui.personalassistant" />
+    </queries>
+    <application>
+        <activity android:name="io.github.huleixin.tingyu.WidgetDemoActivity"
+            android:label="听屿歌词舞台 4×2"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:taskAffinity="${applicationId}.controls"
+            android:launchMode="singleTask"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider android:name="io.github.huleixin.tingyu.WidgetDemoProvider"
+            android:authorities="${applicationId}.desktop"
+            android:exported="true" android:forceQueryable="true"
+            android:grantUriPermissions="false" />
+    </application>
+</manifest>

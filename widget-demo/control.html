@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self';">
+<title>听屿歌词舞台 4×2</title></head>
+<body><main>
+  <h1>听屿歌词舞台</h1>
+  <iframe title="4×2 应用内预览" src="./index.html?safeLeftPx=0&amp;host=preview"></iframe>
+  <p id="song" aria-live="polite">内置逐字循环</p>
+  <div class="actions">
+    <button data-source="loop">内置循环</button>
+    <button data-source="live">跟随听屿</button>
+    <button id="player">打开 Demo 播放器</button>
+  </div>
+  <h2>选择舞台</h2>
+  <div id="stages"></div>
+  <details><summary>加载记录与异常</summary>
+    <div class="actions" id="manual">
+      <button data-detail="黑屏">记录桌面黑屏</button>
+      <button data-detail="缺背景">记录桌面缺背景</button>
+      <button data-detail="加载失败">记录桌面加载失败</button>
+    </div>
+    <ul id="reports"></ul>
+  </details>
+  <p id="error" role="status"></p>
+</main><script type="module" src="./web/control.ts"></script></body></html>

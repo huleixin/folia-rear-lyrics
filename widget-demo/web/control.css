@@ -1,0 +1,37 @@
+:root { color-scheme: light dark; }
+body {
+    margin: 0;
+    font: 15px system-ui, sans-serif;
+    background: var(--if-bg, Canvas);
+    color: var(--if-text, CanvasText);
+}
+main { max-width: 580px; padding: 20px 16px 32px; margin: auto; }
+h1 { margin: 0 0 14px; font-size: 28px; }
+h2 { margin: 20px 0 8px; font-size: 18px; }
+iframe {
+    display: block;
+    width: 100%;
+    aspect-ratio: 948 / 440;
+    border: 0;
+    border-radius: 16px;
+    background: #100b08;
+}
+p, li { font-size: 12px; }
+button {
+    font: inherit;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 12px;
+    color: inherit;
+    background: var(--if-surface, ButtonFace);
+}
+button[aria-pressed="true"] {
+    background: var(--if-accent, Highlight);
+    color: var(--if-on-accent, HighlightText);
+}
+.actions, #stages { display: flex; gap: 6px; flex-wrap: wrap; }
+#stages > button { flex: 1 1 28%; }
+details { margin-top: 20px; }
+summary { min-height: 44px; display: list-item; align-content: center; }
+li { margin-bottom: 6px; }

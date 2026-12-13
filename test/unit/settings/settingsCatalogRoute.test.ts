@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { lyricAnimationEditorDestination, settingsCatalogKey, settingsDocumentDestinationKey, settingsDocumentScopes, settingsLandingDestination } from '@/components/modal/settings/navigation/settingsCatalogRoute';
+import { getCategoryInlineScopes, resolveCatalogCategory } from '@/components/modal/settings/navigation/androidSettingsCatalog';
+import { resolveSettingsOverlayBacking } from '@/utils/nativeShellState';
+import type { SettingsModalState } from '@/stores/useSettingsModalStore';
+
+// test/unit/settings/settingsCatalogRoute.test.ts
+const playback = { isOpen: true, initialTab: 'options', initialSubview: 'playback' } as const;
+const target = (state: SettingsModalState) => resolveSettingsOverlayBacking(state).pageTarget;
+
+describe('exact settings document destinations', () => {
+    it('opens the existing stage workbench on the animation tab and returns to the native lyric category', () => {
+        const category = { ...playback, initialSubview: 'appearance', catalogCategory: 'lyrics-stage' } as const;
+        const editor = { ...playback, ...lyricAnimationEditorDestination, returnToIndex: true, subviewBackStack: [category] };
+        expect(target(category)).toBe('settings:document:lyrics-stage');
+        expect(target({ ...category, catalogFocusScope: 'lyricsRenderer' })).toBe(target(category));
+        expect(editor.initialSubview).toBe('visualizer');
+        expect(editor.initialVisualizerSection).toBe('visualizer');
+        expect(target(editor)).toMatch(/^settings:document:options:/);
+        expect(target(editor.subviewBackStack[0])).toBe(target(category));
+        expect(target({ ...playback, initialSubview: 'visualizer', initialVisualizerSection: 'visualizer' })).toMatch(/^settings:document:options:/);
+    });
+    it('publishes the same catalog destination as the shell when accounts covers search or index', () => {
+        const index = { initialTab: 'options', initialSubview: null } as const;
+        for (const parent of [index, { ...index, catalogPage: 'search' }]) {
+            const overlay = { ...playback, initialSubview: 'accounts', subviewBackStack: [index, parent] } as const;
+            const state = { ...overlay, subviewBackStack: [...overlay.subviewBackStack] };
+            expect(settingsLandingDestination(state)).toBe(parent);
+            expect(settingsCatalogKey(settingsLandingDestination(state).catalogPage)).toBe(target(state));
+        }
+    });
+    it('separates the real playback-queue and audio categories sharing the playback section', () => {
+        const destinations = ['playback-queue', 'audio'].map(category => ({
+            ...playback,
+            catalogCategory: category,
+            catalogScopes: getCategoryInlineScopes(resolveCatalogCategory(category)!, {}),
+        }));
+        expect(destinations[0].catalogScopes.length).toBeGreaterThan(0);
+        expect(destinations[1].catalogScopes.length).toBeGreaterThan(0);
+        const [queue, audio] = destinations.map(target);
+        expect(queue).not.toBe(audio);
+        expect(`${queue}editor:false:false:false:false:false:false:false:false`.startsWith(audio)).toBe(false);
+        for (const state of destinations) {
+            const prefix = settingsDocumentDestinationKey('options', 'playback', state.catalogScopes);
+            expect(target(state)).toBe(`settings:document:${prefix}`);
+        }
+    });
+
+    it('encodes scopes and focus without delimiter collisions and keeps editor flags after the destination', () => {
+        const prefix = settingsDocumentDestinationKey('options', 'playback', ['a.b', 'c:editor:true'], 'focus:一');
+        const payload = prefix.split(':destination:')[1].slice(0, -1);
+        expect(JSON.parse(decodeURIComponent(payload))).toEqual([['a.b', 'c:editor:true'], 'focus:一']);
+        expect(prefix).not.toBe(settingsDocumentDestinationKey('options', 'playback', ['a', 'b.c:editor:true'], 'focus:一'));
+        expect(prefix).not.toBe(settingsDocumentDestinationKey('options', 'playback', ['a.b', 'c:editor:true'], 'other'));
+        expect(`${prefix}editor:true:false:false:false:false:false:false:true`.split(':editor:')[1].split(':'))
+            .toEqual(['true', 'false', 'false', 'false', 'false', 'false', 'false', 'true']);
+        expect(settingsDocumentDestinationKey('options', 'playback')).toBe(settingsDocumentDestinationKey('options', 'playback', []));
+    });
+
+    it('uses the same anchor-derived scopes in shell and document, without treating repeat-scroll seq as navigation', () => {
+        const initialAnchor = { id: 'queueSettings', seq: 1 } as const;
+        const scopes = settingsDocumentScopes(undefined, initialAnchor, true);
+        expect(scopes).toEqual(['queueSettings']);
+        const anchored = { ...playback, initialAnchor };
+        expect(target(anchored)).toBe(`settings:document:${settingsDocumentDestinationKey('options', 'playback', scopes)}`);
+        expect(target({ ...anchored, initialAnchor: { ...initialAnchor, seq: 2 } })).toBe(target(anchored));
+        expect(settingsDocumentScopes(undefined, initialAnchor, false)).toBeUndefined();
+        expect(settingsDocumentScopes(['audioOutputSettings'], initialAnchor, true)).toEqual(['audioOutputSettings']);
+    });
+
+    it('retains a scoped parent under phone accounts and preserves dedicated route cases', () => {
+        const parent = { ...playback, catalogScopes: ['queueSettings'], catalogFocusScope: 'autoSkipUnplayable' };
+        expect(target({ ...playback, initialSubview: 'accounts', subviewBackStack: [parent] })).toBe(target(parent));
+        for (const initialSubview of ['discovery', 'search', 'localMusicScan'] as const) {
+            expect(target({ ...playback, initialSubview })).toBe(`settings:document:${initialSubview}`);
+        }
+        expect(target({ ...playback, catalogPage: 'search' })).toBe('settings:catalog:search');
+        expect(target({ ...playback, initialSubview: null })).toBe('settings:index');
+        expect(resolveSettingsOverlayBacking({ ...playback, initialSubview: 'accounts' }).settingsOwnsRoute).toBe(false);
+        expect(target({ ...playback, initialSubview: 'accounts', subviewBackStack: [{ ...parent, catalogCategory: 'playback-queue' }] }))
+            .toBe(target(parent));
+        expect(resolveSettingsOverlayBacking({ ...playback, initialSubview: 'accounts', subviewBackStack: [parent] }, true).pageTarget)
+            .toBe(target(parent));
+    });
+});

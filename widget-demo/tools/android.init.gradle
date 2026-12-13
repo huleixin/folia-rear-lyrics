@@ -1,0 +1,22 @@
+// This init script adds the desktop demo only to a local debug build.
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        def demo = new File(project.rootDir.parentFile, 'widget-demo')
+        project.layout.buildDirectory.set(new File(demo, 'build/android-app'))
+        project.dependencies.add('debugImplementation', 'androidx.webkit:webkit:1.14.0')
+        project.androidComponents.finalizeDsl { android ->
+            android.defaultConfig.applicationId = 'io.github.huleixin.tingyu.widgetdemo'
+            android.defaultConfig.versionNameSuffix = '-widget-demo'
+            android.defaultConfig.manifestPlaceholders['tingyuAppLabel'] = '听屿 · Demo 播放器'
+            android.buildTypes.debug.signingConfig = android.signingConfigs.debug
+            android.sourceSets.debug.java.srcDir(new File(demo, 'native/java'))
+            def stagedAssets = project.findProperty('tingyuWidgetAssets')
+            android.sourceSets.debug.assets.srcDir(stagedAssets ? project.file(stagedAssets) : new File(demo, 'build/android-assets'))
+            android.sourceSets.debug.manifest.srcFile(new File(demo, 'native/AndroidManifest.xml'))
+        }
+        project.androidComponents.beforeVariants(project.androidComponents.selector().withBuildType('release')) {
+            it.enable = false
+        }
+    }
+}
