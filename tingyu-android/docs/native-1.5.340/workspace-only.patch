@@ -1,0 +1,342 @@
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/chrome/MediaDetail.kt
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/chrome/MediaDetail.kt
+@@ -29,11 +29,16 @@
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import coil.compose.AsyncImage
++import kotlinx.coroutines.flow.first
+
+ // android/app/src/main/java/io/github/huleixin/tingyu/chrome/MediaDetail.kt
+ // 统一原生音乐集合详情模板（阶段 E）：歌单/专辑/每日推荐/收藏/自建/本地文件夹共用，
+ // 歌手页通过 tabs 与专辑行扩展同一结构。结构与度量和 WebView 侧
+ // MobilePlaylistHeader / mobilePlaylistDetail.css 逐值对齐（PLAYLIST_DETAIL_PARITY.md）。
++// One header item precedes all tracks and one paging notice follows them.
++internal fun artistSongsNearEnd(lastIndex: Int?, songs: Int, measured: Int) =
++    lastIndex != null && measured == songs + 2 && lastIndex >= maxOf(0, songs - 3)
++
+ private val PlaylistJade:Color @Composable get()=LocalInterfacePalette.current.ordinary.link
+
+ /** 集合详情统一入口：按 sections 契约（toolbar/intro/controls/songHeading/filter/tracks）渲染。 */
+@@ -43,11 +48,26 @@
+     if(intro==null||cover==null||controls==null||tracks==null){NativeDirectoryPage(page,modifier,action);return}
+     val albums=tracks.value=="albums"
+     val tabs=page.sections.firstOrNull{it.id=="tabs"}
+-    val notices=page.sections.filter{it.layout=="inlineNotice"}
++    val tail = page.sections.firstOrNull { it.id == "artist-song-tail" }
++    val notices=page.sections.filter{it.layout=="inlineNotice" && it !== tail}
+     val toolbar=page.sections.firstOrNull{it.id=="toolbar"}?.items.orEmpty()
+     fun label(id:String)=toolbar.firstOrNull{it.id==id}?.title?:""
+     val cache=rememberNativeRows(page.key,tracks)
+-    val list=rememberLazyListState()
++    val songsList = rememberLazyListState()
++    val albumsList = rememberLazyListState()
++    val list = if (albums) albumsList else songsList
++    val latestAction by rememberUpdatedState(action)
++    if (tail != null && tracks.more.isNotBlank()) {
++        // One event per upstream cursor. A new layout rechecks whether short
++        // pages already fill the viewport. Never derive a server offset from range.
++        LaunchedEffect(page.key, page.session, tracks.dataKey, tracks.more, tracks.total) {
++            snapshotFlow {
++                val info = list.layoutInfo
++                artistSongsNearEnd(info.visibleItemsInfo.lastOrNull()?.index, tracks.total, info.totalItemsCount)
++            }.first { it }
++            latestAction(tracks.more, "", 0.0)
++        }
++    }
+     PreserveNativeTrackAnchor(list, tracks.dataKey, tracks.rowKeys, prefix = 1, locateRevision = tracks.locateRevision)
+     // 沉浸式毛玻璃顶栏（TopGlassBar）：歌曲列表全幅滚动进入固定返回栏的玻璃后方；
+     // 随滚动的封面/信息区不是顶栏，玻璃范围只由返回栏测量决定。玻璃底色含封面氛围层副本
+@@ -92,6 +112,9 @@
+                     else if(item!=null)MediaDetailTrack(item.copy(selected=index==tracks.activeIndex),tracks.playing,maxOf(tracks.total.toString().length,item.number.length),action)
+                     else {Spacer(Modifier.height(if(albums)68.dp else 52.dp));LaunchedEffect(page.key,page.session,tracks.dataKey,index/100){if(cache.request(index,page.session))action(tracks.request,"",(index/100*100).toDouble())}}
+                 }
++                if (tail != null) item("artist-song-tail") {
++                    PageInlineNotice(tail, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), action)
++                }
+                 page.sections.filter{it.layout=="message"&&it.id!="songHeading"}.forEach{section->item(section.id){Column(Modifier.padding(18.dp)){
+                     if (section.text.isNotBlank()) {
+                         val failed = section.id == "error"
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearData.java
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearData.java
+@@ -22,14 +22,15 @@
+  private static String nativeLyricStamp="",artStamp="",mode="classic";private static long nextLyricTry;
+  private static final LinkedHashMap<String,byte[]> resources=new LinkedHashMap<>(16,.75f,true);
+  private static long resourceBytes;
++ private static final ThemeBackgroundImage backgroundImage = new ThemeBackgroundImage();
+  private static JSONObject anchor=new JSONObject();
+  private static boolean nativeOwned;
+- static synchronized void clear(){ThemeRearArtwork.clear();NONCE=UUID.randomUUID().toString();generation++;resources.clear();resourceBytes=0;configKey=lyricsKey=coverKey="";nativeLyricStamp=artStamp=projectedStamp="";}
++ static synchronized void clear(){backgroundImage.clear();ThemeRearArtwork.clear();NONCE=UUID.randomUUID().toString();generation++;resources.clear();resourceBytes=0;configKey=lyricsKey=coverKey="";nativeLyricStamp=artStamp=projectedStamp="";}
+  static String hash(byte[] bytes)throws Exception{StringBuilder s=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(bytes))s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}
+  static long crc(byte[] b){CRC32 c=new CRC32();c.update(b);return c.getValue();}
+- private static String store(byte[] bytes)throws Exception{
++ static synchronized String store(byte[] bytes)throws Exception{
+   if(bytes.length>2*1024*1024)throw new IllegalArgumentException("theme resource too large");String key=hash(bytes);if(!resources.containsKey(key)){resources.put(key,bytes);resourceBytes+=bytes.length;}
+-  while(resources.size()>24||resourceBytes>12*1024*1024){String oldest=resources.keySet().stream().filter(k->!k.equals(configKey)&&!k.equals(lyricsKey)&&!k.equals(coverKey)).findFirst().orElseThrow();resourceBytes-=resources.remove(oldest).length;}return key;
++  while(resources.size()>24||resourceBytes>12*1024*1024){String oldest=resources.keySet().stream().filter(k->!k.equals(configKey)&&!k.equals(lyricsKey)&&!k.equals(coverKey)&&!k.equals(backgroundImage.key())).findFirst().orElseThrow();resourceBytes-=resources.remove(oldest).length;}return key;
+  }
+  static synchronized boolean accepts(String session,long expectedGeneration,String nonce){if(!SESSION.equals(session)||generation!=expectedGeneration||!NONCE.equals(nonce))return false;JSONObject current=RearNativeTrack.snapshot();return !nativeOwned||song.equals(current.optString("songKey"))&&epoch.equals(current.optString("epoch"));}
+  static synchronized byte[] resource(String key){if(key==null||!key.matches("[0-9a-f]{64}"))return null;return resources.get(key);}
+@@ -71,6 +72,10 @@
+   projected.put("visualizerMode",mode).put("songTitle",title).put("songArtist",artist);
+   // Inline only app-published image/font bytes; cache immutable resources and replace their URLs with capability keys.
+   JSONObject font=uploadedFont;if(font!=null&&font.optString("url").startsWith("data:")&&font.optString("url").length()<1500000)projected.put("uploadedFont",new JSONObject().put("id",font.optString("id")).put("family",font.optString("family")).put("url",font.optString("url")));
++  // Projection rewrites URLs. Never mutate the saved source when re-projecting
++  // a track, changing quality or renewing an evicted resource.
++  projected = new JSONObject(projected.toString());
++  projectBackground(projected);
+   projectImages(projected,0);
+   String newConfig=store(projected.toString().getBytes(StandardCharsets.UTF_8));if(!newConfig.equals(configKey)){configKey=newConfig;revision++;}projectedStamp=nextStamp;}
+   String art=io.github.huleixin.tingyu.playback.NativePlaylist.get().artworkFor(song);
+@@ -84,6 +89,17 @@
+   anchor=track;
+  }
+  private static List<String> jsonKeys(JSONObject o){List<String> keys=new ArrayList<>();for(Iterator<String> i=o.keys();i.hasNext();)keys.add(i.next());return keys;}
++ static synchronized void projectBackground(JSONObject visual) throws Exception {
++  JSONObject bg = visual.optJSONObject("background");
++  JSONObject image = bg == null ? null : bg.optJSONObject("customImage");
++  if (image == null) { backgroundImage.clear(); return; }
++  String text = image.optString("url");
++  image.remove("url");
++  String quality = visual.optBoolean("rearQualityLimited") ? "auto" : visual.optString("rearQuality","auto");
++  String key = backgroundImage.project(text, bg, visual.optString("visualizerMode"), quality);
++  if (key == null) { bg.remove("customImage"); backgroundImage.clear(); }
++  else image.put("url", "theme-resource:" + key);
++ }
+  private static void projectImages(Object value,int depth)throws Exception{
+   if(depth>12)return;
+   if(value instanceof JSONObject){JSONObject o=(JSONObject)value;for(String k:jsonKeys(o)){Object v=o.get(k);if(v instanceof String&&((String)v).matches("(?i)^(file:|content:|blob:|https?:).*")){o.remove(k);continue;}if(k.toLowerCase(Locale.ROOT).matches(".*(cookie|token|password|secret|authorization|account).*")){o.remove(k);continue;}if(v instanceof String&&((String)v).startsWith("data:image/")&&((String)v).contains(";base64,")){String text=(String)v;if(text.length()>8*1024*1024){o.remove(k);continue;}String key=imageResource(text);if(key==null)o.remove(k);else o.put(k,"theme-resource:"+key);}else projectImages(v,depth+1);}}
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearProvider.java
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearProvider.java
+@@ -66,7 +66,24 @@
+  }
+  private static int number(Uri u,String key,int fallback,int min,int max){String text=u.getQueryParameter(key);int n=text==null?fallback:Integer.parseInt(text);if(n<min||n>max)throw new IllegalArgumentException("Numeric bounds");return n;}
+  private Cursor cursor(String[] projection,int code,JSONObject response){String[] columns=projection==null||projection.length==0?new String[]{"payload","code","queryMs"}:projection;if(columns.length>5)throw new IllegalArgumentException("Projection bounds");Map<String,Object> values=new HashMap<>();values.put("payload",Base64.encodeToString(response.toString().getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));values.put("code",code);values.put("queryMs",0);Object[] row=new Object[columns.length];for(int i=0;i<row.length;i++){if(!values.containsKey(columns[i]))throw new IllegalArgumentException("Unknown column");row[i]=values.get(columns[i]);}MatrixCursor c=new MatrixCursor(columns);c.addRow(row);return c;}
+- private JSONObject packet(byte[] raw,Uri u)throws Exception{int chunk=number(u,"chunk",0,0,255),count=(raw.length+8191)/8192;if(chunk>=count)throw new IllegalArgumentException("Chunk outside payload");return new JSONObject().put("encoding","identity").put("data",Base64.encodeToString(Arrays.copyOfRange(raw,chunk*8192,Math.min(raw.length,(chunk+1)*8192)),Base64.NO_WRAP)).put("chunk",chunk).put("chunks",count).put("rawBytes",raw.length).put("wireBytes",raw.length).put("crc32",ThemeRearData.crc(raw)).put("wireCrc32",ThemeRearData.crc(raw)).put("sha256",ThemeRearData.hash(raw));}
++ // Immutable resources are transferred in 8 KiB chunks. Compute full-file
++ // checksums once per transfer without holding on to an evicted bitmap.
++ private java.lang.ref.WeakReference<byte[]> checked = new java.lang.ref.WeakReference<>(null);
++ private long checksum;
++ private String digest;
++ private synchronized JSONObject packet(byte[] raw,Uri u)throws Exception{
++  int chunk=number(u,"chunk",0,0,255), count=(raw.length+8191)/8192;
++  if(chunk>=count)throw new IllegalArgumentException("Chunk outside payload");
++  if(checked.get()!=raw){
++   checksum=ThemeRearData.crc(raw);
++   digest=ThemeRearData.hash(raw);
++   checked=new java.lang.ref.WeakReference<>(raw);
++  }
++  return new JSONObject().put("encoding","identity")
++    .put("data",Base64.encodeToString(raw,chunk*8192,Math.min(8192,raw.length-chunk*8192),Base64.NO_WRAP))
++    .put("chunk",chunk).put("chunks",count).put("rawBytes",raw.length).put("wireBytes",raw.length)
++    .put("crc32",checksum).put("wireCrc32",checksum).put("sha256",digest);
++ }
+  private Cursor aod(String[] projection)throws Exception{boolean enabled=ThemeRearRuntime.enabled(getContext());JSONObject data=enabled?ThemeRearData.aod(getContext()):new JSONObject().put("enabled",0).put("current","").put("previous","").put("next","");if(enabled&&Binder.getCallingUid()!=android.os.Process.myUid())ThemeRearRuntime.aodQueried(data);String[] allowed={"idle","displayMode","displayState","discontinuity","title","artist","coverKey","lineIndex","generation","serverElapsedMs","rowVersion","renderAllowed","diagnostics","songId","previous","current","next","lineVersion","playing","positionMs","color","style","enabled","offsetX","offsetY","currentSize","inactiveSize"};String[] cols=projection==null||projection.length==0?allowed:projection;if(cols.length>allowed.length)throw new IllegalArgumentException("AOD projection bounds");Object[] row=new Object[cols.length];for(int i=0;i<cols.length;i++){if(!Arrays.asList(allowed).contains(cols[i]))throw new IllegalArgumentException("Unknown AOD column");row[i]=data.opt(cols[i]);if(row[i]==JSONObject.NULL)row[i]=null;}MatrixCursor c=new MatrixCursor(cols);c.addRow(row);c.setNotificationUri(getContext().getContentResolver(),Uri.parse("content://"+ThemeRearRuntime.AUTH+"/aod"));return c;}
+  @Override public String getType(Uri u){authorize();return"vnd.android.cursor.item/vnd.tingyu.theme";}
+  @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}@Override public int delete(Uri u,String s,String[]a){throw new UnsupportedOperationException();}@Override public int update(Uri u,ContentValues v,String s,String[]a){throw new UnsupportedOperationException();}
+--- a/tingyu-android/src/library/suites/mobile/MobileArtist.tsx
++++ b/tingyu-android/src/library/suites/mobile/MobileArtist.tsx
+@@ -28,6 +28,24 @@
+ import { useNativeArtistPage } from './native/useNativeArtistPage';
+ import './mobileLibrary.css';
+ import './mobilePlaylistDetail.css';
++
++// Mounted inside the virtual list's overscan, only on the existing web surface.
++function ArtistSongTail({ resource, sync, filtered, active }: {
++    resource: LibraryArtistSurfaceProps['resource'];
++    sync: NonNullable<ReturnType<typeof useArtistResourceState>['snapshot']>['songSync'];
++    filtered: boolean; active: boolean;
++}) {
++    const { t } = useTranslation();
++    React.useEffect(() => {
++        if (active && !filtered && sync?.state === 'more') resource?.loadMoreSongs(sync.offset);
++    }, [active, filtered, resource, sync]);
++    return <div className="ml-playlist-tail">
++        {sync && (sync.state === 'failed' || filtered && sync.state === 'more'
++            ? <button onClick={() => resource?.loadMoreSongs(sync.offset, sync.state === 'failed')}>
++                {sync.state === 'failed' ? t('mobileLibrary.retry') : t('playlist.loadMore')}
++            </button> : t('mobileLibrary.loading'))}
++    </div>;
++}
+
+ // src/library/suites/mobile/MobileArtist.tsx
+ function MobileArtist(props: LibraryArtistSurfaceProps) {
+@@ -95,7 +113,7 @@
+                 actions={model.actions} scope={model.capabilities['play-scope']} enqueueScope={model.capabilities['enqueue-scope']}>
+                 <div className="ml-tabs">
+                     <button aria-pressed={tab === 'songs'} onClick={() => setTab('songs')}>
+-                        {t('mobileLibrary.topSongs')}
++                        {props.collection.source === 'online' ? t('mobileLibrary.topSongs') : t('search.tabSong')}
+                     </button>
+                     <button aria-pressed={tab === 'albums'} onClick={() => setTab('albums')}>
+                         {albumCount == null ? t('search.tabAlbum') : t('mobileLibrary.albums', { count: albumCount })}
+@@ -120,7 +138,8 @@
+                     onPlay={playSong}
+                     onMenu={songMenu}
+                     showArtwork
+-                    footer={<div className="ml-playlist-tail" />}
++                    footer={<ArtistSongTail resource={props.resource} sync={snapshot?.songSync}
++                        filtered={model.isFilterActive} active={props.isInteractive} />}
+                 />
+             ) : model.shownAlbums.length > 0 ? (
+                 <MobileDirectory
+--- a/tingyu-android/src/library/suites/mobile/native/useNativeArtistPage.ts
++++ b/tingyu-android/src/library/suites/mobile/native/useNativeArtistPage.ts
+@@ -1,5 +1,5 @@
+ import { catalogBadgePageFields } from '../../../../utils/catalogAudioLabels';
+-import { useState, type RefObject } from 'react';
++import { useMemo, useState, type RefObject } from 'react';
+ import { useTranslation } from 'react-i18next';
+ import type { SongResult } from '../../../../types';
+ import type { LibraryArtistSurfaceProps } from '../../../core/contracts/suite';
+@@ -14,7 +14,7 @@
+ import { omni } from '../../../../services/onlineMusic/omni';
+ import type { LibraryArtistSnapshot } from '../../../core/contracts/artist';
+ import { detailNotice } from '../detailNotice';
+-import { useNativeTrackLocator } from './useNativeTrackLocator';
++import { boundedNativeTrackKeys, useNativeTrackLocator } from './useNativeTrackLocator';
+ import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
+ import { pageRowActions } from '../../../../utils/nativePageActions';
+ import type { NativePageModel, PageActions, PageSection } from '../../../../types/nativePages';
+@@ -37,6 +37,11 @@
+         resume:model.actions.retryAlbums,filter:e=>model.setQuery(e.text??''),filterToggle:()=>setFilterOpen(true),filterClose:closeFilter,
+         locateCurrent:()=>{selectTab('songs');locator.locate()},songs:()=>selectTab('songs'),albums:()=>selectTab('albums'),
+         range:e=>albums?setAlbumWindow({query:model.query,offset:Math.max(0,Math.floor((e.value??0)/100)*100)}):locator.requestRange(e.value??0)};
++    const sync = !albums && props.isInteractive ? snapshot?.songSync : undefined;
++    const append = sync && sync.state !== 'loading' ? 'artist-songs:' + sync.state + ':' + sync.offset : '';
++    if (sync && append) actions[append] = () => props.resource?.loadMoreSongs(sync.offset, sync.state === 'failed');
++    const rowKeys = useMemo(() => boundedNativeTrackKeys(tracks.displayTracks, tracks.matchIndexes,
++        song => getPlaybackSongKey(song)), [tracks.displayTracks, tracks.matchIndexes]);
+     const items=Array.from({length:Math.max(0,Math.min(100,total-offset))},(_,local)=>{
+         const index=offset+local;
+         if(tab==='albums') {const album=model.shownAlbums[index];return{id:String(album.id),title:album.name,image:absolutePageImage(album.coverUrl),action:`album:${index}:${album.id}`}}
+@@ -61,23 +66,34 @@
+             {id:'play',title:t('mobileLibrary.playAll'),action:'playAll'},
+             {id:'shuffle',title:t('mobileLibrary.shufflePlay'),action:'shuffleAll'},
+         ]:[]},
+-        {id:'tabs',layout:'chips',items:[{id:'songs',title:t('mobileLibrary.topSongs'),action:'songs',selected:!albums},
++        {id:'tabs',layout:'chips',items:[{id:'songs',title:props.collection.source==='online'?t('mobileLibrary.topSongs'):t('search.tabSong'),action:'songs',selected:!albums},
+             {id:'albums',title:albumCount==null?'专辑':t('mobileLibrary.albums',{count:albumCount}),action:'albums',selected:albums}]},
+         ...(filterOpen||model.query?[{id:'filter',layout:'input' as const,value:model.query,placeholder:t('mobileLibrary.filterArtist'),action:'filter',more:'filterClose',moreLabel:t('ui.cancel')}]:[]),
+         {id:'tracks',key:`${tab}:${model.query}`,layout:'rows',value:tab,total,offset,items,request:'range',
+-            ...(!albums?{activeKey:locator.activeKey,playing:locator.playing,activeIndex:locator.activeIndex,locateRevision:locator.locateRevision}:{})}];
++            ...(!albums?{rowKeys,more:sync?.state==='more'&&!model.isFilterActive?append:'',activeKey:locator.activeKey,playing:locator.playing,activeIndex:locator.activeIndex,locateRevision:locator.locateRevision}:{})}];
+     const notice=detailNotice(t,{status:albums&&albumsFailed?'error':albums&&snapshot?.status==='ready'&&albumSync?.state!=='none'?'loading':snapshot?.status,
+         visible:total,loaded:albums?model.albums.length:model.topSongs.length,
+         errorText:snapshot?.error==='source-unavailable'?'这个音乐平台暂不支持查看该歌手':undefined,
+         retry:snapshot?.status==='error'?(snapshot.error==='source-unavailable'?undefined:'reload'):albumsFailed?'resume':undefined});
+     if(notice)sections.push(notice);
++    if (sync) {
++        const failed = sync.state === 'failed';
++        const manual = failed || model.isFilterActive && sync.state === 'more';
++        sections.push({ id:'artist-song-tail', layout:'inlineNotice',
++            text: failed ? t('mobileLibrary.loadFailed') : manual ? t('search.tabSong') : t('mobileLibrary.loading'),
++            more: manual ? append : undefined,
++            moreLabel: failed ? t('mobileLibrary.retry') : t('playlist.loadMore') });
++    }
+     const page:NativePageModel={key:`collection:artist:${model.sessionKey}`,title:snapshot?.detail?.name||props.collection.name,
+         leading:'back',trailing:'menu',trailingLabel:'⋯',sections,bottomClearance:100};
+     return useNativePage(root,'collection',props.isInteractive,page,pageRowActions(actions,id=>{
+         const album=/^album:(\d+):(.+)$/.exec(id);
+-        if(album){const item=model.shownAlbums[Number(album[1])];if(item&&String(item.id)===album[2])return()=>model.actions.openAlbum(item);return;}
+-        const song=/^(play|menu):(\d+):(.+)$/.exec(id);if(!song)return;
+-        const index=Number(song[2]),item=tracks.displayTracks[tracks.matchIndexes?.[index]??index];if(!item||getPlaybackSongKey(item)!==song[3])return;
++        if(album){if(!albums)return;const item=model.shownAlbums[Number(album[1])];if(item&&String(item.id)===album[2])return()=>model.actions.openAlbum(item);return;}
++        const song=/^(play|menu):(\d+):(.+)$/.exec(id);if(!song || albums)return;
++        const index=Number(song[2]);
++        if(index>=total)return;
++        const item=tracks.displayTracks[tracks.matchIndexes?.[index]??index];
++        if(!item||getPlaybackSongKey(item)!==song[3])return;
+         return()=>{if(song[1]==='menu')menu(item);else if(!isSongUnavailable(item))play(item)};
+     }));
+ }
+--- a/tingyu-android/theme-stage/maml-host.js
++++ b/tingyu-android/theme-stage/maml-host.js
+@@ -6,16 +6,25 @@
+  const size=()=>{
+   const dpr=Number.isFinite(devicePixelRatio)&&devicePixelRatio>0?devicePixelRatio:1;
+   const width=document.documentElement.clientWidth,height=document.documentElement.clientHeight;
+-  const pageScale=window.visualViewport?.scale||1;
++  const pageScale=window.visualViewport?.scale??1;
++  // A sleeping MAML WebView can briefly have no layout. Do not resize
++  // canvases, WebGL surfaces and the image viewport down to a single pixel.
++  if(document.hidden || width<=0 || height<=0 || !Number.isFinite(pageScale) || pageScale<=0)return;
+   const logicalWidth=Math.max(1,Math.round(width*pageScale)),logicalHeight=Math.max(1,Math.round(height*pageScale));
++  const last=window.TINGYU_HOST_GEOMETRY;
++  if(last && last.hostViewport[0]===width && last.hostViewport[1]===height && last.dpr===dpr && last.pageScale===pageScale)return;
+   frame.style.width=logicalWidth+'px';frame.style.height=logicalHeight+'px';frame.style.transform='scale('+(width/logicalWidth)+','+(height/logicalHeight)+')';
+   window.TINGYU_HOST_GEOMETRY={kind:'MAML-page-scale-to-native-css',hostViewport:[width,height],dpr,pageScale,cssViewport:[logicalWidth,logicalHeight],cssToHost:[width/logicalWidth,height/logicalHeight],resourceBuildId:window.TINGYU_THEME_BUILD.resourceBuildId};
+  };
+  const call=(name,args)=>{const fn=frame.contentWindow?.[name];if(typeof fn==='function')return fn(...args);if(queue.length>=32)queue.shift();queue.push([name,args]);};
+- for(const name of ['themeAccept','themeRefresh','themeLifecycle','themeAodState','themeSuspendForFallback'])window[name]=(...args)=>call(name,args);
++ for(const name of ['themeAccept','themeRefresh','themeLifecycle','themeAodState','themeSuspendForFallback'])window[name]=(...args)=>{
++  if(name==='themeLifecycle' && ['init','resume','exitAod','resume-gap'].includes(args[0]))size();
++  return call(name,args);
++ };
+  // Obsolete animation ticks must never be replayed after a renderer reload.
+  window.themeAodFrame=(...args)=>frame.contentWindow?.themeAodFrame?.(...args);
+  window.themeDiagnostics=()=>({...frame.contentWindow?.themeDiagnostics?.(),hostGeometry:window.TINGYU_HOST_GEOMETRY});
+  frame.addEventListener('load',()=>{for(const [name,args]of queue.splice(0))call(name,args);});
++ document.addEventListener('visibilitychange',size);window.addEventListener('pageshow',size);
+  window.addEventListener('resize',size);window.visualViewport?.addEventListener('resize',size);size();frame.src='renderer.html';
+ })();
+--- a/tingyu-android/theme-stage/transport.ts
++++ b/tingyu-android/theme-stage/transport.ts
+@@ -1,3 +1,4 @@
++import {projectedImages} from './projectedImages';
+ import {setVisualizerRenderingSuspended} from '@tingyu/utils/visualizerFrameChannel';
+ import {applyThemePower,updatePowerData,stageHeartbeat,setStageFrame,stageFailed,themePower,setHostDriven} from './power';
+ import {selectWallpaper,defaultWallpaper} from './StandbyWallpaper';
+@@ -95,7 +96,7 @@
+   if(!active||busy)return;busy=true;const guard=epoch;
+   try{
+     const s=await request('/snapshot');if(guard!==epoch||!active)return;
+-    if(s.enabled===false){expectStage();forgetFrame();applyThemePower(status.life==='enterAod'?'AOD':'NORMAL');selectWallpaper(canShowWallpaper()?defaultWallpaper:null);snapshot=null;doc=null;config=null;lyricKey=configKey=coverKey='';if(coverUrl)URL.revokeObjectURL(coverUrl);coverUrl=null;for(const url of resourceUrls.values())URL.revokeObjectURL(url);resourceUrls.clear();if(ownedFont)document.fonts.delete(ownedFont);ownedFont=null;loadedFontId="";updatePowerData(null);listeners.forEach(fn=>fn(null));status.enabled=false;return;}
++    if(s.enabled===false){expectStage();forgetFrame();applyThemePower(status.life==='enterAod'?'AOD':'NORMAL');selectWallpaper(canShowWallpaper()?defaultWallpaper:null);snapshot=null;doc=null;config=null;lyricKey=configKey=coverKey='';if(coverUrl)URL.revokeObjectURL(coverUrl);coverUrl=null;resolveResources.clear();missingPhotoEpoch=-1;if(ownedFont)document.fonts.delete(ownedFont);ownedFont=null;loadedFontId="";updatePowerData(null);listeners.forEach(fn=>fn(null));status.enabled=false;return;}
+     status.enabled=true;
+     if(s.idle===true){
+       // A decoder replacement can briefly clear both ownership records.
+@@ -119,7 +120,9 @@
+     const owner=s.session+':'+s.generation;
+     // Keep the last committed stage while immutable resources are validated.
+         let transferred=false,nextDoc=doc,nextConfig=config;
+-    if(s.configKey!==configKey){transferred=true;const raw=await bytes('/config?key='+encodeURIComponent(s.configKey),guard);nextConfig=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));await resolveResources(nextConfig,guard);if(nextConfig.uploadedFont&&nextConfig.uploadedFont.id!==loadedFontId){try{const f=nextConfig.uploadedFont;const face=new FontFace(f.family,'url('+f.url+')');await face.load();if(ownedFont)document.fonts.delete(ownedFont);document.fonts.add(face);ownedFont=face;loadedFontId=f.id;}catch{status.font='fallback';}}}
++    let images:Awaited<ReturnType<typeof resolveResources>>|undefined;
++    if(s.configKey!==configKey || (missingPhotoEpoch>=0 && missingPhotoEpoch!==guard)){transferred=true;const raw=await bytes('/config?key='+encodeURIComponent(s.configKey),guard);nextConfig=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));images=await resolveResources(nextConfig,guard,config?.background?.customImage?.url);
++    if(nextConfig.uploadedFont&&nextConfig.uploadedFont.id!==loadedFontId){try{const f=nextConfig.uploadedFont;const face=new FontFace(f.family,'url('+f.url+')');await face.load();if(ownedFont)document.fonts.delete(ownedFont);document.fonts.add(face);ownedFont=face;loadedFontId=f.id;}catch{status.font='fallback';}}}
+
+     if(s.lyricKey!==lyricKey){
+       transferred=true;
+@@ -142,7 +145,13 @@
+     }catch(e){status.cover='failed; built-in fallback: '+String(e);coverKey=s.coverKey;}
+     const latest=transferred?await request('/snapshot'):s;
+     if(guard!==epoch||latest.idle||latest.session!==s.session||latest.generation!==s.generation||latest.lyricKey!==s.lyricKey||latest.coverKey!==s.coverKey||latest.configKey!==s.configKey){status.error='old-song transfer discarded';return;}
+-    if(!clock.accept(latest))return;if(!latest.coverKey&&coverUrl){URL.revokeObjectURL(coverUrl);coverUrl=null;coverKey='';}snapshot=latest;doc=nextDoc;config=nextConfig;configKey=s.configKey;lyricKey=s.lyricKey;publish();status.error=null;if(status.committedTransaction!==latest.transactionId){status.committedTransaction=latest.transactionId;record('bridge-commit',{transactionId:latest.transactionId,stage:latest.stage});}
++    if(!clock.accept(latest))return;
++    if(images){
++      missingPhotoEpoch=images.missing?guard:-1;
++      status.resource=images.missing?'custom image unavailable; built-in fallback':
++        images.dimensions || (nextConfig.background?.customImage?.url ? 'custom image reused' : 'default');
++    }
++    if(!latest.coverKey&&coverUrl){URL.revokeObjectURL(coverUrl);coverUrl=null;coverKey='';}snapshot=latest;doc=nextDoc;config=nextConfig;configKey=s.configKey;lyricKey=s.lyricKey;publish();status.error=null;if(status.committedTransaction!==latest.transactionId){status.committedTransaction=latest.transactionId;record('bridge-commit',{transactionId:latest.transactionId,stage:latest.stage});}
+     if(status.needsFresh){status.needsFresh=false;status.lastRestore=Date.now();status.restores++;record('restored',{song:snapshot.songId,lyricKey,coverKey,position:clock.at()});}
+   }catch(e){if(guard===epoch)fail('transport',e);}finally{if(guard===epoch)busy=false;show();}
+ }
+@@ -232,15 +241,8 @@
+
+ w.themeBridgeReportRuntime=(stage:string,gpu:any)=>record('runtime-created',{transactionId:snapshot?.transactionId,stage,gpu});
+
+-const resourceUrls=new Map<string,string>();
+-async function resolveResources(value:any,guard:number):Promise<void>{
+- if(!value||typeof value!=='object')return;
+- for(const key of Object.keys(value)){
+-  const item=value[key];
+-  if(typeof item==='string'&&item.startsWith('theme-resource:')){const id=item.slice(15);let url=resourceUrls.get(id);if(!url){try{const raw=await bytes('/image?key='+encodeURIComponent(id),guard);url=URL.createObjectURL(new Blob([raw]));}catch(error){if(guard!==epoch)throw error;value[key]=null;status.resource='image unavailable; built-in fallback';continue;}resourceUrls.set(id,url);if(resourceUrls.size>32){const first=resourceUrls.keys().next().value;if(first){URL.revokeObjectURL(resourceUrls.get(first)!);resourceUrls.delete(first);}}}value[key]=url;}
+-  else await resolveResources(item,guard);
+- }
+-}
++const resolveResources = projectedImages((id,guard)=>bytes('/image?key='+encodeURIComponent(id),guard),()=>epoch);
++let missingPhotoEpoch = -1;
+
+ let nativeAodMode=0,nativeAodAllowed=false,nativeAodFailed=false,nativeRowDriven=false;
+ let nativeIdle=false;

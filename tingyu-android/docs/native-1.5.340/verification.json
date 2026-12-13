@@ -1,0 +1,79 @@
+{
+  "candidate": "rel-private_beta-1.5.340-556",
+  "sha256": "08cf9a3450da191a9732c3ac15ea719f77cfeabe74d2702d94283d47c9ff9c6a",
+  "nodes": {
+    "primary": {
+      "httpStatus": 200,
+      "sizeBytes": 56531825,
+      "rangeVerified": true,
+      "sha256": "08cf9a3450da191a9732c3ac15ea719f77cfeabe74d2702d94283d47c9ff9c6a"
+    },
+    "backup": {
+      "httpStatus": 200,
+      "sizeBytes": 56531825,
+      "rangeVerified": true,
+      "sha256": "08cf9a3450da191a9732c3ac15ea719f77cfeabe74d2702d94283d47c9ff9c6a"
+    }
+  },
+  "forceUpdate": false,
+  "minSupportedVersionCode": 1,
+  "unauthorized": 401,
+  "before": {
+    "private_beta": {
+      "channel": "private_beta",
+      "releaseId": "rel-private_beta-1.5.339-555",
+      "version": "1.5.339",
+      "code": 555,
+      "revision": 231,
+      "enabled": true,
+      "min": 1
+    },
+    "stable": {
+      "channel": "stable",
+      "releaseId": "rel-stable-1.5.325-541",
+      "version": "1.5.325",
+      "code": 541,
+      "revision": 29,
+      "enabled": true,
+      "min": 1
+    },
+    "testing": {
+      "channel": "testing",
+      "releaseId": "rel-testing-1.5.84-300",
+      "version": "1.5.84",
+      "code": 300,
+      "revision": 10,
+      "enabled": true,
+      "min": 300
+    }
+  },
+  "after": {
+    "private_beta": {
+      "channel": "private_beta",
+      "releaseId": "rel-private_beta-1.5.340-556",
+      "version": "1.5.340",
+      "code": 556,
+      "revision": 232,
+      "enabled": true,
+      "min": 1
+    },
+    "stable": {
+      "channel": "stable",
+      "releaseId": "rel-stable-1.5.325-541",
+      "version": "1.5.325",
+      "code": 541,
+      "revision": 29,
+      "enabled": true,
+      "min": 1
+    },
+    "testing": {
+      "channel": "testing",
+      "releaseId": "rel-testing-1.5.84-300",
+      "version": "1.5.84",
+      "code": 300,
+      "revision": 10,
+      "enabled": true,
+      "min": 300
+    }
+  }
+}
