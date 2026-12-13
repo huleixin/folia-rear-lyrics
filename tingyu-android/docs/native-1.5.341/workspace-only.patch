@@ -1,0 +1,667 @@
+--- a/tingyu-android/src/components/visualizer/StagePanelControls.tsx
++++ b/tingyu-android/src/components/visualizer/StagePanelControls.tsx
+@@ -22,7 +22,7 @@
+ export function Segmented<T extends string>({ value, options, onChange, disabled }: {
+     value: T; options: { value: T; label: string }[]; onChange: (value: T) => void; disabled?: boolean;
+ }) {
+-    return <div className={`flex gap-1 rounded-2xl p-1 ${options.length > 3 ? "flex-wrap" : ""}`} data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}'>
++    return <div className={`flex gap-1 rounded-2xl p-1 ${options.length > 3 ? "flex-wrap" : ""}`} data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"tone":"choice","gap":4,"radius":14,"padding":[4,4,4,4]}'>
+         {options.map(option => <button type="button" key={option.value} disabled={disabled} aria-pressed={value === option.value}
+             data-settings-layout="row" data-settings-style='{"minHeight":44,"radius":12,"tone":"choice","padding":[4,4,4,4],"font":12,"center":true}'
+             onClick={() => onChange(option.value)} className="min-w-0 flex-1 whitespace-nowrap overflow-hidden text-ellipsis rounded-xl px-1 py-2 text-xs disabled:opacity-40"
+--- a/tingyu-android/src/components/visualizer/VisualizerPresetGroup.tsx
++++ b/tingyu-android/src/components/visualizer/VisualizerPresetGroup.tsx
+@@ -32,7 +32,7 @@
+             {label}
+         </div>
+         <div className="flex flex-wrap gap-2" role="group" aria-label={label}
+-            data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}'>
++            data-settings-layout={options.length <= 3 ? "segment" : "wrap"} data-settings-style='{"tone":"choice","gap":4,"radius":14,"padding":[4,4,4,4]}'>
+             {options.map(option => {
+                 const isActive = option.value === value;
+
+--- a/tingyu-android/src/components/visualizer/monet/MonetSettingsPanel.tsx
++++ b/tingyu-android/src/components/visualizer/monet/MonetSettingsPanel.tsx
+@@ -59,7 +59,7 @@
+ }: PresetGroupProps<T>) => (
+     <div className="space-y-2.5" data-settings-style='{"gap":10}' data-settings-layout="column">
+         <SectionLabel theme={theme}>{label}</SectionLabel>
+-        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":4,"radius":14,"padding":[4,4,4,4]}' data-settings-layout={options.length <= 3 ? "segment" : "wrap"}>
++        <div className="flex flex-wrap gap-2" data-settings-style='{"tone":"choice","gap":4,"radius":14,"padding":[4,4,4,4]}' data-settings-layout={options.length <= 3 ? "segment" : "wrap"}>
+             {options.map(option => {
+                 const isActive = option.value === value;
+                 return (
+--- a/tingyu-android/src/components/modal/lyric-filter/LyricStaffSection.tsx
++++ b/tingyu-android/src/components/modal/lyric-filter/LyricStaffSection.tsx
+@@ -78,7 +78,7 @@
+             <div
+                 data-staff-policy-group=""
+                 className={`mt-4 grid grid-cols-3 gap-1 rounded-2xl border p-1 ${borderColor} ${trackBg}`}
+-             data-settings-style='{"columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,16,0,0],"fill":true}' data-settings-layout="segment">
++             data-settings-style='{"tone":"choice","columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,16,0,0],"fill":true}' data-settings-layout="segment">
+                 {POLICY_ORDER.map((option) => {
+                     const isSelected = policy === option;
+
+@@ -132,7 +132,7 @@
+                     <div
+                         data-staff-absorb-group=""
+                         className={`mt-2 grid grid-cols-3 gap-1 rounded-2xl border p-1 ${borderColor} ${trackBg}`}
+-                     data-settings-style='{"columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,8,0,0],"fill":true}' data-settings-layout="segment">
++                     data-settings-style='{"tone":"choice","columns":3,"gap":4,"radius":16,"border":true,"padding":[4,4,4,4],"margin":[0,8,0,0],"fill":true}' data-settings-layout="segment">
+                         {ABSORB_ORDER.map((option) => {
+                             const isSelected = absorbMode === option;
+
+--- a/tingyu-android/src/components/modal/settings/PlaybackSettingsSubview.tsx
++++ b/tingyu-android/src/components/modal/settings/PlaybackSettingsSubview.tsx
+@@ -252,7 +252,7 @@
+                             {t('options.queueDefaultBehaviorDesc')}
+                         </div>
+                     </div>
+-                    <div className="grid grid-cols-2 gap-2" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
++                    <div className="grid grid-cols-2 gap-2" data-settings-style='{"tone":"choice","columns":2,"gap":8}' data-settings-layout="grid">
+                         {([
+                             { value: 'append', label: t('options.queueAppendLabel'), desc: t('options.queueAppendDesc') },
+                             { value: 'next', label: t('options.queueNextLabel'), desc: t('options.queueNextDesc') },
+@@ -396,7 +396,7 @@
+                                     {t('options.replayGainModeDesc')}
+                                 </div>
+                             </div>
+-                            <div className="grid grid-cols-3 gap-2" data-settings-style='{"columns":3,"gap":8}' data-settings-layout="grid">
++                            <div className="grid grid-cols-3 gap-2" data-settings-style='{"tone":"choice","columns":3,"gap":8}' data-settings-layout="grid">
+                                 {([
+                                     { value: 'off', label: t('localMusic.replayGainOff') },
+                                     { value: 'track', label: t('localMusic.replayGainTrack') },
+--- a/tingyu-android/src/components/modal/settings/RearControlView.tsx
++++ b/tingyu-android/src/components/modal/settings/RearControlView.tsx
+@@ -14,7 +14,7 @@
+                 section.id==='theme-aod-display'?<div role="radiogroup" aria-label={section.title} className="ty-settings-card">{section.items?.map(item=><button key={item.id} type="button" role="radio" aria-checked={item.selected} disabled={item.disabled} className="ty-settings-row" onClick={()=>actions[item.action!]?.({})}>
+                     <span className="ty-settings-row-copy"><strong>{item.title}</strong>{item.subtitle&&<small>{item.subtitle}</small>}</span>{item.selected?<Check size={20} aria-hidden="true" style={{color:'var(--ty-settings-mint)'}}/>:<span aria-hidden="true" style={{width:20}}/>}
+                 </button>)}</div>:
+-                section.layout==='chips'?<div role="group" aria-label={section.title} className="ty-rear-choices" data-settings-style='{"gap":4,"padding":[4,4,4,4],"radius":14,"border":true}' data-settings-layout="segment">{section.items?.map(item=><button key={item.id} type="button" aria-pressed={item.selected} disabled={item.disabled}
++                section.layout==='chips'?<div role="group" aria-label={section.title} className="ty-rear-choices" data-settings-style='{"tone":"choice","gap":4,"padding":[4,4,4,4],"radius":14,"border":true}' data-settings-layout="segment">{section.items?.map(item=><button key={item.id} type="button" aria-pressed={item.selected} disabled={item.disabled}
+                     onClick={()=>actions[item.action!]?.({})} data-settings-layout="row">{item.locked&&<Lock size={13} aria-label="会员档位"/>}{item.title}</button>)}</div>:
+                     <div className="ty-settings-card" data-settings-style='{"border":true,"radius":14}' data-settings-layout="card">{section.items?.map(item=>['toggle','cover-sleep','aod','keep-awake','tap-controls','theme-diagnostics'].includes(item.id)?<div className="ty-settings-row ty-rear-switch-row" key={item.id} data-settings-style='{"align":"center","gap":12,"padding":[14,8,14,8],"minHeight":48}' data-settings-layout="row">
+                         <span className="ty-settings-row-copy" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column"><strong data-settings-layout="wrap">{item.title}</strong>{item.subtitle&&<small data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{item.subtitle}</small>}</span>
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativeRearControlPage.kt
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/chrome/NativeRearControlPage.kt
+@@ -123,6 +123,20 @@
+     RearSegments(section.items, action)
+ }
+ @Composable internal fun RearSegments(items:List<NativePageItem>, action:PageAction){
++    if (!LocalPadWindow.current.tablet) {
++        val theme = settingsFlowTheme()
++        PreferenceChoiceGrid(items.size, Modifier.fillMaxWidth()) {
++            items.forEach { item ->
++                PreferenceChoiceCard(theme, item.selected, !item.disabled, onClick = { action(item.action, "", 0.0) }) {
++                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
++                        if (item.locked) RearQualityLock()
++                        Text(item.title, fontSize = 13.sp, lineHeight = 19.sp)
++                    }
++                }
++            }
++        }
++        return
++    }
+     Row(Modifier.fillMaxWidth().rearCard().padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+         items.forEach{item->
+             Box(Modifier.weight(1f).heightIn(min=42.dp).clip(RoundedCornerShape(10.dp))
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/chrome/SettingsLayoutView.kt
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/chrome/SettingsLayoutView.kt
+@@ -38,7 +38,7 @@
+ @Composable
+ internal fun SettingsLayoutView(node: SettingsLayoutNode, controls: Map<String,TySettingNode>, theme: TyPanelTheme,
+     action: PageAction, modifier: Modifier = Modifier, compact: Boolean = false, insideSurface: Boolean = false,
+-    segmentOption: Boolean = false) {
++    segmentOption: Boolean = false, cardOption: Boolean = false) {
+     val s=node.style
+     val palette = LocalInterfacePalette.current
+     val density=LocalDensity.current
+@@ -99,11 +99,33 @@
+                 maxLines=if(segmentOption)1 else Int.MAX_VALUE,overflow=if(segmentOption)TextOverflow.Ellipsis else TextOverflow.Clip)
+             "icon"->PageIcon(node.icon,when(s.tone){"accent"->theme.accent;"warning"->palette.warningInk;"muted"->theme.muted;"text"->theme.text;else->LocalTextStyle.current.color.takeIf{it!=Color.Unspecified}?:theme.text},
+                 outer.size(if(s.width>0)s.width.dp else 16.dp,if(s.height>0)s.height.dp else 16.dp))
+-            "control"->controls[node.ref]?.let { SettingsLayoutControl(it,node,controls,theme,action,outer,compact,segmentOption) }
++            "control"->controls[node.ref]?.let {
++                if (cardOption) SettingsChoiceOption(node, it, controls, theme, action, outer)
++                else SettingsLayoutControl(it,node,controls,theme,action,outer,compact,segmentOption)
++            }
+             "spacer"->if(s.progress>=0f)Canvas(outer.fillMaxWidth().clip(RoundedCornerShape(s.radius.dp))){
+                 drawRect(theme.line);drawRect(theme.accent,size=androidx.compose.ui.geometry.Size(size.width*s.progress,size.height))
+             }else Spacer(outer.settingsSwatch(node.text,s.radius))
+             else->{
++                // Only explicitly declared single-value groups. Other pressed buttons
++                // include tabs, swatches and multi-select controls.
++                if (s.tone == "choice" && !LocalPadWindow.current.tablet && node.children.isNotEmpty() &&
++                    node.children.all { it.kind == "control" && controls[it.ref]?.kind == "action" }) {
++                    val columns = when (node.kind) {
++                        "grid" -> s.columns
++                        "wrap" -> minOf(3, node.children.size)
++                        else -> node.children.size
++                    }
++                    val group = if (compact && !s.grow) outer.widthIn(max = (if (viewport > 0) viewport * .58f else 216f).dp) else outer
++                    PreferenceChoiceGrid(columns, group) {
++                        node.children.forEach { child ->
++                            key(child.id) {
++                                SettingsLayoutView(child, controls, theme, action, compact = true, cardOption = true)
++                            }
++                        }
++                    }
++                    return@CompositionLocalProvider
++                }
+                 if(!compact&&s.width<=0)outer=outer.fillMaxWidth()
+                 val shape=RoundedCornerShape(if(s.radius>0)s.radius.dp else if(node.kind=="card")16.dp else if(node.kind=="segment")14.dp else 0.dp)
+                 val fill = when {
+--- a/tingyu-android/theme-stage/standby-direct.js
++++ b/tingyu-android/theme-stage/standby-direct.js
+@@ -15,9 +15,32 @@
+     let playbackTimer = 0;
+     let frameRequest = null;
+     let cached = null;
++    let startedAt = 0;
++    let cacheHit = false;
++    let chunks = 0;
++    let phase = 'snapshot';
++    // Diagnostics use a separate binder. They cannot delay or consume a media packet.
++    function trace(event, reason = '') {
++        try {
++            const detail = {
++                event, phase, reason: reason.slice(0, 96), visible: !document.hidden,
++                source: selection === 'default' ? 'bundle' : 'motion',
++                key: (spec?.motionHash || selection).slice(0, 12),
++                build: bridge.getStringByName('themeBuildId'), cacheHit, chunks,
++                elapsedMs: Math.round(performance.now() - startedAt), time: video.currentTime,
++                mediaError: video.error?.code || 0, readyState: video.readyState,
++                track: [video.videoWidth, video.videoHeight], view: [innerWidth, innerHeight, devicePixelRatio],
++                crop: [spec?.x, spec?.y, spec?.zoom], loop: video.loop,
++            };
++            const data = encodeURIComponent(JSON.stringify({event: 'standby-direct', detail}));
++            bridge.putString('standbyDirectLogUri', authority + '/telemetry?data=' + data);
++            bridge.doAction('standbyDirectTrace');
++        } catch { /* The poster and player do not depend on diagnostics. */ }
++    }
+
+     const canPlay = () => !document.hidden && bridge?.getDoubleByName('standbyDirectActive') === 1 &&
+-        bridge.getDoubleByName('isAodState') !== 1 && bridge.getDoubleByName('webDeep') !== 1;
++        bridge.getDoubleByName('isAodState') !== 1 && bridge.getDoubleByName('webDeep') !== 1 &&
++        bridge.getDoubleByName('standbyUseAtlas') !== 1 && bridge.getDoubleByName('standbyDirectDone') !== 1;
+
+     function publish(ready, failed = false, ended = false) {
+         bridge?.putInt('standbyDirectReady', Number(ready));
+@@ -51,8 +74,9 @@
+         spec = null;
+     }
+
+-    function fail(guard) {
++    function fail(guard, reason) {
+         if (guard !== generation || !active) return;
++        trace('fallback', reason);
+         stop();
+         publish(false, true);
+     }
+@@ -98,20 +122,25 @@
+
+     async function originalVideo(current, guard) {
+         if (current.id === 'default') return './standby/night-island.mp4';
+-        if (cached?.id === current.id) return cached.url;
+-        const path = '/standby?id=' + encodeURIComponent(current.id) + '&part=motion' +
++        if (cached?.key === (current.motionHash || current.id)) {
++            cacheHit = true;
++            return cached.url;
++        }
++        const path = '/standby?id=' + encodeURIComponent(current.id) + '&part=motion&direct=1' +
+             (current.revision ? '&rev=' + encodeURIComponent(current.revision) : '');
+         const assembly = new window.ThemeCore.Assembly(path);
+         for (let index = 0; ; index++) {
+             const packet = await request(path + '&chunk=' + index, guard);
+             if (packet.chunk !== index) throw Error('Wrong standby chunk');
++            if (current.motionHash && packet.sha256 !== current.motionHash) throw Error('Stale standby asset');
+             assembly.add(packet);
++            chunks++;
+             if (index + 1 === packet.chunks) break;
+         }
+         const source = await assembly.finish();
+         if (guard !== generation || !canPlay()) throw Error('Standby suspended');
+         const url = URL.createObjectURL(new Blob([source], {type: current.mime || 'video/mp4'}));
+-        cached = {id: current.id, url};
++        cached = {key: current.motionHash || current.id, url};
+         return url;
+     }
+
+@@ -136,18 +165,22 @@
+         const current = snapshot.wallpaper;
+         if (snapshot.idle !== true || current?.kind !== 'video' || current.id !== selection ||
+             revision && current.revision !== revision) throw Error('No current standby video');
+-        if (cached && cached.id !== current.id) {
++        if (cached && cached.key !== (current.motionHash || current.id)) {
+             URL.revokeObjectURL(cached.url);
+             cached = null;
+         }
++        spec = current;
++        phase = 'transfer';
+         const source = await originalVideo(current, guard);
+         if (guard !== generation || !canPlay()) return;
+-        spec = current;
++        phase = 'play';
+         const presented = (mediaTime) => {
+             if (decoderReady || guard !== generation || !canPlay() || video.paused || video.readyState < 2 || mediaTime <= 0) return;
+             decoderReady = true;
+             clearTimeout(playbackTimer);
+             publish(true);
++            phase = 'motion';
++            trace('frame');
+             if (current.revision) {
+                 request('/standby-status?phase=playing&rev=' + encodeURIComponent(current.revision), guard).catch(() => {});
+             }
+@@ -163,9 +196,11 @@
+         video.onloadedmetadata = layout;
+         video.onplaying = watchFrame;
+         if (!video.requestVideoFrameCallback) video.ontimeupdate = () => presented(video.currentTime);
+-        video.onerror = () => fail(guard);
++        video.onerror = () => fail(guard, 'media-' + (video.error?.code || 0));
+         video.onended = () => {
+             if (guard !== generation) return;
++            if (!decoderReady) return fail(guard, 'ended-before-frame');
++            trace('ended');
+             stop();
+             publish(false, false, true);
+         };
+@@ -173,29 +208,35 @@
+         video.loop = current.loop === true;
+         video.src = source;
+         layout();
+-        playbackTimer = setTimeout(() => fail(guard), 6500);
++        playbackTimer = setTimeout(() => fail(guard, 'no-presented-frame'), 6500);
+         await video.play();
+-    }
+-
+-    window.tingyuStandbyPause = () => {
++        if (guard === generation && !decoderReady) phase = 'await-frame';
++    }
++
++    window.tingyuStandbyPause = (fallback = false) => {
++        if (fallback && active) trace('fallback', 'host-lease');
+         stop();
+-        publish(false);
++        publish(false, fallback);
+     };
+-    window.tingyuStandbySync = (refresh = false) => {
++    window.tingyuStandbySync = () => {
+         if (!canPlay()) {
+             if (active) window.tingyuStandbyPause();
+             return;
+         }
+         const next = bridge.getStringByName('poster_id');
+         const nextRevision = bridge.getStringByName('poster_revision') || '';
+-        if (!next || active && selection === next && revision === nextRevision && (!refresh || !decoderReady)) return;
++        if (!next || active && selection === next && revision === nextRevision) return;
+         stop();
+         publish(false);
+         active = true;
+         selection = next;
+         revision = nextRevision;
++        startedAt = performance.now();
++        cacheHit = false;
++        chunks = 0;
++        phase = 'snapshot';
+         const guard = generation;
+-        prepare(guard).catch(() => fail(guard));
++        prepare(guard).catch(error => fail(guard, error.name === 'Error' ? error.message : error.name));
+     };
+     window.addEventListener('resize', layout);
+     document.addEventListener('visibilitychange', () => window.tingyuStandbySync());
+--- a/tingyu-android/theme-stage/transport.ts
++++ b/tingyu-android/theme-stage/transport.ts
+@@ -106,7 +106,12 @@
+       if(snapshot){snapshot=null;clock.invalidate();status.stageMounted=false;}
+       updatePowerData(null);listeners.forEach(fn=>fn(null));
+       applyThemePower(status.life==='enterAod'?'AOD':'NORMAL');
+-      selectWallpaper(canShowWallpaper()?s.wallpaper:null);
++      // The dedicated bottom player or native compatibility surface owns idle
++      // video. Do not start a second decoder/transfer in the lyrics frame.
++      const dedicated = s.wallpaper?.kind === 'video' && w.maml?.getDoubleByName?.('standbyDedicated') === 1;
++      const nativeFailed = w.maml?.getDoubleByName?.('standbyUseAtlas') === 1 &&
++        w.maml?.getDoubleByName?.('atlas_failed') === 1;
++      selectWallpaper(canShowWallpaper() && (!dedicated || nativeFailed) ? s.wallpaper : null);
+       notifyStandbyPower();
+       delete document.documentElement.dataset.themeResync;
+       return;
+--- a/tingyu-android/dev/build/testAodNativeState.py
++++ b/tingyu-android/dev/build/testAodNativeState.py
+@@ -103,6 +103,42 @@
+  r.v.update(values)
+  r.command(root.find("VariableBinders/ContentProviderBinder[@name='aod']/Trigger"))
+  r.tick(r.v['time_sys'])
++
++direct=root.find("WebView[@name='standbyDirect']")
++if direct is not None:
++ viewport=root.find("Group[@name='idlePoster']/Group[@name='standbyFrameViewport']")
++ r=Runtime()
++ r.v.update(isAodState=0,aod_idle=1,poster_kind='video',poster_id='sample',poster_width=1616,poster_height=1080,
++            atlas_id='sample',atlas_frames=48,atlas_duration=3933,atlas_loop=1,aod_displayState=3,aod_renderAllowed=1)
++ r.tick(10000)
++ binder = root.find("VariableBinders/ContentProviderBinder[@name='standbyAtlas']")
++ def demand():return parse_qs(urlsplit(r.eval(binder.get('uriExp'))).query)['bright'][0]
++ check('poster until direct frame without atlas generation',r.eval(direct.get('visibility')) and not r.eval(viewport.get('visibility')) and demand()=='0')
++ r.v['standbyDirectReady']=1;r.tick(10300)
++ check('decoded direct playback covers compatibility and releases its frame cadence',r.eval(direct.get('visibility')) and not r.eval(viewport.get('visibility')) and r.v['atlasFps']==0)
++ check('bottom video not masked by bright backdrop',not r.eval(root.find('Rectangle').get('visibility')) and demand()=='0')
++ r.v.update(standbyDirectReady=0,standbyDirectFailed=1);r.tick(10400)
++ check('failed direct playback resumes moving compatibility',demand()=='1' and not r.eval(direct.get('visibility')) and r.eval(viewport.get('visibility')) and r.v['atlasFps']==12)
++ r.v.update(standbyDirectFailed=0,standbyDirectDone=1);r.tick(10500)
++ check('completed single play shows the poster without restarting compatibility motion',not r.eval(direct.get('visibility')) and not r.eval(viewport.get('visibility')) and surfaces(r)[2])
++ event(r,'enterAod')
++ check('standby AOD preserves the static poster and retires direct playback',not r.eval(direct.get('visibility')) and surfaces(r)==(False,False,True) and r.v['atlasFps']==0)
++ event(r,'exitAod')
++ check('next bright session can try direct playback again',r.eval(direct.get('visibility')) and not r.eval(viewport.get('visibility')) and demand()=='0')
++ r.tick(20000)
++ check('unresponsive host falls back without global disable',demand()=='1' and not r.eval(direct.get('visibility')))
++ r.v.update(poster_id='new',poster_revision='rev')
++ r.tick(20100)
++ check('new selection gets a fresh session',demand()=='0' and r.eval(direct.get('visibility')))
++ r.v.update(poster_kind='photo');r.tick(20200)
++ check('photo keeps legacy wallpaper with no video transfer',demand()=='0' and not r.eval(direct.get('visibility')) and surfaces(r)[0])
++ bind(r,aod_idle=0,aod_songId='song',aod_title='Playing',aod_enabled=1,aod_displayMode=1)
++ event(r,'enterAod')
++ check('AOD lyrics compose without the dedicated video surface',not r.eval(direct.get('visibility')) and r.v['webBoot'] and surfaces(r)==(True,False,False))
++
++ if '--standby-only' in sys.argv:
++  print(json.dumps(dict(checks=checks,count=len(checks),physicalVerified=False),indent=2))
++  sys.exit(0)
+
+ r=Runtime()
+ r.v.update(isAodState=0,aod_idle=1,aod_enabled=1,aod_displayState=3,aod_renderAllowed=1,aod_displayMode=1)
+@@ -193,6 +229,7 @@
+ r.v.update(isAodState=0,aod_idle=1,poster_kind='video',poster_id='sample',poster_width=1616,poster_height=1080)
+ r.tick(10000)
+ check('waiting for native MP4 keeps the poster and hides the WebView',surfaces(r)==(False,False,True) and not r.v['atlasRunning'])
++if 'standbyUseAtlas' in r.v:r.v['standbyDirectFailed']=1
+ r.v.update(atlas_id='sample',atlas_frames=48,atlas_duration=3933,atlas_width=390,atlas_height=260,atlas_stride=6,atlas_loop=1)
+ r.tick(10100);r.tick(10300)
+ viewport=root.find("Group[@name='idlePoster']/Group[@name='standbyFrameViewport']")
+@@ -240,7 +277,9 @@
+ check('native single play returns to the poster with no animation cadence',not r.v['atlasRunning'] and r.v['atlasFps']==0 and surfaces(r)[2])
+ event(r,'enterAod')
+ check('idle AOD cannot run a populated atlas',not r.v['atlasRunning'] and r.v['atlasFps']==0 and surfaces(r)==(False,False,True))
+-event(r,'exitAod');r.tick(14300)
++event(r,'exitAod')
++if 'standbyUseAtlas' in r.v:r.v['standbyDirectFailed']=1
++r.tick(14300)
+ check('next bright session restarts the native clip',r.v['atlasRunning'] and r.v['atlasFrame']<4)
+ r.v.update(aod_idle=0,aod_songId='song',webAodReady=0);r.tick(14400)
+ check('new song waits behind the poster until a matching stage frame',surfaces(r)[2] and r.eval(view.get('alpha'))==0)
+@@ -252,6 +291,7 @@
+            poster_kind='video',poster_id='default',poster_width=900,poster_height=600)
+ r.tick(10000)
+ check('bundled island requests the working native video path without a song',r.v['atlasVisibleSession'] and r.v['atlasOwnsVideo'])
++if 'standbyUseAtlas' in r.v:r.v['standbyDirectFailed']=1
+ r.v.update(atlas_id='default',atlas_frames=72,atlas_duration=6000,atlas_width=320,atlas_height=213,atlas_stride=7,atlas_loop=1)
+ r.tick(10100)
+ r.tick(10300)
+@@ -325,25 +365,4 @@
+  event(r,'enterAod')
+  check('playing AOD is independent of the HD standby pages',not r.v['standbyHdActive'] and r.v['webBoot'] and r.eval(background.get('visibility')))
+
+-direct=root.find("WebView[@name='standbyDirect']")
+-if direct is not None:
+- r=Runtime()
+- r.v.update(isAodState=0,aod_idle=1,poster_kind='video',poster_id='sample',poster_width=1616,poster_height=1080,
+-            atlas_id='sample',atlas_frames=48,atlas_duration=3933,atlas_loop=1,aod_displayState=3,aod_renderAllowed=1)
+- r.tick(10000)
+- check('direct playback prepares below the moving compatibility layer',r.eval(direct.get('visibility')) and r.eval(viewport.get('visibility')) and r.v['atlasFps']==12)
+- r.v['standbyDirectReady']=1;r.tick(10300)
+- check('decoded direct playback covers compatibility and releases its frame cadence',r.eval(direct.get('visibility')) and not r.eval(viewport.get('visibility')) and r.v['atlasFps']==0)
+- r.v.update(standbyDirectReady=0,standbyDirectFailed=1);r.tick(10400)
+- check('failed direct playback resumes moving compatibility',not r.eval(direct.get('visibility')) and r.eval(viewport.get('visibility')) and r.v['atlasFps']==12)
+- r.v.update(standbyDirectFailed=0,standbyDirectDone=1);r.tick(10500)
+- check('completed single play shows the poster without restarting compatibility motion',not r.eval(direct.get('visibility')) and not r.eval(viewport.get('visibility')) and surfaces(r)[2])
+- event(r,'enterAod')
+- check('standby AOD preserves the static poster and retires direct playback',not r.eval(direct.get('visibility')) and surfaces(r)==(False,False,True) and r.v['atlasFps']==0)
+- event(r,'exitAod')
+- check('next bright session can try direct playback again',r.eval(direct.get('visibility')) and r.eval(viewport.get('visibility')))
+- bind(r,aod_idle=0,aod_songId='song',aod_title='Playing',aod_enabled=1,aod_displayMode=1)
+- event(r,'enterAod')
+- check('AOD lyrics compose without the dedicated video surface',not r.eval(direct.get('visibility')) and surfaces(r)==(True,True,False))
+-
+ print(json.dumps({'passed':checks,'count':len(checks),'environment':'command/tick model, not MAML rendering or physical AOD'},ensure_ascii=False,indent=2))
+--- a/tingyu-android/dev/build/themeStandbyDirect.py
++++ b/tingyu-android/dev/build/themeStandbyDirect.py
+@@ -7,16 +7,48 @@
+     for name in ('standbyDirectReady', 'standbyDirectFailed', 'standbyDirectDone'):
+         add(root, 'Var', name=name, type='number', const='true', expression='0')
+     add(root, 'Var', name='standbyDirectUri', type='string', const='true', expression="''")
+-    after_session = list(root).index(root.find("Var[@name='atlasVisibleSession']"))+1
+-    active = E.Element('Var',name='standbyDirectActive',expression='#atlasVisibleSession')
+-    root.insert(after_session,active)
+-    root.insert(after_session+1,E.Element('Var',name='standbyDirectOwnsFrame',
+-               expression='#standbyDirectActive*#standbyDirectReady*not(#standbyDirectFailed+#standbyDirectDone)'))
++    add(root, 'Var', name='standbyDirectLogUri', type='string', const='true', expression="''")
++    add(root, 'Var', name='standbyDirectLease', const='true', expression='0')
++    add(root, 'Var', name='standbyDedicated', const='true', expression='1')
++
++    def before_atlas(name, expression, **attrs):
++        node = E.Element('Var', name=name, expression=expression, **attrs)
++        root.insert(list(root).index(root.find("Var[@name='atlasOwnsVideo']")), node)
++        return node
++
++    active = before_atlas('standbyDirectActive', '#atlasVisibleSession')
++    session = before_atlas('standbyDirectSession',
++                           "ifelse(#standbyDirectActive,@poster_id+@poster_revision,'')", type='string')
++    before_atlas('standbyDirectWaiting',
++                 '#standbyDirectActive*not(#standbyDirectReady+#standbyDirectFailed+#standbyDirectDone)')
++    # Lost WebView / missing bridge: expire only this attempt. A packet refreshes
++    # the lease, so a long transfer making progress does not count as a failure.
++    fallback = before_atlas('standbyUseAtlas',
++        '#standbyDirectActive*gt(#standbyDirectFailed+#standbyDirectWaiting*gt(#time-#standbyDirectLease,8000),0)')
++    before_atlas('standbyDirectOwnsFrame',
++        '#standbyDirectActive*#standbyDirectReady*not(#standbyUseAtlas+#standbyDirectDone)')
++
++    # Preserve poster ownership until an actual frame advances. Never prepare the
++    # atlas in parallel. A stale cached atlas cannot take over a new session.
++    root.find("Var[@name='atlasOwnsVideo']").set('expression',
++        '#atlasVisibleSession*not(#standbyUseAtlas*#atlas_failed)')
++    ready = root.find("Var[@name='atlasReady']")
++    ready.set('expression', '#standbyUseAtlas*'+ready.get('expression'))
++    query = binders.find("ContentProviderBinder[@name='standbyAtlas']")
++    query.set('uriExp',query.get('uriExp').replace('#atlasVisibleSession','#standbyUseAtlas'))
++    handoff = add(fallback, 'Trigger')
++    add(handoff, 'BinderCommand', name='standbyAtlas', command='refresh')
++    add(handoff, 'WebViewCommand', target='standbyDirect', command='runjs',
++        params="'window.tingyuStandbyPause && window.tingyuStandbyPause(true)'", condition='#standbyUseAtlas')
++    # Keep only a low-rate watchdog while waiting for a WebView to respond.
++    fps = root.find("Var[@name='atlasFps']")
++    fps.set('expression','ifelse(#standbyDirectWaiting*not(#standbyUseAtlas),2,'+fps.get('expression')+')')
+
+     def js(trigger, source, **attributes):
+         add(trigger, 'WebViewCommand', target='standbyDirect', command='runjs', params=source, **attributes)
+
+-    power = add(active, 'Trigger')
++    power = add(session, 'Trigger')
++    add(power, 'VariableCommand', name='standbyDirectLease', expression='#time')
+     for name in ('standbyDirectReady', 'standbyDirectFailed', 'standbyDirectDone'):
+         add(power, 'VariableCommand', name=name, expression='0', type='number', requestUpdate='true')
+     js(power, "'window.tingyuStandbySync && window.tingyuStandbySync()'")
+@@ -26,6 +58,8 @@
+         trigger = root.find(f"ExternalCommands/Trigger[@action='{action}']")
+         js(trigger, "'window.tingyuStandbyPause && window.tingyuStandbyPause()'")
+
++    add(binders, 'ContentProviderBinder', name='standbyDirectLog', uriExp='@standbyDirectLogUri',
++        columns='payload', queryAtStart='false', updateInterval='-1')
+     receiver = add(binders, 'ContentProviderBinder', name='standbyDirectRequest', uriExp='@standbyDirectUri',
+                    columns='payload', queryAtStart='false', updateInterval='-1')
+     add(receiver, 'Variable', name='standbyDirectPayload', column='payload', type='string')
+@@ -33,10 +67,14 @@
+        condition='#standbyDirectActive')
+     web = add(root, 'WebView', name='standbyDirect', x='0', y='0', w='#view_width', h='#view_height',
+               local='true', cachePage='true', layerType='bottom',
+-              visibility='#standbyDirectActive*not(#standbyDirectFailed+#standbyDirectDone)', uri=uri)
++              visibility='#standbyDirectActive*not(#standbyUseAtlas+#standbyDirectDone)', uri=uri)
+     triggers = add(web, 'Triggers')
+-    add(add(triggers,'Trigger',action='standbyDirectRequest'),'BinderCommand',name='standbyDirectRequest',
+-        command='refresh',condition='#standbyDirectActive')
++    request = add(triggers, 'Trigger', action='standbyDirectRequest')
++    add(request, 'VariableCommand', name='standbyDirectLease', expression='#time',
++        condition='#standbyDirectActive*not(#standbyUseAtlas)')
++    add(request, 'BinderCommand', name='standbyDirectRequest', command='refresh',
++        condition='#standbyDirectActive*not(#standbyUseAtlas)')
++    add(add(triggers,'Trigger',action='standbyDirectTrace'),'BinderCommand',name='standbyDirectLog',command='refresh')
+     add(add(triggers,'Trigger',action='standbyDirectChanged'),'ExternCommand',command='__requestUpdate')
+
+     # The original poster/atlas stays above the bottom WebView until a decoded
+@@ -44,7 +82,6 @@
+     for image in idle.findall('Image'):
+         image.set('visibility','('+image.get('visibility','1')+')*not(#standbyDirectOwnsFrame)')
+     atlas.set('visibility','#atlasRunning*not(#standbyDirectOwnsFrame+#standbyDirectActive*#standbyDirectDone)')
+-    fps = root.find("Var[@name='atlasFps']")
+-    fps.set('expression','('+fps.get('expression')+')*not(#standbyDirectOwnsFrame+#standbyDirectActive*#standbyDirectDone)')
+-    stage.set('visibility',stage.get('visibility').replace('not(#atlasOwnsVideo)',
+-              'not(#atlasOwnsVideo+#standbyDirectActive*not(#standbyDirectFailed))'))
++    # This opaque bright-mode fill sits above a bottom-layer WebView.
++    backing = root.find("Rectangle[@visibility='not(#isAodState)']")
++    backing.set('visibility','not(#isAodState+#standbyDirectOwnsFrame)')
+--- a/tingyu-android/android/app/src/test/java/io/github/huleixin/tingyu/StandbyMediaTest.kt
++++ b/tingyu-android/android/app/src/test/java/io/github/huleixin/tingyu/StandbyMediaTest.kt
+@@ -24,6 +24,33 @@
+ @RunWith(RobolectricTestRunner::class)
+ @Config(sdk=[35])
+ class StandbyMediaTest {
++    @Test fun directMotionReassemblesOnlyTheSelectedVideoAndKeepsLegacyReaders() {
++        val c = ApplicationProvider.getApplicationContext<Context>()
++        val id = UUID.randomUUID().toString()
++        val motion = ByteArray(260_003) { (it * 31).toByte() }
++        val poster = StandbyMedia.draftFile(c, id, "poster")
++        poster.parentFile!!.mkdirs()
++        poster.writeBytes(byteArrayOf(1))
++        StandbyMedia.draftFile(c, id, "motion").writeBytes(motion)
++        val spec = StandbyMedia.defaults().put("id", id).put("motionHash", ThemeRearData.hash(motion))
++            .put("motionCrc", ThemeRearData.crc(motion))
++        StandbyMedia.save(c, spec)
++        try {
++            for (direct in listOf(false, true)) {
++                val count = if (direct) 2 else 8
++                val data = java.io.ByteArrayOutputStream()
++                repeat(count) { index ->
++                    val p = StandbyMedia.packet(c, id, "motion", index, direct)
++                    assertEquals(count, p.getInt("chunks"))
++                    assertEquals(ThemeRearData.hash(motion), p.getString("sha256"))
++                    data.write(Base64.getDecoder().decode(p.getString("data")))
++                }
++                assertArrayEquals(motion, data.toByteArray())
++            }
++        } finally { StandbyMedia.save(c, StandbyMedia.defaults()) }
++        assertThrows(IllegalArgumentException::class.java) { StandbyMedia.packet(c, id, "motion", 0, true) }
++    }
++
+     @Test @Config(sdk=[26])
+     fun importReportsByteProgressOnlyWhenTheProviderKnowsTheSize() {
+         val c = ApplicationProvider.getApplicationContext<Context>()
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/StandbyMedia.kt
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/StandbyMedia.kt
+@@ -99,7 +99,10 @@
+             setNotificationUri(c.contentResolver, Uri.parse("content://" + ThemeRearRuntime.AUTH + "/aod-poster"))
+         }
+     }
+-    @JvmStatic @Synchronized fun packet(c: Context,id: String?,part: String?,chunk: Int): JSONObject {
++    @JvmStatic @JvmOverloads @Synchronized
++    fun packet(c: Context,id: String?,part: String?,chunk: Int,direct: Boolean = false): JSONObject {
++        // Opt-in for the direct player only. Existing themes retain their 32 KiB wire contract.
++        val block = if (direct && part == "motion") 4 * CHUNK else CHUNK
+         val s=current(c)
+         require(id!=null && id==s.getString("id") && part in setOf("poster","motion","fallback"))
+         val fallback = if (part=="fallback") {
+@@ -110,10 +113,10 @@
+         } else null
+         val file=fallback?.file ?: draftFile(c,id,part!!)
+         val length=file.length().toInt()
+-        val count=(length+CHUNK-1)/CHUNK
++        val count=(length+block-1)/block
+         require(length in 1..LIMIT && chunk in 0 until count)
+-        val bytes=ByteArray(min(CHUNK,length-chunk*CHUNK))
+-        RandomAccessFile(file,"r").use { it.seek(chunk.toLong()*CHUNK);it.readFully(bytes) }
++        val bytes=ByteArray(min(block,length-chunk*block))
++        RandomAccessFile(file,"r").use { it.seek(chunk.toLong()*block);it.readFully(bytes) }
+         val crc=fallback?.metadata?.getLong("crc32") ?: s.getLong(part+"Crc")
+         val hash=fallback?.metadata?.getString("sha256") ?: s.getString(part+"Hash")
+         return JSONObject().put("encoding","identity").put("chunk",chunk).put("chunks",count)
+@@ -240,6 +243,10 @@
+                 mux.stop()
+             } finally {mux.release()}
+             require(out.length() in 1..LIMIT.toLong()){"请选择小于 16 MB 的短片"}
++            s.put("trackWidth", fmt.getInteger(MediaFormat.KEY_WIDTH))
++                .put("trackHeight", fmt.getInteger(MediaFormat.KEY_HEIGHT))
++                .put("rotation", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0)
++                .put("trackBytes", out.length())
+             val cover=if(Build.VERSION.SDK_INT>=27){
+                 val w=fmt.getInteger(MediaFormat.KEY_WIDTH);val h=fmt.getInteger(MediaFormat.KEY_HEIGHT)
+                 val scale=min(1.0,1280.0/max(w,h))
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/StandbyNativeFrames.kt
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/StandbyNativeFrames.kt
+@@ -54,6 +54,9 @@
+             if (info?.optString("key") == key && image.length() in 1L..BYTE_LIMIT.toLong()) {
+                 atlas = runCatching { image.readBytes() }.getOrNull()
+             }
++            if (atlas != null && info != null) {
++                RearLyricsTrace.record(c, "theme/standby-atlas", "hit ${key.take(12)} cell=${info.optInt("width")}x${info.optInt("height")} q=${info.optInt("quality",-1)} bytes=${atlas.size}")
++            }
+             if (atlas == null && pending == null && failed != key) {
+                 pending = key
+                 worker.execute { prepare(c, requireNotNull(spec), id, key, image, descriptor) }
+@@ -108,22 +111,26 @@
+                     },
+                 )
+                 val bytes = ByteArrayOutputStream()
++                var encodedQuality = 0
+                 for (quality in listOf(78, 66, 52, 40, 28, 16, 8)) {
+                     ensureWanted()
+                     bytes.reset()
+                     check(frameSheet.compress(Bitmap.CompressFormat.JPEG, quality, bytes))
+-                    if (bytes.size() <= BYTE_LIMIT) break
++                    if (bytes.size() <= BYTE_LIMIT) {
++                        encodedQuality = quality
++                        break
++                    }
+                 }
+                 require(bytes.size() <= BYTE_LIMIT)
+                 imageTemp.writeBytes(bytes.toByteArray())
+                 infoTemp.writeText(JSONObject().put("key", key).put("frames", plan.frames).put("stride", plan.stride)
+-                    .put("width", plan.width).put("height", plan.height).toString())
++                    .put("width", plan.width).put("height", plan.height).put("quality", encodedQuality).toString())
+                 ensureWanted()
+                 synchronized(this) {
+                     check(imageTemp.renameTo(image))
+                     check(infoTemp.renameTo(descriptor))
+                 }
+-                RearLyricsTrace.record(c, "theme/standby-atlas", "ready " + plan.frames + " frames, " + image.length() + " bytes")
++                RearLyricsTrace.record(c, "theme/standby-atlas", "ready ${plan.frames} cells=${plan.width}x${plan.height} q=$encodedQuality bytes=${image.length()}")
+             } finally { frameSheet.recycle() }
+         } catch (_: CancellationException) {
+             // Pause generation if standby becomes hidden. A later bright request may retry.
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearProvider.java
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearProvider.java
+@@ -44,7 +44,7 @@
+     case"/standby":{
+      if(!ThemeRearRuntime.enabled(getContext()))throw new SecurityException("Theme mode disabled");
+      int chunk=number(u,"chunk",0,0,511);
+-     JSONObject part=StandbyMedia.packet(getContext(),u.getQueryParameter("id"),u.getQueryParameter("part"),chunk);
++     JSONObject part=StandbyMedia.packet(getContext(),u.getQueryParameter("id"),u.getQueryParameter("part"),chunk,"1".equals(u.getQueryParameter("direct")));
+      String revision=u.getQueryParameter("rev");
+      if(chunk==0&&revision!=null)StandbyMedia.acknowledge(getContext(),revision,"loading");
+      result=part;break;
+--- a/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearRuntime.java
++++ b/tingyu-android/android/app/src/main/java/io/github/huleixin/tingyu/ThemeRearRuntime.java
+@@ -32,7 +32,15 @@
+  static void queried(){queriedAt=SystemClock.elapsedRealtime();}
+  static synchronized void providerQuery(int uid,String caller,String route,JSONObject snapshot,String failure){providerCallerUid=uid;providerCaller=caller;providerRoute=route;providerQueries++;queried();if(failure!=null){if(!failure.equals("snapshot-pending"))providerFailures++;providerResult=failure.equals("snapshot-pending")?"pending":"error:"+failure;return;}providerResult="ok";if(snapshot!=null){String song=snapshot.optString("songId");try{songFingerprint=song.isEmpty()?"":ThemeRearData.hash(song.getBytes(java.nio.charset.StandardCharsets.UTF_8)).substring(0,16);}catch(Exception ignored){songFingerprint="unavailable";}lyricVersion=snapshot.optString("lyricKey");lyricBytes=snapshot.optInt("lyricBytes");positionMs=snapshot.optLong("positionMs");anchorElapsedMs=snapshot.optLong("serverElapsedMs");}}
+  static synchronized void nativeEvent(Context c,String build,int protocol,String event){boolean buildChanged=!connectedBuild.equals(build);connectedBuild=build;remoteProtocol=protocol;if(buildChanged)changed();if(event.equals("init")){animationStarts=animationEnds=animationFallbacks=probeStarts=0;animationState="init";}if(!event.equals("aod-bound")&&!event.equals("aod-draw-timeout")&&!event.equals("aod-stage-retry"))life=event;queried();if(event.equals("enterAod")||event.equals("pause")){frame=false;StandbyNativeFrames.suspend();StandbyNativePages.suspend();}if(!event.equals("aod-bound"))RearLyricsTrace.record(c,"theme/lifecycle",event+" build="+build);}
+- static synchronized void telemetry(Context c,JSONObject v){JSONObject st=v.optJSONObject("status");if(st==null)return;rendererBuild=st.optString("rendererBuildId");htmlBuild=st.optString("htmlBuildId");remoteProtocol=st.optInt("protocolVersion");String event=v.optString("event");if(event.equals("standby-media")){JSONObject d=v.optJSONObject("detail");if(d!=null)RearLyricsTrace.record(c,"theme/standby-media",d.toString());}if(event.equals("aod-web-probe")){JSONObject d=v.optJSONObject("detail");if(d!=null){webProbe=d.toString();RearLyricsTrace.record(c,"theme/aod-web-probe",webProbe);}}if(event.equals("bridge-commit"))frame=false;if(event.equals("error")){error="渲染异常";frame=false;}if(event.equals("first-frame-output")){JSONObject d=v.optJSONObject("detail");frame=d!=null&&d.optBoolean("visible");if(frame){error="";renderedStage=st.optString("renderedStageId");}renderedAt=SystemClock.elapsedRealtime();}if(event.equals("first-frame-output")||event.equals("error"))RearLyricsTrace.record(c,"theme/"+event,"renderer="+rendererBuild+", stage="+st.optString("renderedStageId"));}
++ static synchronized void telemetry(Context c,JSONObject v){
++  // Standalone standby has no lyric renderer status. A video report must never
++  // overwrite the connected renderer identity or the lyric frame acknowledgement.
++  if ("standby-direct".equals(v.optString("event"))) {
++   JSONObject detail=v.optJSONObject("detail");
++   if(detail!=null)RearLyricsTrace.record(c,"theme/standby-direct",detail.toString());
++   return;
++  }
++  JSONObject st=v.optJSONObject("status");if(st==null)return;rendererBuild=st.optString("rendererBuildId");htmlBuild=st.optString("htmlBuildId");remoteProtocol=st.optInt("protocolVersion");String event=v.optString("event");if(event.equals("standby-media")){JSONObject d=v.optJSONObject("detail");if(d!=null)RearLyricsTrace.record(c,"theme/standby-media",d.toString());}if(event.equals("aod-web-probe")){JSONObject d=v.optJSONObject("detail");if(d!=null){webProbe=d.toString();RearLyricsTrace.record(c,"theme/aod-web-probe",webProbe);}}if(event.equals("bridge-commit"))frame=false;if(event.equals("error")){error="渲染异常";frame=false;}if(event.equals("first-frame-output")){JSONObject d=v.optJSONObject("detail");frame=d!=null&&d.optBoolean("visible");if(frame){error="";renderedStage=st.optString("renderedStageId");}renderedAt=SystemClock.elapsedRealtime();}if(event.equals("first-frame-output")||event.equals("error"))RearLyricsTrace.record(c,"theme/"+event,"renderer="+rendererBuild+", stage="+st.optString("renderedStageId"));}
+  static void aodQueried(JSONObject row){aodQueries++;String next=row.optString("rowVersion",row.optString("lineVersion"));boolean changed=!next.equals(aodLine);aodLine=next;positionMs=row.optLong("positionMs");anchorElapsedMs=row.optLong("serverElapsedMs");if(changed&&app!=null&&app.getSharedPreferences("rear_theme",0).getBoolean("diagnostics",false))RearLyricsTrace.record(app,"theme/aod-data","row="+aodLine+", queries="+aodQueries+", artwork="+!row.optString("coverKey").isEmpty()+", renderAllowed="+row.optInt("renderAllowed"));}
+  static JSObject status(Context c){init(c);boolean enabled=enabled(c),mismatch=!connectedBuild.isEmpty()&&(!connectedBuild.matches("tingyu-theme-[A-Za-z0-9.-]+-maml")||remoteProtocol!=ThemeRearBuild.PROTOCOL);
+   String state=!enabled?"disabled":mismatch?"incompatible":!error.isEmpty()?"error":life.equals("enterAod")||life.equals("pause")?"sleeping":frame&&!rendererBuild.isEmpty()&&!connectedBuild.isEmpty()?"rendered":queriedAt>0?"connected":"waiting";
