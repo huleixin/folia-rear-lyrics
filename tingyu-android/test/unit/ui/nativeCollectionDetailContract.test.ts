@@ -27,8 +27,9 @@ function renderCollection(type:'playlist'|'album'){
     const root=createRoot(document.createElement('div'));
     function Probe(){
         const ref=useRef<HTMLElement>(null);
-        const model:any={view:{displayTracks:songs,matchIndexes:undefined},query:'',setQuery:()=>{},field:'original',direction:'asc',sessionKey:`qa-${type}`,
-            actions:{capabilities:{scope:{enabled:true,supported:true}},playScope:()=>{},enqueueScope:()=>{}},
+        const model:any={view:{displayTracks:songs,matchIndexes:undefined,entryKeyAt:(i:number)=>String(i)},query:'',committedQuery:'',setQuery:()=>{},field:'original',direction:'asc',
+            sourceFilter:'',playlistSort:{field:'original',direction:'asc'},sessionKey:`online:netease:${type}:42`,
+            actions:{capabilities:{reload:{supported:false},scope:{enabled:true,supported:true}},playScope:()=>{},enqueueScope:()=>{}},
             mutations:{capabilities:{subscribe:{supported:type==='playlist'}},subscribed:false}};
         useNativeCollectionPage(ref,{collection:{source:'online',providerId:'netease',type,id:'42'},isInteractive:false,onBack:()=>{}} as any,
             model,'Collection',30,()=>{},()=>{},()=>{});
@@ -42,6 +43,10 @@ describe('native collection detail contract (阶段 E 统一详情)',()=>{
     const playlist=renderCollection('playlist');
     const album=renderCollection('album');
 
+    it('keeps provider, resource type and stable ID in the right pane key',()=>{
+        expect(playlist.key).toBe('collection:online:netease:playlist:42');
+        expect(album.key).toBe('collection:online:netease:album:42');
+    });
     const sectionOf=(model:NativePageModel,id:string):any=>model.sections.find(s=>s.id===id);
     it('歌单与专辑产出同构 sections（toolbar/intro/controls/tracks）',()=>{
         for(const model of [playlist,album]){

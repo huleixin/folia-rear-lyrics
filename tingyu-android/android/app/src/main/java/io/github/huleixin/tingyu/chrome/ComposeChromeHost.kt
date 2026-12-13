@@ -1785,8 +1785,19 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
             val stageVisit = stageSettingsActive && !webOverlay
             val playerVisit = (minimalSettingsActive || stageSettingsActive) && !webOverlay
             val waitingMenu = stageVisit && panelHost.stageMenuPresent && destination == "settings"
+            // Keep the actual collection as the interaction/ack target. Only the outer
+            // transition belongs to the directory while both panes share this window.
+            val libraryDirectory = if (!waitingMenu && LocalPadWindow.current.splitPlayer) {
+                when {
+                    routePage?.key?.startsWith("library:") == true -> routePage
+                    routePage?.id == "collection" && selectedTab == 1 && collectionOrigin != "player" ->
+                        pages["home"]?.takeIf { it.enabled && it.key.startsWith("library:") && pageNavigations["home"] == navigation }
+                            ?: retained.find("home", 1, "")
+                    else -> null
+                }
+            } else null
             val settingsMotion = rememberSettingsRouteMotion(if (waitingMenu) playerSourcePage else routePage,
-                if (waitingMenu) null else settingsEntry, motionReduced, backwards)
+                if (waitingMenu) null else settingsEntry, motionReduced, backwards, libraryDirectory)
             val layers = settingsMotion.layers
             val innerMotion = phoneSettings && layers.moving && !motionReduced
             LaunchedEffect(destination, nativeSettings) {
@@ -2309,15 +2320,17 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             }
                         }
                     }else{
-                    val coverRoute=NativeMotionPolicy.pageRouteKey(shown.key)
+                    val shownLibrary = if (LocalPadWindow.current.splitPlayer && slot?.key?.startsWith("library:") == true)
+                        libraryDirectory ?: slot else null
+                    val coverRoute = NativeMotionPolicy.pageRouteKey(shownLibrary?.key ?: shown.key)
                     val coverDestination=remember(coverRoute){coverSelection.enter(coverRoute,backwards)}
                     CompositionLocalProvider(
-                        LocalCoverScope provides CoverScope(sharedScope,this@routeContent,coverRoute,coverSelection,coverDestination),
+                        LocalCoverScope provides if (shownLibrary != null) null else CoverScope(sharedScope,this@routeContent,coverRoute,coverSelection,coverDestination),
                         LocalDetailReveal provides rememberDetailReveal(this@routeContent, detailHandoff)
                     ) {
                     // 页面实例与保存态都按**路由**归并：同一路由的模型更新只重组，不换实例、
                     // 不丢滚动位置；LRU 记账也按路由，避免模型 key 每次变化都把状态挤出去。
-                    val shownRoute=if(splitSettingsKey && shown.id=="settings" && !shown.isFullscreenSettingsEditor() && NativeSettingsDestination.fromKey(shown.key)==null) "settings:split" else NativeMotionPolicy.pageRouteKey(shown.key)
+                    val shownRoute=if(splitSettingsKey && shown.id=="settings" && !shown.isFullscreenSettingsEditor() && NativeSettingsDestination.fromKey(shown.key)==null) "settings:split" else coverRoute
                     LaunchedEffect(shownRoute){withFrameNanos{navigationTrace("compose-frame-boundary")}}
                     DisposableEffect(shownRoute){
                         savedPageKeys.remove(shownRoute);savedPageKeys.add(shownRoute)
@@ -2346,8 +2359,6 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                         CompositionLocalProvider(LocalNativePageBottomPx provides pageBottomPx,
                             LocalGlobalSettingsModalHostActive provides true,
                             LocalSettingsTraceIdentity provides SettingsTraceIdentity(destination,shown.session,shown.key,navigation,isCurrent&&!settingsMoving&&!pendingStageEntry&&destination=="settings")) {
-                        val shownLibrary=if(selectedTab==1)pages["home"]?.takeIf{it.enabled&&it.key.startsWith("library:")&&pageNavigations["home"]==navigation}
-                            ?:retained.find("home",1,"") else null
                         if (shown.id == "settings" && shown.enabled && shown.key == "settings:index") {
                             retainedSettingsRoot = shown
                         }

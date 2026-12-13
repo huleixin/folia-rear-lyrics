@@ -96,14 +96,71 @@ class PadPagesTest {
         stageButton.performClick();assertEquals("full-stage",events.last())
         compose.onNodeWithContentDescription("更多").performTouchInput{click()}
         compose.mainClock.advanceTimeBy(1000)
+        // Apply onSizeChanged after the first menu measure before reading its anchored offset.
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
         val more=compose.onNodeWithContentDescription("更多").fetchSemanticsNode().boundsInRoot
         val menu=compose.onNodeWithTag("minimal-more-menu").fetchSemanticsNode().boundsInRoot
-        assertTrue("menu stays beside the left-pane button",menu.right<root.width/2f)
+        // MinimalLandscapeLyrics owns the transport in the right pane.
+        assertTrue("menu stays beside the lyrics-pane button", more.left > root.width/2f && menu.left > root.width/2f)
         assertEquals(more.right,menu.right,3f)
         assertTrue("menu opens above the button",menu.bottom<=more.top)
         shot("player-landscape-more-anchored")
         compose.onNodeWithText("音质选择").performTouchInput{click()}
         assertEquals("tool:quality",events.last())
+    }
+    @Test fun libraryKeepsOneDirectoryThroughQuickSelectionAndBack() {
+        val directory = page("home", "library:unified:local", listOf(
+            section("directory", "rows", "我的歌单", listOf(row("open:a", "固定目录")))))
+        fun album(id: String, song: String) = page("collection", "collection:online:qq:album:$id", listOf(
+            section("intro", "rows", "", listOf(row("intro", "详情$id"))),
+            section("controls", "chips", "", listOf(row("playAll", "播放全部"))),
+            section("tracks", "rows", "", listOf(row("play:$id", song)))))
+        var committed: NativePage? = null
+        var target by mutableStateOf(directory)
+        var back by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val motion = rememberSettingsRouteMotion(target, null, false, back, directory)
+            val slot = requireNotNull(motion.transition.targetState)
+            check(slot.key == directory.key && motion.transition.currentState == slot)
+            CompositionLocalProvider(LocalPadWindow provides PadWindow(1280f, 800f),
+                LocalSettingsNavigationBack provides back, LocalInterfacePalette provides InterfacePalette(true, "glacier")) {
+                val display = motion.latestPageFor(slot)
+                SideEffect { committed = display }
+                NativePageView(display, Modifier.fillMaxSize(), libraryPage = directory) { id, _, _ -> events += id }
+            }
+        }
+        compose.mainClock.advanceTimeBy(80)
+        fun location() = compose.onNodeWithText("固定目录").fetchSemanticsNode().boundsInRoot
+        val original = location()
+        fun jump(next: NativePage) {
+            compose.runOnIdle {
+                target = next
+                // Deliver snapshot writes before stepping the paused Robolectric clock.
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(128)
+            compose.waitForIdle()
+            compose.onAllNodesWithText("固定目录").assertCountEquals(1)
+            assertEquals(original, location())
+            assertEquals("shell delivers latest model", next, committed)
+        }
+        jump(album("a", "第一首"))
+        jump(album("b", "第二首"))
+        jump(album("c", "第三首"))
+        compose.mainClock.advanceTimeBy(700)
+        jump(album("c", "最新曲目").copy(revision = 2))
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("最新曲目").assertIsDisplayed()
+        compose.onNodeWithText("第三首").assertDoesNotExist()
+        compose.onNodeWithText("最新曲目").performClick()
+        assertEquals("play:c", events.last())
+        back = true
+        jump(directory)
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithText("选择歌单、专辑或电台查看内容").assertIsDisplayed()
     }
     @Test fun libraryPanesKeepIndependentActions(){
         val directory=page("home","library:qq:playlist",listOf(section("directory","rows","我的歌单",listOf(row("open:one","测试歌单")))))

@@ -1,5 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -7,6 +8,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
@@ -30,6 +34,43 @@ internal typealias PageAction = (String, String, Double) -> Unit
     else -> LocalInterfacePalette.current.backgrounds
 }
 
+// The model key contains source, provider, type and resource ID. Revisions,
+// new sessions and cover/track updates must not restart the transition.
+@Composable
+private fun PadLibraryDetail(detail: NativePage?, modifier: Modifier, action: PageAction) {
+    val back = LocalSettingsNavigationBack.current
+    val reduced = LocalLiquidReduced.current
+    val direction = nativeRouteDirection()
+    val current = rememberUpdatedState(detail)
+    val handler = rememberUpdatedState(action)
+    AnimatedContent(
+        targetState = detail?.key,
+        modifier = modifier.clipToBounds(),
+        transitionSpec = { settingsPageTransform(back, reduced, direction) },
+        label = "pad-library-detail",
+    ) { key ->
+        // Live data bypasses the animation clock. Only the exiting slot retains
+        // its last committed frame, and it cannot use the new session's actions.
+        val retained = remember(key) { arrayOfNulls<NativePage>(1) }
+        val active = key == current.value?.key
+        val frame = if (active) current.value else retained[0]
+        if (active) SideEffect { retained[0] = frame }
+        val dispatch: PageAction = { id, text, value ->
+            if (key == current.value?.key) handler.value(id, text, value)
+        }
+        val colors = frame?.surfaceColors() ?: if (LocalInterfacePalette.current.light) LocalInterfacePalette.current.backgrounds else LocalInterfacePalette.current.homeBackgrounds
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colors)),
+            contentAlignment = androidx.compose.ui.Alignment.Center) {
+            when {
+                frame == null -> Text("选择歌单、专辑或电台查看内容", color = PageMuted)
+                frame.key == "collection:local-music" ->
+                    NativeLocalMusicPage(frame, Modifier.fillMaxSize(), splitPane = true, action = dispatch)
+                else -> MediaDetailScaffold(frame, Modifier.fillMaxSize(), splitPane = true, action = dispatch)
+            }
+        }
+    }
+}
+
 @Composable fun NativePageView(page: NativePage, modifier: Modifier, cssScale: Float? = null, libraryPage:NativePage?=null, libraryAction:PageAction={_,_,_->}, settingsRootPage:NativePage?=null, settingsActiveAction:String="", splitLyricsMode:String?=null, onCloseSplitLyrics:()->Unit={}, onSettingsSelect:PageAction?=null, onAction: PageAction) {
     val density = LocalDensity.current
     val focus = LocalFocusManager.current
@@ -38,7 +79,7 @@ internal typealias PageAction = (String, String, Double) -> Unit
         onAction(id, text, value)
     }
     val settingsSelect: PageAction = onSettingsSelect ?: action
-    val colors = page.surfaceColors()
+    val colors = (libraryPage ?: page).surfaceColors()
     Box(if(page.document!=null)modifier else modifier.background(Brush.verticalGradient(colors))) {
         // Match CSS viewport pixels, independent of Android system text magnification.
         val scheme = interfaceMaterialScheme(LocalInterfacePalette.current, MaterialTheme.colorScheme)
@@ -76,18 +117,13 @@ internal typealias PageAction = (String, String, Double) -> Unit
                     }
                 }
                 page.isSettingsCatalogPage() -> NativeSettingsCatalogPage(page, Modifier.fillMaxSize(), action = action)
-                padWindow.splitPlayer&&page.key.startsWith("library:") -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
-                    NativeDirectoryPage(page.copy(bottomClearance=100f),Modifier.width(libraryPaneWidth).fillMaxHeight(),action)
-                    Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=androidx.compose.ui.Alignment.Center){Text("选择歌单、专辑或电台查看内容",color=PageMuted)}
-                }
-                padWindow.splitPlayer&&page.id=="collection"&&!page.key.startsWith("collection:artist:")&&libraryPage!=null -> Row(Modifier.fillMaxSize().padding(start=104.dp)){
-                    NativeDirectoryPage(libraryPage.copy(bottomClearance=100f),Modifier.width(libraryPaneWidth).fillMaxHeight(),libraryAction)
-                    Box(Modifier.weight(1f).fillMaxHeight()){
-                        if (page.key == "collection:local-music") {
-                            NativeLocalMusicPage(page, Modifier.fillMaxSize(), splitPane = true, action = action)
-                        } else {
-                            MediaDetailScaffold(page,Modifier.fillMaxSize(),splitPane=true,action=action)
-                        }
+                padWindow.splitPlayer && (page.key.startsWith("library:") || page.id == "collection" && !page.key.startsWith("collection:artist:") && libraryPage != null) -> {
+                    val detail = page.takeIf { it.id == "collection" }
+                    val directory = if (detail == null) page else requireNotNull(libraryPage)
+                    Row(Modifier.fillMaxSize().padding(start = 104.dp)) {
+                        NativeDirectoryPage(directory.copy(bottomClearance = 100f),
+                            Modifier.width(libraryPaneWidth).fillMaxHeight(), if (detail == null) action else libraryAction)
+                        PadLibraryDetail(detail, Modifier.weight(1f).fillMaxHeight(), action)
                     }
                 }
                 // Fullscreen stage / theme editors remain standalone exceptions on tablet.

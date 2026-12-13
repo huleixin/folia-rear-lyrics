@@ -37,9 +37,11 @@ internal data class SettingsRouteMotion(
     val transition: Transition<NativePage?>,
     val layers: SettingsLayers,
     private val latestPagesByRoute: Map<String, NativePage> = emptyMap(),
+    private val liveLibraryPage: NativePage? = null,
 ) {
     fun latestPageFor(candidate: NativePage): NativePage =
-        latestPagesByRoute[NativeMotionPolicy.pageRouteKey(candidate.key)] ?: candidate
+        if (liveLibraryPage != null && candidate.key.startsWith("library:")) liveLibraryPage
+        else latestPagesByRoute[NativeMotionPolicy.pageRouteKey(candidate.key)] ?: candidate
 }
 
 private fun settingsMotionRouteKey(page: NativePage?): String? =
@@ -54,8 +56,12 @@ internal fun rememberSettingsRouteMotion(
     entry: SettingsEntry?,
     reduced: Boolean,
     backwards: Boolean,
+    libraryDirectory: NativePage? = null,
 ): SettingsRouteMotion {
-    val destination = remember(settingsMotionRouteKey(page)) { page }
+    // A split library occupies one outer slot, including while it exits. Feed
+    // that slot the latest actual page, without aliasing any business keys.
+    val anchor = libraryDirectory ?: page
+    val destination = remember(settingsMotionRouteKey(anchor)) { anchor }
     val latestPages = remember { mutableStateMapOf<String, NativePage>() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val layers = remember {
@@ -64,7 +70,7 @@ internal fun rememberSettingsRouteMotion(
         }
     }
     SideEffect {
-        page?.let { latestPages[NativeMotionPolicy.pageRouteKey(it.key)] = it }
+        if (page != null && anchor != null) latestPages[NativeMotionPolicy.pageRouteKey(anchor.key)] = page
         layers.accept(entry, reduced, backwards)
     }
     val seekState = remember { SeekableTransitionState(destination) }
@@ -74,7 +80,9 @@ internal fun rememberSettingsRouteMotion(
             seekState.animateTo(destination)
         }
     }
-    return SettingsRouteMotion(transition, layers, latestPages)
+    // A stable shell can skip its subtree if the only new value arrives in
+    // SideEffect. Pass the current detail directly, keeping the map for exits.
+    return SettingsRouteMotion(transition, layers, latestPages, if (libraryDirectory != null) page else null)
 }
 
 /** Settings depth changes share the page clock. Outside settings the existing footer owns motion. */
