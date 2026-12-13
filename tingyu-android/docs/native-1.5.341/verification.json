@@ -1,0 +1,92 @@
+{
+  "candidate": "rel-private_beta-1.5.341-557",
+  "sha256": "0859f2f3d35a8a42a5c374a6cd2295ca96a0daeedfaf71d073dca0c48c443581",
+  "nodes": {
+    "primary": {
+      "httpStatus": 200,
+      "sizeBytes": 56548643,
+      "rangeVerified": true,
+      "sha256": "0859f2f3d35a8a42a5c374a6cd2295ca96a0daeedfaf71d073dca0c48c443581"
+    },
+    "backup": {
+      "httpStatus": 200,
+      "sizeBytes": 56548643,
+      "rangeVerified": true,
+      "sha256": "0859f2f3d35a8a42a5c374a6cd2295ca96a0daeedfaf71d073dca0c48c443581"
+    }
+  },
+  "forceUpdate": false,
+  "minSupportedVersionCode": 1,
+  "unauthorized": 401,
+  "before": {
+    "private_beta": {
+      "channel": "private_beta",
+      "releaseId": "rel-private_beta-1.5.340-556",
+      "version": "1.5.340",
+      "code": 556,
+      "revision": 232,
+      "enabled": true,
+      "min": 1
+    },
+    "stable": {
+      "channel": "stable",
+      "releaseId": "rel-stable-1.5.325-541",
+      "version": "1.5.325",
+      "code": 541,
+      "revision": 29,
+      "enabled": true,
+      "min": 1
+    },
+    "testing": {
+      "channel": "testing",
+      "releaseId": "rel-testing-1.5.84-300",
+      "version": "1.5.84",
+      "code": 300,
+      "revision": 10,
+      "enabled": true,
+      "min": 300
+    }
+  },
+  "after": {
+    "private_beta": {
+      "channel": "private_beta",
+      "releaseId": "rel-private_beta-1.5.341-557",
+      "version": "1.5.341",
+      "code": 557,
+      "revision": 233,
+      "enabled": true,
+      "min": 1
+    },
+    "stable": {
+      "channel": "stable",
+      "releaseId": "rel-stable-1.5.325-541",
+      "version": "1.5.325",
+      "code": 541,
+      "revision": 29,
+      "enabled": true,
+      "min": 1
+    },
+    "testing": {
+      "channel": "testing",
+      "releaseId": "rel-testing-1.5.84-300",
+      "version": "1.5.84",
+      "code": 300,
+      "revision": 10,
+      "enabled": true,
+      "min": 300
+    }
+  },
+  "theme": {
+    "themeVersion": "1.2.25",
+    "channel": "private_beta",
+    "protocolVersion": 2,
+    "themeBuildId": "tingyu-theme-1.2.25-df1cf2f2d333-maml",
+    "rendererVersion": "tingyu-theme-1.2.25-df7a55801543-js",
+    "fileSize": 10310685,
+    "sha256": "8928da5df35f9a0a1d3aa03ad8e43ad672294ccf51b3020dc2c302f4e03488d5",
+    "minVersionCode": 557,
+    "downloadUrl": "https://cnb.cool/tingyu-2026/releases/-/releases/download/theme-private-beta-v1.2.25/tingyu-theme-1.2.25.zip"
+  },
+  "stableThemeUnchanged": "1.2.23",
+  "realDeviceVerified": false
+}
