@@ -6,6 +6,7 @@ import { useNativeCollectionPage } from '@/library/suites/mobile/native/useNativ
 import NativeLocalMusicSubpage from '@/library/suites/mobile/native/NativeLocalMusicSubpage';
 import { useLocalTrackSortStore } from '@/library/core/state/useLocalTrackSortStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { entryKeyAt, buildDuplicateOccurrences } from '@/library/core/model/collectionEntries';
 import { getPlaybackSongKey } from '@/utils/appPlaybackGuards';
 import { PlayerState, type LocalSong, type SongResult } from '@/types';
 
@@ -23,6 +24,11 @@ vi.mock('@/library/core/bindings/useLibraryHomeActions',()=>({useLibraryHomeActi
 vi.mock('@/services/localPlaylistService',async original=>({...await original<typeof import('@/services/localPlaylistService')>(),getFavoriteLocalPlaylist:async()=>({songIds:[]})}));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 
+function pageView(tracks: SongResult[], matchIndexes: number[] | null) {
+    const { occurrences } = buildDuplicateOccurrences(tracks, null);
+    return { displayTracks: tracks, matchIndexes, entryKeyAt: (i:number) => entryKeyAt(tracks, occurrences, i) };
+}
+
 it('locates a far-away playing song, clears an excluding filter and publishes its stronger state immediately',async()=>{
     const songs=Array.from({length:400},(_,id)=>({id,name:`Track ${id}`,artists:[],album:{id:1,name:''},durationMs:1000}));
     const previous=usePlaybackStore.getState();
@@ -30,8 +36,8 @@ it('locates a far-away playing song, clears an excluding filter and publishes it
     const root=createRoot(document.createElement('div'));
     function Probe(){
         const ref=useRef<HTMLElement>(null),[query,setQuery]=useState('');
-        const model:any={view:{displayTracks:songs,matchIndexes:query?[1]:undefined},query,committedQuery:query,setQuery,field:'original',direction:'asc',sessionKey:'qa',
-            actions:{capabilities:{scope:{enabled:true,supported:true}},playScope:()=>{},enqueueScope:()=>{}},mutations:{capabilities:{subscribe:{supported:false}}}};
+        const model:any={view:pageView(songs as SongResult[],query?[1]:null),query,committedQuery:query,setQuery,field:'original',direction:'asc',playlistSort:{field:'original',direction:'asc'},sourceFilter:'',setSourceFilter:vi.fn(),sessionKey:'qa',
+            actions:{capabilities:{reload:{supported:true},scope:{enabled:true,supported:true}},playScope:()=>{},enqueueScope:()=>{}},mutations:{capabilities:{subscribe:{supported:false}}}};
         useNativeCollectionPage(ref,{collection:{source:'local',type:'playlist',id:'qa'},isInteractive:false,onBack:()=>{}} as any,model,'Playlist',400,()=>{},()=>{},()=>{});
         return null;
     }
@@ -44,7 +50,7 @@ it('locates a far-away playing song, clears an excluding filter and publishes it
         const firstRevision=section().locateRevision;
         expect(firstRevision).toBeGreaterThan(0);
         expect(section()).toMatchObject({offset:200});
-        expect(section().items[50]).toMatchObject({selected:true,id:`250:${getPlaybackSongKey(songs[250] as any)}`});
+        expect(section().items[50]).toMatchObject({selected:true,id:`${getPlaybackSongKey(songs[250] as any)}-0`});
         await act(async()=>capture.actions.filter({text:'excluding current'}));
         expect(section().activeIndex).toBe(-1);
         await act(async()=>capture.actions.locateCurrent({}));
@@ -72,8 +78,8 @@ it.each([['playlist','qa-favorites',396],['album','qa-album',500],['folder','fol
         const root=createRoot(document.createElement('div'));
         function Probe(){
             const ref=useRef<HTMLElement>(null);
-            const model:any={view:{displayTracks:tracks,matchIndexes:null},query:'',committedQuery:'',setQuery:()=>{},field:'original',direction:'asc',sessionKey:id,
-                actions:{capabilities:{scope:{enabled:true,supported:true}},playScope:()=>{},enqueueScope:()=>{}},mutations:{capabilities:{subscribe:{supported:false}}}};
+            const model:any={view:pageView(tracks,null),query:'',committedQuery:'',setQuery:()=>{},field:'original',direction:'asc',playlistSort:{field:'original',direction:'asc'},sourceFilter:'',setSourceFilter:vi.fn(),sessionKey:id,
+                actions:{capabilities:{reload:{supported:true},scope:{enabled:true,supported:true}},playScope:()=>{},enqueueScope:()=>{}},mutations:{capabilities:{subscribe:{supported:false}}}};
             useNativeCollectionPage(ref,{collection:capture.collection,isInteractive:true,onBack:()=>{}} as any,model,'Local',count,()=>{},()=>{},()=>{});
             return null;
         }
@@ -85,7 +91,7 @@ it.each([['playlist','qa-favorites',396],['album','qa-album',500],['folder','fol
             await act(()=>capture.actions.locateCurrent({}));
             const expectedOffset=Math.floor(target/100)*100;
             expect(section().offset).toBe(expectedOffset);
-            expect(section().items.filter((item:any)=>item.selected).map((item:any)=>item.id)).toEqual([`${target}:local:library-${target}`]);
+            expect(section().items.filter((item:any)=>item.selected).map((item:any)=>item.id)).toEqual([`local:library-${target}-0`]);
             await act(()=>root.render(null));
             await act(()=>root.render(React.createElement(Probe)));
             expect(section()).toMatchObject({offset:expectedOffset,locateRevision:0});
@@ -120,7 +126,7 @@ it('uses the real local music subpage for filtered, sorted and folder-scoped son
         expect(section()).toMatchObject({total:1102,activeIndex:1055,playing:false,locateRevision:0});
         await send('locateCurrent');
         expect(section()).toMatchObject({offset:1000});
-        expect(section().items[55]).toMatchObject({id:'1055:local:local-1055',selected:true});
+        expect(section().items[55]).toMatchObject({id:'local:local-1055',selected:true});
         await send('filter','Duplicate');
         expect(section()).toMatchObject({activeIndex:1,total:2,locateRevision:0});
         expect(section().items.map((item:any)=>item.selected)).toEqual([false,true]);
