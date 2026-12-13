@@ -99,6 +99,25 @@ class SettingsCatalogLayoutTest {
     }
 
     @Test
+    fun phoneIndexHasNoCloseTargetAndKeepsSearchDirectlyBelowTitle() {
+        val clicks = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalPadWindow provides PadWindow(393f, 852f)) {
+                NativeSettingsCatalogPage(buildIndexPage(false), Modifier.fillMaxSize()) { id, _, _ -> clicks += id }
+            }
+        }
+        compose.onNodeWithContentDescription("关闭").assertDoesNotExist()
+        val title = compose.onNodeWithText("设置").fetchSemanticsNode().boundsInRoot
+        val search = compose.onNodeWithText("搜索设置、功能或关键词")
+        assertTrue(search.fetchSemanticsNode().boundsInRoot.top > title.bottom)
+        search.performClick()
+        assertEquals(listOf("catalog:search"), clicks)
+        compose.onNodeWithText("关于与更新").performScrollTo()
+        compose.onNodeWithText("设置").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").assertDoesNotExist()
+    }
+
+    @Test
     fun both2x2ShortcutPlansAlignAndSwitchSmoothly() {
         var rearCapable by mutableStateOf(false)
         val clicked = mutableListOf<String>()

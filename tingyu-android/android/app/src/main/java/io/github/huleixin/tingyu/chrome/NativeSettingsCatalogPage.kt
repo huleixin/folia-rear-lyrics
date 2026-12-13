@@ -4,6 +4,7 @@ import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -34,9 +35,16 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
     SettingsBackHandler(enabled = showBack && !LocalWebOverlayActive.current) { action(back, "", 0.0) }
     val bottom = with(LocalDensity.current) { LocalNativePageBottomPx.current.toDp() }
     val rail = if (!splitPane && LocalPadWindow.current.expanded) 104.dp else 0.dp
+    val collapsing = root && !splitPane && !LocalPadWindow.current.tablet
+    val list = rememberLazyListState()
+    // The first searchable row moves only with the list. Measure the space above
+    // it as the scroll anchor, reserving room for the actual scaled title.
+    val line = with(LocalDensity.current) { (UnifiedHeaderTokens.TitleExpandedSp * 1.2f).sp.toDp() }
+    val compact = maxOf(56.dp, line * (UnifiedHeaderTokens.TitleCollapsedSp / UnifiedHeaderTokens.TitleExpandedSp) + 8.dp)
+    val expanded = maxOf(72.dp, UnifiedHeaderTokens.ExpandedTopPadding + line + 12.dp)
     Box(modifier.padding(start = rail).imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(top = page.safeTop.dp)) {
-            Row(
+            if (collapsing) Spacer(Modifier.height(compact)) else Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -53,12 +61,19 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
                 } }
             }
             LazyColumn(
+                state = list,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = maxOf(bottom, (page.safeBottom + 16).dp)),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (collapsing) 0.dp else 10.dp),
             ) {
+                if (collapsing) {
+                    item("catalog-title-gap") {
+                        Spacer(Modifier.height(expanded - compact))
+                    }
+                }
                 page.sections.filterNot { it.id == "catalog-input" }.forEach { section ->
                     item(section.id) {
+                        if (collapsing && section.id != "catalog-search-entry") Spacer(Modifier.height(10.dp))
                         when {
                             section.layout == "input" -> Row(
                                 Modifier.fillMaxWidth().heightIn(min = NativePageDesign.SearchField.dp)
@@ -93,6 +108,20 @@ internal fun NativeSettingsCatalogPage(page: NativePage, modifier: Modifier, spl
                     }
                 }
             }
+        }
+        if (collapsing) {
+            UnifiedCollapsingHeader(
+                title = page.title,
+                safeTopDp = page.safeTop,
+                expandedHeightDp = expanded.value,
+                collapsedHeightDp = compact.value,
+                progress = rememberPlatformHeaderProgress(list, "catalog-title-gap"),
+                horizontalPadding = UnifiedHeaderTokens.HorizontalPadding,
+                headerBackgroundColor = palette.backgrounds.first(),
+                platformSection = null,
+                action = action,
+                trailingActions = {},
+            )
         }
     }
 }
