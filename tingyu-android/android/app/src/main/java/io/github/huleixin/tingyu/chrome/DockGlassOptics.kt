@@ -230,7 +230,7 @@ internal fun BackdropEffectScope.blurSampled(sigmaPx: Float) {
  * 数值全部来自 AuraPlayer 上游（详见 DockFloatingStyles.kt 注释），这里只做收敛：
  *   · 液态：AuraRoot 传 blurRadius = 3，LiquidBottomTabs 再按 (3 * 8 / 18).dp 换算 ≈ 1.33dp；
  *   · 澎湃：blurRadius = 18 × 0.24，只有高斯模糊，refraction/thickness 均为 0 → 无折射；
- *   · 鸿蒙：blurRadius = 18 × 0.29，胶囊静置即有折射，按压时折射与高光一起增强。
+ *   · 鸿蒙：blurRadius = 18 × 0.26，边缘折射 26dp / 30dp，按压时增强高光。
  */
 internal fun BackdropEffectScope.dockGlassEffects(
     style: String,
@@ -252,20 +252,13 @@ internal fun BackdropEffectScope.dockGlassEffects(
             )
         }
         ChromeDockStyle.HARMONY_OS -> {
-            // 鸿蒙不再做边缘折射：上游 12dp/20dp 的 lens + depthEffect 在胶囊两端会把背景
-            // 向内挤出一圈「发光内框」，这正是需求里要消掉的东西。开源鸿蒙底栏没有可对标的
-            // 折射实现，按需求退回澎湃的做法 —— 只保留高斯模糊，模糊量再低一档（0.26 vs 澎湃
-            // 0.24 × 244%），玻璃更透。按压时不再增强折射，改由高光与触摸光效表达。
-            // σ 较大时走降采样模糊（见 blurSampled），观感不变、每帧开销约降到 1/4。
+            // Kirito-Jun, e4777c28. Keep Harmony's frost and independent dispersion preference.
             blurSampled(18.dp.toPx() * material.blur / 100f * 0.26f)
-            // 在此基础上只给外框最外沿一圈 2dp 的玻璃形变厚度：
-            // 折射带 2dp、折射量 2dp、不开 depthEffect、不带色散 —— 视觉上就是边缘有一圈很窄的
-            // 玻璃厚度感，背景不会被整体拉扯，也不会再挤出内框。
-            lens(
-                refractionHeight = 2.dp.toPx(),
-                refractionAmount = 2.dp.toPx(),
+            lensWithDispersion(
+                refractionHeight = 26.dp.toPx(),
+                refractionAmount = 30.dp.toPx(),
                 depthEffect = false,
-                chromaticAberration = false,
+                dispersion = if (material.dispersion != false) material.outerDispersion else 0f,
             )
         }
         else -> {
@@ -326,6 +319,7 @@ internal fun Modifier.dockGlassSurface(
     style: String,
     light: Boolean,
     radius: Dp,
+    menu: Boolean = false,
 ): Modifier {
     val resolved = ChromeDockStyle.material(style)
     val material = NavigationMaterialSettings.defaults(resolved)
@@ -340,6 +334,12 @@ internal fun Modifier.dockGlassSurface(
         effects = { dockGlassEffects(resolved, material) },
         highlight = { Highlight.Default.copy(alpha = dockHighlightAlpha(resolved, light, material)) },
         shadow = { Shadow.Default },
-        onDrawSurface = { drawRect(dockSurfaceColor(resolved, light, material)) },
+        onDrawSurface = { drawRect(dockSurfaceTint(resolved, light, material, menu)) },
     )
+}
+
+// A local veil for the menu's eight text rows, preserving dock hue and optics.
+internal fun dockSurfaceTint(style: String, light: Boolean, material: NavigationMaterial, menu: Boolean): Color {
+    val surface = dockSurfaceColor(style, light, material)
+    return if (menu) surface.copy(alpha = surface.alpha + (1f - surface.alpha) * .56f) else surface
 }

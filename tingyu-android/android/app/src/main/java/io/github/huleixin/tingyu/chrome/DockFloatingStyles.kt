@@ -776,17 +776,6 @@ private fun FloatingDockBar(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    if (harmonyFloating) {
-                        // 鸿蒙按压时外框不再放大。
-                        // 原因有两个：底栏本身几乎贴满屏幕宽度，1.08 倍会让外框左右各溢出十几 dp；
-                        // 而且光效层是兄弟节点、不跟随这层 graphicsLayer 缩放，外框一放大，
-                        // 光效的可视边界就落在外框内部，看起来正好是一圈「发光的内框」。
-                        // 按压反馈改由外框高光增强 + 触点光效表达，形体保持不动，也就必然留出原始缝隙。
-                        scaleX = 1f
-                        scaleY = 1f
-                    }
-                }
                 .shadow(6.dp, capsule, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
                 .then(
                     if (advancedMaterial) {
@@ -801,6 +790,12 @@ private fun FloatingDockBar(
                                 )
                             },
                             shadow = { Shadow.Default },
+                            // Kirito-Jun e4777c28: scale inside the sampler's coordinate space.
+                            layerBlock = if (!harmonyFloating) null else ({
+                                val pressScale = harmonyFrameScale(size.width, 6.dp.toPx(), dragAnimation.pressProgress)
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }),
                             onDrawSurface = {
                                 drawRect(dockSurfaceColor(style, s.light, material))
                             },
@@ -937,7 +932,15 @@ private fun FloatingDockBar(
         // 上一版补了手势层，结果那层 pointerInput 盖在整条底栏最上面，把点击全部截走，整条底栏点不动。
         // 现在光效由 dragAnimation 的 onDragStarted / onDrag / onTap / onDragStopped 驱动。
         if (harmonyFloating) {
-            Box(Modifier.fillMaxSize().clip(capsule).then(interactiveHighlight.modifier))
+            // A solid fallback has no layerBlock. Keep its highlight at rest too.
+            Box(Modifier.fillMaxSize().then(if (!advancedMaterial) Modifier else Modifier.graphicsLayer {
+                val pressScale = harmonyFrameScale(size.width, 6.dp.toPx(), dragAnimation.pressProgress)
+                scaleX = pressScale
+                scaleY = pressScale
+            }).clip(capsule).then(interactiveHighlight.modifier))
         }
     }
 }
+
+internal fun harmonyFrameScale(widthPx: Float, growthPx: Float, progress: Float): Float =
+    1f + growthPx / widthPx.coerceAtLeast(1f) * progress
