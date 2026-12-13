@@ -1,5 +1,11 @@
 # 听屿 (Tingyu) 多 AI 开发交接记录 (`docs/development/HANDOFF.md`)
 
+## 手机版 2.0.1（560）浮岛与舞台 · 2026-12-13
+
+- feat/library-search-v2，基线 de0bc4614。a423ea87e 选择性适配 Kirito-Jun 的 PR #4（45466f1c2250af22fe6a1cc32cbc70f3eac665cc），保留归屿、竖栏和舞台氛围采样。0290a4308 提升版本。原有工作区改动保留，未合并或关闭 PR，未推远端代码。
+- 依用户最新授权仅发布一次非强制 private_beta，rel-private_beta-2.0.1-560 修订 236，最低 1。原签名 APK 共 56618042 字节，SHA-256 为 ac4f128ebbd6fafdc7d8928b28f59cbb032346587e4aee6da076dc32bbf0d617。主备完整下载及 Range 发布前后均通过。未受邀 POST 401。stable 559 修订 30、testing 300 修订 10 未变，未动主题或 Drive。禁止重复发布或自动转正。
+- Android 66、Vitest 174 通过。API 35 模拟器从旧归屿 559 升级，验证布局样式独立、终止进程恢复、三种舞台菜单及切歌。一次强停重进后本地曲库显示 0 首并提示播放错误，重扫后正常，再次强停重进保留两首并可播放。改变系统字号重建时出现短暂首页接管提示后自行恢复。待受邀真机确认应用内升级、高刷光效及上述两项。证据和反向补丁在 D:/tingyu/releases/tingyu-2.0.1-island。
+
 ## 手机版 2.0.0（559）已正式发布 · 2026-12-13
 
 - 用户确认原包真机验收通过，并授权发布手机版正式更新、确认稿富文本公告及最新背屏主题。本条取代下方 RC1 待转正记录。工作区 D:/tingyu/source/tingyu-repo，feat/library-search-v2，发布前 HEAD 59506e336，保留原有工作区修改，无新增 worktree。未改应用代码、重打或重签。发布 CLI 同步本地 releases/update-manifests/stable.json，原有改动未整体提交。
