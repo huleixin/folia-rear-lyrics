@@ -699,6 +699,8 @@ private fun FloatingDockBar(
                 // 鸿蒙没有内框，选中靠内容色，沿用上游的临界阻尼。
                 valueSpringDamping = if (harmonyFloating) 1f else 0.68f,
                 valueSpringStiffness = if (harmonyFloating) 1000f else 250f,
+                // 速度形变已移除，不再需要 trackDirectVelocity 追速度。
+                // 不传时保持上游默认值 false，行为与原版完全一致。
                 // 澎湃的指示器已改用双边缘弹簧，这里的单值弹簧只服务鸿蒙；
                 // 保留 provider 以免改动鸿蒙手感。
                 valueSpringFor = if (harmonyFloating) null else { distance ->
@@ -752,175 +754,200 @@ private fun FloatingDockBar(
             }
         }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (harmonyFloating) {
-                        // 鸿蒙按压时外框不再放大。
-                        // 原因有两个：底栏本身几乎贴满屏幕宽度，1.08 倍会让外框左右各溢出十几 dp；
-                        // 而且光效层是兄弟节点、不跟随这层 graphicsLayer 缩放，外框一放大，
-                        // 光效的可视边界就落在外框内部，看起来正好是一圈「发光的内框」。
-                        // 按压反馈改由外框高光增强 + 触点光效表达，形体保持不动，也就必然留出原始缝隙。
-                        scaleX = 1f
-                        scaleY = 1f
-                    }
-                }
-                .shadow(6.dp, capsule, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
-                .then(
-                    if (advancedMaterial) {
-                        Modifier.drawLiquidGlassBackdrop(
-                            backdrop = backdrop,
-                            shape = { capsule },
-                            // 外框配方与迷你播放条共用（见 DockGlassOptics），两块玻璃画面保持一致。
-                            effects = { dockGlassEffects(style, material, visualPressProgress) },
-                            highlight = {
-                                Highlight.Default.copy(
-                                    alpha = dockHighlightAlpha(style, s.light, material, visualPressProgress)
-                                )
-                            },
-                            shadow = { Shadow.Default },
-                            onDrawSurface = {
-                                drawRect(dockSurfaceColor(style, s.light, material))
-                            },
-                        )
-                    } else {
-                        val solidBar = if (isDarkTheme) Color(0xFF242424) else Color(0xFFF5F5F5)
-                        Modifier.clip(capsule).background(solidBar, capsule)
-                    }
-                )
-        )
-        Box(Modifier.fillMaxSize().padding(innerPadding)) {
-            // 选中块画在文字下层。单独包一层「外框圆角裁剪」的容器：
-            // 澎湃的弹簧是欠阻尼（0.62），滑到位会过冲，之前内框会直接滑到外框外面去；
-            // 原版是超出部分被外框圆角裁掉，块贴边仍可见，而不是整块跑出去。
-            if (!harmonyFloating) {
-                Box(Modifier.fillMaxSize().clip(capsule)) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            // 直接画圆角矩形，不走 clip + background：
-                            // 内框在动画期间每帧重绘，省掉一次 path 裁剪能明显减轻底栏的帧负担。
-                            .drawBehind {
-                                // 双边缘弹簧（见 HyperOsIndicatorMotion.kt）：左右两条边各跑一个弹簧，
-                                // 前缘快（0.7/0.4s）、后缘慢（0.75/0.5s），行程中胶囊被自然拉长成水滴形，
-                                // 收住时两端各自回弹。形变由**速度差**产生，不再按剩余距离手工拉伸。
-                                val bounds = hyperOsIndicatorBounds(
-                                    left = hyperIndicator.left,
-                                    right = hyperIndicator.right,
-                                    containerWidth = size.width,
-                                    // 听屿内框只留 3.28dp 内边距，没有 MIUIX 那 8dp 的内容内边距，
-                                    // 再加 overhang 会让首末格被夹掉一侧，所以这里不内缩。
-                                    inset = 0f,
-                                )
-                                val rawWidth = bounds.y - bounds.x
-                                if (rawWidth <= 0.5f) return@drawBehind
-                                // 按压缩放走**尺寸**而不是 canvas scale：圆角始终按实际高度算，两端保持正圆弧。
-                                val pressScale = hyperIndicator.scale
-                                val w = rawWidth * pressScale
-                                val h = size.height * pressScale
-                                val restAlpha = (selectedSurface.alpha * material.selectionOpacity / 100f)
-                                    .coerceIn(0f, 1f)
-                                val pressDelta = if (isDarkTheme) {
-                                    HyperOsMotion.PressFillDeltaDark
-                                } else {
-                                    HyperOsMotion.PressFillDeltaLight
-                                }
-                                drawRoundRect(
-                                    color = selectedSurface.copy(
-                                        alpha = (restAlpha + pressDelta * hyperIndicator.fill).coerceIn(0f, 1f)
-                                    ),
-                                    topLeft = Offset(
-                                        bounds.x + (rawWidth - w) / 2f,
-                                        (size.height - h) / 2f,
-                                    ),
-                                    size = androidx.compose.ui.geometry.Size(w, h),
-                                    cornerRadius = CornerRadius(h / 2f, h / 2f),
-                                )
-                            }
-                            .testTag("hyper-os-nav-capsule")
-                    )
-                }
-            }
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                repeat(tabCount) { index ->
-                    // 鸿蒙：按下项内容换成强调色，沿用 pressProgress 驱动。
-                    val pressedProgress = if (harmonyFloating && pressedIndex == index) {
-                        dragAnimation.pressProgress
-                    } else {
-                        0f
-                    }
-                    val color = if (harmonyFloating) {
-                        if (index == s.selected || pressedProgress > 0f) selectedContentColor
-                        else contentColor.copy(alpha = 0.58f)
-                    } else {
-                        // OS4 用悬浮胶囊表达选中，不换内容色；
-                        // 按下也不再变灰 —— 上游 GlassNavigationBarItemContent 只降透明度。
-                        contentColor
-                    }
-                    // 澎湃按压反馈：整项透明度降到 0.6，150ms cubic-bezier(0.33, 0, 0.67, 1)。
-                    // 图标不缩放、不变灰（上游行为）。鸿蒙恒为 1f，不受影响。
-                    val contentAlpha by animateFloatAsState(
-                        targetValue = if (!harmonyFloating && hyperPressedIndex.intValue == index) {
-                            HyperOsMotion.PressedAlpha
+        // ── 鸿蒙按压放大：不在包裹层做，改由 drawBackdrop 的 layerBlock 承担 ──
+        // ⚠️ 上一版把 scale 挂在包裹层（Modifier.graphicsLayer）上，结果玻璃里的画面
+        // 被放大并整体偏移。原因：drawBackdrop 内部按「未缩放的布局坐标」采样 backdrop，
+        // 外层再叠一个 graphicsLayer，采样源与绘制目标就落在两个坐标系里 —— 采到的是
+        // 错位区域的背景，再被外层放大，正好是实测截图里的现象。
+        // 现在外框缩放走 drawBackdrop 自己的 layerBlock（与液态外框同一处、同一公式），
+        // 库内部把采样与缩放放在同一坐标系；光效层不采样 backdrop，用同公式的
+        // graphicsLayer 缩放即可让裁剪边界与外框严格重合。
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .shadow(6.dp, capsule, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
+                    .then(
+                        if (advancedMaterial) {
+                            Modifier.drawLiquidGlassBackdrop(
+                                backdrop = backdrop,
+                                shape = { capsule },
+                                // 外框配方与迷你播放条共用（见 DockGlassOptics），两块玻璃画面保持一致。
+                                effects = { dockGlassEffects(style, material, visualPressProgress) },
+                                highlight = {
+                                    Highlight.Default.copy(
+                                        alpha = dockHighlightAlpha(style, s.light, material, visualPressProgress)
+                                    )
+                                },
+                                shadow = { Shadow.Default },
+                                layerBlock = {
+                                    // 按压外扩总量 6dp（每侧 3dp），与液态外框完全同一公式。
+                                    // 放在 layerBlock 里而不是外层：这一层位于 drawBackdrop 内部，
+                                    // backdrop 采样与缩放共用同一坐标系，不会再出现画面偏移。
+                                    if (harmonyFloating) {
+                                        val pressScale = 1f +
+                                            6.dp.toPx() / size.width.coerceAtLeast(1f) * dragAnimation.pressProgress
+                                        scaleX = pressScale
+                                        scaleY = pressScale
+                                    }
+                                },
+                                onDrawSurface = {
+                                    drawRect(dockSurfaceColor(style, s.light, material))
+                                },
+                            )
                         } else {
-                            1f
-                        },
-                        animationSpec = tween(
-                            durationMillis = HyperOsMotion.ContentFadeMs,
-                            easing = HyperOsMotion.ContentEasing,
-                        ),
-                        label = "hyperOsNavContentAlpha",
+                            val solidBar = if (isDarkTheme) Color(0xFF242424) else Color(0xFFF5F5F5)
+                            Modifier.clip(capsule).background(solidBar, capsule)
+                        }
                     )
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .semantics { selected = index == s.selected }
-                            .graphicsLayer {
-                                // 两套样式都不缩放图标：
-                                // 鸿蒙原版点击时图标纹丝不动，位置变化只由触点光效表达；
-                                // 澎湃上游也只降透明度 —— 缩放会显得像多了一层「内框」。
-                                alpha = contentAlpha
-                            }
-                            .clickable(
-                                interactionSource = null,
-                                indication = null,
-                                enabled = canInteract,
-                                role = Role.Tab,
-                            ) {
-                                if (index != latest.selected && navGate.allow(index)) latestAction("navigate", index.toDouble())
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        // 30.5 × 0.82 = 25dp：官方图标墨迹 41px vs 1.5.322 的 35px。
-                        DockTabIcon(index, s.light, color, 30.5.dp * floatingScale)
-                        BasicText(
-                            text = latest.label("nav$index", DOCK_TAB_LABELS[index]),
-                            style = TextStyle(
-                                color = color,
-                                fontSize = 15.sp * floatingScale,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center,
-                            ),
-                            modifier = Modifier.padding(top = 2.dp * floatingScale),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+            )
+            Box(Modifier.fillMaxSize().padding(innerPadding)) {
+                // 选中块画在文字下层。单独包一层「外框圆角裁剪」的容器：
+                // 澎湃的弹簧是欠阻尼（0.62），滑到位会过冲，之前内框会直接滑到外框外面去；
+                // 原版是超出部分被外框圆角裁掉，块贴边仍可见，而不是整块跑出去。
+                if (!harmonyFloating) {
+                    Box(Modifier.fillMaxSize().clip(capsule)) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                // 直接画圆角矩形，不走 clip + background：
+                                // 内框在动画期间每帧重绘，省掉一次 path 裁剪能明显减轻底栏的帧负担。
+                                .drawBehind {
+                                    // 双边缘弹簧（见 HyperOsIndicatorMotion.kt）：左右两条边各跑一个弹簧，
+                                    // 前缘快（0.7/0.4s）、后缘慢（0.75/0.5s），行程中胶囊被自然拉长成水滴形，
+                                    // 收住时两端各自回弹。形变由**速度差**产生，不再按剩余距离手工拉伸。
+                                    val bounds = hyperOsIndicatorBounds(
+                                        left = hyperIndicator.left,
+                                        right = hyperIndicator.right,
+                                        containerWidth = size.width,
+                                        // 听屿内框只留 3.28dp 内边距，没有 MIUIX 那 8dp 的内容内边距，
+                                        // 再加 overhang 会让首末格被夹掉一侧，所以这里不内缩。
+                                        inset = 0f,
+                                    )
+                                    val rawWidth = bounds.y - bounds.x
+                                    if (rawWidth <= 0.5f) return@drawBehind
+                                    // 按压缩放走**尺寸**而不是 canvas scale：圆角始终按实际高度算，两端保持正圆弧。
+                                    val pressScale = hyperIndicator.scale
+                                    val w = rawWidth * pressScale
+                                    val h = size.height * pressScale
+                                    val restAlpha = (selectedSurface.alpha * material.selectionOpacity / 100f)
+                                        .coerceIn(0f, 1f)
+                                    val pressDelta = if (isDarkTheme) {
+                                        HyperOsMotion.PressFillDeltaDark
+                                    } else {
+                                        HyperOsMotion.PressFillDeltaLight
+                                    }
+                                    drawRoundRect(
+                                        color = selectedSurface.copy(
+                                            alpha = (restAlpha + pressDelta * hyperIndicator.fill).coerceIn(0f, 1f)
+                                        ),
+                                        topLeft = Offset(
+                                            bounds.x + (rawWidth - w) / 2f,
+                                            (size.height - h) / 2f,
+                                        ),
+                                        size = androidx.compose.ui.geometry.Size(w, h),
+                                        cornerRadius = CornerRadius(h / 2f, h / 2f),
+                                    )
+                                }
+                                .testTag("hyper-os-nav-capsule")
                         )
                     }
                 }
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    repeat(tabCount) { index ->
+                        // 鸿蒙：按下项内容换成强调色，沿用 pressProgress 驱动。
+                        val pressedProgress = if (harmonyFloating && pressedIndex == index) {
+                            dragAnimation.pressProgress
+                        } else {
+                            0f
+                        }
+                        val color = if (harmonyFloating) {
+                            if (index == s.selected || pressedProgress > 0f) selectedContentColor
+                            else contentColor.copy(alpha = 0.58f)
+                        } else {
+                            // OS4 用悬浮胶囊表达选中，不换内容色；
+                            // 按下也不再变灰 —— 上游 GlassNavigationBarItemContent 只降透明度。
+                            contentColor
+                        }
+                        // 澎湃按压反馈：整项透明度降到 0.6，150ms cubic-bezier(0.33, 0, 0.67, 1)。
+                        // 图标不缩放、不变灰（上游行为）。鸿蒙恒为 1f，不受影响。
+                        val contentAlpha by animateFloatAsState(
+                            targetValue = if (!harmonyFloating && hyperPressedIndex.intValue == index) {
+                                HyperOsMotion.PressedAlpha
+                            } else {
+                                1f
+                            },
+                            animationSpec = tween(
+                                durationMillis = HyperOsMotion.ContentFadeMs,
+                                easing = HyperOsMotion.ContentEasing,
+                            ),
+                            label = "hyperOsNavContentAlpha",
+                        )
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .semantics { selected = index == s.selected }
+                                .graphicsLayer {
+                                    // 两套样式都不缩放图标：
+                                    // 鸿蒙原版点击时图标纹丝不动，位置变化只由触点光效表达；
+                                    // 澎湃上游也只降透明度 —— 缩放会显得像多了一层「内框」。
+                                    alpha = contentAlpha
+                                }
+                                .clickable(
+                                    interactionSource = null,
+                                    indication = null,
+                                    enabled = canInteract,
+                                    role = Role.Tab,
+                                ) {
+                                    if (index != latest.selected && navGate.allow(index)) latestAction("navigate", index.toDouble())
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            // 30.5 × 0.82 = 25dp：官方图标墨迹 41px vs 1.5.322 的 35px。
+                            DockTabIcon(index, s.light, color, 30.5.dp * floatingScale)
+                            BasicText(
+                                text = latest.label("nav$index", DOCK_TAB_LABELS[index]),
+                                style = TextStyle(
+                                    color = color,
+                                    fontSize = 15.sp * floatingScale,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                ),
+                                modifier = Modifier.padding(top = 2.dp * floatingScale),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (canInteract) {
+                    Box(Modifier.fillMaxSize().then(dragAnimation.modifier))
+                }
             }
-            if (canInteract) {
-                Box(Modifier.fillMaxSize().then(dragAnimation.modifier))
+            // 鸿蒙光效：画在整个外框最上层（鸿蒙没有内框/选中块），只挂绘制层、不挂手势层。
+            // 上游只挂了 .modifier，没挂 .gestureModifier —— pressAnimation 恒为 0，光效永远不出现；
+            // 上一版补了手势层，结果那层 pointerInput 盖在整条底栏最上面，把点击全部截走，整条底栏点不动。
+            // 现在光效由 dragAnimation 的 onDragStarted / onDrag / onTap / onDragStopped 驱动。
+            //
+            // 这一层不采样 backdrop（只画光斑），可以安全地单独缩放：
+            // 用与外框 layerBlock 完全相同的公式，裁剪边界就始终等于外框边界，
+            // 不会再出现「光效圆弧落在外框内部」的发光内框。
+            if (harmonyFloating) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pressScale = 1f +
+                                6.dp.toPx() / size.width.coerceAtLeast(1f) * dragAnimation.pressProgress
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
+                        .clip(capsule)
+                        .then(interactiveHighlight.modifier)
+                )
             }
-        }
-        // 鸿蒙光效：画在整个外框最上层（鸿蒙没有内框/选中块），只挂绘制层、不挂手势层。
-        // 上游只挂了 .modifier，没挂 .gestureModifier —— pressAnimation 恒为 0，光效永远不出现；
-        // 上一版补了手势层，结果那层 pointerInput 盖在整条底栏最上面，把点击全部截走，整条底栏点不动。
-        // 现在光效由 dragAnimation 的 onDragStarted / onDrag / onTap / onDragStopped 驱动。
-        if (harmonyFloating) {
-            Box(Modifier.fillMaxSize().clip(capsule).then(interactiveHighlight.modifier))
         }
     }
 }

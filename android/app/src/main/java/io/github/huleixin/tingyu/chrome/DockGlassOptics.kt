@@ -11,10 +11,6 @@
 //      这里把三套样式的外框配方收敛成同一组函数，底栏与播放条都调用它。
 package io.github.huleixin.tingyu.chrome
 
-// 本文件为听屿原创：三套底栏与迷你播放条的统一光学层、可传强度的色散封装。
-// 色散 AGSL 本体源自 kyant0 backdrop 1.0.6（Apache-2.0），仅改 uniform 取值方式。
-// 作者 Kirito-Jun <https://github.com/Kirito-Jun>　原创声明见仓库根 AUTHORS.md。
-
 import android.graphics.RenderEffect
 import android.os.Build
 import androidx.compose.foundation.background
@@ -230,7 +226,7 @@ internal fun BackdropEffectScope.blurSampled(sigmaPx: Float) {
  * 数值全部来自 AuraPlayer 上游（详见 DockFloatingStyles.kt 注释），这里只做收敛：
  *   · 液态：AuraRoot 传 blurRadius = 3，LiquidBottomTabs 再按 (3 * 8 / 18).dp 换算 ≈ 1.33dp；
  *   · 澎湃：blurRadius = 18 × 0.24，只有高斯模糊，refraction/thickness 均为 0 → 无折射；
- *   · 鸿蒙：blurRadius = 18 × 0.29，胶囊静置即有折射，按压时折射与高光一起增强。
+ *   · 鸿蒙：blurRadius = 18 × 0.26；胶囊四周套用液态版的边缘折射（26dp / 30dp，比液态更厚）。
  */
 internal fun BackdropEffectScope.dockGlassEffects(
     style: String,
@@ -252,20 +248,17 @@ internal fun BackdropEffectScope.dockGlassEffects(
             )
         }
         ChromeDockStyle.HARMONY_OS -> {
-            // 鸿蒙不再做边缘折射：上游 12dp/20dp 的 lens + depthEffect 在胶囊两端会把背景
-            // 向内挤出一圈「发光内框」，这正是需求里要消掉的东西。开源鸿蒙底栏没有可对标的
-            // 折射实现，按需求退回澎湃的做法 —— 只保留高斯模糊，模糊量再低一档（0.26 vs 澎湃
-            // 0.24 × 244%），玻璃更透。按压时不再增强折射，改由高光与触摸光效表达。
-            // σ 较大时走降采样模糊（见 blurSampled），观感不变、每帧开销约降到 1/4。
+            // 鸿蒙胶囊四周套用液态版外框的玻璃折射，厚度再厚一点。
+            // 液态外框是 refractionHeight 22dp / refractionAmount 26.4dp；鸿蒙取 26dp / 30dp（约 +18%），
+            // 边缘折射带更宽、玻璃更有厚度。depthEffect 关掉、色散跟随材质设置（与液态外框同一写法），
+            // 否则胶囊两端会把背景向内挤出一圈彩色镶边。
+            // 模糊仍是鸿蒙自己的档位（比澎湃低一档，玻璃更透），σ 较大时走降采样模糊（见 blurSampled）。
             blurSampled(18.dp.toPx() * material.blur / 100f * 0.26f)
-            // 在此基础上只给外框最外沿一圈 2dp 的玻璃形变厚度：
-            // 折射带 2dp、折射量 2dp、不开 depthEffect、不带色散 —— 视觉上就是边缘有一圈很窄的
-            // 玻璃厚度感，背景不会被整体拉扯，也不会再挤出内框。
-            lens(
-                refractionHeight = 2.dp.toPx(),
-                refractionAmount = 2.dp.toPx(),
+            lensWithDispersion(
+                refractionHeight = 26.dp.toPx(),
+                refractionAmount = 30.dp.toPx(),
                 depthEffect = false,
-                chromaticAberration = false,
+                dispersion = if (material.dispersion != false) material.outerDispersion else 0f,
             )
         }
         else -> {
