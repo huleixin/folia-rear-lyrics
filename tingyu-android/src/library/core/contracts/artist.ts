@@ -77,7 +77,9 @@ export type LibraryArtistSnapshot = {
     readonly status: LibraryArtistStatus;
     /** 没有详情（在线 provider 不给、本地实体不存在）时为 null：界面显示空态。 */
     readonly detail: LibraryArtistDetail | null;
-    /** 热门歌曲（最多 10 首，按显示顺序，含不可播放的）；每次变化都是新数组。 */
+    /** Upstream offsets are independent of deduplication, filtering and the native row window. */
+    readonly songSync?: { state: 'more' | 'loading' | 'failed'; offset: number };
+    /** 按来源顺序累积，保留不可播放条目。 */
     readonly topSongs: SongResult[];
     /** 全部专辑（未筛选），按上游顺序去重；每次变化都是新数组。 */
     readonly albums: LibraryArtistAlbum[];
@@ -105,6 +107,7 @@ export interface LibraryArtistResource {
     ensure(descriptor: LibraryCollectionDescriptor, local?: LibraryArtistLocalLibrary): void;
     /** 专辑分页失败后从失败的 offset 续（详情与热门歌曲不重新请求）；不是失败中断时忽略。 */
     retryAlbums(): void;
+    loadMoreSongs(offset: number, retry?: boolean): void;
     /** 从头重新加载（作废进行中的加载）。 */
     reload(): void;
     /** 宿主离开：作废进行中的加载，正在分页的专辑记为 paused 中断。 */

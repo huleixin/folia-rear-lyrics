@@ -60,6 +60,78 @@ const answerFirstScreen = async (calls: ReturnType<typeof onlineDeps>, index = 0
     await flush();
 };
 
+describe('artist song pagination', () => {
+    it('crosses 10 and 100 with the same upstream page size and keeps the original rows', async () => {
+        const { deps } = onlineDeps();
+        const getArtistSongs = vi.fn(async (_d, { limit, offset }) => ({
+            items: Array.from({ length: limit }, (_, i) => song(String(i + offset))),
+            nextOffset: offset + limit, hasMore: offset < 100,
+        }));
+        const qq = { ...online, providerId: 'qq' } as LibraryCollectionDescriptor;
+        const resource = createArtistResource('qq', qq, { ...deps, getArtistDetail: async () => detail(), getArtistSongs });
+        resource.ensure(qq);
+        await flush();
+        const first = resource.getSnapshot().topSongs[0];
+        for (let offset = 10; offset <= 100; offset += 10) {
+            expect(resource.getSnapshot().songSync).toEqual({ state: 'more', offset });
+            resource.loadMoreSongs(offset);
+            resource.loadMoreSongs(offset);
+            await flush();
+        }
+        expect(getArtistSongs.mock.calls.map(([, p]) => p)).toEqual(
+            Array.from({ length: 11 }, (_, i) => ({ limit: 10, offset: 10 * i })));
+        const end = resource.getSnapshot();
+        expect(end.songSync).toBeUndefined();
+        expect(end.topSongs).toHaveLength(110);
+        expect(end.topSongs[0]).toBe(first);
+        expect(end.topSongs[100].id).toBe('100');
+    });
+
+    it('retries the failed cursor, keeps overlaps out and isolates album retries', async () => {
+        const calls = onlineDeps();
+        const resource = createArtistResource('k', online, calls.deps);
+        resource.ensure(online);
+        calls.detailCalls[0].resolve(detail());
+        calls.songCalls[0].resolve({ items: [song('1')], hasMore: true, nextOffset: 23 });
+        await flush();
+        resource.loadMoreSongs(23);
+        calls.songCalls[1].reject(Error('offline'));
+        calls.albumCalls[0].reply.reject(Error('offline'));
+        await flush();
+        expect(resource.getSnapshot().songSync).toEqual({ state: 'failed', offset: 23 });
+        expect(resource.getSnapshot().topSongs).toHaveLength(1);
+        resource.loadMoreSongs(23);
+        expect(calls.songCalls).toHaveLength(2);
+        resource.loadMoreSongs(23, true);
+        resource.retryAlbums();
+        calls.songCalls[2].resolve({ items: [song('1'), song('2')], hasMore: true, nextOffset: 47 });
+        await flush();
+        expect(resource.getSnapshot().songSync?.offset).toBe(47);
+        expect(resource.getSnapshot().topSongs.map(s => s.id)).toEqual(['1','2']);
+        resource.loadMoreSongs(47);
+        resource.pause();
+        resource.ensure(online);
+        calls.songCalls[3].resolve({ items: [song('stale')], nextOffset: 48, hasMore: false });
+        await flush();
+        expect(resource.getSnapshot().topSongs).toHaveLength(2);
+        expect(resource.getSnapshot().songSync).toEqual({ state: 'more', offset: 47 });
+    });
+
+    it.each([['empty', [], 7], ['repeated', ['1'], 8], ['stalled', ['2'], 5]] as const)(
+        'terminates on %s continuation', async (_, ids, nextOffset) => {
+            const calls = onlineDeps();
+            const resource = createArtistResource('k', online, calls.deps);
+            resource.ensure(online);
+            calls.detailCalls[0].resolve(detail());
+            calls.songCalls[0].resolve({items:[song('1')],hasMore:true,nextOffset:5});
+            await flush();
+            resource.loadMoreSongs(5);
+            calls.songCalls[1].resolve({ items:ids.map(song), nextOffset, hasMore:true });
+            await flush();
+            expect(resource.getSnapshot().songSync).toBeUndefined();
+        });
+});
+
 describe('online artist resource', () => {
     it('loads the detail and top songs, then pages the albums 50 at a time until hasMore is false', async () => {
         const calls = onlineDeps();

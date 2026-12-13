@@ -19,9 +19,16 @@ internal class NativeRowsCache {
         // identifiers can still carry updated artwork and titles.
         if (accepted === section) return
         accepted = section
-        if(total!=section.total||keys!=section.rowKeys||section.items.withIndex().any{(i,item)->rows[section.offset+i]?.id?.let{it!=item.id}==true}){
-            rows.clear();requested.clear();total=section.total;keys=section.rowKeys
+        val append = total > 0 && section.total > total && keys.size == total &&
+            section.rowKeys.size == section.total && section.rowKeys.subList(0, total) == keys
+        if ((!append && (total != section.total || keys != section.rowKeys)) ||
+            section.items.withIndex().any { (i, item) -> rows[section.offset+i]?.id?.let { it != item.id } == true }) {
+            rows.clear(); requested.clear()
         }
+        // A previously requested short final block now has new slots.
+        if (append && total % 100 != 0) requested.remove(total / 100 * 100)
+        total = section.total
+        keys = section.rowKeys
         section.items.forEachIndexed{index,item->rows[section.offset+index]=item}
         if(rows.size>1200){
             val removed=rows.keys.filter{it<section.offset-500||it>section.offset+600}

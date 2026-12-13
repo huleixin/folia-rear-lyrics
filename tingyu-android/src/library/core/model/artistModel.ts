@@ -18,8 +18,8 @@ import { buildLocalCatalogIndex, resolveLocalCatalogLink } from './localCatalogL
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
-/** 热门歌曲最多几首（在线请求的 limit、Navidrome / 本地的截断）。 */
-export const ARTIST_TOP_SONG_LIMIT = 10;
+/** Stable request size for providers which translate offsets to page numbers. */
+export const ARTIST_SONG_PAGE_SIZE = 10;
 /** 在线专辑每页几张、页与页之间的间隔、offset 上限（与原 ArtistGridView 相同）。 */
 export const ARTIST_ALBUM_PAGE_SIZE = 50;
 export const ARTIST_ALBUM_PAGE_GAP_MS = 60;
@@ -171,9 +171,8 @@ export const deriveLocalArtist = (
     });
     const albums = Array.from(albumMap.values());
 
-    const topLocalSongs = artistSongs.slice(0, ARTIST_TOP_SONG_LIMIT);
-    const topSongs = deps.toTracks(topLocalSongs, catalog).map((track, position) => {
-        const localSong = topLocalSongs[position];
+    const topSongs = deps.toTracks(artistSongs, catalog).map((track, position) => {
+        const localSong = artistSongs[position];
         const albumKey = albumKeyOf(localSong)?.id || UNKNOWN_LOCAL_ALBUM_KEY;
         const coverUrl = deps.resolveCoverUrl(localSong) || albumMap.get(albumKey)?.coverUrl;
         return coverUrl ? deps.applyCover(track, coverUrl) : track;

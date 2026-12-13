@@ -309,8 +309,8 @@ const probeArtistCover = (fill: string, realIndex: number): string => {
 
 /** omni 拉歌手专辑的页大小（ArtistGridView 写死 50）。 */
 export const ARTIST_ALBUM_PAGE_SIZE = 50;
-/** omni 拉热门歌曲的条数（ArtistGridView 写死 10）。 */
-export const ARTIST_TOP_SONG_LIMIT = 10;
+// Manual paging probe: ?artistPages=11 crosses both a server page and the 100-row bridge window.
+const artistPages = Math.max(1, Math.min(20, Math.trunc(Number(PROBE_MANUAL?.get('artistPages'))) || 1));
 
 export const ONLINE_ARTISTS: Readonly<Record<OnlineArtistFixtureId, OnlineArtistRule>> = {
     // 主歌手：10 首热门（20..29，其中 25 不可播放；21、28 带客座歌手 ar-2），130 张专辑 = 三页（0 / 50 / 100）。
@@ -321,7 +321,7 @@ export const ONLINE_ARTISTS: Readonly<Record<OnlineArtistFixtureId, OnlineArtist
         description: 'Probe Artist biography.',
         coverUrl: probeArtistCover('#7c3aed', 1),
         topSongPrefix: 'artop',
-        topSongIndexes: range(10, 20),
+        topSongIndexes: range(10 * artistPages, 20),
         albumPrefix: 'ar1-al',
         albumCount: 130,
     },

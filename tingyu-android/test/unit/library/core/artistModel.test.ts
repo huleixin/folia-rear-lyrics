@@ -113,14 +113,14 @@ describe('deriveLocalArtist', () => {
         ]);
     });
 
-    it('keeps at most ten top songs and returns null for a missing or non-artist entity', () => {
+    it('keeps all local artist songs and returns null for a missing or non-artist entity', () => {
         const many = Array.from({ length: 14 }, (_, index) => song(`m${index}`));
         const manyCatalog = {
             ready: true,
             entities: [entity('ar1', 'artist', 'Artist One')],
             assignments: many.map(item => assignment(item.id, ['ar1'])),
         };
-        expect(deriveLocalArtist('ar1', { catalog: manyCatalog, songs: many }, localDeps)!.topSongs).toHaveLength(10);
+        expect(deriveLocalArtist('ar1', { catalog: manyCatalog, songs: many }, localDeps)!.topSongs).toHaveLength(many.length);
         expect(deriveLocalArtist('nope', local, localDeps)).toBeNull();
         expect(deriveLocalArtist('al1', local, localDeps)).toBeNull();
     });

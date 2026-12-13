@@ -9,13 +9,15 @@ import type {
     LibraryArtistSource,
     LibraryArtistUpdateHint,
 } from '../contracts/artist';
+import { artistSongEntryKey } from '../model/artistSurface';
 import type { LibraryCollectionDescriptor } from '../contracts/collection';
 import {
     appendArtistAlbums,
     ARTIST_ALBUM_OFFSET_CAP,
     ARTIST_ALBUM_PAGE_GAP_MS,
     ARTIST_ALBUM_PAGE_SIZE,
-    ARTIST_TOP_SONG_LIMIT,
+    NAVIDROME_TOP_SONG_ALBUM_COUNT,
+    ARTIST_SONG_PAGE_SIZE,
     deriveLocalArtist,
     localArtistEntityId,
     mapNavidromeArtist,
@@ -70,6 +72,7 @@ const EMPTY: Omit<LibraryArtistSnapshot, 'key'> = {
     status: 'idle',
     detail: null,
     topSongs: [],
+    songSync: undefined,
     albums: [],
     albumSync: { state: 'none' },
     error: null,
@@ -130,13 +133,68 @@ export const createArtistResource = (
         }
     };
 
+    const songKeys = new Set<string>();
+    const songPatch = (page: ProviderPage<SongResult>, offset: number) => {
+        const items = page.items ?? [];
+        const added = items.filter(song => {
+            const key = artistSongEntryKey(song);
+            if (songKeys.has(key)) return false;
+            songKeys.add(key);
+            return true;
+        });
+        // Navidrome offsets count albums, including albums with no tracks.
+        const next = page.nextOffset ?? offset + items.length;
+        const advance = Number.isSafeInteger(next) && next > offset &&
+            (source === 'navidrome' || added.length > 0);
+        // A page-based provider may return fewer rows than requested while
+        // advertising more. Never floor a partial page back to the same page.
+        const pageBased = descriptor.source === 'online' &&
+            ['qq', 'kugou', 'fnmusic'].includes(descriptor.providerId);
+        const cursor = pageBased ? Math.ceil(next / ARTIST_SONG_PAGE_SIZE) * ARTIST_SONG_PAGE_SIZE : next;
+        return {
+            topSongs: added.length ? snapshot.topSongs.concat(added) : snapshot.topSongs,
+            songSync: page.hasMore && advance ? { state: 'more' as const, offset: cursor } : undefined,
+        };
+    };
+
+    const navidromePage = async (client: NavidromeArtistSource, ids: string[], offset: number, total: number) => {
+        const batch = await Promise.all(ids.map(id => client.getAlbum(id)));
+        const nextOffset = offset + ids.length;
+        return { items: batch.flatMap(album => album?.song ?? []).map(song => client.toSong(song)),
+            nextOffset, hasMore: nextOffset < total };
+    };
+
+    const loadMoreSongs = async (offset: number, retry = false) => {
+        const sync = snapshot.songSync;
+        if (paused || disposed || !sync || sync.offset !== offset ||
+            sync.state !== (retry ? 'failed' : 'more')) return;
+        const ticket = generation;
+        commit({ songSync: { state: 'loading', offset } });
+        try {
+            let page: ProviderPage<SongResult>;
+            if (source === 'navidrome') {
+                const client = deps.connectNavidrome();
+                if (!client) throw Error('Navidrome unavailable');
+                const ids = snapshot.albums.slice(offset, offset + NAVIDROME_TOP_SONG_ALBUM_COUNT).map(a => String(a.id));
+                page = await navidromePage(client, ids, offset, snapshot.albums.length);
+            } else {
+                page = await deps.getArtistSongs(descriptor, { offset, limit: ARTIST_SONG_PAGE_SIZE });
+            }
+            if (isCurrent(ticket)) commit(songPatch(page, offset));
+        } catch (error) {
+            if (!isCurrent(ticket)) return;
+            report('[ArtistResource] Failed to append songs', error);
+            commit({ songSync: { state: 'failed', offset } });
+        }
+    };
+
     const loadOnline = async (ticket: number) => {
         let detail: ProviderCollection | null;
         let songsPage: ProviderPage<SongResult>;
         try {
             [detail, songsPage] = await Promise.all([
                 deps.getArtistDetail(descriptor),
-                deps.getArtistSongs(descriptor, { limit: ARTIST_TOP_SONG_LIMIT, offset: 0 }),
+                deps.getArtistSongs(descriptor, { limit: ARTIST_SONG_PAGE_SIZE, offset: 0 }),
             ]);
         } catch (error) {
             if (!isCurrent(ticket)) return;
@@ -148,7 +206,7 @@ export const createArtistResource = (
         commit({
             status: 'ready',
             detail: detail ? mapOnlineArtistDetail(detail) : null,
-            topSongs: (songsPage?.items || []).slice(0, ARTIST_TOP_SONG_LIMIT),
+            ...songPatch(songsPage, 0),
         });
         await syncAlbums(ticket, 0);
     };
@@ -171,13 +229,9 @@ export const createArtistResource = (
                 coverArtUrl: navidrome.coverArtUrl,
                 t: deps.t,
             });
-            const albumDetails = await Promise.all(mapped.topSongAlbumIds.map(albumId => navidrome.getAlbum(albumId)));
+            const first = await navidromePage(navidrome, mapped.topSongAlbumIds, 0, mapped.albums.length);
             if (!isCurrent(ticket)) return;
-            const topSongs = albumDetails
-                .flatMap(album => album?.song || [])
-                .map(song => navidrome.toSong(song))
-                .slice(0, ARTIST_TOP_SONG_LIMIT);
-            commit({ status: 'ready', detail: mapped.detail, albums: mapped.albums, topSongs });
+            commit({ status: 'ready', detail: mapped.detail, albums: mapped.albums, ...songPatch(first, 0) });
         } catch (error) {
             if (!isCurrent(ticket)) return;
             report('[ArtistResource] Failed to load Navidrome artist', error);
@@ -214,6 +268,7 @@ export const createArtistResource = (
     const start = () => {
         const ticket = take();
         paused = false;
+        songKeys.clear();
         commit({ ...EMPTY, status: 'loading' });
         if (source === 'local') {
             deriveLocal(true);
@@ -254,13 +309,14 @@ export const createArtistResource = (
             }
             const sync = snapshot.albumSync;
             if (sync.state === 'interrupted' && sync.reason === 'paused') {
-                void syncAlbums(take(), sync.offset);
+                void syncAlbums(generation, sync.offset);
             }
         },
+        loadMoreSongs,
         retryAlbums: () => {
             const sync = snapshot.albumSync;
             if (disposed || source !== 'online' || sync.state !== 'interrupted' || sync.reason !== 'failed') return;
-            void syncAlbums(take(), sync.offset);
+            void syncAlbums(generation, sync.offset);
         },
         reload: () => {
             if (disposed) return;
@@ -270,6 +326,9 @@ export const createArtistResource = (
             if (disposed || paused) return;
             paused = true;
             take();
+            if (snapshot.songSync?.state === 'loading') {
+                commit({ songSync: { ...snapshot.songSync, state: 'more' } });
+            }
             const sync = snapshot.albumSync;
             if (sync.state === 'syncing') {
                 commit({ albumSync: { state: 'interrupted', offset: sync.offset, reason: 'paused' } });
