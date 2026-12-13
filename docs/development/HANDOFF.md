@@ -1,5 +1,12 @@
 # 听屿 (Tingyu) 多 AI 开发交接记录 (`docs/development/HANDOFF.md`)
 
+## 手机版 2.0.0（559）候选交接 · 2026-12-13
+
+- 目标为修复宽窗资料库双栏重复横移，冻结可转正的手机版并只激活一次非强制内测。手机主目录 D:/tingyu/source/tingyu-repo，feat/library-search-v2，无新增 worktree。开工 6a0ef1d6b，代码到 c8c36045e。原有 1589 条未提交状态已保留，交接正文下方的历史记录不是本次基线。
+- 1c4021283 在 ComposeChromeHost、SettingsRouteMotion 和 NativePageView 复用双栏左侧目录，只在右栏裁剪并切换详情，保留手机共享封面。eb800957c 更新 package.json 与锁文件。c8c36045e 修复 nativeAudioElement 曲终重播并更新测试。实际构建包含已有客户端源码及资源，独立冻结 8fd56fb4fe6d63670fd000fdc7b6dc5c14271a08，原签名 2.0.0（559）SHA-256 为 4a114c0f66d34b85196ffd4ac11a8fba3df6dac9e732ec70b16aaa3d32504459。
+- private_beta 已发布 rel-private_beta-2.0.0-559，修订 235，非强制，主备整包与 Range 回验通过。stable 保持 541 修订 29，testing 保持 300 修订 10，未操作 Drive、主题或公告。相关 Android 49、前端 22+23+71、源码规则 1 项通过。API 35 手机和宽屏模拟器分别从 541、558 覆盖成功，抽测重播、设置往返、舞台预览、双栏返回。线上签名策略通过 Release 客户端判断测试，未受邀设备仍走正式渠道。
+- 缺少受邀真机，需复核受邀应用内升级、登录权益、高刷和背屏。已有详情栈可能优先于本地音乐快捷入口。先看反馈和 D:/tingyu/releases/tingyu-2.0.0-RC1/2.0.0 正式发布交接单.md。禁止重复发布该候选、预约或自动转正。正式发布须等真机验收及另行授权，按交接单复用原包、同批源码和回执。改包另走 RC2。
+
 > 跨 AI 工具（Codex / Claude Code / Google Antigravity 等）接手开发前，**必须先读取本文件、根目录 [`HANDOFF.md`](../../HANDOFF.md) 及真实 `git status` / `git worktree list`**。严禁仅凭旧聊天上下文推断状态或覆盖其他 AI 的未提交修改。
 
 - **最后更新**：`2026-12-02 22:20 (UTC+8)`
