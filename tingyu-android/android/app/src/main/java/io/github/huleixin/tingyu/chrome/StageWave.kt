@@ -60,7 +60,8 @@ internal class StageWaveVisit(
 ) {
     val clock = WaveTimeline()
     var ms by mutableFloatStateOf(0f)
-    var drawnAt = -1f
+    var rendererCommitted by mutableStateOf(false)
+    var drawnAt by mutableFloatStateOf(-1f)
     var promote by mutableStateOf(false)
     var cancelled by mutableStateOf(false)
     fun matches(token: Long, current: String, key: String, w: Int, h: Int) =
@@ -71,6 +72,7 @@ internal class StageWaveVisit(
 internal fun StageWaveOverlay(
     visit: StageWaveVisit, token: Long, ready: Boolean, shown: Boolean, reduced: Boolean,
     valid: () -> Boolean, onCancel: () -> Unit, onFinish: () -> Unit, modifier: Modifier,
+    ownsBack: Boolean = true,
 ) {
     val currentToken by rememberUpdatedState(token)
     val currentReady by rememberUpdatedState(ready)
@@ -80,7 +82,7 @@ internal fun StageWaveOverlay(
     val finish by rememberUpdatedState(onFinish)
     val low = LocalPerformanceTier.current == DevicePerformanceTier.LOW
     val simple = reduced || low
-    CommittedBackHandler { cancel() }
+    if (ownsBack) CommittedBackHandler { cancel() }
     LaunchedEffect(visit, reduced) {
         val clock = visit.clock
         var running = true

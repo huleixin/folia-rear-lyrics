@@ -99,3 +99,7 @@ internal fun Modifier.playerSettingsChild(coverage: State<Float>): Modifier {
     val direction = nativeRouteDirection()
     return graphicsLayer { translationX = direction * size.width * (1f - coverage.value) }
 }
+
+// Direct entry has no native lyric panel. Both directions use the route clock,
+// including a Back that interrupts entry; never borrow the idle panel clock.
+internal fun directMiniOpacity(progress: Float) = 1f - playerMotionReveal(progress, 0f, .12f)

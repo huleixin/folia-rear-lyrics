@@ -98,15 +98,29 @@ class GuiyuDockTest {
         }
     }
 
+    @Test fun harmonyScalesBothAxesByTheSameSixDpWidthGain() {
+        for (density in listOf(1f,1.75f,3f)) for (width in listOf(240f,390f,640f)) {
+            for (press in listOf(0f,.25f,.5f,1f,.3f,0f)) {
+                val scale = harmonyFrameScale(width * density, 6f * density, press)
+                assertEquals(width + 6f * press, width * scale, .0001f)
+                assertTrue(56f * scale < 58f)
+            }
+        }
+    }
+
     @Test fun stageMenuHasOneHigherOpacityRecipeThanBothBars() {
-        for (optics in listOf(true, false)) for (style in listOf("liquid_glass","hyper_os","harmony_os")) {
-            fun recipe(region: StageRegion) = stageMaterial(style,resolveStagePlayerPalette(null,region),region,optics)
-            val menu = recipe(StageRegion.Menu)
+        for (light in listOf(false, true)) for (style in listOf("liquid_glass","hyper_os","harmony_os")) {
+            val recipe = NavigationMaterialSettings.defaults(style)
+            fun spec(region: StageRegion) = stageMaterial(style,resolveStagePlayerPalette(null,region),region)
+            fun tint(m: StageMaterial) = dockSurfaceTint(m.style,light,recipe,m.menu)
+            val menu = spec(StageRegion.Menu)
+            assertEquals(style,menu.style)
             for (region in listOf(StageRegion.Header,StageRegion.Player)) {
-                val controls = recipe(region)
-                assertTrue(menu.surface.alpha - controls.surface.alpha > .15f)
+                val controls = spec(region)
+                assertEquals(style,controls.style)
+                assertEquals(dockSurfaceColor(style,light,recipe), tint(controls))
+                assertTrue(tint(menu).alpha - tint(controls).alpha > .15f)
                 assertEquals(controls.press,menu.press,0f)
-                if (!optics || style == "hyper_os") assertEquals(0.dp, controls.spec.lensHeight)
             }
         }
     }

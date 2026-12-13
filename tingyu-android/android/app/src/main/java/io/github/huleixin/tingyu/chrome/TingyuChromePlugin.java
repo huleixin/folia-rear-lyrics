@@ -290,7 +290,7 @@ public class TingyuChromePlugin extends Plugin {
         // JS small integers arrive as JSONObject Integer values, not Java Long instances.
         final long request = call.getData().optLong("request", 0L);
         getActivity().runOnUiThread(() -> {
-            try { host().prepareStageSurface(request, result -> {
+            try { host().prepareStageSurface(request, call.getData().optBoolean("direct"), result -> {
                 try { call.resolve(JSObject.fromJSONObject(result)); }
                 catch (Exception error) { call.reject("舞台首帧回执解析失败", error); }
                 return kotlin.Unit.INSTANCE;

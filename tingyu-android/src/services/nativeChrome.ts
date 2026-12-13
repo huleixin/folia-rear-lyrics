@@ -26,7 +26,7 @@ export type ChromeAction = {trackKey?:string;primaryRequest?:number;nativeDispat
 export type ChromeFrame = {id: ChromeSurfaceId; session: string; generation: number; revision: number; enabled: boolean;
     left: number; top: number; width: number; height: number; alpha: number; viewportWidth: number; safeBottom?:number; data: ChromeData & {position?: number}};
 export const chromeNative = registerPlugin<{
-    prepareStageSurface(value:{request:number}):Promise<{accepted:boolean;reason?:string;request:number}>;
+    prepareStageSurface(value:{request:number;direct?:boolean}):Promise<{accepted:boolean;reason?:string;request:number}>;
     playerStyle(value:{style?:'classic'|'immersive';open?:boolean}):Promise<{style:string}>;
     addListener(name:'playerStyleChanged',callback:(value:{style:string})=>void):Promise<{remove:()=>Promise<void>}>;
     graphicsProbe():Promise<Record<string,unknown>&{mode:GraphicsMode}>;

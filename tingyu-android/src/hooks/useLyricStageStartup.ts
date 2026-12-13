@@ -1,4 +1,4 @@
-import { playerSceneCommitted } from '../utils/nativeStageCommit';
+import { currentDirectStage, takeDirectStage, playerSceneCommitted } from '../utils/nativeStageCommit';
 import { scheduleUiWarmup } from '../services/uiWarmup';
 import { navigationMark } from '../services/navigationTiming';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -98,6 +98,14 @@ export function useLyricStageStartup(mode: string) {
         usePlayerViewModeStore.getState().failStageEntry(request, 'renderer-initialization-error');
     }, [request]);
     const visit = useSettingsModalStore(s => s.settingsModalState);
+    const stageMode = usePlayerViewModeStore(s => s.mode === 'stage');
+    const direct = PREHIDE_COMPOSE_CHROME && stageMode && view === 'player' && !settingsOpen
+        ? currentDirectStage() : 0;
+    const directReady = useCallback(() => {
+        if (mode !== useVisualizerSettingsStore.getState().visualizerMode ||
+            useAppViewStore.getState().view !== 'player' || !takeDirectStage(direct)) return;
+        void chromeNative.prepareStageSurface({request: direct, direct: true}).catch(() => {});
+    }, [direct, mode]);
     const returning = PREHIDE_COMPOSE_CHROME && view === 'player' && !visit.isOpen && visit.origin?.view === 'player';
     const resumed = useCallback(() => {
         if (mode === useVisualizerSettingsStore.getState().visualizerMode &&
@@ -106,7 +114,7 @@ export function useLyricStageStartup(mode: string) {
     const resumeFailed = useCallback(() => playerSceneCommitted(visit, false), [visit]);
     return {
         surfaceRequest: request,
-        onSurfaceReady: preparing ? ready : returning ? resumed : undefined,
+        onSurfaceReady: preparing ? ready : direct ? directReady : returning ? resumed : undefined,
         onSurfaceError: !preparing && returning ? resumeFailed : detour ? failed : undefined,
     };
 }

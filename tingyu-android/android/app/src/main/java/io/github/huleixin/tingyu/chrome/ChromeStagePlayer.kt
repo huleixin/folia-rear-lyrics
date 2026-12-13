@@ -42,7 +42,7 @@ import io.github.huleixin.tingyu.minimal.ui.modeIsActive
 // 形态唯一：一条横向悬浮的液态玻璃胶囊，两行 —— 五个控制 + 一条进度（时间在轨道下方两端）。
 // 没有展开态/收起态，没有二级面板，不放封面/歌名（顶部已有）。
 //
-// 三处共用悬浮样式，stageGlass 只读取舞台氛围底图，保留舞台自己的色阶与强调色。
+// 三处玻璃复用浮岛光学层，按舞台区域选择文字色与强调色。
 // 进度和触控沿用原有 ChromeSeek、ChromeButton 与自动显隐时钟。
 //
 // 尺寸契约：外框 96dp（NativeFooterLayout.rect("stage")），左右各 10dp 安全边距，

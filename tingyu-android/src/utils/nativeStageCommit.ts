@@ -35,3 +35,14 @@ export function playerSceneCommitted(visit: object, ok: boolean) {
     cancelPlayerSceneWait();
     done(ok);
 }
+
+// Only a mini-player tap owns this one-shot renderer acknowledgement.
+// Replacing or rejecting a request invalidates callbacks from the old scene.
+let directRequest = 0;
+export function beginDirectStage(request: number) { directRequest = request; }
+export function currentDirectStage() { return directRequest; }
+export function takeDirectStage(request: number) {
+    if (!(request > 0) || request !== directRequest) return false;
+    directRequest = 0;
+    return true;
+}

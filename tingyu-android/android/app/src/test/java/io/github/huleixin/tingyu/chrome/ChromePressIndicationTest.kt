@@ -71,7 +71,15 @@ class ChromePressIndicationTest {
         val nav = File(dir, "ChromeNavigation.kt").readText()
         // Liquid navigation now owns its gesture/press scale; preserve it rather than layering another scale.
         assertTrue("底栏入口必须保留液态按压反馈", nav.contains(".liquidNavGestures(") && nav.contains("motion.pressProgress"))
-        assertTrue("底栏入口必须关掉系统 ripple", nav.replace(" ", "").contains("indication=null,enabled=!s.disabled,role=Role.Tab"))
+        // A retained settings dock paints its selected state while input is disabled.
+        val compact = nav.filterNot(Char::isWhitespace)
+        assertTrue(compact.contains("valcanInteract=navigationEnabled&&!s.disabled"))
+        assertTrue("底栏入口必须关掉系统 ripple", compact.contains("indication=null,enabled=canInteract,role=Role.Tab"))
+        val island = File(dir, "DockFloatingStyles.kt").readText().filterNot(Char::isWhitespace)
+        assertTrue(island.contains("enabled=interactive&&canInteract"))
+        assertTrue(island.contains("indication=null,enabled=enabled,role=Role.Tab"))
+        assertTrue(island.contains("indication=null,enabled=canInteract,role=Role.Tab"))
+        assertTrue(island.contains("if(canInteract)dragAnimation.modifierelseModifier"))
 
         val widgets = File(dir, "NativePageWidgets.kt").readText()
         assertTrue("歌单行必须走圆角 tint 反馈", widgets.contains(".chromeRowPressed(pressSource)"))

@@ -36,6 +36,21 @@ class SettingsLayersTest {
         assertEquals(200f, computeSettingsRevealRightPx(.5f, 400f, 0f, 400f), .001f)
     }
 
+    @Test fun insetIslandFollowsParentWithoutFadingOrChangingInput() {
+        val child = "settings:catalog:playback-queue"
+        for (popping in listOf(false, true)) {
+            for (i in 0..100) {
+                val reveal = (if (popping) i else 100 - i) / 100f
+                val rootPlane = settingsDockPhase(root, true, popping)
+                assertTrue(rootPlane.visible && !rootPlane.interactive)
+                val right = computeSettingsRevealRightPx(reveal, 400f, 10f, 380f)
+                assertEquals((400f * reveal - 10f).coerceIn(0f,380f),right,.001f)
+                assertEquals(-100f * (1f - reveal), 400f * settingsOffset(1f - reveal), .001f)
+                assertFalse(settingsDockPhase(child, true, false).visible)
+            }
+        }
+    }
+
     @Test fun childIsAlwaysAboveItsActualParent() {
         for (target in listOf("playback-queue", "audio")) {
             val index = entry(root)

@@ -157,3 +157,16 @@ internal fun Modifier.minimalSection(role: String, motion: MinimalPlayerMorph?):
     val motion=LocalMinimalMorph.current
     return graphicsLayer { alpha=if(motion!=null&&motion.active())motion.shellAlpha()else 1f }
 }
+
+// Clip the wave to the real transport, keeping both the canvas and its controls
+// at window size. The cover has no role in the geometry of the stage.
+internal fun Modifier.directStageShell(panel: Rect, progress: State<Float>) = graphicsLayer {
+    val p = playerMotionReveal(progress.value, 0f, .60f)
+    clip = p < 1f
+    if (clip) {
+        val rest = 1f - p
+        val bounds = Rect(panel.left * rest, panel.top * rest,
+            panel.right * rest + size.width * p, panel.bottom * rest + size.height * p)
+        shape = MinimalShellShape(bounds, panel.height * .5f * rest)
+    }
+}

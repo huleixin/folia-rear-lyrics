@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect,it } from 'vitest';
-import {canPublishNativeStage} from '@/utils/nativeStageCommit';
+import {beginDirectStage, currentDirectStage, takeDirectStage, canPublishNativeStage} from '@/utils/nativeStageCommit';
 
 // test/unit/services/nativeStageCommit.test.ts
 it('does not reveal a stage while the DOM still belongs to home or startup',()=>{
@@ -43,4 +43,17 @@ it('lets the stage publish while Compose owns the minimal surface, even without 
     root.append(surface);
     expect(canPublishNativeStage('stage', root, false)).toBe(true);
     expect(canPublishNativeStage('settings', root, false)).toBe(true);
+});
+
+it('only acknowledges the latest direct mini visit and never reuses a retired renderer', () => {
+    beginDirectStage(23);
+    beginDirectStage(24);
+    expect(takeDirectStage(23)).toBe(false);
+    expect(currentDirectStage()).toBe(24);
+    expect(takeDirectStage(24)).toBe(true);
+    expect(takeDirectStage(24)).toBe(false);
+    beginDirectStage(25);
+    beginDirectStage(0);
+    expect(takeDirectStage(25)).toBe(false);
+    expect(takeDirectStage(0)).toBe(false);
 });

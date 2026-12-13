@@ -1,3 +1,5 @@
+import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
+import { beginDirectStage, takeDirectStage } from '../utils/nativeStageCommit';
 import { noteUiInteraction, markStartupReady } from '../services/uiWarmup';
 import { navigationMark } from '../services/navigationTiming';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -128,6 +130,7 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
                 if(event.id!==id||event.session!==session)return;
                 const entering = id==='mini' && event.action==='openStage';
                 const rejectEntry = () => {
+                    if (entering) takeDirectStage(event.value);
                     if (entering) void chromeNative.cancelMiniEntry({session,request:event.value}).catch(()=>{});
                 };
                 if(disposed||failed){rejectEntry();return;}
@@ -148,6 +151,7 @@ export function useComposeChrome(ref:RefObject<HTMLElement|null>,id:ChromeSurfac
                             rejectEntry();
                             return;
                         }
+                        beginDirectStage(usePlayerViewModeStore.getState().mode === 'stage' ? event.value : 0);
                         const result: unknown = actions.openStage();
                         if (result === false) rejectEntry();
                     } else dispatchChromeAction(latest.current.actions,event.action,event.value,event.primaryRequest);
