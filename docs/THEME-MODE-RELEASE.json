@@ -1,0 +1,45 @@
+{
+  "versionName": "1.5.236",
+  "versionCode": 452,
+  "channel": "private_beta",
+  "packageName": "io.github.huleixin.tingyu",
+  "apk": {
+    "path": "D:/tingyu/releases/1.5.236/tingyu-1.5.236-private-beta.apk",
+    "bytes": 70464979,
+    "sha256": "3287e85b25653b8e1595a7f38896e20aaf6cfc11718fed1c116a79ee73eaa844",
+    "signingCertificateSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d"
+  },
+  "theme": {
+    "path": "D:/tingyu/releases/1.5.236/tingyu-theme-1.0.0.zip",
+    "version": "1.0.0",
+    "themeBuildId": "tingyu-theme-1.0.0-910f328787f1-maml",
+    "rendererBuildId": "tingyu-theme-1.0.0-910f328787f1-js",
+    "protocolVersion": 2,
+    "bytes": 8336164,
+    "sha256": "3d8f302e712c6949e93be27e4490d29dec05241c210c5a0db71dd71ff8bc9a8a",
+    "entries": 147,
+    "webEntries": 140,
+    "compatibleWebStages": 18
+  },
+  "verification": {
+    "webTypecheck": "passed",
+    "commandRegistryContract": "passed: 11 tests",
+    "themeRearProviderTest": "passed; see targeted Gradle test report",
+    "zipExtractedFromBuiltApk": true,
+    "rendererSample": "passed in headless Chromium SwiftShader for classic, diorama, hanabi, lumiere, sonnet, tempera; AOD query pause, disabled standby and repeated resume checks passed",
+    "physicalXiaomiRearScreen": "not available in build environment; user device verification required",
+    "aodPhysicalBehavior": "not verified; feature remains experimental and default-off"
+  },
+  "publication": {
+    "status": "published_and_verified",
+    "releaseId": "rel-private_beta-1.5.236-452",
+    "policyRevision": 139,
+    "remoteFullDownloadSha256Verified": true,
+    "primaryAndBackupRangeVerified": true,
+    "stableAfter": "1.5.234 (450), policyRevision 18",
+    "testingAfter": "1.5.84 (300), policyRevision 10",
+    "priorPrivateBeta": "1.5.235 (451), policyRevision 138",
+    "stableBefore": "1.5.234 (450), policyRevision 18",
+    "testingBefore": "1.5.84 (300), policyRevision 10"
+  }
+}

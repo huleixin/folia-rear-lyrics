@@ -1,0 +1,11 @@
+# 听屿 Android 1.5.232 (448) 内测更新说明
+
+- **洛雪 (LX Music) 自定义音源 8 档音质协议与全链路适配**：
+  - 在完整保留标准 4 档（`128k` / `320k` / `flac` / `flac24bit`）的基础上，[`contract.ts`](src/services/lxSource/contract.ts)、[`LxPlatform.kt`](android/app/src/main/java/io/github/huleixin/tingyu/lx/LxPlatform.kt) 与 [`LxScriptEngine.kt`](android/app/src/main/java/io/github/huleixin/tingyu/lx/LxScriptEngine.kt) 同步支持声明式识别 `hires`、`atmos`、`atmos_plus`、`master` 扩展音质参数及协议别名（`hi-res` / `hi_res` / `atmos_2` / `flac_24bit` 等），并在调用 `musicUrl` 时原样透传脚本声明的参数标识；对未声明扩展能力的旧版脚本绝不发送不兼容参数。
+  - 将 `flac24bit`、`atmos`、`atmos_plus` 正式独立纳入 [`AudioQualityPreference`](src/types/onlineMusic.ts) 与 [`qualityCapabilities.ts`](src/services/onlineMusic/qualityCapabilities.ts)，禁止将 `flac24bit`、`hires`、`master` 无条件混为一谈；同时严格按平台隔离脚本能力，防止某一平台的扩展音质泄漏到其他平台。
+- **正交降级、原生后台续播与离线缓存一致性**：
+  - [`contract.ts`](src/services/lxSource/contract.ts)、[`playback.ts`](src/services/lxSource/playback.ts) 与 [`LxNativeResolver.java`](android/app/src/main/java/io/github/huleixin/tingyu/resolver/LxNativeResolver.java) 实现立体声无损阶梯（`master -> hires -> flac24bit -> flac -> 320k -> 128k`）与空间音频正交回退：开启自动降级且设备不支持空间解码或解码出错时，自动跳过空间音轨并回退无损播放；关闭自动降级时绝不静默降级。
+  - 同步打通 [`NativeAudioEngine.java`](android/app/src/main/java/io/github/huleixin/tingyu/playback/NativeAudioEngine.java)、[`AudioCachePayload.java`](android/app/src/main/java/io/github/huleixin/tingyu/playback/AudioCachePayload.java)、[`ResolverRegistry.java`](android/app/src/main/java/io/github/huleixin/tingyu/resolver/ResolverRegistry.java) 与 [`handleOnlineMediaFailure.ts`](src/components/app/playback/handleOnlineMediaFailure.ts) 的扩展音质缓存键保留、失效与解码失败接管。
+- **音质弹窗、Compose 工具页、设置与真实音质诚实标注**：
+  - 复用现有 [`QualityDialog.tsx`](src/components/audio-tools/QualityDialog.tsx)、[`MinimalToolsSheets.kt`](android/app/src/main/java/io/github/huleixin/tingyu/minimal/ui/MinimalToolsSheets.kt)、[`LxPlaybackPolicySettings.tsx`](src/components/audio-tools/LxPlaybackPolicySettings.tsx)、[`AndroidCategoryQuickAnchors.tsx`](src/components/modal/settings/AndroidCategoryQuickAnchors.tsx) 与 [`nativeMinimalTools.ts`](src/services/nativeMinimalTools.ts)，动态展示当前歌曲所在平台的洛雪扩展音质与设备空间音频可用性提示。
+  - [`playingAudioFormat.ts`](src/services/playingAudioFormat.ts) 严格区分“请求档位 / 音源声明 / Media3 实测音轨格式”：外部脚本请求 `master` / `hires` / `atmos` / `atmos_plus` 时永不伪造“已认证母带”或“已验证杜比”，未探测前保持“实际音质未确认”，实测为普通 FLAC/MP3 时按实测规格展示并诚实提示未达到首选。

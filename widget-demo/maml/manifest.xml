@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Widget version="2" screenWidth="1080" width="948" height="440"
+    frameRate="10" scaleByDensity="false" transparentSurface="true">
+    <Var name="widgetRequestUri" type="string" expression="''" />
+    <Var name="widgetRequestId" type="string" expression="''" />
+    <Var name="widgetPayload" type="string" expression="''" />
+    <VariableBinders>
+        <ContentProviderBinder name="desktopData" uriExp="@widgetRequestUri"
+            columns="payload,request_id" queryAtStart="false" updateInterval="-1">
+            <Variable name="widgetPayload" column="payload" type="string" />
+            <Variable name="widgetRequestId" column="request_id" type="string" />
+            <Trigger>
+                <WebViewCommand target="stage" command="runjs" params="'window.widgetReceive &amp;&amp; window.widgetReceive()'" />
+            </Trigger>
+        </ContentProviderBinder>
+    </VariableBinders>
+    <Rectangle x="0" y="0" w="#view_width" h="#view_height" fillColor="#ff100b08" />
+    <Text x="#view_width/2" y="#view_height/2" align="center" alignV="center"
+        color="#ffffefcc" size="34" text="等待桌面加载 Web 舞台" />
+    <WebView name="stage" x="0" y="0" w="#view_width" h="#view_height"
+        local="true" cachePage="false" uri="web/host.html">
+        <Triggers>
+            <Trigger action="request"><BinderCommand name="desktopData" command="refresh" /></Trigger>
+        </Triggers>
+    </WebView>
+    <ExternalCommands>
+        <Trigger action="pause">
+            <WebViewCommand target="stage" command="runjs" params="'window.widgetVisibility &amp;&amp; window.widgetVisibility(false)'" />
+        </Trigger>
+        <Trigger action="resume">
+            <WebViewCommand target="stage" command="runjs" params="'window.widgetVisibility &amp;&amp; window.widgetVisibility(true)'" />
+        </Trigger>
+    </ExternalCommands>
+</Widget>
