@@ -1,5 +1,11 @@
 # 听屿 (Tingyu) 多 AI 开发交接记录 (`docs/development/HANDOFF.md`)
 
+## 手机版 2.0.0（559）已正式发布 · 2026-12-13
+
+- 用户确认原包真机验收通过，并授权发布手机版正式更新、确认稿富文本公告及最新背屏主题。本条取代下方 RC1 待转正记录。工作区 D:/tingyu/source/tingyu-repo，feat/library-search-v2，发布前 HEAD 59506e336，保留原有工作区修改，无新增 worktree。未改应用代码、重打或重签。发布 CLI 同步本地 releases/update-manifests/stable.json，原有改动未整体提交。
+- 原 541 修订 29 升至 rel-stable-2.0.0-559 修订 30，可选，最低 1。APK SHA-256 为 4a114c0f66d34b85196ffd4ac11a8fba3df6dac9e732ec70b16aaa3d32504459，GitHub v2.0.0 指向 8fd56fb4fe6d63670fd000fdc7b6dc5c14271a08。CNB、GitHub 匿名整包、源码同批回执、两域和 CNB 签名策略、更新日志、版本历史及正式公告均已核验。公告 ann-79c6a6b6-aba1-4ec7-a16b-3b073230fd28 每设备一次。正式背屏主题 1.2.25 已从线上完整下载验哈希，最低 557，需手动重新应用。
+- 客户端 JVM 使用线上策略判断 541 与 558 可选更新，559 不重复提示。private_beta 559 修订 235、testing 300 修订 10、内测主题均保持原状，未操作 Drive。全量反馈增量工具遇到 Unknown diagnostic schema，改用版本定向完整分页检查 2.0.0 返回 0 条，没有推进失败的同步检查点。暂无已知发布阻断项，后续关注设备兼容及反馈工具解析。证据与群公告保存在 D:/tingyu/releases/2.0.0。请勿重复推送。
+
 ## 手机版 2.0.0（559）候选交接 · 2026-12-13
 
 - 目标为修复宽窗资料库双栏重复横移，冻结可转正的手机版并只激活一次非强制内测。手机主目录 D:/tingyu/source/tingyu-repo，feat/library-search-v2，无新增 worktree。开工 6a0ef1d6b，代码到 c8c36045e。原有 1589 条未提交状态已保留，交接正文下方的历史记录不是本次基线。
