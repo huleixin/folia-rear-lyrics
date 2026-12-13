@@ -93,3 +93,9 @@ internal fun Modifier.stageSettingsParent(coverage: State<Float>): Modifier {
     val direction = nativeRouteDirection()
     return graphicsLayer { translationX = direction * size.width * settingsOffset(coverage.value) }
 }
+
+@androidx.compose.runtime.Composable
+internal fun Modifier.playerSettingsChild(coverage: State<Float>): Modifier {
+    val direction = nativeRouteDirection()
+    return graphicsLayer { translationX = direction * size.width * (1f - coverage.value) }
+}
