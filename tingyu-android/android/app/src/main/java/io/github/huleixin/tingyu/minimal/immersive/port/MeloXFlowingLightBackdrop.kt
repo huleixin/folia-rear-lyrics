@@ -488,6 +488,9 @@ internal fun MeloXFlowingLightBackdrop(
             )
             awaitCancellation()
         }
+        // Foreground is already an effect key. Let it restart this loop on reveal
+        // instead of scheduling callbacks for every frame under an opaque page.
+        if (!appInForeground) return@LaunchedEffect
         var lastRenderNanos = 0L
         var renderedPausedFrame = false
         while (true) {

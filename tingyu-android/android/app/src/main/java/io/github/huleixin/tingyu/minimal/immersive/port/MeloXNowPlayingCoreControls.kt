@@ -259,7 +259,11 @@ internal fun SceneProgressControl(
 ) {
     val displayedDurationMs = state.durationMs
     var clockPositionMs by remember(state.mediaId, state.playback.epoch) { mutableLongStateOf(state.positionAtNow()) }
-    LaunchedEffect(state.playback) {
+    // A retained player can be completely covered by settings. On reveal read the
+    // current playback anchor immediately, without ticking an invisible slider.
+    val foreground = MeloXAppVisibility.isForeground
+    LaunchedEffect(state.playback, foreground) {
+        if (!foreground) return@LaunchedEffect
         while (true) {
             clockPositionMs = state.positionAtNow()
             if (!state.isPlaying) break
