@@ -11,6 +11,10 @@
 //      这里把三套样式的外框配方收敛成同一组函数，底栏与播放条都调用它。
 package io.github.huleixin.tingyu.chrome
 
+// 本文件为听屿原创：三套底栏与迷你播放条的统一光学层、可传强度的色散封装。
+// 色散 AGSL 本体源自 kyant0 backdrop 1.0.6（Apache-2.0），仅改 uniform 取值方式。
+// 作者 Kirito-Jun <https://github.com/Kirito-Jun>　原创声明见仓库根 AUTHORS.md。
+
 import android.graphics.RenderEffect
 import android.os.Build
 import androidx.compose.foundation.background

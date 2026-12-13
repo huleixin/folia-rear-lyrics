@@ -24,6 +24,11 @@
 
 package io.github.huleixin.tingyu.chrome
 
+// 本文件的手势与几何部分为听屿原创实现：HyperOsGesture / 双 Animatable 边 /
+// HyperOsDragTarget / hyperOsDragTarget / hyperOsIndicatorBounds / hyperOsPressScale。
+// 弹簧时间常数取自 MIUIX，仅参数对齐，未复用其代码。
+// 作者 Kirito-Jun <https://github.com/Kirito-Jun>　原创声明见仓库根 AUTHORS.md。
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.SpringSpec

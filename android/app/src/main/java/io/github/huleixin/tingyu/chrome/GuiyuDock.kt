@@ -1,5 +1,8 @@
 package io.github.huleixin.tingyu.chrome
 
+// 本文件为听屿原创：底栏样式枚举、布局常量与旧偏好迁移。
+// 作者 Kirito-Jun <https://github.com/Kirito-Jun>　原创声明见仓库根 AUTHORS.md。
+
 import android.content.Context
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/GuiyuDock.kt
