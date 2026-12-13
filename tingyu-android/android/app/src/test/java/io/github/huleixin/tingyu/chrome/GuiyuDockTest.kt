@@ -48,6 +48,69 @@ class GuiyuDockTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val prefs get() = context.getSharedPreferences("tingyu_interface_appearance_v1", 0)
 
+    @Test fun migrateSingleFieldAndKeepLayoutAcrossAllSixCombinations() {
+        val styles = listOf("liquid_glass", "hyper_os", "harmony_os")
+        for (old in listOf(null, "island", "guiyu", "classic", "unknown") + styles) {
+            prefs.edit().clear().putString("dock",old).putBoolean("other",true).commit()
+            val choice = ChromeDockStyle.read(context)
+            assertEquals(if (old == "guiyu") "guiyu" else "island", choice.layout)
+            assertEquals(if (old in styles) old else "liquid_glass", choice.floating)
+            assertEquals(choice, ChromeDockStyle.read(context))
+            assertTrue(prefs.getBoolean("other",false))
+        }
+        prefs.edit().clear().putString("dockLayout","guiyu").putString("dock","hyper_os")
+            .putString("islandStyle","harmony_os").commit()
+        assertEquals(ChromeDockStyle.Selection("guiyu","harmony_os"), ChromeDockStyle.read(context))
+        for (layout in listOf("guiyu", "island")) for (style in styles) {
+            ChromeDockStyle.update(context,layout,null)
+            ChromeDockStyle.update(context,null,style)
+            assertEquals(ChromeDockStyle.Selection(layout,style), ChromeDockStyle.read(context))
+            ChromeDockStyle.save(context,if (layout == "island") "guiyu" else "island")
+            assertEquals(style, ChromeDockStyle.read(context).floating)
+        }
+    }
+
+    @Test fun onlyIslandDispatchesToTheThreeFloatingBars() {
+        val layout = mutableStateOf("island")
+        val floating = mutableStateOf("liquid_glass")
+        val selected = mutableIntStateOf(0)
+        val events = mutableListOf<Int>()
+        compose.setContent {
+            CompositionLocalProvider(LocalFloatingStyle provides floating.value) {
+                ChromeNavigation(surface(selected.intValue), rememberLayerBackdrop(),
+                    Modifier.width(393.dp).height(56.dp),dockStyle = layout.value) { name, value ->
+                    if (name == "navigate") { events.add(value.toInt()); selected.intValue=value.toInt() }
+                }
+            }
+        }
+        val tags = mapOf("liquid_glass" to "liquid-glass-navigation", "hyper_os" to "hyper-os-navigation",
+            "harmony_os" to "harmony-os-navigation")
+        for ((style,tag) in tags) {
+            compose.runOnIdle { floating.value=style; layout.value="island"; selected.intValue=0; events.clear() }
+            compose.onNodeWithTag(tag).assertExists()
+            compose.onNodeWithText("搜索").performTouchInput { click() }
+            compose.waitForIdle()
+            compose.onNodeWithText("搜索").assertIsSelected()
+            assertEquals(style,listOf(2),events)
+            compose.runOnIdle { layout.value="guiyu" }
+            compose.onNodeWithTag(tag).assertDoesNotExist()
+            compose.onNodeWithText("搜索").assertExists()
+        }
+    }
+
+    @Test fun stageMenuHasOneHigherOpacityRecipeThanBothBars() {
+        for (optics in listOf(true, false)) for (style in listOf("liquid_glass","hyper_os","harmony_os")) {
+            fun recipe(region: StageRegion) = stageMaterial(style,resolveStagePlayerPalette(null,region),region,optics)
+            val menu = recipe(StageRegion.Menu)
+            for (region in listOf(StageRegion.Header,StageRegion.Player)) {
+                val controls = recipe(region)
+                assertTrue(menu.surface.alpha - controls.surface.alpha > .15f)
+                assertEquals(controls.press,menu.press,0f)
+                if (!optics || style == "hyper_os") assertEquals(0.dp, controls.spec.lensHeight)
+            }
+        }
+    }
+
     private fun surface(selected: Int = 0, light: Boolean = true) = ChromeSurface.parse(JSONObject()
         .put("id", "nav").put("session", "test").put("viewportWidth", 393)
         .put("data", JSONObject().put("selected", selected).put("light", light)))

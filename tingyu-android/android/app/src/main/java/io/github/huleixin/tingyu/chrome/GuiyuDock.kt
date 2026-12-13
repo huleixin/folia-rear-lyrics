@@ -3,22 +3,49 @@ package io.github.huleixin.tingyu.chrome
 import android.content.Context
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/GuiyuDock.kt
-// 「归屿」是本轮新增的第二套底栏：一体式面板、轻量磨砂、迷你播放器与导航融合。
-// 「浮岛」仍走原来的 ChromeNavigation + ChromeMiniPlayer，不改任何视觉/交互。
+// Layout and floating material are orthogonal. Read the PR's single-field
+// format before overwriting it, including installs that already chose Guiyu.
 internal object ChromeDockStyle {
     const val ISLAND = "island"
     const val GUIYU = "guiyu"
+    const val LIQUID_GLASS = "liquid_glass"
+    const val HYPER_OS = "hyper_os"
+    const val HARMONY_OS = "harmony_os"
     private const val PREFS = "tingyu_interface_appearance_v1"
     private const val KEY = "dock"
+    private const val MATERIAL = "islandStyle"
 
-    fun resolve(value: String?): String = if (value == GUIYU) GUIYU else ISLAND
+    fun resolve(value: String?) = if (value == GUIYU) GUIYU else ISLAND
+    fun isMaterial(value: String?) = value == HYPER_OS || value == HARMONY_OS || value == LIQUID_GLASS
+    fun material(value: String?) = value?.takeIf(::isMaterial) ?: LIQUID_GLASS
+    data class Selection(val layout: String, val floating: String)
 
-    fun style(context: Context): String =
-        try { resolve(context.getSharedPreferences(PREFS, 0).getString(KEY, ISLAND)) }
-        catch (_: ClassCastException) { ISLAND }
+    fun read(context: Context): Selection {
+        val prefs = context.getSharedPreferences(PREFS, 0)
+        fun string(key: String) = try { prefs.getString(key, null) } catch (_: ClassCastException) { null }
+        val old = string(KEY)
+        val layout = string("dockLayout")?.takeIf { it == ISLAND || it == GUIYU } ?: resolve(old)
+        val explicit = string(MATERIAL)?.takeIf(::isMaterial)
+        val floating = explicit ?: material(old)
+        if (isMaterial(old) || prefs.contains("dockLayout") || old == "classic") {
+            prefs.edit().putString(KEY, layout).putString(MATERIAL, floating).remove("dockLayout").apply()
+        }
+        return Selection(layout, floating)
+    }
 
-    fun save(context: Context, value: String) {
-        context.getSharedPreferences(PREFS, 0).edit().putString(KEY, resolve(value)).apply()
+    fun style(context: Context) = read(context).layout
+    fun save(context: Context, value: String) = update(context, resolve(value), null)
+    fun update(context: Context, layout: String?, floating: String?): Selection {
+        val current = read(context)
+        val next = Selection(layout?.let(::resolve) ?: current.layout,
+            floating?.takeIf(::isMaterial) ?: current.floating)
+        if (current != next) {
+            val edit = context.getSharedPreferences(PREFS, 0).edit()
+            if (current.layout != next.layout) edit.putString(KEY, next.layout)
+            if (current.floating != next.floating) edit.putString(MATERIAL, next.floating)
+            edit.apply()
+        }
+        return next
     }
 }
 

@@ -68,6 +68,7 @@ internal fun StageHeader(
     }
     val glass = requireNotNull(LocalStageGlass.current)
     val palette = resolveStagePlayerPalette(s, StageRegion.Header)
+    val material = rememberStageMaterial(palette, StageRegion.Header)
     val ink=palette.ink
     val controls=Modifier.graphicsLayer {
         alpha=presence.value*(progress?.let { stageControls(it.value) } ?: 1f)
@@ -85,13 +86,13 @@ internal fun StageHeader(
             .padding(horizontal=10.dp).padding(top=top.dp).width(barWidth.dp)) {
         val compact = maxWidth < 360.dp
         val side = if (compact) 44.dp else 48.dp
-        Box(Modifier.matchParentSize().then(controls).stageGlass(glass.backdrop, palette, 32.dp))
+        Box(Modifier.matchParentSize().then(controls).stageGlass(glass.backdrop, palette, 32.dp, material))
         Row(Modifier.fillMaxWidth().heightIn(min= if (compact) 56.dp else 60.dp)
             .onSizeChanged { glass.headerBottom = top + it.height / density; glass.width = it.width / density }
             .onGloballyPositioned { if (s.playerTransition == "idle") glass.right = it.boundsInRoot().right / density }
             .padding(horizontal=if(compact) 2.dp else 5.dp, vertical=5.dp),
             horizontalArrangement=Arrangement.spacedBy(if(compact) 0.dp else 2.dp),verticalAlignment=Alignment.CenterVertically){
-            ChromeButton(s.label("collapse","返回"),controls,enabled,44.dp,onClick={action("collapseStage",0.0)}){
+            ChromeButton(s.label("collapse","返回"),controls,enabled,44.dp,pressScale=material.press,onClick={action("collapseStage",0.0)}){
                 PageIcon("chevron-down",ink,Modifier.size(23.dp))
             }
             Box(Modifier.size(if(compact)38.dp else 46.dp).onGloballyPositioned { target.value=it.boundsInRoot() }
@@ -144,7 +145,7 @@ internal fun StageHeader(
                     else PageIcon("heart",ink,Modifier.size(21.dp))
                 }
             }
-            ChromeButton(s.label("more","更多"),controls,enabled,side,onClick={action("stageMore",0.0)}){
+            ChromeButton(s.label("more","更多"),controls,enabled,side,pressScale=material.press,onClick={action("stageMore",0.0)}){
                 PageIcon("ellipsis",ink,Modifier.size(22.dp))
             }
         }

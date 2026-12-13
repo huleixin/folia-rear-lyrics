@@ -69,6 +69,7 @@ export const ACTIVATE_CUSTOM_THEME_KEY = 'activateCustomTheme';
 // plan can never promise a change that will not happen.
 const FIELD_GROUPS: Record<string, ImportGroup> = {
     playerStyle: 'visualizer',
+    islandStyle: 'visualizer',
     stageRenderSettings: 'visualizer',
     rearStageAppearance: 'visualizer',
     desktopLyricsStyle: 'visualizer',

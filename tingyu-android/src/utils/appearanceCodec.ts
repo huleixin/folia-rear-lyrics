@@ -1,3 +1,4 @@
+import { validIslandStyle } from '../services/interfaceAppearance';
 import { normalizeStageRenderSettings } from './stageQualitySettings';
 import { normalizeRandomVisualizerModes } from './randomVisualizerModes';
 import {
@@ -534,6 +535,7 @@ const decompressLumiere = (o: any) => normalizeLumiereTuning(Object.fromEntries(
 
 export const compressConfig = (config: any): string => {
     const minified: any = {};
+    if (validIslandStyle(config.islandStyle)) minified.fcs = config.islandStyle;
     if (config.playerStyle === 'classic' || config.playerStyle === 'immersive') minified.ps = config.playerStyle;
     if(config.rearStageAppearance)minified.rsa=config.rearStageAppearance;
     if(config.desktopLyricsStyle)minified.dls=config.desktopLyricsStyle;
@@ -641,7 +643,7 @@ export const decompressConfig = (str: string): any => {
     const isMinified = isCompressedShortcode
         || parsed.t !== undefined
         || parsed.rsa !== undefined
-        || parsed.ps !== undefined
+        || parsed.ps !== undefined || parsed.fcs !== undefined
         || parsed.vm !== undefined
         || parsed.rvms !== undefined
         || parsed.ccb !== undefined
@@ -680,6 +682,7 @@ export const decompressConfig = (str: string): any => {
         || parsed.lwbb !== undefined;
     if (isMinified) {
         const decompressed: any = {};
+        if (validIslandStyle(parsed.fcs)) decompressed.islandStyle = parsed.fcs;
         if (parsed.ps === 'classic' || parsed.ps === 'immersive') decompressed.playerStyle = parsed.ps;
         if(parsed.rsa)decompressed.rearStageAppearance=parsed.rsa;
         if(parsed.dls)decompressed.desktopLyricsStyle=parsed.dls;
@@ -758,7 +761,7 @@ export const decompressConfig = (str: string): any => {
         return decompressed;
     } else {
         const validKeys = [
-            'playerStyle',
+            'playerStyle', 'islandStyle',
             'stageRenderSettings', 'rearStageAppearance', 'desktopLyricsStyle', 'theme', 'visualizerMode', 'randomVisualizerModePerSong', 'randomVisualizerModes', 'visualizerBackgroundMode', 'backgroundOpacity',
             'useCoverColorBg', 'disableVisualizerGeometricBackground', 'disableVisualizerVignette', 'staticMode',
             'visualizerOpacity', 'hidePlayerTranslationSubtitle', 'showSubtitleTranslation', 'subtitleContentMode',
@@ -781,6 +784,7 @@ export const decompressConfig = (str: string): any => {
         if (!hasValidKey) {
             throw new Error('Invalid visual settings configuration');
         }
+        if (parsed.islandStyle !== undefined && !validIslandStyle(parsed.islandStyle)) throw new Error("Invalid floating style");
         if (parsed.playerStyle !== undefined && parsed.playerStyle !== 'classic' && parsed.playerStyle !== 'immersive') {
             throw new Error('Invalid player style');
         }

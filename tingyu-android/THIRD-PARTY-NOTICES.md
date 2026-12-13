@@ -66,3 +66,14 @@ App 中播放、展示的在线音乐音频、歌词、专辑封面等内容的�
 ## USB Audio Class (UAC 1.0/2.0/3.0) 独占音频驱动
 
 集成自 [ostrichbat2k/libusbdac](https://github.com/ostrichbat2k/libusbdac) `v0.3.0`（GPL-3.0），固定 commit `2c1adebf8e7baa3760ebbfa6d3d449bfad1b1187`；包含 Kotlin UAC 1.0/2.0/3.0 描述符解析、异步时钟反馈、Media3 `AudioOutputProvider` 桥接及 C++ JNI `usbdevfs` 等时 URB 传输引擎。来源、选型审计与听屿适配改动说明见 [移植声明](third_party/libusbdac/PROVENANCE.md)，完整许可证正文见 [许可证](third_party/libusbdac/LICENSE)。
+
+## Android 浮岛导航和播放器控件
+
+[Kirito-Jun 的 PR #4](https://github.com/huleixin/folia-rear-lyrics/pull/4) 提供三款悬浮材质和导航交互。当前版本适配原生布局、独立归屿与舞台控件。详见 [AUTHORS.md](AUTHORS.md)。
+
+| 文件 | 来源 | 许可 | 改编说明 |
+|---|---|---|---|
+| DockFloatingStyles.kt、LiquidGlassBackdrop.kt、LiquidInteraction.kt、NavigationMaterial.kt | [ColdP/AuraPlayer](https://github.com/ColdP/AuraPlayer) 的 ColdP 和贡献者 | AGPL-3.0-or-later | 使用现有原生宿主、GlassNavIcons 和 Backdrop 1.0.6 |
+| DockGlassOptics.kt | [Kyant0/Backdrop](https://github.com/Kyant0/Backdrop) | Apache-2.0 | 边缘透镜着色器及色散强度 |
+| `android/app/src/main/java/io/github/huleixin/tingyu/chrome/HyperOsIndicatorMotion.kt` | [compose-miuix-ui/miuix](https://github.com/miuix-kotlin-multiplatform/miuix)（`miuix-glass` 的 `GlassNavigationBar` / `GlassNavigationIndicator` / `NavigationDragTarget` / `GlassMotion` / `GlassPress`） | Apache-2.0 | 1.5.329 新增：澎湃底栏选中胶囊的**双边缘弹簧**动效模型（`folmeSpring` 阻尼/响应换算、前缘 0.7/0.4s、后缘 0.75/0.5s、拖动跟随 1.0/0.15s、按压缩放与填充加深、内容透明度 0.6/150ms）逐值移植。**未引入 MIUIX 依赖**，仅复刻动效参数与几何计算；上游文件头 `Copyright 2026, compose-miuix-ui contributors` / `SPDX-License-Identifier: Apache-2.0` 已在移植文件内保留。 |
+| 同上 `HyperOsIndicatorMotion.kt` | [ColdP/AuraPlayer](https://github.com/ColdP/AuraPlayer) 1.0.2 新增的「HyperOS 底部导航栏」（`ui/navigation/HyperOsGlassNavigation.kt`） | AGPL-3.0-or-later | 该导航栏本身调用 MIUIX `GlassNavigationBar`；听屿按其接入方式选定要复刻的动效子集，不引入其材质配方（HDR 高光 / SoftGlass 等）。 |

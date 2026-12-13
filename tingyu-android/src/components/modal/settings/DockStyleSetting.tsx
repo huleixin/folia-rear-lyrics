@@ -3,7 +3,7 @@ import {useTranslation} from 'react-i18next';
 import {useThemeSettingsStore} from '../../../stores/useThemeSettingsStore';
 import {isAndroidNativeRuntime} from '../../../utils/platform';
 import {interfaceThemes} from '../../../theme/interfaceThemes.generated';
-import {resolveInterfaceLight,type DockStyle} from '../../../services/interfaceAppearance';
+import {resolveInterfaceLight,islandStyles,type DockStyle} from '../../../services/interfaceAppearance';
 import './dockStyle.css';
 
 // src/components/modal/settings/DockStyleSetting.tsx
@@ -179,6 +179,7 @@ function TabletDockPreview({kind,colors}:{kind:DockStyle;colors:PreviewColors}) 
 
 export default function DockStyleSetting(){
     const {t}=useTranslation();
+    const floating=useThemeSettingsStore(state=>state.islandStyle);
     const dockStyle=useThemeSettingsStore(state=>state.dockStyle);
     const theme=useThemeSettingsStore(state=>state.interfaceTheme);
     const appearance=useThemeSettingsStore(state=>state.interfaceAppearance);
@@ -193,7 +194,6 @@ export default function DockStyleSetting(){
     return <section className="dock-style-setting ty-settings-card" aria-label={t('options.dockStyleTitle')}
         data-settings-style='{"border":true,"radius":14,"padding":[16,16,16,16]}' data-settings-layout="card">
         <h3 data-settings-layout="wrap" data-settings-style='{"font":15,"weight":650}'>{t('options.dockStyleTitle')}</h3>
-        <p data-settings-layout="wrap" data-settings-style='{"font":12,"tone":"muted","margin":[0,5,0,14]}'>{t('options.dockStyleDescription')}</p>
         <div className="dock-style-choices" role="radiogroup" aria-label={t('options.dockStyleTitle')}
             data-settings-layout="grid" data-settings-style='{"columns":2,"gap":10}'>
             {options.map(([value,label,description])=><button key={value} type="button" role="radio"
@@ -206,5 +206,15 @@ export default function DockStyleSetting(){
                 <span className="dock-style-description" data-settings-layout="wrap">{t(description)}</span>
             </button>)}
         </div>
+        <h4 data-settings-layout="wrap">{t('options.floatingControls')}</h4>
+        <div className="dock-style-choices floating-controls" role="radiogroup" aria-label={t('options.floatingControls')}
+            data-settings-layout="grid" data-settings-style='{"columns":3,"gap":9}'>
+            {islandStyles.map(value => <button key={value} type="button" role="radio" aria-checked={value===floating}
+                className={value===floating?'dock-style-card is-selected':'dock-style-card'}
+                onClick={()=>useThemeSettingsStore.getState().setIslandStyle(value)}>{t('options.' + value)}</button>)}
+        </div>
+        <p data-settings-layout="wrap" data-settings-style='{"font":12,"tone":"muted"}'>
+            {t(dockStyle==='guiyu'?'options.dockStageHint':'options.dockIslandHint')}
+        </p>
     </section>;
 }

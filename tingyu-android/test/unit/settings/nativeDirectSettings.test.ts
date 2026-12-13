@@ -160,6 +160,10 @@ describe('Android direct settings publication', () => {
             expect([anchor, kind, enabled]).toEqual([null, 'settings', true]);
             const flow: NativeSettingsFlow = model.document.flow;
             expect(flow.subtitle).toBe('anchor:dockStyle');
+            const material=flow.nodes.find(n=>n.id==='islandStyle')!;
+            expect(material.inputType).toBe('cards');
+            expect(material.options?.map(o=>o.value)).toEqual(['liquid_glass','hyper_os','harmony_os']);
+            expect(flow.nodes.indexOf(material)).toBe(flow.nodes.findIndex(n=>n.id==='dock')+1);
             expect(flow.nodes.map(n => n.id)).toEqual(expect.arrayContaining(scopes.map(s => 'anchor:' + s)));
             const select = (actions as PageActions)['set:appearance'];
             for (const text of ['system','invalid','dark']) select({ text, value: 0 });

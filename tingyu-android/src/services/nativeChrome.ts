@@ -51,7 +51,7 @@ export const chromeNative = registerPlugin<{
         };
         samples:{phase:string;at:number;elapsedMs?:number;gestureId?:number;detail?:Record<string,unknown>}[];
     }>;
-    appearance(value:{mode?:string;style?:string;dock?:import('./interfaceAppearance').DockStyle}):Promise<{style:string;mode:'system'|'light'|'dark';dock:import('./interfaceAppearance').DockStyle;systemLight:boolean;light:boolean;customTheme?:unknown}>;
+    appearance(value:{mode?:string;style?:string;dock?:import('./interfaceAppearance').DockStyle;islandStyle?:import('./interfaceAppearance').IslandStyle}):Promise<{style:string;islandStyle:import('./interfaceAppearance').IslandStyle;mode:'system'|'light'|'dark';dock:import('./interfaceAppearance').DockStyle;systemLight:boolean;light:boolean;customTheme?:unknown}>;
     openCustomThemeEditor():Promise<{opened:boolean}>;
     addListener(name:'appearanceChanged',callback:(value:{systemLight:boolean;style?:string;customTheme?:unknown})=>void):Promise<{remove:()=>Promise<void>}>;
     motionPreference():Promise<{reducedMotion:boolean}>;

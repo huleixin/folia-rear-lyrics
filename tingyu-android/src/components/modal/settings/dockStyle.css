@@ -175,3 +175,7 @@
 @media (prefers-color-scheme: dark) {
     .dock-preview { background: radial-gradient(circle at 78% 12%, color-mix(in srgb, var(--ui-accent, currentColor) 22%, transparent), transparent 46%), var(--ui-bg, CanvasText); }
 }
+
+.dock-style-setting h4 { margin: 14px 0 10px; font-size: 14px; }
+.dock-style-choices.floating-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }
+.floating-controls .dock-style-card { min-height: 44px; padding: 8px; text-align: center; overflow-wrap: anywhere; }

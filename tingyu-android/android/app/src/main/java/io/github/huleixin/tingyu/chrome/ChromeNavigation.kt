@@ -47,6 +47,14 @@ import kotlin.math.abs
     if(LocalPadWindow.current.expanded){PadNavigation(s,backdrop,modifier,dockStyle=dockStyle,action=action);return}
     // 平板继续使用现有 PadNavigation 左侧栏，只按 dockStyle 切换浮岛/归屿视觉样式；不把手机底栏布局硬套到平板。
     if(dockStyle == ChromeDockStyle.GUIYU){GuiyuNavigation(s,modifier,navigationEnabled,safeBottom,action);return}
+    if (!s.vertical) {
+        when (LocalFloatingStyle.current) {
+            ChromeDockStyle.HYPER_OS -> HyperOsNavigation(s, backdrop, modifier, navigationEnabled, safeBottom, action)
+            ChromeDockStyle.HARMONY_OS -> HarmonyOsNavigation(s, backdrop, modifier, navigationEnabled, safeBottom, action)
+            else -> LiquidGlassNavigation(s, backdrop, modifier, navigationEnabled, action)
+        }
+        return
+    }
     val ink = chromeColor(s.ink); val accent = chromeColor(s.accent)
     val palette=LocalInterfacePalette.current
     val spec = ChromeGlassPresets.active()

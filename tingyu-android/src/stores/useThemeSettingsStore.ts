@@ -8,7 +8,7 @@
 
 import { create } from 'zustand';
 import {isAndroidNativeRuntime} from '../utils/platform';
-import {INTERFACE_THEME_KEY,INTERFACE_APPEARANCE_KEY,INTERFACE_DOCK_KEY,migrateInterfaceAppearance,validInterfaceAppearance,migrateDockStyle,validDockStyle,type InterfaceAppearance,type DockStyle} from '../services/interfaceAppearance';
+import {INTERFACE_THEME_KEY,INTERFACE_APPEARANCE_KEY,INTERFACE_DOCK_KEY,migrateInterfaceAppearance,validInterfaceAppearance,readDockPreferences,ISLAND_STYLE_KEY,validIslandStyle,type IslandStyle,validDockStyle,type InterfaceAppearance,type DockStyle} from '../services/interfaceAppearance';
 import {resolveInterfaceTheme,type InterfaceThemeId} from '../theme/interfaceThemes.generated';
 import i18n from '../i18n/config';
 
@@ -57,6 +57,8 @@ export type ThemeSettingsState = {
     interfaceSystemLight: boolean;
     setInterfaceAppearance: (mode: InterfaceAppearance) => void;
     setInterfaceSystemLight: (light: boolean) => void;
+    islandStyle: IslandStyle;
+    setIslandStyle: (style: IslandStyle) => void;
     dockStyle: DockStyle;
     setDockStyle: (style: DockStyle) => void;
     useCoverColorBg: boolean;
@@ -81,7 +83,12 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
         set({interfaceTheme:theme});
     },
     interfaceSystemLight: readSystemThemeIsDaylight() ?? false,
-    dockStyle: migrateDockStyle(typeof localStorage === 'undefined' ? null : localStorage.getItem(INTERFACE_DOCK_KEY)),
+    ...readDockPreferences(typeof localStorage === 'undefined' ? null : localStorage),
+    setIslandStyle: (style) => {
+        if (!validIslandStyle(style)) return;
+        localStorage.setItem(ISLAND_STYLE_KEY, style);
+        set({islandStyle: style});
+    },
     setInterfaceAppearance: (mode) => {
         if(!validInterfaceAppearance(mode))return;
         localStorage.setItem(INTERFACE_APPEARANCE_KEY, mode);
@@ -90,6 +97,7 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
     setDockStyle: (style) => {
         if(!validDockStyle(style))return;
         localStorage.setItem(INTERFACE_DOCK_KEY, style);
+        localStorage.removeItem('dockLayout');
         set({dockStyle: style});
     },
     setInterfaceSystemLight: (light) => set({interfaceSystemLight: light}),

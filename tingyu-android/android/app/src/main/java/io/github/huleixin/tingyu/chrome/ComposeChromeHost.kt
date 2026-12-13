@@ -108,10 +108,10 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         showNativeSettings(NativeSettingsDestination("customTheme"))
         return true
     }
-    private var dockStyle by mutableStateOf(ChromeDockStyle.style(web.context))
-    fun updateDockStyle(style: String) {
-        ChromeDockStyle.save(web.context, style)
-        dockStyle = ChromeDockStyle.style(web.context)
+    private var dockSelection by mutableStateOf(ChromeDockStyle.read(web.context))
+    private val dockStyle get() = dockSelection.layout
+    fun updateDockStyle(style: String?, floating: String?) {
+        dockSelection = ChromeDockStyle.update(web.context, style, floating)
     }
     fun dockStyleId(): String = dockStyle
     // 极简播放页第一阶段：数据全部来自既有播放器与统一歌词交付点，命令走同一条动作总线。
@@ -1682,6 +1682,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 windowManager?.currentWindowMetrics?.bounds?.height()?.div(LocalDensity.current.density)
                     ?: if (Build.VERSION.SDK_INT >= 30) height else height + (if (nativeIme > 0f) nativeIme else 0f)),
             LocalChromeRendering provides (active&&focused),LocalMiniSleepUi provides sleepUi,LocalInterfacePalette provides palette,LocalLiquidReduced provides motionReduced,LocalMotionOrigin provides motionOrigin,LocalPlayerReveal provides playerReveal,LocalPlayerArtworkAnchor provides playerArtwork,
+            LocalFloatingStyle provides dockSelection.floating,
             LocalStageGlass provides remember(stageBackdrop,width,height,surfaces["stage"]?.session) {
                 StageGlassLayout(stageBackdrop)
             },

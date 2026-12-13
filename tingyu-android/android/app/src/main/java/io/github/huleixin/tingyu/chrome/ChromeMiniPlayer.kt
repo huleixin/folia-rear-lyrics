@@ -95,7 +95,9 @@ import kotlin.math.abs
         modifier.testTag("guiyu-mini").clipToBounds()
     }else if(dockStyle==ChromeDockStyle.GUIYU){
         modifier.testTag("pad-guiyu-mini")
-    }else modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),ChromeGlassPresets.MiniFill)
+    }else if(LocalPadWindow.current.expanded || s.vertical) {
+        modifier.chromeGlass(backdrop,s.light,28.dp,ChromeGlassPresets.active(),ChromeGlassPresets.MiniFill)
+    }else modifier.dockGlassSurface(backdrop,LocalFloatingStyle.current,s.light,28.dp)
     BoxWithConstraints(rootModifier) {
     if(!embedded&&dockStyle==ChromeDockStyle.GUIYU){
         Box(

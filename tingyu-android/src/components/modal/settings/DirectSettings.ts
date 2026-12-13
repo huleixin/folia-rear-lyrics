@@ -1,3 +1,4 @@
+import { islandStyles } from '../../../services/interfaceAppearance';
 import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -26,8 +27,8 @@ export function DirectSettings({ scopes, onClose }: { scopes: readonly string[];
     const { t, i18n } = useTranslation();
     const route = useSettingsModalStore(s => s.settingsModalState);
     const lang = useSettingsModalStore(s => s.appLanguagePreference);
-    const [theme, mode, dock, custom] = useThemeSettingsStore(useShallow(s =>
-        [s.interfaceTheme, s.interfaceAppearance, s.dockStyle, s.customInterfaceTheme] as const));
+    const [theme, mode, dock, floating, custom] = useThemeSettingsStore(useShallow(s =>
+        [s.interfaceTheme, s.interfaceAppearance, s.dockStyle, s.islandStyle, s.customInterfaceTheme] as const));
     const entry = usePlaybackEntryViewStore(s => s.playbackEntryView);
     const [follow, reduced, surfaces] = useMotionSettingsStore(useShallow(s =>
         [s.followSystemReducedMotion, s.systemPrefersReducedMotion, s.reducedMotionSurfaces] as const));
@@ -74,11 +75,18 @@ export function DirectSettings({ scopes, onClose }: { scopes: readonly string[];
                     break;
                 }
                 case 'dockStyle':
-                    b.group(t('options.dockStyleTitle'), t('options.dockStyleDescription'));
+                    b.group(t('options.dockStyleTitle'), t(dock === 'guiyu' ? 'options.dockStageHint' : 'options.dockIslandHint'));
                     cards('dock', dock, (['island', 'guiyu'] as const).map((value, i) => {
                         const base = 'options.dockStyle' + (i ? 'Guiyu' : 'Island');
                         return { value, label: t(base), subtitle: t(base + 'Description') };
                     }), themes.setDockStyle);
+                    b.nodes.push({id: 'islandStyle', kind: 'select', inputType: 'cards',
+                        title: t('options.floatingControls'), value: floating,
+                        options: islandStyles.map(value => ({value, label: t('options.' + value)}))});
+                    b.handlers.islandStyle = event => {
+                        const style = islandStyles.find(value => value === event?.text);
+                        if (style) themes.setIslandStyle(style);
+                    };
                     break;
                 case 'playbackEntryView':
                     b.group(t('mobileSettings.playbackDestination'), t('mobileSettings.playbackDestinationDescription'));
@@ -139,7 +147,7 @@ export function DirectSettings({ scopes, onClose }: { scopes: readonly string[];
         const flow = toFlow(key, route.catalogTitle || (focus && labels[focus]) || title, '', b);
         if (focus && labels[focus]) flow.subtitle = 'anchor:' + focus;
         return { flow, handlers:b.handlers };
-    }, [scopes, key, route, title, t, language, theme, mode, dock, custom, entry, follow, reduced, surfaces, fit, orientation, lang]);
+    }, [scopes, key, route, title, t, language, theme, mode, dock, floating, custom, entry, follow, reduced, surfaces, fit, orientation, lang]);
     const root = useRef<HTMLElement>(null);
     useNativeSettingsDocument(root, true, key, title, flow, (id,event) => handlers[id]?.(event),
         () => handleSettingsPaneBack(route.returnToIndex, onClose));

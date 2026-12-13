@@ -98,7 +98,8 @@ public class TingyuChromePlugin extends Plugin {
             String style=call.getString("style");
             String dock=call.getString("dock");
             if(mode!=null||style!=null)host().setAppearance(mode!=null?mode:InterfaceAppearance.mode(getContext()),style!=null?style:InterfaceAppearance.style(getContext()));
-            if(dock!=null)host().updateDockStyle(dock);
+            String floating=call.getString("islandStyle");
+            if(dock!=null||floating!=null)host().updateDockStyle(dock,floating);
             call.resolve(appearanceState());
         } catch(Exception error){call.reject(error.getMessage(),error);}
     }); }
@@ -124,8 +125,10 @@ public class TingyuChromePlugin extends Plugin {
             call.resolve(new JSObject().put("style", shell.playerStyleId()));
         } catch(Exception error) { call.reject(error.getMessage(), error); }
     }); }
-    private JSObject appearanceState(){return new JSObject().put("mode",InterfaceAppearance.mode(getContext()))
-        .put("style",InterfaceAppearance.style(getContext())).put("dock",ChromeDockStyle.INSTANCE.style(getContext())).put("systemLight",InterfaceAppearance.systemLight(getContext())).put("light",InterfaceAppearance.light(getContext()))
+    private JSObject appearanceState(){
+        ChromeDockStyle.Selection dock=ChromeDockStyle.INSTANCE.read(getContext());
+        return new JSObject().put("mode",InterfaceAppearance.mode(getContext()))
+        .put("style",InterfaceAppearance.style(getContext())).put("dock",dock.getLayout()).put("islandStyle",dock.getFloating()).put("systemLight",InterfaceAppearance.systemLight(getContext())).put("light",InterfaceAppearance.light(getContext()))
         .put("customTheme",CustomThemeStore.snapshot(getContext()));}
     @Override protected void handleOnConfigurationChanged(android.content.res.Configuration config){
         notifyListeners("appearanceChanged",appearanceState());

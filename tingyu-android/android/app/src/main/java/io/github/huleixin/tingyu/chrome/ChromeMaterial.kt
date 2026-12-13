@@ -346,12 +346,12 @@ fun Modifier.chromeInteraction(action: (String,Double)->Unit): Modifier = compos
 fun chromeColor(value: String, fallback: Color = Color.White): Color = try { Color(value.toColorInt()) } catch (_: Exception) { fallback }
 
 @Composable fun ChromeButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, size: Dp = 44.dp, reduced: Boolean = false,
-    onClick: () -> Unit, content: @Composable () -> Unit) {
+    onClick: () -> Unit, pressScale: Float = .94f, content: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val origin=LocalMotionOrigin.current
     val bounds = remember { MotionOrigin() }
-    val scale by animateFloatAsState(if(pressed && !reduced && !LocalLiquidReduced.current) 0.94f else 1f,animationSpec=androidx.compose.animation.core.spring(dampingRatio=.85f,stiffness=900f),label="press")
+    val scale by animateFloatAsState(if(pressed && !reduced && !LocalLiquidReduced.current) pressScale else 1f,animationSpec=androidx.compose.animation.core.spring(dampingRatio=.85f,stiffness=900f),label="press")
     Box(modifier.size(size).onGloballyPositioned{bounds.bounds=it.boundsInRoot()}.graphicsLayer { scaleX=scale;scaleY=scale;alpha=if(enabled)1f else .35f }
         .semantics { contentDescription=label }.clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick={origin.record(bounds.bounds);onClick()}),
         contentAlignment=Alignment.Center) { content() }

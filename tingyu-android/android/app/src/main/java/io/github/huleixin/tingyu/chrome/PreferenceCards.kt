@@ -36,6 +36,23 @@ import androidx.compose.ui.unit.sp
 
 @Composable internal fun PreferenceCards(theme: TyPanelTheme, node: TySettingNode, action: PageAction) {
     val tablet = LocalPadWindow.current.tablet
+    if (node.id == "islandStyle") {
+        Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(node.title, color = theme.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            PreferenceChoiceGrid(3, Modifier.fillMaxWidth()) {
+                node.options.forEach { option ->
+                    val selected = node.value == option.value
+                    PreferenceChoiceCard(theme, selected, !node.disabled && !option.disabled, onClick = {
+                        if (!selected) action(TySettingEvent.set(node.action), option.value, 0.0)
+                    }) {
+                        Text(option.label, fontSize = 13.sp, lineHeight = 18.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                }
+            }
+        }
+        return
+    }
     if (!tablet && node.inputType == "cards") {
         PreferenceChoiceGrid(2, Modifier.fillMaxWidth().padding(vertical = if (node.id == "engine") 6.dp else 10.dp)) {
             node.options.forEach { option ->

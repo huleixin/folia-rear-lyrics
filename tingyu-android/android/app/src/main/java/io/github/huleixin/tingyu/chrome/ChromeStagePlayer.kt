@@ -42,9 +42,8 @@ import io.github.huleixin.tingyu.minimal.ui.modeIsActive
 // 形态唯一：一条横向悬浮的液态玻璃胶囊，两行 —— 五个控制 + 一条进度（时间在轨道下方两端）。
 // 没有展开态/收起态，没有二级面板，不放封面/歌名（顶部已有）。
 //
-// 与首页迷你播放器同一套材质：都走 chromeGlass() → Kyant0 drawBackdrop（vibrancy + blur + lens
-// + 柔化 Highlight 光学高光 + 下缘 InnerShadow + 顶部环境反射），但严格隔离普通页面调色板，
-// 按舞台实际背景（dark/light + backdropColor + accent）自适应玻璃底色、缘光强度与控件对比度。
+// 三处共用悬浮样式，stageGlass 只读取舞台氛围底图，保留舞台自己的色阶与强调色。
+// 进度和触控沿用原有 ChromeSeek、ChromeButton 与自动显隐时钟。
 //
 // 尺寸契约：外框 96dp（NativeFooterLayout.rect("stage")），左右各 10dp 安全边距，
 // 内部 padding 14/7；第一行 46dp（侧键 44dp 触控、中心 46dp 圆片），第二行 18dp 轨道 + 12dp 时间。
@@ -151,9 +150,10 @@ internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) 
 
 @Composable fun ChromeStagePlayer(s: ChromeSurface, timeline: ChromeTimeline?, backdrop: Backdrop, modifier: Modifier, action: (String,Double)->Unit) {
     val palette = remember(s.light, s.backdropColor, s.ink, s.accent, s.labels["stageBottom"]) { resolveStagePlayerPalette(s) }
+    val material = rememberStageMaterial(palette, StageRegion.Player)
     val secondaryInk = palette.ink.copy(alpha = .92f)
     Column(
-        modifier.stageGlass(backdrop, palette, 28.dp)
+        modifier.stageGlass(backdrop, palette, 28.dp, material)
             .padding(horizontal=14.dp,vertical=7.dp),
         verticalArrangement=Arrangement.SpaceBetween,
     ) {
@@ -163,17 +163,17 @@ internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) 
             horizontalArrangement=Arrangement.SpaceBetween,
         ) {
             // 播放模式 / 上一首 / 播放暂停 / 下一首 / 队列 —— 五个都保留，均不含文字标签。
-            ChromeButton(s.label("loop","播放模式"),enabled=!s.disabled,size=44.dp,reduced=s.reducedMotion,onClick={action("loop",0.0)}) {
+            ChromeButton(s.label("loop","播放模式"),enabled=!s.disabled,size=44.dp,reduced=s.reducedMotion,pressScale=material.press,onClick={action("loop",0.0)}) {
                 ChromeGlyph(s.loop,if(modeIsActive(s.loop))palette.activeMode else secondaryInk,Modifier.size(22.dp))
             }
-            ChromeButton(s.label("previous","上一首"),enabled=!s.disabled&&s.canPrevious,size=44.dp,reduced=s.reducedMotion,onClick={action("previous",0.0)}) {
+            ChromeButton(s.label("previous","上一首"),enabled=!s.disabled&&s.canPrevious,size=44.dp,reduced=s.reducedMotion,pressScale=material.press,onClick={action("previous",0.0)}) {
                 ChromeGlyph("previous",secondaryInk,Modifier.size(24.dp))
             }
-            StagePlayButton(s,palette,onToggle={action("toggle",0.0)})
-            ChromeButton(s.label("next","下一首"),enabled=!s.disabled&&s.canNext,size=44.dp,reduced=s.reducedMotion,onClick={action("next",0.0)}) {
+            StagePlayButton(s,palette,material,onToggle={action("toggle",0.0)})
+            ChromeButton(s.label("next","下一首"),enabled=!s.disabled&&s.canNext,size=44.dp,reduced=s.reducedMotion,pressScale=material.press,onClick={action("next",0.0)}) {
                 ChromeGlyph("next",secondaryInk,Modifier.size(24.dp))
             }
-            ChromeButton(s.label("queue","播放队列"),size=44.dp,reduced=s.reducedMotion,onClick={action("queue",0.0)}) {
+            ChromeButton(s.label("queue","播放队列"),size=44.dp,reduced=s.reducedMotion,pressScale=material.press,onClick={action("queue",0.0)}) {
                 ChromeGlyph("queue",secondaryInk,Modifier.size(22.dp))
             }
         }
@@ -187,11 +187,11 @@ internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) 
  * 与胶囊共享舞台色阶（主墨色 + 轻微主题点缀 + 柔和镜面与极轻内缘），不出现灰白死色。
  * 按压缩放 0.90、spring damping 0.38，抬手有轻微回弹。
  */
-@Composable private fun StagePlayButton(s: ChromeSurface, palette: StagePlayerPalette, onToggle: ()->Unit) {
+@Composable private fun StagePlayButton(s: ChromeSurface, palette: StagePlayerPalette, material: StageMaterial, onToggle: ()->Unit) {
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue=if(pressed&&!s.reducedMotion).90f else 1f,
+        targetValue=if(pressed&&!s.reducedMotion) material.press - .04f else 1f,
         animationSpec=spring(dampingRatio=.38f,stiffness=620f),
         label="stage-play",
     )
@@ -207,7 +207,7 @@ internal fun DrawScope.drawStageAtmosphereBackdrop(palette: StagePlayerPalette) 
             val r=size.minDimension/2f
             val center=Offset(size.width/2f,size.height/2f)
             // ① 舞台统一色调的半透玻璃底膜
-            drawCircle(palette.playSurface,r,center)
+            drawCircle(if (pressed) material.tint.compositeOver(palette.playSurface) else palette.playSurface,r,center)
             // ② 左上镜面：光从左上打过来
             drawCircle(
                 brush=Brush.linearGradient(
