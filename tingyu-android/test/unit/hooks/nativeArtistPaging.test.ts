@@ -49,10 +49,12 @@ it('dispatches continuation separately from range and resolves play/menu/locate 
         expect(menu).toHaveBeenCalledWith(songs[101]);
         await act(async()=>capture.actions.albums({}));
         expect(tracks().more).toBeUndefined();
+        expect(capture.actions[item.action]).toBeUndefined();
         await act(async()=>capture.actions.songs({}));
         expect(tracks()).toMatchObject({activeIndex:101,offset:100,playing:true});
         await act(async()=>capture.actions.filter({text:'only 11'}));
         expect(tracks().more).toBe('');
+        expect(capture.actions[item.action]).toBeUndefined(); // outside filtered list
         expect(capture.actions[firstAction]).toBeUndefined(); // same row index now points to another song
         expect(tracks().items[0].number).toBe('11');
         await act(async()=>capture.actions.locateCurrent({}));

@@ -80,7 +80,9 @@ internal fun BoxScope.NativeTrackLocateOverlay(
     }
     val dataKey = tracks?.dataKey.orEmpty()
     val revision = tracks?.locateRevision ?: 0L
-    var previousDataKey by rememberSaveable { mutableStateOf(dataKey) }
+    // A new filter resets its own list. Switching between the artist's two
+    // list states must not reset either tab or replay a consumed locate event.
+    var previousDataKey by rememberSaveable(list) { mutableStateOf(dataKey) }
     var consumedRevision by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(list, dataKey, revision, tracks?.activeKey) {
         val dataChanged = previousDataKey != dataKey

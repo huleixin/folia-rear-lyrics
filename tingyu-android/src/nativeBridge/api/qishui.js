@@ -764,14 +764,17 @@ function createCatalog({ platform, sessions }, { now } = {}) {
     },
     async artist_detail({ id }) { const data = await platform('/artist/detail/', { artist_id: id }); return data.artist_info; },
     async artist_songs({ id, limit, offset }) {
-      const data = await platform('/artist/tracks/', { artist_id: id, count: 50, cursor: '0' });
-      const tracks = arrayOf(data.tracks, 'artist tracks').map(publicTrack);
-      return {
-        items: tracks.slice(offset, offset + limit),
-        total: tracks.length,
-        nextOffset: Math.min(offset + limit, tracks.length),
-        hasMore: offset + limit < tracks.length,
+      // Reuse the account-scoped, bounded cursor map. The tracks endpoint uses
+      // opaque cursor strings, not a slice of the first 50 tracks.
+      const marks = cursors.get(id, 'artist', 'tracks');
+      if (offset === 0) marks.positions.clear();
+      const load = async (_, { cursor }) => {
+        const data = await platform('/artist/tracks/', { artist_id: id, count: limit, cursor });
+        return { media_entities: arrayOf(data.tracks, 'artist tracks'),
+          next_cursor: data.next_cursor, has_more: data.has_more };
       };
+      const { items, hasMore, nextOffset } = await playlistPage(load, id, '', limit, offset, marks);
+      return { items, hasMore, nextOffset };
     },
   };
 }

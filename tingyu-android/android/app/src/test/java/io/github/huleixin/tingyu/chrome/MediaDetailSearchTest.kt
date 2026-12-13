@@ -77,6 +77,36 @@ class MediaDetailSearchTest {
         assertEquals(0,closes)
     }
 
+    @Test fun artistTabsRetainTheirOwnScrollButFilterStillStartsAtTop() {
+        val base = page(false, "")
+        val template = base.sections.first { it.id == "tracks" }
+        var albums by mutableStateOf(false)
+        var filter by mutableStateOf("")
+        compose.setContent {
+            val prefix = if (albums) "albums" else "songs"
+            val model = remember(prefix, filter) {
+                val rows = List(65) { i -> template.items.first().copy(id="$prefix-$i", title="$prefix $i") }
+                val tracks = template.copy(value=prefix, dataKey="$prefix:$filter", total=rows.size,
+                    items=rows, rowKeys=rows.map { it.id })
+                base.copy(key="collection:artist:repeat", sections=base.sections.filterNot { it.id=="tracks" } + tracks)
+            }
+            MediaDetailScaffold(model, Modifier.width(393.dp).height(700.dp)) { _,_,_ -> }
+        }
+        fun jump(row: Int) { compose.onNode(hasScrollToIndexAction()).performScrollToIndex(row + 1) }
+        jump(20)
+        compose.onNodeWithText("songs 22").assertIsDisplayed()
+        compose.runOnIdle { albums = true }
+        compose.onNodeWithText("albums 0").assertIsDisplayed()
+        jump(32)
+        compose.onNodeWithText("albums 34").assertIsDisplayed()
+        compose.runOnIdle { albums = false }
+        compose.onNodeWithText("songs 22").assertIsDisplayed()
+        compose.runOnIdle { albums = true }
+        compose.onNodeWithText("albums 34").assertIsDisplayed()
+        compose.runOnIdle { filter = "new" }
+        compose.onNodeWithText("albums 0").assertIsDisplayed()
+    }
+
     @Test fun localFolderLocatesAnUnloadedPausedTrackAndPreservesManualScrollOnReturn() {
         val total = 1103
         val target = 1097
