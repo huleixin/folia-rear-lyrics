@@ -132,7 +132,7 @@ export const InteractionSettingsSubview: React.FC<InteractionSettingsSubviewProp
                             {t('options.gridSlideTargetDesc')}
                         </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
+                    <div className="grid grid-cols-2 gap-2" data-settings-style='{"tone":"choice","columns":2,"gap":8}' data-settings-layout="grid">
                         {slideOptions.map(option => (
                             <button
                                 key={option.value}

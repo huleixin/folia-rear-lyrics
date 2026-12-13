@@ -821,7 +821,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                                     : 'options.themeGenerationSourceAiDesc')}
                             </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-2" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
+                        <div className="grid grid-cols-2 gap-2" data-settings-style='{"tone":"choice","columns":2,"gap":8}' data-settings-layout="grid">
                             {(['ai', 'cover'] as ThemeGenerationSource[]).map(source => {
                                 const isAiDisabled = source === 'ai' && aiApiKeyStatus !== 'configured';
                                 return (
@@ -1050,7 +1050,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                         <div className="text-xs font-semibold opacity-60" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"weight":600,"tone":"muted"}' data-settings-layout="column">
                             {t('options.exportThemeLabel')}
                         </div>
-                        <div className="flex flex-wrap gap-2 mt-1" data-settings-style='{"gap":8,"margin":[0,4,0,0]}' data-settings-layout="wrap">
+                        <div className="flex flex-wrap gap-2 mt-1" data-settings-style='{"tone":"choice","gap":8,"margin":[0,4,0,0]}' data-settings-layout="wrap">
                             {aiTheme && (
                                 <button
                                     type="button"

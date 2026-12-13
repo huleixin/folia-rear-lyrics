@@ -296,7 +296,7 @@ export default function AndroidAppUpdateCard() {
                     >
                         {versionSummaryContent}
                     </button>
-                    <div className="flex items-center gap-2" data-settings-style='{"align":"center","gap":8}' data-settings-layout="row">
+                    <div className="flex items-center gap-2" data-settings-style='{"tone":"choice","align":"center","gap":8}' data-settings-layout="row">
                             <button
                                 type="button"
                                 data-testid="help-channel-stable"

@@ -49,7 +49,7 @@ const LibraryWallLookSettings: React.FC<LibraryWallLookSettingsProps> = ({ isDay
                     {t('options.libraryWallLookDesc')}
                 </div>
             </div>
-            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('options.libraryWallLook')} data-settings-style='{"columns":3,"gap":8}' data-settings-layout="grid">
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('options.libraryWallLook')} data-settings-style='{"tone":"choice","columns":3,"gap":8}' data-settings-layout="grid">
                 {LIBRARY_WALL_LOOKS.map(option => {
                     const isSelected = option === look;
                     return (
@@ -81,7 +81,7 @@ const LibraryWallLookSettings: React.FC<LibraryWallLookSettingsProps> = ({ isDay
                             {t('options.libraryWallWindowsDesc')}
                         </div>
                     </div>
-                    <div className="grid grid-cols-6 gap-1.5" role="radiogroup" aria-label={t('options.libraryWallWindows')} data-settings-style='{"columns":6,"gap":6}' data-settings-layout="grid">
+                    <div className="grid grid-cols-6 gap-1.5" role="radiogroup" aria-label={t('options.libraryWallWindows')} data-settings-style='{"tone":"choice","columns":6,"gap":6}' data-settings-layout="grid">
                         {LIBRARY_WALL_WINDOW_COUNTS.map(count => {
                             const isSelected = count === windowsPerBlock;
                             const percent = libraryWallWindowSharePercent(count);

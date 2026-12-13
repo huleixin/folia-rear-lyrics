@@ -114,7 +114,7 @@ export const DioramaGeometrySettings: React.FC<DioramaGeometrySettingsProps> = (
                         role="group"
                         aria-label={t('options.dioramaGeometryMode')}
                         style={{ opacity: value.enabled ? 1 : 0.52 }}
-                     data-settings-style='{"gap":8}' data-settings-layout="row">
+                     data-settings-style='{"tone":"choice","gap":8}' data-settings-layout="row">
                         {MODES.map((item) => {
                             const isActive = value.mode === item.key;
                             return (

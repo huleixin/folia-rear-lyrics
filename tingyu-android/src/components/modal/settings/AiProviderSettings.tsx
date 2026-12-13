@@ -77,7 +77,7 @@ const AiProviderSettings: React.FC<AiProviderSettingsProps> = ({ settingsCardCla
                         {t('options.aiThemeDesc')}
                     </div>
                 </div>
-                <div className={`flex rounded-xl border p-1 shrink-0 ${isDaylight ? 'bg-black/[0.05] border-black/10' : 'bg-white/5 border-white/5'}`} data-settings-style='{"radius":12,"border":true,"padding":[4,4,4,4],"fill":true}' data-settings-layout="row">
+                <div className={`flex rounded-xl border p-1 shrink-0 ${isDaylight ? 'bg-black/[0.05] border-black/10' : 'bg-white/5 border-white/5'}`} data-settings-style='{"tone":"choice","radius":12,"border":true,"padding":[4,4,4,4],"fill":true}' data-settings-layout="row">
                     {renderProviderOption('gemini', 'Google Gemini')}
                     {renderProviderOption('openai', t('options.otherCompatibleApi'))}
                 </div>

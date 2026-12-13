@@ -71,7 +71,7 @@ const NomandBackgroundSettingsCard: React.FC<NomandBackgroundSettingsCardProps> 
                 <div className="text-sm" style={{ color: theme.primaryColor }} data-settings-style='{"font":14}' data-settings-layout="column">
                     {t('options.nomandBackgroundSource')}
                 </div>
-                <div className="grid grid-cols-2 gap-2" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
+                <div className="grid grid-cols-2 gap-2" data-settings-style='{"tone":"choice","columns":2,"gap":8}' data-settings-layout="grid">
                     {([
                         ['cover-derived', t('options.monetBackgroundSourceCover')],
                         ['uploaded-global', t('options.monetBackgroundSourceUploaded')],

@@ -55,7 +55,7 @@ const NowPlayingCardSettingsSection: React.FC<NowPlayingCardSettingsSectionProps
                     {t('options.stageTrackPillDesc')}
                 </div>
             </div>
-            <div className="grid grid-cols-3 gap-2" data-settings-style='{"columns":3,"gap":8}' data-settings-layout="grid">
+            <div className="grid grid-cols-3 gap-2" data-settings-style='{"tone":"choice","columns":3,"gap":8}' data-settings-layout="grid">
                 {(['auto', 'always', 'never'] as const).map(pillMode => (
                     <button
                         key={pillMode}

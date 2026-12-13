@@ -39,7 +39,7 @@ const LibrarySuiteSection: React.FC<LibrarySuiteSectionProps> = ({
                 <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
                     {t('options.librarySuiteDesc')}
                 </div>
-                <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={t('options.librarySuite')} data-settings-style='{"columns":2,"gap":12}' data-settings-layout="grid">
+                <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={t('options.librarySuite')} data-settings-style='{"tone":"choice","columns":2,"gap":12}' data-settings-layout="grid">
                     {listLibrarySuiteOptions().map(option => {
                         const isSelected = option.id === activeSuiteId;
                         const frameClass = isSelected

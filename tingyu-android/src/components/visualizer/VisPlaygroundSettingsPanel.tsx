@@ -239,7 +239,7 @@ const PresetGroup = <T,>({
         <div className="text-xs font-medium uppercase tracking-[0.24em] opacity-60" style={{ color: theme.secondaryColor }} data-settings-style='{"font":12,"weight":500,"tone":"muted"}' data-settings-layout="column">
             {label}
         </div>
-        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":8}' data-settings-layout="wrap">
+        <div className="flex flex-wrap gap-2" data-settings-style='{"tone":"choice","gap":8}' data-settings-layout="wrap">
             {options.map(option => {
                 const isActive = isOptionActive ? isOptionActive(option) : option.value === value;
 

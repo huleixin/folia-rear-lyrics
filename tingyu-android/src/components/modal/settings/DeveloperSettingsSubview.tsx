@@ -71,7 +71,7 @@ const ModeChoice: React.FC<{
         { mode: 'overwrite', label: t('options.debugLogModeOverwrite') || 'Overwrite' },
     ];
     return (
-        <div data-settings-disabled={disabled || undefined} className={`flex gap-1.5 ${disabled ? 'pointer-events-none opacity-40' : ''}`} data-settings-style='{"gap":6}' data-settings-layout="row">
+        <div data-settings-disabled={disabled || undefined} className={`flex gap-1.5 ${disabled ? 'pointer-events-none opacity-40' : ''}`} data-settings-style='{"tone":"choice","gap":6}' data-settings-layout="row">
             {options.map(option => {
                 const isActive = value === option.mode;
                 return (
@@ -261,7 +261,7 @@ const DeveloperSettingsSubview: React.FC<DeveloperSettingsSubviewProps> = ({
                     <span className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="wrap">
                         {t('options.memoryMonitorInterval') || 'Interval'}
                     </span>
-                    <div className="flex gap-1.5" data-settings-style='{"gap":6}' data-settings-layout="row">
+                    <div className="flex gap-1.5" data-settings-style='{"tone":"choice","gap":6}' data-settings-layout="row">
                         {[1000, 2000, 5000, 15000].map(interval => {
                             const isActive = debug.memoryIntervalMs === interval;
                             return (

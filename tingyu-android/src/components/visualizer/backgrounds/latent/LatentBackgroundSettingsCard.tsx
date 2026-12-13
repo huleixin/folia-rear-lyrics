@@ -116,7 +116,7 @@ const LatentBackgroundSettingsCard: React.FC<LatentBackgroundSettingsCardProps> 
                 <div className="text-sm" style={{ color: theme.primaryColor }} data-settings-style='{"font":14}' data-settings-layout="column">
                     {t('options.latentDisplayMode')}
                 </div>
-                <div className="grid grid-cols-3 gap-2" data-settings-style='{"columns":3,"gap":8}' data-settings-layout="grid">
+                <div className="grid grid-cols-3 gap-2" data-settings-style='{"tone":"choice","columns":3,"gap":8}' data-settings-layout="grid">
                     {displayModes.map(([value, label]) => (
                         <button
                             key={value}
@@ -140,7 +140,7 @@ const LatentBackgroundSettingsCard: React.FC<LatentBackgroundSettingsCardProps> 
                 <div className="text-sm" style={{ color: theme.primaryColor }} data-settings-style='{"font":14}' data-settings-layout="column">
                     {t('options.latentColorSource')}
                 </div>
-                <div className="grid grid-cols-2 gap-2" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
+                <div className="grid grid-cols-2 gap-2" data-settings-style='{"tone":"choice","columns":2,"gap":8}' data-settings-layout="grid">
                     {colorSources.map(([value, label]) => (
                         <button
                             key={value}

@@ -41,7 +41,7 @@ export default function MobilePlayerDisplaySetting({ isDaylight, settingsCardCla
                 dividerClass={settingsDividerClassFor(isDaylight)} control={null}>
                 <div role="radiogroup" aria-label={t('minimalStage.view')}
                     className="flex gap-1 rounded-lg p-1"
-                    style={{ background: isDaylight ? 'rgba(16,35,29,.06)' : 'rgba(255,255,255,.07)' }} data-settings-style='{"gap":4,"radius":8,"padding":[4,4,4,4]}' data-settings-layout="row">
+                    style={{ background: isDaylight ? 'rgba(16,35,29,.06)' : 'rgba(255,255,255,.07)' }} data-settings-style='{"tone":"choice","gap":4,"radius":8,"padding":[4,4,4,4]}' data-settings-layout="row">
                     {VIEW_CHOICES.map(choice => {
                         const selected = viewMode === choice;
                         return <button key={choice} type="button" role="radio" aria-checked={selected}

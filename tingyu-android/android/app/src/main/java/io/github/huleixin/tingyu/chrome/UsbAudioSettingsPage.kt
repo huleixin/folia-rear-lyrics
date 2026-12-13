@@ -605,12 +605,9 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    ProcessingModePair { cell ->
                         ProcessingModeOption(
-                            modifier = Modifier.weight(1f),
+                            modifier = cell,
                             title = "Bit-Perfect 原始直通",
                             subtitle = "自动旁路 EQ、声境、AI 调音、ReplayGain 与软件音量，采样点 1:1 透传，退出后自动恢复原音效。",
                             selected = snapshot.processingMode == ProcessingMode.BIT_PERFECT,
@@ -618,7 +615,7 @@ internal fun UsbAudioSettingsPage(onBack: () -> Unit) {
                             onClick = { outputManager.setProcessingMode(ProcessingMode.BIT_PERFECT) },
                         )
                         ProcessingModeOption(
-                            modifier = Modifier.weight(1f),
+                            modifier = cell,
                             title = "音效增强输出",
                             subtitle = "在 USB 独占高采样率/24-32bit 链路上运行听屿 EQ 与音效（明确标识为非 Bit-Perfect）。",
                             selected = snapshot.processingMode == ProcessingMode.DSP_ENHANCED,
@@ -1303,6 +1300,14 @@ private fun ModeSelectionCard(
     palette: InterfacePalette,
     onClick: () -> Unit,
 ) {
+    if (!LocalPadWindow.current.tablet) {
+        val theme = settingsFlowTheme()
+        PreferenceChoiceCard(theme, selected, true, modifier, onClick) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = theme.muted, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal)
+        }
+        return
+    }
     val borderColor = if (selected) palette.accent else if (palette.light) palette.ink.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.09f)
     val bgColor = if (selected) {
         palette.accent.copy(alpha = if (palette.light) 0.11f else 0.18f)
@@ -1438,6 +1443,17 @@ private fun ChainBadge(
 }
 
 @Composable
+private fun ProcessingModePair(content: @Composable (Modifier) -> Unit) {
+    if (LocalPadWindow.current.tablet) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            content(Modifier.weight(1f))
+        }
+    } else {
+        PreferenceChoiceGrid(2, Modifier.fillMaxWidth()) { content(Modifier) }
+    }
+}
+
+@Composable
 private fun ProcessingModeOption(
     modifier: Modifier = Modifier,
     title: String,
@@ -1548,6 +1564,17 @@ private fun <T> PolicyChoiceRow(
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
         )
+        if (!LocalPadWindow.current.tablet) {
+            val theme = settingsFlowTheme()
+            PreferenceChoiceGrid(minOf(options.size, 3), Modifier.fillMaxWidth()) {
+                options.forEach { (value, label) ->
+                    PreferenceChoiceCard(theme, value == selected, true, onClick = { onSelect(value) }) {
+                        Text(label, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                }
+            }
+            return@Column
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

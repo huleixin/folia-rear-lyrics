@@ -41,7 +41,7 @@ const NomandBackgroundEffectSettings: React.FC<NomandBackgroundEffectPanelProps>
                 <div className="text-sm" style={{ color: theme.primaryColor }} data-settings-style='{"font":14}' data-settings-layout="column">
                     {t('options.nomandBackgroundEffect')}
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-settings-style='{"columns":2,"gap":8}' data-settings-layout="grid">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-settings-style='{"tone":"choice","columns":2,"gap":8}' data-settings-layout="grid">
                     {EFFECTS.map(effect => (
                         <button
                             key={effect}

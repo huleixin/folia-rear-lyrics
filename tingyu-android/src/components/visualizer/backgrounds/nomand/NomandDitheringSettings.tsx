@@ -35,7 +35,7 @@ const NomandDitheringSettings: React.FC<NomandBackgroundEffectPanelProps> = ({
                 <div className="text-sm" style={{ color: theme.primaryColor }} data-settings-style='{"font":14}' data-settings-layout="column">
                     {t('options.nomandBackgroundDitheringType')}
                 </div>
-                <div className="grid grid-cols-3 gap-2" data-settings-style='{"columns":3,"gap":8}' data-settings-layout="grid">
+                <div className="grid grid-cols-3 gap-2" data-settings-style='{"tone":"choice","columns":3,"gap":8}' data-settings-layout="grid">
                     {DITHERING_TYPES.map(type => (
                         <button
                             key={type}

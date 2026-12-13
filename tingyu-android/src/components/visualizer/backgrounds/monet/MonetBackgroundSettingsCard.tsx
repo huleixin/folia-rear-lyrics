@@ -73,7 +73,7 @@ const PresetGroup = <T,>({
 }) => (
     <div className="space-y-2.5" data-settings-style='{"gap":10}' data-settings-layout="column">
         <SectionLabel theme={theme}>{label}</SectionLabel>
-        <div className="flex flex-wrap gap-2" data-settings-style='{"gap":8}' data-settings-layout="wrap">
+        <div className="flex flex-wrap gap-2" data-settings-style='{"tone":"choice","gap":8}' data-settings-layout="wrap">
             {options.map(option => {
                 const isActive = option.value === value;
                 return (
