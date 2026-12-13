@@ -91,6 +91,43 @@ async function fixture(rejectDetach=false){
     adapter.setSource('https://music.example/a.mp3','original-platform:song-1');await flush();
     return{element,adapter,commands,remove,flush,state};
 }
+it('restarts a completed source before Play and waits for actual output', async () => {
+    const f = await fixture();
+    try {
+        f.state({status:4,position:200});
+        expect(f.element.ended).toBe(true);
+        const play = f.element.play();
+        await f.flush();
+        expect(f.commands.slice(-2)).toMatchObject([{action:'seek',position:0},{action:'play'}]);
+        expect(f.element.ended).toBe(false);
+        f.state({playing:true,paused:false,position:0.1});
+        await play;
+        expect(f.element.paused).toBe(false);
+    } finally { await f.adapter.dispose(); }
+});
+it('never rewinds a pending native continuation, explicit seek or ordinary pause', async () => {
+    const f = await fixture();
+    try {
+        for (const event of [{status:4,awaitingNext:true},{status:3,position:20},{status:4,continuationUnavailable:true}]) {
+            f.state(event);
+            const before = f.commands.length;
+            const play = f.element.play();
+            await f.flush();
+            expect(f.commands.slice(before).map(c => c.action)).toEqual(['play']);
+            f.state({playing:true,paused:false,position:20});
+            await play;
+            f.element.pause();
+            await f.flush();
+        }
+        f.state({status:4,position:200});
+        f.element.currentTime = 34;
+        const play = f.element.play();
+        await f.flush();
+        expect(f.commands.slice(-2)).toMatchObject([{action:'seek',position:34000},{action:'play'}]);
+        f.state({playing:true,paused:false,position:34});
+        await play;
+    } finally { await f.adapter.dispose(); }
+});
 it('keeps browser network/decoder idle while exposing metadata through the existing media contract',async()=>{
     const f=await fixture(),metadata=vi.fn();f.element.addEventListener('loadedmetadata',metadata);
     expect(isNativeAudioElement(f.element)).toBe(true);

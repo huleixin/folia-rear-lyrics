@@ -29,7 +29,7 @@ const storeMock = vi.hoisted(() => ({
 vi.mock('@/stores/usePlaybackStore', () => ({
     usePlaybackStore: Object.assign(
         (selector: (state: typeof storeMock.state) => unknown) => selector(storeMock.state),
-        { getState: () => storeMock.state },
+        { getState: () => storeMock.state, subscribe: () => () => {} },
     ),
     setPlayerState: storeMock.setPlayerState,
 }));

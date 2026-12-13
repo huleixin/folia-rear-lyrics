@@ -141,7 +141,10 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             }
             const finished=!ended;ended=true;paused=true;playing=false;if(finished)event('ended');return;
         }
-        if(value.playing&&!value.paused)notifiedContinuationExhausted=false;
+        if(value.playing&&!value.paused){
+            notifiedContinuationExhausted=false;
+            ended=false;
+        }
         if(value.sequence>=lastIntent||value.external){
             if(value.external)requestedPlaying=!value.paused;
             const previous=paused;paused=value.paused;
@@ -232,6 +235,10 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         if(!source)return Promise.reject(new DOMException('No playback source','NotSupportedError'));
         requestedPlaying=true;
         if(playing&&!paused)return Promise.resolve();
+        // Only a terminal ended event grants replay. Native refill, sleep and
+        // an explicit seek leave ended false. Serialize seek before play on
+        // this source so Media3 can leave STATE_ENDED and acknowledge output.
+        if (ended) element.currentTime = 0;
         rejectPending(abort());error=null;paused=false;ended=false;lastIntent=sequence+1;event('play');
         const playId=id,playIntent=lastIntent;
         const failPlay=(reason:unknown)=>{
