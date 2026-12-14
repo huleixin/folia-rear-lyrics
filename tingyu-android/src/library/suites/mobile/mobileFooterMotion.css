@@ -1,0 +1,14 @@
+/* src/library/suites/mobile/mobileFooterMotion.css — interaction ownership only; lens styles stay unchanged. */
+.mobile-library.ml-footer[data-footer-motion='true'] { pointer-events: none; }
+.mobile-library.ml-footer[data-artist-detail='true'] { display: none; }
+.mobile-library.ml-footer[data-footer-motion='true'] > .ml-mini,
+.mobile-library.ml-footer[data-footer-motion='true'] > nav {
+    pointer-events: auto;
+    /* WAAPI owns translation; preserve the existing colour transitions without a second transform transition. */
+    transition: background-color 180ms ease, border-color 180ms ease;
+}
+.mobile-library.ml-footer[data-footer-motion='true'] > nav[aria-hidden='true'] { pointer-events: none; }
+/* Keep the bridge node mounted through recovery. The Android fallback has no empty hit area. */
+@media (max-width: 839px) {
+    [data-folia-android='true'] .mobile-library.ml-footer > .ml-mini[data-empty='true'] { display: none; }
+}

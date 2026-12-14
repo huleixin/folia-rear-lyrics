@@ -1,0 +1,102 @@
+/* src/styles/nativePages.css — fixed ownership, never paint a legacy page behind native UI. */
+[data-native-page='true']:not([data-native-document-root]):not([data-native-settings-portal]) {
+    content-visibility: hidden !important;
+    pointer-events: none !important;
+    clip-path: inset(50%) !important;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+}
+html[data-native-first='true'],
+html[data-native-first='true'] body,
+html[data-native-first='true'] #root { background: transparent !important; }
+html[data-native-first='true'] #app-splash { display: none !important; }
+/* A stage detour moves its visual surface, revealing the stationary Compose player.
+   The shell and WebView backing must not leave an opaque rectangle over that underlay. */
+html[data-native-first='true'][data-native-route='stage'] [data-folia-app-shell][data-folia-player-presentation='minimal'] {
+    background: transparent !important;
+}
+/* Preserve original layout measurement, but Compose alone paints the form. The
+   existing live lyric/theme engine is an explicit island, not a second settings UI. */
+html[data-native-settings-document='true'] [data-native-document-root],
+html[data-native-settings-document='true'] [data-native-settings-portal],
+html[data-native-settings-document='true'] [data-folia-keyboard-window='true'],
+html[data-native-settings-document='true'] [role='listbox'],
+html[data-native-settings-document='true'] [role='dialog'] {
+    content-visibility: visible !important; clip-path: none !important; opacity: 1 !important;
+    visibility: hidden !important; pointer-events: none !important;
+}
+html[data-native-settings-document='true'] :is([data-native-document-root],[data-native-settings-portal]) * {
+    animation-duration: 0s !important; transition-duration: 0s !important;
+    visibility: hidden !important;
+}
+html[data-native-settings-document='true'] [data-native-live-carrier='true'] { visibility: visible !important; }
+html[data-native-settings-document='true'] [data-native-live='true'],
+html[data-native-settings-document='true'] [data-native-live='true'] * {
+    visibility: visible !important;
+    pointer-events: auto !important;
+}
+/* The benchmark is a full-screen diagnostic surface, never a semantic form portal.
+   Native shell ownership and CSS visibility must both permit it. */
+html[data-native-settings-document='true'] [data-native-perf-check='true'],
+html[data-native-settings-document='true'] [data-native-perf-check='true'] * {
+    visibility: visible !important;
+    pointer-events: auto !important;
+}
+html[data-native-first='true']:is([data-native-route='home'],[data-native-route='collection'],[data-native-route='search'],[data-native-route='settings']) [data-folia-app-shell] {
+    background: transparent !important;
+}
+html[data-native-first='true']:is([data-native-route='home'],[data-native-route='collection'],[data-native-route='search'],[data-native-route='settings']) [data-library-backdrop] {
+    display: none !important;
+}
+/* Route ownership is published before React retires the retained stage. Do not let
+   that outgoing canvas paint through a native page during the intervening commit. */
+html[data-native-first='true']:is([data-native-route='home'],[data-native-route='collection'],[data-native-route='search'],[data-native-route='settings']) :is([data-testid='player-visual-surface'],[data-testid='mobile-stage-chrome'],[data-testid='minimal-stage']) {
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+html[data-native-first='true'][data-native-route='settings'] :is([data-testid='player-visual-surface'],[data-testid='mobile-stage-chrome'],[data-testid='minimal-stage']) * {
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+/* A preview is the only WebView paint island inside the native settings route. */
+html[data-native-settings-document='true'] [data-native-live='true'] {
+    contain: layout paint !important;
+    isolation: isolate;
+    overflow: hidden !important;
+    clip-path: inset(0 round 28px);
+}
+
+/* Semantic forms are data hosts. Only Folia preview pixels survive; Compose supplies
+   their fixed viewport rectangle. No ancestor may clip or transform that rectangle. */
+html[data-native-settings-semantic='true'] [data-native-live-carrier='true']:not([data-native-document-root]) {
+    display: contents !important;
+    transform: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    contain: none !important;
+    overflow: visible !important;
+}
+html[data-native-settings-semantic='true'] [data-native-document-root] {
+    transform: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+}
+html[data-native-settings-semantic='true'] [data-native-preview] {
+    visibility: hidden !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    pointer-events: none !important;
+}
+html[data-native-settings-semantic='true'] [data-native-preview][data-native-preview-ready='true'][data-native-preview-visible='true'],
+html[data-native-settings-semantic='true'] [data-native-preview][data-native-preview-ready='true'][data-native-preview-visible='true'] * {
+    visibility: visible !important;
+    pointer-events: none !important;
+}
+html[data-native-settings-semantic='true'] [data-native-preview][data-native-preview-ready='true'] :is(button,input,select,textarea),
+html[data-native-settings-semantic='true'] [data-native-preview][data-native-preview-ready='true'] button * {
+    visibility: hidden !important;
+}

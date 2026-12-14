@@ -1,0 +1,58 @@
+/* Main-display anchored menu; the sheet and the stage carry their own materials. */
+.mps-menu {
+    --stage-menu-surface-base: #edf0eb;
+    --stage-menu-text: #192722;
+    --stage-menu-muted: #50615a;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    box-sizing: border-box;
+    width: max(252px, 16rem);
+    max-width: calc(100vw - max(16px, var(--folia-main-inset-left, 0px)) - max(16px, var(--folia-main-inset-right, 0px)));
+    max-height: calc(100dvh - 76px - var(--folia-main-inset-top, 0px) - max(12px, var(--folia-main-inset-bottom, 0px)));
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    background: var(--stage-menu-surface-base);
+    background: color-mix(in srgb, var(--stage-menu-surface-base) 84%, var(--stage-menu-backdrop, var(--stage-menu-surface-base)));
+    border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    border-radius: 17px;
+    box-shadow: 0 8px 22px #0003;
+    pointer-events: auto;
+    z-index: 10;
+}
+/* The stage can be dark even when the app's keyboard windows use a light theme. */
+:root .mps-menu[data-folia-keyboard-window] { color: var(--stage-menu-text); }
+.mps-menu[data-stage-tone='light'] {
+    --stage-menu-surface-base: color-mix(in srgb, var(--if-background, #edf0eb) 24%, #edf0eb);
+}
+.mps-menu[data-stage-tone='dark'] {
+    --stage-menu-surface-base: #252d2a;
+    --stage-menu-text: #f5f6f2;
+    --stage-menu-muted: #bdc9c2;
+}
+html[data-interface-appearance='dark'] .mps-menu[data-stage-tone='dark'] {
+    --stage-menu-surface-base: color-mix(in srgb, var(--if-background, #252d2a) 24%, #252d2a);
+}
+.mps-menu button[role='menuitem'] {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    text-align: start;
+    width: 100%;
+    min-height: 46px;
+    padding: 8px 10px;
+    font-size: .875rem;
+    border-radius: 10px;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+}
+.mps-menu button:is(:hover,:active) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.mps-menu button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.mps-menu-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mps-menu-divider { height: 1px; margin: 3px 8px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.mps-menu-value { max-width: 38%; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; color: var(--stage-menu-muted); white-space: nowrap; }
+.mps-menu button > svg { flex: none; }
+.mps-menu--closing { pointer-events: none; }
