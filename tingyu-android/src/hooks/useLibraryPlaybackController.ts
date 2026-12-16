@@ -28,7 +28,7 @@ import {
 import { hydrateNavidromeLyricPayload, resolvePreferredNavidromeLyrics } from '../utils/appNavidromeLyrics';
 import { migrateLyricDataRenderHints } from '../utils/lyrics/renderHints';
 import { migrateMatchedLyricsCarrierRenderHints } from '../utils/lyrics/storageMigration';
-import { autoMatchBestLyric } from '../utils/lyrics/autoMatchBestLyric';
+import { autoMatchBestLyric, hasOwnLyricAnswer } from '../utils/lyrics/autoMatchBestLyric';
 import { resolveExplicitFileTimedLyricFormat } from '../utils/lyrics/formatDetection';
 import { applyUploadedLocalLyrics } from '../utils/lyrics/localLyricsUpload';
 import { omni } from '../services/onlineMusic/omni';
@@ -57,6 +57,7 @@ import { getLocalCoverAssetUrl } from '../services/localCoverAssetUrl';
 import { applyMatchedMetadata } from '../services/localLibraryCatalogService';
 import { setLocalSongPureMusicMark } from '../services/localSongMatchSelectionService';
 import { buildLocalSongLyricMatchContext, shouldRefreshLocalSongLyricsFromMetadata, shouldRunLocalSongAutomaticMatch } from '../utils/lyrics/localSongMatchContext';
+import { needsLocalSongCoverMatch, noteLocalSongCoverMatchRun } from '../utils/lyrics/localSongCoverMatch';
 import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
 import { markLocalLibraryHydrated } from '../services/localLibraryHydration';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
@@ -470,11 +471,12 @@ export function useLibraryPlaybackController({
         let matchedSongResult: SongResult | null = null;
         const onlineFirst = useLyricSettingsStore.getState().localLyricsPriority === 'online';
         const needsLyricsMatch = (
-            (onlineFirst || (!localSong.hasLocalLyrics && !localSong.hasEmbeddedLyrics))
+            !localSong.hasManualLyricSelection
+            && (onlineFirst || (!localSong.hasLocalLyrics && !localSong.hasEmbeddedLyrics))
             && (!localSong.matchedLyrics && !localSong.matchedIsPureMusic
                 || shouldRefreshLocalSongLyricsFromMetadata(localSong))
         );
-        const needsCoverMatch = !hasLocalSongCover(localSong) && !localSong.onlineMetadata?.coverUrl;
+        const needsCoverMatch = needsLocalSongCoverMatch(localSong);
 
         // 标记为纯音乐的歌 matchLyrics 整个不做（封面也是），这里就别提示「正在匹配歌词和封面」。
         if (!localSong.markedPureMusic && (needsLyricsMatch || needsCoverMatch) && shouldRunLocalSongAutomaticMatch(localSong)) {
@@ -492,6 +494,7 @@ export function useLibraryPlaybackController({
                 updatedLocalSong = found;
                 patchLocalSongsInState([found]);
             }
+            noteLocalSongCoverMatchRun(updatedLocalSong);
         }
 
         return { updatedLocalSong, matchedSongResult };
@@ -606,11 +609,12 @@ export function useLibraryPlaybackController({
 
         const onlineFirst = useLyricSettingsStore.getState().localLyricsPriority === 'online';
         const needsLyricsMatch = (
-            (onlineFirst || (!localSong.hasLocalLyrics && !localSong.hasEmbeddedLyrics))
+            !localSong.hasManualLyricSelection
+            && (onlineFirst || (!localSong.hasLocalLyrics && !localSong.hasEmbeddedLyrics))
             && (!localSong.matchedLyrics && !localSong.matchedIsPureMusic
                 || shouldRefreshLocalSongLyricsFromMetadata(localSong))
         );
-        const needsCoverMatch = !hasLocalSongCover(localSong) && !localSong.onlineMetadata?.coverUrl;
+        const needsCoverMatch = needsLocalSongCoverMatch(localSong);
         if (!localSong.markedPureMusic && (needsLyricsMatch || needsCoverMatch) && shouldRunLocalSongAutomaticMatch(localSong)) {
             try {
                 const { matchLyrics } = await import('../services/localMusicService');
@@ -618,6 +622,8 @@ export function useLibraryPlaybackController({
             } catch (error) {
                 console.warn('[LocalPrewarm] Failed to prewarm local song metadata:', error);
             }
+            const refreshed = await getLocalSong(localSong.id);
+            noteLocalSongCoverMatchRun(refreshed ?? localSong);
             return true;
         }
         return coverExtracted;
@@ -875,7 +881,10 @@ export function useLibraryPlaybackController({
                         const bestMatch = await autoMatchBestLyric(navidromeSong.name, artistName, navidromeMetadata.durationMs, {
                             album: albumName,
                             preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
+                            songHasLyrics: Boolean(nextLyrics),
+                            retryWithoutAlbum: true,
                         });
+                        if (!isCurrent()) return;
                         if (bestMatch?.isPureMusic) {
                             isAutoMatched = true;
                             autoMatchedLyrics = null;
@@ -895,10 +904,11 @@ export function useLibraryPlaybackController({
                                 useOnlineLyrics: true,
                             };
 
-                            if (bestMatch.source === 'netease' || (bestMatch.source === 'amll' && bestMatch.matchedLyricsProviderPlatform === 'ncm')) {
+                            if (!bestMatch.coverTimingOnly && (bestMatch.source === 'netease' || (bestMatch.source === 'amll' && bestMatch.matchedLyricsProviderPlatform === 'ncm'))) {
                                 newMatchData.matchedSongId = bestMatch.id as number;
                                 try {
                                     const nSong = await omni.getSongDetail('netease', bestMatch.id);
+                                    if (!isCurrent()) return;
                                     if (nSong) {
                                         const metadata = getProviderSongMetadata(nSong, 'netease');
                                         newMatchData.matchedArtists = metadata.artists.map(artist => artist.name).join(', ');
@@ -914,6 +924,7 @@ export function useLibraryPlaybackController({
                                 }
                             }
 
+                            if (!isCurrent()) return;
                             await saveToCache(`navidrome_match_${navidromeId}`, newMatchData);
                         }
                     }
@@ -1400,6 +1411,9 @@ export function useLibraryPlaybackController({
                     album: matchContext.album,
                     preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
                     metadataCandidate: matchContext.metadataCandidate,
+                    retryWithoutAlbum: true,
+                    songHasLyrics: Boolean((localData.hasLocalLyrics && localData.localLyricsContent)
+                        || (localData.hasEmbeddedLyrics && localData.embeddedLyricsContent)),
                 });
 
                 if (!bestMatch) {
@@ -1453,6 +1467,8 @@ export function useLibraryPlaybackController({
                 const bestMatch = await autoMatchBestLyric(navidromeSong.name, artistName, navidromeMetadata.durationMs, {
                     album: albumName,
                     preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
+                    retryWithoutAlbum: true,
+                    songHasLyrics: await hasRenderableLyrics(await resolvePreferredNavidromeLyrics(navidromeSong)),
                 });
 
                 if (!bestMatch) {
@@ -1470,11 +1486,12 @@ export function useLibraryPlaybackController({
                     matchedLyricsProviderPlatform: bestMatch.matchedLyricsProviderPlatform,
                     lyricsSource: 'online',
                     useOnlineLyrics: true,
-                    matchedSongId: bestMatch.source === 'netease' || (bestMatch.source === 'amll' && bestMatch.matchedLyricsProviderPlatform === 'ncm')
+                    matchedSongId: !bestMatch.coverTimingOnly && (bestMatch.source === 'netease' || (bestMatch.source === 'amll' && bestMatch.matchedLyricsProviderPlatform === 'ncm'))
                         ? bestMatch.id as number
                         : undefined,
                     matchedIsPureMusic: false,
                 };
+                if (!isCurrentLyricEdit()) return false;
                 await saveToCache(`navidrome_match_${navidromeSong.navidromeData.id}`, matchData);
 
                 const updatedSong = {
@@ -1504,6 +1521,7 @@ export function useLibraryPlaybackController({
             const bestMatch = await autoMatchBestLyric(currentSong.name, artistName, currentSongMetadata.durationMs, {
                 album: albumName,
                 preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
+                songHasLyrics: hasOwnLyricAnswer(ownLyricsResult.lyrics, ownLyricsResult.isPureMusic),
                 providerCandidate: sourceRef.kind === 'online'
                     && (sourceRef.providerId === 'netease' || sourceRef.providerId === 'kugou')
                     ? { providerId: sourceRef.providerId as 'netease' | 'kugou', song: currentSong, lyricsResult: ownLyricsResult }

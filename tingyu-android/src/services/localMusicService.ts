@@ -1405,13 +1405,15 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
             (song.hasLocalLyrics && song.localLyricsContent)
             || (song.hasEmbeddedLyrics && song.embeddedLyricsContent)
         );
+        const hasManualLyricSelection = Boolean(song.hasManualLyricSelection);
   const settingsLyricSettings = useLyricSettingsStore.getState();
         const onlineFirst = settingsLyricSettings.localLyricsPriority === 'online';
 
         console.log(`[LocalMusic] Searching lyrics for: "${searchQuery}"`);
 
         // A selected GridView metadata identity is authoritative and must not be replaced by lyric fallback metadata.
-        if (!hasLocalOrEmbeddedLyrics || onlineFirst) {
+        // User manual lyric selection (or local/embedded when not online-first) must not be overwritten by auto-match.
+        if (!hasManualLyricSelection && (!hasLocalOrEmbeddedLyrics || onlineFirst)) {
             const shouldUseBestLyric = settingsLyricSettings.autoUseBestLyric;
             if (shouldUseBestLyric || matchContext.metadataCandidate) {
                 // 12 秒还没结果就不再等：自动匹配是「锦上添花」，不值得让用户盯着转圈。
@@ -1425,6 +1427,9 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
                             preferredSource: shouldUseBestLyric ? settingsLyricSettings.preferredAlternativeLyricSource : undefined,
                             metadataCandidate: matchContext.metadataCandidate,
                             exactMatchOnly: Boolean(matchContext.metadataCandidate && !shouldUseBestLyric),
+                            songHasLyrics: hasLocalOrEmbeddedLyrics,
+                            retryWithoutAlbum: true,
+                            ...(matchContext.metadataCandidate ? {} : { findPlatformSong: true }),
                         },
                     ),
                     LYRIC_MATCH_TIMEOUT_MS,
@@ -1432,29 +1437,59 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
                 );
 
                 if (bestMatch && 'isPureMusic' in bestMatch) {
+                    const saved = await applyMatchedMetadata(song.id, {}, {
+                        lyricsOnly: true,
+                        songPatch: {
+                            matchedIsPureMusic: true,
+                            matchedLyrics: undefined,
+                            matchedLyricsSongId: bestMatch.id ?? matchContext.metadataCandidate?.songId,
+                            matchedLyricsSource: bestMatch.source ?? matchContext.metadataCandidate?.source,
+                        },
+                        skipIfMarkedPureMusic: true,
+                        skipIfManualLyrics: true,
+                    });
+                    if (saved?.hasManualLyricSelection) return null;
                     song.matchedIsPureMusic = true;
                     song.matchedLyrics = undefined;
                     song.matchedLyricsSongId = bestMatch.id ?? matchContext.metadataCandidate?.songId;
                     song.matchedLyricsSource = bestMatch.source ?? matchContext.metadataCandidate?.source;
-                    await applyMatchedMetadata(song.id, {}, { lyricsOnly: true, songPatch: song, skipIfMarkedPureMusic: true });
                     return null;
                 }
 
                 if (bestMatch && 'lyrics' in bestMatch) {
-                    song.matchedLyricsSongId = bestMatch.id;
-                    song.matchedLyricsSource = bestMatch.source;
-                    song.matchedLyricsProviderPlatform = bestMatch.matchedLyricsProviderPlatform;
-                    song.matchedLyrics = bestMatch.lyrics;
-                    song.matchedIsPureMusic = false;
+                    const lyricPatch: Partial<LocalSong> = {
+                        matchedLyricsSongId: bestMatch.id,
+                        matchedLyricsSource: bestMatch.source,
+                        matchedLyricsProviderPlatform: bestMatch.matchedLyricsProviderPlatform,
+                        matchedLyrics: bestMatch.lyrics,
+                        matchedIsPureMusic: false,
+                    };
 
-                    if (matchContext.metadataCandidate) {
-                        await applyMatchedMetadata(song.id, {}, { lyricsOnly: true, songPatch: song, skipIfMarkedPureMusic: true });
+                    // Original song used for cover timing only, or AMLL entry with no resolved platform song:
+                    // write only lyrics and never copy the original/AMLL-alias artists, album or cover.
+                    const detailsFrom = bestMatch.coverTimingOnly
+                        ? undefined
+                        : bestMatch.song.amllDbPlatform
+                            ? bestMatch.platformSong
+                            : { source: bestMatch.source, song: bestMatch.song };
+
+                    if (matchContext.metadataCandidate || !detailsFrom) {
+                        const saved = await applyMatchedMetadata(song.id, {}, {
+                            lyricsOnly: true,
+                            songPatch: lyricPatch,
+                            skipIfMarkedPureMusic: true,
+                            skipIfManualLyrics: true,
+                        });
+                        if (saved?.markedPureMusic || saved?.hasManualLyricSelection) {
+                            return saved.matchedLyrics ?? null;
+                        }
+                        Object.assign(song, lyricPatch);
                         return bestMatch.lyrics;
                     }
 
                     const matchedMetadata = normalizeLyricMatchMetadataCandidate(
-                        bestMatch.source,
-                        bestMatch.song,
+                        detailsFrom.source,
+                        detailsFrom.song,
                         {
                             title: matchContext.title,
                             artist: matchContext.artist,
@@ -1463,7 +1498,7 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
                         },
                     );
                     const coverUrl = matchedMetadata.coverUrl;
-                    await applyMatchedMetadata(song.id, {
+                    const saved = await applyMatchedMetadata(song.id, {
                         source: matchedMetadata.source,
                         songId: matchedMetadata.songId,
                         title: matchedMetadata.title,
@@ -1472,12 +1507,17 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
                         coverUrl,
                     }, {
                         songPatch: {
-                            ...song,
+                            ...lyricPatch,
                             useOnlineCover: Boolean(coverUrl && !hasLocalSongCover(song)),
                         },
                         protectOrigins: ['manual', 'manual-match', 'split'],
                         skipIfMarkedPureMusic: true,
+                        preserveManualLyrics: true,
                     });
+                    if (saved?.markedPureMusic || saved?.hasManualLyricSelection) {
+                        return saved.matchedLyrics ?? null;
+                    }
+                    Object.assign(song, lyricPatch);
                     return bestMatch.lyrics;
                 }
             }
@@ -1510,9 +1550,9 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
         const matchedMetadata = getProviderSongMetadata(matchedSong, 'netease');
         console.log(`[LocalMusic] Found exact title match: ${matchedSong.name} by ${matchedMetadata.artists.map(artist => artist.name).join(', ')}`);
 
-        // Preserve local and embedded lyrics when the configured priority keeps them first.
-        if (!onlineFirst && ((song.hasLocalLyrics && song.localLyricsContent) || (song.hasEmbeddedLyrics && song.embeddedLyricsContent))) {
-            console.log(`[LocalMusic] Local/embedded lyrics exist, skipping online lyrics fetch. Only fetching cover/metadata.`);
+        // Preserve local, embedded, or user manual lyrics when only matching cover/metadata.
+        if (hasManualLyricSelection || (!onlineFirst && hasLocalOrEmbeddedLyrics)) {
+            console.log(`[LocalMusic] Preserving manual/local/embedded lyrics; only fetching cover/metadata.`);
 
             // Only update metadata and cover, preserve local lyrics
             const coverUrl = matchedMetadata.coverUrl;
@@ -1524,31 +1564,41 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
                 album: matchedMetadata.album,
                 coverUrl: coverUrl?.replace('http:', 'https:'),
             }, {
-                songPatch: { ...song, useOnlineCover: Boolean(coverUrl && !hasLocalSongCover(song)) },
+                songPatch: { useOnlineCover: Boolean(coverUrl && !hasLocalSongCover(song)) },
                 protectOrigins: ['manual', 'manual-match', 'split'],
                 skipIfMarkedPureMusic: true,
+                preserveManualLyrics: true,
             });
 
             // Return null to indicate no NEW lyrics were fetched (local lyrics are used)
             return null;
         }
 
-        // Fetch lyrics (only when NO local lyrics)
+        // Fetch lyrics (only when NO local or manual lyrics)
         const processed = await getOnlineMusicProvider('netease')?.lyrics?.getLyrics(matchedSong);
         if (!processed) return null;
 
-        song.matchedLyricsSongId = matchedSong.id;
-        song.matchedLyricsSource = 'netease';
-        song.matchedLyrics = processed.lyrics || undefined;
-        song.matchedIsPureMusic = processed.isPureMusic;
+        const fallbackLyricPatch: Partial<LocalSong> = {
+            matchedLyricsSongId: matchedSong.id,
+            matchedLyricsSource: 'netease',
+            matchedLyrics: processed.lyrics || undefined,
+            matchedIsPureMusic: processed.isPureMusic,
+        };
 
         if (matchContext.metadataCandidate) {
-            await applyMatchedMetadata(song.id, {}, { lyricsOnly: true, songPatch: song, skipIfMarkedPureMusic: true });
+            const saved = await applyMatchedMetadata(song.id, {}, {
+                lyricsOnly: true,
+                songPatch: fallbackLyricPatch,
+                skipIfMarkedPureMusic: true,
+                skipIfManualLyrics: true,
+            });
+            if (saved?.markedPureMusic || saved?.hasManualLyricSelection) return null;
+            Object.assign(song, fallbackLyricPatch);
             return processed.lyrics;
         }
 
         const coverUrl = matchedMetadata.coverUrl;
-        await applyMatchedMetadata(song.id, {
+        const saved = await applyMatchedMetadata(song.id, {
             source: 'netease',
             songId: matchedSong.id,
             title: matchedSong.name,
@@ -1556,10 +1606,13 @@ export async function matchLyrics(song: LocalSong): Promise<LyricData | null> {
             album: matchedMetadata.album,
             coverUrl: coverUrl?.replace('http:', 'https:'),
         }, {
-            songPatch: { ...song, useOnlineCover: Boolean(coverUrl && !hasLocalSongCover(song)) },
+            songPatch: { ...fallbackLyricPatch, useOnlineCover: Boolean(coverUrl && !hasLocalSongCover(song)) },
             protectOrigins: ['manual', 'manual-match', 'split'],
             skipIfMarkedPureMusic: true,
+            preserveManualLyrics: true,
         });
+        if (saved?.markedPureMusic || saved?.hasManualLyricSelection) return null;
+        Object.assign(song, fallbackLyricPatch);
         return processed.lyrics;
     } catch (error) {
         console.error('[LocalMusic] Failed to match lyrics:', error);

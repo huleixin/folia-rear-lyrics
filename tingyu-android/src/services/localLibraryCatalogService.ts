@@ -49,6 +49,10 @@ export const applyMatchedMetadata = async (
     assignmentOrigin?: Extract<LocalLibraryAssignmentOrigin, 'auto-match' | 'manual-match'>;
     /** 自动匹配写回用：库里这首已被用户标记为纯音乐（匹配途中刚标上的也算）时整次不写，原样返回。 */
     skipIfMarkedPureMusic?: boolean;
+    /** 自动匹配只写歌词时：库里已有手动/本地/内嵌歌词选择时整次不覆盖，原样返回。 */
+    skipIfManualLyrics?: boolean;
+    /** 自动匹配补写封面/元数据时：保留库里已有的手动/本地/内嵌歌词字段，不让旧快照回写覆盖。 */
+    preserveManualLyrics?: boolean;
   } = {},
 ): Promise<LocalSong | undefined> => {
   return await appDatabase.transaction(
@@ -58,7 +62,29 @@ export const applyMatchedMetadata = async (
       const song = await appDatabase.local_music.get(songId);
       if (!song) return undefined;
       if (options.skipIfMarkedPureMusic && song.markedPureMusic) return song;
+      const hasProtectedManualLyrics = Boolean(
+        song.hasManualLyricSelection
+        || song.lyricsSource === 'local'
+        || song.lyricsSource === 'embedded'
+      );
+      if (options.skipIfManualLyrics && hasProtectedManualLyrics) return song;
       const updatedSong: LocalSong = { ...song, ...options.songPatch };
+      if (options.preserveManualLyrics && hasProtectedManualLyrics) {
+        updatedSong.hasManualLyricSelection = song.hasManualLyricSelection;
+        updatedSong.lyricsSource = song.lyricsSource;
+        updatedSong.localLyricsContent = song.localLyricsContent;
+        updatedSong.localLyricsFormat = song.localLyricsFormat;
+        updatedSong.hasLocalLyrics = song.hasLocalLyrics;
+        updatedSong.embeddedLyricsContent = song.embeddedLyricsContent;
+        updatedSong.hasEmbeddedLyrics = song.hasEmbeddedLyrics;
+        if (song.hasManualLyricSelection) {
+          updatedSong.matchedLyrics = song.matchedLyrics;
+          updatedSong.matchedLyricsSongId = song.matchedLyricsSongId;
+          updatedSong.matchedLyricsSource = song.matchedLyricsSource;
+          updatedSong.matchedLyricsProviderPlatform = song.matchedLyricsProviderPlatform;
+          updatedSong.matchedIsPureMusic = song.matchedIsPureMusic;
+        }
+      }
       const assignmentOrigin = options.assignmentOrigin || 'auto-match';
       if (metadata.source) {
         updatedSong.onlineMetadata = {

@@ -92,15 +92,17 @@ describe('localMusicService lyric matching', () => {
             preferredSource: 'amll',
             metadataCandidate: { source: 'netease', songId: 987 },
             exactMatchOnly: false,
+            retryWithoutAlbum: true,
+            songHasLyrics: false,
         });
         expect(neteaseApi.cloudSearch).not.toHaveBeenCalled();
         expect(applyMatchedMetadata).toHaveBeenCalledWith('local-song', {}, expect.objectContaining({
             lyricsOnly: true,
-            // 写回时在事务里按最新记录检查：匹配途中被标记为纯音乐就放弃。
             skipIfMarkedPureMusic: true,
+            skipIfManualLyrics: true,
             songPatch: expect.objectContaining({
-                onlineMetadata: expect.objectContaining({ source: 'netease', songId: 987 }),
                 matchedLyricsSongId: 987,
+                matchedLyricsSource: 'netease',
             }),
         }));
     });
@@ -130,7 +132,74 @@ describe('localMusicService lyric matching', () => {
 
         expect(autoMatchBestLyric).toHaveBeenCalledWith('Correct title', 'Correct artist', 200000, expect.objectContaining({
             preferredSource: 'amll',
+            songHasLyrics: true,
         }));
         expect(localSong.matchedLyrics).toBe(lyrics);
+    });
+
+    it('never overwrites a manual lyric selection even when online priority or missing cover runs matchLyrics', async () => {
+        lyricSettings.localLyricsPriority = 'online';
+        const manualLyrics = { lines: [{ startTime: 0, endTime: 2, fullText: 'Manual', words: [] }], isWordByWord: false };
+        const manualSong: LocalSong = {
+            ...song(),
+            onlineMetadata: undefined,
+            hasManualLyricSelection: true,
+            lyricsSource: 'online',
+            matchedLyrics: manualLyrics,
+            matchedLyricsSongId: 111,
+            matchedLyricsSource: 'qq',
+        };
+
+        await matchLyrics(manualSong);
+
+        expect(autoMatchBestLyric).not.toHaveBeenCalled();
+        expect(manualSong.matchedLyrics).toBe(manualLyrics);
+        expect(manualSong.matchedLyricsSongId).toBe(111);
+    });
+
+    it('writes AMLL direct search lyrics without overwriting metadata when platformSong is absent, and never copies coverTimingOnly metadata', async () => {
+        const ttmlLyrics = { lines: [{ startTime: 0, endTime: 5, fullText: 'Test', words: [{ text: 'Test', startTime: 0, endTime: 5 }] }], isWordByWord: true };
+        const amllOnlySong = { ...song(), onlineMetadata: undefined };
+        vi.mocked(autoMatchBestLyric).mockResolvedValue({
+            lyrics: ttmlLyrics,
+            source: 'amll',
+            id: 555,
+            matchedLyricsProviderPlatform: 'ncm',
+            song: {
+                id: 555,
+                name: 'Song',
+                artists: [{ id: 0, name: 'Alias One' }, { id: 0, name: 'Alias Two' }],
+                album: { id: 0, name: '' },
+                durationMs: 0,
+                amllDbPlatform: 'ncm',
+            },
+        });
+
+        await expect(matchLyrics(amllOnlySong)).resolves.toBe(ttmlLyrics);
+        expect(applyMatchedMetadata).toHaveBeenCalledWith('local-song', {}, expect.objectContaining({
+            lyricsOnly: true,
+            skipIfManualLyrics: true,
+        }));
+
+        vi.mocked(applyMatchedMetadata).mockClear();
+        vi.mocked(autoMatchBestLyric).mockResolvedValue({
+            lyrics: ttmlLyrics,
+            source: 'qq',
+            id: 777,
+            coverTimingOnly: true,
+            song: {
+                id: 777,
+                name: 'Original Title',
+                artists: [{ id: 1, name: 'Original Singer' }],
+                album: { id: 1, name: 'Original Album', coverUrl: 'https://example.com/orig.jpg' },
+                durationMs: 200000,
+            },
+        });
+
+        await expect(matchLyrics({ ...song(), onlineMetadata: undefined })).resolves.toBe(ttmlLyrics);
+        expect(applyMatchedMetadata).toHaveBeenCalledWith('local-song', {}, expect.objectContaining({
+            lyricsOnly: true,
+            skipIfManualLyrics: true,
+        }));
     });
 });

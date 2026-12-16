@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { calculateMatchScore, calculateMatchScoreDetails, normalizeLyricMatchText } from '@/utils/lyrics/matchScore';
+import type { SongResult } from '@/types';
+import { AUTO_MATCH_MIN_SCORE, calculateMatchScore, calculateMatchScoreDetails, normalizeLyricMatchText, type MatchScoreDetails } from '@/utils/lyrics/matchScore';
 
 // test/unit/lyrics/matchScore.test.ts
 
@@ -209,6 +210,82 @@ describe('calculateMatchScore', () => {
         expect(details.titleMatched).toBe(true);
         expect(details.artistMatched).toBe(true);
         expect(details.score).toBeGreaterThanOrEqual(95);
+    });
+});
+
+const scored = (name: string, artists: string[], album = '', durationMs = 200_000): SongResult => ({
+    id: 1,
+    name,
+    artists: artists.map((artistName, index) => ({ id: index + 1, name: artistName })),
+    album: { id: 0, name: album },
+    durationMs,
+});
+
+const takenForLyrics = (details: MatchScoreDetails): boolean => (
+    details.titleMatched && details.identityMatched && details.score >= AUTO_MATCH_MIN_SCORE
+);
+
+describe('matchScore PR #1455 identity, version, and similarity guards', () => {
+    it('rejects Latin anagrams and substring artist accidents', () => {
+        const lemon = { title: 'Lemon', artist: '米津玄師', durationMs: 200_000 };
+        for (const other of ['Melon', 'Lemonade', 'Mole']) {
+            expect(calculateMatchScoreDetails(lemon, scored(other, ['米津玄師'])).titleMatched).toBe(false);
+        }
+        expect(calculateMatchScoreDetails({ title: 'Story', artist: 'Ai', durationMs: 200_000 }, scored('Story', ['Ai Otsuka'])).artistMatched).toBe(false);
+        expect(calculateMatchScoreDetails({ title: 'Target Song', artist: 'TENMON', durationMs: 200_000 }, scored('Target Song', ['Someone Else'])).artistMatched).toBe(false);
+    });
+
+    it('rejects same-title different-artist even when album names match in the same script', () => {
+        const target = { title: 'Target Song', artist: 'Target Artist', album: 'Target Album', durationMs: 200_000 };
+        const other = scored('Target Song', ['Someone Else'], 'Target Album');
+        const details = calculateMatchScoreDetails(target, other, 'lyrics');
+        expect(details.albumMatched).toBe(true);
+        expect(details.identityMatched).toBe(false);
+        expect(details.score).toBeLessThan(AUTO_MATCH_MIN_SCORE);
+
+        const ost = { title: 'Main Theme', artist: 'TENMON', album: 'Kumo no Mukou, Yakusoku no Basho Original Soundtrack', durationMs: 88_000 };
+        expect(takenForLyrics(calculateMatchScoreDetails(ost, scored('Main Theme', ['Nobuo Uematsu'], 'Final Fantasy Original Soundtrack', 88_000), 'lyrics'))).toBe(false);
+    });
+
+    it('identifies cross-script artist via matching album only when writing systems do not collide', () => {
+        const cross = calculateMatchScoreDetails(
+            { title: 'Lemon', artist: '米津玄師', album: 'STRAY SHEEP', durationMs: 200_000 },
+            scored('Lemon', ['Kenshi Yonezu'], 'STRAY SHEEP'),
+            'lyrics',
+        );
+        expect(cross.artistMatched).toBe(false);
+        expect(cross.identityMatched).toBe(true);
+        expect(takenForLyrics(cross)).toBe(true);
+
+        const collided = calculateMatchScoreDetails(
+            { title: '夜に駆ける', artist: 'ヨルシカ', album: '夜に駆ける', durationMs: 200_000 },
+            scored('夜に駆ける', ['結城さくな'], '夜に駆ける'),
+            'lyrics',
+        );
+        expect(collided.identityMatched).toBe(false);
+        expect(takenForLyrics(collided)).toBe(false);
+    });
+
+    it('separates backing tracks, live takes, and different language versions', () => {
+        for (const [title, other] of [
+            ['Song Title', 'Song Title (Off Vocal)'],
+            ['Song Title', 'Song Title (Instrumental)'],
+            ['Song Title', 'Song Title (伴奏)'],
+            ['Song Title (Off Vocal)', 'Song Title'],
+            ['Lemon', 'Lemon (Japanese)'],
+            ['Song', 'Song - English Version'],
+        ]) {
+            expect(calculateMatchScoreDetails({ title, artist: 'Aimer', album: 'Album', durationMs: 200_000 }, scored(other, ['Aimer'], 'Album'), 'lyrics').titleMatched).toBe(false);
+        }
+        expect(calculateMatchScoreDetails({ title: '小幸运', artist: '周深', durationMs: 200_000 }, scored('小幸运 (Live)', ['周深']), 'lyrics').titleMatched).toBe(false);
+        expect(calculateMatchScoreDetails({ title: 'Fancy (Japanese ver.)', artist: 'TWICE', durationMs: 200_000 }, scored('FANCY -Japanese ver.-', ['TWICE'])).titleMatched).toBe(true);
+    });
+
+    it('matches Japanese kanji variants, iteration marks, and romanization variants cleanly', () => {
+        for (const [a, b] of [['茅原実里', '茅原实里'], ['沢野弘之', '泽野弘之'], ['水樹奈々', '水樹奈奈'], ['Kotarou Oshio', 'Kotaro Oshio']]) {
+            expect(calculateMatchScoreDetails({ title: 'Song', artist: a, durationMs: 200_000 }, scored('Song', [b])).artistMatched).toBe(true);
+        }
+        expect(calculateMatchScoreDetails({ title: 'Song', artist: '周杰伦', durationMs: 200_000 }, scored('Song', ['周华健'])).artistMatched).toBe(false);
     });
 });
 

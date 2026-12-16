@@ -549,4 +549,95 @@ describe('instrumental tracks, once auto-match has settled them', () => {
         expect(merged.importedLyrics).toBe(imported);
         expect(merged.matchedIsPureMusic).toBe(true);
     });
+
+    it('skips auto-match for imported lyrics and prevents stale async responses from writing back on rapid switch', async () => {
+        const imported = { lines: [{ startTime: 0, endTime: 1, fullText: 'Imported', words: [] }], isWordByWord: false };
+        loadLyricsStateMock.mockResolvedValue({ lyricsSource: 'imported', importedLyrics: imported });
+        const ownLyrics = { lines: [{ startTime: 0, endTime: 1, fullText: 'Own', words: [] }], isWordByWord: false };
+        lyricsMock.mockResolvedValue({
+            lyrics: ownLyrics,
+            mainText: '[00:00.00]Own',
+            wordByWordText: null,
+            translationText: null,
+            isPureMusic: false,
+            chorusRanges: [],
+        });
+
+        await loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => true,
+            onLyrics: vi.fn(),
+            onDone: vi.fn(),
+        });
+        expect(autoMatchMock).not.toHaveBeenCalled();
+        expect(saveLyricsStateMock).not.toHaveBeenCalled();
+
+        // Rapid track switch while auto-match is in-flight: stale result must not overwrite cache or new song UI.
+        vi.clearAllMocks();
+        songCacheMock.mockResolvedValue(null);
+        loadLyricsStateMock.mockResolvedValue(null);
+        lyricsMock.mockResolvedValue({
+            lyrics: ownLyrics,
+            mainText: '[00:00.00]Own',
+            wordByWordText: null,
+            translationText: null,
+            isPureMusic: false,
+            chorusRanges: [],
+        });
+        let current = true;
+        let finishStale = () => {};
+        autoMatchMock.mockReturnValue(new Promise(resolve => {
+            finishStale = () => resolve({ lyrics: imported, source: 'qq', id: 202, song, isPureMusic: false });
+        }));
+        const onStateChange = vi.fn();
+        const onLyricsStale = vi.fn();
+        const pending = loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => current,
+            onLyrics: onLyricsStale,
+            onDone: vi.fn(),
+            onStateChange,
+        });
+        await vi.waitFor(() => expect(autoMatchMock).toHaveBeenCalled());
+        onStateChange.mockClear();
+        onLyricsStale.mockClear();
+        saveLyricsStateMock.mockClear();
+        current = false;
+        finishStale();
+        await pending;
+
+        expect(saveLyricsStateMock).not.toHaveBeenCalled();
+        expect(onStateChange).not.toHaveBeenCalled();
+        expect(onLyricsStale).not.toHaveBeenCalled();
+
+        // Mid-flight manual import: late auto-match resolves while song is still active, but must not overwrite imported state.
+        vi.clearAllMocks();
+        songCacheMock.mockResolvedValue(null);
+        loadLyricsStateMock
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({ lyricsSource: 'imported', importedLyrics: imported });
+        lyricsMock.mockResolvedValue({
+            lyrics: ownLyrics,
+            mainText: '[00:00.00]Own',
+            wordByWordText: null,
+            translationText: null,
+            isPureMusic: false,
+            chorusRanges: [],
+        });
+        let finishMidFlight = () => {};
+        autoMatchMock.mockReturnValue(new Promise(resolve => {
+            finishMidFlight = () => resolve({ lyrics: ownLyrics, source: 'qq', id: 202, song, isPureMusic: false });
+        }));
+        const onStateMidFlight = vi.fn();
+        const pendingMidFlight = loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => true,
+            onLyrics: vi.fn(),
+            onDone: vi.fn(),
+            onStateChange: onStateMidFlight,
+        });
+        await vi.waitFor(() => expect(autoMatchMock).toHaveBeenCalled());
+        onStateMidFlight.mockClear();
+        finishMidFlight();
+        await pendingMidFlight;
+        expect(saveLyricsStateMock).not.toHaveBeenCalled();
+        expect(onStateMidFlight).not.toHaveBeenCalled();
+    });
 });

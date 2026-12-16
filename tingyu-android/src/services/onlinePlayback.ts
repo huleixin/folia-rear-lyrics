@@ -11,6 +11,7 @@ import { isPureMusicLyricText } from '../utils/lyrics/pureMusic';
 import { migrateLyricDataRenderHints } from '../utils/lyrics/renderHints';
 import { loadOnlineLyricsState, markOnlineLyricsPureMusic, resolveOnlineLyrics, resolveOnlineLyricsPureMusic, saveOnlineLyricsState } from '../utils/onlineLyricsState';
 import { autoMatchBestLyric } from '../utils/lyrics/autoMatchBestLyric';
+import { hasRenderableLyrics } from '../utils/lyrics/validity';
 import { createSafeObjectUrl } from '../utils/blobGuards';
 import type { AudioQualityPreference, MediaId, OmniAudioSource } from '../types/onlineMusic';
 import type { OnlineAudioSourceResult, PlaybackFailure } from '../types/playbackFailure';
@@ -283,7 +284,11 @@ export async function loadOnlineSongLyrics(
         const effectiveLyrics = preferredPrefetchedLyrics ?? prefetched.lyrics;
 
   const settingsLyricSettings = useLyricSettingsStore.getState();
-        const shouldAutoMatch = settingsLyricSettings.autoUseBestLyric && effectiveLyrics?.resourceCacheTier!=='stage' && !onlineLyricsState?.hasOnlineOverride;
+        const shouldAutoMatch = settingsLyricSettings.autoUseBestLyric
+            && effectiveLyrics?.resourceCacheTier !== 'stage'
+            && !onlineLyricsState?.hasOnlineOverride
+            && onlineLyricsState?.lyricsSource !== 'imported'
+            && !onlineLyricsState?.matchedIsPureMusic;
 
         if (!shouldAutoMatch) {
             const effectiveText = effectiveLyrics?.lines.map(line => line.fullText).join('\n') ?? '';
@@ -337,7 +342,11 @@ export async function loadOnlineSongLyrics(
     let finalState = onlineLyricsState;
 
   const settingsLyricSettings = useLyricSettingsStore.getState();
-    const shouldAutoMatch = settingsLyricSettings.autoUseBestLyric && parsedLyrics?.resourceCacheTier!=='stage' && !onlineLyricsState?.hasOnlineOverride;
+    const shouldAutoMatch = settingsLyricSettings.autoUseBestLyric
+        && parsedLyrics?.resourceCacheTier !== 'stage'
+        && !onlineLyricsState?.hasOnlineOverride
+        && onlineLyricsState?.lyricsSource !== 'imported'
+        && !onlineLyricsState?.matchedIsPureMusic;
 
     if (shouldAutoMatch) {
         // The lyrics in hand are already displayable, so hand them over and report done BEFORE the
@@ -361,6 +370,7 @@ export async function loadOnlineSongLyrics(
             const bestMatch = await autoMatchBestLyric(song.name, artistName, metadata.durationMs, {
                 album: metadata.album?.name,
                 preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
+                songHasLyrics: hasRenderableLyrics(resolvedLyrics) || processed.isPureMusic === true,
                 providerCandidate: song.sourceRef?.kind === 'online'
                     && (song.sourceRef.providerId === 'netease' || song.sourceRef.providerId === 'kugou' || song.sourceRef.providerId === 'qq')
                     ? {
@@ -377,9 +387,16 @@ export async function loadOnlineSongLyrics(
                     }
                     : undefined
             });
+            if (!isCurrent()) return;
+            const latestState = await loadOnlineLyricsState(song);
+            if (!isCurrent()) return;
+            if (latestState?.hasOnlineOverride || latestState?.lyricsSource === 'imported' || latestState?.matchedIsPureMusic) {
+                return;
+            }
             const ownProviderId = song.sourceRef?.kind === 'online' ? song.sourceRef.providerId : null;
             if (bestMatch && 'lyrics' in bestMatch && bestMatch.source !== ownProviderId) {
                 const overrideState: OnlineLyricsState = {
+                    ...(latestState ?? onlineLyricsState),
                     lyricsSource: 'online',
                     matchedSongId: bestMatch.id,
                     hasOnlineOverride: true,
@@ -388,6 +405,7 @@ export async function loadOnlineSongLyrics(
                     matchedLyricsProviderPlatform: bestMatch.matchedLyricsProviderPlatform,
                 };
                 await saveOnlineLyricsState(song, overrideState);
+                if (!isCurrent()) return;
                 resolvedLyrics = bestMatch.lyrics;
                 finalState = overrideState;
                 noteLyricsDiagnostic('auto-match:hit', song, {
@@ -400,8 +418,9 @@ export async function loadOnlineSongLyrics(
                 // `isPureMusic: false`, so `'isPureMusic' in bestMatch` was true for it too - and
                 // a best match from the track's own provider (which fails the branch above) then
                 // landed here and had its perfectly good lyrics thrown away as instrumental.
-                const pureMusic = markOnlineLyricsPureMusic(onlineLyricsState);
+                const pureMusic = markOnlineLyricsPureMusic(latestState ?? onlineLyricsState);
                 await saveOnlineLyricsState(song, pureMusic);
+                if (!isCurrent()) return;
                 resolvedLyrics = null;
                 finalState = pureMusic;
                 noteLyricsDiagnostic('auto-match:pure-music', song, { source: bestMatch.source || 'unknown' });
