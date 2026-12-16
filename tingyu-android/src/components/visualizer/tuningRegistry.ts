@@ -2,6 +2,7 @@ import type { NebbiaTuning } from './nebbia/types';
 import type { MachiTuning } from './machi/types';
 import type { MetaphorTuning } from './metaphor/types';
 import type { HanabiTuning } from './hanabi/types';
+import type { TuneTuning } from './tune/types';
 import type {
     CappellaTuning,
     CadenzaTuning,
@@ -40,6 +41,7 @@ export interface VisualizerTuningMap {
     nebbia: NebbiaTuning;
     machi: MachiTuning;
     metaphor: MetaphorTuning;
+    tune: TuneTuning;
 }
 
 export type VisualizerTuningMode = keyof VisualizerTuningMap;

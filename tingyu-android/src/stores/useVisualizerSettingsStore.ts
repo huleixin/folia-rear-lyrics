@@ -11,7 +11,8 @@ import { setStageRenderSettings } from '../utils/stageQualityRuntime';
 import { normalizeRandomVisualizerModes, readRandomVisualizerModes, RANDOM_VISUALIZER_POOL_STORAGE_KEY } from '../utils/randomVisualizerModes';
 import { normalizeHanabiTuning } from '../components/visualizer/hanabi/hanabiTuning';
 import { DEFAULT_HANABI_TUNING, type HanabiTuning } from '../components/visualizer/hanabi/types';
-import { readStoredHanabiTuning } from './visualizerSettingsPersistence';
+import { readStoredHanabiTuning, readStoredTuneTuning } from './visualizerSettingsPersistence';
+import { DEFAULT_TUNE_TUNING, normalizeTuneTuning, type TuneTuning } from '../components/visualizer/tune/types';
 // src/stores/useVisualizerSettingsStore.ts
 // Visualizer and background settings: the active mode, the background mode and URL background
 // list, opacity/frame-rate, and the fifteen per-mode tuning objects.
@@ -25,7 +26,6 @@ import { resolveTemperaTuningDefaults } from '../services/temperaTuningDefaults'
 import { resolveLumiereTuningDefaults } from '../services/lumiereTuningDefaults';
 import { DEFAULT_CADENZA_TUNING, DEFAULT_CAPPELLA_TUNING, DEFAULT_CLADDAGH_TUNING, DEFAULT_CLASSIC_TUNING, DEFAULT_DIORAMA_TUNING, DEFAULT_FUME_TUNING, DEFAULT_LATENT_BACKGROUND_TUNING, DEFAULT_LUMIERE_TUNING, DEFAULT_MONET_BACKGROUND_TUNING, DEFAULT_MONET_TUNING, DEFAULT_NOMAND_BACKGROUND_TUNING, DEFAULT_PARTITA_TUNING, DEFAULT_PENDOLO_TUNING, DEFAULT_SONNET_TUNING, DEFAULT_SORA_BACKGROUND_TUNING, DEFAULT_TEMPERA_TUNING, DEFAULT_TILT_TUNING, type CadenzaTuning, type CappellaTuning, type CladdaghTuning, type ClassicTuning, type DioramaTuning, type FumeTuning, type LatentBackgroundTuning, type LumiereTuning, type MonetBackgroundTuning, type MonetTuning, type NomandBackgroundTuning, type PartitaTuning, type PendoloTuning, type SonnetTuning, type SoraBackgroundTuning, type TemperaTuning, type TiltTuning, type UrlBackgroundItem, type VisualizerBackgroundMode, type VisualizerFrameRate, type VisualizerMode } from '../types';
 import { VISUALIZER_FRAME_RATE_STORAGE_KEY, setGlobalVisualizerFrameRate } from '../utils/frameRateLimiter';
-import { applyAndroidDisplayFrameRate } from '../services/androidDisplayFrameRate';
 import { GLOW_BLUR_QUANTIZE_STORAGE_KEY, readStoredGlowBlurQuantize, setGlowBlurQuantized } from '../utils/glowBlurQuantize';
 import { sanitizeUrlBackgroundItem, sanitizeUrlBackgroundList } from '../utils/urlBackground';
 import i18n from '../i18n/config';
@@ -83,6 +83,9 @@ export type VisualizerSettingsState = {
     metaphorTuning: MetaphorTuning;
     handleSetMetaphorTuning: (patch: Partial<MetaphorTuning>) => void;
     handleResetMetaphorTuning: () => void;
+    tuneTuning: TuneTuning;
+    handleSetTuneTuning: (patch: Partial<TuneTuning>) => void;
+    handleResetTuneTuning: () => void;
     handleToggleDisableVisualizerVignette: (disable: boolean) => void;
     handleToggleDisableVisualizerGeometricBackground: (disable: boolean) => void;
     handleSetBackgroundOpacity: (opacity: number) => void;
@@ -225,6 +228,18 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         set({ metaphorTuning: next });
         setStatusMessage({ type: 'info', text: i18n.t('notifications.metaphorReset') });
     },
+    tuneTuning: readStoredTuneTuning(),
+    handleSetTuneTuning: patch => {
+        const next = normalizeTuneTuning({ ...get().tuneTuning, ...patch });
+        if (typeof localStorage !== 'undefined') localStorage.setItem('tune_tuning', JSON.stringify(next));
+        set({ tuneTuning: next });
+    },
+    handleResetTuneTuning: () => {
+        const next = normalizeTuneTuning(DEFAULT_TUNE_TUNING);
+        if (typeof localStorage !== 'undefined') localStorage.setItem('tune_tuning', JSON.stringify(next));
+        set({ tuneTuning: next });
+        setStatusMessage({ type: 'info', text: i18n.t('notifications.tuneReset') });
+    },
     hanabiTuning: readStoredHanabiTuning(),
     handleSetHanabiTuning: patch => {
         const next = normalizeHanabiTuning({ ...get().hanabiTuning, ...patch });
@@ -344,8 +359,6 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
             localStorage.setItem(VISUALIZER_FRAME_RATE_STORAGE_KEY, String(frameRate));
         }
         setGlobalVisualizerFrameRate(frameRate);
-        // 把档位同时告诉系统：不然屏幕在没触摸输入时会自己回落，选 120 也白选。
-        applyAndroidDisplayFrameRate(frameRate);
         set({ visualizerFrameRate: frameRate });
     },
     handleSetVisualizerMode: (mode, options) => {
@@ -1039,6 +1052,8 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     handleResetMachiTuning: state.handleResetMachiTuning,
     handleResetMetaphorTuning: state.handleResetMetaphorTuning,
     handleResetHanabiTuning: state.handleResetHanabiTuning,
+    handleSetTuneTuning: state.handleSetTuneTuning,
+    handleResetTuneTuning: state.handleResetTuneTuning,
     handleSetMonetBackgroundTuning: state.handleSetMonetBackgroundTuning,
     handleSetMonetTuning: state.handleSetMonetTuning,
     handleSetNomandBackgroundTuning: state.handleSetNomandBackgroundTuning,
@@ -1067,6 +1082,7 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     nebbiaTuning: state.nebbiaTuning,
     machiTuning: state.machiTuning,
     metaphorTuning: state.metaphorTuning,
+    tuneTuning: state.tuneTuning,
     monetBackgroundTuning: state.monetBackgroundTuning,
     monetTuning: state.monetTuning,
     nomandBackgroundTuning: state.nomandBackgroundTuning,

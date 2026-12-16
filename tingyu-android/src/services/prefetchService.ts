@@ -11,6 +11,7 @@ import { ReplayGainInfo, SongResult, LyricData, OnlineLyricsState, type LyricPro
 import { migrateLyricDataRenderHints } from '../utils/lyrics/renderHints';
 import { isPureMusicLyricText } from '../utils/lyrics/pureMusic';
 import { autoMatchBestLyric } from '../utils/lyrics/autoMatchBestLyric';
+import { hasRenderableLyrics } from '../utils/lyrics/validity';
 import { loadOnlineLyricsState, markOnlineLyricsPureMusic, resolveOnlineLyrics, saveOnlineLyricsState } from '../utils/onlineLyricsState';
 import type { AudioQualityPreference, MediaId } from '../types/onlineMusic';
 import { getPlaybackSourceRef } from '../utils/appPlaybackGuards';
@@ -324,7 +325,11 @@ const prefetchSong = async (
   const settingsLyricSettings = useLyricSettingsStore.getState();
                 const autoUseBest = settingsLyricSettings.autoUseBestLyric;
                 const preferredSource = settingsLyricSettings.preferredAlternativeLyricSource;
-                const shouldAutoMatch = autoUseBest && parsedLyrics?.resourceCacheTier!=='stage' && !onlineLyricsState?.hasOnlineOverride;
+                const shouldAutoMatch = autoUseBest
+                    && parsedLyrics?.resourceCacheTier !== 'stage'
+                    && !onlineLyricsState?.hasOnlineOverride
+                    && onlineLyricsState?.lyricsSource !== 'imported'
+                    && !onlineLyricsState?.matchedIsPureMusic;
 
                 if (shouldAutoMatch) {
                     try {
@@ -333,6 +338,7 @@ const prefetchSong = async (
                         const bestMatch = await autoMatchBestLyric(song.name, artistName, metadata.durationMs, {
                             album: metadata.album?.name,
                             preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
+                            songHasLyrics: hasRenderableLyrics(resolvedLyrics) || processed.isPureMusic === true,
                             ...(sourceRef.providerId === 'netease' || sourceRef.providerId === 'kugou' || sourceRef.providerId === 'qq'
                                 ? { providerCandidate: {
                                     providerId: sourceRef.providerId as 'netease' | 'kugou' | 'qq',
@@ -348,8 +354,13 @@ const prefetchSong = async (
                                 } }
                                 : {})
                         });
-                        if (bestMatch && 'lyrics' in bestMatch && bestMatch.source !== sourceRef.providerId) {
+                        const latestState = await loadOnlineLyricsState(song);
+                        if (latestState?.hasOnlineOverride || latestState?.lyricsSource === 'imported' || latestState?.matchedIsPureMusic) {
+                            const protectedLyrics = resolveOnlineLyrics(latestState, parsedLyrics);
+                            if (protectedLyrics) finalLyrics = protectedLyrics;
+                        } else if (bestMatch && 'lyrics' in bestMatch && bestMatch.source !== sourceRef.providerId) {
                             const overrideState: OnlineLyricsState = {
+                                ...(latestState ?? onlineLyricsState),
                                 lyricsSource: 'online',
                                 matchedSongId: bestMatch.id,
                                 hasOnlineOverride: true,
@@ -363,7 +374,7 @@ const prefetchSong = async (
                             // Same discriminator fix as in onlinePlayback: a MATCH object carries
                             // `isPureMusic: false`, so the old `'isPureMusic' in bestMatch` also
                             // caught a best match from the track's own provider and discarded it.
-                            await saveOnlineLyricsState(song, markOnlineLyricsPureMusic(onlineLyricsState));
+                            await saveOnlineLyricsState(song, markOnlineLyricsPureMusic(latestState ?? onlineLyricsState));
                             finalLyrics = null;
                             if (data.lyricRaw) data.lyricRaw.isPureMusic = true;
                         }

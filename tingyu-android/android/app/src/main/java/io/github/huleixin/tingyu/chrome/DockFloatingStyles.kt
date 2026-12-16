@@ -506,7 +506,6 @@ private fun FloatingDockBar(
     val contentColor = if (isDarkTheme) Color.White else Color.Black
     val selectedContentColor = if (harmonyFloating) chromeColor(s.accent) else contentColor
     val selectedSurface = if (isDarkTheme) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.08f)
-    val shadowColor = Color.Black.copy(alpha = 0.35f)
     val advancedMaterial = dockOpticsSupported()
 
     BoxWithConstraints(
@@ -776,7 +775,6 @@ private fun FloatingDockBar(
         Box(
             Modifier
                 .fillMaxSize()
-                .shadow(6.dp, capsule, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
                 .then(
                     if (advancedMaterial) {
                         Modifier.drawLiquidGlassBackdrop(
@@ -802,7 +800,10 @@ private fun FloatingDockBar(
                         )
                     } else {
                         val solidBar = if (isDarkTheme) Color(0xFF242424) else Color(0xFFF5F5F5)
-                        Modifier.clip(capsule).background(solidBar, capsule)
+                        // The optical branch already casts Shadow.Default. Only the solid bar needs elevation.
+                        val shadowColor = Color.Black.copy(alpha = 0.35f)
+                        Modifier.shadow(6.dp, capsule, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
+                            .clip(capsule).background(solidBar, capsule)
                     }
                 )
         )

@@ -163,6 +163,10 @@ internal object NativeFooterLayout {
         else->route in setOf("home","collection","search")||width>=840f&&route=="settings"
     }
     }
+    fun holdMiniSourceNav(phoneIsland: Boolean, presentation: String, source: NativeFooterRoute, width: Float): Boolean =
+        phoneIsland && presentation == "minimal" &&
+            visible("nav", source.route, source.detail, width, artist = source.artist)
+
     fun islandMiniEligible(phoneIsland: Boolean, acceptedKey: String): Boolean =
         !phoneIsland || acceptedKey.isNotBlank()
 

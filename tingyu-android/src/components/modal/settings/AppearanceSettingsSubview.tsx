@@ -250,6 +250,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         sonnetTuning: state.sonnetTuning,
         temperaTuning: state.temperaTuning,
         lumiereTuning: state.lumiereTuning,
+        tuneTuning: state.tuneTuning,
         urlBackgroundList: state.urlBackgroundList,
         urlBackgroundSelectedId: state.urlBackgroundSelectedId,
         handleSetVisualizerMode: state.handleSetVisualizerMode,
@@ -278,6 +279,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
         handleSetSonnetTuning: state.handleSetSonnetTuning,
         handleSetTemperaTuning: state.handleSetTemperaTuning,
         handleSetLumiereTuning: state.handleSetLumiereTuning,
+        handleSetTuneTuning: state.handleSetTuneTuning,
         handleAddUrlBackgroundItem: state.handleAddUrlBackgroundItem,
         handleUpdateUrlBackgroundItem: state.handleUpdateUrlBackgroundItem,
         handleSetUrlBackgroundList: state.handleSetUrlBackgroundList,
@@ -558,6 +560,7 @@ const AppearanceSettingsSubview: React.FC<AppearanceSettingsSubviewProps> = ({
                 if (has('sonnetTuning') && config.sonnetTuning) storeVisualizer.handleSetSonnetTuning(config.sonnetTuning);
                 if (has('temperaTuning') && config.temperaTuning) storeVisualizer.handleSetTemperaTuning(config.temperaTuning);
                 if (has('lumiereTuning') && config.lumiereTuning) storeVisualizer.handleSetLumiereTuning(config.lumiereTuning);
+                if (has('tuneTuning') && config.tuneTuning) storeVisualizer.handleSetTuneTuning(config.tuneTuning);
             }
 
             if (has('monetBackgroundTuning') && config.monetBackgroundTuning) {

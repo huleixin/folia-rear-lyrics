@@ -1,6 +1,7 @@
 import type { NebbiaTuning } from './nebbia/types';
 import type { MachiTuning } from './machi/types';
 import type { MetaphorTuning } from './metaphor/types';
+import type { TuneTuning } from './tune/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CaptionsOff, Focus, Monitor, PanelTop, RotateCcw, type LucideIcon } from 'lucide-react';
 import SafeRangeInput from '../shared/SafeRangeInput';
@@ -137,9 +138,11 @@ interface VisPlaygroundSettingsPanelProps {
     nebbiaTuning?: NebbiaTuning;
     machiTuning?: MachiTuning;
     metaphorTuning?: MetaphorTuning;
+    tuneTuning?: TuneTuning;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
+    onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
     lumiereTuning?: LumiereTuning;
     onLumiereTuningChange?: (patch: Partial<LumiereTuning>) => void;
     cappellaTuning: CappellaTuning;
@@ -423,9 +426,11 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         nebbiaTuning,
         machiTuning,
         metaphorTuning,
+        tuneTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
         onMetaphorTuningChange,
+        onTuneTuningChange,
         lumiereTuning,
         onLumiereTuningChange,
         monetPortraitImage,
@@ -810,9 +815,11 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                             nebbiaTuning,
                             machiTuning,
                             metaphorTuning,
+                            tuneTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
         onMetaphorTuningChange,
+        onTuneTuningChange,
         lumiereTuning,
                             onLumiereTuningChange,
                             monetPortraitImage,

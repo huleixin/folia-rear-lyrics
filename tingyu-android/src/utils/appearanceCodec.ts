@@ -17,6 +17,7 @@ import {
     type Theme,
 } from '../types';
 import { normalizeLumiereTuning } from './lumiereTuning';
+import { normalizeTuneTuning } from '../components/visualizer/tune/types';
 import { temperaPostProcessCompressionDefault } from '../services/temperaTuningDefaults';
 
 // src/utils/appearanceCodec.ts
@@ -536,6 +537,17 @@ const decompressLumiere = (o: any) => normalizeLumiereTuning(Object.fromEntries(
     Object.entries(LUMIERE_SHORT_KEYS).map(([key, short]) => [key, o?.[short]]),
 ));
 
+const compressTune = (t: any): any => ({
+    tc: t.character,
+    ts: t.scene,
+    tkc: t.keywordColors,
+});
+const decompressTune = (o: any) => normalizeTuneTuning({
+    character: o?.tc,
+    scene: o?.ts,
+    keywordColors: o?.tkc,
+});
+
 export const compressConfig = (config: any): string => {
     const minified: any = {};
     if (validIslandStyle(config.islandStyle)) minified.fcs = config.islandStyle;
@@ -598,6 +610,7 @@ export const compressConfig = (config: any): string => {
     if (config.sonnetTuning) minified.snt = compressSonnet(config.sonnetTuning);
     if (config.temperaTuning) minified.tmp = compressTempera(config.temperaTuning);
     if (config.lumiereTuning) minified.lmt = compressLumiere(config.lumiereTuning);
+    if (config.tuneTuning) minified.tnt = compressTune(config.tuneTuning);
     // Folium param values are already plain JSON keyed by scope; stored as-is.
     if (config.foliumParams) minified.fp = config.foliumParams;
     if (config.urlBackgroundList) minified.ubl = config.urlBackgroundList;
@@ -670,6 +683,7 @@ export const decompressConfig = (str: string): any => {
         || parsed.sfi !== undefined
         || parsed.pdt !== undefined
         || parsed.snt !== undefined
+        || parsed.tnt !== undefined
         || parsed.fst !== undefined
         // The now playing card's three keys. Listed like the rest so a hand-written JSON that only
         // carries the card is still recognised as the minified shape rather than falling through to
@@ -745,6 +759,7 @@ export const decompressConfig = (str: string): any => {
         if (parsed.snt) decompressed.sonnetTuning = decompressSonnet(parsed.snt);
         if (parsed.tmp) decompressed.temperaTuning = decompressTempera(parsed.tmp);
         if (parsed.lmt) decompressed.lumiereTuning = decompressLumiere(parsed.lmt);
+        if (parsed.tnt) decompressed.tuneTuning = decompressTune(parsed.tnt);
         if (parsed.fp) decompressed.foliumParams = parsed.fp;
         if (parsed.ubl) decompressed.urlBackgroundList = parsed.ubl;
         if (parsed.ubid) decompressed.urlBackgroundSelectedId = parsed.ubid;
@@ -776,7 +791,7 @@ export const decompressConfig = (str: string): any => {
             'subtitleFontFallbackFamilies', 'visualizerTunings', 'classicTuning',
             'cadenzaTuning', 'partitaTuning', 'fumeTuning', 'claddaghTuning', 'cappellaTuning',
             'tiltTuning', 'dioramaTuning', 'monetBackgroundTuning', 'nomandBackgroundTuning', 'latentBackgroundTuning', 'soraBackgroundTuning', 'monetTuning',
-            'pendoloTuning', 'sonnetTuning', 'temperaTuning', 'lumiereTuning', 'foliumParams',
+            'pendoloTuning', 'sonnetTuning', 'temperaTuning', 'lumiereTuning', 'tuneTuning', 'foliumParams',
             'urlBackgroundList', 'urlBackgroundSelectedId',
             'songThemeAutoSwitchEnabled', 'songThemeAutoGenerateEnabled', 'themeGenerationSource', 'followSystemTheme',
             'stageTrackPillMode', 'stageTrackPillTimeoutSec', 'stageTrackPillOnHome',

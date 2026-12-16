@@ -51,6 +51,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -1949,8 +1950,13 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 webOverlay = footerBlockedByWeb,
                 imeHidden = footerHiddenForIme,
             )
+            // Disable input on request as before. Until the panel owns the animation,
+            // keep the source nav at rest instead of starting a second exit and snapping back.
+            val holdIslandNav = pendingStageEntry && playerPanelOrigin != null && minimalPlayerEnabled() &&
+                !footerBlockedByWeb && !footerHiddenForIme &&
+                NativeFooterLayout.holdMiniSourceNav(phoneIsland, playerPresentation, browsingFooter, width)
             val navPresence = animateFloatAsState(
-                targetValue = if (navTarget) 1f else 0f,
+                targetValue = if (navTarget || holdIslandNav) 1f else 0f,
                 animationSpec = if (motionReduced || compactSettingsLayer || navTarget && stageExit.active) snap()
                     else if (destination=="settings") tween(TingYuMotion.MiuixNavProgrammaticMs,easing=TingYuMotion.MiuixNavProgrammaticEasing)
                     else if (navTarget) tween(
@@ -2735,7 +2741,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                             leftDp = rect.left,
                         ) else Modifier
                     )
-                    .graphicsLayer {
+                    .footerLayer(phoneIsland && id == "nav") {
                         if (id == "nav" && dockUnderlay) translationX = dockParentX()
                         val sp = stagePresenceState.value
                         if(id=="stage" && !nativeDetour)translationY=8f*density.density*(1f-sp)
@@ -3734,4 +3740,23 @@ private fun StageWebLayerSurface(
             BrandLaunchSurface(palette = palette, reduced = brandReduced)
         }
     }
+}
+
+// A fading graphicsLayer composites into a rectangle. Reserve room for the dock's
+// exterior shadow inside that layer, then undo the inset before measuring the bar.
+// Both origins, the scale pivot, the optical sampler and the touch bounds stay put.
+private fun Modifier.footerLayer(
+    floatingNav: Boolean,
+    transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit,
+): Modifier {
+    if (!floatingNav) return graphicsLayer(transform)
+    val outset = 32.dp
+    return layout { measurable, constraints ->
+        val edge = outset.roundToPx()
+        val extra = edge * 2
+        val layer = measurable.measure(constraints.offset(extra, extra))
+        layout(layer.width - extra, layer.height - extra) {
+            layer.place(-edge, -edge)
+        }
+    }.graphicsLayer(transform).padding(outset)
 }

@@ -464,7 +464,7 @@ public class FoliaNativePlugin extends Plugin {
     @PluginMethod
     public void setDisplayFrameRate(PluginCall call) {
         Integer requested = call.getInt("fps");
-        final float fps = requested == null || requested <= 0 ? 0f : Math.max(24f, Math.min(144f, requested));
+        final float fps = DisplayFrameRateBridgePolicy.effectiveWindowRefreshRate(requested);
         Activity activity = getActivity();
         if (activity == null) {
             call.reject("No activity");
@@ -475,19 +475,20 @@ public class FoliaNativePlugin extends Plugin {
                 WebView frameWebView = activity instanceof com.getcapacitor.BridgeActivity
                     ? ((com.getcapacitor.BridgeActivity) activity).getBridge().getWebView()
                     : null;
-                if (Build.VERSION.SDK_INT >= 36 && frameWebView != null) {
+                if (Build.VERSION.SDK_INT >= 36 && frameWebView != null
+                    && DisplayFrameRateBridgePolicy.shouldClearViewRequestedFrameRate(frameWebView.getRequestedFrameRate())) {
                     frameWebView.setRequestedFrameRate(fps);
                 }
                 WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
-                attributes.preferredRefreshRate = fps;
-                writeRefreshRateBounds(attributes, fps);
-                int modeId = displayModeIdFor(activity, fps);
-                if (modeId != 0 || fps <= 0f) {
-                    attributes.preferredDisplayModeId = modeId;
+                DisplayFrameRateBridgePolicy.ClearOutcome cleared =
+                    DisplayFrameRateBridgePolicy.clearLegacyWindowRefreshRate(attributes);
+                if (cleared.windowChanged) {
+                    activity.getWindow().setAttributes(attributes);
                 }
-                activity.getWindow().setAttributes(attributes);
                 JSObject result = new JSObject();
                 result.put("fps", fps);
+                result.put("cleared", true);
+                result.put("windowChanged", cleared.windowChanged);
                 result.put("viewReadback", requestedFrameRateOf(activity));
                 WindowManager.LayoutParams applied = activity.getWindow().getAttributes();
                 result.put("windowPreferred", applied.preferredRefreshRate);
@@ -501,46 +502,8 @@ public class FoliaNativePlugin extends Plugin {
         });
     }
 
-    private static void writeRefreshRateBounds(WindowManager.LayoutParams attributes, float fps) {
-        for (String name : new String[]{"preferredMinDisplayRefreshRate", "preferredMaxDisplayRefreshRate"}) {
-            try {
-                java.lang.reflect.Field field = WindowManager.LayoutParams.class.getDeclaredField(name);
-                field.setAccessible(true);
-                field.setFloat(attributes, fps);
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
     private static float readRefreshRateBound(WindowManager.LayoutParams attributes, String name) {
-        try {
-            java.lang.reflect.Field field = WindowManager.LayoutParams.class.getDeclaredField(name);
-            field.setAccessible(true);
-            return field.getFloat(attributes);
-        } catch (Throwable ignored) {
-            return 0f;
-        }
-    }
-
-    private static int displayModeIdFor(Activity activity, float fps) {
-        if (fps <= 0f) return 0;
-        try {
-            DisplayManager manager = (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
-            Display display = manager == null ? null : manager.getDisplay(Display.DEFAULT_DISPLAY);
-            if (display == null) return 0;
-            int bestId = 0;
-            float bestDelta = Float.MAX_VALUE;
-            for (Display.Mode mode : display.getSupportedModes()) {
-                float delta = Math.abs(mode.getRefreshRate() - fps);
-                if (delta < bestDelta) {
-                    bestDelta = delta;
-                    bestId = mode.getModeId();
-                }
-            }
-            return bestId;
-        } catch (Throwable ignored) {
-            return 0;
-        }
+        return DisplayFrameRateBridgePolicy.readFloatField(attributes, name);
     }
 
     private static float requestedFrameRateOf(Activity activity) {

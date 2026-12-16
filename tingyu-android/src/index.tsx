@@ -43,6 +43,7 @@ installFrameTimingDiagnostics(Capacitor.getPlatform() !== 'android');
 // observer or the rows it retains.
 // if (import.meta.env.DEV) installCoverSizeAudit();
 installGlobalVisualizerFrameRateLimiter();
+// 刷新率：启动只撤回历史版本按动画帧率档位留下的系统申请；显示帧率诊断仍保留。
 installAndroidDisplayFrameRate();
 installAndroidMainInsets();
 installAndroidPhoneFitPreference();

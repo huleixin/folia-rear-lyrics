@@ -27,6 +27,7 @@ describe('visualizer tuning registry', () => {
             'sonnet',
             'tempera',
             'tilt',
+            'tune',
         ]);
     });
 

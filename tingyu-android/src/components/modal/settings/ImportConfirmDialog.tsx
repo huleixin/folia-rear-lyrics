@@ -117,6 +117,7 @@ const TUNING_MODES: Record<string, string> = {
     sonnetTuning: 'sonnet',
     temperaTuning: 'tempera',
     lumiereTuning: 'lumiere',
+    tuneTuning: 'tune',
 };
 
 interface BoxTone {

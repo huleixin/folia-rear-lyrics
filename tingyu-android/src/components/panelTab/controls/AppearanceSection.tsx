@@ -20,6 +20,8 @@ import ThemeSourceRow from './ThemeSourceRow';
 import { BackgroundModeGlyph, VisualizerModeGlyph } from '../../visualizer/modeGlyphs';
 import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
+import { getShownScene } from '../../visualizer/tune/shownScene';
+import { characters, nextScene } from '../../visualizer/tune/types';
 
 // src/components/panelTab/controls/AppearanceSection.tsx
 // 外观区：歌词样式、背景、主题来源三件事放在一起。
@@ -75,6 +77,8 @@ const AppearanceSection: React.FC<AppearanceSectionProps> = ({
     const setLatentBackgroundTuning = useVisualizerSettingsStore(state => state.handleSetLatentBackgroundTuning);
     const soraBackgroundTuning = useVisualizerSettingsStore(state => state.soraBackgroundTuning);
     const setSoraBackgroundTuning = useVisualizerSettingsStore(state => state.handleSetSoraBackgroundTuning);
+    const tuneTuning = useVisualizerSettingsStore(state => state.tuneTuning);
+    const setTuneTuning = useVisualizerSettingsStore(state => state.handleSetTuneTuning);
 
     const visualizerOptions = useMemo(
         () => VISUALIZER_REGISTRY.map(entry => ({
@@ -160,6 +164,25 @@ const AppearanceSection: React.FC<AppearanceSectionProps> = ({
                     primaryColor={theme.primaryColor}
                     trailing={(
                         <>
+                            {visualizerMode === 'tune' && (
+                                <>
+                                    <QuickControlChip
+                                        isDaylight={isDaylight}
+                                        title={t('options.tuneCharacter')}
+                                        label={t(`options.tuneName_${tuneTuning.character}`)}
+                                        onClick={() => {
+                                            const index = characters.indexOf(tuneTuning.character);
+                                            setTuneTuning({ character: characters[(index + 1) % characters.length] });
+                                        }}
+                                    />
+                                    <QuickControlChip
+                                        isDaylight={isDaylight}
+                                        title={`${t('options.tuneSceneNext')}: ${t(`options.tuneScene_${tuneTuning.scene}`)}`}
+                                        label={t(`options.tuneScene_${tuneTuning.scene}`)}
+                                        onClick={() => setTuneTuning({ scene: nextScene(tuneTuning.scene, getShownScene()) })}
+                                    />
+                                </>
+                            )}
                             <QuickControlChip
                                 isDaylight={isDaylight}
                                 label={t(`animation.${theme.animationIntensity}`)}

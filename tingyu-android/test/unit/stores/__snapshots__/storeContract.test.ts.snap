@@ -175,6 +175,7 @@ exports[`store contract > keeps every localStorage key the stores read or write 
   "tingyu_minimal_player_page",
   "tingyu_playback_strict_media3_v1",
   "tingyu_player_view_mode",
+  "tune_tuning",
   "url_background_list",
   "url_background_selected_id",
   "video_layer_enabled",

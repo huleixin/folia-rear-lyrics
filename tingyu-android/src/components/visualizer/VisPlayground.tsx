@@ -3,6 +3,7 @@ import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsSt
 import { DEFAULT_NEBBIA_TUNING, type NebbiaTuning } from './nebbia/types';
 import { DEFAULT_MACHI_TUNING, type MachiTuning } from './machi/types';
 import { DEFAULT_METAPHOR_TUNING, type MetaphorTuning } from './metaphor/types';
+import { DEFAULT_TUNE_TUNING, type TuneTuning } from './tune/types';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, useMotionValue } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Palette, Loader2, Pause, Play, Search, Sparkles, Upload, X } from 'lucide-react';
@@ -108,12 +109,15 @@ interface VisPlaygroundProps {
     nebbiaTuning?: NebbiaTuning;
     machiTuning?: MachiTuning;
     metaphorTuning?: MetaphorTuning;
+    tuneTuning?: TuneTuning;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
+    onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
     onResetNebbiaTuning?: () => void;
     onResetMachiTuning?: () => void;
     onResetMetaphorTuning?: () => void;
+    onResetTuneTuning?: () => void;
     cappellaCustomEmojiImages?: CappellaEmojiImage[];
     cappellaCustomAvatarImages?: CappellaAvatarImage[];
     monetPortraitImage?: MonetPortraitImage | null;
@@ -354,12 +358,15 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     nebbiaTuning: controlledNebbiaTuning,
     machiTuning: controlledMachiTuning,
     metaphorTuning: controlledMetaphorTuning,
+    tuneTuning: controlledTuneTuning,
     onNebbiaTuningChange: controlledNebbiaChange,
     onMachiTuningChange: controlledMachiChange,
     onMetaphorTuningChange: controlledMetaphorChange,
+    onTuneTuningChange: controlledTuneChange,
     onResetNebbiaTuning,
     onResetMachiTuning,
     onResetMetaphorTuning,
+    onResetTuneTuning,
     cappellaCustomEmojiImages = [],
     cappellaCustomAvatarImages = [],
     monetPortraitImage = null,
@@ -501,15 +508,19 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     const storedNebbiaTuning = useVisualizerSettingsStore(state => state.nebbiaTuning);
     const storedMachiTuning = useVisualizerSettingsStore(state => state.machiTuning);
     const storedMetaphorTuning = useVisualizerSettingsStore(state => state.metaphorTuning);
+    const storedTuneTuning = useVisualizerSettingsStore(state => state.tuneTuning);
     const nebbiaTuning = controlledNebbiaTuning ?? (rearScope ? DEFAULT_NEBBIA_TUNING : storedNebbiaTuning);
     const machiTuning = controlledMachiTuning ?? (rearScope ? DEFAULT_MACHI_TUNING : storedMachiTuning);
     const metaphorTuning = controlledMetaphorTuning ?? (rearScope ? DEFAULT_METAPHOR_TUNING : storedMetaphorTuning);
+    const tuneTuning = controlledTuneTuning ?? (rearScope ? DEFAULT_TUNE_TUNING : storedTuneTuning);
     const onNebbiaTuningChange = (patch: Partial<NebbiaTuning>) => { if(controlledNebbiaChange)controlledNebbiaChange(patch);else if (!rearScope) useVisualizerSettingsStore.getState().handleSetNebbiaTuning(patch); };
     const onMachiTuningChange = (patch: Partial<MachiTuning>) => { if(controlledMachiChange)controlledMachiChange(patch);else if (!rearScope) useVisualizerSettingsStore.getState().handleSetMachiTuning(patch); };
     const onMetaphorTuningChange = (patch: Partial<MetaphorTuning>) => { if(controlledMetaphorChange)controlledMetaphorChange(patch);else if (!rearScope) useVisualizerSettingsStore.getState().handleSetMetaphorTuning(patch); };
+    const onTuneTuningChange = (patch: Partial<TuneTuning>) => { if(controlledTuneChange)controlledTuneChange(patch);else if (!rearScope) useVisualizerSettingsStore.getState().handleSetTuneTuning(patch); };
     const [draftNebbiaTuning, setDraftNebbiaTuning] = useState(nebbiaTuning);
     const [draftMachiTuning, setDraftMachiTuning] = useState(machiTuning);
     const [draftMetaphorTuning, setDraftMetaphorTuning] = useState(metaphorTuning);
+    const [draftTuneTuning, setDraftTuneTuning] = useState(tuneTuning);
     const [draftLumiereTuning, setDraftLumiereTuning] = useState<LumiereTuning>(lumiereTuning);
     const [activeEditSection, setActiveEditSection] = useState<VisPlaygroundEditSection>(initialEditSection);
     const fontListRef = React.useRef<HTMLDivElement>(null);
@@ -630,7 +641,8 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         nebbia: draftNebbiaTuning,
         machi: draftMachiTuning,
         metaphor: draftMetaphorTuning,
-    }), [cadenzaTuning, cappellaTuning, draftClassicTuning, draftDioramaTuning, draftLumiereTuning, draftNebbiaTuning, draftMachiTuning, draftMetaphorTuning, draftMonetTuning, draftPendoloTuning, draftSonnetTuning, draftTiltTuning, previewTemperaTuning, resolvedCladdaghTuning, resolvedFumeTuning, resolvedPartitaTuning]);
+        tune: draftTuneTuning,
+    }), [cadenzaTuning, cappellaTuning, draftClassicTuning, draftDioramaTuning, draftLumiereTuning, draftNebbiaTuning, draftMachiTuning, draftMetaphorTuning, draftMonetTuning, draftPendoloTuning, draftSonnetTuning, draftTiltTuning, draftTuneTuning, previewTemperaTuning, resolvedCladdaghTuning, resolvedFumeTuning, resolvedPartitaTuning]);
     const currentFontLabel = customFontLabel || customFontFamily || t('options.customFont');
     const fontStyleOptions: PresetOption<Theme['fontStyle'] | 'custom'>[] = useMemo(() => ([
         ...builtinFontOptions,
@@ -683,6 +695,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     useEffect(() => { setDraftNebbiaTuning(nebbiaTuning); }, [nebbiaTuning]);
     useEffect(() => { setDraftMachiTuning(machiTuning); }, [machiTuning]);
     useEffect(() => { setDraftMetaphorTuning(metaphorTuning); }, [metaphorTuning]);
+    useEffect(() => { setDraftTuneTuning(tuneTuning); }, [tuneTuning]);
     useEffect(() => { setDraftLumiereTuning(lumiereTuning); }, [lumiereTuning]);
     useEffect(() => { setActiveEditSection(initialEditSection); }, [initialEditSection]);
 
@@ -748,9 +761,11 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
             resetNebbiaTuning: () => { if(onResetNebbiaTuning)onResetNebbiaTuning();else if (!rearScope) useVisualizerSettingsStore.getState().handleResetNebbiaTuning(); },
             resetMachiTuning: () => { if(onResetMachiTuning)onResetMachiTuning();else if (!rearScope) useVisualizerSettingsStore.getState().handleResetMachiTuning(); },
             resetMetaphorTuning: () => { if(onResetMetaphorTuning)onResetMetaphorTuning();else if (!rearScope) useVisualizerSettingsStore.getState().handleResetMetaphorTuning(); },
+            resetTuneTuning: () => { if(onResetTuneTuning)onResetTuneTuning();else if (!rearScope) useVisualizerSettingsStore.getState().handleResetTuneTuning(); },
             setDraftNebbiaTuning,
             setDraftMachiTuning,
             setDraftMetaphorTuning,
+            setDraftTuneTuning,
             resetLumiereTuning: onResetLumiereTuning,
             setDraftFumeTuning,
             setDraftCladdaghTuning,
@@ -1147,6 +1162,14 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
             pendingCommitRef.current = () => onMetaphorTuningChange?.(patch);
         }
     };
+    const handleTuneTuningDraft = (patch: Partial<TuneTuning>) => {
+        setDraftTuneTuning(prev => ({ ...prev, ...patch }));
+        if (!isDraggingSlider.current) {
+            onTuneTuningChange?.(patch);
+        } else {
+            pendingCommitRef.current = () => onTuneTuningChange?.(patch);
+        }
+    };
 
     const handleResetSubtitleSettings = () => {
         setDraftSubtitleOverlayOpacity(0.6);
@@ -1439,9 +1462,11 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                         nebbiaTuning={draftNebbiaTuning}
                         machiTuning={draftMachiTuning}
                         metaphorTuning={draftMetaphorTuning}
+                        tuneTuning={draftTuneTuning}
                         onNebbiaTuningChange={handleNebbiaTuningDraft}
                         onMachiTuningChange={handleMachiTuningDraft}
                         onMetaphorTuningChange={handleMetaphorTuningDraft}
+                        onTuneTuningChange={handleTuneTuningDraft}
                         lumiereTuning={draftLumiereTuning}
                         onLumiereTuningChange={handleLumiereTuningDraft}
                         onResetMonetTuning={onResetMonetTuning}

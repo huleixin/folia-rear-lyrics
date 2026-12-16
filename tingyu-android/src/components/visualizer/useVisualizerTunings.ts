@@ -25,4 +25,5 @@ export const useVisualizerTunings = () => useVisualizerSettingsStore(useShallow(
     nebbia: state.nebbiaTuning,
     machi: state.machiTuning,
     metaphor: state.metaphorTuning,
+    tune: state.tuneTuning,
 })));

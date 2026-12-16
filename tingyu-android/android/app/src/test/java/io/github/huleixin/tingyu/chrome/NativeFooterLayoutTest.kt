@@ -308,6 +308,20 @@ class NativeFooterLayoutTest {
         assertEquals(56f,chromeFooterRect("nav",780f,390f,0f,0f,2f,sideInsetDp=48f).left,0f)
     }
 
+    @Test fun pendingMiniKeepsOnlyTheVisibleSourceNavPaintedAndNeverEnablesNavigation() {
+        for (route in listOf("home", "collection", "search")) {
+            val source = NativeFooterRoute(route)
+            assertFalse(NativeFooterLayout.targetVisible("nav", route, pendingStageEntry = true))
+            assertTrue(NativeFooterLayout.holdMiniSourceNav(true, "minimal", source, 360f))
+            assertFalse(NativeFooterLayout.holdMiniSourceNav(true, "stage", source, 360f))
+            assertFalse(NativeFooterLayout.holdMiniSourceNav(false, "minimal", source, 360f))
+        }
+        for (detail in listOf(NativeFooterRoute("collection", detail = true),
+            NativeFooterRoute("collection", artist = true))) {
+            assertFalse(NativeFooterLayout.holdMiniSourceNav(true, "minimal", detail, 360f))
+        }
+    }
+
     @Test fun islandRequiresAnAcceptedTrackNotAPlaybackClock() {
         for (key in listOf("", "local:1", "local:1", "online:qq:2", "stage:3", " ")) {
             val eligible = NativeFooterLayout.islandMiniEligible(true,key)
