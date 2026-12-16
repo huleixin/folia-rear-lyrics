@@ -100,6 +100,7 @@ const FIELD_GROUPS: Record<string, ImportGroup> = {
     sonnetTuning: 'visualizer',
     temperaTuning: 'visualizer',
     lumiereTuning: 'visualizer',
+    tuneTuning: 'visualizer',
 
     lyricsFontStyle: 'fonts',
     lyricsFontScale: 'fonts',
@@ -182,6 +183,7 @@ const TRUTHY_GUARDED_FIELDS = new Set([
     'sonnetTuning',
     'temperaTuning',
     'lumiereTuning',
+    'tuneTuning',
     'monetBackgroundTuning',
     'nomandBackgroundTuning',
     'latentBackgroundTuning',
@@ -210,6 +212,7 @@ const BUNDLED_TUNING_FIELDS = new Set([
     'sonnetTuning',
     'temperaTuning',
     'lumiereTuning',
+    'tuneTuning',
 ]);
 
 // Structural compare over the plain JSON the codec emits — enough for tunings and font arrays, and

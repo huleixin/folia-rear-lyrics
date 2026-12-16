@@ -11,7 +11,8 @@ import { setStageRenderSettings } from '../utils/stageQualityRuntime';
 import { normalizeRandomVisualizerModes, readRandomVisualizerModes, RANDOM_VISUALIZER_POOL_STORAGE_KEY } from '../utils/randomVisualizerModes';
 import { normalizeHanabiTuning } from '../components/visualizer/hanabi/hanabiTuning';
 import { DEFAULT_HANABI_TUNING, type HanabiTuning } from '../components/visualizer/hanabi/types';
-import { readStoredHanabiTuning } from './visualizerSettingsPersistence';
+import { readStoredHanabiTuning, readStoredTuneTuning } from './visualizerSettingsPersistence';
+import { DEFAULT_TUNE_TUNING, normalizeTuneTuning, type TuneTuning } from '../components/visualizer/tune/types';
 // src/stores/useVisualizerSettingsStore.ts
 // Visualizer and background settings: the active mode, the background mode and URL background
 // list, opacity/frame-rate, and the fifteen per-mode tuning objects.
@@ -82,6 +83,9 @@ export type VisualizerSettingsState = {
     metaphorTuning: MetaphorTuning;
     handleSetMetaphorTuning: (patch: Partial<MetaphorTuning>) => void;
     handleResetMetaphorTuning: () => void;
+    tuneTuning: TuneTuning;
+    handleSetTuneTuning: (patch: Partial<TuneTuning>) => void;
+    handleResetTuneTuning: () => void;
     handleToggleDisableVisualizerVignette: (disable: boolean) => void;
     handleToggleDisableVisualizerGeometricBackground: (disable: boolean) => void;
     handleSetBackgroundOpacity: (opacity: number) => void;
@@ -223,6 +227,18 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         if (typeof localStorage !== 'undefined') localStorage.setItem('metaphor_tuning', JSON.stringify(next));
         set({ metaphorTuning: next });
         setStatusMessage({ type: 'info', text: i18n.t('notifications.metaphorReset') });
+    },
+    tuneTuning: readStoredTuneTuning(),
+    handleSetTuneTuning: patch => {
+        const next = normalizeTuneTuning({ ...get().tuneTuning, ...patch });
+        if (typeof localStorage !== 'undefined') localStorage.setItem('tune_tuning', JSON.stringify(next));
+        set({ tuneTuning: next });
+    },
+    handleResetTuneTuning: () => {
+        const next = normalizeTuneTuning(DEFAULT_TUNE_TUNING);
+        if (typeof localStorage !== 'undefined') localStorage.setItem('tune_tuning', JSON.stringify(next));
+        set({ tuneTuning: next });
+        setStatusMessage({ type: 'info', text: i18n.t('notifications.tuneReset') });
     },
     hanabiTuning: readStoredHanabiTuning(),
     handleSetHanabiTuning: patch => {
@@ -1036,6 +1052,8 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     handleResetMachiTuning: state.handleResetMachiTuning,
     handleResetMetaphorTuning: state.handleResetMetaphorTuning,
     handleResetHanabiTuning: state.handleResetHanabiTuning,
+    handleSetTuneTuning: state.handleSetTuneTuning,
+    handleResetTuneTuning: state.handleResetTuneTuning,
     handleSetMonetBackgroundTuning: state.handleSetMonetBackgroundTuning,
     handleSetMonetTuning: state.handleSetMonetTuning,
     handleSetNomandBackgroundTuning: state.handleSetNomandBackgroundTuning,
@@ -1064,6 +1082,7 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     nebbiaTuning: state.nebbiaTuning,
     machiTuning: state.machiTuning,
     metaphorTuning: state.metaphorTuning,
+    tuneTuning: state.tuneTuning,
     monetBackgroundTuning: state.monetBackgroundTuning,
     monetTuning: state.monetTuning,
     nomandBackgroundTuning: state.nomandBackgroundTuning,

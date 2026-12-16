@@ -131,6 +131,16 @@ const VISUALIZER_MODE_GLYPHS: Record<string, React.ReactNode> = {
             <path d="M6 19h12" />
         </>
     ),
+    // 调谐：上面一行飘过的歌词，下面一个小角色站在地平线上
+    tune: (
+        <>
+            <path d="M4 6h9" />
+            <path d="M15.5 6h4.5" opacity="0.5" />
+            <path d="M9.5 11.5h5v4h-5z" />
+            <path d="M10.5 15.5v3M13.5 15.5v3" />
+            <path d="M3 18.5h4M17 18.5h4" opacity="0.5" />
+        </>
+    ),
 };
 
 const BACKGROUND_MODE_GLYPHS: Record<string, React.ReactNode> = {

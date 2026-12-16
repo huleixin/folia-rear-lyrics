@@ -2,6 +2,7 @@ import type { NebbiaTuning } from './nebbia/types';
 import type { MachiTuning } from './machi/types';
 import type { MetaphorTuning } from './metaphor/types';
 import type { HanabiTuning } from './hanabi/types';
+import type { TuneTuning } from './tune/types';
 import React from 'react';
 import { type MotionValue } from 'framer-motion';
 import {
@@ -34,7 +35,7 @@ import type { RearRect } from '../../utils/rearCameraSafeArea';
 
 // src/components/visualizer/definition.ts
 // Shared contracts for discoverable visualizer modes.
-export type VisualizerTuningKind = 'none' | 'classic' | 'cadenza' | 'partita' | 'fume' | 'claddagh' | 'cappella' | 'tilt' | 'monet' | 'diorama' | 'pendolo' | 'sonnet' | 'tempera' | 'lumiere' | 'hanabi' | 'nebbia' | 'machi' | 'metaphor';
+export type VisualizerTuningKind = 'none' | 'classic' | 'cadenza' | 'partita' | 'fume' | 'claddagh' | 'cappella' | 'tilt' | 'monet' | 'diorama' | 'pendolo' | 'sonnet' | 'tempera' | 'lumiere' | 'hanabi' | 'nebbia' | 'machi' | 'metaphor' | 'tune';
 
 export interface VisualizerSharedProps {
     currentTime: MotionValue<number>;
@@ -108,11 +109,13 @@ export interface VisualizerSharedProps {
     nebbiaTuning?: NebbiaTuning;
     machiTuning?: MachiTuning;
     metaphorTuning?: MetaphorTuning;
+    tuneTuning?: TuneTuning;
     onLumiereTuningChange?: (patch: Partial<LumiereTuning>) => void;
     onHanabiTuningChange?: (patch: Partial<HanabiTuning>) => void;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
+    onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
 }
 
 export interface VisualizerSettingsPanelProps {
@@ -164,11 +167,13 @@ export interface VisualizerSettingsPanelProps {
     nebbiaTuning?: NebbiaTuning;
     machiTuning?: MachiTuning;
     metaphorTuning?: MetaphorTuning;
+    tuneTuning?: TuneTuning;
     onLumiereTuningChange?: (patch: Partial<LumiereTuning>) => void;
     onHanabiTuningChange?: (patch: Partial<HanabiTuning>) => void;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
+    onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
     /** Mark slider drag start so onChange only updates draft. */
     onSliderPointerDown?: () => void;
     /** Commit draft values to persistent store on slider release. */
@@ -192,6 +197,7 @@ export interface VisualizerSettingsResetProps {
     resetNebbiaTuning?: () => void;
     resetMachiTuning?: () => void;
     resetMetaphorTuning?: () => void;
+    resetTuneTuning?: () => void;
     setDraftFumeTuning?: (tuning: FumeTuning) => void;
     setDraftCladdaghTuning?: (tuning: CladdaghTuning) => void;
     setDraftPendoloTuning?: (tuning: PendoloTuning) => void;
@@ -202,6 +208,7 @@ export interface VisualizerSettingsResetProps {
     setDraftNebbiaTuning?: (tuning: NebbiaTuning) => void;
     setDraftMachiTuning?: (tuning: MachiTuning) => void;
     setDraftMetaphorTuning?: (tuning: MetaphorTuning) => void;
+    setDraftTuneTuning?: (tuning: TuneTuning) => void;
 }
 
 export interface VisualizerRegistryEntry {

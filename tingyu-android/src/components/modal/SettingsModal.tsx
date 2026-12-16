@@ -380,6 +380,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         handleResetTemperaTuning: onResetTemperaTuning,
         handleSetLumiereTuning: onLumiereTuningChange,
         handleResetLumiereTuning: onResetLumiereTuning,
+        tuneTuning,
         handleUploadMonetBackgroundImage: onUploadMonetBackgroundImage,
         handleClearMonetBackgroundImage: onClearMonetBackgroundImage,
         handleUploadMonetPortraitImage: onUploadMonetPortraitImage,
@@ -2542,6 +2543,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                             sonnet: sonnetTuning,
                             tempera: temperaTuning,
                             lumiere: lumiereTuning,
+                            tune: tuneTuning,
                         }}
                         staticMode={staticMode}
                         visualizerOpacity={visualizerOpacity}
