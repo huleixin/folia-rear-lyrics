@@ -277,6 +277,7 @@ const readDisplayFrameRateLines = async (): Promise<string[]> => {
     const journal = await readAndroidDisplayFrameRateJournal();
     const request = readLastDisplayFrameRateRequest();
     const hz = (value: number | undefined) => (typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}Hz` : 'n/a');
+    const requestAction = request?.cleared ? 'clear' : 'request';
     return [
         `  setting: ${setting} limiter: ${limiter}`,
         info
@@ -295,7 +296,7 @@ const readDisplayFrameRateLines = async (): Promise<string[]> => {
                 + ` points=${sample.samples.length} values=${sample.samples.map(value => value.toFixed(0)).join(',')}`
             : '  sampled: (unavailable)',
         request
-            ? `  request: requested=${request.fps}Hz ok=${request.ok ? 'yes' : 'no'}`
+            ? `  request: action=${requestAction} requested=${request.fps}Hz ok=${request.ok ? 'yes' : 'no'}`
                 + `${request.viewReadback === undefined ? '' : ` view-readback=${request.viewReadback.toFixed(1)}Hz`}`
                 + `${request.windowPreferred === undefined ? '' : ` window=${request.windowPreferred.toFixed(1)}Hz`}`
                 + `${request.windowMin === undefined ? '' : ` min=${request.windowMin.toFixed(1)}Hz`}`
