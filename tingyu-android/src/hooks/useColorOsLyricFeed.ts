@@ -93,6 +93,11 @@ export const useColorOsLyricFeed = ({
 
     const active = enabled && supported;
     const songKey = song ? getPlaybackSongKey(song) : null;
+    // Native lyric pages use this offset on every Android device, not just ColorOS.
+    React.useEffect(() => {
+        if (!enabled || !songKey) return;
+        void setLyricOffset(songKey, timelineOffsetMs);
+    }, [enabled, songKey, timelineOffsetMs]);
     const hasLines = Boolean(lyrics?.lines?.length);
     // 本地歌的纯文本歌词没有时间轴：只在 WebView 歌词页静态展示，不给灵动岛/背屏
     // 发一条「全部堆在 00:00」的假同步 LRC。在线歌的既有行为完全不变。
@@ -136,12 +141,9 @@ export const useColorOsLyricFeed = ({
 
     React.useEffect(() => {
         if (!active) return;
-        // 偏移同步（正 = 延后）：偏移的权威值在 JS，原生镜像持久化后在交付点
-        // （metadata attach / 背屏行构建）应用恰好一次。effect 的依赖里有 songKey
-        // 与 timelineOffsetMs，换歌与用户调整都会重新同步。
-        void setLyricOffset(songKey, timelineOffsetMs);
         // 没有在播的歌：整条通道作废（停止播放）。
         if (!songKey) {
+            void setLyricOffset(null, timelineOffsetMs);
             publishedKeyRef.current = null;
             void clearColorOsLyricInfo();
             return;

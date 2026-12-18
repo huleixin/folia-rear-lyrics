@@ -12,14 +12,16 @@ import { getPlaybackSongKey } from '@/utils/appPlaybackGuards';
 const bridge=vi.hoisted(()=>({
     publish:vi.fn(async(_lyricInfo:string,_hasTranslation:boolean,_songKey?:string)=>true),
     clear:vi.fn(async(_options?:{songKey?:string|null})=>{}),
+    support:vi.fn(async()=>({supported:true,colorOsMajor:0,detail:'test'})),
+    offset:vi.fn(async(_songKey:string|null,_offsetMs:number)=>{}),
 }));
 vi.mock('@/platform/runtime',()=>({isCapacitorAndroid:()=>true}));
 vi.mock('@/platform/foliaColorOsLyrics',()=>({
-    getColorOsLyricsSupport:async()=>({supported:true,colorOsMajor:0,detail:'test'}),
+    getColorOsLyricsSupport:bridge.support,
     publishColorOsLyricInfo:bridge.publish,
     clearColorOsLyricInfo:bridge.clear,
     setLyricVariantRule:vi.fn(async()=>{}),
-    setLyricOffset:vi.fn(async()=>{}),
+    setLyricOffset:bridge.offset,
 }));
 
 // C2：原生后台换歌时来问「这一首的词呢」。回答这条问题需要的三层依赖都在下面，
@@ -175,4 +177,23 @@ it('keeps answering native requests while the UI track itself has no lyrics',asy
         expect(call).toBeTruthy();
         expect(String(call![0])).toContain('缓存里的第二首');
     }finally{await act(()=>root.unmount());usePlaybackStore.setState(old);persisted.clear();}
+});
+
+it('sends same-song calibration on Android without a ColorOS island',async()=>{
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
+    const root=createRoot(document.createElement('div')), current=song(123);
+    bridge.support.mockResolvedValueOnce({supported:false,colorOsMajor:0,detail:'test'});
+    bridge.offset.mockClear();
+    bridge.publish.mockClear();
+    const Probe=({offset}:{offset:number})=>{
+        useColorOsLyricFeed({lyrics:null,song:current,timelineOffsetMs:offset});
+        return null;
+    };
+    try{
+        for(const offset of [0,60_000,-4_000,0]){
+            await act(async()=>{root.render(h(Probe,{offset}));});
+        }
+        expect(bridge.offset.mock.calls).toEqual([0,60_000,-4_000,0].map(offset=>[getPlaybackSongKey(current),offset]));
+        expect(bridge.publish).not.toHaveBeenCalled();
+    }finally{await act(()=>root.unmount());}
 });

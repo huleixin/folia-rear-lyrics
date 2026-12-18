@@ -133,7 +133,8 @@ public final class RearNativeLyricLines {
         } catch (Throwable ignored) {
             // 版本读不到就退化成「只按桥的版本」，不影响正确性（最坏多构建一次）。
         }
-        return songKey + "|" + bridgeRevision + "|" + unifiedRevision + "|" + renderRevision;
+        return songKey + "|" + bridgeRevision + "|" + unifiedRevision + "|" + renderRevision
+            + "|" + io.github.huleixin.tingyu.playback.LyricTimelineOffset.forSong(songKey);
     }
 
     /**
@@ -200,7 +201,8 @@ public final class RearNativeLyricLines {
             io.github.huleixin.tingyu.playback.LyricDelivery.decide(bridgeTimeline, unifiedTimeline,
                 nativeTimeline, bridgeNone || nativeNone);
         if (decision.ready()) {
-            if (nativeTimeline) return rowsFromNative(cached.json, songKey);
+            if (nativeTimeline) return rowsFromNative(
+                io.github.huleixin.tingyu.playback.LyricTimelineOffset.bake(cached.json, songKey), songKey);
             return null;   // READY 但上面两个来源的行结构没解析出来：让下一次重试再试
         }
         if (decision.state == io.github.huleixin.tingyu.playback.LyricDelivery.State.NONE) {

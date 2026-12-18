@@ -660,6 +660,17 @@ class MinimalPlayerRuntime private constructor(private val appContext: Context) 
         }
     }
 
+    /** An offset edit changes delivered rows even if the raw lyric record was not rewritten. */
+    fun onLyricOffsetChanged(songKey: String?) {
+        main.post {
+            if (!started) return@post
+            val current = _state.value.playback
+            if (songKey.isNullOrEmpty() || songKey == current.track.key) {
+                requestLyrics(current.track.key, current.epoch, force = false)
+            }
+        }
+    }
+
     /** 从后台回到前台、或页面重建时用：重新读一次权威，不改变任何播放状态。 */
     fun refreshNow() {
         requestLyrics(_state.value.playback.track.key, _state.value.playback.epoch, force = true)
