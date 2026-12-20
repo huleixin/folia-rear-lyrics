@@ -62,7 +62,7 @@
 
 ## 与 Folia 的关系
 
-听屿是基于 [Folia](https://github.com/chthollyphile/folia-major)（作者 chthollyphile 及贡献者）与 Android 移植版 [folia-android](https://github.com/whycfawa/folia-android) 的独立衍生项目，非 Folia 官方发布。歌词舞台等核心视觉源自 Folia；背屏歌词、移动端资料库与播放体验、反馈诊断等为听屿的持续开发。感谢原作者与所有贡献者。
+听屿是基于 [Folia](https://github.com/chthollyphile/folia-major)（作者 chthollyphile 及贡献者）与 Android 移植版 [folia-android](https://github.com/whycfawa/folia-android) 的独立衍生项目，非 Folia 官方发布。歌词舞台等核心视觉源自 Folia；背屏歌词、移动端资料库与播放体验、反馈诊断等为听屿的持续开发。感谢原作者与所有贡献者。也感谢 [@Kirito-Jun](https://github.com/Kirito-Jun) 为底栏样式探索提供的实现与修复参考（液态玻璃 / HyperOS / HarmonyOS 三套底栏，见 PR #4）。
 
 主工程位于 [`tingyu-android/`](tingyu-android/)。
 
