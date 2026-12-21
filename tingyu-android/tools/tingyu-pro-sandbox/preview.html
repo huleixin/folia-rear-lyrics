@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>听屿 Pro · 隔离预览</title>
+<style>
+:root{color-scheme:light dark;--canvas:#eef3f8;--surface:#fbfdff;--ink:#121e2a;--sub:#526579;--line:#d7e1ed;--accent:#146197;--select:#e8f4ff;--negative:#ad3b45;--warn:#704817;--warnBg:#fff1d8;font:16px system-ui,-apple-system,"Microsoft Yahei",sans-serif}
+@media(prefers-color-scheme:dark){:root{--canvas:#11191f;--surface:#19242d;--ink:#ebf3fb;--sub:#aec1d3;--line:#33434f;--accent:#8bceff;--select:#213c4f;--negative:#ffa7ad;--warn:#ffe1a5;--warnBg:#3f3022}}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);line-height:1.45}main{max-width:40rem;margin:auto;padding:1.45rem clamp(1rem,4vw,2rem) 3rem}
+header{margin-bottom:1.25rem;display:flex;gap:1rem;align-items:center;justify-content:space-between}header p{margin:.2rem 0 0}
+.eyebrow{font-weight:650;color:var(--accent);font-size:.83rem;letter-spacing:.055em}h1{font-size:1.75rem;letter-spacing:-.045em;margin:.25rem 0 0}h2{font-size:1.1rem;margin:0}h3{font-size:.97rem;margin:0}
+.notice{background:var(--warnBg);color:var(--warn);padding:.7rem 1rem;border-radius:.85rem;margin:.8rem 0 1rem;font-size:.875rem}
+.panel{padding:1.1rem 1.15rem;background:var(--surface);border:1px solid var(--line);border-radius:1.1rem;margin:0 0 1rem}.hero{border-top:3px solid var(--accent)}
+.hero-top,.row,.actions,.section-title{display:flex;align-items:center;gap:.6rem;justify-content:space-between}.hero-top strong{font-size:1.25rem}
+.muted,small{color:var(--sub);font-size:.84rem}p{margin:.45rem 0 .7rem}.source-list{list-style:none;margin:.35rem 0;padding:0}.source-list li{padding:.6rem 0;border-top:1px solid var(--line)}
+.plans{border:0;margin:.75rem 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.plan{display:block;position:relative;cursor:pointer}
+.plan input{position:absolute;width:1px;height:1px;opacity:0}.plan span{display:block;padding:.65rem .45rem;min-height:5rem;text-align:center;border:1px solid var(--line);border-radius:.8rem}
+.plan input:checked+span{border:2px solid var(--accent);padding:calc(.65rem - 1px) calc(.45rem - 1px);background:var(--select)}.plan input:focus-visible+span,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.plan strong{display:block;white-space:nowrap;font-size:clamp(.95rem,3vw,1.25rem)}.plan small{display:block;font-size:.75rem}
+button,input{font:inherit}button{background:var(--select);border:1px solid var(--line);color:var(--accent);border-radius:.7rem;padding:.46rem .8rem;min-height:2.75rem;font-weight:650;cursor:pointer}button:disabled{opacity:.62;cursor:not-allowed}input[type=password],input[type=text],select{width:100%;font:inherit;color:var(--ink);background:var(--canvas);border:1px solid var(--line);border-radius:.625rem;min-height:2.75rem;padding:.5rem .7rem}
+label.field{display:block;margin:.7rem 0 .45rem;font-size:.9rem}.inline{display:grid;grid-template-columns:1fr auto;gap:.6rem}details{margin-top:.7rem}summary{padding:.25rem 0;cursor:pointer;color:var(--accent);font-size:.9rem;font-weight:650}
+#status{min-height:1.45em;margin:.2rem 0 .65rem}#status[data-tone=error]{color:var(--negative)}.small-gap{margin-top:.6rem}.standalone-codes{margin-top:.7rem;overflow-wrap:anywhere}.tag{white-space:nowrap;border-radius:999px;background:var(--select);padding:.22rem .5rem;font-size:.8rem;color:var(--accent)}
+[hidden]{display:none!important}.inline select:disabled{opacity:.65}@media(max-width:350px){main{padding-inline:.7rem}.panel{padding-inline:.85rem}.inline{grid-template-columns:1fr}}
+</style>
+<script type="module" src="/preview.mjs"></script>
+</head><body><main>
+<header><div><div class="eyebrow">听屿 Android · 隔离演练</div><h1>权益与兑换</h1></div><button id="logout" type="button" hidden>退出测试</button></header>
+<div class="notice"><strong>内测预览，暂未开售。</strong> 不接收真实凭据或卡密，也不会付款、发正式卡、占用 AI 次数或改动车机权益。</div>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="sign-in" class="panel"><h2>验证测试人员身份</h2><p class="muted">使用本地沙箱启动时配置的测试访问口令。不要使用正式账号或正式平台口令。</p>
+<form id="sign-in-form"><label for="tester-key" class="field">沙箱测试口令</label><div class="inline"><input id="tester-key" type="password" required autocomplete="off" maxlength="256"><button type="submit">进入预览</button></div></form></section>
+<div id="experience" hidden>
+<section class="panel hero" aria-labelledby="plan-title">
+<div class="hero-top"><strong id="plan-title">听屿 Pro</strong><span id="membership" class="tag">读取中</span></div>
+<p id="summary" class="muted"></p>
+<details><summary>权益详情与历史来源</summary><ul id="capabilities" class="source-list"></ul><ul id="sources" class="source-list"></ul></details>
+</section>
+<section class="panel" id="offer-panel" aria-labelledby="options-title">
+<div class="section-title"><h2 id="options-title">测试方案</h2><span class="tag">仅预览</span></div>
+<fieldset class="plans" id="plans"><legend class="muted">三档功能相同，一次购买，不自动续费</legend></fieldset>
+<p id="plan-detail" class="muted small-gap"></p>
+</section>
+<section class="panel"><div class="section-title"><h2>历史补差试算</h2><button type="button" id="refresh">刷新测试状态</button></div><p id="quote"></p><p class="muted">只使用已核验的永久单项实付记录，不收款、不自动发卡。</p></section>
+<section class="panel" id="redemption-panel"><h2>仅沙箱卡密兑换</h2><p class="muted" id="redemption-off" hidden>测试兑换尚未启用。请让沙箱管理员打开「允许测试兑换」。</p><div id="redemption-tools" hidden><form id="redeem-form"><label class="field" for="card">从隔离后台取得的测试卡密</label><div class="inline"><input id="card" type="password" required autocomplete="off" spellcheck="false" maxlength="160"><button type="submit">兑换测试卡</button></div></form>
+<details><summary>模拟解绑与恢复</summary><form id="recover-form"><label class="field" for="recovery">沙箱恢复码</label><div class="inline"><input id="recovery" type="password" autocomplete="off" spellcheck="false" required maxlength="160"><button type="submit">恢复</button></div></form>
+<p class="small-gap"><button type="button" id="unbind">解绑测试设备</button></p><div id="issued-code" class="standalone-codes" hidden>仅本次显示的测试恢复码：<code id="issued-value"></code> <button type="button" id="copy-code">复制</button></div></details>
+</div></section>
+<section class="panel"><div class="row"><h2>AI 额度</h2><span class="muted">独立权益，不扣减</span></div><p class="muted">已购旧权益相互独立。正式用户仍使用应用原有的购买和兑换入口，测试页面不展示真实购买链接。</p></section>
+</div>
+</main></body></html>

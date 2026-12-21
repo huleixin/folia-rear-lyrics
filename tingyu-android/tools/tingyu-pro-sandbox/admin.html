@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>听屿 Pro · 本地隔离管理台</title>
+<style>
+:root{color-scheme:light dark;--canvas:#eef3f3;--panel:#fff;--ink:#17363b;--muted:#53696c;--line:#ccdedb;--amber:#5c430b;--alert:#fff2ce;--accent:#087069}
+@media(prefers-color-scheme:dark){:root{--canvas:#142425;--panel:#203333;--ink:#e0eeeb;--muted:#a2bebb;--line:#466361;--amber:#fbdfa3;--alert:#3b2e16;--accent:#7ddbc9}}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main{max-width:1200px;margin:auto;padding:24px}h1,h2,h3,p{margin-top:0}h1{font-size:clamp(28px,5vw,42px);line-height:1.12;margin:.25em 0}h2{font-size:21px;margin-bottom:10px}h3{font-size:16px;margin:1em 0 .35em}.lead{color:var(--muted)}
+.badge{display:inline-flex;padding:5px 11px;background:var(--alert);color:var(--amber);border-radius:20px;font-weight:bold}
+.header-row,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.header-row{justify-content:space-between;align-items:center;margin-bottom:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,435px),1fr));gap:17px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0}.login{max-width:490px}
+label{display:grid;gap:4px;font-size:13px;color:var(--muted);min-width:110px;flex:1}label:has(input[type=checkbox]){display:flex;gap:7px;align-items:center}
+input,select,button{font:inherit;min-height:38px;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:6px 8px;width:100%}
+input[type=checkbox]{width:16px;height:16px;min-height:0}button{cursor:pointer;color:var(--accent);font-weight:700;width:auto}button:disabled{opacity:.6;cursor:wait}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--accent)}table{width:100%;font-size:13px;border-collapse:collapse;margin:8px 0}th,td{vertical-align:top;padding:7px;text-align:left;border-bottom:1px solid var(--line);word-break:break-word}nav{display:flex;gap:12px;align-items:center}.divider{margin:15px 0;border:0;border-top:1px solid var(--line)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;color:var(--ink);background:var(--canvas);padding:10px;border-radius:8px}.secret{background:var(--alert);color:var(--amber);padding:12px;margin:12px 0;border-radius:8px;overflow-wrap:anywhere}
+[hidden]{display:none!important}.status{color:var(--muted);min-height:22px}.error{color:#ce493f}@media(max-width:580px){main{padding:15px}.panel{padding:13px}}
+</style>
+<script type="module" src="/admin.mjs"></script>
+</head>
+<body><main>
+<header class="header-row">
+<div><span class="badge">仅本机 · 测试环境 · 无收款</span><h1>Android → 听屿 Pro</h1><p class="lead">测试商品、卡密和模拟订单。这里不读写生产，也不会发出真实付款、通知或发货请求。</p></div>
+<nav><a href="/preview">打开测试者预览</a><button id="logout" hidden>退出本地会话</button></nav>
+</header>
+<p class="status" id="status" role="status" aria-live="polite"></p>
+<section class="panel login" id="gate">
+  <h2>授权操作员登录</h2>
+  <form id="login" class="row">
+  <label>本机管理员测试密钥<input name="key" type="password" autocomplete="off" maxlength="120" required></label>
+  <button>登录沙箱</button>
+  </form>
+</section>
+<div class="grid" id="dashboard" hidden>
+<section class="panel">
+<h2>测试商品配置</h2>
+<p class="lead">三个标识均专用于沙箱；映射只保存草稿，不链接真实支付。</p>
+<div id="products"></div><p id="catalogStatus" class="status"></p>
+<form class="row" id="catalog">
+<label>测试商品<select name="sku" class="sku" required></select></label>
+<label>金额（分）<input name="priceCents" type="number" step="1" min="1" required></label>
+<label>排序<input name="sortOrder" type="number" step="1" min="0" max="99" required></label>
+<label>状态<select name="state"><option value="preview">仅展示</option><option value="enabled">开放沙箱发卡</option><option value="disabled">停用</option></select></label>
+<label>本地模拟映射<input name="mappingDraft" type="text" autocomplete="off" placeholder="可留空；fixture-*，勿填正式商品" maxlength="100"></label>
+<button>保存并回读</button>
+</form>
+<hr class="divider">
+<form class="row" id="catalogHistory"><label>查看版本<select name="sku" class="sku"></select></label><button>查历史版本</button></form>
+<pre id="history" hidden></pre>
+<form class="row" id="restore">
+<label>回退测试商品<select name="sku" class="sku"></select></label>
+<label>回退到修订号<input name="revision" type="number" step="1" min="1" required></label><button>回退配置</button>
+</form>
+</section>
+<section class="panel">
+<h2>测试卡密</h2>
+<p class="lead">仅此生成回执显示完整测试卡，列表不显示明文；不支持正式版兑换。</p>
+<form class="row" id="issue">
+<label>商品<select name="sku" class="sku"></select></label>
+<label>备注（只填合成用例）<input name="note" maxlength="100" placeholder="例：月卡续期演练"></label><button>生成一张测试卡</button>
+</form>
+<div class="secret" id="secret" hidden><p>此密文只在本页临时显示，稍后自动清除。</p><code id="codeText"></code><div><button id="copySecret">复制测试卡</button><button id="clearSecret">立即清除</button></div></div>
+<form class="row" id="cardFilter">
+<label>商品筛选<select name="sku" class="sku" data-all="yes"></select></label>
+<label>状态筛选<select name="status"><option value="">全部</option><option value="available">可兑换</option><option value="redeemed">已兑换</option><option value="voided">作废</option></select></label><button>筛选记录</button>
+</form>
+<div id="cards"></div>
+<form class="row" id="voidCard"><label>作废记录编号<input name="cardId" minlength="8" required></label><button>作废未兑换测试卡</button></form>
+</section>
+<section class="panel">
+<h2>订单事件演练</h2>
+<p class="lead">以下是自定义测试字段，不代表爱发电接口。已付款、待付款、退款、错误金额及无效签名都在本机处理。</p>
+<form class="row" id="simulate">
+<label>测试身份<input name="subject" value="fixture-listener" pattern="(?:fixture|test)-[A-Za-z0-9_-]+" required></label>
+<label>测试订单编号<input name="orderId" pattern="(?:fixture|test)-[A-Za-z0-9_-]+" required></label>
+<label>事件编号（同一编号可重放）<input name="eventId" pattern="(?:fixture|test)-[A-Za-z0-9_-]+" required></label>
+<label>合成事件时间（毫秒；重放保持不变）<input name="createdAt" type="number" min="0" required></label>
+<label>商品<select name="sku" class="sku"></select></label>
+<label>金额（分）<input name="amountCents" type="number" min="0" required value="390"></label>
+<label>状态<select name="status"><option value="paid">已付款</option><option value="pending">待付款</option><option value="refunded">已退款</option></select></label>
+<label>来源<select name="platform"><option value="fixture-afdian">爱发电本地模型</option><option value="fixture-other">错误来源用例</option></select></label>
+<label><input name="invalidSignature" type="checkbox">故意提交错误签名</label><button>提交本地模拟事件</button>
+</form>
+<pre id="orderResult" hidden></pre><div id="orders"></div>
+</section>
+<section class="panel">
+<h2>历史权益与补差设计验证</h2>
+<p class="lead">仅允许 fixture-* 测试身份，不连接真实旧订单。试算不会发卡或扣款。</p>
+<form class="row" id="historyLookup"><label>测试身份<input name="subject" value="fixture-listener" pattern="(?:fixture|test)-[A-Za-z0-9_-]+" required></label><button>查询权益／差额</button></form>
+<form class="row" id="historySeed">
+<label>测试身份<input name="subject" value="fixture-listener" pattern="(?:fixture|test)-[A-Za-z0-9_-]+" required></label>
+<label>历史模拟样例<select name="fixture"><option value="rear">背屏 ¥3.90 永久单项</option><option value="effects">音效 ¥12.90 永久单项</option><option value="hifi">Hi-Fi ¥16.90 永久单项</option><option value="gift">赠送背屏（不抵扣）</option><option value="uncertain">付款身份未核实</option></select></label><button>加入合成样例</button>
+</form>
+<pre id="historicalResult" hidden></pre>
+</section>
+<section class="panel">
+<h2>隔离与回退</h2>
+<p class="lead">开关只控制本次服务进程，重启后恢复默认。停止服务不影响 App 或现有商品。</p>
+<form class="row" id="flags">
+<label><input type="checkbox" name="showNew" checked>显示测试新方案</label>
+<label><input type="checkbox" name="testRedeem">允许测试兑换／解绑／恢复</label>
+<label><input type="checkbox" name="legacyView">返回旧权益预览</label>
+<button>保存本进程开关</button>
+</form>
+</section>
+<section class="panel">
+<h2>本地审计</h2>
+<button id="refreshAudit">刷新脱敏记录</button>
+<pre id="audit" hidden></pre>
+</section>
+</div>
+</main></body>
+</html>
