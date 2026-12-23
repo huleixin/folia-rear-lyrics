@@ -44,8 +44,23 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-160dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ProPromoUiAndStoreTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    private val compose = createAndroidComposeRule<ComponentActivity>()
+    // ui-test-manifest is debug-only; register the empty host for the Release
+    // Robolectric PackageManager without shipping it in the production manifest.
+    @get:Rule val composeHost = org.junit.rules.RuleChain.outerRule(org.junit.rules.TestRule { base, _ ->
+        object : org.junit.runners.model.Statement() {
+            override fun evaluate() {
+                val app = org.robolectric.RuntimeEnvironment.getApplication()
+                val component = android.content.ComponentName(app, ComponentActivity::class.java)
+                val pm = org.robolectric.Shadows.shadowOf(app.packageManager)
+                val info = pm.addActivityIfNotPresent(component)
+                info.enabled = true
+                info.exported = true
+                pm.addOrUpdateActivity(info)
+                base.evaluate()
+            }
+        }
+    }).around(compose)
 
     @Test
     fun `pro auth store handles promo trial expiry and preserves permanent paid rights`() {
