@@ -1,4 +1,5 @@
 import type { CatalogAudioSpec } from '../../../../types/catalogAudioSpecs';
+import type { AudioQualityPreference } from '../../../../types/onlineMusic';
 import type { QualityLevel } from '../../../../utils/actualAudioFormat';
 export type { QualityLevel } from '../../../../utils/actualAudioFormat';
 export { resolvePlayingQualityLevel } from '../../../../utils/actualAudioFormat';
@@ -97,11 +98,20 @@ export const QUALITY_LEVEL_RANK: Record<QualityLevel, number> = {
 };
 
 /** 用户音质偏好 → 标签层级上限（队列抽屉的播放语境封顶）。 */
-export function qualityCapForPreference(preference: 'standard' | 'high' | 'lossless' | 'hires' | undefined): QualityLevel {
+export function qualityCapForPreference(preference: AudioQualityPreference | undefined): QualityLevel {
     switch (preference) {
         case 'standard': return 'standard';
         case 'high': return 'hq';
-        case 'hires': return 'hires';
+        case 'master':
+        case 'atmos_master': return 'master';
+        case 'flac24bit':
+        case 'hires':
+        case 'jyeffect':
+        case 'atmos':
+        case 'atmos_plus':
+        case 'dolby':
+        case 'sky':
+        case 'vivid': return 'hires';
         case 'lossless':
         default: return 'flac';
     }

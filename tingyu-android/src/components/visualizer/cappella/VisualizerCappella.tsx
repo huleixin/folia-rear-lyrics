@@ -32,6 +32,9 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
         subtitleTheme,
         audioPower,
         audioBands,
+        stageMusicDrawing,
+        paused,
+        staticMode,
         showText = true,
         songTitle,
         coverUrl,
@@ -59,6 +62,14 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
     ));
     const bubbleMetricsCacheRef = useRef(new Map<string, PreparedBubbleMetrics>());
     const fontsEpoch = useFontsEpoch();
+    const bubbleRailRef = useRef<HTMLDivElement>(null);
+    const glowRef = useRef(1);
+    useEffect(() => {
+        if (!paused && !staticMode && stageMusicDrawing && showText) return;
+        if (glowRef.current !== 1) bubbleRailRef.current?.style.removeProperty('--cappella-glow-gain');
+        glowRef.current = 1;
+        if (paused || staticMode || !showText) stageMusicDrawing?.read(true);
+    }, [paused, staticMode, stageMusicDrawing, showText]);
     const [visibleLineIndex, setVisibleLineIndex] = useState(() => getVisibleLineIndexAtTime(lines, currentTime.get()));
     const visibleLineIndexRef = useRef(visibleLineIndex);
     // 主题字体是 Web 字体：字体换进来之前量出来的气泡宽度偏小，气泡被 CSS maxWidth 卡住会把
@@ -157,6 +168,19 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
     }, [currentTime, lines]);
 
     useMotionValueEvent(currentTime, 'change', latest => {
+        const rail = bubbleRailRef.current;
+        const liveLyric = activeLine && latest >= activeLine.startTime && latest < getLineRenderEndTime(activeLine);
+        const music = stageMusicDrawing?.read(!!paused || !!staticMode || !showText);
+        if (rail && (music || glowRef.current !== 1)) {
+            const gain = music && liveLyric && intensityConfig.motion.glowOpacity > 0
+                ? 1 + Math.round(music.mix * music.budget * (.4 * music.mid + .52 * music.transient) * 100) / 100 : 1;
+            if (gain !== glowRef.current) {
+                glowRef.current = gain;
+                if (gain === 1) rail.style.removeProperty('--cappella-glow-gain');
+                else rail.style.setProperty('--cappella-glow-gain', String(gain));
+            }
+            if (gain > 1) stageMusicDrawing?.applied('cappella', { bubbleSweepOpacity: Math.min(1, intensityConfig.motion.glowOpacity * gain) });
+        }
         const nextVisibleLineIndex = getVisibleLineIndexAtTime(lines, latest);
 
         if (nextVisibleLineIndex !== visibleLineIndexRef.current) {
@@ -187,7 +211,7 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
             sharedProps={props}
         >
             {showText && (
-                <div data-rear-content-layer="true" className={`relative z-10 flex h-full w-full items-start justify-center overflow-visible ${getVisualizerSurface() ? 'px-1' : 'px-4 pb-36 pt-12 sm:px-8 sm:pb-40 sm:pt-16 lg:px-14 lg:pt-20'}`}>
+                <div ref={bubbleRailRef} data-rear-content-layer="true" className={`relative z-10 flex h-full w-full items-start justify-center overflow-visible ${getVisualizerSurface() ? 'px-1' : 'px-4 pb-36 pt-12 sm:px-8 sm:pb-40 sm:pt-16 lg:px-14 lg:pt-20'}`}>
                     <div className={`relative flex w-full max-w-4xl flex-col justify-start gap-3 overflow-visible ${rear ? 'p-0.5' : ''}`}>
                         <AnimatePresence initial={false} mode="popLayout">
                             {visibleMessages.map((message) => (

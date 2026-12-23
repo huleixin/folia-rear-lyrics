@@ -5,8 +5,8 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 
 export const SKUS = Object.freeze({
   'test-pro-month': [30, 390, 1],
-  'test-pro-year': [365, 1490, 2],
-  'test-pro-lifetime': [null, 2490, 3],
+  'test-pro-year': [365, 1990, 2],
+  'test-pro-lifetime': [null, 3990, 3],
 });
 export const PRO_CAPABILITIES = Object.freeze(['audio_pro','hifi_pro','rear_quality_pro','smart_stage','stage_rhythm',
   'random_pool_plus','stage_tuning','stage_presets','stage_director']);
@@ -91,6 +91,11 @@ export function openLedger({dbPath=':memory:',now=Date.now,recoverySecret=random
     for(const [sku,[days,cents,sort]] of Object.entries(SKUS)) {
       if(run("INSERT OR IGNORE INTO products VALUES(?,?,?,'preview',?,NULL,1)",sku,days,cents,sort).changes)
         history(sku,at());
+    }
+    // Refresh old untouched local defaults once; keep operator edits, their history and all existing grants.
+    for (const [sku, oldPrice] of [['test-pro-year',1490],['test-pro-lifetime',2490]]) {
+      if (run("UPDATE products SET price_cents=?,revision=revision+1 WHERE sku=? AND price_cents=? AND revision=1 AND state='preview' AND mapping_draft IS NULL",
+        SKUS[sku][1],sku,oldPrice).changes) history(sku,at());
     }
   });
 
@@ -341,7 +346,7 @@ export function openLedger({dbPath=':memory:',now=Date.now,recoverySecret=random
     const eligiblePaidCents=sources.reduce((sum,s)=>sum+s.paidCents,0);
     if(e.permanent) return {status:'already_permanent',eligiblePaidCents:0,differenceCents:0,sources:[]};
     const review=e.sources.some(s=>s.active&&s.quoteReview);
-    const differenceCents=Math.max(0,2490-eligiblePaidCents);
+    const differenceCents=Math.max(0,product('test-pro-lifetime').price_cents-eligiblePaidCents);
     return {status:review?'manual_review':differenceCents===0?'eligible':'partial',
       eligiblePaidCents,differenceCents:review?null:differenceCents,sources};
   }

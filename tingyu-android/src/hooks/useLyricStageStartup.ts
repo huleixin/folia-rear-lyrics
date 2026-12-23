@@ -11,6 +11,8 @@ import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { useVisualizerSettingsStore } from '../stores/useVisualizerSettingsStore';
+import { useWorkshopSnapshot } from '../services/stageWorkshopBridge';
+import { isAndroidNativeRuntime } from '../utils/platform';
 
 // Resolve only the exact entry requested by the player. Vite reuses the same module as
 // React.lazy; no second renderer, image decode or WebGL context is created here.
@@ -29,16 +31,22 @@ export function useLyricStageStartup(mode: string) {
     const detour = usePlayerViewModeStore(s => s.detour);
     const view = useAppViewStore(s => s.view);
     const settingsOpen = useSettingsModalStore(s => s.settingsModalState.isOpen);
+    const workshop=useWorkshopSnapshot(view==='player'&&isAndroidNativeRuntime());
+    const sceneShiftSelected=(workshop.frontRequested??workshop.selections.front)==='ext:cloudy.huanjing';
+    useEffect(()=>{
+        if(!sceneShiftSelected||view!=='player'||settingsOpen)return;
+        return scheduleUiWarmup(()=>import('../components/visualizer/workshop/SceneShiftStage'),'stage');
+    },[sceneShiftSelected,view,settingsOpen]);
     // Use the same import function as the explicit request. The idle queue
     // already handles startup gates, interaction cooldown, cancellation and
     // deduplication. No renderer, texture or extra player is mounted here.
     const idleLyrics = usePlayerViewModeStore(s => s.mode === 'minimal' && s.page === 'lyrics'
         && !s.detour && s.stageTransition === 'idle');
     useEffect(() => {
-        if (!PREHIDE_COMPOSE_CHROME || !idleLyrics || view !== 'player' || settingsOpen) return;
+        if (!PREHIDE_COMPOSE_CHROME || sceneShiftSelected || !idleLyrics || view !== 'player' || settingsOpen) return;
         const load = scenes[selectedScenePath(mode)];
         if (load) return scheduleUiWarmup(load, 'stage');
-    }, [idleLyrics, mode, view, settingsOpen]);
+    }, [idleLyrics, mode, view, settingsOpen,sceneShiftSelected]);
     const track=usePlaybackStore(s=>preparing && s.currentSong ? getPlaybackSongKey(s.currentSong) : '');
     const [layout,updateLayout]=useState(0);
     const inFlight = useRef<object | null>(null);
@@ -56,7 +64,7 @@ export function useLyricStageStartup(mode: string) {
         return ()=>{if(identity.current===visit)identity.current=null};
     },[request,layout,track,mode]);
     useEffect(() => {
-        if (!PREHIDE_COMPOSE_CHROME) return;
+        if (!PREHIDE_COMPOSE_CHROME||sceneShiftSelected) return;
         return usePlayerViewModeStore.subscribe((next, previous) => {
             if (!next.preparingStage || previous.preparingStage && previous.stageTransitionId === next.stageTransitionId) return;
             const requestId = next.stageTransitionId;
@@ -67,7 +75,7 @@ export function useLyricStageStartup(mode: string) {
                 if (usePlayerViewModeStore.getState().stageTransitionId === requestId) navigationMark('stage:module-ready', start);
             }, () => { /* The scene boundary owns the normal lazy load error and retry. */ });
         });
-    }, []);
+    }, [sceneShiftSelected]);
     useEffect(() => {
         if (!preparing) return;
         if (view !== 'player' || settingsOpen) { usePlayerViewModeStore.getState().failStageEntry(request, 'navigation-interrupted'); return; }

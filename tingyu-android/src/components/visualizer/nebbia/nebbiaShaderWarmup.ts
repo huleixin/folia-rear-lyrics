@@ -1,5 +1,6 @@
 import { readStoredNebbiaTuning } from '../../../stores/visualizerSettingsPersistence';
 import { canRenderFogToFloat, NebbiaProgramBuild } from './nebbiaPrograms';
+import { isMainStageActive, subscribeMainStageActivity } from '../../../utils/stageActivity';
 
 // src/components/visualizer/nebbia/nebbiaShaderWarmup.ts
 // Adapted from Folia Android 449: idle, cancellable driver-cache warmup.
@@ -9,7 +10,7 @@ export const cancelNebbiaShaderWarmup = () => cancel?.();
 
 /** Only parallel-capable drivers compile offscreen; visible scenes take priority. */
 export const warmNebbiaShaders = (): void => {
-    if (completed || cancel || document.hidden || document.querySelector('[data-nebbia-ready]')) return;
+    if (completed || cancel || document.hidden || !isMainStageActive() || document.querySelector('[data-nebbia-ready]')) return;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
@@ -19,14 +20,15 @@ export const warmNebbiaShaders = (): void => {
     let build: NebbiaProgramBuild | null = null;
     const finish = () => {
         window.clearTimeout(timer);
-        document.removeEventListener('visibilitychange', hidden);
+        stopWatching();
         if (build) build.disposeContext(contextControl);
         else contextControl?.loseContext();
         cancel = null;
     };
-    const hidden = () => { if (document.hidden) finish(); };
     cancel = finish;
-    document.addEventListener('visibilitychange', hidden);
+    const stopWatching = subscribeMainStageActivity(() => {
+        if (document.hidden || !isMainStageActive()) finish();
+    });
     try {
         if (!gl.getExtension('KHR_parallel_shader_compile')) return finish();
         const saved = readStoredNebbiaTuning();

@@ -19,6 +19,14 @@ type UseExternalPlaybackBridgeParams = {
     skipAfterPlaybackFailure: (failure?: PlaybackFailure, options?: PlaybackFailureSkipOptions) => void;
 };
 
+const externalRefusalReasons: Record<string, PlaybackFailure['reason']> = {
+    'content-restricted': 'entitlement-required',
+    'auth-required': 'session-expired',
+    'subscription-required': 'membership-required',
+    'stream-unavailable': 'service-unavailable',
+    'no-audio': 'timeout',
+};
+
 export function useExternalPlaybackBridge({ handleNextTrack, skipAfterPlaybackFailure }: UseExternalPlaybackBridgeParams) {
     const { t } = useTranslation();
     const latestRef = useRef({ handleNextTrack, skipAfterPlaybackFailure, t });
@@ -49,8 +57,10 @@ export function useExternalPlaybackBridge({ handleNextTrack, skipAfterPlaybackFa
                 const failure: PlaybackFailure = {
                     stage: 'static',
                     providerId,
-                    reason: event.reason === 'no-audio' ? 'unknown' : 'entitlement-required',
+                    reason: externalRefusalReasons[event.reason] ?? 'unknown',
                     message: event.reason,
+                    displayMessage: event.reason === 'no-audio' ? latestRef.current.t('appleMusic.startTimeout')
+                        : event.reason === 'start-rejected' ? latestRef.current.t('appleMusic.startRejected') : undefined,
                 };
                 latestRef.current.skipAfterPlaybackFailure(
                     failure,

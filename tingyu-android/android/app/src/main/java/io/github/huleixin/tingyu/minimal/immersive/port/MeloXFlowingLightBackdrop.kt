@@ -309,6 +309,8 @@ internal fun MeloXFlowingLightBackdrop(
      */
     mixProgress: () -> Float = { 0f },
     onPaletteReady: () -> Unit = {},
+    awaitingCover: Boolean = false,
+    islandHandoff: Boolean = false,
 ) {
     val isPlayingState = rememberUpdatedState(isPlaying)
     val context = LocalContext.current
@@ -390,13 +392,16 @@ internal fun MeloXFlowingLightBackdrop(
     LaunchedEffect(retained, meshBitmaps, meshImages) {
         if (hasRetainedPixels) return@LaunchedEffect
         val snapshot = retained ?: return@LaunchedEffect
-        val pixels = snapshot.pixels ?: return@LaunchedEffect
+        // GPU snapshots have no CPU bitmap. Their uniforms are the retained frame.
+        val pixels = snapshot.pixels
+        if (pixels == null && !islandHandoff) return@LaunchedEffect
         targetPalette = snapshot.palette
         currentColors.indices.forEach { index ->
             currentColors[index] = snapshot.colors.getOrElse(index) { snapshot.palette.average }
         }
         currentAverage[0] = snapshot.average
         phase[0] = snapshot.phase
+        if (pixels == null) return@LaunchedEffect
         withContext(Dispatchers.Default) {
             val bitmap = meshBitmaps[0]
             if (!bitmap.isRecycled && pixels.size == meshWidth * meshHeight) {
@@ -413,13 +418,18 @@ internal fun MeloXFlowingLightBackdrop(
     // that write and crashed with "Can't call setPixels() on a recycled
     // bitmap". The two bitmaps are tiny (<= 48x110), so the GC reclaims them.
 
-    var paletteInitialized by remember { mutableStateOf(retained != null) }
+    var paletteInitialized by remember { mutableStateOf(retained != null &&
+        (!islandHandoff || retained.palette != ArtworkDynamicPalette.Fallback)) }
     val reportPaletteReady by rememberUpdatedState(onPaletteReady)
-    LaunchedEffect(artworkBitmap, artworkUrl) {
+    LaunchedEffect(artworkBitmap, artworkUrl, awaitingCover) {
+        // Do not initialize an absent cover as a real first palette. Leave the gradient
+        // visible and retain the normal color interpolation for subsequent song changes.
+        if (awaitingCover) return@LaunchedEffect
         // Decode and fetch remain owned by Tingyu's existing artwork runtime.
-        val resolved = withContext(Dispatchers.Default) {
-            artworkBitmap?.let(ArtworkDynamicPaletteProvider::makePalette) ?: ArtworkDynamicPalette.Fallback
-        }
+        val resolved = retained?.palette?.takeIf { islandHandoff && it != ArtworkDynamicPalette.Fallback }
+            ?: withContext(Dispatchers.Default) {
+                artworkBitmap?.let(ArtworkDynamicPaletteProvider::makePalette) ?: ArtworkDynamicPalette.Fallback
+            }
         // First reveal starts with this song, not the renderer's default purple palette.
         if (!paletteInitialized) {
             currentColors.indices.forEach { currentColors[it] = resolved.cells.getOrElse(it) { resolved.average } }

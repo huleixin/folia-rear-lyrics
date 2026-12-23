@@ -112,6 +112,8 @@ public final class RearHostProvider extends ContentProvider {
                 if("/__folia_rear/state".equals(resource)){
                     io.github.huleixin.tingyu.playback.LyricSyncLedger.get().rearHeartbeat(android.os.SystemClock.elapsedRealtime());
                     int revision=-1;try{revision=Integer.parseInt(url.getQueryParameter("revision"));}catch(Exception ignored){}
+                    RearStageProProjection.onRendererRead(getContext(),false,RearLyricsState.ecoRequested()
+                        || "1".equals(url.getQueryParameter("aod")));
                     source=bytes(RearLyricsState.snapshot(revision));
                 }else if("/__folia_rear/lyrics".equals(resource))source=bytes(RearNativeLyricLines.json(getContext(),url.getQueryParameter("key"),url.getQueryParameter("epoch")));
                 else if("/registerSW.js".equals(resource))source=bytes("/* no host service worker */");

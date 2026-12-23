@@ -57,7 +57,7 @@ class PadHomeDensityTest{
         uri
     }
     private fun row(id:String,title:String,image:String="daily-30")=JSONObject().put("id",id).put("title",title).put("subtitle","歌手 / 33 首歌曲").put("action",id).put("secondary","$id:menu")
-        .put("image",if(id.startsWith("hero"))"file:///android_asset/public/assets/mobile-home/$image.png"else cover(id.filter{it.isDigit()}.toInt()%8))
+        .put("image",if(id.startsWith("hero"))"file:///android_asset/public/assets/mobile-home/$image.webp"else cover(id.filter{it.isDigit()}.toInt()%8))
     private fun section(id:String,title:String,layout:String,rows:List<JSONObject>)=JSONObject().put("id",id).put("title",title).put("layout",layout).put("items",JSONArray(rows)).put("more","$id:all").put("moreLabel","全部")
     private fun page(width:Int,height:Int):NativePage{
         val sections=listOf(

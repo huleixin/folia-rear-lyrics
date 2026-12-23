@@ -51,6 +51,12 @@ describe.each([['monet', monet], ['nomand', nomand]] as const)('%s background co
         expect(element.props.coverUrl).toBe(original);
     });
 
+    it('does not rewrite a selected same-track fallback on the main stage', () => {
+        const fallback = getSizedCoverUrl(NETEASE, 256);
+        const element = entry.render({ ...props(fallback), sceneCoverSelected: true }) as ReactElement<{ coverUrl?: string | null }>;
+        expect(element.props.coverUrl).toBe(fallback);
+    });
+
     it('keeps no cover as no cover, so the uploaded image still stands in', () => {
         const element = entry.render(props(null)) as ReactElement<{ coverUrl?: string | null }>;
         expect(element.props.coverUrl).toBeNull();

@@ -60,3 +60,6 @@ jobs:
 
       - name: Run unit tests
         run: npm run test:unit
+
+      - name: Check Android performance baseline contracts
+        run: python3 -m unittest discover -s dev/build/test -p test_android_performance_baseline.py

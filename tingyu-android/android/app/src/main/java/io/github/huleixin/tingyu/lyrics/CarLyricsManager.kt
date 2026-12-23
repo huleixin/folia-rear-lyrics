@@ -1,9 +1,11 @@
 package io.github.huleixin.tingyu.lyrics
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.os.Bundle
 import android.os.SystemClock
+import io.github.huleixin.tingyu.coloros.ColorOsLyricBridge
 import io.github.huleixin.tingyu.diagnostics.DiagnosticLog
 import io.github.huleixin.tingyu.minimal.MinimalLyricsStatus
 import io.github.huleixin.tingyu.minimal.MinimalPlayerState
@@ -47,6 +49,14 @@ internal class CarLyricsManager(
     private var testRestore: Job? = null
     private var testUntil = 0L
 
+    // One LRC per active projection. Line changes and artwork refreshes only rewrap the original metadata.
+    private var carTimeline: CarWithTimeline? = null
+    private var carLrc: CarLyricsLrcBuild? = null
+    private var carBuild: Job? = null
+    private var carTest: Job? = null
+    private var lastCarIndex = Int.MIN_VALUE
+    private var lastCarBase = ""
+
     init {
         scope.launch { prefs.state.collect { refresh(force = true) } }
         scope.launch { devices.state.collect { refresh(force = true) } }
@@ -60,35 +70,46 @@ internal class CarLyricsManager(
         if (!closed) refresh(force = false)
     }
 
-    fun test(): Boolean {
+    fun test(wholeOnly: Boolean = false): Boolean {
         if (closed) return false
         val settings = prefs.state.value
-        if (!settings.carEnabled) return false
-        if (!A2dpLyricsDevices.hasPermission(context)) {
-            CarLyricsDiagnostics.recordTest(CarLyricsProtocol.AVRCP, false, "缺少蓝牙连接权限")
-            log("car-lyrics-test", "warn", JSONObject().put("ok", false).put("reason", "permission"))
+        if (!settings.carEnabled || !A2dpLyricsDevices.hasPermission(context)) {
+            refresh(force = true)
             return false
+        }
+        val device = selectedDevice(settings)
+        if (device == null || !devices.routeHeld(device.id)) {
+            refresh(force = true)
+            return false
+        }
+        val profile = profileFor(device.id).first
+        val protocol = requestedCarProtocol(settings, profile).resolve(CarLyricsEnvironment.vivoAvailable(context))
+        if (protocol.blockedByCarUi(CarLyricsEnvironment.androidAutoUi(context))) {
+            refresh(force = true)
+            return false
+        }
+        if (wholeOnly && protocol != CarLyricsProtocol.XIAOMI_CARWITH) return false
+        if (protocol == CarLyricsProtocol.XIAOMI_CARWITH) {
+            // Use the very same route, identity and readiness gates as normal publication.
+            refresh(force = true)
+            if (!projected || activeProtocol != protocol || carLrc == null || carTimeline == null) return false
+            CarLyricsDiagnostics.confirmVehicle(null)
+            carTest?.cancel()
+            carTest = if (!wholeOnly) null else scope.launch {
+                delay(15_000L)
+                carTest = null
+                CarLyricsDiagnostics.confirmVehicle(null)
+                refresh(force = false)
+            }
+            lastCarIndex = Int.MIN_VALUE
+            refresh(force = false)
+            if (!projected || activeProtocol != protocol) return false
+            CarLyricsDiagnostics.recordTest(protocol, true,
+                if (wholeOnly) "仅整首测试已提交，15 秒后恢复当前句" else "整首歌词已提交，当前句随播放进度更新")
+            return true
         }
         refresh(force = true)
         val original = canonical ?: return false
-        val device = selectedDevice(settings) ?: return false
-        if (CarLyricsEnvironment.androidAutoUi(context)) {
-            CarLyricsDiagnostics.update(CarLyricsDiagnosticState(
-                enabled = true, deviceConnected = true, deviceIdHash = device.id,
-                deviceKind = device.effectiveKind.name.lowercase(), protocol = CarLyricsProtocol.AVRCP.key,
-                protocolAvailable = true, reason = CarLyricsReason.ANDROID_AUTO_LIMITATION,
-                detail = "Android Auto 官方媒体卡片不提供第三方歌词字段，已跳过测试",
-            ))
-            return false
-        }
-        if (!devices.routeHeld(device.id)) {
-            CarLyricsDiagnostics.recordTest(CarLyricsProtocol.AVRCP, false, "设备未处于蓝牙音频输出")
-            return false
-        }
-        var protocol = resolveProtocol(settings, profileFor(device.id).first).first
-        if (protocol == CarLyricsProtocol.VIVO_UCAR && !CarLyricsEnvironment.vivoAvailable(context)) {
-            protocol = CarLyricsProtocol.AVRCP
-        }
         return try {
             when (protocol) {
                 CarLyricsProtocol.VIVO_UCAR -> {
@@ -150,7 +171,13 @@ internal class CarLyricsManager(
             stopOutput(CarLyricsReason.PERMISSION_MISSING, "缺少蓝牙连接权限")
             return
         }
-        if (!force && SystemClock.elapsedRealtime() < testUntil) return
+        if (testUntil > 0 && !force && SystemClock.elapsedRealtime() < testUntil &&
+            canonical?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == source.state.value.state.playback.track.key) return
+        if (testUntil > 0) {
+            testRestore?.cancel()
+            testUntil = 0L
+            lastSignature = ""
+        }
 
         val device = selectedDevice(settings)
         if (device == null) {
@@ -161,6 +188,7 @@ internal class CarLyricsManager(
             return
         }
         if (device.id != activeDeviceId) {
+            resetCarWith()
             // A new device starts with a fresh confirmation and clean protocol state.
             if (projected) restore(clearVivo = true)
             activeDeviceId = device.id
@@ -175,20 +203,19 @@ internal class CarLyricsManager(
         val profile = profileFor(device.id).first
         val offset = profile?.offsetMs ?: settings.carOffsetMs
         val content = profile?.content?.let(CarLyricsContent::from) ?: CarLyricsContent.from(settings.btContent)
-        val (requested, degradation) = resolveProtocol(settings, profile)
-        var protocol = requested
-        var unavailable = false
-        if (protocol == CarLyricsProtocol.VIVO_UCAR && !CarLyricsEnvironment.vivoAvailable(context)) {
-            protocol = CarLyricsProtocol.AVRCP
-            unavailable = true
-            CarLyricsDiagnostics.degrade(protocol, "vivo 车联不可用，已降级为蓝牙兼容")
-        }
-        val degradationText = if (unavailable) "vivo 车联不可用，已降级为蓝牙兼容" else degradation
-        if (protocol == CarLyricsProtocol.AVRCP && CarLyricsEnvironment.androidAutoUi(context)) {
+        val requested = requestedCarProtocol(settings, profile)
+        val protocol = requested.resolve(CarLyricsEnvironment.vivoAvailable(context))
+        val unavailable = requested == CarLyricsProtocol.VIVO_UCAR && protocol != requested
+        val degradationText = if (unavailable) "vivo 车联不可用，已降级为蓝牙兼容" else ""
+        if (protocol.blockedByCarUi(CarLyricsEnvironment.androidAutoUi(context))) {
             stopOutput(CarLyricsReason.ANDROID_AUTO_LIMITATION, "Android Auto 官方媒体卡片不提供第三方歌词字段", protocol)
             return
         }
         if (protocol != activeProtocol) {
+            resetCarWith()
+            pending?.cancel()
+            boundary?.cancel()
+            CarLyricsDiagnostics.confirmVehicle(null)
             if (projected) restore(clearVivo = true)
             activeProtocol = protocol
             lastVivoSongKey = ""
@@ -218,7 +245,72 @@ internal class CarLyricsManager(
         when (protocol) {
             CarLyricsProtocol.AVRCP -> publishAvrcp(state, settings, device, offset, content, force, degradationText)
             CarLyricsProtocol.VIVO_UCAR -> publishVivo(state, settings, device, offset, content, force, degradationText)
+            CarLyricsProtocol.XIAOMI_CARWITH -> publishCarWith(state, device, offset, content)
             CarLyricsProtocol.AUTO -> Unit
+        }
+    }
+
+    private fun resetCarWith() {
+        carBuild?.cancel()
+        carBuild = null
+        carTest?.cancel()
+        carTest = null
+        carTimeline = null
+        carLrc = null
+        lastCarIndex = Int.MIN_VALUE
+        lastCarBase = ""
+    }
+
+    private fun publishCarWith(state: MinimalPlayerState, device: LyricsDevice, offset: Int, content: CarLyricsContent) {
+        val protocol = CarLyricsProtocol.XIAOMI_CARWITH
+        val original = canonical
+        if (original == null || !CarWithProtocol.matches(original, state)) {
+            stopOutput(CarLyricsReason.LYRICS_LOADING, "等待当前歌曲的媒体会话和歌词", protocol)
+            return
+        }
+        val timeline = carTimeline
+        if (timeline == null || !timeline.matches(state.lyrics, content, offset)) {
+            stopOutput(CarLyricsReason.LYRICS_LOADING, "正在整理当前歌曲的完整时间轴", protocol)
+            val input = CarWithTimeline(state.lyrics, content, offset)
+            carTimeline = input
+            carBuild = scope.launch {
+                val result = withContext(Dispatchers.Default) { input.build() }
+                if (closed || carTimeline !== input) return@launch
+                carBuild = null
+                carLrc = result
+                refresh(force = false)
+            }
+            return
+        }
+        if (carBuild != null) {
+            ensureBaselinePublished()
+            return
+        }
+        val lrc = carLrc
+        if (lrc == null) {
+            ensureBaselinePublished()
+            CarLyricsDiagnostics.update(CarLyricsDiagnostics.state.value.copy(
+                reason = CarLyricsReason.UNSYNCED_LYRICS, detail = "没有可用的带时间戳歌词"))
+            return
+        }
+        val index = CarLyricsTimeline.indexAt(state, SystemClock.elapsedRealtime(), offset)
+        val publishedIndex = if (carTest == null) index else -1
+        val base = fingerprint(original)
+        if (projected && lastCarBase == base && lastCarIndex == publishedIndex) {
+            scheduleBoundary(state, offset)
+            return
+        }
+        try {
+            val line = timeline.line(publishedIndex)
+            val metadata = CarWithProtocol.metadata(original, lrc, line)
+            sink.publishMetadata(metadata, !projected || lastCarBase != base)
+            projected = true
+            lastCarBase = base
+            lastCarIndex = publishedIndex
+            publishDiagnostics(state, device, protocol, offset, index, "", lrc, line != null)
+            scheduleBoundary(state, offset)
+        } catch (error: Exception) {
+            stopOutput(CarLyricsReason.INTERNAL_ERROR, error.javaClass.simpleName, protocol)
         }
     }
 
@@ -325,7 +417,7 @@ internal class CarLyricsManager(
             sink.publishMetadata(metadata, true)
             projected = true
             activeProtocol = CarLyricsProtocol.VIVO_UCAR
-            publishDiagnostics(state, device, CarLyricsProtocol.VIVO_UCAR, offset, index, degradation)
+            publishDiagnostics(state, device, CarLyricsProtocol.VIVO_UCAR, offset, index, degradation, lrc)
             CarLyricsDiagnostics.recordPush(CarLyricsProtocol.VIVO_UCAR, true, "整首 LRC 已提交；车机端滚动无法确认")
             log("car-lyrics-publish", "info", JSONObject().put("protocol", "vivo_ucar")
                 .put("line", index).put("lineCount", lrc.lineCount).put("bytes", lrc.byteLength)
@@ -395,21 +487,24 @@ internal class CarLyricsManager(
     }
 
     private fun stopOutput(reason: CarLyricsReason, detail: String, requested: CarLyricsProtocol = CarLyricsProtocol.AUTO, degradation: String = "") {
+        resetCarWith()
+        testRestore?.cancel()
+        testUntil = 0L
         boundary?.cancel(); boundary = null
         pending?.cancel(); pending = null
         if (projected) restore(clearVivo = true)
         ensureBaselinePublished()
         val settings = prefs.state.value
         val device = selectedDevice(settings)
-        val protocol = if (requested == CarLyricsProtocol.AUTO) {
-            resolveProtocol(settings, if (device == null) null else profileFor(device.id).first).first
-        } else requested
+        val choice = requestedCarProtocol(settings, device?.let { profileFor(it.id).first })
+        val protocol = if (requested == CarLyricsProtocol.AUTO) choice.resolve(CarLyricsEnvironment.vivoAvailable(context)) else requested
         CarLyricsDiagnostics.update(CarLyricsDiagnosticState(
             enabled = settings.carEnabled,
             deviceConnected = device != null,
             deviceIdHash = device?.id ?: "",
             deviceKind = device?.effectiveKind?.name?.lowercase() ?: "",
-            protocol = protocol.key,
+            protocol = protocol.key, requestedProtocol = choice.key,
+            outputRoute = if (device != null && devices.routeHeld(device.id)) "A2DP" else "none",
             protocolAvailable = protocol == CarLyricsProtocol.AVRCP || CarLyricsEnvironment.protocolAvailable(context, protocol),
             lyricsStatus = source.state.value.state.lyrics.status.name.lowercase(),
             lineIndex = -1,
@@ -417,7 +512,9 @@ internal class CarLyricsManager(
             offsetMs = device?.let { profileFor(it.id).first?.offsetMs ?: settings.carOffsetMs } ?: settings.carOffsetMs,
             metadataSubmitted = false,
             reason = reason,
-            detail = detail,
+            detail = if (choice == CarLyricsProtocol.XIAOMI_CARWITH &&
+                (reason == CarLyricsReason.NO_DEVICE || reason == CarLyricsReason.WAITING_ROUTE))
+                "等待所选车机的蓝牙音频输出，暂不支持仅投屏。可在连接方式切回蓝牙兼容。" else detail,
             degradation = degradation,
             vehicleConfirmed = CarLyricsDiagnostics.state.value.vehicleConfirmed,
             lastPushAtMs = CarLyricsDiagnostics.state.value.lastPushAtMs,
@@ -432,6 +529,8 @@ internal class CarLyricsManager(
         offset: Int,
         index: Int,
         degradation: String,
+        lrc: CarLyricsLrcBuild? = null,
+        lineWritten: Boolean = false,
     ) {
         if (state.playback.track.key != lastSongKey) {
             lastSongKey = state.playback.track.key
@@ -440,6 +539,10 @@ internal class CarLyricsManager(
         CarLyricsDiagnostics.update(CarLyricsDiagnosticState(
             enabled = true, deviceConnected = true, deviceIdHash = device.id,
             deviceKind = device.effectiveKind.name.lowercase(), protocol = protocol.key,
+            requestedProtocol = requestedCarProtocol(prefs.state.value, profileFor(device.id).first).key,
+            outputRoute = "A2DP", lastPushAtMs = System.currentTimeMillis(),
+            lrcBytes = lrc?.byteLength ?: 0, truncated = lrc?.truncated == true, emittedLines = lrc?.lineCount ?: 0,
+            wholeWritten = lrc != null, statusWritten = lrc != null, lineWritten = lineWritten,
             protocolAvailable = CarLyricsEnvironment.protocolAvailable(context, protocol),
             lyricsStatus = state.lyrics.status.name.lowercase(),
             lineIndex = index, lineCount = state.lyrics.lines.size, offsetMs = offset,
@@ -492,7 +595,14 @@ internal class CarLyricsManager(
         metadata.getLong(MediaMetadata.METADATA_KEY_DURATION).toString(),
         metadata.getString(MediaMetadata.METADATA_KEY_ART_URI).orEmpty(),
         metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI).orEmpty(),
+        metadata.getString(ColorOsLyricBridge.METADATA_KEY_LYRIC_INFO).orEmpty(),
+        metadata.getString(VivoUcarProtocol.KEY_LYRICS_WHOLE).orEmpty(),
+        bitmapSignature(metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)),
+        bitmapSignature(metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)),
     ).joinToString("|")
+
+    private fun bitmapSignature(bitmap: Bitmap?): String =
+        if (bitmap == null || bitmap.isRecycled) "" else "${bitmap.width}x${bitmap.height}@${System.identityHashCode(bitmap)}"
 
     private fun selectedDevice(settings: LyricsPreferencesState): LyricsDevice? =
         selectCarLyricsDevice(decoratedDevices(settings), settings)
@@ -511,21 +621,6 @@ internal class CarLyricsManager(
     private fun offsetFor(deviceId: String, settings: LyricsPreferencesState): Int =
         profileFor(deviceId).first?.offsetMs ?: settings.carOffsetMs
 
-    private fun resolveProtocol(settings: LyricsPreferencesState, profile: CarDeviceProfile?): Pair<CarLyricsProtocol, String> {
-        val requested = when {
-            profile != null && profile.protocol != CarDeviceProfile.PROTOCOL_INHERIT -> CarLyricsProtocol.from(profile.protocol)
-            else -> CarLyricsProtocol.from(settings.carMode)
-        }
-        if (requested != CarLyricsProtocol.AUTO) return requested to ""
-        return if (CarLyricsEnvironment.vivoAvailable(context)) {
-            CarLyricsProtocol.VIVO_UCAR to ""
-        } else {
-            // Smart mode choosing AVRCP on a non-vivo phone is normal capability selection,
-            // not a degradation. Only an explicitly requested dedicated channel can degrade.
-            CarLyricsProtocol.AVRCP to ""
-        }
-    }
-
     /** Jovi / Atomic service keys the lyric by "title|artist", not by MediaSession media id. */
     private fun vivoId(metadata: MediaMetadata): String {
         val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
@@ -539,6 +634,7 @@ internal class CarLyricsManager(
 
     fun close() {
         if (closed) return
+        resetCarWith()
         runCatching { restore(clearVivo = true) }
         closed = true
         boundary?.cancel(); pending?.cancel(); testRestore?.cancel(); scope.cancel()

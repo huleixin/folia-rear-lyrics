@@ -66,4 +66,15 @@ public class RearRandomVisualizerTest {
         assertFalse(new JSONObject(RearLyricsState.snapshot(next.getInt("revision"))).has("config"));
         RearNativeTrack.clear();
     }
+    @Test public void poolEditsTakeEffectOnNextTrackNotOnCurrentFrame() throws Exception {
+        JSONObject cfg = policy("edit-free-pool");
+        String first = RearRandomVisualizer.select(cfg, "playing", "classic");
+        String revised = "hanabi".equals(first) ? "monet" : "hanabi";
+        cfg.put("modes", new JSONArray().put(revised));
+        for (int update = 0; update < 5; update++) {
+            assertEquals(first, RearRandomVisualizer.select(cfg, "playing", "classic"));
+        }
+        assertEquals(revised, RearRandomVisualizer.select(cfg, "next", "classic"));
+    }
+
 }

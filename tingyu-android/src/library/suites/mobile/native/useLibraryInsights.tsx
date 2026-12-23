@@ -5,6 +5,8 @@ import { useLibraryInsightsData } from '../../../core/bindings/useLibraryInsight
 import { defaultSmartRules, evaluateSmartPlaylist, evaluateSmartPlaylists, type SmartFacts, type SmartRule } from '../../../core/model/smartPlaylists';
 import { useLibraryOrganization } from '../../../core/state/useLibraryOrganization';
 import { clearListeningStatistics } from '../../../../services/listeningStatistics';
+import { getOwnedPlaylist, useOwnedPlaylistSettings } from '../../../../services/ownedPlaylistService';
+import { peekOwnedCoverDataUrl, readOwnedCoverDataUrl } from '../../../../services/ownedPlaylistFiles';
 import { absolutePageImage } from '../../../../services/nativePages';
 import { getSongCoverUrl } from '../../../../services/onlineMusic/songMetadata';
 import type { LibraryHomeSurfaceProps } from '../../../core/contracts/suite';
@@ -15,6 +17,7 @@ import { useListeningFootprint } from './useListeningFootprint';
 import SmartRuleEditor, { newSmartRule } from './SmartRuleEditor';
 import OperationPanel from '../../../../components/shared/OperationPanel';
 import MobileSheet from '../../../../components/shared/MobileSheet';
+import { useAddToPlaylistStore } from '../../../../stores/useAddToPlaylistStore';
 import SaveSmartPlaylistPanel, { type SmartPlaylistExport } from './SaveSmartPlaylistPanel';
 import { useSheetThemeTokens } from './sheetThemeTokens';
 
@@ -39,10 +42,13 @@ function firstSmartSongCover(songs: readonly SongResult[]): string | undefined {
 /** Shared library insights; bottom management entry removed in favor of top-right Library Manage menu. */
 export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: string, owner: string, smartGroupCollapsed = false, onToggleSmartGroup?: () => void) {
     const { t } = useTranslation();
+    const ownedEnabled = useOwnedPlaylistSettings(state => state.enabled);
     const tokens = useSheetThemeTokens();
     const data = useLibraryInsightsData(props, props.isInteractive, source);
     const rules = useLibraryOrganization(state => state.rules);
     const removeRule = useLibraryOrganization(state => state.removeRule);
+    const layout = useLibraryOrganization(state => state.layout);
+    const showSmartGroup = useLibraryOrganization(state => state.showSmartGroup !== false);
     const [editing, setEditing] = useState<SmartRule | null>(null);
     const [manageSmartOpen, setManageSmartOpen] = useState(false);
     const [exporting, setExporting] = useState<SmartPlaylistExport | null>(null);
@@ -116,12 +122,12 @@ export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: strin
     };
 
     const sections: PageSection[] = [];
-    if (entries.length) {
+    if (entries.length && showSmartGroup) {
         if (onToggleSmartGroup) actions['toggle-group:smart'] = onToggleSmartGroup;
         sections.push({
             id: 'smart-playlists',
             title: '智能歌单',
-            layout: 'cards',
+            layout: layout === 'list' ? 'rows' : 'cards',
             ...(onToggleSmartGroup ? {
                 more: 'toggle-group:smart',
                 moreLabel: `${entries.length}个歌单`,
@@ -162,7 +168,8 @@ export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: strin
                         { id: 'open', label: t('libraryV2.viewSongs'), icon: 'list-music' },
                         ...(menu.startsWith('custom:') ? [{ id: 'edit', label: t('libraryV2.editRules'), icon: 'sliders-horizontal' }] : []),
                         { id: 'refresh', label: '更新匹配歌曲', icon: 'refresh-cw' },
-                        ...(source === 'local' && props.directoryActions ? [{ id: 'export', label: t('libraryV2.export'), icon: 'folder-plus' }] : []),
+                        ...(ownedEnabled ? [{ id: 'export', label: '保存为我的歌单', icon: 'folder-plus' },
+                            { id: 'add-owned', label: '添加全部到我的歌单', icon: 'list-plus' }] : []),
                         ...(menu.startsWith('custom:') ? [{ id: 'delete', label: '删除智能歌单', icon: 'trash-2', tone: 'danger' as const }] : []),
                     ],
                 }],
@@ -177,7 +184,8 @@ export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: strin
                 if (id === 'open') openSongs(entry.rule, entry.songs.map(item => item.song));
                 if (id === 'edit') setEditing(entry.rule);
                 if (id === 'refresh') data.retry();
-                if (id === 'export' && source === 'local') setExporting({ name: entry.rule.name, trackIds: entry.songs.map(item => getPlaybackSourceRef(item.song).mediaId) });
+                if (id === 'export' && entry.songs.length) setExporting({ name: entry.rule.name, sourceId: entry.rule.id, songs: entry.songs.map(item => item.song) });
+                if (id === 'add-owned') useAddToPlaylistStore.getState().openBatch(entry.songs.map(item => item.song));
                 if (id === 'delete' && targetId) setConfirmDeleteId(targetId);
             }}
         />
@@ -363,7 +371,29 @@ export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: strin
             }}
         />
 
-        <SaveSmartPlaylistPanel selection={exporting} controller={props.directoryActions} onClose={() => setExporting(null)} />
+        <SaveSmartPlaylistPanel
+            selection={ownedEnabled ? exporting : null}
+            onClose={() => setExporting(null)}
+            onOpenPlaylist={playlistId => {
+                void getOwnedPlaylist(playlistId).then(async playlist => {
+                    if (!playlist) return;
+                    const coverUrl = playlist.customCover
+                        ? (peekOwnedCoverDataUrl(playlist.customCover) ?? await readOwnedCoverDataUrl(playlist.customCover))
+                        : (playlist.inheritedCover ?? playlist.firstTrackCover);
+                    props.onOpenGridView({
+                        source: 'online',
+                        providerId: 'discovery',
+                        type: 'discovery',
+                        id: 'owned:' + playlist.id,
+                        ownedPlaylistId: playlist.id,
+                        name: playlist.name,
+                        description: playlist.description,
+                        trackCount: playlist.trackCount,
+                        coverUrl,
+                    });
+                });
+            }}
+        />
 
         <SmartRuleEditor
             rule={editing}
@@ -404,5 +434,8 @@ export function useLibraryInsights(props: LibraryHomeSurfaceProps, source: strin
         />
     </>;
 
-    return { data, footprint, sections, actions, panels, openCreateSmart, openManageSmart, openFootprint: footprint.open };
+    const importSources = entries.map(({ rule, songs }) => ({ key: rule.id, name: rule.name, source: 'smart',
+        coverUrl: firstSmartSongCover(songs.map(({ song }) => song)),
+        tracks: songs.map(({ song }) => ({ song })) }));
+    return { data, footprint, sections, actions, panels, importSources, openCreateSmart, openManageSmart, openFootprint: footprint.open };
 }

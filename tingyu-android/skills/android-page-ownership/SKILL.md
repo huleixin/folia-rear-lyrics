@@ -5,7 +5,7 @@ description: Use when touching any page UI on Android (home/library/collection/a
 
 # Android Page Ownership
 
-**先读 `docs/ANDROID-PAGE-OWNERSHIP.md`。** 它是页面「正式 UI 实现」的唯一权威清单；
+**先读 `docs/ANDROID-PAGE-OWNERSHIP.md`，并遵循 `AGENTS.md` 中的「全局 UI 品质与公共组件规范」及 `docs/ui-system/TINGYU_DESIGN_SYSTEM.md`。** 它是页面「正式 UI 实现」的唯一权威清单；
 本 skill 只写执行规则，不复制那张表。
 
 ## 三条硬规则

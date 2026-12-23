@@ -19,7 +19,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34],qualifiers="w393dp-h852dp-mdpi")
 class PlayerSettingsMotionTest {
-    @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+    private val ui=createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val rules=releaseComposeHost(ui)
 
     @Test fun firstRevealMidpointAndReversalKeepParentBehindTheChild() {
         val cache=NativeShellCache(ui.activity)

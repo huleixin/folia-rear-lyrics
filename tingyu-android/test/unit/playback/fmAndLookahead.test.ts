@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { shownLoopMode, nextLoopMode } from '../../../src/utils/loopMode';
 import { fmLookaheadWanted, topUpPersonalFm } from '../../../src/components/app/playback/start/personalFmLookahead';
+import { checkAndSchedulePersonalFmReplenish, endPersonalFmPlaybackSession, ensurePersonalFmNextTracks } from '../../../src/services/onlineMusic/personalFmSession';
 import { useAudioSettingsStore } from '../../../src/stores/useAudioSettingsStore';
 import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
 import type { SongResult } from '../../../src/types';
@@ -46,4 +47,32 @@ describe('personalFmLookahead', () => {
         expect(added).toBe(2);
         expect(mockReplenish).toHaveBeenCalledTimes(1);
     });
+});
+
+
+it('uses the same refill at the queue boundary and respects backoff after duplicate batches', async () => {
+    endPersonalFmPlaybackSession();
+    const queue = [makeSong('101')];
+    const fetchBatch = vi.fn(async () => queue);
+    const ctx = {
+        isFmMode: true,
+        currentSong: queue[0],
+        playQueue: queue,
+        setPlayQueue: vi.fn(),
+        fetchBatch,
+        wait: async () => {},
+        readAccountKey: () => 'test-account',
+    };
+    try {
+        const ahead = checkAndSchedulePersonalFmReplenish(ctx);
+        const atEnd = ensurePersonalFmNextTracks(ctx);
+        await expect(ahead).resolves.toEqual([]);
+        await expect(atEnd).resolves.toEqual([]);
+        expect(fetchBatch).toHaveBeenCalledTimes(2);
+        await expect(ensurePersonalFmNextTracks(ctx)).resolves.toEqual([]);
+        expect(fetchBatch).toHaveBeenCalledTimes(2);
+        expect(ctx.setPlayQueue).not.toHaveBeenCalled();
+    } finally {
+        endPersonalFmPlaybackSession();
+    }
 });

@@ -21,6 +21,20 @@ const baseOptions = {
 };
 
 describe('syncRemainingCollectionPages', () => {
+    it.each([999, 1000, 1001, 3000, 5000, 10000, 10001])('loads all %i songs after the first page', async count => {
+        const ids = Array.from({ length: count }, (_, index) => `s${index}`);
+        const result = await syncRemainingCollectionPages({ ...baseOptions,
+            initialItems: ids.slice(0, 150).map(id => ({ id })), startOffset: 150, fetchPage: upstream(ids, 300) });
+        expect(result).toMatchObject({ status: 'complete', offset: count });
+        expect(result.items.map(item => item.id)).toEqual(ids);
+    });
+
+    it('keeps an early final page resumable when the provider advertises more rows', async () => {
+        const first = [{ id: 'a' }];
+        const result = await syncRemainingCollectionPages({ ...baseOptions, initialItems: first, startOffset: 1,
+            fetchPage: async () => ({ items: [{ id: 'b' }], nextOffset: 2, total: 3, hasMore: false }) });
+        expect(result).toMatchObject({ status: 'failed', offset: 2, items: [{ id: 'a' }, { id: 'b' }] });
+    });
     it('reaches the upstream total even when duplicates keep the unique count below it', async () => {
         const ids = Array.from({ length: 250 }, (_, index) => `s${index}`);
         ids[120] = 's5';
@@ -142,7 +156,8 @@ describe('syncRemainingCollectionPages', () => {
             fetchPage,
         });
 
-        expect(result.status).toBe('complete');
+        expect(result.status).toBe('failed');
+        expect(result.offset).toBe(2);
         expect(fetchPage).toHaveBeenCalledTimes(1);
     });
 });

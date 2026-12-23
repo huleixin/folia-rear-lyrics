@@ -58,6 +58,55 @@ afterEach(() => {
 });
 
 describe('omni routing', () => {
+    it('streams a first liked-song page and keeps reading past 10000 songs', async () => {
+        const count = 10001;
+        const liked: ProviderCollection = { providerId, type: 'playlist', id: 'liked', name: 'Liked', isLiked: true, trackCount: count };
+        const getPlaylistTracks = vi.fn(async (_id, limit: number, offset: number) => {
+            const nextOffset = Math.min(count, offset + limit);
+            return {
+                items: Array.from({ length: nextOffset - offset }, (_, index) => song(providerId, String(offset + index))),
+                hasMore: nextOffset < count,
+                nextOffset,
+                total: count,
+            };
+        });
+        registerOnlineMusicProvider({
+            ...provider(providerId, undefined),
+            library: { getUserPlaylists: async () => ({ items: [liked], hasMore: false, nextOffset: 1 }) },
+            catalog: { getPlaylistTracks },
+        });
+        const firstBatches: number[] = [];
+        const songs = await omni.getProviderLikedSongs(providerId, 'user', {
+            onProgress: page => { if (page) firstBatches.push(page.length); },
+        });
+        expect(firstBatches[0]).toBe(100);
+        expect(songs).toHaveLength(10001);
+        expect(songs.at(-1)?.id).toBe('10000');
+        expect(getPlaylistTracks).toHaveBeenLastCalledWith('liked', 100, 10000, liked);
+    });
+
+    it('rejects an incomplete liked playlist instead of replacing the saved favorites', async () => {
+        const liked: ProviderCollection = { providerId, type: 'playlist', id: 'liked', name: 'Liked', isLiked: true, trackCount: 1001 };
+        const partial = song(providerId, '1');
+        registerOnlineMusicProvider({
+            ...provider(providerId, undefined),
+            library: { getUserPlaylists: async () => ({ items: [liked], hasMore: false, nextOffset: 1 }) },
+            catalog: {
+                getPlaylistTracks: async (_id, _limit, offset) => ({
+                    items: offset === 0 ? [partial] : [],
+                    hasMore: false,
+                    nextOffset: 1,
+                }),
+            },
+        });
+        const onProgress = vi.fn();
+        await expect(omni.getProviderLikedSongs(providerId, 'user', { onProgress })).rejects.toMatchObject({
+            code: 'invalid-response',
+            providerId,
+        });
+        expect(onProgress).toHaveBeenCalledWith([partial]);
+    });
+
     it('discards a playlist page from a previous account without changing the new account', async () => {
         let resolve!: (value: any) => void;
         registerOnlineMusicProvider({ ...provider(providerId, { searchSongs: async () => ({ items: [], hasMore: false, nextOffset: 0 }) }),

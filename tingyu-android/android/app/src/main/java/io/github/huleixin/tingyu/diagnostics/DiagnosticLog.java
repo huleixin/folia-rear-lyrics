@@ -148,7 +148,7 @@ public final class DiagnosticLog {
      */
     public static void event(String module, String level, String name, String ref, JSONObject fields) {
         try {
-            if (module == null || name == null) return;
+            if (module == null || name == null || (DiagnosticFields.isWorkshopDiagnosticName(name)&&!DiagnosticFields.isWorkshopDiagnosticEvent(module,name))) return;
             String safeLevel = normalizeLevel(level);
             if (isThrottled(module, name, safeLevel)) return;
             JSONObject entry = new JSONObject();
@@ -157,8 +157,9 @@ public final class DiagnosticLog {
             entry.put("m", DiagnosticFields.limit(module, 24));
             entry.put("l", safeLevel);
             entry.put("e", DiagnosticFields.limit(name, 60));
-            if (ref != null && !ref.isEmpty()) entry.put("r", DiagnosticFields.limit(ref, 48));
-            JSONObject safeFields = DiagnosticFields.sanitize(fields);
+            boolean workshop=DiagnosticFields.isWorkshopDiagnosticEvent(module,name);
+            if (!workshop && ref != null && !ref.isEmpty()) entry.put("r", DiagnosticFields.limit(ref, 48));
+            JSONObject safeFields = workshop?DiagnosticFields.sanitizeWorkshopFields(module,name,fields):DiagnosticFields.sanitize(fields);
             if (safeFields != null && safeFields.length() > 0) entry.put("f", safeFields);
             String line = entry.toString();
             RING.add(line);
@@ -184,6 +185,11 @@ public final class DiagnosticLog {
                 if (!parsed.has("s")) parsed.put("s", sessionId);
                 if (!parsed.has("m")) parsed.put("m", "js");
                 if (!parsed.has("l")) parsed.put("l", "info");
+                String module=parsed.optString("m"),name=parsed.optString("e");
+                if(DiagnosticFields.isWorkshopDiagnosticName(name)){
+                    parsed=DiagnosticFields.sanitizeWorkshopEnvelope(parsed,sessionId,System.currentTimeMillis());
+                    if(parsed==null)continue;
+                }
                 String normalized = parsed.toString();
                 RING.add(normalized);
                 WRITER.execute(() -> writeLine(normalized));

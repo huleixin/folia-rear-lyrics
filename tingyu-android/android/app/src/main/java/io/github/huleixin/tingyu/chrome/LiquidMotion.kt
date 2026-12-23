@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
@@ -61,7 +63,7 @@ internal fun Modifier.liquidPlayer(origin: Rect?, entry: State<Float>, exit: Nat
     LaunchedEffect(show, reduced, exiting, ready, resume, reference, immersive) {
         if (exiting) value.stop()
         else if (!show || resume || reduced) value.snapTo(1f)
-        else if (ready) value.animateTo(1f, if (immersive) io.github.huleixin.tingyu.minimal.immersive.immersiveSettleSpec() else tween(if(reference)SaltPlayerTimeline.EnterMs else TingYuMotion.PlayerMorphMs, easing = if(reference)androidx.compose.animation.core.LinearEasing else TingYuMotion.Emphasized))
+        else if (ready) value.animateTo(1f, if (immersive) io.github.huleixin.tingyu.minimal.immersive.immersiveSettleSpec() else tween(if(reference)SaltPlayerTimeline.EnterMs else TingYuMotion.PlayerMorphMs, easing = if(reference)androidx.compose.animation.core.LinearEasing else TingYuMotion.Soft))
     }
     return value.asState()
 }

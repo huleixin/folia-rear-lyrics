@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.*
@@ -65,7 +67,11 @@ internal class LiquidNavMotion(private val scope: CoroutineScope, initial: Int) 
             if (reduced) position.snapTo(next.toFloat())
             else {
                 feedback(true, false)
-                position.animateTo(next.toFloat(), spring(.78f, 600f, .001f), initialVelocity = speed)
+                // Miuix GlassMotion.navIndicator(): damping .70 / response .40s.
+                // Miuix uses a leading/trailing pair to stretch the capsule; TingYu has one
+                // underline, so use the leading spring and keep the existing energy stretch.
+                // Source: miuix-glass/.../glass/GlassMotion.kt @ 5acd6ec (Apache-2.0).
+                position.animateTo(next.toFloat(), TingYuMotion.MiuixNavIndicatorSpring, initialVelocity = speed)
             }
             if (!pressed) feedback(false, reduced)
         }

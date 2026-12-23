@@ -45,7 +45,7 @@ import type { LocalLibraryDisplayCatalog } from '../services/playbackAdapters';
 import type { SearchReturnView, SearchSource } from '../stores/useSearchNavigationStore';
 import { dispatchSearchTrackAction } from '../components/app/search/searchTrackActions';
 import { playbackFade } from '../services/playbackFade';
-import { getProviderSongMetadata } from '../services/onlineMusic/songMetadata';
+import { getProviderSongMetadata, getSongCoverUrl } from '../services/onlineMusic/songMetadata';
 import { markNativeQueueAdoption } from '../services/nativeAudioElement';
 import { resolveLocalSongLyrics } from '../utils/lyrics/localSongLyrics';
 import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
@@ -54,7 +54,7 @@ import { shuffleQueueInRounds, useShuffleRoundTracking } from '../components/app
 import { usePersonalFmLookahead } from '../components/app/playback/start/usePersonalFmLookahead';
 import { shuffledCopy } from '../utils/shuffledCopy';
 import { noteLyricsDiagnostic } from '../utils/lyricsDiagnostics';
-import { setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlaybackRoute, setPlayerState, usePlaybackStore } from '../stores/usePlaybackStore';
+import { adoptNativeTrackDisplay, setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlaybackRoute, setPlayerState, usePlaybackStore } from '../stores/usePlaybackStore';
 import { useTranslation } from 'react-i18next';
 import { currentTime } from '../stores/motionSignals';
 import { setIsPanelOpen, setPanelTab } from '../stores/useAppViewStore';
@@ -117,6 +117,7 @@ type UsePlaybackQueueControllerParams = {
     restoreCachedThemeForSong: (songOrId: ThemeCacheSongKey | SongResult, options?: {
         allowLastUsedFallback?: boolean;
         preserveCurrentOnMiss?: boolean;
+        shouldApply?: () => boolean;
     }) => Promise<unknown>;
     interruptStagePlaybackForMainTransition: () => unknown;
     onPlayLocalSong: (localSong: LocalSong, queue?: LocalSong[], options?: LibraryPlayOptions) => Promise<void>;
@@ -641,13 +642,30 @@ export function usePlaybackQueueController({
             fmModeBeforePendingPlayRef.current=null;markNativeQueueAdoption(key);
             retireBlobUrl(blobUrlRef.current);blobUrlRef.current=null;
             useAudioToolsStore.getState().clearManualSource();
-            setLyrics(null);setCurrentLineIndex(-1);setCachedCoverUrl(null);setCurrentSong(song);
+            adoptNativeTrackDisplay(song);
+            setLyrics(null);
             registerNativePlaybackSource(song,handoff.uri,handoff.playbackSource);
             setAudioSrc(handoff.uri);setDuration((song.durationMs??0)/1000);currentTime.set(handoff.position);
             setPlayerState(handoff.playing?PlayerState.PLAYING:PlayerState.PAUSED);setIsLyricsLoading(true);
-            const isCurrent=()=>currentSongRef.current===key&&playbackGenerationRef.current===generation;
+            const isCurrent=()=> {
+                const live=usePlaybackStore.getState();
+                return currentSongRef.current===key&&playbackGenerationRef.current===generation
+                    &&live.activePlaybackContext==='main'&&isSamePlaybackSong(live.currentSong,song);
+            };
             void persistLastPlaybackCache(song,queueContext);
-            void getCachedSongCoverUrl(song).then(cover=>{if(isCurrent())setCachedCoverUrl(cover);else if(cover?.startsWith('blob:'))URL.revokeObjectURL(cover)}).catch(()=>{});
+            // Local artwork is resolved by syncCurrentLocalCover from the live record (including
+            // album fallback). An old per-track cache must not overwrite that replacement.
+            if (!isLocal) {
+                const expectedArtwork = getSongCoverUrl(song);
+                void getCachedSongCoverUrl(song).then(cover => {
+                    if (!cover) return;
+                    const live = usePlaybackStore.getState();
+                    if (isCurrent() && !live.cachedCoverUrl && getSongCoverUrl(live.currentSong) === expectedArtwork) {
+                        setCachedCoverUrl(cover);
+                    } else if (cover.startsWith('blob:')) URL.revokeObjectURL(cover);
+                }).catch(() => {});
+            }
+            void restoreCachedThemeForSong(song,{preserveCurrentOnMiss:false,shouldApply:isCurrent}).catch(() => {});
             void (async()=>{
                 try{
                     if(isLocal){

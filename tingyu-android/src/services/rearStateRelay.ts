@@ -5,12 +5,16 @@ import type { RearUploadedFont } from './rearLyricsFont';
 
 // src/services/rearStateRelay.ts
 // One native state read feeds both same-origin rear documents; only the intended iframe may subscribe.
-export type RearStateSnapshot = { revision: number; track?: RearNativeTrack|null; owner?: RearNativeTrack; config?: ObsBrowserSourceConfig; uploadedFont?: RearUploadedFont | null; clock?: RearLyricsClock; audio?: ObsBrowserSourceAudio };
+export type RearStateSnapshot = { revision: number; workshopRearStage?:unknown; stageProSelection?: import('../types/rearStagePro').RearStageProSelection|null; track?: RearNativeTrack|null; owner?: RearNativeTrack; config?: ObsBrowserSourceConfig; uploadedFont?: RearUploadedFont | null; clock?: RearLyricsClock; audio?: ObsBrowserSourceAudio };
 const SUBSCRIBE = 'tingyu-rear-state-subscribe', UNSUBSCRIBE = 'tingyu-rear-state-unsubscribe', STATE = 'tingyu-rear-state', READY = 'tingyu-rear-relay-ready';
 export type RearSnapshotReceiver = (snapshot: (value: RearStateSnapshot) => void, connected: (value: boolean) => void) => () => void;
 
 export function createRearStateRelay(frame: () => Window | null | undefined, host: Window = window) {
     let session = '', latest: RearStateSnapshot | null = null, connected = false, disposed = false;
+    let musicIdentity = '', musicSequence = -1, sessionNeedsFreshSignal = true;
+    const withoutPulse = (snapshot: RearStateSnapshot) => snapshot.stageProSelection?.music
+        ? { ...snapshot, stageProSelection: { ...snapshot.stageProSelection, music: undefined } }
+        : snapshot;
     const send = (snapshot?: RearStateSnapshot) => {
         if (disposed || !session) return;
         try { frame()?.postMessage({ type: STATE, session, connected, ...(snapshot ? { snapshot } : {}) }, host.location.origin); }
@@ -20,7 +24,12 @@ export function createRearStateRelay(frame: () => Window | null | undefined, hos
         if (event.origin !== host.location.origin || !event.source || event.source !== frame()) return;
         const data = event.data;
         if (typeof data?.session !== 'string' || data.session.length > 100) return;
-        if (data.type === SUBSCRIBE) { session = data.session; send(latest ?? undefined); }
+        if (data.type === SUBSCRIBE) {
+            session = data.session;
+            sessionNeedsFreshSignal = true;
+            // Restore appearance/clock after an iframe reload, not the last drum hit.
+            send(latest ?? undefined);
+        }
         else if (data.type === UNSUBSCRIBE && data.session === session) session = '';
     };
     host.addEventListener('message', message);
@@ -28,9 +37,25 @@ export function createRearStateRelay(frame: () => Window | null | undefined, hos
     return {
         publish(snapshot: RearStateSnapshot) {
             if (disposed) return;
-            latest = { ...latest, ...snapshot }; connected = true; send(snapshot);
+            // Retain only semantics for subscribers. Live duplicates still forward their clock,
+            // but cannot replay a beat through an iframe that lost its local sequence watermark.
+            latest = { ...latest, ...withoutPulse(snapshot), workshopRearStage:snapshot.workshopRearStage??null };
+            const receipt = snapshot.stageProSelection;
+            const sequence = receipt?.music?.sequence;
+            const identity = receipt && JSON.stringify([receipt.trackId, receipt.epoch, receipt.outputSessionId, receipt.generation]);
+            let live = snapshot;
+            if (identity && typeof sequence === 'number' && Number.isSafeInteger(sequence)) {
+                if (identity !== musicIdentity) { musicIdentity = identity; musicSequence = -1; }
+                if (sequence <= musicSequence && sessionNeedsFreshSignal) live = withoutPulse(snapshot);
+                else if (sequence > musicSequence) {
+                    musicSequence = sequence;
+                    if (session) sessionNeedsFreshSignal = false;
+                }
+            }
+            connected = true;
+            send(live);
         },
-        reset() { latest=null;connected=false;send(); },
+        reset() { latest=null;connected=false;sessionNeedsFreshSignal=true;send(); },
         setConnected(value: boolean) { if (connected !== value) { connected = value; send(); } },
         dispose() { disposed = true; host.removeEventListener('message', message); latest = null; session = ''; },
     };

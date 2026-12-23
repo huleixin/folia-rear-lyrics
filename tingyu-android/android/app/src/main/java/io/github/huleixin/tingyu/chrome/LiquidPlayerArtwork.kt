@@ -16,7 +16,10 @@ internal class PlayerArtworkAnchor {
     private var artwork: LayoutCoordinates? = null
     var bounds by mutableStateOf<Rect?>(null)
         private set
-    fun clear() { artwork = null; bounds = null }
+    // Physical, pre-transform pixels: the mini-to-full animation must not drive network size.
+    var measuredArtworkEdge by mutableIntStateOf(0)
+        private set
+    fun clear() { artwork = null; bounds = null; measuredArtworkEdge = 0 }
     var canvasSize by mutableStateOf<Size?>(null)
         private set
     fun canvas(value: LayoutCoordinates) {
@@ -24,7 +27,11 @@ internal class PlayerArtworkAnchor {
         canvasSize = Size(value.size.width.toFloat(), value.size.height.toFloat())
         refresh()
     }
-    fun artwork(value: LayoutCoordinates) { artwork = value; refresh() }
+    fun artwork(value: LayoutCoordinates) {
+        artwork = value
+        measuredArtworkEdge = maxOf(value.size.width, value.size.height)
+        refresh()
+    }
     private fun refresh() {
         val root = canvas ?: return; val cover = artwork ?: return
         if (root.isAttached && cover.isAttached) bounds = root.localBoundingBoxOf(cover, clipBounds = false)

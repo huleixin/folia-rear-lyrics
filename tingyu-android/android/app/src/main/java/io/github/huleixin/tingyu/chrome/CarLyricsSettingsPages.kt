@@ -19,6 +19,7 @@ import io.github.huleixin.tingyu.lyrics.CarDeviceProfile
 import io.github.huleixin.tingyu.lyrics.CarLyricsDiagnosticState
 import io.github.huleixin.tingyu.lyrics.CarLyricsDiagnostics
 import io.github.huleixin.tingyu.lyrics.CarLyricsProtocol
+import io.github.huleixin.tingyu.lyrics.requestedCarProtocol
 import io.github.huleixin.tingyu.lyrics.LyricsDevice
 import io.github.huleixin.tingyu.lyrics.LyricsDevicesState
 import io.github.huleixin.tingyu.lyrics.LyricsPreferences
@@ -177,6 +178,7 @@ internal fun CarLyricsDevicesPage(
                 options = buildList {
                     add(TySettingOption(CarDeviceProfile.PROTOCOL_INHERIT, carText(zh, "跟随全局", "Follow global")))
                     add(TySettingOption("avrcp", carText(zh, "蓝牙兼容", "Bluetooth compatible")))
+                    add(TySettingOption(CarLyricsProtocol.XIAOMI_CARWITH.key, carProtocolLabel(CarLyricsProtocol.XIAOMI_CARWITH, zh)))
                     if (vivoAvailable) add(TySettingOption("vivo_ucar", carText(zh, "vivo JoviInCar（实验）", "vivo JoviInCar (experimental)")))
                     else if (profile.protocol == "vivo_ucar") add(TySettingOption("vivo_ucar", carText(zh, "vivo JoviInCar（当前不可用）", "vivo JoviInCar (unavailable)"), disabled = true))
                 },
@@ -246,9 +248,12 @@ internal fun CarLyricsAdvancedPage(
     currentProfile: CarDeviceProfile?,
     testMessage: String,
     onTest: () -> Boolean,
+    onWholeOnly: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    val diag = diagnostics.takeIf { it.enabled && currentId.isNotBlank() && it.deviceIdHash == currentId }
+    val diag = diagnostics.takeIf { it.enabled && it.deviceIdHash == currentId }
+    val requested = requestedCarProtocol(settings, currentProfile)
+    val carWith = requested == CarLyricsProtocol.XIAOMI_CARWITH
     val protocol = diag?.protocol?.let { CarLyricsProtocol.from(it) }
     val protocolText = when {
         currentDevice == null && currentProfile == null -> carText(zh, "未连接，未输出", "Disconnected; not outputting")
@@ -304,7 +309,19 @@ internal fun CarLyricsAdvancedPage(
     SettingsGroup(theme, carText(zh, "当前输出", "Current output")) {
         SettingsItem(theme, carText(zh, "连接状态", "Connection"), hint = if (currentDevice != null) carText(zh, "已连接", "Connected") else carText(zh, "未连接", "Disconnected"))
         SettingsDivider(theme)
+        SettingsItem(theme, carText(zh, "请求协议", "Requested protocol"), hint = carProtocolLabel(requested, zh))
         SettingsItem(theme, carText(zh, "当前输出协议", "Current protocol"), hint = protocolText)
+        SettingsItem(theme, carText(zh, "音频输出", "Audio route"), hint = if (diag?.outputRoute == "A2DP")
+            carText(zh, "所选车机 · A2DP", "Selected car · A2DP") else
+            carText(zh, "等待所选车机的蓝牙音频，仅投屏时无法确认输出", "Waiting for selected car Bluetooth audio. Projection alone is insufficient."))
+        if (carWith || diag?.wholeWritten == true) {
+            val count = diag?.emittedLines ?: 0
+            val bytes = diag?.lrcBytes ?: 0
+            val truncation = if (diag?.truncated == true) carText(zh, "已截断", "truncated") else carText(zh, "未截断", "not truncated")
+            SettingsItem(theme, carText(zh, "整首歌词", "Full timeline"),
+                hint = carText(zh, "$count 行 · $bytes 字节 · $truncation", "$count lines · $bytes bytes · $truncation"))
+            SettingsItem(theme, carText(zh, "本机字段提交", "Fields sent by phone"), hint = diag?.fieldSummary ?: "—")
+        }
         if (protocolHint.isNotBlank()) {
             SettingsTextRow(theme, carText(zh, "协议说明", "Protocol note"), protocolHint)
         }
@@ -342,6 +359,23 @@ internal fun CarLyricsAdvancedPage(
             detail = carText(zh, "开始", "Start"),
             onClick = { onTest() },
         )
+        if (carWith) {
+            SettingsDivider(theme)
+            SettingsItem(theme, carText(zh, "仅整首测试（15 秒）", "Whole only (15 seconds)"),
+                hint = carText(zh, "只发 WHOLE 和 STATUS，结束后自动恢复 LINE", "Send WHOLE and STATUS only, then restore LINE automatically"),
+                onClick = onWholeOnly)
+            SettingsDivider(theme)
+            SettingsItem(theme, carText(zh, "切回蓝牙兼容", "Switch to Bluetooth compatible"),
+                hint = if (currentProfile?.protocol == CarLyricsProtocol.XIAOMI_CARWITH.key)
+                    carText(zh, "只修改这辆车", "Only this car") else carText(zh, "修改全局连接方式", "Change global connection"),
+                onClick = {
+                    prefs.update { old ->
+                        if (currentProfile?.protocol == CarLyricsProtocol.XIAOMI_CARWITH.key)
+                            old.copy(carProfiles = old.carProfiles.map { if (it.id == currentProfile.id) it.copy(protocol = "avrcp") else it })
+                        else old.copy(carMode = "avrcp")
+                    }
+                })
+        }
         if (testMessage.isNotBlank()) {
             SettingsDivider(theme)
             SettingsTextRow(theme, carText(zh, "测试结果", "Test result"), testMessage)

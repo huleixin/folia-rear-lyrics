@@ -1,0 +1,159 @@
+[
+  {
+    "key": "transparentBackground",
+    "type": "boolean",
+    "defaultValue": false,
+    "label": "透明背景",
+    "description": "打开后不画满屏像素风景、底色、雨、扫描线、遮罩和围巾小狐，只保留像素歌词字（逐字上色、强调与可读描边）和译文，露出 Folia 自己的背景。"
+  },
+  {
+    "key": "acts",
+    "type": "number",
+    "min": 0,
+    "max": 7,
+    "step": 1,
+    "defaultValue": 0,
+    "label": "演出方式",
+    "description": "演出方式的多选位掩码（0–7）：0 为自动/全部，第 1–3 位分别对应踩字冒险、像素爆破、世界漫游。"
+  },
+  {
+    "key": "camera",
+    "type": "number",
+    "min": 0,
+    "max": 3,
+    "step": 1,
+    "defaultValue": 0,
+    "label": "立体镜头",
+    "description": "旅途镜头的接力方式：0 自动接力、1 侧向跟拍、2 斜后追逐、3 高空俯瞰。"
+  },
+  {
+    "key": "fox",
+    "type": "number",
+    "min": 0,
+    "max": 1,
+    "step": 1,
+    "defaultValue": 1,
+    "label": "围巾小狐",
+    "description": "是否画围巾小狐；透明背景模式下不画。"
+  },
+  {
+    "key": "magic",
+    "type": "number",
+    "min": 0,
+    "max": 1,
+    "step": 1,
+    "defaultValue": 1,
+    "label": "歌词触发星雨、花瓣与浪花",
+    "description": "歌词触发的星雨、花瓣、浪花等像素魔法效果；透明背景模式下关闭。"
+  },
+  {
+    "key": "motion",
+    "type": "number",
+    "min": 0,
+    "max": 150,
+    "step": 5,
+    "defaultValue": 100,
+    "label": "跳跃与运镜",
+    "description": "跳跃、入场与运镜的幅度（百分比，0 关闭动作）。"
+  },
+  {
+    "key": "depth",
+    "type": "number",
+    "min": 0,
+    "max": 150,
+    "step": 5,
+    "defaultValue": 100,
+    "label": "透视深度",
+    "description": "镜头透视深度（百分比，0 关闭透视）。"
+  },
+  {
+    "key": "speed",
+    "type": "number",
+    "min": 0,
+    "max": 200,
+    "step": 5,
+    "defaultValue": 100,
+    "label": "景物移动速度",
+    "description": "景物随歌词推进的移动速度（百分比，100 为上游默认）。"
+  },
+  {
+    "key": "sparks",
+    "type": "number",
+    "min": 0,
+    "max": 180,
+    "step": 5,
+    "defaultValue": 100,
+    "label": "像素碎片",
+    "description": "逐字点亮与句间穿行时喷出的像素碎片数量（百分比；同时控制散字幅度）。"
+  },
+  {
+    "key": "scenes",
+    "type": "number",
+    "min": 0,
+    "max": 63,
+    "step": 1,
+    "defaultValue": 0,
+    "label": "沿途风景",
+    "description": "沿途风景的多选位掩码（0–63）：0 为自动/全部，第 1–6 位分别对应六处风景；自定义面板用复选框写入同一掩码。"
+  },
+  {
+    "key": "interval",
+    "type": "number",
+    "min": 10,
+    "max": 60,
+    "step": 1,
+    "defaultValue": 24,
+    "label": "每处停留",
+    "description": "每处风景的停留时长（秒）。"
+  },
+  {
+    "key": "detail",
+    "type": "number",
+    "min": 0,
+    "max": 2,
+    "step": 1,
+    "defaultValue": 1,
+    "label": "像素密度",
+    "description": "像素画布密度：0 粗颗粒、1 标准、2 细腻。"
+  },
+  {
+    "key": "translation",
+    "type": "number",
+    "min": 0,
+    "max": 1,
+    "step": 1,
+    "defaultValue": 1,
+    "label": "译文",
+    "description": "是否画歌词译文（标题画面始终显示歌手）；译文内容跟随 Folia 的字幕设置。"
+  },
+  {
+    "key": "size",
+    "type": "number",
+    "min": 65,
+    "max": 140,
+    "step": 5,
+    "defaultValue": 100,
+    "label": "歌词大小",
+    "description": "歌词像素字的整体大小（百分比，100 为上游默认）。"
+  },
+  {
+    "key": "contrast",
+    "type": "number",
+    "min": 0,
+    "max": 75,
+    "step": 5,
+    "defaultValue": 15,
+    "label": "背景压暗",
+    "description": "在风景上叠加的深色压暗强度（百分比，0 关闭）。"
+  },
+  {
+    "key": "scan",
+    "type": "number",
+    "min": 0,
+    "max": 60,
+    "step": 5,
+    "defaultValue": 0,
+    "label": "复古扫描线",
+    "description": "复古扫描线强度（百分比，0 关闭）。"
+  }
+]

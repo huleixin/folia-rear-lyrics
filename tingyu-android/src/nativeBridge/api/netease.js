@@ -5,6 +5,7 @@ import { handleQQSongComments } from './qq.js';
 import { noteQrLoginStep, resetQrLoginTrace } from './qrLoginTrace.js';
 import { buildQrDataUrl } from './qrImage.js';
 import { noteLibraryStep } from './libraryTrace.js';
+import { createNeteasePlaylistReader } from './neteasePlaylistPaging.js';
 
 const HOME_FEATURED_REVIEW_FALLBACKS = [
   { provider: 'netease', source: 'netease', type: 'song', id: 190137, name: '七月上', artist: 'Jam' },
@@ -543,10 +544,10 @@ export async function handleSearch(keywords, limit, cookie, offset) {
   return mapped;
 }
 
-export async function handleSongUrl(id, cookie, qualityPreference) {
+export async function handleSongUrl(id, cookie, qualityPreference, exactQuality = false) {
   cookie = await ensureNeteaseCookieHeader(cookie);
   // Account profile fields can be stale or incomplete. The playback response is the permission check.
-  const qualities = qualityCandidates(qualityPreference);
+  const qualities = exactQuality ? qualityCandidates(qualityPreference).slice(0, 1) : qualityCandidates(qualityPreference);
   // A preview clip is only the last resort: NetEase can answer a high level with freeTrialInfo
   // and still hand out a full URL for a lower level, so keep asking after a trial result.
   let trialFallback = null;
@@ -590,7 +591,7 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
           qualityFallbackReason: fallbackReason,
         };
       }
-      if (Number(d?.code) === -110) fallbackReason = 'entitlement';
+      if (Number(d?.code) === -110 && d?.level === q.level && !freeTrial) fallbackReason = 'entitlement';
       if (url && freeTrial && !trialFallback) {
         trialFallback = {
           url,
@@ -623,6 +624,7 @@ export async function handleSongUrl(id, cookie, qualityPreference) {
     message: restriction.message,
     restriction,
     lastCode: lastData && lastData.code,
+    qualityFallbackReason: fallbackReason,
     fee: lastData && lastData.fee,
     error: lastError && lastError.message,
     requestedQuality: normalizeQualityPreference(qualityPreference),
@@ -749,35 +751,41 @@ export async function handleUserPlaylists(cookie, limit) {
   return { loggedIn: true, userId: info.userId, nickname: info.nickname || '', avatar: info.avatar || '', playlists: list };
 }
 
-export async function handlePlaylistTracks(id, cookie) {
+const neteasePlaylistPages = createNeteasePlaylistReader({
+  async fetchIndex(id, cookie) {
+    const params = { id, n: 1, s: 0 };
+    const primary = await api('/api/v6/playlist/detail', params, cookie).catch(() => null);
+    const primaryPlaylist = primary?.playlist ?? primary?.data?.playlist;
+    if (primaryPlaylist) return { code: Number(primary?.code ?? 200), playlist: primaryPlaylist };
+    const body = await api('/api/v3/playlist/detail', params, cookie);
+    return { code: Number(body?.code ?? 200), playlist: body?.playlist ?? body?.data?.playlist };
+  },
+  fetchDetails(ids, cookie) {
+    return api('/api/v3/song/detail', { c: JSON.stringify(ids.map(id => ({ id: Number(id) }))) }, cookie);
+  },
+});
+
+export async function handlePlaylistTracks(id, cookie, limit, offset) {
   cookie = await ensureNeteaseCookieHeader(cookie);
-  let body = {};
-  let rawTracks = [];
-  let pl = {};
-  try {
-    body = await api('/api/v6/playlist/detail', { id, n: 1000, s: 8 }, cookie);
-    pl = body.playlist || (body.data && body.data.playlist) || {};
-    rawTracks = pl.tracks || body.tracks || (body.data && body.data.tracks) || [];
-  } catch (_) {}
-  if (!rawTracks.length) {
-    try {
-      const all = await api('/api/v3/playlist/detail', { id, n: 1000, s: 8 }, cookie);
-      pl = all.playlist || (all.data && all.data.playlist) || pl;
-      rawTracks = pl.tracks || all.tracks || (all.data && all.data.tracks) || rawTracks;
-    } catch (_) {}
-  }
-  const tracks = (Array.isArray(rawTracks) ? rawTracks : []).map(mapSongRecord).filter((s) => s.id);
+  const page = await neteasePlaylistPages.readPage(id, cookie, limit ?? Infinity, offset);
+  if (page.code !== 200) return page;
+  const tracks = page.songs.map(mapSongRecord).filter(song => song.id);
+  const pl = page.playlist;
   const meta = {
     id: pl.id || id,
     name: pl.name || '',
     cover: pl.coverImgUrl || pl.cover || '',
-    trackCount: pl.trackCount || tracks.length,
+    trackCount: page.total,
   };
   return {
     ...meta,
+    code: 200,
     playlist: meta,
     tracks,
     songs: tracks,
+    total: page.total,
+    nextOffset: page.nextOffset,
+    hasMore: page.hasMore,
   };
 }
 

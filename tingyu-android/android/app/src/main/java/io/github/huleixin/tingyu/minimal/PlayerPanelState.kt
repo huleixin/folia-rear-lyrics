@@ -5,6 +5,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import io.github.huleixin.tingyu.chrome.ClassicPlayerFrame
 import io.github.huleixin.tingyu.chrome.SaltPlayerTimeline
+import io.github.huleixin.tingyu.chrome.TingYuMotion
 import io.github.huleixin.tingyu.minimal.immersive.immersiveSettleSpec
 import androidx.compose.runtime.*
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,11 @@ internal class PlayerPanelState(private val scope: CoroutineScope) {
         if (initialized) return
         adopt(0f)
         awaitingEntry = true
+    }
+
+    /** Keep the prepared/dragged pose across the asynchronous route commit and detail visits. */
+    fun syncRoute(inPlayer: Boolean, pendingEntry: Boolean, retainedVisit: Boolean) {
+        if (!inPlayer && !pendingEntry && !retainedVisit) reset()
     }
 
     fun open(reduced: Boolean) {
@@ -91,12 +97,15 @@ internal class PlayerPanelState(private val scope: CoroutineScope) {
         val start = classicFrame ?: ClassicPlayerFrame.Expanded
         animation = scope.launch {
             if (!reduced) {
-                Animatable(0f).animateTo(1f, tween(
-                    if (opening) SaltPlayerTimeline.EnterMs else SaltPlayerTimeline.ExitMs,
-                    easing = LinearEasing)) {
-                    val frame = if (opening) ClassicPlayerFrame.opening(value) else start.closing(value)
+                val duration = if (opening) SaltPlayerTimeline.ClassicOpenMs else SaltPlayerTimeline.ExitMs
+                Animatable(0f).animateTo(1f, tween(duration, easing = LinearEasing)) {
+                    val frame = if (opening) {
+                        ClassicPlayerFrame.openingAt(value * SaltPlayerTimeline.ClassicOpenMs)
+                    } else {
+                        start.closing(value)
+                    }
                     classicFrame = if (classic) frame else null
-                    progress = frame.channels[0]
+                    progress = frame.channels[0].coerceIn(0f, 1f)
                 }
             }
             finishSettle(if (opening) 1f else 0f)
@@ -112,7 +121,7 @@ internal class PlayerPanelState(private val scope: CoroutineScope) {
                 // A late entry interruption may already have full bounds while fades are unfinished.
                 if (startFrame != null && kotlin.math.abs(end - startProgress) < .0001f) {
                     val endFrame = if (end == 1f) ClassicPlayerFrame.Expanded else ClassicPlayerFrame.Collapsed
-                    Animatable(0f).animateTo(1f, tween(180)) {
+                    Animatable(0f).animateTo(1f, tween(TingYuMotion.ControlFadeMs)) {
                         if (classic) classicFrame = startFrame.blend(endFrame, value)
                     }
                 } else {

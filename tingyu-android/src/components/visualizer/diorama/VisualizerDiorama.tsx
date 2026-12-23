@@ -2,7 +2,8 @@ import { useStageAntialias, useStageRenderScale } from '../../../hooks/useStageR
 import { requestVisualizerAnimationFrame, cancelVisualizerAnimationFrame } from '../../../utils/visualizerFrameChannel';
 import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas,useThree } from '@react-three/fiber';
+import { Canvas,useFrame,useThree } from '@react-three/fiber';
+import { useStageSceneReadiness, type StageSceneReadiness } from '../StageSceneHandoff';
 import {useRearAod} from '../../../services/rearAodRuntime';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -53,6 +54,19 @@ type VisualizerDioramaProps = VisualizerSharedProps;
 function RearAodDemandFrame(){
     const aod=useRearAod(),invalidate=useThree(state=>state.invalidate);
     useEffect(()=>{if(!aod)return;let handle=0;const draw=()=>{invalidate();handle=requestVisualizerAnimationFrame(draw)};draw();return()=>cancelVisualizerAnimationFrame(handle);},[aod,invalidate]);
+    return null;
+}
+
+// In R3F the subscriber runs immediately before the default draw. A cancellable
+// next-frame task observes completion of this root's first submitted frame, not
+// another canvas' draw or merely the mount of its container.
+function DioramaFirstPaint({ paint }: { paint: StageSceneReadiness }) {
+    const frame = useRef(0);
+    useFrame(() => {
+        if (frame.current) return;
+        frame.current = requestAnimationFrame(paint.painted);
+    });
+    useEffect(() => () => { cancelAnimationFrame(frame.current); frame.current = 0; }, []);
     return null;
 }
 
@@ -110,6 +124,7 @@ const INSTRUMENTAL_COMMIT_SECONDS = 2;
 const READY_GRACE_MS = 8000;
 
 const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
+    const paint = useStageSceneReadiness();
     useStageRenderScale('diorama');
     const renderAntialias = useStageAntialias('diorama', !IS_ANDROID_WEBVIEW);
     const rearAod=useRearAod();
@@ -431,6 +446,7 @@ const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
                     }}
                     style={{ background: 'transparent' }}
                 >
+                    {paint && <DioramaFirstPaint paint={paint} />}
                     <RearAodDemandFrame />
                     <CameraRig
                         currentTime={currentTime}
@@ -443,6 +459,8 @@ const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
                         transitionEpoch={transitionEpochRef.current}
                     />
                     <DioramaScene
+                        stageMusicDrawing={props.stageMusicDrawing}
+                        musicFrozen={Boolean(props.paused || props.staticMode)}
                         rearSubtitleHeight={rearSubtitleHeight}
                         theme={theme}
                         sequencer={seq}

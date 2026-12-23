@@ -5,7 +5,7 @@ import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStor
 import { useAppViewStore } from '../stores/useAppViewStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { getLocalSong } from '../services/db';
-import { getPreferredLocalSongCoverUrl } from '../services/localCoverAssetUrl';
+import { resolveLocalPlaybackArtwork } from '../services/localAlbumArtworkService';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
 // App-level UI side effects that do not own playback business logic.
@@ -23,6 +23,9 @@ import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
  * 导出是为了让「冷启动初始化」能被回归测试直接调用：修复不能只靠切歌事件，
  * 页面初始化后必须能主动读取一次当前有效歌曲状态。
  */
+let localCoverSyncRevision = 0;
+let lastSyncedCover: { key: string; url: string } | undefined;
+
 export const syncCurrentLocalCover = async (): Promise<void> => {
     const song = usePlaybackStore.getState().currentSong;
     if (!song) return;
@@ -30,20 +33,23 @@ export const syncCurrentLocalCover = async (): Promise<void> => {
     if (!songId) return;
     const key = getPlaybackSongKey(song);
     if (!key) return;
+    const revision = ++localCoverSyncRevision;
     const record = await getLocalSong(songId);
     if (!record) return;
-    const url = getPreferredLocalSongCoverUrl(record);
-    if (!url) return;
+    const url = await resolveLocalPlaybackArtwork(record);
+    if (revision !== localCoverSyncRevision) return;
     const fresh = usePlaybackStore.getState();
     const current = fresh.currentSong;
     // 读库期间用户可能已经切歌：旧歌的封面绝不能落到新歌上。
     if (!current || getPlaybackSongKey(current) !== key) return;
     const album = current.album;
     const existing = album && typeof album === 'object' ? album.coverUrl ?? '' : '';
+    if (!url && !(lastSyncedCover?.key === key && lastSyncedCover.url === existing)) return;
+    lastSyncedCover = url ? { key, url } : undefined;
     if (existing === url && fresh.cachedCoverUrl === url) return;
     const nextAlbum = {
         ...(album && typeof album === 'object' ? album : { id: 0, name: '' }),
-        coverUrl: url,
+        coverUrl: url ?? undefined,
     } as SongResult['album'];
     // 原子写：不改身份、时长、音源与播放状态，不重建播放器。
     usePlaybackStore.setState({

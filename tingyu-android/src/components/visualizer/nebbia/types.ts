@@ -187,6 +187,7 @@ export const DEFAULT_NEBBIA_TUNING: NebbiaTuning = {
 export interface NebbiaSong { lines: Line[]; seed: string | number; title?: string | null; artist?: string | null }
 /** React 外壳交给运行时的宿主、两个每帧读的 MotionValue 和回调。 */
 export interface NebbiaRuntimeInput {
+    stageMusicDrawing?: import('../stageMusicSignal').StageMusicDrawing;
     host: HTMLElement;
     /** 窗外不画，画布带透明通道：雾是半透明的（颜色跟主题日夜），擦开的地方全透明。建好就不变，要换得重建运行时。 */
     seeThrough: boolean;

@@ -9,14 +9,30 @@ import { registerPlugin } from '@capacitor/core';
 
 export interface ColorOsLyricsSupport {
     supported: boolean;
-    /** 解析出来的 ColorOS 大版本；0 = 没读出来。 */
+    /** Whether the current device was identified as ColorOS / OPlus ROM (15+). */
+    nativeColorOs?: boolean;
+    /** Parsed ColorOS major version; 0 = unknown/non-ColorOS. */
     colorOsMajor: number;
-    /** 判定依据（属性名 / 兜底原因），只用于诊断日志。 */
+    /** Diagnostic evidence string (build property or fallback reason). */
     detail: string;
+    /** User-controlled toggle persisted in native LyricsPreferences. */
+    enabled?: boolean;
+}
+
+export interface ColorOsLyricStatusSnapshot {
+    state: string;
+    detail: string;
+    sync?: string;
+    verdict?: string;
+    enabled?: boolean;
+    nativeColorOs?: boolean;
+    colorOsMajor?: number;
+    romDetail?: string;
 }
 
 interface FoliaColorOsLyricsPlugin {
     isSupported(): Promise<ColorOsLyricsSupport>;
+    setEnabled(options: { enabled: boolean }): Promise<{ ok: boolean; enabled: boolean }>;
     publish(options: {
         lyricInfo: string;
         renderModel?: string;
@@ -31,14 +47,7 @@ interface FoliaColorOsLyricsPlugin {
         source?: string;
     }): Promise<{ ok: boolean; hash?: string }>;
     clear(options?: { songKey?: string | null }): Promise<void>;
-    status(options?: { songKey?: string | null }): Promise<{
-        state: string;
-        detail: string;
-        /** 端到端同步账本一行：三端各拿着哪一版 + 时间戳。 */
-        sync?: string;
-        /** 唯一归因：not_fetched / not_published / not_delivered / rear_suspended（显示端生命周期暂停，非故障）/ rear_render_stalled / clock_stale / in_sync … */
-        verdict?: string;
-    }>;
+    status(options?: { songKey?: string | null }): Promise<ColorOsLyricStatusSnapshot>;
     /** 用户手动选定歌词后调用：统一仓库记录升级为 userChoice 层级。 */
     markUserChoice(options: { songKey: string }): Promise<{ ok: boolean }>;
     /** 同步统一简繁规则（off / t2s）给原生，后台取词应用同一条规则。 */
@@ -49,30 +58,50 @@ interface FoliaColorOsLyricsPlugin {
 
 const FoliaColorOsLyrics = registerPlugin<FoliaColorOsLyricsPlugin>('FoliaColorOsLyrics');
 
-const NOT_SUPPORTED: ColorOsLyricsSupport = { supported: false, colorOsMajor: 0, detail: 'unavailable' };
+const NOT_SUPPORTED: ColorOsLyricsSupport = {
+    supported: false,
+    nativeColorOs: false,
+    colorOsMajor: 0,
+    detail: 'unavailable',
+    enabled: true,
+};
 
 let cachedSupport: ColorOsLyricsSupport | null = null;
 
-/**
- * 这台机器走不走 ColorOS 原生歌词通道。
- *
- * 结果缓存起来：判定要读 ROM 属性，一次就够，不必每首歌问一遍。
- * 拿不到答案（没装原生插件 / 插件没注册）一律按「不支持」处理 —— 不是那台机器，
- * 这条路就该安静地不存在。
- */
 export const getColorOsLyricsSupport = async (): Promise<ColorOsLyricsSupport> => {
     if (cachedSupport) return cachedSupport;
     try {
         const result = await FoliaColorOsLyrics.isSupported();
         cachedSupport = {
             supported: Boolean(result?.supported),
+            nativeColorOs: typeof result?.nativeColorOs === 'boolean' ? result.nativeColorOs : Boolean(result?.supported),
             colorOsMajor: Number(result?.colorOsMajor ?? 0),
             detail: String(result?.detail ?? ''),
+            enabled: result?.enabled !== false,
         };
     } catch {
         cachedSupport = NOT_SUPPORTED;
     }
     return cachedSupport;
+};
+
+export const setColorOsLyricsEnabled = async (enabled: boolean): Promise<boolean> => {
+    try {
+        const result = await FoliaColorOsLyrics.setEnabled({ enabled });
+        const nextEnabled = result?.enabled !== undefined ? Boolean(result.enabled) : enabled;
+        cachedSupport = cachedSupport ? { ...cachedSupport, enabled: nextEnabled } : null;
+        return nextEnabled;
+    } catch {
+        return enabled;
+    }
+};
+
+export const getColorOsLyricsStatus = async (songKey?: string | null): Promise<ColorOsLyricStatusSnapshot | null> => {
+    try {
+        return await FoliaColorOsLyrics.status(songKey ? { songKey } : undefined);
+    } catch {
+        return null;
+    }
 };
 
 export interface ColorOsLyricPublishOptions {

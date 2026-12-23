@@ -4,6 +4,7 @@ import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
 import React, { useEffect, useMemo, useRef } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { colorWithAlpha } from '../colorMix';
+import type { StageMusicDrawing } from '../stageMusicSignal';
 import { drawPendoloClockwork2d } from './pendoloClockworkDraw2d';
 import {
     createPendoloClockworkMotionState,
@@ -21,6 +22,8 @@ import type { PendoloDialProjection } from './pendoloDialProjection';
 // src/components/visualizer/pendolo/PendoloClockworkCanvas.tsx
 
 export interface PendoloClockworkCanvasProps {
+    stageMusicDrawing?: StageMusicDrawing;
+    musicStatic?: boolean;
     centerX: number;
     centerY: number;
     viewportWidth: number;
@@ -53,6 +56,8 @@ export interface PendoloClockworkCanvasProps {
  * Prefers WebGL2; falls back to Canvas2D when unavailable.
  */
 const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
+    stageMusicDrawing,
+    musicStatic,
     centerX,
     centerY,
     viewportWidth,
@@ -285,6 +290,10 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             // Gears remain stationary while a line is being sung, and ratchet ONLY when lyrics switch
             const escapementAngle = escapementAngleMotionValue.get();
 
+            const music = stageMusicDrawing?.read(p.paused || Boolean(musicStatic) || p.showGearDecor === 'none');
+            // Only the existing balance-wheel spiral reads this. The seconds wheel, escapement
+            // and linked lyric dial retain their own clocks and never accumulate an audio offset.
+            const springSwing = music ? Math.min(.76, (.43 * music.mid + .51 * music.transient) * music.budget) : 0;
             const box = p.contentBox;
             const frame: PendoloClockworkFrameInput = {
                 centerX: p.centerX - box.left,
@@ -293,7 +302,7 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
                 lyricRingRadius: p.lyricRingRadius,
                 escapementAngle,
                 phase: motion.phase,
-                bassOscillation: motion.bassOscillation,
+                bassOscillation: motion.bassOscillation + springSwing,
                 secondGearAngle: motion.secondGearAngle,
                 primaryTextColor: p.primaryTextColor,
                 accentTextColor: p.accentTextColor,
@@ -376,6 +385,7 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
                 ctx.restore();
                 ctx.restore();
             }
+            if (music && springSwing > 0) stageMusicDrawing?.applied('pendolo', { hairSpringAngle: springSwing / .76 });
 
             animationFrameId = requestVisualizerAnimationFrame(render);
         };
@@ -387,7 +397,7 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             webglCanvas?.removeEventListener('webglcontextlost', handleContextLost);
             webglCanvas?.removeEventListener('webglcontextrestored', handleContextRestored);
         };
-    }, [showGearDecor, showCenterGradient, showCover, audioBassMotionValue, escapementAngleMotionValue, renderAntialias, depthStencil]);
+    }, [showGearDecor, showCenterGradient, showCover, audioBassMotionValue, escapementAngleMotionValue, renderAntialias, depthStencil, stageMusicDrawing, musicStatic]);
 
     useEffect(() => () => {
         rendererRef.current?.release();

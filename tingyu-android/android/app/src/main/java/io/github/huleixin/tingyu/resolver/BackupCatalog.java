@@ -17,6 +17,9 @@ import org.json.JSONObject;
 // android/app/src/main/java/io/github/huleixin/tingyu/resolver/BackupCatalog.java
 /** Native equivalents of qqSearchTransport.ts and nativeBridge/api/netease.js search contracts. */
 final class BackupCatalog {
+    static List<String> providers() {
+        return List.of("qq", "netease", "kugou", "kuwo", "migu");
+    }
     interface Transport { String execute(Request request) throws Exception; }
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build();
     private final Transport transport;
@@ -103,6 +106,18 @@ final class BackupCatalog {
             JSONObject file = item.optJSONObject("file");
             if (qq) data.put("songMid", id).put("songId", item.opt("id"))
                 .put("mediaMid", file == null ? "" : file.optString("media_mid", ""));
+            if(album!=null){
+                data.put("albumId",album.opt("id"));
+                if(qq)data.put("albumMid",album.opt("mid"));
+            }
+            if(qq&&file!=null){
+                JSONObject levels=new JSONObject();
+                for(String[] tier:new String[][]{{"128k","size_128mp3"},{"320k","size_320mp3"},{"flac","size_flac"},{"flac24bit","size_hires"}}){
+                    long size=file.optLong(tier[1]);
+                    if(size>0)levels.put(tier[0],new JSONObject().put("type",tier[0]).put("size",size));
+                }
+                if(levels.length()>0)data.put("_types",levels);
+            }
             long duration = qq ? item.optLong("interval", 0) * 1000 : item.optLong("dt", item.optLong("duration", 0));
             if (id.isEmpty() || title.isEmpty()) continue;
             StringBuilder singer=new StringBuilder();for(int n=0;n<names.length();n++){if(n>0)singer.append("、");singer.append(names.optString(n));}

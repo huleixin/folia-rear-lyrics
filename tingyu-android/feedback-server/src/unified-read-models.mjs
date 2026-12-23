@@ -229,21 +229,27 @@ const definitions=[
  ['activeRecentDevices','近20分钟活跃设备','台',false],['dauToday','今日活跃设备','台',false],['dauYesterday','昨日活跃设备','台',false],['newToday','今日新增设备','台',false],
  ['totalObservedDevices','累计观测设备','台',false],['cumulativeDownloads','累计下载','次',false],['cumulativePlays','累计有效播放','次',false],['cumulativeListeningSeconds','累计有效播放时长','秒',false],
  ['pendingFeedback','待处理反馈','条',true],['pendingIssues','待处理异常问题','条',true],['diagnosticReports','附日志诊断报告','条',true],['activatedCards','曾兑换/激活卡密','张',true],['activeEntitlements','权益开通','',false],['revenue','实际收入','元',false],
- ['androidActiveProAccounts','Android 有效Pro账号','账号',false],['driveActiveBindings','Drive 有效设备绑定','绑定',false],['driveLaunchTodayUtc','Drive 今日UTC启动观测','ID',false],['driveLaunchYesterdayUtc','Drive 昨日UTC启动观测','ID',false],['driveObservedLaunchIds','Drive 累计启动观测ID','ID',false],['driveDownloadIdDayEvents','Drive 下载去重观测事件','事件',false],['driveVerifiedUpdateEvents','Drive 应用内更新成功观测','次',false],
+ ['androidActiveProAccounts','Android 有效 Pro 账号','个',false],['driveActiveBindings','Drive 有效设备绑定','条',false],
+ ['driveTrialBindings','免费试用','条',false],['drivePermanentBindings','永久激活','条',false],
+ ['driveBetaBindings','内测授权','条',false],['driveLimitedBindings','限时授权','条',false],
+ ['driveLaunchTodayUtc','Drive 今日UTC启动观测','ID',false],['driveLaunchYesterdayUtc','Drive 昨日UTC启动观测','ID',false],['driveObservedLaunchIds','Drive 累计启动观测ID','ID',false],['driveDownloadIdDayEvents','Drive 下载去重观测事件','事件',false],['driveVerifiedUpdateEvents','Drive 应用内更新成功观测','次',false],
 ];
 export function aggregateMetrics(product,source){
  const selected=product==='all'?['android','drive']:[product];
  const valid=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
  return definitions.flatMap(([id,label,unit,comparable])=>{
-   const contributions=Object.fromEntries(selected.map(p=>{
+   // An exclusive metric has one applicable product even in the combined overview.
+   const owner=id.startsWith('android')?'android':id.startsWith('drive')?'drive':null;
+   if(owner&&!selected.includes(owner))return [];
+   const applicable=owner?[owner]:selected;
+   const contributions=Object.fromEntries(applicable.map(p=>{
      const raw=source[p]?.metrics?.[id]||missing(source[p]?.status==='error'?'数据源暂不可用':'未接入或口径不同',source[p]?.status==='error'?'source_error':'not_collected');
      return [p,{...raw,value:valid(raw.value)?raw.value:null}];
    }));
    const parts=Object.values(contributions),known=parts.filter(x=>valid(x.value));
-   if(product!=='all'&&!source[product]?.metrics?.[id]&&id.startsWith(product==='android'?'drive':'android'))return [];
    let status='unavailable',value=null,aggregation='none';
-   if(selected.length===1&&known.length){value=known[0].value;status=known[0].status==='partial'?'partial':'available';aggregation='single';}
-   else if(selected.length>1){
+   if(applicable.length===1&&known.length){value=known[0].value;status=known[0].status==='partial'?'partial':'available';aggregation='single';}
+   else if(applicable.length>1){
      // Cross-product anonymous records require BOTH an identical declared group
      // and unambiguous independent product attribution. Existing Android legacy
      // telemetry deliberately does not satisfy that contract.
@@ -255,7 +261,7 @@ export function aggregateMetrics(product,source){
      }
    }
    const reason=status==='partial'?'partial_scope':status==='incomparable'?'incomparable':status==='unavailable'?(parts.some(x=>x.reason==='source_error')?'source_error':parts.some(x=>x.reason==='collection_paused')?'collection_paused':parts.some(x=>x.reason==='no_records')?'no_records':parts.some(x=>x.reason==='incomparable')?'incomparable':'not_collected'):null;
-   return [{id,label,unit,value,status,reason,aggregation,note:aggregation==='separate'?'按产品显示真实记录；不可比或缺少完整来源，不显示合计。':known[0]?.note||'未采集或无可靠来源。',contributions}];
+   return [{id,label,unit,value,status,reason,aggregation,...(owner?{owner}:{}),note:aggregation==='separate'?'按产品显示真实记录；不可比或缺少完整来源，不显示合计。':known[0]?.note||'未采集或无可靠来源。',contributions}];
  });
 }
 async function driveRead(req,env,module,limit){
@@ -268,6 +274,21 @@ async function driveRead(req,env,module,limit){
 }
 const errors={status:'error',note:'数据源暂不可用'};
 const sort=(a,b,module)=>Number((module==='announcements'?b.updatedAt:b.createdAt)||0)-Number((module==='announcements'?a.updatedAt:a.createdAt)||0)||(String(a.id)<String(b.id)?1:String(a.id)>String(b.id)?-1:0)||String(a.product).localeCompare(String(b.product));
+// One reading per existing management check. Do not infer an outage from a missing
+// historical probe or count a permission-restricted check in the denominator.
+export function summarizeServiceChecks(checks) {
+ const counts={normal:0,errors:0,attention:0,unknown:0,total:0};
+ for(const item of checks){
+   const state=item?.status;
+   if(['not_requested','not_published'].includes(state))continue;
+   counts.total++;
+   if(['available','configured','online','verified'].includes(state))counts.normal++;
+   else if(['error','failed','unavailable'].includes(state))counts.errors++;
+   else if(['paused','throttled','stale','partial'].includes(state))counts.attention++;
+   else counts.unknown++;
+ }
+ return counts;
+}
 export async function getUnifiedReadModel(req,env,module,role){
  const u=new URL(req.url),product=u.searchParams.get('product')||'all';
  if(!modules.has(module)||!['all','android','drive'].includes(product))return reply({error:'invalid_scope'},400);
@@ -283,12 +304,20 @@ export async function getUnifiedReadModel(req,env,module,role){
    if(date(u.searchParams.get('since'))>date(u.searchParams.get('until'))&&u.searchParams.has('until'))throw new RangeError();
  }catch{return reply({error:'invalid_range'},400);}
  const limit=page*pageSize;
- const out=await Promise.allSettled(selected.map(p=>p==='drive'
-   ?driveRead(new Request(u,{method:'GET',headers:req.headers}),env,module,limit)
-   :module==='overview'?androidOverview(env,u,role):module==='trends'?androidTrends(env,u):androidList(env,module,u,limit)));
+ const elapsed={};
+ const out=await Promise.allSettled(selected.map(async p=>{
+   const start=Date.now();
+   try {
+     return await (p==='drive'?driveRead(new Request(u,{method:'GET',headers:req.headers}),env,module,limit)
+       :module==='overview'?androidOverview(env,u,role):module==='trends'?androidTrends(env,u):androidList(env,module,u,limit));
+   } finally { elapsed[p]=Math.max(0,Date.now()-start); }
+ }));
  const source=Object.fromEntries(selected.map((p,i)=>{
-  const data=out[i].status==='fulfilled'?out[i].value:errors;
-  return [p,(module==='overview'?{...data,serviceStatus:data.serviceStatus||scopedServiceStatus([check('management-read','管理接口读取',data.status==='ok'?'available':'error',Date.now(),'仅表示该产品管理接口的读取结果。')],Date.now(),data.status)}:data)];
+   const data=out[i].status==='fulfilled'?out[i].value:errors;
+   if(module!=='overview')return [p,data];
+   const service=data.serviceStatus||scopedServiceStatus([check('management-read','管理接口读取',data.status==='ok'?'available':'error',Date.now(),'仅表示该产品管理接口的读取结果。')],Date.now(),data.status);
+   const checks=Array.isArray(service.checks)?service.checks:[];
+   return [p,{...data,serviceStatus:{...service,readMs:elapsed[p],summary:summarizeServiceChecks(checks)}}];
  }));
  const partial=Object.values(source).some(s=>s.status!=='ok');
  if(module==='overview')return reply({product,partial,range:range(u),products:source,metrics:aggregateMetrics(product,source)});

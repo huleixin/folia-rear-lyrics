@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { omni } from '../services/onlineMusic/omni';
 import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
 import type { OnlineProviderAccountState } from '../stores/useOnlineProviderAccountStore';
@@ -42,7 +42,7 @@ export const refreshQqLibraryAccount = async ({
     loadPlaylistPage,
     saveSnapshot,
     updateAccount,
-}: QqLibraryRefreshDeps): Promise<boolean> => {
+}: QqLibraryRefreshDeps, isCurrent: () => boolean = () => true): Promise<boolean> => {
     console.info('[QQLibrary] refresh:start', { configured: availability.configured });
     if (!capabilities.auth || !availability.configured) {
         updateAccount({
@@ -63,7 +63,7 @@ export const refreshQqLibraryAccount = async ({
         error: undefined,
     });
     const user = await checkLoginStatus();
-    if (!user) return false;
+    if (!isCurrent() || !user) return false;
 
     // The acceptance test account has an empty upstream nickname, so the returned profile is the entire login signal.
     console.info('[QQLibrary] refresh:authenticated', {
@@ -78,17 +78,20 @@ export const refreshQqLibraryAccount = async ({
             try {
                 likedSongIds = await loadLikedSongIds(user.id);
             } catch (error) {
+                if (!isCurrent()) return false;
                 console.warn('[QQLibrary] liked-songs:error', {
                     name: error instanceof Error ? error.name : 'Error',
                     message: error instanceof Error ? error.message : String(error),
                 });
             }
         }
+        if (!isCurrent()) return false;
         if (capabilities.userLibrary) {
             let offset = 0;
             let hasMore = true;
             while (hasMore && offset < 1000) {
                 const page = await loadPlaylistPage(user.id, PAGE_SIZE, offset);
+                if (!isCurrent()) return false;
                 collections.push(...page.items);
                 console.info('[QQLibrary] playlists:page', {
                     offset,
@@ -100,6 +103,7 @@ export const refreshQqLibraryAccount = async ({
             }
         }
         const savedAt = await saveSnapshot(user, collections, likedSongIds);
+        if (!isCurrent()) return false;
         updateAccount({
             status: 'authenticated',
             user,
@@ -115,6 +119,7 @@ export const refreshQqLibraryAccount = async ({
             likedSongCount: likedSongIds.length,
         });
     } catch (error) {
+        if (!isCurrent()) return false;
         const message = error instanceof Error ? error.message : 'qq_library_failed';
         updateAccount({
             status: 'authenticated',
@@ -134,32 +139,43 @@ export const refreshQqLibraryAccount = async ({
 export const useQqLibrary = () => {
     const updateAccount = useOnlineProviderAccountStore(state => state.updateAccount);
     const clearAccount = useOnlineProviderAccountStore(state => state.clearAccount);
+    const generation = useRef(0);
+    const pendingLogout = useRef<Promise<void> | null>(null);
 
-    // Clears the visible account first so a failed backend logout cannot leave stale authenticated UI behind.
-    const clearAuthState = useCallback(async (error?: string) => {
+    const clearAuthState = useCallback((error?: string) => {
+        if (pendingLogout.current) return pendingLogout.current;
+        generation.current++;
+        const cleanup = Promise.allSettled([
+            omni.logout('qq'),
+            clearProviderAccountSnapshot('qq'),
+        ]).then(results => {
+            results.forEach((result, index) => {
+                if (result.status === 'fulfilled') return;
+                console.warn('[QQLibrary] auth-cleanup:error', {
+                    target: index === 0 ? 'provider-session' : 'account-snapshot',
+                    name: result.reason instanceof Error ? result.reason.name : 'Error',
+                    message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+                });
+            });
+        }).finally(() => {
+            pendingLogout.current = null;
+        });
+        pendingLogout.current = cleanup;
         clearAccount('qq', error);
         console.info('[QQLibrary] auth-state-cleared', {
             reason: error || 'manual-logout',
         });
-        const cleanupResults = await Promise.allSettled([
-            omni.logout('qq'),
-            clearProviderAccountSnapshot('qq'),
-        ]);
-        cleanupResults.forEach((result, index) => {
-            if (result.status === 'fulfilled') return;
-            console.warn('[QQLibrary] auth-cleanup:error', {
-                target: index === 0 ? 'provider-session' : 'account-snapshot',
-                name: result.reason instanceof Error ? result.reason.name : 'Error',
-                message: result.reason instanceof Error ? result.reason.message : String(result.reason),
-            });
-        });
+        return cleanup;
     }, [clearAccount]);
 
     const checkLoginStatus = useCallback(async (): Promise<ProviderUser | null> => {
+        if (pendingLogout.current) return null;
+        const current = generation.current;
         const cachedAccount = useOnlineProviderAccountStore.getState().accounts.qq;
         try {
             // A profile without a display name still counts as authenticated; the provider owns that judgement.
             const user = await omni.getLoginStatus('qq');
+            if (current !== generation.current) return null;
             if (!user) {
                 await clearAuthState(cachedAccount?.user ? 'auth-required' : undefined);
                 console.info('[QQLibrary] login-status:anonymous', {
@@ -175,6 +191,7 @@ export const useQqLibrary = () => {
             });
             return user;
         } catch (error) {
+            if (current !== generation.current) return null;
             // 只有 provider 明确报告鉴权失效才清账号；网络抖动/上游 5xx 只标记刷新失败，保留缓存账号和快照。
             return handleLoginStatusFailure(error, {
                 providerId: 'qq',
@@ -186,28 +203,36 @@ export const useQqLibrary = () => {
         }
     }, [clearAuthState, updateAccount]);
 
-    const refresh = useCallback(() => refreshQqLibraryAccount({
-        availability: omni.getProviderAvailability('qq'),
-        capabilities: omni.getProviderCapabilities('qq'),
-        cachedUser: useOnlineProviderAccountStore.getState().accounts.qq?.user || null,
-        checkLoginStatus,
-        loadLikedSongIds: userId => omni.getProviderLikedSongIds('qq', userId),
-        loadPlaylistPage: (userId, limit, offset) => omni.getProviderUserPlaylists('qq', userId, { limit, offset }),
-        saveSnapshot: async (user, collections, likedSongIds) => (
-            (await saveProviderAccountSnapshot('qq', { user, collections, likedSongIds })).savedAt
-        ),
-        updateAccount: patch => updateAccount('qq', patch),
-    }), [checkLoginStatus, updateAccount]);
+    const refresh = useCallback(async () => {
+        if (pendingLogout.current) return false;
+        const current = generation.current;
+        const isCurrent = () => current === generation.current;
+        return refreshQqLibraryAccount({
+            availability: omni.getProviderAvailability('qq'),
+            capabilities: omni.getProviderCapabilities('qq'),
+            cachedUser: useOnlineProviderAccountStore.getState().accounts.qq?.user || null,
+            checkLoginStatus,
+            loadLikedSongIds: userId => omni.getProviderLikedSongIds('qq', userId),
+            loadPlaylistPage: (userId, limit, offset) => omni.getProviderUserPlaylists('qq', userId, { limit, offset }),
+            saveSnapshot: async (user, collections, likedSongIds) => (
+                (await saveProviderAccountSnapshot('qq', { user, collections, likedSongIds }, () => {
+                    // The write may have been queued before logout but only start after it.
+                    if (!isCurrent()) throw new Error('qq_refresh_superseded');
+                })).savedAt
+            ),
+            updateAccount: patch => updateAccount('qq', patch),
+        }, isCurrent);
+    }, [checkLoginStatus, updateAccount]);
 
     const logout = useCallback(async () => {
         await clearAuthState();
     }, [clearAuthState]);
 
     useEffect(() => {
-        let cancelled = false;
+        const current = generation.current;
         void (async () => {
             const snapshot = await loadProviderAccountSnapshot('qq');
-            if (cancelled) return;
+            if (current !== generation.current || pendingLogout.current) return;
             if (snapshot) {
                 const user = omni.normalizeCachedUser('qq', snapshot.user);
                 if (user) {
@@ -224,9 +249,9 @@ export const useQqLibrary = () => {
                     });
                 }
             }
-            if (!cancelled) void refresh();
+            if (current === generation.current) void refresh();
         })();
-        return () => { cancelled = true; };
+        return () => { generation.current++; };
     }, [refresh]);
 
     return { refresh, logout, checkLoginStatus };

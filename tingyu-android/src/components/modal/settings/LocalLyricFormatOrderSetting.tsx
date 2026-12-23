@@ -117,28 +117,8 @@ const LocalLyricFormatOrderSetting: React.FC<LocalLyricFormatOrderSettingProps> 
     };
 
     return (
-        <div className="p-4 space-y-3 border-t select-none" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":12,"padding":[16,16,16,16]}' data-settings-layout="column">
-            <div className="flex items-start justify-between gap-4" data-settings-style='{"align":"between","gap":16}' data-settings-layout="row">
-                <div className="space-y-1" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column">
-                    <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                        {t('options.localLyricFormatOrder')}
-                    </div>
-                    <div className="text-[11px] opacity-50 max-w-[420px]" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":11,"tone":"muted"}' data-settings-layout="column">
-                        {t('options.localLyricFormatOrderDesc')}
-                    </div>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => applyOrder([...DEFAULT_LOCAL_LYRIC_FORMAT_ORDER])}
-                    disabled={isDefaultOrder}
-                    className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-30"
-                    style={{ color: 'var(--text-secondary)' }}
-                 data-settings-style='{"align":"center","gap":4,"radius":8,"font":11,"padding":[8,4,8,4],"tone":"muted"}' data-settings-layout="row">
-                    <RotateCcw size={12} />
-                    {t('options.localLyricFormatOrderReset')}
-                </button>
-            </div>
-            <div ref={nativeOrderRef} data-native-order={JSON.stringify(draftOrder)} aria-label={t('options.localLyricFormatOrder')} data-settings-layout="column" data-settings-style='{"gap":6}'>
+        <div className="border-t select-none" style={{ borderColor: 'var(--border-primary, rgba(255,255,255,0.06))' }} data-settings-style='{"gap":0}' data-settings-layout="column">
+            <div ref={nativeOrderRef} data-native-order-summary="true" data-native-order={JSON.stringify(draftOrder)} data-native-order-default={JSON.stringify(DEFAULT_LOCAL_LYRIC_FORMAT_ORDER)} aria-label={t('options.localLyricFormatOrder')} data-settings-layout="column" data-settings-style='{"gap":6,"padding":[14,4,14,4]}'>
             <Reorder.Group axis="y" values={draftOrder} onReorder={updateDraftOrder} className="space-y-1.5">
                 {draftOrder.map((format, index) => (
                     <FormatRow

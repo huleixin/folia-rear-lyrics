@@ -3,6 +3,7 @@ package io.github.huleixin.tingyu.update
 import android.content.Context
 import android.os.Build
 import io.github.huleixin.tingyu.BuildConfig
+import io.github.huleixin.tingyu.pro.addEntitlementVersionOverride
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -400,6 +401,32 @@ class BetaAuthManager(
             }
         }
         store.clearAuthorization()
+    }
+
+    internal suspend fun callSharedAi(path: String, payload: JSONObject, baseUrls: List<String>): JSONObject = withContext(Dispatchers.IO) {
+        require(path in setOf("/api/ai/tuner", "/api/ai/tuner/status", "/api/ai/palette"))
+        val record = store.loadAuthorization()?.takeIf { it.isCurrentlyValid() }
+            ?: return@withContext JSONObject().put("ok", false).put("code", "unauthorized").put("message", "当前设备没有可用的云端 AI 权益")
+        val installId = store.getOrCreateBetaInstallId()
+        val body = JSONObject(payload.toString()).put("installId", installId).toString()
+        var lastServerError: JSONObject? = null
+        for (origin in baseUrls.filter(::isAllowedBaseUrl)) {
+            val outcome = runCatching {
+                val req = buildSignedBetaRequest(origin, path, body, installId, record.deviceToken).newBuilder()
+                    .addEntitlementVersionOverride(origin).build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val parsed = if (raw.isNotBlank()) JSONObject(raw) else null
+                    resp.code to parsed
+                }
+            }.getOrNull() ?: continue
+            val (code, parsed) = outcome
+            if (parsed != null) {
+                if (code < 500) return@withContext parsed
+                lastServerError = parsed
+            }
+        }
+        lastServerError ?: JSONObject().put("ok", false).put("code", "network_error").put("message", "云端 AI 暂不可用，请重试")
     }
 
     private fun buildSignedBetaRequest(

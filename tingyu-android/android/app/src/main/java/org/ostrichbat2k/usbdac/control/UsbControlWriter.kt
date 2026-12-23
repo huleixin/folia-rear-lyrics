@@ -38,7 +38,8 @@ internal interface UsbControlWriter {
     fun setMuted(muted: Boolean)
 
     /** See [UsbAudioManager.setVolume]. */
-    fun setVolume(valueDb: Int)
+    fun setVolume(valueDb: Int, source: String = "app_settings")
+    fun adjustVolume(delta: Int, source: String)
 
     /** See [UsbAudioManager.setMixerGain]. */
     fun setMixerGain(inputChannel: Int, outputChannel: Int, valueDb: Int)

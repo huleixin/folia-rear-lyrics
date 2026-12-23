@@ -83,9 +83,9 @@ internal class UsbVolumeControllerImpl(
      */
     override fun prepareForHalHandoff(session: UsbAudioSession, channelCount: Int) {
         UsbAudioController.setMute(session, muted = true)
-        for (channel in 0..channelCount.coerceAtLeast(2)) {
+        for (channel in session.topology.volumeChannels) {
             val range = UsbAudioController.getVolumeRange(session, channel) ?: continue
-            UsbAudioController.setVolume(session, range.second, channel)
+            UsbAudioController.adjustVolume(session, channel, range.second, 100, "hal_handoff")
         }
         UsbAudioController.setMute(session, muted = false)
     }
@@ -162,14 +162,7 @@ internal class UsbVolumeControllerImpl(
     private fun Float.roundToIntSafe(min: Int, max: Int): Int =
         kotlin.math.round(this).toInt().coerceIn(min, max)
 
-    // Set right before mirrorDbToStreamMusic's own setStreamVolume call, and cleared by the very
-    // next VOLUME_CHANGED_ACTION broadcast onStreamMusicChanged sees -- distinguishes "this
-    // broadcast is just an echo of our own write" from "the user (or another app) genuinely
-    // changed STREAM_MUSIC", which is the only case that should feed back into [UsbDacPreferences
-    // .volumeDb]. A plain boolean is enough: Android delivers this broadcast synchronously
-    // enough relative to the call that there's never more than one in flight at a time in
-    // practice, and worst case a missed real external change just waits for the next one.
-    @Volatile private var ignoreNextStreamMusicBroadcast = false
+    @Volatile private var mirroredIndex: Int? = null
 
     /**
      * Keeps Android's own [AudioManager.STREAM_MUSIC] index matched (via [mediaVolumeCurve],
@@ -178,7 +171,7 @@ internal class UsbVolumeControllerImpl(
      * fallback track (loudness controlled by STREAM_MUSIC -- see [prepareForHalHandoff]'s doc
      * comment on why the hardware itself sits at unity during fallback) doesn't sound like a
      * jump up or down in level just because the two tracks happened to use different control
-     * paths. [ignoreNextStreamMusicBroadcast] guards against this call's own
+     * paths. [mirroredIndex] guards against this call's own
      * [AudioManager.setStreamVolume] immediately feeding back into [onStreamMusicChanged] as if
      * the user had just adjusted it externally.
      */
@@ -188,7 +181,7 @@ internal class UsbVolumeControllerImpl(
         val (minIndex, maxIndex) = streamMusicIndexRange()
         val index = (minIndex + percent / 100f * (maxIndex - minIndex)).roundToIntSafe(minIndex, maxIndex)
         if (index == audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) return
-        ignoreNextStreamMusicBroadcast = true
+        mirroredIndex = index
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
     }
 
@@ -204,10 +197,9 @@ internal class UsbVolumeControllerImpl(
      * [UsbAudioManager.releaseClaim]'s `activeStreamCount` check exists to prevent.
      */
     override fun onStreamMusicChanged(newIndex: Int) {
-        if (ignoreNextStreamMusicBroadcast) {
-            ignoreNextStreamMusicBroadcast = false
-            return
-        }
+        val echo = mirroredIndex
+        mirroredIndex = null
+        if (newIndex == echo) return
         if (!usbSettings.bitPerfectMode || controlState.value == null) return
         if (playbackRoute.value !is UsbAudioManager.PlaybackRoute.Fallback) return
         val range = currentVolumeRange() ?: return

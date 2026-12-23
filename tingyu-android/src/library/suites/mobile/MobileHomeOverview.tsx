@@ -217,7 +217,7 @@ export default function MobileHomeOverview({
                             disabled={isSongUnavailable(song)}
                             onClick={() => playRecent(song, recent)}
                           >
-                            <MobileArtwork src={getSongCoverUrl(song)} />
+                            <MobileArtwork scene="home" src={getSongCoverUrl(song)} />
                           </button>
                           <div className="ml-home-item-meta">
                             <button
@@ -269,7 +269,7 @@ export default function MobileHomeOverview({
                           })}
                           onClick={() => open(card)}
                         >
-                          <MobileArtwork src={card.coverUrl} />
+                          <MobileArtwork scene="home" src={card.coverUrl} />
                         </button>
                         <button
                           className="ml-home-playlist-copy"

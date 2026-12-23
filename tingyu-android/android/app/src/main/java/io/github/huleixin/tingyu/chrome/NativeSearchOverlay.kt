@@ -1,17 +1,16 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,7 +24,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -89,7 +87,7 @@ internal fun NativeSearchOverlay(
 
     val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(280, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
+        animationSpec = tween(TingYuMotion.OverlayEnterMs, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
         label = "native-search-morph",
     )
 
@@ -156,9 +154,7 @@ internal fun NativeSearchBarRow(section:NativePageSection,action:PageAction,focu
 
 @Composable
 private fun SearchBarSurface(section: NativePageSection, action: PageAction, focus: FocusRequester, autoFocus: Boolean,passive:Boolean=false) {
-    Box(Modifier.fillMaxSize()
-        .background(LocalInterfacePalette.current.searchSubtle, RoundedCornerShape(999.dp))
-        .border(1.dp, LocalInterfacePalette.current.searchFocus, RoundedCornerShape(999.dp))) {
+    Box(Modifier.fillMaxSize().pageSearchField(LocalInterfacePalette.current, focused = autoFocus)) {
         NativePageInput(
             section = section,
             action = action,

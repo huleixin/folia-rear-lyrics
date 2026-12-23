@@ -11,6 +11,9 @@ import { playbackQualityDetails } from '../../../src/services/playingAudioFormat
 import { resolveStoredAudioQuality } from '../../../src/stores/useAudioSettingsStore';
 import type { DolbyCapabilityReport } from '../../../src/services/nativeDolbyCapabilities';
 import { isDolbyFormat, isDolbyJocFormat } from '../../../src/utils/actualAudioFormat';
+import { normalizeQqSong } from '../../../src/services/onlineMusic/qqNormalize';
+import { playbackQualityOptions } from '../../../src/services/audioTools/playbackQualityOptions';
+import { qualityRecording, recordQualityOutcome } from '../../../src/services/audioTools/qualityAvailability';
 
 const makeOnlineSong = (
     providerId: string,
@@ -31,12 +34,59 @@ const makeOnlineSong = (
 });
 
 describe('Cross-provider audio quality capability matrix', () => {
+    it('reports downgrade when QQ claims Dolby but Media3 reads a FLAC track', () => {
+        const song = makeOnlineSong('qq', 'dolby-flac');
+        const url = 'https://stream.example.com/D00A.mp4';
+        const songKey = 'online:qq:dolby-flac';
+        const details = playbackQualityDetails(song, url, 'dolby', {
+            native: { owner: 'native-main', nativeUrl: url, source: {
+                songKey, url, format: { mime: 'audio/flac', sampleRate: 48000, bitsPerSample: 16, channels: 2 },
+            } },
+            cached: new Map(),
+            resolutions: new Map([[url, { songKey, providerId: 'qq', reportedQuality: 'dolby', qualityVerified: true }]]),
+        });
+        expect(details.downgraded).toBe(true);
+        expect(details.shortLabel).toBe('FLAC');
+        expect(details.status).toContain('未检测到杜比编码');
+    });
+
+    it('keeps QQ explicit zero through catalog normalization and distinguishes missing Hi-Res evidence', () => {
+        const raw = { mid: 'qq-test', id: 123, name: 'Test track', file: { size_flac: 1200, size_hires: 0 } };
+        const selected = normalizeQqSong(normalizeQqSong(raw));
+        expect(getPlatformQualityOptions(selected).find(option => option.id === 'hires')).toMatchObject({ availability: 'song-unsupported', selectable: false });
+        const incomplete = normalizeQqSong({ ...raw, file: { size_flac: 1200 } });
+        expect(getPlatformQualityOptions(incomplete).find(option => option.id === 'hires')).toMatchObject({ availability: 'unverified', selectable: true });
+    });
+
+    it('uses only the confirmed track and source and never inherits Hi-Res from the original catalog', () => {
+        const original = makeOnlineSong('netease', 'original', { catalogAudioSpecs: ['hires'] });
+        const qqTrack = normalizeQqSong({ mid: 'actual-qq', name: 'Test track', file: { size_flac: 1200, size_hires: 0 } });
+        const confirmed = { songKey: 'online:netease:original', providerId: 'qq',
+            originalProviderId: 'netease', actualMediaId: 'actual-qq', sessionId: 1, confirmation: 'playing' as const,
+            scriptId: undefined, scriptName: undefined };
+        const sq = { mime: 'audio/flac', bitsPerSample: 16, sampleRate: 44100 };
+        const hiRes = { ...sq, bitsPerSample: 24, sampleRate: 96000 };
+        const options = (format: typeof sq, candidate?: SongResult) => playbackQualityOptions(
+            original, { ...confirmed, playbackCandidate: candidate }, format, null, null,
+        );
+        expect(options(sq).find(option => option.id === 'hires')).toMatchObject({ availability: 'unverified', selectable: true });
+        expect(options(sq, qqTrack).find(option => option.id === 'hires')).toMatchObject({ availability: 'song-unsupported', selectable: false });
+        expect(options(hiRes).find(option => option.id === 'hires')?.availability).toBe('available');
+    });
+
     it('discovers authentic platform capabilities per provider', () => {
         const qqSong = makeOnlineSong('qq', '001', { catalogAudioSpecs: ['hires', 'dolby'] });
         const qqOpts = getPlatformQualityOptions(qqSong, { hasAccount: true });
-        expect(qqOpts.map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'hires', 'master', 'atmos_master', 'dolby']);
+        expect(qqOpts.map(o => o.id)).toEqual(['standard', 'high', 'qq_nac', 'lossless', 'hires', 'master', 'qq_premium', 'qq_atmos3', 'atmos_master', 'dolby']);
         expect(qqOpts.find(o => o.id === 'hires')?.selectable).toBe(true);
-        expect(qqOpts.find(o => o.id === 'master')?.label).toBe('臻品母带');
+        expect(qqOpts.find(o => o.id === 'master')).toMatchObject({label:'臻品母带 4.0', availability:'unverified', selectable:true});
+        expect(qqOpts.find(o => o.id === 'atmos_master')).toMatchObject({label:'臻品全景声 5.1', availability:'unverified', selectable:true});
+        expect(qqOpts.find(o => o.id === 'qq_atmos3')).toMatchObject({ integrationBlock: 'unknown-request', selectable:false });
+        expect(qqOpts.find(o => o.id === 'qq_premium')).toMatchObject({availability:'unverified', selectable:true});
+        expect(qqOpts.find(o => o.id === 'qq_nac')).toMatchObject({availability:'api-unsupported', selectable:false});
+        const picker = playbackQualityOptions(makeOnlineSong('qq', 'first-open'), undefined, null, null, null);
+        expect(picker.map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'hires', 'master', 'qq_premium', 'atmos_master', 'dolby']);
+        expect(picker.find(o => o.id === 'master')).toMatchObject({ selectable: true, availabilityText: '' });
 
         const neteaseSong = makeOnlineSong('netease', '100', { catalogAudioSpecs: ['master', 'jyeffect', 'sky'] });
         const neOpts = getPlatformQualityOptions(neteaseSong, { hasAccount: true });
@@ -48,15 +98,24 @@ describe('Cross-provider audio quality capability matrix', () => {
         expect(kgOpts.find(o => o.id === 'master')?.availability).toBe('api-unsupported');
         expect(kgOpts.find(o => o.id === 'master')?.selectable).toBe(false);
         expect(kgOpts.find(o => o.id === 'sky')?.label).toBe('蝰蛇全景声');
+        expect(playbackQualityOptions(kugouSong, undefined, null, null, null).some(o => o.id === 'master')).toBe(false);
 
         const qishuiSong = makeOnlineSong('qishui', 'qs1');
-        expect(getPlatformQualityOptions(qishuiSong).map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'hires']);
+        expect(getPlatformQualityOptions(qishuiSong).map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'hires', 'atmos']);
 
         const bodianSong = makeOnlineSong('bodian', 'bd1');
         const bdOpts = getPlatformQualityOptions(bodianSong);
         expect(bdOpts.find(o => o.id === 'lossless')?.selectable).toBe(true);
-        expect(bdOpts.find(o => o.id === 'hires')?.availability).toBe('api-unsupported');
-        expect(bdOpts.find(o => o.id === 'hires')?.selectable).toBe(false);
+        expect(bdOpts.find(o => o.id === 'hires')).toBeUndefined();
+    });
+
+    it('keeps an explicit refusal on the exact account and track without leaking it to another source', () => {
+        const qq = makeOnlineSong('qq', '001');
+        recordQualityOutcome(qualityRecording(qq)!, 'master', 'entitlement');
+        const live = playbackQualityOptions(qq, undefined, null, null, null);
+        expect(live.find(option => option.id === 'master')).toMatchObject({ availability:'entitlement-required', selectable:true });
+        const other = playbackQualityOptions(makeOnlineSong('qq', 'other'), undefined, null, null, null);
+        expect(other.find(option => option.id === 'master')?.availability).toBe('unverified');
     });
 
     it('maps global preferences across providers without mutating user preference', () => {
@@ -66,6 +125,26 @@ describe('Cross-provider audio quality capability matrix', () => {
         expect(resolvePlatformTargetQuality('qq', 'sky')).toBe('atmos_master');
         expect(resolvePlatformTargetQuality('netease', 'atmos_master')).toBe('vivid');
         expect(resolvePlatformTargetQuality('kugou', 'dolby')).toBe('sky');
+    });
+
+    it('keeps a successful manual Qishui spatial tier in the playback details', () => {
+        const song = makeOnlineSong('qishui', 'qs1');
+        const url = 'https://stream.example.com/spatial.m4a';
+        const songKey = 'online:qishui:qs1';
+        const resolution = { songKey, providerId: 'qishui', reportedQuality: 'atmos' as const };
+        const state = {
+            native: { owner: 'native-main', nativeUrl: url, source: {
+                songKey, url, format: { mime: 'audio/mp4a-latm', sampleRate: 48000, channels: 6 },
+            } },
+            cached: new Map(),
+            resolutions: new Map([[url, { ...resolution, manualQuality: 'atmos' as const }]]),
+        };
+        const manual = playbackQualityDetails(song, url, 'atmos', state);
+        expect(manual).toMatchObject({ preferredTier: 'atmos', downgraded: false });
+        const automatic = playbackQualityDetails(song, url, 'atmos', {
+            ...state, resolutions: new Map([[url, resolution]]),
+        });
+        expect(automatic.preferredTier).toBe('hires');
     });
 
     it('persists and restores extended quality preferences', () => {
@@ -120,7 +199,7 @@ describe('Cross-provider audio quality capability matrix', () => {
 
         const losslessDetails = playbackQualityDetails(song, url, 'lossless', state);
         expect(losslessDetails.downgraded).toBe(false);
-        expect(losslessDetails.status).toContain('已达到');
+        expect(losslessDetails.status).toContain('已按实际音轨显示');
 
         const hiresDetails = playbackQualityDetails(song, url, 'hires', state);
         expect(hiresDetails.downgraded).toBe(true);
@@ -193,9 +272,9 @@ describe('Cross-provider audio quality capability matrix', () => {
         // Plain E-AC-3 must never claim full Atmos rendering even on an Atmos-capable device
         expect(playbackQualityDetails(song, url, 'dolby', makeState(plainEac3), atmosReport).shortLabel).toBe('杜比兼容');
         // JOC on compatible-stereo device must report compatible playback, not Atmos rendering
-        expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), compatReport).shortLabel).toBe('杜比兼容');
+        expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), compatReport).shortLabel).toBe('杜比全景声音轨');
         // JOC on Atmos-spatial device reports full Dolby Atmos
-        expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), atmosReport).shortLabel).toBe('杜比全景声');
+        expect(playbackQualityDetails(song, url, 'dolby', makeState(jocEac3), atmosReport).status).toContain('当前输出支持 Atmos');
     });
 
     it('exposes only script-declared LX qualities and never marks unverified 16bit FLAC as Hi-Res', async () => {
@@ -223,17 +302,91 @@ describe('Cross-provider audio quality capability matrix', () => {
         const with24Bit = getPlatformQualityOptions(song, {
             lxCapabilities: { tx: { name: '测试源', qualitys: ['128k', '320k', 'flac', 'flac24bit'] } },
         });
-        expect(with24Bit.map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'hires']);
+        expect(with24Bit.map(o => o.id)).toEqual(['standard', 'high', 'lossless', 'flac24bit']);
 
-        // When LX returns a 16bit/44.1kHz FLAC for flac24bit preference, it must NOT be labeled Hi-Res
-        const url = 'https://lx.example.com/track.flac';
-        const format16 = { mime: 'audio/flac', sampleRate: 44100, bitsPerSample: 16, channels: 2 };
-        const details = playbackQualityDetails(song, url, 'hires', {
-            native: { owner: 'native-main', nativeUrl: url, source: { songKey: 'online:qq:005', url, format: format16 } },
-            cached: new Map(),
-            resolutions: new Map([[url, { songKey: 'online:qq:005', providerId: 'qq' }]]),
+        const extended8Tier = getPlatformQualityOptions(song, {
+            lxCapabilities: {
+                tx: { name: '扩展源', qualitys: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'] },
+                kw: { name: '酷我', qualitys: ['128k'] },
+            },
+            lxAutoSwitch: true,
         });
-        expect(details.shortLabel).not.toBe('Hi-Res');
-        expect(details.downgraded).toBe(true);
+        expect(extended8Tier.map(o => o.id)).toEqual([
+            'standard', 'high', 'lossless', 'flac24bit', 'hires', 'master', 'atmos', 'atmos_plus',
+        ]);
+        expect(extended8Tier.find(o => o.id === 'master')?.availability).toBe('unverified');
+        expect(extended8Tier.find(o => o.id === 'atmos_plus')?.availability).toBe('unverified');
+
+        // Platform isolation: TX song with only standard TX capabilities must not leak KW's extended master/atmos
+        const isolatedTx = getPlatformQualityOptions(song, {
+            lxCapabilities: {
+                tx: { name: 'QQ', qualitys: ['128k', '320k'] },
+                kw: { name: '酷我', qualitys: ['128k', 'master', 'atmos_plus'] },
+            },
+            lxAutoSwitch: true,
+        });
+        expect(isolatedTx.map(o => o.id)).toEqual(['standard', 'high']);
+
+        // A missing Dolby decoder is not evidence against a script's other spatial formats.
+        const blockedSpatial = getPlatformQualityOptions(song, {
+            lxCapabilities: {
+                tx: { name: '扩展源', qualitys: ['128k', 'flac', 'atmos', 'atmos_plus', 'dolby'] },
+            },
+            dolbyReport: {
+                renderMode: 'unsupported',
+                canPlayDolby: false,
+                atmosRendering: false,
+                summary: 'unsupported',
+                outputRoute: '内置扬声器',
+                deviceAdvertisesEac3: false,
+                deviceAdvertisesEac3Joc: false,
+                deviceAdvertisesAc4: false,
+                directEac3Supported: false,
+                directJocSupported: false,
+                directAc4Supported: false,
+                spatializerAvailable: false,
+                spatializerEnabled: false,
+                spatializerCanSpatializeMultichannel: false,
+                codecs: {
+                    ac3: { supported: false, hardware: false, software: false, decoders: [] },
+                    eac3: { supported: false, hardware: false, software: false, decoders: [] },
+                    eac3Joc: { supported: false, hardware: false, software: false, decoders: [] },
+                    ac4: { supported: false, hardware: false, software: false, decoders: [] },
+                },
+            },
+        });
+        expect(blockedSpatial.find(o => o.id === 'dolby')?.availability).toBe('device-unsupported');
+        expect(blockedSpatial.find(o => o.id === 'atmos_plus')?.selectable).toBe(true);
+
+        // When LX returns a 16bit/44.1kHz FLAC for flac24bit/hires/master preference, it must NEVER claim Hi-Res or Master
+        const url = 'https://lx.example.com/track.flac';
+        const lxProvenance = { scriptId: 'ext-1', scriptName: '扩展源', scriptVersion: '1.0', providerId: 'lx-tx', mediaId: '005' };
+        const format16 = { mime: 'audio/flac', sampleRate: 44100, bitsPerSample: 16, channels: 2 };
+        const details16 = playbackQualityDetails(makeOnlineSong('lx-tx', '005'), url, 'master', {
+            native: { owner: 'native-main', nativeUrl: url, source: { songKey: 'online:lx-tx:005', url, format: format16 } },
+            cached: new Map(),
+            resolutions: new Map([[url, { songKey: 'online:lx-tx:005', providerId: 'lx-tx', reportedQuality: 'master', qualityVerified: false, provenance: lxProvenance }]]),
+        });
+        expect(details16.shortLabel).toBe('FLAC');
+        expect(details16.downgraded).toBe(true);
+
+        // External LX master delivering 24bit/96kHz FLAC displays measured Hi-Res, never fake certified Master
+        const format24_96 = { mime: 'audio/flac', sampleRate: 96000, bitsPerSample: 24, channels: 2 };
+        const details24_96 = playbackQualityDetails(makeOnlineSong('lx-tx', '005'), url, 'master', {
+            native: { owner: 'native-main', nativeUrl: url, source: { songKey: 'online:lx-tx:005', url, format: format24_96 } },
+            cached: new Map(),
+            resolutions: new Map([[url, { songKey: 'online:lx-tx:005', providerId: 'lx-tx', reportedQuality: 'master', qualityVerified: false, provenance: lxProvenance }]]),
+        });
+        expect(details24_96.shortLabel).toBe('Hi-Res');
+        expect(details24_96.status).toContain('未认证');
+
+        // Unconfirmed stream before native probe stays honest
+        const detailsPending = playbackQualityDetails(makeOnlineSong('lx-tx', '005'), url, 'atmos_plus', {
+            native: null,
+            cached: new Map(),
+            resolutions: new Map([[url, { songKey: 'online:lx-tx:005', providerId: 'lx-tx', reportedQuality: 'atmos_plus', qualityVerified: false, provenance: lxProvenance }]]),
+        });
+        expect(detailsPending.shortLabel).toBe('');
+        expect(detailsPending.status).toBe('实际音质未确认');
     });
 });

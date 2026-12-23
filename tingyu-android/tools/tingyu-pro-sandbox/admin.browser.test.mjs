@@ -49,7 +49,7 @@ test('actual admin page writes and reads loopback SQLite, shows one-time code on
         await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('运行开关已保存'));
         await page.locator('#historySeed select[name=fixture]').selectOption('rear');
         await page.locator('#historySeed button').click();
-        await page.waitForFunction(()=>document.querySelector('#historicalResult').textContent.includes('¥21.00'));
+        await page.waitForFunction(()=>document.querySelector('#historicalResult').textContent.includes('¥36.00'));
         await page.locator('#simulate input[name=amountCents]').fill('391');
         await page.locator('#simulate button').click();
         await page.waitForFunction(()=>document.querySelector('#orderResult').textContent.includes('"issued": true'));

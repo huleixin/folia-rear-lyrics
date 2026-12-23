@@ -7,7 +7,8 @@ import { useRandomVisualizerMode } from '@/hooks/useRandomVisualizerMode';
 
 // test/unit/hooks/randomVisualizerMode.test.ts
 const bridge = vi.hoisted(() => ({ select: vi.fn(), android: true }));
-const pool: VisualizerMode[] = ['classic', 'hanabi', 'lumiere'];
+const defaultPool: VisualizerMode[] = ['classic', 'hanabi', 'lumiere'];
+let pool = defaultPool;
 vi.mock('@/utils/platform', () => ({ isAndroidNativeRuntime: () => bridge.android }));
 vi.mock('@/platform/foliaNative', () => ({ getFoliaNative: () => ({ selectSongVisualizerMode: bridge.select }) }));
 vi.mock('@/components/visualizer/registry', () => ({ VISUALIZER_REGISTRY: ['classic', 'hanabi', 'lumiere'].map(mode => ({ mode })) }));
@@ -32,7 +33,7 @@ const deferred = () => {
 };
 beforeEach(async () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    bridge.android = true; bridge.select.mockReset(); setMode.mockReset();
+    bridge.android = true; bridge.select.mockReset(); setMode.mockReset(); pool = defaultPool;
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     props = { currentSong: song('A'), enabled: true, visualizerMode: 'classic', setVisualizerMode: setMode };
     await render({});
@@ -97,4 +98,17 @@ it('keeps browser selection synchronous and does not reroll on metadata changes'
     await render({ currentSong: song('B') }); await render({ currentSong: { ...song('B'), name: 'Hydrated' } });
     expect(bridge.select).not.toHaveBeenCalled(); expect(setMode).toHaveBeenCalledTimes(1);
     expect(['hanabi', 'lumiere']).toContain(setMode.mock.calls[0][0]);
+});
+
+it('keeps one pending free choice across pool edits and resumes the new pool on the next track', async () => {
+    const result = deferred(); bridge.select.mockReturnValueOnce(result.promise);
+    await render({ currentSong: song('B') });
+    pool = ['classic', 'lumiere'];
+    await render({ currentSong: { ...song('B'), name: 'same ID, hydrated metadata' } });
+    await act(async () => result.resolve({ mode: 'hanabi' }));
+    expect(setMode).toHaveBeenCalledExactlyOnceWith('hanabi', { notify: false });
+    bridge.select.mockResolvedValueOnce({ mode: 'lumiere' });
+    await render({ currentSong: song('C'), visualizerMode: 'hanabi' });
+    expect(bridge.select).toHaveBeenCalledTimes(2);
+    expect(bridge.select.mock.calls[1][0].policy.modes).toEqual(['classic', 'lumiere']);
 });

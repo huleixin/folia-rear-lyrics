@@ -126,6 +126,8 @@ import { usePlaybackTransportController } from './hooks/usePlaybackTransportCont
 import { useLocalLibraryCatalog } from './hooks/useLocalLibraryCatalog';
 import { usePlaybackVisualizerBridge } from './hooks/usePlaybackVisualizerBridge';
 import { useRandomVisualizerMode } from './hooks/useRandomVisualizerMode';
+import { useFrontStageMode, useSmartStage, useStageProFrontVisible } from './hooks/useSmartStage';
+import { nativeAudioIdentity,useNativeAudioIdentity } from './services/playbackOutputIdentity';
 import { useObsBrowserSourcePublisher } from './hooks/useObsBrowserSourcePublisher';
 import { useLyricApiPublisher } from './hooks/useLyricApiPublisher';
 import { useSessionRestoreController } from './hooks/useSessionRestoreController';
@@ -528,6 +530,7 @@ export default function App() {
         enabled: randomVisualizerModePerSong,
         visualizerMode,
         setVisualizerMode: handleSetVisualizerMode,
+        outputIdentity: () => nativeAudioIdentity(audioRef.current),
     });
 
     const setLyrics = useMemo(
@@ -1283,6 +1286,10 @@ export default function App() {
     // being handed it. The ternaries (rather than `??`) live there for the same reason they lived
     // here: null is a real value for lyrics, cover and duration.
     const displaySong = usePlaybackStore(selectDisplaySong);
+    useSmartStage();
+    const frontStageIdentity = useNativeAudioIdentity(automix.getDisplayElement() ?? audioRef.current);
+    const frontStageSong = isNowPlayingStageActive || isPlayerCapStageActive ? null : displaySong;
+    const frontStageMode = useFrontStageMode(frontStageSong, visualizerMode, frontStageIdentity);
     const displayCoverUrl = usePlaybackStore(selectDisplayCoverUrl);
     const displayDuration = usePlaybackStore(selectDisplayDuration);
     /** While true the progress bar is driven by the deck that is finishing, not the active one. */
@@ -1593,7 +1600,7 @@ export default function App() {
         getDisplayAudioElement: automix.getDisplayElement,
         audioSrc: automix.tailSrc ?? audioSrc,
         currentSong: displaySong,
-        cachedCoverUrl: displayCoverUrl ?? cachedCoverUrl,
+        cachedCoverUrl: displayCoverUrl,
         playerState: displayPlayerState,
         isNowPlayingStageActive,
         unknownArtistLabel: t('ui.unknownArtist'),
@@ -1765,7 +1772,7 @@ export default function App() {
         // back on the same song: a full song-change animation that changes nothing, followed by the
         // real one when the hold releases.
         currentSongId: displaySong?.id,
-        visualizerMode,
+        visualizerMode: frontStageMode,
     }), [
         appStyle,
         displaySong?.id,
@@ -1779,7 +1786,7 @@ export default function App() {
         subtitleFontStyle,
         subtitleFontWeight,
         theme,
-        visualizerMode,
+        frontStageMode,
     ]);
     const isNowPlayingControlDisabled = isNowPlayingStageActive;
 
@@ -2072,7 +2079,7 @@ export default function App() {
     // Loads the playing song's saved word segmentation into the store the lyric setter reads.
     useLyricWordSegmentation();
     // Loads icu-folia, the default word segmenter, once a word-based mode shows Chinese or Japanese.
-    useIcuFoliaSegmentation(visualizerMode);
+    useIcuFoliaSegmentation(frontStageMode);
     /**
      * Cancels a blend back onto the track the listener is hearing, or null when there is none.
      *
@@ -2280,6 +2287,9 @@ export default function App() {
         theme: visualizerTheme,
         subtitleTheme: visualizerSubtitleTheme,
         seed: visualizerGeometrySeed,
+        frontStageMode,
+        frontStageIdentity,
+        disableFrontStagePro: frontStageSong === null,
         isObsBrowserSourceRendering,
         shouldPauseVisualizerBackground,
         hideTranslationSubtitle: shouldHidePlayerTranslationSubtitle,
@@ -2700,7 +2710,7 @@ export default function App() {
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const mainStageActive = useMainStageActive();
-    const stageStartup = useLyricStageStartup(visualizerMode);
+    const stageStartup = useLyricStageStartup(frontStageMode);
     // The returning sheet still needs live pixels until the existing motion acknowledgement.
     const stageHeldForExit = playerStageTransition === 'to-minimal';
     const stageRequested = !minimalStageActive || stageHeldForExit;
@@ -2723,6 +2733,7 @@ export default function App() {
         handoffKeepsVisualizer: wallHandoff.keepsVisualizer,
     }));
     // 首页墙透出来的 visualizer 加模糊（bravais「墙后的画面」，stage 报告；只在首页墙露着时）。
+    useStageProFrontVisible(shouldMountVisualizer && (playerForeground || reusableSettings) && !isNowPlayingStageActive && !isPlayerCapStageActive);
     const libraryBackdropBlur = useLibraryPlayerOcclusionStore(state => selectLibraryPlayerBackdrop(state).blur);
     const blursVisualizerBackdrop = resolveVisualizerBackdropBlur({ shouldRevealHomeSurface, backdropBlur: libraryBackdropBlur });
 

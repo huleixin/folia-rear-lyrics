@@ -1,14 +1,20 @@
 import { useEffect, useRef } from 'react';
 import { installNativeBackPolicy, hasNativeBackOverlay } from '../utils/nativeBackPolicy';
-import { runTopModalBack } from '../services/modalBackStack';
+import { getModalBackDepth, runTopModalBack } from '../services/modalBackStack';
+import { useAppViewStore } from '../stores/useAppViewStore';
+import { useCollectionNavigationStore } from '../stores/useCollectionNavigationStore';
+import { useMobileLibraryStore } from '../stores/useMobileLibraryStore';
+import { usePlayerViewModeStore } from '../stores/usePlayerViewModeStore';
+import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
+import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 
 type NativeBackPlugin = {
     addListener: (
         eventName: string,
-        listener: (event?: { eventId?: number }) => void,
+        listener: (event?: { eventId?: number; overlayOnly?: boolean }) => void,
     ) => Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
     exitApp: () => Promise<unknown>;
-    setBackHandlerState?: (state: { handledInWeb: boolean; revision: number }) => Promise<unknown>;
+    setBackHandlerState?: (state: { handledInWeb: boolean; overlayInWeb: boolean; revision: number }) => Promise<unknown>;
     moveTaskToBack?: () => Promise<unknown>;
     recordRuntimeDiagnostic?: (payload: {
         source: string;
@@ -44,31 +50,50 @@ export type NativeBackOutcome = 'handled' | 'background' | 'exit';
  * WebView 与播放服务，用户看到的就是「退出应用就自动暂停播放」。老桥没有 moveTaskToBack 时
  * 退回原来的退出行为，避免按返回键完全没反应。
  */
+type NativeBackDispatch = 'modal' | 'overlay-gone' | 'escape' | 'overlay-blocked' | 'navigation' | 'unhandled';
+/** Keep diagnostics bounded and categorical: neither route content nor account/track/query text. */
+const backState = () => {
+    const app=useAppViewStore.getState();
+    const settings=useSettingsModalStore.getState().settingsModalState;
+    const player=usePlayerViewModeStore.getState();
+    const library=useMobileLibraryStore.getState();
+    const count=(n:number)=>Math.min(999,Math.max(0,n));
+    const view=app.view==='player'?'player':app.view==='lattice'?'lattice':'home';
+    return {
+        view,
+        stage:view==='player'&&player.mode==='stage',
+        detour:view==='player'&&Boolean(player.detour),
+        panel:Boolean(app.isPanelOpen),
+        settings:Boolean(settings.isOpen),
+        settingsDepth:settings.isOpen?count(settings.subviewBackStack?.length??0):0,
+        collectionDepth:count(useCollectionNavigationStore.getState().snapshot?.stack.length??0),
+        search:Boolean(useSearchNavigationStore.getState().isSearchOpen),
+        library:library.page==='library',
+        local:Boolean(library.localMusicOpen),
+        modalDepth:count(getModalBackDepth()),
+        domOverlay:hasNativeBackOverlay(),
+    };
+};
+type BackState = ReturnType<typeof backState>;
+const recordBack = (plugin:Pick<NativeBackPlugin,'recordRuntimeDiagnostic'>,type:string,details:Record<string,unknown>) => {
+    // Back must proceed even if the diagnostic bridge is missing or rejects.
+    try {
+        void plugin.recordRuntimeDiagnostic?.({source:'activity-lifecycle',thread:'webview',type,message:JSON.stringify(details),stack:''}).catch(()=>undefined);
+    } catch { /* diagnostics are never the owner of navigation */ }
+};
+
 export const applyNativeBackPress = (
     plugin: Pick<NativeBackPlugin, 'exitApp' | 'moveTaskToBack' | 'recordRuntimeDiagnostic'>,
     handled: boolean,
+    trace?: { eventId: number; overlayOnly: boolean; dispatch: NativeBackDispatch; before: BackState; after: BackState },
 ): NativeBackOutcome => {
     if (handled) {
-        void plugin.recordRuntimeDiagnostic?.({
-            source: 'activity-lifecycle',
-            thread: 'webview',
-            type: 'back-handled',
-            message: 'A layer handled Escape',
-            stack: '',
-        }).catch(() => undefined);
+        recordBack(plugin,'back-handled',{...trace,result:'handled'});
         return 'handled';
     }
 
     const canMoveToBackground = typeof plugin.moveTaskToBack === 'function';
-    void plugin.recordRuntimeDiagnostic?.({
-        source: 'activity-lifecycle',
-        thread: 'webview',
-        type: 'back-to-background',
-        message: canMoveToBackground
-            ? 'No layer handled Escape; moving the task to the background'
-            : 'No layer handled Escape; no background bridge available, requesting app exit',
-        stack: '',
-    }).catch(() => undefined);
+    recordBack(plugin,'back-to-background',{...trace,result:canMoveToBackground?'background':'exit'});
     const action = canMoveToBackground ? plugin.moveTaskToBack!() : plugin.exitApp();
     void action.catch(() => undefined);
     return canMoveToBackground ? 'background' : 'exit';
@@ -79,17 +104,23 @@ export const applyNativeBackPress = (
  * Escape. Dialogs and nested settings views close themselves there; when no layer consumes the
  * event the app moves to the background instead of exiting, so playback keeps running.
  */
-export const dispatchNativeBack = (navigateBack?: () => boolean): boolean => {
+const dispatchNativeBackDetailed = (navigateBack?: () => boolean, overlayOnly = false): NativeBackDispatch => {
     // 最上层的模态弹窗优先消费返回：它自己就是"这一层页面的返回目标"。
     // 不先问它的话，合成的 Escape 会被底层设置页的 keydown 处理器抢走（68599/68600）。
-    if (runTopModalBack()) return true;
+    if (runTopModalBack()) return 'modal';
     const blocking = hasNativeBackOverlay();
+    // Native already assigned this commit to a Web overlay. If it closed before
+    // the bridge delivered Back, do not send Escape to the underlying stage.
+    if (overlayOnly && !blocking) return 'overlay-gone';
     const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
     // Dispatch from the DOM so document-capture dialogs also receive the event.
     const target = document.activeElement?.isConnected ? document.activeElement : document.body;
     const consumed = !target.dispatchEvent(event) || event.defaultPrevented;
-    return consumed || blocking || !!navigateBack?.();
+    return consumed?'escape':blocking?'overlay-blocked':navigateBack?.()?'navigation':'unhandled';
 };
+
+export const dispatchNativeBack=(navigateBack?:()=>boolean,overlayOnly=false):boolean=>
+    dispatchNativeBackDetailed(navigateBack,overlayOnly)!=='unhandled';
 
 export const useNativeBackButton = (navigateBack?: () => boolean, canNavigateBack?: () => boolean): void => {
     const navigateRef = useRef(navigateBack);
@@ -107,9 +138,18 @@ export const useNativeBackButton = (navigateBack?: () => boolean, canNavigateBac
         let listenerHandle: { remove: () => Promise<void> } | { remove: () => void } | null = null;
         const registered = plugin.addListener('backButton', event => {
             if (disposed) return;
-            if(event?.eventId){if(event.eventId<=lastEventId)return;lastEventId=event.eventId;}
-            const handled = dispatchNativeBack(() => navigateRef.current?.() ?? false);
-            applyNativeBackPress(plugin, handled);
+            // Use the existing ID contract for correlation and dedup. Unknown/legacy ID is zero.
+            const eventId=Number.isSafeInteger(event?.eventId)&&Number(event?.eventId)>0?Number(event?.eventId):0;
+            const overlayOnly=event?.overlayOnly===true;
+            if(eventId&&eventId<=lastEventId){
+                recordBack(plugin,'back-web-duplicate',{eventId,lastEventId,overlayOnly,result:'duplicate'});
+                return;
+            }
+            if(eventId)lastEventId=eventId;
+            const before=backState();
+            recordBack(plugin,'back-web-received',{eventId,overlayOnly,before});
+            const dispatch=dispatchNativeBackDetailed(()=>navigateRef.current?.()??false,overlayOnly);
+            applyNativeBackPress(plugin,dispatch!=='unhandled',{eventId,overlayOnly,dispatch,before,after:backState()});
         });
 
         Promise.resolve(registered)

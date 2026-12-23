@@ -14,6 +14,7 @@ import { readFumeAudioLevels, type FumeStageDriver, type FumeStageScene } from '
 import { getRearSafeInset, getVisualizerSurface, prepareVisualizerCanvas } from '../../../utils/visualizerSurface';
 import { fitRearCurrentLine } from '../../../utils/rearCameraSafeArea';
 import { settleFumeSurfaceEntry } from './settleFumeSurfaceEntry';
+import { useStageSceneReadiness } from '../StageSceneHandoff';
 
 // src/components/visualizer/fume/useFumeCanvasStage.ts
 // Fume's stage: one full-viewport canvas redrawn every frame - background, then every block on screen,
@@ -34,6 +35,9 @@ export const useFumeCanvasStage = (
     driver: FumeStageDriver,
     paused: boolean,
 ) => {
+    const paint = useStageSceneReadiness();
+    const paintRef = useRef(paint);
+    paintRef.current = paint;
     const renderScale = useStageRenderScale('fume');
     const staticBlockSnapshotCacheRef = useRef<Map<string, { snapshot: StaticBlockSnapshot; lastUsed: number }>>(new Map());
     const liveRasterRef = useRef<FumeLiveRaster | null>(null);
@@ -66,6 +70,7 @@ export const useFumeCanvasStage = (
 
         const context = canvas.getContext('2d');
         if (!context) {
+            paintRef.current?.failed();
             return;
         }
 
@@ -98,6 +103,12 @@ export const useFumeCanvasStage = (
             const viewportCenterX = viewport.width * 0.5;
             const viewportCenterY = viewport.height * 0.5;
             const fumeBackgroundAudioLevels = readFumeAudioLevels(driver);
+            const music = driver.stageMusicDrawing?.read(paused || staticMode || driver.geometryLinkageEnabled === false, now);
+            const geometryResponse = music && backgroundObjectOpacity > 0 && backgroundScene.shapes.length > 0
+                ? music.mix * music.budget * (.46 * music.low + .28 * music.high + .26 * music.transient) : 0;
+            // Stable bins avoid continuously invalidating the existing gradient cache.
+            const geometryGain = Math.round(geometryResponse * 12) / 12;
+            const objectOpacityMultiplier = backgroundObjectOpacity * 2 * (1 - .38 * geometryGain);
 
             if (!article) {
                 if (!staticMode) {
@@ -110,9 +121,10 @@ export const useFumeCanvasStage = (
                         theme,
                         time: time + now * 0.00018,
                         audioLevels: fumeBackgroundAudioLevels,
-                        objectOpacityMultiplier: backgroundObjectOpacity * 2,
+                        objectOpacityMultiplier,
                     });
                     context.restore();
+                    if (geometryGain) driver.stageMusicDrawing?.applied('fume', { geometryOpacity: objectOpacityMultiplier }, now);
                 }
 
                 if (!paused) {
@@ -167,7 +179,7 @@ export const useFumeCanvasStage = (
                     theme,
                     time,
                     audioLevels: fumeBackgroundAudioLevels,
-                    objectOpacityMultiplier: backgroundObjectOpacity * 2,
+                    objectOpacityMultiplier,
                     parallax: {
                         cameraX: backgroundCameraX,
                         cameraY: backgroundCameraY,
@@ -177,6 +189,7 @@ export const useFumeCanvasStage = (
                     },
                 });
                 context.restore();
+                if (geometryGain) driver.stageMusicDrawing?.applied('fume', { geometryOpacity: objectOpacityMultiplier }, now);
             }
 
             context.save();
@@ -296,6 +309,7 @@ export const useFumeCanvasStage = (
         };
 
         draw();
+        paintRef.current?.painted();
         return () => {
             cancelVisualizerAnimationFrame(frameId);
             lastFrameAt = null;

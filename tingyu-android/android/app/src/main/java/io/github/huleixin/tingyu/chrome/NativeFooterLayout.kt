@@ -41,6 +41,14 @@ internal fun rememberFooterPresencePhase(presence: State<Float>): State<FooterPr
     }
 
 internal object NativeFooterLayout {
+    /** A browsing sheet paints over the existing dock. Full-screen WebView content owns the footer area. */
+    fun webOverlayBlocksFooter(route: String, webOverlay: Boolean, webSheetOverlay: Boolean): Boolean =
+        webOverlay && (route == "stage" || !webSheetOverlay)
+
+    // A handoff ends when its real footer catches up or the next route hides it.
+    fun handoffPending(target: Boolean, phase: FooterPresencePhase): Boolean =
+        target && phase != FooterPresencePhase.SETTLED
+
     fun bottomBar(id:String,width:Float)=id!="nav"||width<840f
     // IME covers bottom controls, but a Pad's vertical navigation remains usable above it.
     fun imeHides(id:String,width:Float,imeVisible:Boolean):Boolean =
@@ -56,7 +64,27 @@ internal object NativeFooterLayout {
     fun miniPresenceAlpha(route:String,presence:Float,settingsFromStage:Boolean):Float =
         if(route=="settings"&&settingsFromStage)0f else presence
 
+    // The full stage owns the controls until the exit has handed them back.
+    fun miniMountAllowed(route: String, fullStage: Boolean, exiting: Boolean,
+        entryMiniVisible: Boolean, exitMiniVisible: Boolean): Boolean =
+        route != "stage" || !fullStage || entryMiniVisible || (exiting && exitMiniVisible)
+
     fun settingsRoot(route:String,pageTarget:String,requested:Boolean=true):Boolean = requested&&route=="settings"&&pageTarget=="settings:index"
+
+    /** A cold settings tab switch holds the presented tab's chrome until resolvePage wins. */
+    fun pendingSettingsTab(shownKey:String?,destination:String,settingsIndexRequested:Boolean):Int? {
+        val shownTab = when (shownKey?.let(NativeMotionPolicy::pageRouteKey)) {
+            "home" -> 0
+            "library" -> 1
+            "search" -> 2
+            "settings:index" -> 3
+            else -> return null
+        }
+        return shownTab.takeIf {
+            (destination == "settings" && settingsIndexRequested && it != 3) ||
+                (destination in setOf("home", "search") && it == 3)
+        }
+    }
 
     /**
      * 维护跨二级页与播放器的真实一级导航归属（0=推荐, 1=资料库, 2=搜索, 3=设置）：
@@ -135,7 +163,18 @@ internal object NativeFooterLayout {
         else->route in setOf("home","collection","search")||width>=840f&&route=="settings"
     }
     }
-    fun rect(id:String,width:Float,height:Float,top:Float,bottom:Float,detail:Boolean):ChromeRect {
+    fun holdMiniSourceNav(phoneIsland: Boolean, presentation: String, source: NativeFooterRoute, width: Float): Boolean =
+        phoneIsland && presentation == "minimal" &&
+            visible("nav", source.route, source.detail, width, artist = source.artist)
+
+    fun islandMiniEligible(phoneIsland: Boolean, acceptedKey: String): Boolean =
+        !phoneIsland || acceptedKey.isNotBlank()
+
+    fun settingsTab(from: String, to: String): Boolean =
+        (from == "settings:index" || to == "settings:index") &&
+            NativeMotionPolicy.kind(from, to, back = false, reduced = false) == NativeMotionKind.TAB
+
+    fun rect(id:String,width:Float,height:Float,top:Float,bottom:Float,detail:Boolean,sideInset:Float=0f):ChromeRect {
         val wide=width>=840f;val short=wide&&height<=600f
         if(id=="stage"){
             // 舞台播放胶囊：与首页迷你播放器同一条安全边距（手机左右各 10dp），
@@ -149,10 +188,17 @@ internal object NativeFooterLayout {
             val stageHeight=96f
             return ChromeRect((width-stageWidth)/2,height-stageHeight-bottom-10f,stageWidth,stageHeight,1f)
         }
-        return if(id=="nav"){
-            if(wide)ChromeRect(if(short)8f else 12f,16f+top,80f,height-32f-top,1f)
-            else ChromeRect(10f,height-62f-bottom,width-20f,54f,1f)
-        }else if(wide)ChromeRect(if(short)108f else 116f,height-76f-bottom,width-(if(short)128f else 148f),62f,1f)
-        else ChromeRect(10f,height-(if(detail)54f else 114f)-bottom,width-20f,46f,1f)
+        if (wide) return if (id == "nav")
+            ChromeRect(if(short)8f else 12f,16f+top,80f,height-32f-top,1f)
+        else ChromeRect(if(short)108f else 116f,height-76f-bottom,width-(if(short)128f else 148f),62f,1f)
+
+        // Edge-to-edge: the gesture strip is already included in the 22dp anchor.
+        val landscape = width > height
+        val side = maxOf(if (landscape) 10f else 25f, sideInset + 8f)
+        val anchor = height - if (bottom >= 44f || landscape) bottom + 8f else 22f
+        val navTop = anchor - 53.5f
+        val span = (width - 2f * side).coerceAtLeast(0f)
+        return if (id == "nav") ChromeRect(side, navTop, span, 53.5f, 1f)
+        else ChromeRect(side, (if (detail) anchor else navTop - 6f) - 46f, span, 46f, 1f)
     }
 }

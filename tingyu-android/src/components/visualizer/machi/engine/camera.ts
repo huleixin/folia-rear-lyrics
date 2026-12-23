@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { RearRect } from '../../../../utils/rearCameraSafeArea';
 import { MachiRearFraming, type MachiLetteringFace } from './rearFraming';
-import type { MachiCameraView } from '../types';
+import { DEFAULT_MACHI_VIEW, type MachiCameraView } from '../types';
+import { normalizeMachiView } from '../machiTuning';
+import { installMachiGestureOwnership } from './gesture';
 
 // src/components/visualizer/machi/engine/camera.ts
 // 町景的镜头：正交投影的斜俯视。缩放 1 时按视口把场景给的构图点（底座、最高的招牌……）都框进去，并给底部字幕让出一点；
@@ -76,6 +78,23 @@ const sameView = (a: MachiCameraView | null, b: MachiCameraView | null) => (
 export class MachiCamera {
     readonly camera: THREE.OrthographicCamera;
     private controls: OrbitControls | null = null;
+    private controlsElement: HTMLElement | null = null;
+    private disposeGesture: (() => void) | null = null;
+    private idleTimer: ReturnType<typeof setTimeout> | null = null;
+    private persistView = true;
+    private movedByUser = false;
+    private reportPending = false;
+    private gestureOrigin: { displayed: MachiCameraView; base: MachiCameraView } | null = null;
+    private priorGesture: { deadline: number; returning: boolean; motionWeight:number; gravity:{azimuth:number;elevation:number}; previewing:boolean } | null = null;
+    private previewing = false;
+    /** User's temporary base only. Never contains rendered drift, gravity or rear fit. */
+    private manual: MachiCameraView | null = null;
+    private temporaryFixed = false;
+    private lastManualNotice = -Infinity;
+    private rearAzimuthRange = 15 * DEG;
+    private rearElevationRange = 5 * DEG;
+    private gravity = { azimuth: 0, elevation: 0 };
+    private appliedGravity = { azimuth: 0, elevation: 0 };
     /** 默认构图的目标点，与镜头此刻绕着转的目标点（默认目标点 + 平移）。 */
     private readonly base = new THREE.Vector3();
     private readonly target = new THREE.Vector3();
@@ -96,6 +115,7 @@ export class MachiCamera {
     private interacting = false;
     private idleSince = 0;
     private returning = false;
+    private returnRate=1.6;
     /** 自定义视角下松了手：等阻尼停稳再报。 */
     private commitPending = false;
     private readonly spherical = new THREE.Spherical();
@@ -108,6 +128,8 @@ export class MachiCamera {
     needsRender = true;
     /** 自定义视角下拖动停稳了：新视角（相对默认构图）交给外面存。 */
     onCommit: ((view: MachiCameraView) => void) | null = null;
+    onViewSettled: ((view: MachiCameraView) => void) | null = null;
+    onManualView: ((view: MachiCameraView) => void) | null = null;
     /** 镜头被拖动了：暂停时渲染循环睡着，要叫醒它。 */
     onWake: (() => void) | null = null;
 
@@ -123,8 +145,14 @@ export class MachiCamera {
 
     /** 换场景：新的构图点与默认视角、这个场景的自定义视角（null 是默认构图），镜头直接摆到静止位置。 */
     setFraming(framing: MachiCameraFraming, custom: MachiCameraView | null) {
+        this.clearIdle();
+        this.previewing = false;
+        this.gestureOrigin = null;
+        this.reportPending=false;
         this.framing = framing;
         this.custom = custom;
+        this.manual = null; this.temporaryFixed=false;
+        this.updateRearLimits();
         this.interacting = false;
         this.returning = false;
         this.commitPending = false;
@@ -148,24 +176,126 @@ export class MachiCamera {
      */
     setCustom(view: MachiCameraView | null) {
         if (sameView(view, this.custom)) return;
-        const adopt = view !== null && this.custom === null && this.controls !== null && (this.idleSince > 0 || this.returning);
-        this.custom = view;
-        this.returning = false;
-        this.idleSince = 0;
-        this.commitPending = false;
-        if (adopt) {
-            this.custom = this.offset();
-            this.onCommit?.(this.custom);
-            return;
-        }
-        if (this.interacting) return;
-        if (view === null && this.controls) {
-            // 回到默认构图：缓回去。
-            this.returning = true;
-            this.needsRender = true;
-            return;
-        }
+        // Config updates cannot interrupt a pointer sequence or its damping.
+        if (this.interacting || this.reportPending || this.commitPending) { this.custom = view; return; }
+        const from=this.manualAnchor();
+        this.stopOrbitMomentum(); this.clearIdle(); this.custom=view;
+        this.manual=from; this.temporaryFixed=false; this.previewing=false;
+        this.gestureOrigin=null; this.returnRate=10; this.returning=true; this.needsRender=true;
+        this.onWake?.();
+    }
+
+    setPersistence(allowed: boolean) { this.persistView = allowed; }
+
+    private clearIdle() {
+        if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+        this.idleTimer = null; this.idleSince = 0;
+    }
+
+    private scheduleReturn(delay = MACHI_CAMERA_LIMITS.idleReturnSeconds * 1000) {
+        this.clearIdle();
+        this.idleSince = performance.now() - (MACHI_CAMERA_LIMITS.idleReturnSeconds*1000-delay) || 1;
+        this.idleTimer = setTimeout(() => {
+            this.clearIdle();
+            this.previewing = false;
+            this.returnRate=1.6; this.returning = true;
+            this.onWake?.();
+        }, Math.max(0,delay));
+    }
+
+    private manualAnchor(): MachiCameraView { return this.manual ?? this.custom ?? DEFAULT_MACHI_VIEW; }
+
+    /** Translate physical OrbitControls movement to a manual-only delta. The visible
+     * pose at gesture start includes the frozen variation, so it cancels out here. */
+    private manualOffset(): MachiCameraView {
+        const origin = this.gestureOrigin;
+        if (!origin) return normalizeMachiView(this.manualAnchor());
+        const current = this.offset();
+        return normalizeMachiView({
+            azimuth: origin.base.azimuth + current.azimuth - origin.displayed.azimuth,
+            elevation: origin.base.elevation + current.elevation - origin.displayed.elevation,
+            zoom: origin.base.zoom * current.zoom / Math.max(.01,origin.displayed.zoom),
+            panX: origin.base.panX + current.panX - origin.displayed.panX,
+            panZ: origin.base.panZ + current.panZ - origin.displayed.panZ,
+        });
+    }
+
+    editableOffset(): MachiCameraView {
+        const view=this.manualOffset();
+        if(!this.rearArea)return view;
+        // Local rear gestures start from reachable angles, not a pre-clamp phone
+        // preference outside the rear safe viewing cone. No profile is rewritten.
+        return { ...view,
+            azimuth:clamp(view.azimuth,-this.rearAzimuthRange/DEG,this.rearAzimuthRange/DEG),
+            elevation:clamp(view.elevation,Math.max(-this.rearElevationRange,MACHI_CAMERA_LIMITS.minElevation-this.framing.view.elevation)/DEG,
+                Math.min(this.rearElevationRange,MACHI_CAMERA_LIMITS.maxElevation-this.framing.view.elevation)/DEG),
+        };
+    }
+
+    private acceptManual(input:MachiCameraView) {
+        this.manual=normalizeMachiView(input); this.gestureOrigin=null;
+        if (this.custom && this.persistView) {
+            this.custom=this.manual; this.manual=null; this.clearIdle(); this.returning=false;
+            this.temporaryFixed=false; this.onCommit?.(this.custom);
+        } else if (this.custom || this.temporaryFixed) {
+            // Back screen has no trusted reverse profile path: hold a local temporary view.
+            this.clearIdle(); this.returning=false;
+        } else if (this.idleTimer===null && !this.returning) this.scheduleReturn();
+        this.onViewSettled?.(this.editableOffset());
+    }
+
+    previewOffset(view: MachiCameraView, commit: boolean) {
+        if (this.interacting) return; // One owner per sequence.
+        this.clearIdle(); this.returning=false; this.previewing=true;
+        this.stopOrbitMomentum(); this.reportPending=false; this.commitPending=false; this.gestureOrigin=null;
+        this.manual=normalizeMachiView(view);
+        // Keep the last composed variation frozen during a slider gesture; never
+        // reinterpret the visible, attitude-shifted pose as a slider value.
         this.settle();
+        if (commit) { this.previewing=false; this.acceptManual(this.manual); }
+        this.onWake?.();
+    }
+
+    fixTemporary() {
+        if (this.persistView) return;
+        const view=this.editableOffset();
+        this.stopOrbitMomentum(); this.clearIdle();
+        this.manual=view; this.temporaryFixed=true; this.previewing=false;
+        this.reportPending=false; this.commitPending=false; this.gestureOrigin=null; this.returning=false;
+        this.settle(); this.onViewSettled?.(view); this.onWake?.();
+    }
+
+    resetFraming() {
+        const from=this.editableOffset();
+        this.stopOrbitMomentum(); this.clearIdle(); this.manual=from;
+        this.temporaryFixed=false; this.previewing=false; this.gestureOrigin=null;
+        this.reportPending=false; this.commitPending=false; this.returnRate=1.6; this.returning=true; this.onWake?.();
+    }
+
+    cancelPreview() { if (this.previewing) this.resetFraming(); }
+
+    /** OrbitControls has no cancellation reset API for a pending spherical delta. */
+    private stopOrbitMomentum() {
+        const controls = this.controls;
+        if (!controls) return;
+        controls.enableDamping=false;
+        controls.update();
+        controls.enableDamping=true;
+    }
+
+    setGravity(offset: {azimuth:number;elevation:number}) {
+        this.gravity = offset;
+        if (this.still) this.onWake?.();
+    }
+
+    flushManual() {
+        // A canceled pointer sequence is not a settled manual edit. Only finish a
+        // gesture that was released before the scene/lifecycle change.
+        if (!this.interacting && (this.reportPending || this.commitPending)) {
+            this.stopOrbitMomentum();
+            this.commitPending=false; this.reportPending=false;
+            this.acceptManual(this.manualOffset());
+        }
     }
 
     /** 按默认朝向把构图点投到镜头平面上，求目标点和半高。 */
@@ -218,14 +348,36 @@ export class MachiCamera {
         if (faces) this.lettering = faces;
         if (!wasRear && !area) return;
         this.rearArea = area;
+        this.updateRearLimits();
+        this.applyLimits();
         if (wasRear && !area) this.applyFrustum();
-        if (wasRear !== Boolean(area)) this.settle();
+        if (wasRear !== Boolean(area) && this.still) this.settle();
         this.needsRender = true;
+    }
+
+    private updateRearLimits() {
+        if (!this.rearArea) return;
+        const home = this.framing.view;
+        const facing = this.lettering.filter(face => face.normal.dot(orbitDirection(home.azimuth,home.elevation)) > 0.32);
+        // Expand the old fixed limits only where the actual visible sign faces remain readable.
+        const safe = (az: number, el: number) => facing.every(face => face.normal.dot(orbitDirection(az,el)) > 0.22);
+        let az = 15, el = 5;
+        for (let candidate=16;candidate<=40;candidate++) {
+            if (!safe(home.azimuth-candidate*DEG,home.elevation) || !safe(home.azimuth+candidate*DEG,home.elevation)) break;
+            az=candidate;
+        }
+        for (let candidate=6;candidate<=16;candidate++) {
+            if (!safe(home.azimuth-az*DEG,home.elevation-candidate*DEG) || !safe(home.azimuth+az*DEG,home.elevation-candidate*DEG)
+                || !safe(home.azimuth-az*DEG,home.elevation+candidate*DEG) || !safe(home.azimuth+az*DEG,home.elevation+candidate*DEG)) break;
+            el=candidate;
+        }
+        this.rearAzimuthRange=(facing.length ? az : 15)*DEG;
+        this.rearElevationRange=(facing.length ? el : 5)*DEG;
     }
 
     /** Reset the base projection before fitting, so drift/resize never accumulates a crop. */
     fitRearLettering() {
-        if (!this.rearArea) return;
+        if (!this.rearArea || !this.needsRender) return;
         const h = this.halfHeight, shift = h * SUBTITLE_RESERVE;
         this.camera.left = -h * this.aspect; this.camera.right = h * this.aspect;
         this.camera.top = h - shift; this.camera.bottom = -h - shift;
@@ -252,7 +404,7 @@ export class MachiCamera {
     /** 静止时的视角：默认构图，或默认构图加上自定义的转角、俯仰、缩放倍数。 */
     private restView(): MachiView {
         const home = this.framing.view;
-        const custom = this.custom;
+        const custom = this.manual ?? this.custom;
         if (!custom) return home;
         return {
             azimuth: home.azimuth + custom.azimuth * DEG,
@@ -263,7 +415,7 @@ export class MachiCamera {
 
     /** 静止时的目标点：默认目标点加上自定义平移（再加上运镜的平移，一起夹在平移范围里）。 */
     private restTarget(extraX = 0, extraZ = 0) {
-        const custom = this.custom;
+        const custom = this.manual ?? this.custom;
         if (!custom && extraX === 0 && extraZ === 0) return this.base.clone();
         const { right, back } = this.axes();
         const limit = MACHI_CAMERA_LIMITS.pan;
@@ -277,18 +429,15 @@ export class MachiCamera {
         const rest = this.restView();
         // 幅度按 smoothstep 缓起缓停。
         const weight = this.motionWeight * this.motionWeight * (3 - 2 * this.motionWeight);
-        if (weight <= 0) {
-            this.place(rest, this.restTarget());
-            return;
-        }
+
         const drift = resolveMachiDrift(this.motionTime);
         const home = this.framing.view.azimuth;
         const range = MACHI_CAMERA_LIMITS.azimuthRange;
         // 拉得越近，平移在画面上显得越大：按相对默认构图的缩放收一收。
         const panScale = weight * Math.min(1, this.framing.view.zoom / rest.zoom);
         this.place({
-            azimuth: clamp(rest.azimuth + drift.azimuth * DEG * weight, home - range, home + range),
-            elevation: clamp(rest.elevation + drift.elevation * DEG * weight, MACHI_CAMERA_LIMITS.minElevation, MACHI_CAMERA_LIMITS.maxElevation),
+            azimuth: clamp(rest.azimuth + clamp(drift.azimuth * weight + this.appliedGravity.azimuth, -20, 20) * DEG, home - range, home + range),
+            elevation: clamp(rest.elevation + clamp(drift.elevation * weight + this.appliedGravity.elevation, -8, 8) * DEG, MACHI_CAMERA_LIMITS.minElevation, MACHI_CAMERA_LIMITS.maxElevation),
             zoom: clamp(rest.zoom * drift.zoom ** weight, MACHI_CAMERA_LIMITS.minZoom, MACHI_CAMERA_LIMITS.maxZoom),
         }, this.restTarget(drift.panX * panScale, drift.panZ * panScale));
     }
@@ -312,8 +461,8 @@ export class MachiCamera {
     private place(view: MachiView, target: THREE.Vector3) {
         // Rear-only view limits keep the native sign facing the viewer, without altering saved views.
         if (this.rearArea) view = { ...view,
-            azimuth: clamp(view.azimuth, this.framing.view.azimuth - 15 * DEG, this.framing.view.azimuth + 15 * DEG),
-            elevation: clamp(view.elevation, this.framing.view.elevation - 5 * DEG, this.framing.view.elevation + 5 * DEG),
+            azimuth: clamp(view.azimuth, this.framing.view.azimuth - this.rearAzimuthRange, this.framing.view.azimuth + this.rearAzimuthRange),
+            elevation: clamp(view.elevation, this.framing.view.elevation - this.rearElevationRange, this.framing.view.elevation + this.rearElevationRange),
         };
         this.target.copy(target);
         this.controls?.target.copy(target);
@@ -343,7 +492,16 @@ export class MachiCamera {
 
     /** 接上拖拽：限角、阻尼、缩放上下限；右键 / 双指沿地面平移。 */
     attach(element: HTMLElement) {
-        if (this.controls) return;
+        if (this.controlsElement === element && this.controls) return;
+        this.detach(false);
+        this.controlsElement = element;
+        this.disposeGesture = installMachiGestureOwnership(element, () => {
+            queueMicrotask(() => {
+                if (this.controlsElement !== element) return;
+                this.interacting=false; this.commitPending=false; this.reportPending=false; this.movedByUser=false;
+                this.detach(false); this.resetFraming(); this.attach(element);
+            });
+        });
         const controls = new OrbitControls(this.camera, element);
         controls.target.copy(this.target);
         controls.enablePan = true;
@@ -365,36 +523,80 @@ export class MachiCamera {
         controls.update();
     }
 
-    /** Release touch listeners when the default camera returns. */
-    detach() {
-        this.controls?.dispose();
+    /** Lifecycle and user lock release the full pointer sequence. */
+    detach(inactive = true) {
+        if (!this.controls) { if(inactive && this.idleTimer!==null){this.clearIdle();this.returning=true;} return; }
+        const canceled=this.interacting;
+        this.flushManual();
+        this.controls.removeEventListener('start', this.onStart);
+        this.controls.removeEventListener('end', this.onEnd);
+        this.controls.removeEventListener('change', this.onChange);
+        this.controls.dispose();
         this.controls = null;
+        this.controlsElement = null;
+        this.disposeGesture?.(); this.disposeGesture = null;
+        this.interacting = false; this.movedByUser = false; this.reportPending=false;
+        this.priorGesture = null;
+        if (inactive && this.idleTimer !== null) { this.clearIdle(); this.returning=true; }
+        this.gestureOrigin=null;
+        if(canceled){this.returning=true;this.onWake?.();}
     }
 
     /** 方位角限在默认视角两侧。 */
     private applyLimits() {
         if (!this.controls) return;
-        this.controls.minAzimuthAngle = this.framing.view.azimuth - MACHI_CAMERA_LIMITS.azimuthRange;
-        this.controls.maxAzimuthAngle = this.framing.view.azimuth + MACHI_CAMERA_LIMITS.azimuthRange;
+        const range = this.rearArea ? this.rearAzimuthRange : MACHI_CAMERA_LIMITS.azimuthRange;
+        this.controls.minAzimuthAngle = this.framing.view.azimuth-range;
+        this.controls.maxAzimuthAngle = this.framing.view.azimuth+range;
+        const min = this.rearArea ? Math.max(MACHI_CAMERA_LIMITS.minElevation,this.framing.view.elevation-this.rearElevationRange) : MACHI_CAMERA_LIMITS.minElevation;
+        const max = this.rearArea ? Math.min(MACHI_CAMERA_LIMITS.maxElevation,this.framing.view.elevation+this.rearElevationRange) : MACHI_CAMERA_LIMITS.maxElevation;
+        this.controls.minPolarAngle = Math.PI/2-max;
+        this.controls.maxPolarAngle = Math.PI/2-min;
     }
 
     private readonly onStart = () => {
-        this.interacting = true;
-        // 镜头交给拖拽：运镜停在这里，回到静止位置后从 0 幅度重新走起来。
-        this.motionWeight = 0;
-        this.returning = false;
-        this.commitPending = false;
+        if (this.interacting) return;
+        const before = this.editableOffset();
+        this.gestureOrigin = { displayed: this.offset(), base:before };
+        this.priorGesture = {
+            deadline: this.idleTimer !== null ? this.idleSince + MACHI_CAMERA_LIMITS.idleReturnSeconds*1000 : 0,
+            returning: this.returning, motionWeight:this.motionWeight, gravity:{...this.appliedGravity}, previewing:this.previewing,
+        };
+        this.interacting = true; this.movedByUser = false; this.previewing = false;
+        this.clearIdle();
+        // Gravity/motion targets may continue to receive samples; the last applied
+        // variation is frozen around the pose taken over by the hand.
+        this.returning = false; this.commitPending = false;
         this.onWake?.();
     };
 
     private readonly onEnd = () => {
         this.interacting = false;
-        if (this.custom) this.commitPending = true;
-        else this.idleSince = performance.now();
+        const prior = this.priorGesture; this.priorGesture=null;
+        if (!this.movedByUser) {
+            // Tapping never resets automatic motion or the previously scheduled return.
+            if (prior) {
+                this.motionWeight=prior.motionWeight; this.appliedGravity=prior.gravity;
+                this.returning=prior.returning; this.previewing=prior.previewing;
+                if (prior.deadline) this.scheduleReturn(Math.max(0,prior.deadline-performance.now()));
+            }
+            if(!this.reportPending&&!this.commitPending)this.gestureOrigin=null;
+            this.onWake?.();
+            return;
+        }
+        this.reportPending=true;
+        if (this.custom && this.persistView) this.commitPending = true;
+        else if (!this.custom && !this.temporaryFixed) this.scheduleReturn();
+        this.onWake?.();
     };
 
     private readonly onChange = () => {
         this.target.copy(this.controls!.target);
+        if (this.interacting) {
+            this.movedByUser = true;
+            const now=performance.now();
+            if(now-this.lastManualNotice>=90){this.lastManualNotice=now;this.onManualView?.(this.manualOffset());}
+        }
         this.needsRender = true;
         this.onWake?.();
     };
@@ -416,7 +618,7 @@ export class MachiCamera {
 
     /** 镜头停在静止位置上（没在拖、没在回正、没在等报新视角、也没在等闲置回正）：运镜只在这时走。 */
     private get still() {
-        return !this.interacting && !this.returning && !this.commitPending && this.idleSince === 0;
+        return !this.interacting && !this.previewing && !this.reportPending && !this.commitPending;
     }
 
     /** 运镜的幅度还在升降（开了正在走起来，或关了正在回去）。 */
@@ -426,7 +628,7 @@ export class MachiCamera {
 
     /** 镜头还在动（阻尼、回正、等着报新视角、运镜幅度在升降）：暂停时也要继续出帧。 */
     get busy() {
-        return this.interacting || this.returning || this.commitPending || this.needsRender || this.ramping;
+        return this.interacting || this.returning || this.commitPending || this.reportPending || this.needsRender || this.ramping || (this.still && this.gravityMoving);
     }
 
     /**
@@ -434,60 +636,55 @@ export class MachiCamera {
      * 不随歌曲暂停，运镜幅度的升降也按它）；ambientDelta 是氛围时间，运镜按它走，歌曲暂停时停住。
      */
     update(realDelta: number, ambientDelta: number) {
-        const controls = this.controls;
-        // 预览不接拖拽，只有运镜。
-        if (!controls) {
-            this.stepMotion(realDelta, ambientDelta);
-            return;
+        const controls=this.controls;
+        const orbitPending=controls && (this.interacting || this.reportPending || this.commitPending);
+        if (orbitPending) this.clampPan();
+        const moved=orbitPending ? controls.update() : false;
+        let manualChanged=false;
+        if (moved && controls) this.target.copy(controls.target);
+        if ((this.reportPending || this.commitPending) && !this.interacting && !moved) {
+            const view=this.manualOffset();
+            this.reportPending=false; this.commitPending=false;
+            this.acceptManual(view); manualChanged=true;
         }
-        const home = this.framing.view;
-        if (!this.custom && !this.interacting && !this.returning && this.idleSince > 0 && performance.now() - this.idleSince > MACHI_CAMERA_LIMITS.idleReturnSeconds * 1000) {
-            const view = this.view();
-            const off = Math.abs(view.azimuth - home.azimuth) + Math.abs(view.elevation - home.elevation) + Math.abs(view.zoom - home.zoom) + this.target.distanceTo(this.base);
-            this.returning = off > 1e-3;
-            this.idleSince = 0;
-        }
+        if (!this.still) return;
+        let returned=false;
         if (this.returning) {
-            const view = this.view();
-            const rest = this.restView();
-            const k = 1 - Math.exp(-realDelta * 1.6);
-            const next = {
-                azimuth: view.azimuth + (rest.azimuth - view.azimuth) * k,
-                elevation: view.elevation + (rest.elevation - view.elevation) * k,
-                zoom: view.zoom + (rest.zoom - view.zoom) * k,
-            };
-            const restTarget = this.restTarget();
-            const target = this.target.clone().lerp(restTarget, k);
-            const done = Math.abs(next.azimuth - rest.azimuth) < 2e-4 && Math.abs(next.elevation - rest.elevation) < 2e-4
-                && Math.abs(next.zoom - rest.zoom) < 2e-4 && target.distanceTo(restTarget) < 2e-3;
-            this.place(done ? rest : next, done ? restTarget : target);
-            if (done) this.returning = false;
+            const base=this.custom ?? DEFAULT_MACHI_VIEW, from=this.manualAnchor();
+            const k=1-Math.exp(-Math.max(0,realDelta)*this.returnRate);
+            const next={azimuth:from.azimuth+(base.azimuth-from.azimuth)*k,
+                elevation:from.elevation+(base.elevation-from.elevation)*k,
+                zoom:from.zoom+(base.zoom-from.zoom)*k,
+                panX:from.panX+(base.panX-from.panX)*k,
+                panZ:from.panZ+(base.panZ-from.panZ)*k};
+            const done=Math.abs(next.azimuth-base.azimuth)<.012 && Math.abs(next.elevation-base.elevation)<.012
+                && Math.abs(next.zoom-base.zoom)<.0002 && Math.hypot(next.panX-base.panX,next.panZ-base.panZ)<.002;
+            this.manual=done ? null : next;
+            if(done){this.returning=false;this.gestureOrigin=null;this.onViewSettled?.(this.editableOffset());}
+            returned=true;
         }
-        this.stepMotion(realDelta, ambientDelta);
-        this.clampPan();
-        const moved = controls.update();
-        if (moved) this.target.copy(controls.target);
-        if (this.commitPending && !this.interacting && !moved) {
-            this.commitPending = false;
-            this.custom = this.offset();
-            this.onCommit?.(this.custom);
-        }
+        this.stepMotion(realDelta,ambientDelta,returned || manualChanged);
     }
 
     /** 运镜：镜头停在静止位置上时，幅度慢慢升到 1（关了就降回 0），按氛围时间走；别的时候幅度归零，交给拖拽和回正。 */
-    private stepMotion(realDelta: number, ambientDelta: number) {
-        if (!this.still) {
-            this.motionWeight = 0;
-            return;
+    private get gravityMoving() {
+        return Math.abs(this.gravity.azimuth - this.appliedGravity.azimuth) > 0.01
+            || Math.abs(this.gravity.elevation - this.appliedGravity.elevation) > 0.01;
+    }
+
+    private stepMotion(realDelta: number, ambientDelta: number, manualChanged = false) {
+        const gravityMoving = this.gravityMoving;
+        if (gravityMoving) {
+            const k=1-Math.exp(-Math.max(0,realDelta)*10);
+            this.appliedGravity.azimuth += (this.gravity.azimuth-this.appliedGravity.azimuth)*k;
+            this.appliedGravity.elevation += (this.gravity.elevation-this.appliedGravity.elevation)*k;
         }
         if (this.motion) this.motionTime += ambientDelta * this.motionSpeed;
         const weight = this.motionWeight;
         const step = realDelta / DRIFT_RAMP_SECONDS;
         this.motionWeight = this.motion ? Math.min(1, weight + step) : Math.max(0, weight - step);
         // 幅度在 0 上不动就不用摆（默认视角的闲置、自定义视角都不受打扰）；从有到无那一帧还要摆回静止位置。
-        if (weight > 0 || this.motionWeight > 0) {
-            if (this.motionWeight !== weight || (this.motion && ambientDelta > 0)) this.settle();
-        }
+        if (manualChanged || gravityMoving || this.motionWeight !== weight || (this.motion && ambientDelta > 0)) this.settle();
     }
 
     /** 渲染后清掉“要补帧”的标记。 */
@@ -511,11 +708,7 @@ export class MachiCamera {
     }
 
     dispose() {
-        if (!this.controls) return;
-        this.controls.removeEventListener('start', this.onStart);
-        this.controls.removeEventListener('end', this.onEnd);
-        this.controls.removeEventListener('change', this.onChange);
-        this.controls.dispose();
-        this.controls = null;
+        this.clearIdle();
+        this.detach();
     }
 }

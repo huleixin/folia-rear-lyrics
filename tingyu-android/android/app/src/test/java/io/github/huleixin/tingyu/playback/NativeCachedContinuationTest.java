@@ -1,7 +1,6 @@
 package io.github.huleixin.tingyu.playback;
 
 import android.content.Context;
-import android.net.Uri;
 import android.os.Looper;
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -100,10 +99,15 @@ public class NativeCachedContinuationTest {
         NativePlaylist.get().replace(Arrays.asList(first, next), NativePlaylist.Mode.SEQUENCE, false, 0L, "test");
         String key = AudioCacheStore.key(next, QualityPreference.get());
         assertFalse(key.isEmpty());
-        File file = new File(cache.dir, AudioCacheStore.hash(key) + ".audio");
-        Files.write(file.toPath(), new byte[16_384]);
+        String id = AudioCacheStore.hash(key);
+        File file = new File(cache.dir, id + ".audio");
+        byte[] audio = new byte[16_384];
+        try (EncryptedAudioFile.Writer writer = new EncryptedAudioFile.Writer(file, audio.length, id, EncryptedAudioFileTest.testKey())) {
+            writer.write(0, audio, 0, audio.length);
+            writer.finish();
+        }
         Files.writeString(new File(cache.dir, AudioCacheStore.hash(key) + ".json").toPath(),
-            new JSONObject().put("key", key).put("size", file.length()).toString());
+            new JSONObject().put("key", key).put("size", audio.length).toString());
         assertEquals(file, cache.lookup(key));
         assertEquals(-1L, engine.msSinceJsWindow());
         int before = continuation.takeoversForTest();
@@ -123,7 +127,8 @@ public class NativeCachedContinuationTest {
         assertTrue("native cached successor must not request browser refill", browserCommands.isEmpty());
         MediaItem adopted = player.getMediaItemAt(1);
         assertEquals(next.songKey, adopted.mediaId);
-        assertEquals(Uri.fromFile(file), adopted.localConfiguration.uri);
+        assertEquals("127.0.0.1", adopted.localConfiguration.uri.getHost());
+        assertTrue(adopted.localConfiguration.uri.getPath().startsWith("/offline-audio/"));
         assertEquals(0, resolutions.get()); assertEquals(0, registrations.get());
         assertEquals(before + 1, continuation.takeoversForTest());
         continuation.consider(engine, "background-tick");

@@ -217,7 +217,8 @@ export async function handleApiRequest(input) {
   if (path === '/api/user/playlists') return handleUserPlaylists(await cookies.netease(), Number(url.searchParams.get('limit') || 60));
   if (path === '/api/qq/user/playlists') return handleQQUserPlaylists(await cookies.qq());
   if (path === '/api/kg/user/playlists') return handleKGUserPlaylists(await cookies.kg());
-  if (path === '/api/playlist/tracks') return handlePlaylistTracks(url.searchParams.get('id'), await cookies.netease());
+  if (path === '/api/playlist/tracks') return handlePlaylistTracks(url.searchParams.get('id'), await cookies.netease(),
+    url.searchParams.get('limit'), url.searchParams.get('offset'));
   if (path === '/api/qq/playlist/tracks') {
     return handleQQPlaylistTracks(url.searchParams.get('id'), await cookies.qq(), {
       dirid: url.searchParams.get('dirid'),

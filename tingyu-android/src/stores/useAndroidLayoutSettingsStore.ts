@@ -19,6 +19,8 @@ import {
 } from '../services/androidKeepScreenOn';
 
 type AndroidLayoutSettingsState = {
+    lyricsAutoRotate: boolean;
+    setLyricsAutoRotate: (enabled: boolean) => void;
     phoneFitEnabled: boolean;
     phoneFitOrientation: AndroidPhoneFitOrientation;
     immersiveModeEnabled: boolean;
@@ -54,6 +56,11 @@ const writeStoredImmersiveMode = (enabled: boolean): void => {
 };
 
 export const useAndroidLayoutSettingsStore = create<AndroidLayoutSettingsState>((set, get) => ({
+    lyricsAutoRotate: (() => { try { return localStorage.getItem('tingyu.lyrics.autoRotate') !== 'false'; } catch { return true; } })(),
+    setLyricsAutoRotate: enabled => {
+        try { localStorage.setItem('tingyu.lyrics.autoRotate', String(enabled)); } catch { /* session setting */ }
+        set({ lyricsAutoRotate: enabled });
+    },
     phoneFitEnabled: readStoredAndroidPhoneFit(),
     phoneFitOrientation: readStoredAndroidPhoneFitOrientation(),
     immersiveModeEnabled: readStoredImmersiveMode(),

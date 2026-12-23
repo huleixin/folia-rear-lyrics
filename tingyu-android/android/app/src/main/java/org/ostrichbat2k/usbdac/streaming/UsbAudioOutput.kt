@@ -97,6 +97,7 @@ class UsbAudioOutput(
     enum class InputConversion {
         /** `buffer` already holds exactly [format]'s own encoding -- plain byte copy. */
         NONE,
+        PACK_16_TO_24,
 
         /**
          * `buffer` holds 32-bit float PCM -- the only way wide (>16-bit) content could reach this
@@ -177,6 +178,7 @@ class UsbAudioOutput(
     // mute state can't be assumed to have survived however long Android (or another app) had the
     // device in the meantime.
     @Volatile private var activated = false
+    @Volatile private var activationFailed = false
     // True once this exact instance has completed the full clock/mute/volume relock sequence
     // below at least once -- see activateAndStream()'s ALREADY_CLAIMED branch for why this, not
     // just the claim outcome alone, has to gate the fast path.
@@ -348,7 +350,7 @@ class UsbAudioOutput(
         val hardwareWasForcedForHandoff = usbAudioManager.consumeHardwareReset()
 
         if (claim == UsbAudioManager.ClaimOutcome.ALREADY_CLAIMED &&
-            hasConfiguredHardware &&
+            hasConfiguredHardware && !session.needsInterfaceRestart &&
             !hardwareWasForcedForHandoff) {
             // Nothing else could have touched the device since this same instance last set it up
             // -- requestClaim() never actually let go of the interface (the release grace period
@@ -400,7 +402,19 @@ class UsbAudioOutput(
         // unmuted, but only after any relock transient had already played out audibly. Left
         // muted until settleWhileStreaming() has the clock confirmed locked, with the pre-roll
         // stream already running (#127).
-        UsbAudioController.setMute(session, muted = true)
+        if (session.isAtx001) {
+            val ready = session.prepareAtxRestart(beforeSelection = { UsbAudioController.setMute(session, muted = true) }) {
+                val idle = UsbAudioController.selectZeroBandwidth(session)
+                val active = UsbAudioController.selectFormat(session, format)
+                val ok = idle == UsbAudioController.ControlWriteOutcome.Success &&
+                    active == UsbAudioController.ControlWriteOutcome.Success
+                noteStreamStart("interface-restart", "alt0=$idle alt${format.alternateSetting}=$active")
+                ok
+            }
+            if (!ready) return ActivationResult.FAILED
+        } else {
+            UsbAudioController.setMute(session, muted = true)
+        }
         if (releasedMidSequence("the clock change")) return ActivationResult.RELEASED
 
         // UsbSampleRateConfigurator picks the UAC 1.0 endpoint request or the UAC 2.0/3.0 Clock
@@ -537,16 +551,11 @@ class UsbAudioOutput(
         // this same function's and UsbDacActivatorImpl.activate()'s own precedent for why master
         // specifically matters here (an independent gain stage separate from the per-channel
         // ones). Stays muted and aborts activation entirely rather than ever let this through.
-        val masterVolume = UsbAudioController.getVolume(session, channel = 0)
-        val masterRange = UsbAudioController.getVolumeRange(session, channel = 0)
-        val masterCap =
-            UsbAudioController.capToMaxPercent(masterRange?.second ?: 0, masterRange, usbSettings.maxVolumePercent)
-        if (masterVolume != null && masterRange != null && masterVolume > masterCap) {
-            L.e(
-                "UsbAudioOutput: refusing to stream -- master volume=$masterVolume exceeds the " +
-                    "${usbSettings.maxVolumePercent}% safety cap (=$masterCap) of range=$masterRange")
-            throw UsbVolumeSafetyException(
-                "USB DAC volume ($masterVolume) exceeds the ${usbSettings.maxVolumePercent}% safety limit ($masterCap)")
+        for (channel in session.topology.volumeChannels) {
+            val volume = UsbAudioController.getVolume(session, channel) ?: continue
+            val limits = UsbAudioController.volumeLimits(session, channel) ?: continue
+            val cap = limits.target(limits.max, usbSettings.maxVolumePercent)
+            if (volume > cap) throw UsbVolumeSafetyException("USB volume on channel $channel ($volume) exceeds cap $cap")
         }
 
         // Only unmute now that the clock is confirmed (or assumed, if unreadable) locked, and the
@@ -556,7 +565,18 @@ class UsbAudioOutput(
         // pre-roll silence here, so the device is unmuted onto silence; onSettleFinished() lets
         // the track in afterwards, faded in (#127).
         if (releasedMidSequence("unmuting")) return false
-        UsbAudioController.setMute(session, muted = false)
+        val unmute = UsbAudioController.setMute(session, muted = false)
+        if (session.isAtx001) {
+            val muted = UsbAudioController.getMute(session)
+            L.i("ATX001 after relock: alt=${format.alternateSetting} unmute=$unmute muteReadback=$muted")
+            if (muted == true) {
+                if (releasedMidSequence("retry unmute")) return false
+                UsbAudioController.setMute(session, muted = false)
+                val retryMuted = UsbAudioController.getMute(session)
+                L.i("ATX001 unmute retry: muteReadback=$retryMuted")
+                if (retryMuted == true) return false
+            }
+        }
 
         hasConfiguredHardware = true
         return true
@@ -581,54 +601,11 @@ class UsbAudioOutput(
         }
     }
 
-    /**
-     * Restores every channel's Feature Unit volume to [UsbDacPreferences.volumeDb] (or, failing
-     * that, the midpoint of the device's own reported range -- see
-     * [UsbAudioController.defaultVolumeTarget]) after a clock relock -- pulled out of
-     * [activateAndStream] so a test can call it directly without ever reaching
-     * [startStreamingThread]'s [UsbNative] reference. Pure extraction, same behavior as before --
-     * see [activateAndStream]'s own call site for why this has to start at channel 0 and run
-     * after the clock/power-domain settle.
-     *
-     * internal, not private: lets a test construct a real [UsbAudioOutput] and call this one
-     * piece of [activateAndStream] in isolation, same seam pattern as [UsbAudioManagerImpl][
-     * org.ostrichbat2k.usbdac.UsbAudioManagerImpl]'s `internal var dacActivator`/`deviceDiscovery`.
-     *
-     * Reads [usbSettings] (via [UsbDacPreferences.volumeDb]) fresh on every call, not a value
-     * captured once at construction -- confirmed, reproduced: capturing it once meant a volume-key
-     * change made mid-track (no format change, so no new [UsbAudioOutput] instance -- see
-     * [UsbAudioOutputProvider.getAudioOutput]'s own doc comment on when a fresh instance, and so a
-     * fresh read, actually happens) was silently discarded and reverted to the stale
-     * construction-time value the next time this same instance survived a real release+reclaim
-     * resume (e.g. a pause that outlasted the release grace period) and re-ran this function --
-     * a second, distinct "volume jumps" mechanism from the channel-0-skipped bug this function's
-     * own history is otherwise about. See [org.ostrichbat2k.usbdac.streaming.UsbAudioOutputVolumeRestoreTest]
-     * for the test that caught this.
-     */
+    /** Restore the last verified hardware level for each declared control after a clock change. */
     internal fun restoreVolumeAfterRelock() {
-        for (channel in 0..channels) {
-            val volume = UsbAudioController.getVolume(session, channel)
-            val range = UsbAudioController.getVolumeRange(session, channel)
-            // Prefer the user's last explicitly-set volume (persisted in UsbDacPreferences, see
-            // UsbAudioManager.setVolume) over a fixed default -- otherwise every activation
-            // (app restart, DAC reconnect, new track that triggers a clock change) reset
-            // whatever the user had it at back to this fixed point, which is exactly what was
-            // reported as "volume resets after reinstall". Only a genuinely first-ever-seen
-            // device (volumeDb null) falls back to the midpoint of its own reported range (not
-            // its max/unity gain) -- see UsbAudioController.defaultVolumeTarget.
-            //
-            // Capped against UsbDacPreferences.maxVolumePercent either way -- not just the
-            // midpoint-default branch -- so a persisted volumeDb from before the cap existed (or
-            // from before it was lowered) can't bypass it on the very next relock/reactivation.
-            val target =
-                UsbAudioController.capToMaxPercent(
-                    usbSettings.volumeDb ?: UsbAudioController.defaultVolumeTarget(range),
-                    range,
-                    usbSettings.maxVolumePercent)
-            L.i("UsbAudioOutput: post-clock-change channel $channel volume=$volume target=$target")
-            if (volume == null || volume != target) {
-                UsbAudioController.setVolume(session, value = target, channel = channel)
-            }
+        for (channel in session.topology.volumeChannels) {
+            UsbAudioController.adjustVolume(session, channel, usbSettings.verifiedVolume(session.volumeKey, channel),
+                usbSettings.maxVolumePercent, "post-clock-change")
         }
     }
 
@@ -672,7 +649,12 @@ class UsbAudioOutput(
                             "framesOutput=${streamEngine.framesOutput})")
                     false
                 } else {
-                    (!activated && !activating).also { if (it) activating = true }
+                    (!activated && !activating).also {
+                        if (it) {
+                            activationFailed = false
+                            activating = true
+                        }
+                    }
                 }
             }
         if (startAttempt) activationExecutor.execute { runActivationAttempt() }
@@ -681,13 +663,26 @@ class UsbAudioOutput(
     /** One background activation attempt, started by [play] -- see its doc comment. */
     private fun runActivationAttempt() {
         var hardwareReady = false
+        noteStreamStart("attempt")
         usbAudioManager.beginClaimAttempt()
         try {
             val result = activateAndStream()
             hardwareReady = result == ActivationResult.READY
             val needsSettle = result == ActivationResult.NEEDS_SETTLE
             val started =
-                onActivationAttemptFinished(result != ActivationResult.FAILED, holdSilence = needsSettle)
+                onActivationAttemptFinished(result == ActivationResult.READY || needsSettle, holdSilence = needsSettle)
+            if (!started) {
+                when {
+                    released || result == ActivationResult.RELEASED -> noteStreamStart("skipped", "output-released")
+                    paused && !needsSettle -> noteStreamStart("skipped", "paused")
+                    else -> {
+                        activationFailed = true
+                        noteStreamStart("failed", if (result == ActivationResult.FAILED) "hardware-activation" else "stream-open")
+                    }
+                }
+            } else if (!needsSettle) {
+                noteStreamStart("started")
+            }
             if (needsSettle && started) {
                 val settled =
                     try {
@@ -698,6 +693,14 @@ class UsbAudioOutput(
                         false
                     }
                 hardwareReady = settled
+                if (settled) {
+                    noteStreamStart("started")
+                } else if (released) {
+                    noteStreamStart("skipped", "output-released")
+                } else {
+                    activationFailed = true
+                    noteStreamStart("failed", "settle-incomplete")
+                }
                 onSettleFinished(settled)
             }
         } finally {
@@ -705,13 +708,22 @@ class UsbAudioOutput(
             val playArrivedLate =
                 synchronized(activationLock) {
                     activating = false
-                    hardwareReady && !paused && !activated && !released
+                    hardwareReady && !activationFailed && !paused && !activated && !released
                 }
             if (playArrivedLate) {
                 L.i("UsbAudioOutput: play() arrived as the activation finished -- activating again")
                 play()
             }
         }
+    }
+
+    private fun noteStreamStart(status: String, reason: String = "") {
+        val attemptId = session.diagnosticAttemptId ?: return
+        io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event(
+            "audio", if (status == "failed") "warn" else "info", "usb-output-play-$status",
+            org.json.JSONObject().put("status", status).put("reason", reason).put("attemptId", attemptId)
+                .put("vid", session.device.vendorId).put("pid", session.device.productId)
+                .put("rateHz", sampleRateHz).put("bitDepth", format.bitResolution))
     }
 
     internal fun onActivationAttemptFinished(succeeded: Boolean, holdSilence: Boolean = false): Boolean {
@@ -940,6 +952,10 @@ class UsbAudioOutput(
      * on its next call, the same backpressure contract [write] already has for integer input.
      */
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+        if (activationFailed) throw AudioOutput.WriteException(android.media.AudioTrack.ERROR_DEAD_OBJECT, true)
+        // Keep the decoder's buffer available for system fallback until the new USB stream
+        // is ready. The DAC's clock-settle pre-roll submits its own silence.
+        if (activating && !paused) return false
         val pos = buffer.position()
         val limit = buffer.limit()
         val rem = limit - pos
@@ -1004,6 +1020,13 @@ class UsbAudioOutput(
                     for (b in 0 until subslot) {
                         conversionBuffer[outOff + b] = buffer.get(srcOff + padding + b)
                     }
+                }
+            }
+            InputConversion.PACK_16_TO_24 -> {
+                return writeConvertedSamples(buffer, inputSampleBytes = 2, outSubslot = 3) { srcOff, outOff ->
+                    conversionBuffer[outOff] = 0
+                    conversionBuffer[outOff + 1] = buffer.get(srcOff)
+                    conversionBuffer[outOff + 2] = buffer.get(srcOff + 1)
                 }
             }
             InputConversion.PACK_24_TO_32 -> {
@@ -1244,7 +1267,8 @@ class UsbAudioOutput(
             teardownStreamLocked(releaseClaim = false, reason = "fatal_error")
         }
         idleTeardownExecutor.shutdown()
-        usbAudioManager.notifyStreamFatalError()
+        activationExecutor.shutdown()
+        usbAudioManager.notifyStreamFatalError(session)
     }
 
     /**

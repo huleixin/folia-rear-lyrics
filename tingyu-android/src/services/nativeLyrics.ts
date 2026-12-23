@@ -9,7 +9,11 @@ export interface DesktopLyricsStyle {
     color: string; highlight: string; opacity: number; outline: number;
 }
 interface LyricsPort {
-    snapshot(): Promise<{ style: DesktopLyricsStyle }>;
+    snapshot(): Promise<{
+        style: DesktopLyricsStyle;
+        carMode: 'auto' | 'avrcp' | 'vivo_ucar' | 'xiaomi_carwith';
+        carProfiles: Array<{ id: string; protocol: 'inherit' | 'avrcp' | 'vivo_ucar' | 'xiaomi_carwith' }>;
+    }>;
     restoreStyle(options: { style: DesktopLyricsStyle }): Promise<void>;
     openSettings(options: { mode: 'desktop' | 'bluetooth' }): Promise<void>;
 }

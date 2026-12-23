@@ -1,13 +1,17 @@
 import type { VisualizerSharedProps } from './definition';
-import type { VisualizerMode } from '../../types';
+import type { Line, VisualizerMode } from '../../types';
 import type { PreviewPlaceholderId } from './PreviewPlaceholder';
 
+import type {RuntimeDescriptor} from './workshop/stageContext';
 export interface EditorStageConfig {
+    /** Host-authorized active installed stage; isolated editor is preview only. */
+    workshopPreview?:RuntimeDescriptor;
     label: string;
     caption: string;
     text: PreviewPlaceholderId;
     paused: boolean;
     rear: boolean;
+    live?: { lines: Line[]; title: string; coverUrl?: string; seconds: number; clockMs: number; playing: boolean };
     props: Omit<VisualizerSharedProps, 'currentTime'|'currentLineIndex'|'lines'|'audioPower'|'audioBands'> & { mode: VisualizerMode };
 }
 

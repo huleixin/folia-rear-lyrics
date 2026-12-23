@@ -15,3 +15,21 @@ internal class NativeRouteFence {
 }
 internal fun webOwnsRoutePixels(route:String,overlay:Boolean,exiting:Boolean)=
     overlay||exiting||route in setOf("stage","web","settings")
+
+// Keep this decision out of the large Scene subcomposition. The shipped 421 dex
+// reused the route-result register for the collapse guard, making visibility false.
+internal fun webSurfaceVisible(route:String, overlay:Boolean, exiting:Boolean,
+    minimalCollapse:Boolean, composeMinimal:Boolean, minimalBound:Boolean):Boolean {
+    if (minimalCollapse) return false
+    if (composeMinimal && minimalBound) return false
+    return webOwnsRoutePixels(route,overlay,exiting)
+}
+
+// Keep this pure predicate outside Scene too: the 455 DEX used a conflicting
+// register for its compose-entry branch and ART rejected the entire host class.
+internal fun webStageDirectMorph(route:String,detour:Boolean,overlay:Boolean,hasMorph:Boolean,
+    composeEntry:Boolean,exiting:Boolean,minimalCollapse:Boolean):Boolean {
+    if(detour||overlay||!hasMorph)return false
+    if(route=="stage"&&!composeEntry)return true
+    return exiting&&!minimalCollapse
+}

@@ -9,6 +9,7 @@ import type {
     ProviderAudioSource,
     ProviderCollection,
     ProviderLyricsResult,
+    ProviderLikedSongsOptions,
     ProviderPage,
     ProviderUser,
 } from '../../../types/onlineMusic';
@@ -169,6 +170,39 @@ const collectionDetailOf = (type: 'playlist' | 'album' | 'artist') => (raw: unkn
 const fnMusicPageOf = (list: unknown[], total: number, offset: number, limit: number): ProviderPage<UnifiedSong> =>
     fnMusicPage(list.map(normalizeFnMusicSong), total, offset, limit);
 
+const fnMusicSongDetail = async (id: MediaId) => {
+    const raw = await fnmusicRequest<unknown>('/music/api/v1/track/metadata', { trackGUID: id });
+    const item = record(raw);
+    return normalizeFnMusicSong(item.track ?? item.song ?? raw);
+};
+
+async function* fnMusicFavoritePages(signal?: AbortSignal) {
+    const seen = new Set<string>();
+    const size = 100;
+    let consumed = 0;
+    for (let page = 1; ; page += 1) {
+        signal?.throwIfAborted();
+        const raw = await fnmusicRequest<{ list?: unknown; total?: unknown }>('/music/api/v1/favorite-track/list', { page, size });
+        signal?.throwIfAborted();
+        if (!Array.isArray(raw?.list)) throw new OnlineProviderError('invalid-response', '飞牛音乐收藏列表未返回有效分页', 'fnmusic');
+        const entries = raw.list.flatMap((item: unknown) => {
+            const entry = record(item);
+            const song = entry.track ?? entry.song;
+            const details = record(song);
+            const id = text(entry.trackGUID ?? details.guid ?? details.id ?? entry.guid ?? entry.id ?? '');
+            if (!id || seen.has(id)) return [];
+            seen.add(id);
+            return [{ id, song }];
+        });
+        consumed += raw.list.length;
+        const total = Number(raw.total ?? Number.NaN);
+        const done = Number.isSafeInteger(total) && total >= 0 ? consumed >= total : raw.list.length < size;
+        if (entries.length) yield entries;
+        if (done) return;
+        if (!entries.length) throw new OnlineProviderError('invalid-response', '飞牛音乐收藏列表分页未继续推进', 'fnmusic');
+    }
+}
+
 export const fnMusicLibrary = {
     async getUserPlaylists(_userId: string, limit: number, offset: number): Promise<ProviderPage<ProviderCollection>> {
         const { total, list } = await pageList<unknown>('/music/api/v1/playlist/list', {
@@ -191,23 +225,29 @@ export const fnMusicLibrary = {
     /** 我喜欢的歌曲 id 全量（favorite-track/list 分页循环）。 */
     async getLikedSongIds(): Promise<MediaId[]> {
         const ids: string[] = [];
-        const PAGE = 100;
-        const MAX_PAGES = 20;
-        for (let page = 1; page <= MAX_PAGES; page += 1) {
-            const raw = await fnmusicRequest<{ list?: unknown; total?: unknown }>(
-                '/music/api/v1/favorite-track/list',
-                { page, size: PAGE },
-            );
-            const list = Array.isArray(raw?.list) ? raw.list : [];
-            const pageIds = list
-                .map((entry) => text(record(entry).trackGUID ?? record(entry).guid ?? record(entry).id ?? ''))
-                .filter(Boolean);
-            ids.push(...pageIds);
-            const total = Number(raw?.total ?? 0);
-            if (list.length < PAGE) break;
-            if (total > 0 && ids.length >= total) break;
-        }
+        for await (const page of fnMusicFavoritePages()) ids.push(...page.map(({ id }) => id));
         return ids;
+    },
+
+    async getLikedSongs(_userId: MediaId, options: ProviderLikedSongsOptions = {}): Promise<UnifiedSong[]> {
+        const songs: UnifiedSong[] = [];
+        let published = 0;
+        for await (const page of fnMusicFavoritePages(options.signal)) {
+            for (let index = 0; index < page.length; index += 4) {
+                options.signal?.throwIfAborted();
+                const batch = page.slice(index, index + 4);
+                songs.push(...await Promise.all(batch.map(({ id, song }) =>
+                    song ? normalizeFnMusicSong({ ...record(song), guid: id }) : fnMusicSongDetail(id),
+                )));
+                if (published === 0 || songs.length - published >= 500) {
+                    published = songs.length;
+                    options.onProgress?.(songs.slice());
+                } else {
+                    options.onProgress?.();
+                }
+            }
+        }
+        return songs;
     },
 } as const;
 
@@ -245,12 +285,15 @@ export const fnMusicMutations = {
 
 export const fnMusicCatalog = {
     async getPlaylistTracks(id: string, limit: number, offset: number): Promise<ProviderPage<UnifiedSong>> {
+        // The upstream uses numbered pages. An Omni page can start within one of those pages.
+        const size = 100;
+        const skipped = offset % size;
         const { total, list } = await pageList<unknown>('/music/api/v1/track/playlist-detail/list', {
             playlistGUID: id,
-            page: Math.floor(offset / limit) + 1,
-            size: limit,
+            page: Math.floor(offset / size) + 1,
+            size,
         });
-        return fnMusicPageOf(list, total, offset, limit);
+        return fnMusicPageOf(list.slice(skipped, skipped + limit), total, offset, limit);
     },
 
     async getPlaylistDetail(id: string): Promise<ProviderCollection | null> {
@@ -325,11 +368,7 @@ export const fnmusicProvider: OnlineMusicProvider = {
     },
     playback: {
         audioQualityLevels: ['standard'],
-        async getSongDetail(id) {
-            const raw = await fnmusicRequest<unknown>('/music/api/v1/track/metadata', { trackGUID: id });
-            const item = record(raw);
-            return normalizeFnMusicSong(item.track ?? item.song ?? raw);
-        },
+        getSongDetail: fnMusicSongDetail,
         async getAudioSource(song, quality: AudioQualityPreference) {
             const url = await fnMusicStreamSource(songIdOf(song));
             return { url, fetchedAt: Date.now(), quality } as ProviderAudioSource;

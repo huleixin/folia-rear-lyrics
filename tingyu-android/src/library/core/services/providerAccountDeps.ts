@@ -26,7 +26,7 @@ export const omniAccountAuthPort: LibraryAccountAuthPort = omni;
 
 /** provider 列表 × 账户 store；订阅同时听账户 store 与 provider 注册表。 */
 export const accountStorePort: LibraryAccountStorePort = {
-    listProviders: () => omni.getProviderSummaries(),
+    listProviders: () => omni.getProviderSummaries().filter(provider => provider.requiresAccount !== false),
     getProviderLabel: providerId => omni.getProviderLabel(providerId),
     getStoredActiveProviderId: () => useOnlineProviderAccountStore.getState().activeProviderId,
     setActiveProviderId: providerId => useOnlineProviderAccountStore.getState().setActiveProviderId(providerId),

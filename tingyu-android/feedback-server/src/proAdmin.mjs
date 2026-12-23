@@ -199,7 +199,7 @@ export async function updateAdminProAiConfig(req, env, role) {
 /** POST /api/admin/pro/cards/batch — 单张/批量生成 Pro 卡密（仅返回一次明文用于安全导出） */
 // Administrative dimensions only: preserve the existing redemption and OTA entitlement protocols.
 function cardDimensions(cardType,duration,scope,maxDevices){
- const authorizationChannel=cardType==='internal_test'?'beta':'formal';
+ const authorizationChannel=(cardType==='internal_test'||cardType==='stage_trial')?'beta':'formal';
  const validityType=cardType==='ai_topup'?'quantity':Number(duration)>0?'limited':'permanent';
  const entitlementType=cardType==='internal_test'?'internal_test':cardType==='ai_topup'?'ai_topup':scope||'sound_pro';
  return {authorizationChannel,validityType,entitlementType,durationDays:Number(duration),deviceLimit:Number(maxDevices)};
@@ -214,35 +214,43 @@ export async function createAdminProCardsBatch(req, env, role) {
     if (!PRO_CARD_TYPES.has(cardType)) return json({ error: 'invalid_card_type' }, 400);
     const isTopup = cardType === 'ai_topup';
     const rearOnly = cardType === 'rear_quality_lifetime';
+    const stageOnly = cardType === 'stage_lifetime' || cardType === 'stage_trial';
+    const stageTest = cardType === 'stage_trial' && !product && env.STAGE_PRO_TEST_CARDS_ENABLED === 'true';
+    if (stageOnly && !stageTest) {
+        const catalog = env.STAGE_PRO_SALES_ENABLED === 'true' && product?.group === 'stage'
+            ? await readProProducts(env) : null;
+        if (!catalog?.groups.stage?.enabled || !catalog.groups.stage.afdianUrl || !(product.priceCents > 0))
+            return json({ error: 'stage_card_issuance_disabled' }, 409);
+    }
     const rearQualityIncluded = rearOnly || product?.group === 'full' ||
-        (!product && !isTopup && cardType !== 'internal_test' && body.rearQualityIncluded === true);
+        (!product && !isTopup && !stageOnly && cardType !== 'internal_test' && body.rearQualityIncluded === true);
     const entitlementScope = isTopup ? 'sound_pro' : resolveCardEntitlementScope(cardType, product ? '' : String(body.entitlementScope || ''));
 
-    const quantity = Math.max(1, Math.min(100, Math.floor(Number(body.quantity || 1))));
+    const quantity = Math.max(1, Math.min(stageTest ? 10 : 100, Math.floor(Number(body.quantity || 1))));
     const isLifetimeType =
-        rearOnly || cardType === 'lifetime' ||
+        rearOnly || cardType === 'stage_lifetime' || cardType === 'lifetime' ||
         cardType === 'hifi_lifetime' ||
         cardType === 'full_lifetime' ||
         cardType === 'ai_topup' ||
         cardType === 'internal_test' ||
         body.validity === 'lifetime';
     const defaultDays =
-        cardType === 'trial' || cardType === 'hifi_trial' || cardType === 'full_trial'
+        cardType === 'stage_trial' || cardType === 'trial' || cardType === 'hifi_trial' || cardType === 'full_trial'
             ? 7
             : cardType === 'monthly' || cardType === 'hifi_monthly' || cardType === 'full_monthly'
                 ? 30
                 : 365;
-    const durationDays = product?.durationDays ?? (isLifetimeType
+    const durationDays = stageTest ? 7 : product?.durationDays ?? (isLifetimeType && cardType !== 'stage_trial'
         ? 0
         : Math.max(1, Math.min(3650, Math.floor(Number(body.durationDays || defaultDays)))));
     // 商业权益红线：默认不赠送任何免费 AI 额度，Hi-Fi Pro 独立卡密强制 0 次 AI
     const defaultAiCalls = 0;
     const rawAiCalls = Math.max(0, Math.min(10000, Math.floor(Number(body.aiCallsGrant ?? defaultAiCalls))));
-    const aiCallsGrant = product?.aiCalls ?? ((rearOnly || entitlementScope === 'hifi_pro' && !isTopup) ? 0 : rawAiCalls);
-    const aiTokensGrant = rearOnly || entitlementScope === 'hifi_pro' && !isTopup
+    const aiCallsGrant = product?.aiCalls ?? ((rearOnly || stageOnly || entitlementScope === 'hifi_pro' && !isTopup) ? 0 : rawAiCalls);
+    const aiTokensGrant = rearOnly || stageOnly || entitlementScope === 'hifi_pro' && !isTopup
         ? 0
         : Math.max(0, Math.min(10_000_000, Math.floor(Number(product ? aiCallsGrant * 900 : body.aiTokensGrant ?? aiCallsGrant * 900))));
-    const maxDevices = Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
+    const maxDevices = stageTest ? 1 : Math.max(1, Math.min(10, Math.floor(Number(body.maxDevices ?? 2))));
     const dimensions=cardDimensions(cardType,durationDays,entitlementScope,maxDevices);
     if(body.product!==undefined&&body.product!=='android')return json({error:'product_mismatch'},400);
     if(body.entitlementType!==undefined&&body.entitlementType!==dimensions.entitlementType)return json({error:'card_dimensions_mismatch'},400);
@@ -257,7 +265,7 @@ export async function createAdminProCardsBatch(req, env, role) {
     const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 80) : product?.note ?? '';
     const now = Date.now();
     const batchId = `batch_${now.toString(36)}_${crypto.randomUUID().slice(0, 6)}`;
-    const codePrefix = rearOnly ? 'TYQ' : isTopup ? 'TYP' : entitlementScope === 'hifi_pro' ? 'TYH' : entitlementScope === 'full_pro' ? 'TYF' : 'TYP';
+    const codePrefix = stageOnly ? 'TYS' : rearOnly ? 'TYQ' : isTopup ? 'TYP' : entitlementScope === 'hifi_pro' ? 'TYH' : entitlementScope === 'full_pro' ? 'TYF' : 'TYP';
 
     const stmts = [
         env.DB.prepare(
@@ -309,10 +317,12 @@ export async function listAdminProCards(env, url) {
         clauses.push('c.card_type = ?');
         params.push(cardType);
     }
-    if(authorizationChannel)clauses.push(authorizationChannel==='beta'?"c.card_type='internal_test'":"c.card_type<>'internal_test'");
+    if(authorizationChannel)clauses.push(authorizationChannel==='beta'?"c.card_type IN ('internal_test','stage_trial')":"c.card_type NOT IN ('internal_test','stage_trial')");
     if(validityType)clauses.push(validityType==='quantity'?"c.card_type='ai_topup'":validityType==='limited'?"c.card_type<>'ai_topup' AND c.duration_days>0":"c.card_type<>'ai_topup' AND c.duration_days=0");
     if (scope === 'rear_quality') {
         clauses.push("c.rear_quality_included=1");
+    } else if (scope === 'stage_pro') {
+        clauses.push("c.entitlement_scope = 'stage_pro'");
     } else if (scope && PRO_ENTITLEMENT_SCOPES.has(scope)) {
         clauses.push('c.entitlement_scope = ?');
         params.push(scope);

@@ -7,7 +7,7 @@ import type {
     ProviderUser,
 } from '../../types/onlineMusic';
 import { getOriginalCoverUrl } from '../../utils/coverUrl';
-import { qqCatalogAudioFields } from './catalogAudioSpecs';
+import { normalizeCatalogFileSize, qqCatalogAudioFields } from './catalogAudioSpecs';
 
 // src/services/onlineMusic/qqNormalize.ts
 
@@ -103,6 +103,12 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
     // plain string instead of an object, so read that form too.
     const albumText = typeof item.album === 'string' ? text(item.album) : '';
     const file = record(item.file);
+    const hiresFileSize = normalizeCatalogFileSize(item.file !== undefined
+        ? file.size_hires
+        : providerData.hiresFileSize ?? providerData.file?.size_hires);
+    const dolbyFileSize = normalizeCatalogFileSize(item.file !== undefined
+        ? file.size_dolby
+        : providerData.dolbyFileSize ?? providerData.file?.size_dolby);
 
     // songmid is the stable playback identity; the numeric song id is only a lyric/detail request parameter.
     const songMid = text(pick(item, 'qqMid', 'mid', 'songmid') ?? sourceRef?.mediaId ?? pick(providerData, 'songMid'));
@@ -119,6 +125,13 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
         ?? pick(providerData, 'albumMid'),
     ) || catalogRefMid(album, 'album');
     const albumRef = qqCatalogRef('album', albumMid);
+    const tiers:Record<string,JsonValue>={};
+    for(const [type,field,legacy] of [['128k','size_128mp3','size128'],['320k','size_320mp3','size320'],
+        ['flac','size_flac','sizeflac'],['flac24bit','size_hires','sizehires']]){
+        const size=Number(file?.[field]??item?.[legacy]);
+        if(Number.isFinite(size)&&size>0)tiers[type]={type,size};
+    }
+    const existing=providerData?._types??providerData?._qualitys;
     const mediaMid = text(
         pick(file, 'media_mid', 'mediaMid')
         ?? pick(item, 'mediaMid')
@@ -158,12 +171,17 @@ export const normalizeQqSong = (raw: unknown): UnifiedSong => {
             kind: 'online',
             providerId: 'qq',
             mediaId: songMid || String(songId),
-            providerData: jsonData([
+            providerData: {
+                ...(existing&&typeof existing==='object'?{_types:existing}:Object.keys(tiers).length?{_types:tiers}:{}),
+                ...jsonData([
                 ['songId', songId],
                 ['songMid', songMid],
                 ['albumMid', albumMid],
                 ['mediaMid', mediaMid],
-            ]),
+                ['hiresFileSize', hiresFileSize],
+                ['dolbyFileSize', dolbyFileSize],
+                ]),
+            },
         },
     };
 };

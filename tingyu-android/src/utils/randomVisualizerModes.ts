@@ -5,7 +5,7 @@ import type { VisualizerMode } from '../types';
 // A lightweight pool contract: importing settings must not import all renderer chunks.
 export const RANDOM_VISUALIZER_POOL_STORAGE_KEY = 'random_visualizer_modes';
 export const RANDOM_VISUALIZER_SESSION_SEED = Math.random().toString(36).slice(2);
-export type SongVisualizerPolicy = { enabled: boolean; modes: VisualizerMode[]; seed: string; initialSongKey: string };
+export type SongVisualizerPolicy = { enabled: boolean; modes: VisualizerMode[]; seed: string; initialSongKey: string; workshopDefaultAll?: boolean };
 
 /** Manual style changes take effect for the current song; random selection resumes on the next song. */
 export class SongVisualizerPolicyTracker {
@@ -13,11 +13,11 @@ export class SongVisualizerPolicyTracker {
     private initialSongKey = '';
     private songKey = '';
     private mode: VisualizerMode | undefined;
-    update(enabled: boolean, modes: VisualizerMode[], songKey: string, mode: VisualizerMode): SongVisualizerPolicy {
+    update(enabled: boolean, modes: VisualizerMode[], songKey: string, mode: VisualizerMode, workshopDefaultAll=false): SongVisualizerPolicy {
         if (!enabled || !this.enabled || !this.initialSongKey) this.initialSongKey = songKey;
         else if (this.songKey === songKey && this.mode !== mode) this.initialSongKey = songKey;
         this.enabled = enabled; this.songKey = songKey; this.mode = mode;
-        return { enabled, modes, seed: RANDOM_VISUALIZER_SESSION_SEED, initialSongKey: this.initialSongKey };
+        return { enabled, modes, seed: RANDOM_VISUALIZER_SESSION_SEED, initialSongKey: this.initialSongKey, ...(workshopDefaultAll?{workshopDefaultAll:true}:{}) };
     }
 }
 

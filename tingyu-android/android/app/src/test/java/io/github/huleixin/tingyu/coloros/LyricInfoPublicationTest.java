@@ -142,4 +142,30 @@ public class LyricInfoPublicationTest {
         assertEquals("pending", ColorOsLyricBridge.stateOf("k0"));
         assertNull(ColorOsLyricBridge.metadataLyricInfoFor("k0"));
     }
+
+    @Test public void detectsColorOs15And16AcrossOPlusBrandsAndHonorsAttachToggle() {
+        ColorOsLyricBridge.Detection oppo15 = ColorOsLyricBridge.detectFrom(
+                "OPPO", "OPPO", "OP59", "dev", "Find X8", "PKB110", "fp", 35,
+                key -> "ro.build.version.oplusrom".equals(key) ? "V15.0.0" : null);
+        assertTrue(oppo15.supported);
+        assertEquals(15, oppo15.colorOsMajor);
+
+        ColorOsLyricBridge.Detection onePlus16 = ColorOsLyricBridge.detectFrom(
+                "OnePlus", "OnePlus", "OP", "dev", "13", "PJZ110", "fp", 36,
+                key -> "ro.build.version.oplusrom".equals(key) ? "V16.0.1" : null);
+        assertTrue(onePlus16.supported);
+        assertEquals(16, onePlus16.colorOsMajor);
+
+        ColorOsLyricBridge.Detection oppo14 = ColorOsLyricBridge.detectFrom(
+                "OPPO", "OPPO", "OP", "dev", "X7", "PHZ110", "fp", 34,
+                key -> "ro.build.version.oplusrom".equals(key) ? "V14.0.0" : null);
+        assertFalse(oppo14.supported);
+        assertEquals(14, oppo14.colorOsMajor);
+
+        ColorOsLyricBridge.Detection nonOplus = ColorOsLyricBridge.detectFrom(
+                "Xiaomi", "Xiaomi", "houji", "houji", "2401", "HyperOS", "fp", 35,
+                key -> null);
+        assertFalse(nonOplus.supported);
+        assertEquals(0, nonOplus.colorOsMajor);
+    }
 }

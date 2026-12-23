@@ -67,12 +67,12 @@ class ChromeFooterGeometryTest {
     }
 
     @Test
-    fun `a zero-size root still yields a usable footer rect`() {
+    fun `a zero bottom inset still yields a usable footer rect`() {
         val rect = chromeFooterRect("nav", widthDp, heightDp, 0f, 0f, density)
-        assertEquals(10f, rect.left, 1e-4f)
-        assertEquals(heightDp - 62f, rect.top, 1e-4f)
-        assertEquals(widthDp - 20f, rect.width, 1e-4f)
-        assertEquals(54f, rect.height, 1e-4f)
+        assertEquals(25f, rect.left, 1e-4f)
+        assertEquals(heightDp - 75.5f, rect.top, 1e-4f)
+        assertEquals(widthDp - 50f, rect.width, 1e-4f)
+        assertEquals(53.5f, rect.height, 1e-4f)
     }
 
     /**

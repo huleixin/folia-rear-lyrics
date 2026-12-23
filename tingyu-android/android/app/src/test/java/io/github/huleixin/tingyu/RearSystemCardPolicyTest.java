@@ -26,18 +26,20 @@ public class RearSystemCardPolicyTest {
         assertFalse(RearSystemCardPolicy.registered("unified.music","foodDelivery",RearHostContract.APP,RearHostContract.APP,true));
         assertFalse(RearSystemCardPolicy.registered("unified.music","music",RearHostContract.APP,RearHostContract.APP,false));
     }
-    @Test public void collapsedRegisteredCardRemainsReachableButCannotClaimVisibleOwnership(){
+    @Test public void collapsedRegisteredCardIsBindableBeforeActivationButOwnershipStillNeedsTheCenterSlot(){
         assertTrue(RearSystemCardPolicy.registered("unified.music","music",RearHostContract.APP,RearHostContract.APP,true));
-        assertFalse(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,false,true));
+        // x(activated) 在滑下手势结束前为 false；身份可提前绑定，但 center/bound 仍是硬条件。
+        assertTrue(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,false,true));
         assertTrue(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,true,true));
+        assertFalse(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,false,false,true));
         // System recycled the holder, or selected another player: neither may borrow the lease.
         assertFalse(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,true,false));
         assertFalse(RearSystemCardPolicy.registered("unified.music","music","other",RearHostContract.APP,true));
     }
-    @Test public void ownMusicMustBeTheActiveNativeCenterSlot(){
+    @Test public void ownMusicMustBeTheBoundNativeCenterSlot(){
         assertTrue(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,true,true));
+        assertTrue(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,false,true));
         assertFalse(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,false,true,true));
-        assertFalse(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,false,true));
         assertFalse(RearSystemCardPolicy.eligible("unified.music","music",RearHostContract.APP,RearHostContract.APP,true,true,false));
     }
     @Test public void anotherPlayerOrBusinessNeverAuthorizesReplacement(){

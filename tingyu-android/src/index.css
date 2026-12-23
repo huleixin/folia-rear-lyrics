@@ -309,3 +309,104 @@ html[data-click-through='active'] body .click-through-interactive * {
 :root[data-reduce-motion~='uiMicroMotion'] .ponder-skeleton-label-in {
     animation: none;
 }
+
+/* Unified accessible range slider for Web/Desktop/fallback settings panels */
+input[type="range"].ty-settings-range {
+  --ty-range-track-size: 6px;
+  --ty-range-thumb-size: 16px;
+  --ty-range-accent: var(--accent-color, var(--ty-color-accent, currentColor));
+  --ty-range-track: color-mix(in srgb, currentColor 22%, transparent);
+  --ty-range-min: 0;
+  --ty-range-max: 100;
+  --ty-range-val: 50;
+  --ty-range-progress: calc(
+    (var(--ty-range-val) - var(--ty-range-min)) / max(var(--ty-range-max) - var(--ty-range-min), 0.0001) * 100%
+  );
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  min-block-size: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+input[type="range"].ty-settings-range:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+input[type="range"].ty-settings-range:focus-visible {
+  outline: 2px solid var(--ty-range-accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+input[type="range"].ty-settings-range::-webkit-slider-runnable-track {
+  block-size: var(--ty-range-track-size);
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--ty-range-accent) var(--ty-range-progress),
+    var(--ty-range-track) var(--ty-range-progress)
+  );
+}
+
+input[type="range"].ty-settings-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--ty-range-thumb-size);
+  block-size: var(--ty-range-thumb-size);
+  margin-block-start: calc((var(--ty-range-track-size) - var(--ty-range-thumb-size)) / 2);
+  border-radius: 50%;
+  border: 2px solid var(--bg-primary, #ffffff);
+  background: var(--ty-range-accent);
+  transition: transform 0.14s ease;
+}
+
+input[type="range"].ty-settings-range:not(:disabled):active::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+input[type="range"].ty-settings-range::-moz-range-track {
+  block-size: var(--ty-range-track-size);
+  border: 0;
+  border-radius: 999px;
+  background: var(--ty-range-track);
+}
+
+input[type="range"].ty-settings-range::-moz-range-progress {
+  block-size: var(--ty-range-track-size);
+  border-radius: 999px;
+  background: var(--ty-range-accent);
+}
+
+input[type="range"].ty-settings-range::-moz-range-thumb {
+  inline-size: var(--ty-range-thumb-size);
+  block-size: var(--ty-range-thumb-size);
+  border: 2px solid var(--bg-primary, #ffffff);
+  border-radius: 50%;
+  background: var(--ty-range-accent);
+  transition: transform 0.14s ease;
+}
+
+input[type="range"].ty-settings-range:not(:disabled):active::-moz-range-thumb {
+  transform: scale(1.18);
+}
+
+@media (forced-colors: active) {
+  input[type="range"].ty-settings-range {
+    --ty-range-accent: Highlight;
+    --ty-range-track: ButtonBorder;
+  }
+}
+
+/* Keep the reading ink sharp through line transitions. Decorative glows keep their own filters. */
+html[data-folia-surface="rear-lyrics-panel"] [data-monet-current],
+html[data-folia-surface="rear-lyrics-panel"] [data-lyric-phase="active"] > .relative.z-10.block {
+    filter: none !important;
+}

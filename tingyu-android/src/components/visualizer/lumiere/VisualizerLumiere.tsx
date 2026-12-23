@@ -115,6 +115,7 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
                 currentTime,
                 audioPower: latest.audioPower,
                 audioBands: latest.audioBands,
+                stageMusicDrawing: props.stageMusicDrawing,
                 staticMode: latest.staticMode,
                 showText: latest.showText,
                 paused: latest.paused,

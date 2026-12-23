@@ -124,6 +124,7 @@
   ],
   "webviewAllowlist": [
     "theme-stage/entry.tsx",
+    "src/tvLyrics.tsx",
     "src/components/perfCheck/PerfCheckApp.tsx",
     "src/components/perfCheck/PerfCheckOverlay.tsx",
     "src/components/app/overlays/minimal-stage/MinimalStage.tsx",

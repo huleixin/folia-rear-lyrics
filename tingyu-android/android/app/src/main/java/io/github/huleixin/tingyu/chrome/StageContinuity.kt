@@ -15,6 +15,13 @@ import kotlin.math.hypot
 internal fun sourceInk(p:Float) = (1f-p/.34f).coerceIn(0f,1f)
 internal fun stageInk(p:Float) = ((p-.34f)/.66f).coerceIn(0f,1f)
 internal fun stageControls(p:Float) = ((p-.56f)/.44f).coerceIn(0f,1f)
+
+private object CoveredDetour : State<Float> { override val value = 1f }
+
+/** The editor takes over from the full Web stage, not its retained native cover page. */
+internal fun settingsDetourContinuity(webStageParent: Boolean, detour: Boolean, progress: State<Float>): State<Float>? =
+    if (webStageParent) CoveredDetour else if (detour) progress else null
+
 internal fun Modifier.detourSource(progress:State<Float>?):Modifier =
     if(progress==null)this else graphicsLayer { alpha=sourceInk(progress.value) }
 

@@ -41,7 +41,8 @@ export default function MonetRearStage({ sharedProps: props, entries }: {
 
     return <VisualizerShell theme={theme} audioPower={audioPower} audioBands={audioBands} sharedProps={props}>
         {showText && <>
-            <MonetFloatingDecor theme={theme} staticMode={staticMode} />
+            <MonetFloatingDecor theme={theme} staticMode={staticMode} paused={props.paused} currentTime={currentTime}
+                musicDrawing={props.stageMusicEnabled ? props.stageMusicDrawing : undefined} />
             <MonetLyricsRail entries={entries} lines={lines} currentLineIndex={currentLineIndex} currentTime={currentTime}
                 theme={theme} subtitleTheme={subtitleTheme} {...fonts} fontStack={fontStack}
                 translationFontStack={translationFontStack} subtitleContentMode={subtitleContentMode}

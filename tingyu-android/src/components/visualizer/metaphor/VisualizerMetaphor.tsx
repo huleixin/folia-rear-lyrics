@@ -63,8 +63,8 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
     const stageRenderScale = useStageRenderScale('metaphor');
     const renderScale = isPreviewMode ? 1 : stageRenderScale;
 
-    const latestRef = useRef({ theme, paused, showText, staticMode, metaphorTuning, renderScale, readingArea });
-    latestRef.current = { theme, paused, showText, staticMode, metaphorTuning, renderScale, readingArea };
+    const latestRef = useRef({ theme, paused, showText, staticMode, metaphorTuning, renderScale, readingArea, stageMusicDrawing: props.stageMusicDrawing });
+    latestRef.current = { theme, paused, showText, staticMode, metaphorTuning, renderScale, readingArea, stageMusicDrawing: props.stageMusicDrawing };
 
     const committedSong = useVisualizerSongCommit({ seed, lines, currentTime, readyGraceMs: 3000 });
     const committedLines = committedSong.isInstrumental ? EMPTY_LINES : committedSong.lines;
@@ -98,6 +98,7 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
                 renderScale: latest.renderScale,
                 currentTime,
                 audioPower,
+                getStageMusicDrawing: () => latestRef.current.stageMusicDrawing,
                 paused: latest.paused,
                 staticMode: latest.staticMode,
                 showText: latest.showText,

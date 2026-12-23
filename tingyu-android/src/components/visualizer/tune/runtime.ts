@@ -217,7 +217,9 @@ export async function createRuntime(host: HTMLDivElement, song: Song, signal: Ab
             const progress = (performance.now() - changed) / 800;
             const felt = feel(props, now, dt);
             holding = felt.hold;
-            let actor = drawScene(grid, scene, elapsed, walk, felt.pose, felt.trick);
+            const music = props.stageMusicDrawing?.read(!!props.paused || !!props.staticMode || progress < 1);
+            const sceneryGlow = music ? music.mix * music.budget * (.26 * music.high + .33 * music.transient + .16 * music.low) : 0;
+            let actor = drawScene(grid, scene, elapsed, walk, felt.pose, felt.trick, sceneryGlow);
             decorate(grid, actor, props.character);
             drawEffects(grid, actor, props.character, felt.beat);
             if (progress < 1) {
@@ -230,6 +232,7 @@ export async function createRuntime(host: HTMLDivElement, song: Song, signal: Ab
             // Wide enough that a banner moving until the next scene frame stays on cleared cells.
             clearLyrics(grid, layout, plan.height, 1 + Math.ceil(plan.speed / SCENE_FPS));
             view?.draw(actor, felt.beat, colors, props.transparent, props.character);
+            if (view && sceneryGlow > .01) props.stageMusicDrawing?.applied('tune', { sceneryLightGain: 1 + sceneryGlow });
         }
         const { width, height } = app.screen;
         lyrics?.draw(layout, plan.height, width / grid.cols, height / grid.rows, tones);

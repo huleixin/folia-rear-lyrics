@@ -1,8 +1,10 @@
+import { useDiscoveryRoaming } from '../services/discovery/roaming';
 import { useEffect, useRef, type RefObject } from 'react';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
+import { useSourceRelaySettings } from '../stores/useSourceRelaySettings';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { shufflePlayback } from '../services/shufflePlayback';
 import { hasBeforePlayHook } from '../services/hostExtensionHooks';
@@ -49,12 +51,18 @@ export function useNativeQueuedPlayback(
     const context = usePlaybackStore(s => s.activePlaybackContext);
     const fm = usePlaybackStore(s => s.isFmMode);
     const quality = useAudioSettingsStore(s => s.audioQuality);
-    const loop = useAudioSettingsStore(s => s.loopMode);
-    const shuffle = useAudioSettingsStore(s => s.shuffleEnabled);
+    const roaming = useDiscoveryRoaming(s => s.active);
+    const persistedLoop = useAudioSettingsStore(s => s.loopMode);
+    const persistedShuffle = useAudioSettingsStore(s => s.shuffleEnabled);
+    const loop = roaming || (fm && persistedLoop === 'all') ? 'off' : persistedLoop;
+    const shuffle = !roaming && !fm && persistedShuffle;
     const lx = useLxSourceStore(s => s.revision);
-    const queueSourceRevision = useRef(lx);
-    const latest = useRef({ play, queue, fm });
-    latest.current = { play, queue, fm };
+    const relayEnabled = useSourceRelaySettings(s=>s.enabled);
+    const officialRelay = useSourceRelaySettings(s=>s.official);
+    const queueSourceSignature = `${lx}:${relayEnabled}:${officialRelay}`;
+    const queueSourceRevision = useRef(queueSourceSignature);
+    const latest = useRef(play);
+    latest.current = play;
 
     // The supervisor must outlive every render: install once, then keep its inputs fresh.
     useEffect(() => { installNativeQueueSupervisor(); }, []);
@@ -65,11 +73,13 @@ export function useNativeQueuedPlayback(
     // 阶段 A：把逻辑歌单交给原生。这是"后台 JS 不跑时下一首是谁"的唯一来源，
     // 所以必须在前台每次渲染都保持最新；同步签名未变时不会重复下发。
     useEffect(() => {
-        if (!enabled || context !== 'main') return;
+        const live=usePlaybackStore.getState();
+        if (!enabled || context !== 'main' || live.activePlaybackContext!=='main'
+            || live.currentSong!==song || live.playQueue!==queue) return;
         void syncNativePlaylist({ song, queue, loop, shuffle, quality, localSongs });
         // 阶段 B（洛雪）：脚本本身也要交给原生，否则后台没人能跑它。
         void syncLxScriptToNative();
-    }, [enabled, context, song, queue, loop, shuffle, quality, lx, localSongs, gainMode]);
+    }, [enabled, context, song, queue, loop, shuffle, quality, lx, localSongs, gainMode, relayEnabled, officialRelay]);
 
     // 只改模式也要单独同步：换代次会作废在飞的原生解析，避免"已切单曲循环还去取下一首"。
     useEffect(() => {
@@ -81,18 +91,30 @@ export function useNativeQueuedPlayback(
         if (!enabled) return;
         const transition = (event: Event) => {
             const state = (event as CustomEvent<NativeAudioState>).detail;
-            const current = latest.current;
-            const track = current.queue.find(candidate => getPlaybackSongKey(candidate) === state.songKey);
+            const {playQueue:liveQueue,isFmMode:liveFm,activePlaybackContext:liveContext}=usePlaybackStore.getState();
+            if(liveContext!=='main')return;
+            const track = liveQueue.find(candidate => getPlaybackSongKey(candidate) === state.songKey);
             if (!track || !state.uri) return;
             if (state.shuffleOrder?.length && shufflePlayback.active())
-                shufflePlayback.adoptNativePlan(current.queue, track, state.shuffleOrder);
-            void current.play(track, current.queue, current.fm, {
+                shufflePlayback.adoptNativePlan(liveQueue, track, state.shuffleOrder, state);
+            void latest.current(track, liveQueue, liveFm, {
                 shouldNavigateToPlayer: false,
-                nativeHandoff: { uri: state.uri, position: state.position, playing: !state.paused },
+                nativeHandoff: { uri: state.uri, position: state.position, playing: state.playing, playbackSource:state.playbackSource },
             });
         };
+        const refreshHistory = (event:Event) => {
+            const state=(event as CustomEvent<NativeAudioState>).detail;
+            const live=usePlaybackStore.getState();
+            if(live.activePlaybackContext==='main'&&live.currentSong&&getPlaybackSongKey(live.currentSong)===state.songKey
+                &&state.shuffleOrder?.length&&shufflePlayback.active())
+                shufflePlayback.adoptNativePlan(live.playQueue,live.currentSong,state.shuffleOrder,state);
+        };
         window.addEventListener('tingyu-native-queue-track', transition);
-        return () => window.removeEventListener('tingyu-native-queue-track', transition);
+        window.addEventListener('tingyu-native-queue-history', refreshHistory);
+        return () => {
+            window.removeEventListener('tingyu-native-queue-track', transition);
+            window.removeEventListener('tingyu-native-queue-history', refreshHistory);
+        };
     }, [enabled]);
 
     useEffect(() => {
@@ -121,7 +143,7 @@ export function useNativeQueuedPlayback(
             }
         };
         // Remove already resolved successors before replacing a source route.
-        if(queueSourceRevision.current!==lx){queueSourceRevision.current=lx;void send([], 'unknown', true);}
+        if(queueSourceRevision.current!==queueSourceSignature){queueSourceRevision.current=queueSourceSignature;void send([], 'unknown', true);}
         // Browser pre-resolution is only an optional Automix enhancement. Native owns normal refill.
         if (!mixing) return () => abort.abort();
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -172,5 +194,5 @@ export function useNativeQueuedPlayback(
             if (valid()) console.warn('[NativeQueue] Preload failed; native supervisor will retry', error);
         });
         return () => { abort.abort(); if (retryTimer !== null) clearTimeout(retryTimer); };
-    }, [enabled, audio, song, queue, source, context, quality, loop, shuffle, lx, localSongs, gainMode, mixing, transitionMode, crossfadeMaxSec, lyrics, duration]);
+    }, [enabled, audio, song, queue, source, context, quality, loop, shuffle, lx, localSongs, gainMode, mixing, transitionMode, crossfadeMaxSec, lyrics, duration, queueSourceSignature]);
 }

@@ -37,6 +37,7 @@
 #include <linux/usbdevice_fs.h>
 #include <mutex>
 #include <new>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <thread>
 #include <unistd.h>
@@ -536,7 +537,10 @@ jlong packReapResult(int64_t handle, int slot) {
     return (jlong) (((uint64_t) handle << kReapSlotBits) | (uint64_t) slot);
 }
 
-// Blocks until any URB submitted on [handle]'s fd completes (or is cancelled by cancelIso), then
+constexpr jlong kReapNoCompletion = -3;
+constexpr jlong kReapUnclean = 1L << 15;  // Shares the slot half-word; slots never reach bit 15.
+
+// Waits briefly for a completion on this usbfs file, then
 // returns the owning stream's handle and the slot, packed (see packReapResult) -- which may be a
 // *different* stream from [handle] when several share the fd (#139: the main and feedback
 // streams). Returns kReapErrorTransient/kReapErrorFatal (mirrored as UsbNative.REAP_ERROR_*) on
@@ -549,13 +553,21 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_reapIsoAny(JNIEnv* /*env*/, job
     StreamOpGuard guard(stream);
 
     struct usbdevfs_urb* reaped = nullptr;
-    int ret = ioctl(stream->fd, USBDEVFS_REAPURB, &reaped);
+    // A cancel racing a submit can leave no URB to wake a blocking REAPURB. Poll bounds the
+    // wait so the stream thread can observe stop even if the device produces no completions.
+    pollfd completion{stream->fd, POLLOUT, 0};
+    int ready = poll(&completion, 1, 20);
+    if (ready == 0) return kReapNoCompletion;
+    if (ready < 0) return reapErrorCodeForErrno(errno);
+    if ((completion.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) return kReapErrorFatal;
+    int ret = ioctl(stream->fd, USBDEVFS_REAPURBNDELAY, &reaped);
     if (ret != 0) {
         // errno is only meaningful right after the call that actually failed -- reading it in a
         // combined `ret != 0 || !reaped` branch would risk logging a stale value from some
         // unrelated earlier call on the rare path where the ioctl itself succeeds but still
         // somehow returns a null urb (handled separately below).
         int err = errno;
+        if (err == EAGAIN) return kReapNoCompletion;
         int code = reapErrorCodeForErrno(err);
         if (code == kReapErrorFatal) {
             LOGE("REAPURB failed: errno=%d (%s)", err, strerror(err));
@@ -584,7 +596,9 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_reapIsoAny(JNIEnv* /*env*/, job
         owner->cumulativeShortBytes.fetch_add(shortBytes, std::memory_order_relaxed);
     }
     if (slot < 0) return slot;
-    return packReapResult(ownerHandle, slot);
+    const bool clean = reaped->status == 0 && badPackets == 0 && shortBytes == 0 &&
+        reaped->number_of_packets > 0 && reaped->number_of_packets <= owner->packetsPerUrb;
+    return packReapResult(ownerHandle, slot) | (clean ? 0 : kReapUnclean);
 }
 
 // See #78: lets a host diagnostics screen tell "occasional dropped USB packets" apart from

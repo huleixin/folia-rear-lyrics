@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.ui
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import io.github.huleixin.tingyu.chrome.LiquidIcon
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -58,6 +60,7 @@ internal fun MinimalPlayerTools(
     moreMenu: @Composable () -> Unit,
     onMoreAnchor: ((Rect) -> Unit)? = null,
     onOpenQuality: () -> Unit = { commands.openAudioQuality() },
+    compact: Boolean = false,
 ) {
     var hint by remember { mutableStateOf<String?>(null) }
     var lastMode by remember { mutableStateOf(controls.mode) }
@@ -69,7 +72,7 @@ internal fun MinimalPlayerTools(
             hint = null
         }
     }
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    Box(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -117,7 +120,7 @@ internal fun MinimalPlayerTools(
             }
         }
         // 保留模式切换提示，不再为分页点或提示预留底部空隙。
-        AnimatedVisibility(hint != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)),
+        AnimatedVisibility(hint != null, enter = fadeIn(tween(TingYuMotion.ControlFadeMs)), exit = fadeOut(tween(TingYuMotion.MediumMs)),
             modifier = Modifier.align(Alignment.TopStart).offset(y = (-20).dp)) {
             Text(hint ?: "", color = ink.inkAlpha(88), fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, modifier = Modifier.background(ink.ink.copy(alpha = .04f), RoundedCornerShape(999.dp))
@@ -138,6 +141,7 @@ internal fun currentQualityLabel(controls: MinimalControls): String = controls.q
 } } }
 
 private fun modeLabel(mode: String): String = when (mode) {
+    "heart" -> "心动模式"
     "all" -> "列表循环"
     "one" -> "单曲循环"
     "shuffle" -> "随机播放"

@@ -113,7 +113,7 @@ export interface HanabiScene {
     camera: (time: number) => TransformParams;
     rest: TransformParams;
     /** beats 不为 null 时按节拍表在夜空里放「随拍开花」的烟花（见 hanabiBeatFx.ts）。 */
-    update: (time: number, beats?: HanabiBeatSource | null) => void;
+    update: (time: number, beats?: HanabiBeatSource | null, radius?: number, tail?: number) => number;
     /** 提前备好马上要出场的镜头，一次只做一件贵的事；做了返回 true（运行时在空闲的帧里调）。 */
     prepare: (time: number) => boolean;
     setLayerVisibility: (layers: { graphics: boolean; text: boolean; mid: boolean }) => void;
@@ -554,7 +554,8 @@ export const createHanabiScene = (pixi: PixiModule, options: HanabiSceneOptions)
         }
     };
 
-    const update = (time: number, beats?: HanabiBeatSource | null) => {
+    const update = (time: number, beats?: HanabiBeatSource | null, radius = 1, tail = 1) => {
+        let paintedBursts = 0;
         const transform = camera(time);
         stage.pivot.set(transform.pivotX, transform.pivotY);
         stage.position.set(transform.x, transform.y);
@@ -596,11 +597,12 @@ export const createHanabiScene = (pixi: PixiModule, options: HanabiSceneOptions)
                 for (const event of beatLaunches[index]!) {
                     if (time <= event.at + event.duration + 0.7) activeLaunches.push(event);
                 }
-                item.rig.fireworks.update(time, activeBursts, activeLaunches);
+                paintedBursts += item.rig.fireworks.update(time, activeBursts, activeLaunches, radius, tail);
             }
             item.rig.ornaments.forEach(ornament => ornament.update(time));
             item.rig.collage?.update(time);
         });
+        return paintedBursts;
     };
 
     /**

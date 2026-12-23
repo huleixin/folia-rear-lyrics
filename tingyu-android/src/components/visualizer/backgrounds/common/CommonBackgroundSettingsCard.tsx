@@ -2,6 +2,7 @@ import React from 'react';
 import { colorWithAlpha } from '../../colorMix';
 import type { VisualizerBackgroundSettingsProps } from '../definition';
 import BackgroundToggleRow from '../BackgroundToggleRow';
+import SafeRangeInput from '../../../shared/SafeRangeInput';
 
 // src/components/visualizer/backgrounds/common/CommonBackgroundSettingsCard.tsx
 // Configures the built-in cover-color and geometric background layers.
@@ -61,17 +62,19 @@ const CommonBackgroundSettingsCard: React.FC<VisualizerBackgroundSettingsProps> 
                             {Math.round(opacity * 100)}%
                         </span>
                     </div>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
+                    <SafeRangeInput
+                        aria-label={t('options.previewCoverBackgroundOpacity')}
+                        min={0}
+                        max={1}
+                        step={0.05}
                         value={opacity}
-                        onChange={event => commonActions?.onOpacityChange?.(Number(event.target.value))}
+                        valueText={`${Math.round(opacity * 100)}%`}
+                        onValueChange={next => commonActions?.onOpacityChange?.(next)}
                         onPointerDown={onSliderPointerDown}
-                        onPointerUp={onSliderCommit}
+                        onCommit={onSliderCommit}
                         className={rangeInputClass}
-                     data-settings-layout="column"/>
+                        data-settings-layout="column"
+                    />
                 </div>
             </div>
         </>

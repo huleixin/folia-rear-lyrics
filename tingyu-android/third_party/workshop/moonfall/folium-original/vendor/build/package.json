@@ -1,0 +1,13 @@
+{
+  "name": "moonfall-folia-build",
+  "private": true,
+  "version": "1.4.0",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "vite build --config vite.moonfall.config.ts"
+  },
+  "devDependencies": {
+    "vite": "^8.3.1"
+  }
+}

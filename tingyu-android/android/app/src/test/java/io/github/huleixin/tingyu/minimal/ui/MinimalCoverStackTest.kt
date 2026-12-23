@@ -72,7 +72,7 @@ class MinimalCoverStackTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val artDir = File("build/cover-art").apply { mkdirs() }
+    private val artDir = File(org.robolectric.RuntimeEnvironment.getApplication().cacheDir, "cover-art").apply { mkdirs() }
     /** 逐帧取色复用的全屏缓冲（见 sampleTopCover）。 */
     private var frameBuffer: Bitmap? = null
     private val outDir = File("build/screenshots/cover-stack")
@@ -93,7 +93,7 @@ class MinimalCoverStackTest {
             title = titles[i],
             artist = "南屿",
             album = "潮汐线",
-            artwork = "file://${File(artDir, "cover$i.png").absolutePath.replace('\\', '/')}",
+            artwork = android.net.Uri.fromFile(File(artDir, "cover$i.png")).toString(),
             durationMs = 231_000,
         )
     }
@@ -231,6 +231,10 @@ class MinimalCoverStackTest {
     @Before
     fun setUp() {
         NativePlaylist.resetForTest()
+        // Robolectric creates a new application/cacheDir for each method. The production
+        // process singleton must not retain the previous sandbox when reading a private file.
+        io.github.huleixin.tingyu.playback.NativeArtworkRepository::class.java
+            .getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         // 五张封面先落盘：堆叠的邻居封面走的是 content:// / file:// 解码路径
         (0 until keys.size).forEach { coverPng(it) }
         syncPlaylist(0)

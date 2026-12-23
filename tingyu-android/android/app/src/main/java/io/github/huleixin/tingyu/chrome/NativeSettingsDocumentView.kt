@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.*
 import coil.compose.rememberAsyncImagePainter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.FlowPreview
@@ -113,7 +115,12 @@ import kotlinx.coroutines.FlowPreview
             }){Controls(area)}
             LaunchedEffect(area.id){snapshotFlow{scroll.floatValue}.distinctUntilChanged().debounce(120).collect{latestAction("scroll:${area.id}","",it.toDouble())}}
             if(document.paints.any{it.kind=="live"&&it.area==area.id})LaunchedEffect(area.id,"live"){
-                snapshotFlow{scroll.floatValue}.distinctUntilChanged().collect{latestAction("scroll:${area.id}","live",it.toDouble())}
+                // 实时预览的跟滚动只需要 30fps；原先每个滚动像素都发一次桥，
+                // 会在外观设置页把原生滚动和 WebView 预览互相拖慢。
+                snapshotFlow{scroll.floatValue}.distinctUntilChanged().conflate().collect{
+                    latestAction("scroll:${area.id}","live",it.toDouble())
+                    delay(33)
+                }
             }
         }}
         Controls(null)

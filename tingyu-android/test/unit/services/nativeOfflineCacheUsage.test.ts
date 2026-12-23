@@ -20,6 +20,19 @@ beforeEach(async () => {
 it('includes native audio and shared resource usage in the existing storage totals', async () => {
     expect(await getCacheUsageByCategory()).toMatchObject({ media: 42, mediaCount: 1, lyrics: 2, cover: 3 });
 });
+it('keeps concurrent native totals independent and does not start native work for a closed page', async () => {
+    const results = await Promise.all([getCacheUsageByCategory(), getCacheUsageByCategory()]);
+    for (const usage of results) expect(usage).toMatchObject({ media: 42, mediaCount: 1, lyrics: 2, cover: 3 });
+
+    native.audioOffline.mockClear();
+    const controller = new AbortController();
+    const closedPage = getCacheUsageByCategory(controller.signal);
+    const openPage = getCacheUsageByCategory();
+    controller.abort();
+    await expect(closedPage).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(openPage).resolves.toMatchObject({ media: 42, cover: 3 });
+    expect(native.audioOffline).toHaveBeenCalledOnce();
+});
 it('restores the cached file format on lookup independently of the requested tier', async () => {
     const song = {
         id: 42, name: 'Cached track', artists: [], album: { id: 0, name: '' }, durationMs: 200000,

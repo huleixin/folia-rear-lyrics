@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { attachNativeAudioElement, isNativeAudioElement, nativeAudioSpectrum, setNativeAudioQueue, markNativeQueueAdoption } from '@/services/nativeAudioElement';
+import {subscribeOutputIdentity,getOutputIdentitySnapshot} from '@/services/playbackOutputIdentity';
 import type { NativeAudioState } from '@/types/nativeAudio';
 import * as cacheSource from '@/services/nativeAudioCache';
 import {setNativeAudioCommandsBlocked} from '@/services/nativeAudioElement';
 import { usePlayingAudioFormat } from '@/services/playingAudioFormat';
+import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import type { SongResult } from '@/types';
 
 // test/unit/services/nativeAudioElement.test.ts
 afterEach(()=>vi.useRealTimers());
@@ -79,6 +82,17 @@ it('reconciles a native auto-transition once without ending, seeking or restarti
         expect(f.commands.at(-1)).toMatchObject({action:'prepare',adopt:true,songKey:'qq:2'});
         expect(f.commands.slice(before).some(c=>['seek','pause','detach'].includes(c.action))).toBe(false);
     }finally{window.removeEventListener('tingyu-native-queue-track',transition);await f.adapter.dispose()}
+});
+it('delivers every native skip including a quick return to the still-bound element, never a stale packet',async()=>{
+    const f=await fixture(),seen:Array<[string,number]>=[];
+    const hear=(event:Event)=>{const state=(event as CustomEvent<NativeAudioState>).detail;seen.push([state.songKey!,state.position]);};
+    window.addEventListener('tingyu-native-queue-track',hear);
+    try{
+        const a='original-platform:song-1',b='qq:2',c='qq:3';
+        const pulse=(songKey:string,rev:number,position:number)=>f.state({type:'snapshot',songKey,uri:'https://music.example/'+songKey,eventRevision:rev,position,playing:true,paused:false});
+        pulse(b,1,0);pulse(a,2,4);pulse(a,3,5);pulse(b,1,1);pulse(c,4,2);pulse(a,5,9);
+        expect(seen).toEqual([[b,0],[a,4],[c,2],[a,9]]);
+    }finally{window.removeEventListener('tingyu-native-queue-track',hear);await f.adapter.dispose();}
 });
 async function fixture(rejectDetach=false){
     const element=document.createElement('audio'),remove=vi.fn(async()=>{}),commands:Record<string,any>[]=[];
@@ -312,6 +326,27 @@ it('re-announces the real native track once the page is visible again',async()=>
  }finally{window.removeEventListener('tingyu-native-queue-track',listener);await f.adapter.dispose();}
 });
 
+it('recovers the advertised native track on pageshow even when the element key already matches', async () => {
+ const f = await fixture(), state = usePlaybackStore.getState(), heard: string[] = [];
+ const listener = (event: Event) => heard.push((event as CustomEvent).detail.songKey);
+ window.addEventListener('tingyu-native-queue-track', listener);
+ try {
+   usePlaybackStore.setState({ currentSong: {
+     id: 'previous', name: 'Previous', artists: [], album: { id: '', name: '' }, durationMs: 1,
+     sourceRef: { kind: 'online', providerId: 'qq', mediaId: 'previous' },
+   } as SongResult });
+   window.dispatchEvent(new Event('pageshow'));
+   await f.flush();
+   expect(f.commands.at(-1)?.action).toBe('snapshot');
+   f.state({ type: 'snapshot', songKey: 'original-platform:song-1', uri: 'https://music.example/a.mp3', playing: true, paused: false });
+   expect(heard).toEqual(['original-platform:song-1']);
+ } finally {
+   usePlaybackStore.setState({ currentSong: state.currentSong });
+   window.removeEventListener('tingyu-native-queue-track', listener);
+   await f.adapter.dispose();
+ }
+});
+
 it('does not emit ended and trigger a JS next-track when a sleep timer pauses at EOF',async()=>{
  const f=await fixture(),ended=vi.fn();f.element.addEventListener('ended',ended);
  f.state({status:4,position:200,endedBySleep:true,paused:true,playing:false});
@@ -341,4 +376,20 @@ it('projects native speed on a monotonic local clock and freezes exactly on paus
  vi.advanceTimersByTime(1000);expect(f.element.currentTime).toBeCloseTo(12);
  f.state({playing:false,paused:true,position:12,playbackRate:2,eventRevision:2} as any);
  vi.advanceTimersByTime(1000);expect(f.element.currentTime).toBe(12);await f.adapter.dispose();
+});
+
+it('notifies exact native output identity commits, not playback clock ticks',async()=>{
+    const f=await fixture(),changed=vi.fn();const stop=subscribeOutputIdentity(f.element,changed);
+    try{
+        const first=f.commands.at(-1)!.id;
+        expect(getOutputIdentitySnapshot(f.element)).toMatchObject({sessionId:first,songKey:'original-platform:song-1',epoch:''});
+        f.state({songKey:'original-platform:song-1',trackGeneration:7});
+        const accepted=getOutputIdentitySnapshot(f.element);expect(accepted?.epoch).toBe('original-platform:song-1#7');expect(changed).toHaveBeenCalledTimes(1);
+        f.state({songKey:'original-platform:song-1',trackGeneration:7,type:'clock',position:100});
+        expect(getOutputIdentitySnapshot(f.element)).toBe(accepted);expect(changed).toHaveBeenCalledTimes(1);
+        f.adapter.setSource('https://music.example/next.mp3','local:next');await f.flush();
+        expect(getOutputIdentitySnapshot(f.element)).toMatchObject({songKey:'local:next',epoch:''});expect(changed).toHaveBeenCalledTimes(2);
+        f.state({songKey:'original-platform:song-1',id:first,trackGeneration:99});expect(getOutputIdentitySnapshot(f.element)?.epoch).toBe('');
+        f.state({songKey:'local:next',trackGeneration:8});expect(getOutputIdentitySnapshot(f.element)?.epoch).toBe('local:next#8');expect(changed).toHaveBeenCalledTimes(3);
+    }finally{stop();await f.adapter.dispose();}
 });

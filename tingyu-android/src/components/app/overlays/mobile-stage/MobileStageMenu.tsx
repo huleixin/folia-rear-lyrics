@@ -4,7 +4,7 @@ import { useLiquidReduced } from '../../../shared/useLiquidReduced';
 import { TY_DURATION, TY_SPRING } from '../../../shared/motionTokens';
 import { registerModalBack } from '../../../../services/modalBackStack';
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { AudioLines, Captions, Timer, Music2, ListPlus, Palette, Settings2, SlidersHorizontal } from 'lucide-react';
+import { AudioLines, Captions, Timer, Music2, ListPlus, Palette, Settings2, SlidersHorizontal, Focus } from 'lucide-react';
 import PlayerControlIcon from '../../icons/PlayerControlIcon';
 import { useTranslation } from 'react-i18next';
 import './mobileStageMenu.css';
@@ -31,6 +31,7 @@ export default function MobileStageMenu({
     onClosed,
     nativeAnchor = false,
     hasFixedQueue = false,
+    machiFramingAvailable = false,
     backdrop,
     lightBackdrop = true,
 }: {
@@ -39,6 +40,7 @@ export default function MobileStageMenu({
     onClosed?: () => void;
     nativeAnchor?: boolean;
     hasFixedQueue?: boolean;
+    machiFramingAvailable?: boolean;
     backdrop?: string;
     lightBackdrop?: boolean;
 }) {
@@ -137,11 +139,14 @@ export default function MobileStageMenu({
     const runNative = (page: 'quality' | 'effects' | 'lyrics', fallback: () => void) => {
         run(() => { void openNativeToolPage(page).then(handled => { if (!handled) fallback(); }); });
     };
+    const openAppearance = () => openSettings('options', 'visualizer', 'visualizer');
+    const openFraming = () => window.dispatchEvent(new Event('tingyu-machi-framing-open'));
     if(nativeAnchor){
         const items=[
             {id:'quality',label:t('mobileStage.audioQuality'),icon:'audio-lines',badge:QUALITY_LABELS[quality]},
             {id:'effects',label:t('mobileStage.audioEffects'),icon:'sliders-horizontal',badge:t(effectsEnabled?'mobileStage.effectsOn':'mobileStage.effectsOff')},
             {id:'appearance',label:t('mobileStage.stageAppearance'),icon:'palette',dividerBefore:true},
+            ...(machiFramingAvailable?[{id:'framing',label:t('options.machiFraming'),icon:'focus'}]:[]),
             {id:'lyrics',label:t('mobileStage.lyricsTools'),icon:'captions'},
             {id:'sleep',label:t('mobileStage.sleepTimer'),icon:'timer',badge:timerLabel,dividerBefore:true},
             ...(!hasFixedQueue?[{id:'queue',label:t('mobileStage.queueMenu'),icon:'list-music'}]:[]),
@@ -162,7 +167,8 @@ export default function MobileStageMenu({
                     case 'quality':void openNativeToolPage('quality').then(ok=>{if(!ok)useAudioToolsStore.getState().show()});break;
                     case 'effects':void openNativeToolPage('effects').then(ok=>{if(!ok)useAudioSettingsStore.getState().openAudioEqualizer()});break;
                     case 'lyrics':void openNativeToolPage('lyrics').then(ok=>{if(!ok)fallback('onlineLyrics')});break;
-                    case 'appearance':openSettings('options','visualizer','visualizer');break;
+                    case 'appearance':openAppearance();break;
+                    case 'framing':openFraming();break;
                     case 'sleep':void openNativeSleepTimer().then(ok=>{if(!ok)useSleepTimerStore.setState({sleepTimerSheetOpen:true})});break;
                     case 'queue':void openNativeQueueSheet().then(ok=>{if(!ok)fallback('queue')});break;
                     case 'settings':useSettingsModalStore.getState().openPlaybackCatalog();break;
@@ -200,10 +206,13 @@ export default function MobileStageMenu({
                 <span className="mps-menu-value">{t(effectsEnabled ? 'mobileStage.effectsOn' : 'mobileStage.effectsOff')}</span>
             </button>
             <div className="mps-menu-divider" role="separator" />
-            <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(() => openSettings('options', 'visualizer', 'visualizer'))}>
+            <button role="menuitem" onPointerDown={warmSettingsModule} onClick={() => run(openAppearance)}>
                 <Palette size={18} />
                 <span className="mps-menu-label">{t('mobileStage.stageAppearance')}</span>
             </button>
+            {machiFramingAvailable && <button role="menuitem" onClick={() => run(openFraming)}>
+                <Focus size={18} /><span className="mps-menu-label">{t('options.machiFraming')}</span>
+            </button>}
             <button role="menuitem" onClick={() => runNative('lyrics', () => { const state=useAppViewStore.getState();state.setPanelTab('onlineLyrics');state.setIsPanelOpen(true); })}>
                 <Captions size={18} />
                 <span className="mps-menu-label">{t('mobileStage.lyricsTools')}</span>

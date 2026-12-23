@@ -52,6 +52,35 @@ describe('QQ lyric provider', () => {
         expect(lyricRequestBody.request.param).toMatchObject({ roma: 1, roma_t: 0 });
     });
 
+    it('surfaces HTTP 429 rather than reporting no lyrics', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429, headers: { 'Retry-After': '4' } })));
+        await expect(fetchQQLyrics(song)).rejects.toMatchObject({ httpStatus: 429, retryAfterMs: 4000 });
+    });
+
+    it('still returns no lyrics for a successful explicit empty answer', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            code: 0, request: { code: 0, data: { lyric: '' } },
+        }))));
+        await expect(fetchQQLyrics(song)).resolves.toBeNull();
+    });
+    it('does not make a request without an identity, and can recover after identity is corrected', async () => {
+        const network = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            code: 0, request: { code: 0, data: { lyric: '' } },
+        })));
+        vi.stubGlobal('fetch', network);
+        await expect(fetchQQLyrics({ ...song, qqMid: '' })).rejects.toThrow('Missing song ID or mid');
+        expect(network).not.toHaveBeenCalled();
+        await expect(fetchQQLyrics(song)).resolves.toBeNull();
+        expect(network).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not report an unrecognized success envelope as a confirmed miss', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            code: 0, request: { code: 0, data: { wrongField: '' } },
+        }))));
+        await expect(fetchQQLyrics(song)).rejects.toBeInstanceOf(SyntaxError);
+    });
+
     it('keeps QQ lyric searches anonymous', async () => {
         const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
             code: 0,

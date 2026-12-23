@@ -12,8 +12,9 @@ internal val LocalMinimalMorph = staticCompositionLocalOf<MinimalPlayerMorph?> {
 internal val LocalPlayerPanelState = staticCompositionLocalOf<io.github.huleixin.tingyu.minimal.PlayerPanelState?> { null }
 internal class MinimalPlayerMorph(val panel: Rect, val cover: Rect, val entry: State<Float>,
     val exit: NativeStageExit, val leaving: State<Float>, val reduced: Boolean,
-    val interactive: io.github.huleixin.tingyu.minimal.PlayerPanelState? = null) {
+    val interactive: io.github.huleixin.tingyu.minimal.PlayerPanelState? = null, val islandHandoff: Boolean = false) {
     private fun classicFrame() = interactive?.takeIf { it.initialized }?.classicFrame
+    fun overshoot() = classicFrame()?.settle ?: 0f
     private fun interactiveFraction(): Float? = interactive?.takeIf { it.initialized }?.progress
     fun active() = interactive?.dragging == true ||
         (classicFrame()?.let { !it.expanded } ?: interactiveFraction()?.let { it < 1f }
@@ -71,14 +72,17 @@ internal class MinimalPlayerMorph(val panel: Rect, val cover: Rect, val entry: S
         val x=((interactiveFraction()!!-start)/(end-start)).coerceIn(0f,1f)
         return x*x*(3f-2f*x)
     }
-    fun shellAlpha()=classicFrame()?.shell ?: if(interactiveFraction()!=null)reveal(0f,.12f)else enterRamp(0f,35f)*(if(exit.active)1f-ramp(140f,380f)else 1f)
+    private fun islandShell(): Float = if (classicFrame()?.channels?.any { it > 0f }
+        ?: ((interactiveFraction() ?: entry.value) > 0f)) 1f else 0f
+    fun shellAlpha()=if(islandHandoff) islandShell() else classicFrame()?.shell ?: if(interactiveFraction()!=null)reveal(0f,.12f)else enterRamp(0f,35f)*(if(exit.active)1f-ramp(140f,380f)else 1f)
     fun decorations()=classicFrame()?.decorations ?: if(interactiveFraction()!=null)reveal(.25f,.90f)else if(exit.active)enterRamp(600f,980f)*(1f-ramp(0f,100f)) else enterRamp(600f,980f)
     // The elevated pager art shares the shell material's fade during the mini handoff.
     fun coverAlpha() = when {
-        classicFrame() != null -> shellAlpha()
+        islandHandoff || classicFrame() != null -> shellAlpha()
         else -> interactiveFraction()?.let { playerMotionReveal(it, 0f, .08f) } ?: 1f
     }
     fun miniAlpha(): Float {
+        if(islandHandoff) return 1f-islandShell()
         classicFrame()?.let { return it.mini }
         interactiveFraction()?.let { return 1f - playerMotionReveal(it, 0f, .12f) }
         val before=1f-enterRamp(0f,35f)
@@ -123,7 +127,7 @@ internal fun Modifier.minimalStageCanvas(motion: MinimalPlayerMorph?, visible: B
     } else if(motion != null && motion.active()) {
         val c = motion.channels()
         val initScale = (motion.cover.width / (size.width * 0.42f)).coerceIn(0.18f, 0.45f)
-        val scale = initScale + (1f - initScale) * c[6]
+        val scale = (initScale + (1f - initScale) * c[6]) * (1f + motion.overshoot())
         val targetCenterX = size.width * 0.5f
         val targetCenterY = size.height * 0.44f
         val currentCenterX = motion.cover.center.x + (targetCenterX - motion.cover.center.x) * c[4]

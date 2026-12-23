@@ -203,13 +203,14 @@
       var REQUEST_ID = /^[a-zA-Z0-9_-]{1,64}$/;
       var RESOURCE_ID = /^[a-zA-Z0-9._-]{1,200}$/;
       var PLAYBACK_COMMANDS = /* @__PURE__ */ new Set(["playStation", "playSong", "pause", "resume", "seek", "setVolume", "setRepeatOne", "prepareNext"]);
-      var OPERATIONS = /* @__PURE__ */ new Set(["songOriginal", "catalogSong", "catalogAlbum", "catalogAlbumTracks", "catalogArtist", "catalogArtistSongs", "catalogArtistAlbums", "libraryAlbums", "librarySongs", "libraryAlbumTracks", "stations", "station", "personalFm", "showWindow", "hideWindow", "logout", "accountStatus", "search", "playlists", "playlistTracks", "playlistTrackCount", "lyrics", "playbackStatus", "diagnostics", "likeSong", "addPlaylistTracks", ...PLAYBACK_COMMANDS]);
+      var OPERATIONS = /* @__PURE__ */ new Set(["catalogCharts", "personalRecommendations", "songOriginal", "catalogSong", "catalogAlbum", "catalogAlbumTracks", "catalogArtist", "catalogArtistSongs", "catalogArtistAlbums", "libraryAlbums", "librarySongs", "libraryAlbumTracks", "stations", "station", "personalFm", "showWindow", "hideWindow", "logout", "accountStatus", "search", "playlists", "playlistTracks", "playlistTrackCount", "lyrics", "playbackStatus", "diagnostics", "likeSong", "addPlaylistTracks", ...PLAYBACK_COMMANDS]);
       function validateRequest(message) {
         if (!message || typeof message !== "object" || Array.isArray(message)) return null;
         const { id, operation, params = {} } = message;
         if (typeof id !== "string" || !REQUEST_ID.test(id) || !OPERATIONS.has(operation)) return null;
         if (!params || typeof params !== "object" || Array.isArray(params)) return null;
         if (["showWindow", "hideWindow", "logout", "accountStatus", "diagnostics"].includes(operation)) return { id, operation, params: {} };
+        if (operation === "personalRecommendations") return { id, operation, params: { limit: 20, offset: 0 } };
         if (operation === "stations") return { id, operation, params: { limit: 20, offset: 0 } };
         if (operation === "station" || operation === "playStation") {
           if (typeof params.stationId !== "string" || !/^ra\.[a-zA-Z0-9._-]{1,196}$/.test(params.stationId)) return null;
@@ -243,7 +244,7 @@
         }
         if (operation === "playSong") {
           const { catalogId, startSec = 0, requestKey, adoptCurrent = false } = params;
-          if (typeof catalogId !== "string" || !/^\d{1,40}$/.test(catalogId)) return null;
+          if (typeof catalogId !== "string" || !/^(?:\d{1,40}|i\.[A-Za-z0-9]{1,100})$/.test(catalogId)) return null;
           if (typeof startSec !== "number" || !Number.isFinite(startSec) || startSec < 0 || startSec > 604800) return null;
           if (requestKey !== void 0 && (typeof requestKey !== "string" || !REQUEST_ID.test(requestKey))) return null;
           if (typeof adoptCurrent !== "boolean") return null;
@@ -388,91 +389,88 @@
           if (request.operation === "addPlaylistTracks") return await addPlaylistTracks2(call, request.params);
           if (request.operation === "likeSong") return await updateFavorite2(call, request.params);
           if (request.operation === "prepareNext") return await controlQueue2(mk, request.operation, request.params);
+          const START_TIMEOUT_MS = 18000;
+          const currentTrackIds = () => [mk.nowPlayingItem?.id, mk.nowPlayingItem?.attributes?.playParams?.catalogId];
+          const beginStart = (mediaId) => {
+            window.__foliaPlayError = null;
+            const attempt = { mediaId, pending: true, confirmed: false, cancelled: false, baseline: null, startedAt: Date.now() };
+            window.__foliaStart = attempt;
+            return attempt;
+          };
+          const startPlayer = (attempt, play) => {
+            attempt.playWork = Promise.resolve().then(() => {
+              if (window.__foliaStart === attempt && !attempt.cancelled) return play();
+            }).then(async () => {
+              if (window.__foliaStart === attempt && attempt.cancelled) await mk.pause();
+            }).catch((error) => {
+              if (window.__foliaStart !== attempt || attempt.cancelled || attempt.confirmed) return;
+              const failure = notePlayError(error);
+              attempt.rejected = { ...failure, reason: failure.reason || "PLAY_REJECTED" };
+            }).finally(() => { attempt.playSettled = true; });
+          };
           if (request.operation === "playbackStatus") {
-            const pendingStart = window.__foliaStart;
-            // 已经真出声（位置走过一秒）就不再算「这首放不了」：上一次的拒绝记录清掉，
-            // 免得下一首的答复带着上一首的错。
-            if (window.__foliaPlayError && Number(mk.currentPlaybackTime) > 1) window.__foliaPlayError = null;
-            if (pendingStart?.pending && mk.isPlaying === true) pendingStart.pending = false;
-            if (pendingStart?.pending && !pendingStart.cancelled && Date.now() - pendingStart.startedAt >= 6e4) {
-              pendingStart.pending = false;
-              pendingStart.cancelled = true;
-              pendingStart.failed = true;
-            }
-            const elapsed = Date.now() - Number(pendingStart?.startedAt || 0);
-            const playerState = Number(mk.playbackState);
-            // 兜底：页面一条错都没给，但起播等了十几秒还没有任何声音可放——播放器说在放/停着、
-            // 位置仍是 0、页面里的媒体元素一个都没攒到数据。这就是「这首没有音频」,不必等到
-            // 一分钟的超时；报上去后 Folia 会像处理「未返回音频」一样说明并往下走。
-            const deadStart = (() => {
-              if (!pendingStart || pendingStart.cancelled) return null;
-              if (pendingStart.failed === true) return null;
-              if (elapsed < 12e3) return null;
-              if (mk.isPlaying === true) return null;
-              if (Number(mk.currentPlaybackTime) > 0.5) return null;
-              if (!hasDom()) return null;
-              const players = document.querySelectorAll("audio,video");
-              for (let index = 0; index < players.length; index++) {
-                // 页面里任何一个元素真的走过半秒，就算这一首出过声：那是慢，不是没有音频。
-                if (Number(players[index].currentTime) > 0.5) return null;
+            const attempt = window.__foliaStart;
+            if (attempt?.pending && !attempt.cancelled) {
+              const now = Date.now();
+              const time = Number(mk.currentPlaybackTime);
+              const matches = window.__foliaLiveStation === attempt.mediaId || currentTrackIds().includes(attempt.mediaId);
+              if (!attempt.rejected && now - attempt.startedAt < START_TIMEOUT_MS &&
+                  attempt.ready && !attempt.seeking && matches && mk.isPlaying === true && Number.isFinite(time)) {
+                const previous = attempt.baseline;
+                const delta = previous ? time - previous.time : 0;
+                if (delta > .05 && delta <= (now - previous.at) / 1000 * 2 + .25) {
+                  attempt.pending = false;
+                  attempt.confirmed = true;
+                } else if (!previous || delta !== 0) {
+                  attempt.baseline = { time, at: now };
+                }
+              } else {
+                attempt.baseline = null;
               }
-              const verdict = {
-                at: Date.now() - elapsed,
-                ageMs: elapsed,
-                mkCode: "",
-                reason: "NO_AUDIO_START",
-                name: "no-audio-start",
-                message: "start accepted, no media data after " + Math.round(elapsed / 1e3) + "s"
-              };
-              // 记在同一处：诊断报告与每次播放状态读的是同一条。
-              if (!window.__foliaPlayError) window.__foliaPlayError = verdict;
-              return verdict;
-            })();
-            if (pendingStart && !pendingStart.cancelled && !pendingStart.failed && pendingStart.nudged !== true && elapsed >= 4e3 && elapsed < 15e3 && mk.isPlaying !== true && (playerState === 0 || playerState === 4)) {
-              pendingStart.nudged = true;
-              console.warn("[AppleMusic] start did not begin; asking the player again", { state: Number(mk.playbackState) });
-              Promise.resolve(mk.play()).catch((error) => {
-                pendingStart.error = String(error?.name || error?.message || error || "rejected").slice(0, 160);
-                notePlayError(error);
-              });
-            }
-            if (pendingStart?.failed && mk.isPlaying === true) pendingStart.failed = false;
-            // 这一首已经被页面拒绝（位置仍是 0）：「起播被拒」是同一件事的另一种说法。外面刚把
-            // 「这首放不了」说给用的人听，再报一次失败会把那句话顶掉，所以这里让位。
-            const refusedHere = Boolean(window.__foliaPlayError)
-              && Date.now() - Number(window.__foliaPlayError.at || 0) < 6e4
-              && Number(mk.currentPlaybackTime) <= 0.5;
-            if (window.__foliaStart?.failed && !refusedHere) {
-              console.warn("[AppleMusic] start rejected", { stage: "play", error: String(window.__foliaStart.error || "").slice(0, 120) });
-              return { ok: false, error: "playback-failed", playbackStage: "play" };
+              if (attempt.pending && (attempt.rejected || now - attempt.startedAt >= START_TIMEOUT_MS)) {
+                attempt.pending = false;
+                attempt.cancelled = true;
+                attempt.error = { at: now, reason: "NO_AUDIO_START", ...attempt.rejected };
+                window.__foliaPlayError = attempt.error;
+                if (attempt.playWork && !attempt.playSettled && window.__foliaRecoverPlayback) {
+                  window.__foliaRecoverPlayback();
+                } else {
+                  const pause = () => window.__foliaStart === attempt ? mk.pause() : undefined;
+                  if (window.__foliaRunPlayback) void window.__foliaRunPlayback("pause", pause).catch(() => {});
+                  else void Promise.resolve().then(pause).catch(() => {});
+                }
+              }
             }
             const item = mk.nowPlayingItem;
             const params = item?.attributes?.playParams || {};
             const liveStation = typeof window.__foliaLiveStation === "string" ? window.__foliaLiveStation : "";
-            const position = liveStation ? 0 : Number(mk.currentPlaybackTime);
-            const duration = Number(item?.attributes?.durationInMillis);
+            const awaitingItem = attempt?.pending && !attempt.cancelled && !liveStation && !currentTrackIds().includes(attempt.mediaId);
+            const hidePreviousClock = awaitingItem || Boolean(attempt?.error);
+            const position = liveStation || hidePreviousClock ? 0 : Number(mk.currentPlaybackTime);
+            const duration = hidePreviousClock ? 0 : Number(item?.attributes?.durationInMillis);
             const state = Number(mk.playbackState);
             const queue = mk.queue;
             const queueLength = Number.isInteger(queue?.length) ? queue.length : Array.isArray(queue?.items) ? queue.items.length : null;
             return { ok: true, data: {
               itemId: liveStation || (typeof item?.id === "string" ? item.id : ""),
               ...liveStation ? { live: true } : {},
-              catalogId: liveStation || (typeof params.catalogId === "string" ? params.catalogId : ""),
-              isPlaying: mk.isPlaying === true,
-              ...window.__foliaStart?.pending && !window.__foliaStart.cancelled ? { starting: true } : {},
+              catalogId: liveStation || (attempt && (attempt.pending && !attempt.cancelled || attempt.error || currentTrackIds().includes(attempt.mediaId)) ? attempt.mediaId : typeof params.catalogId === "string" ? params.catalogId : ""),
+              isPlaying: mk.isPlaying === true && (!attempt || (attempt.confirmed && !attempt.cancelled)),
+              ...attempt?.pending && !attempt.cancelled ? { starting: true } : {},
               // MusicKit's own state tells "stopped" and "ended" apart from a pause.
-              state: Number.isInteger(state) ? state : null,
+              state: !hidePreviousClock && !attempt?.pending && Number.isInteger(state) ? state : null,
               repeatMode: Number.isInteger(mk.repeatMode) ? mk.repeatMode : null,
               queueLength,
               queueKeys: queue ? Object.keys(queue).slice(0, 12) : null,
               // 这首歌放不出来：页面自己给的拒绝（代码 + 原因），或兜底判出的「一直没有音频」。
               // 都没有正文；正文只进诊断报告。
               playError: (() => {
-                const recorded = window.__foliaPlayError || deadStart;
+                const recorded = attempt?.error;
                 if (!recorded) return null;
                 return {
                   at: Number(recorded.at) || 0,
                   ageMs: Math.max(0, Date.now() - (Number(recorded.at) || 0)),
+                  mediaId: attempt.mediaId,
                   mkCode: String(recorded.mkCode || ""),
                   reason: String(recorded.reason || "")
                 };
@@ -618,7 +616,12 @@
             // 「这首歌不能播」只有页面自己说：记下来，播放状态里报给 Folia。
             try {
               mk.addEventListener("mediaPlaybackError", (event) => {
-                notePlayError(event?.error || event);
+                const failure = notePlayError(event?.error || event);
+                const attempt = window.__foliaStart;
+                if (attempt?.ready && attempt.pending && !attempt.cancelled
+                  && (window.__foliaLiveStation === attempt.mediaId || currentTrackIds().includes(attempt.mediaId))) {
+                  attempt.rejected = { ...failure, reason: failure.reason || "PLAY_REJECTED" };
+                }
               });
             } catch {
             }
@@ -721,11 +724,14 @@
             } };
           }
           if (request.operation === "playStation") {
-            window.__foliaStart = null;
             if (typeof mk.setQueue !== "function" || typeof mk.play !== "function") return { ok: false, error: "unsupported" };
+            if (mk.isAuthorized === false && !mk.musicUserToken) return { ok: false, error: "auth-required" };
+            if (mk.previewOnly === true) return { ok: false, error: "subscription-required" };
+            const attempt = beginStart(request.params.stationId);
             let stationStage = "storefront";
             try {
               await alignStorefront2();
+              if (window.__foliaStart !== attempt || attempt.cancelled) return { ok: false, error: "stale-request" };
               stationStage = "queue";
               if (mk.setQueue !== window.__foliaStationQueueHook) {
                 const originalSetQueue = mk.setQueue;
@@ -738,12 +744,15 @@
               }
               if (typeof mk.setRepeatMode === "function") mk.setRepeatMode(0);
               await mk.setQueue({ station: request.params.stationId, startPlaying: false });
+              if (window.__foliaStart !== attempt || attempt.cancelled) return { ok: false, error: "stale-request" };
               window.__foliaLiveStation = request.params.stationId;
               window.__foliaPreparedQueue = [];
               stationStage = "play";
-              await mk.play();
+              attempt.ready = true;
+              startPlayer(attempt, () => mk.play());
               return { ok: true, data: {} };
             } catch {
+              attempt.cancelled = true;
               return { ok: false, error: "playback-failed", playbackStage: stationStage };
             }
           }
@@ -766,69 +775,52 @@
           const methods = { pause: "pause", resume: "play", seek: "seekToTime" };
           if (request.operation === "playSong") {
             if (typeof mk.setQueue !== "function" || typeof mk.play !== "function") return { ok: false, error: "unsupported" };
-            window.__foliaStart = null;
-            // 上一首留下的播放错误不算在这一首头上。必须在 setQueue 之前清：MusicKit 的
-            // CONTENT_RESTRICTED 正是在 setQueue 里抛出来的，之后清会把它一起擦掉。
-            window.__foliaPlayError = null;
+            if (mk.isAuthorized === false && !mk.musicUserToken) return { ok: false, error: "auth-required" };
+            if (mk.previewOnly === true) return { ok: false, error: "subscription-required" };
+            const attempt = beginStart(request.params.catalogId);
             let playbackStage = "prepared-queue";
-            let storefront = null;
             try {
               const reused = await controlQueue2(mk, request.operation, request.params);
-              if (reused) return reused;
+              if (window.__foliaStart !== attempt || attempt.cancelled) return { ok: false, error: "stale-request" };
+              if (reused) {
+                attempt.ready = true;
+                if (mk.isPlaying !== true) startPlayer(attempt, () => mk.play());
+                return { ok: true, data: { reusedQueue: true } };
+              }
               playbackStage = "configure";
               if (typeof mk.setShuffleMode === "function") mk.setShuffleMode(0);
               if (typeof mk.setRepeatMode === "function") mk.setRepeatMode(0);
               playbackStage = "storefront";
-              storefront = await alignStorefront2();
+              await alignStorefront2();
+              if (window.__foliaStart !== attempt || attempt.cancelled) return { ok: false, error: "stale-request" };
               playbackStage = "queue";
-              console.info("[AppleMusic] Playback stage: queue");
               window.__foliaLiveStation = "";
-              const android = window.__foliaCompanionHost === "android";
-              const queueOptions = { song: request.params.catalogId, startPlaying: android };
-              if (!android || request.params.startSec > 0) queueOptions.startTime = request.params.startSec;
+              const queueOptions = { song: request.params.catalogId, startPlaying: false, startTime: request.params.startSec };
               await mk.setQueue(queueOptions);
-              playbackStage = "play";
-              console.info("[AppleMusic] Playback stage: play");
-              const attempt = { failed: false, cancelled: false, sought: false, pending: true, nudged: false, stage: "play", error: "", startedAt: Date.now() };
-              window.__foliaStart = attempt;
-              const noteStartError = (error) => {
-                attempt.error = String(error?.name || error?.message || error || "rejected").slice(0, 160);
-              };
-              if (android && (mk.playbackState === 2 || mk.isPlaying === true)) {
-                attempt.pending = false;
-                window.__foliaLastPlay = { requestKey: request.params.requestKey, catalogId: request.params.catalogId };
-                return { ok: true, data: {
-                  state: Number.isInteger(mk.playbackState) ? mk.playbackState : null,
-                  isPlaying: mk.isPlaying === true,
-                  itemId: typeof mk.nowPlayingItem?.id === "string" ? mk.nowPlayingItem.id : "",
-                  queueKeys: mk.queue ? Object.keys(mk.queue).slice(0, 12) : null,
-                  storefront: storefront ? storefront.page : "",
-                  storefrontMatched: storefront ? storefront.matched : null,
-                  previewOnly: mk.previewOnly === true
-                } };
-              }
-              Promise.resolve(mk.play()).then(async () => {
-                if (window.__foliaStart !== attempt) return;
-                if (attempt.cancelled) {
-                  await mk.pause();
-                  return;
+              if (window.__foliaStart !== attempt || attempt.cancelled) return { ok: false, error: "stale-request" };
+              attempt.ready = true;
+              const restorePosition = request.params.startSec > 0 && typeof mk.seekToTime === "function";
+              attempt.seeking = restorePosition;
+              startPlayer(attempt, async () => {
+                try {
+                  await mk.play();
+                  if (window.__foliaStart !== attempt || attempt.cancelled || attempt.userSeek || !restorePosition) return;
+                  if (Number(mk.currentPlaybackTime) < request.params.startSec - 1) await mk.seekToTime(request.params.startSec);
+                } finally {
+                  attempt.seeking = false;
                 }
-                if (!attempt.sought && request.params.startSec > 0 && typeof mk.seekToTime === "function" && !(Number(mk.currentPlaybackTime) >= request.params.startSec - 1)) await mk.seekToTime(request.params.startSec);
-              }).catch((error) => {
-                noteStartError(error);
-                notePlayError(error);
-                if (window.__foliaStart === attempt && !attempt.cancelled && mk.isPlaying !== true) attempt.failed = true;
-              }).finally(() => {
-                attempt.pending = false;
               });
-            } catch {
+            } catch (error) {
+              const reason = window.__foliaStart === attempt && !attempt.cancelled ? notePlayError(error).reason : "";
+              attempt.cancelled = true;
               console.warn("[AppleMusic] Playback command rejected", { operation: request.operation });
-              return { ok: false, error: "playback-failed", playbackStage };
+              const code = reason === "NOT_AUTHORIZED" ? "auth-required" : reason === "SUBSCRIBER_UNAVAILABLE" ? "subscription-required" : "playback-failed";
+              return { ok: false, error: code, playbackStage };
             }
             window.__foliaLastPlay = { requestKey: request.params.requestKey, catalogId: request.params.catalogId };
             return { ok: true, data: {
               state: Number.isInteger(mk.playbackState) ? mk.playbackState : null,
-              isPlaying: mk.isPlaying === true,
+              isPlaying: false,
               itemId: typeof mk.nowPlayingItem?.id === "string" ? mk.nowPlayingItem.id : "",
               queueKeys: mk.queue ? Object.keys(mk.queue).slice(0, 12) : null,
               // A start that will only sound a preview says so here, with the region it plays in and,
@@ -841,34 +833,32 @@
           if (Object.prototype.hasOwnProperty.call(methods, request.operation)) {
             const method = mk[methods[request.operation]];
             if (typeof method !== "function") return { ok: false, error: "unsupported" };
-            if (request.operation === "seek" && window.__foliaStart) window.__foliaStart.sought = true;
-            if (request.operation === "pause" && window.__foliaStart) window.__foliaStart.cancelled = true;
+            const previous = window.__foliaStart;
+            if (request.operation === "pause" && previous) {
+              previous.cancelled = true;
+              previous.error = null;
+            }
             if (request.operation === "resume") {
-              const previous = window.__foliaStart;
-              if (previous?.pending && !previous.cancelled && Date.now() - previous.startedAt < 6e4) return { ok: true, data: {} };
-              if (previous) previous.cancelled = true;
-              const attempt = { failed: false, cancelled: false, pending: true, startedAt: Date.now() };
-              window.__foliaStart = attempt;
-              try {
-                Promise.resolve(method.call(mk)).then(async () => {
-                  if (window.__foliaStart === attempt && attempt.cancelled) await mk.pause();
-                }).catch(() => {
-                  if (window.__foliaStart === attempt && !attempt.cancelled) attempt.failed = true;
-                }).finally(() => {
-                  attempt.pending = false;
-                });
-              } catch {
-                attempt.pending = false;
-                attempt.failed = true;
-                return { ok: false, error: "playback-failed" };
-              }
+              if (previous?.pending && !previous.cancelled) return { ok: true, data: {} };
+              const mediaId = window.__foliaLiveStation || currentTrackIds()[1] || currentTrackIds()[0];
+              if (!mediaId) return { ok: false, error: "not-ready" };
+              const attempt = beginStart(mediaId);
+              attempt.ready = true;
+              startPlayer(attempt, () => method.call(mk));
               return { ok: true, data: {} };
+            }
+            if (request.operation === "seek" && previous) {
+              previous.userSeek = true;
+              previous.seeking = true;
+              previous.baseline = null;
             }
             try {
               await method.call(mk, ...request.operation === "seek" ? [request.params.seconds] : []);
             } catch {
               console.warn("[AppleMusic] Playback command rejected", { operation: request.operation });
               return { ok: false, error: "playback-failed" };
+            } finally {
+              if (request.operation === "seek" && previous) previous.seeking = false;
             }
             return { ok: true, data: {} };
           }
@@ -956,7 +946,13 @@
           const base = "v1/catalog/" + encodeURIComponent(store);
           let path;
           let options;
-          if (request.operation === "stations") {
+          if (request.operation === "catalogCharts") {
+            path = base + "/charts";
+            options = { types: "songs", chart: "most-played", limit: p.limit, offset: p.offset };
+          } else if (request.operation === "personalRecommendations") {
+            path = "v1/me/recommendations";
+            options = { limit: p.limit, include: "contents" };
+          } else if (request.operation === "stations") {
             path = base + "/stations";
             options = { "filter[featured]": "apple-music-live-radio", limit: p.limit };
           } else if (request.operation === "station") {
@@ -990,8 +986,10 @@
             path = "v1/me/library/playlists";
             options = { limit: p.limit, offset: p.offset, extend: "tags" };
           } else if (request.operation === "playlistTracks" || request.operation === "playlistTrackCount") {
-            path = "v1/me/library/playlists/" + encodeURIComponent(p.playlistId) + "/tracks";
-            options = request.operation === "playlistTrackCount" ? { limit: 1 } : { limit: p.limit, offset: p.offset };
+            const catalog = /^pl\.[A-Za-z0-9._-]+$/.test(p.playlistId);
+            path = (catalog ? base + "/playlists/" : "v1/me/library/playlists/") + encodeURIComponent(p.playlistId) + "/tracks";
+            options = request.operation === "playlistTrackCount" ? { limit: 1 }
+              : { limit: p.limit, offset: p.offset, ...catalog ? {} : { include: "catalog" } };
           } else {
             path = base + "/songs/" + encodeURIComponent(p.songId) + "/syllable-lyrics";
           }
@@ -999,7 +997,7 @@
           const status = Number(result?.status) || 0;
           if (status >= 400 || result?.data?.errors?.length) {
             if (request.operation === "lyrics" && status === 404) return { ok: false, error: "lyrics-unavailable", httpStatus: 404 };
-            return { ok: false, error: status === 401 ? "auth-required" : "upstream-error", httpStatus: status || null };
+            return { ok: false, error: status === 401 || (status === 403 && request.operation === "personalRecommendations" && mk.isAuthorized === false) ? "auth-required" : "upstream-error", httpStatus: status || null };
           }
           if (request.operation === "playlistTrackCount") {
             const total = result?.data?.meta?.total;
@@ -1012,7 +1010,15 @@
             return { ok: true, data: { ttml } };
           }
           const results = result?.data?.results;
-          const page = request.operation === "search" ? results && typeof results === "object" && !Array.isArray(results) && results.songs === void 0 ? { data: [] } : results?.songs : result?.data;
+          let page = result?.data;
+          if (request.operation === "search") {
+            page = results && typeof results === "object" && !Array.isArray(results) && results.songs === void 0 ? { data: [] } : results?.songs;
+          } else if (request.operation === "catalogCharts") {
+            page = Array.isArray(results?.songs) ? results.songs[0] ?? { data: [] } : null;
+          } else if (request.operation === "personalRecommendations" && Array.isArray(page?.data)) {
+            const related = page.data.flatMap(group => group?.relationships?.contents?.data ?? []);
+            page = { data: related.filter(item => ["playlists", "albums", "artists"].includes(item?.type) && item?.attributes?.name).slice(0, p.limit) };
+          }
           if (!Array.isArray(page?.data) || page.data.length > request.params.limit) return { ok: false, error: "invalid-response" };
           const string = (value) => typeof value === "string" ? value.slice(0, 4096) : "";
           const items = page.data.map((item) => {
@@ -1053,11 +1059,45 @@
           }
           return { ok: true, data: { items, hasMore, nextOffset } };
         } catch (error) {
+          if (Number(error?.status || error?.statusCode || error?.response?.status) === 401) return { ok: false, error: "auth-required" };
           return { ok: false, error: "request-failed", detail: String(error?.message || error || "").slice(0, 160) };
         }
       }
+      // Keep MusicKit queue mutations ordered inside the WebView. Status reads must stay independent.
+      function runAndroidPlayback(operation, run) {
+        if (window.__foliaPlaybackResetting) return Promise.resolve({ ok: false, error: "not-ready" });
+        const isPlay = operation === "playSong" || operation === "playStation";
+        if (isPlay) window.__foliaPlayRevision = (window.__foliaPlayRevision || 0) + 1;
+        const revision = window.__foliaPlayRevision;
+        const queuedAt = Date.now();
+        const work = (window.__foliaPlaybackCommands || Promise.resolve()).then(async () => {
+          if (window.__foliaPlaybackResetting) return { ok: false, error: "not-ready" };
+          if ((isPlay || operation === "prepareNext") && window.__foliaPlayRevision !== revision) {
+            return { ok: false, error: "stale-request" };
+          }
+          const previous = window.__foliaStart;
+          if (operation === "seek" && previous) previous.userSeek = true;
+          // Let pause interrupt an in-flight play. Other queue changes must wait for that play
+          // to settle, since MusicKit may otherwise finish it against the replacement queue.
+          if (operation !== "pause" && previous?.playWork) await previous.playWork;
+          if (window.__foliaPlaybackResetting) return { ok: false, error: "not-ready" };
+          if ((isPlay || operation === "prepareNext") && window.__foliaPlayRevision !== revision) return { ok: false, error: "stale-request" };
+          return run();
+        });
+        window.__foliaPlaybackCommands = work.then(() => {}, () => {});
+        let timer;
+        return Promise.race([work, new Promise((resolve) => {
+          timer = setTimeout(() => {
+            window.__foliaRecoverPlayback();
+            resolve({ ok: false, error: "timeout" });
+          }, Math.max(0, 18000 - (Date.now() - queuedAt)));
+        })]).finally(() => clearTimeout(timer));
+      }
       function requestExpression(request) {
-        return `(${readFromPage.toString()})(${JSON.stringify(request)}, (${controlQueue.toString()}), (${updateFavorite.toString()}), (${addPlaylistTracks.toString()}), (${readPersonalStation.toString()}), (${alignStorefront.toString()}))`;
+        const read = `(${readFromPage.toString()})(${JSON.stringify(request)}, (${controlQueue.toString()}), (${updateFavorite.toString()}), (${addPlaylistTracks.toString()}), (${readPersonalStation.toString()}), (${alignStorefront.toString()}))`;
+        return PLAYBACK_COMMANDS.has(request.operation)
+          ? `(window.__foliaRunPlayback || ((operation, run) => run()))(${JSON.stringify(request.operation)}, () => ${read})`
+          : read;
       }
       function createRequestDispatcher(getContents, timeoutMs = 2e4, getGeneration = () => 0, recoverPlayback = async () => false) {
         let scope;
@@ -1140,14 +1180,22 @@
           return result;
         };
       }
-      module.exports = { validateRequest, requestExpression, createRequestDispatcher };
+      module.exports = { validateRequest, requestExpression, createRequestDispatcher, runAndroidPlayback };
     }
   });
 
   // dev/appleMusicBridgeEntry.cjs
   var require_appleMusicBridgeEntry = __commonJS({
     "dev/appleMusicBridgeEntry.cjs"() {
-      var { validateRequest, requestExpression } = require_companionRequests();
+      var { validateRequest, requestExpression, runAndroidPlayback } = require_companionRequests();
+      window.__foliaRunPlayback = runAndroidPlayback;
+      // Cancel a stuck MusicKit mutation with its document before accepting another queue.
+      window.__foliaRecoverPlayback = function() {
+        if (window.__foliaPlaybackResetting) return;
+        window.__foliaPlaybackResetting = true;
+        if (window.__foliaStart) window.__foliaStart.cancelled = true;
+        setTimeout(() => window.location.reload(), 0);
+      };
       window.__foliaAppleMusicBuild = function(message) {
         const request = validateRequest(message);
         return request ? requestExpression(request) : null;

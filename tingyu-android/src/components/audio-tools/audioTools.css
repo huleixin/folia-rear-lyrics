@@ -118,3 +118,34 @@
 .ty-lx-version-ready { color:var(--lx-muted); font-size:10px; align-self:center; }
 
 .ty-lx-routing{display:grid;gap:8px}.ty-lx-routing>button{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-height:64px;padding:12px 14px;border:1px solid var(--lx-border);border-radius:12px;background:var(--lx-card);text-align:left;color:var(--lx-ink)}.ty-lx-routing>button[aria-pressed=true]{border-color:var(--lx-accent);background:color-mix(in srgb,var(--lx-accent) 10%,var(--lx-card))}.ty-lx-routing small{font-size:11px;line-height:1.6;color:var(--lx-muted)}
+
+/* Tabbed Quality & Source Sheet (respects dark/daylight themes and accessible non-color indicators). */
+.ty-quality-sheet,.ty-source-footer { --q-accent: #7ee0c2; --q-card: rgba(255,255,255,0.05); --q-border: rgba(255,255,255,0.12); --q-muted: rgba(255,255,255,0.68); }
+.ty-quality-sheet[data-light],.ty-source-footer[data-light] { --q-accent: #1d7a5b; --q-card: rgba(24,57,46,0.04); --q-border: rgba(24,57,46,0.14); --q-muted: rgba(24,57,46,0.68); }
+.ty-quality-sheet { display:flex; flex-direction:column; gap:12px; }
+.ty-audio-tablist { display:flex; gap:6px; padding:4px; border:1px solid var(--q-border); border-radius:12px; background:var(--q-card); overflow-x:auto; }
+.ty-audio-tab { position:relative; flex:1 0 auto; min-height:40px; padding:8px 14px; border:0; border-radius:9px; background:transparent; color:var(--q-muted); font-size:13px; font-weight:500; cursor:pointer; }
+.ty-audio-tab[aria-selected='true'] { color:var(--q-accent); background:color-mix(in srgb,var(--q-accent) 12%,transparent); font-weight:600; }
+.ty-audio-tab[aria-selected='true']::after { content:''; position:absolute; inset:auto 14px 2px; border-block-end:2.5px solid var(--q-accent); }
+.ty-audio-tab:focus-visible,.ty-source-option:focus-visible,.ty-source-confirm-btn:focus-visible { outline:2px solid var(--q-accent); outline-offset:2px; }
+.ty-source-panel { display:flex; flex-direction:column; gap:14px; }
+.ty-source-summary-card { display:flex; flex-direction:column; gap:7px; padding:12px; border:1px solid var(--q-border); border-radius:12px; background:var(--q-card); }
+.ty-source-summary-row { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; font-size:12px; line-height:1.5; }
+.ty-source-summary-row>span { flex:none; color:var(--q-muted); }
+.ty-source-summary-row>strong { font-weight:550; text-align:right; overflow-wrap:anywhere; }
+.ty-source-group { display:flex; flex-direction:column; gap:8px; }
+.ty-source-group-title { margin:0; font-size:11.5px; font-weight:600; color:var(--q-muted); }
+.ty-source-list { display:flex; flex-direction:column; gap:8px; }
+.ty-source-option { display:flex; flex-direction:column; gap:3px; width:100%; min-height:48px; padding:10px 12px; border:1px solid var(--q-border); border-radius:12px; background:var(--q-card); text-align:left; cursor:pointer; }
+.ty-source-option[aria-pressed='true'] { border-color:var(--q-accent); background:color-mix(in srgb,var(--q-accent) 12%,var(--q-card)); }
+.ty-source-option:disabled { opacity:.5; cursor:default; }
+.ty-source-option-head { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; font-size:13px; }
+.ty-source-option small { font-size:11px; color:var(--q-muted); line-height:1.45; }
+.ty-source-tag { flex:none; font-style:normal; font-size:10.5px; padding:2px 6px; border-radius:6px; border:1px solid var(--q-border); color:var(--q-accent); }
+.ty-source-footer { display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--q-border); }
+.ty-source-confirm-btn { width:100%; min-height:44px; padding:10px 16px; border:1px solid var(--q-accent); border-radius:12px; background:color-mix(in srgb,var(--q-accent) 16%,transparent); color:var(--q-accent); font-size:14px; font-weight:600; cursor:pointer; }
+.ty-source-confirm-btn:disabled { opacity:.45; border-color:var(--q-border); color:var(--q-muted); background:var(--q-card); cursor:default; }
+.ty-source-feedback-error { margin:0; font-size:12px; color:#ef9b90; line-height:1.5; }
+.ty-quality-sheet[data-light] .ty-source-feedback-error,.ty-source-footer .ty-source-feedback-error { color:#c04038; }
+[data-theme='dark'] .ty-source-feedback-error { color:#ef9b90; }
+.ty-source-feedback-notice { margin:0; font-size:12px; color:var(--q-accent); line-height:1.5; }

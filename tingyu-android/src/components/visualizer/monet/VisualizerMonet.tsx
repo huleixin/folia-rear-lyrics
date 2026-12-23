@@ -185,6 +185,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
 
     return (
         <VisualizerShell
+            monetImageFramingEnabled
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
@@ -197,7 +198,8 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                     animate={{ opacity: 1 }}
                     transition={{ duration: 2.2, ease: 'easeOut' }}
                 >
-                    <MonetFloatingDecor theme={theme} staticMode={staticMode} />
+                    <MonetFloatingDecor theme={theme} staticMode={staticMode} paused={props.paused} currentTime={currentTime}
+                musicDrawing={props.stageMusicEnabled ? props.stageMusicDrawing : undefined} />
                 </motion.div>
             )}
 

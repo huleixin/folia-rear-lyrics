@@ -3,8 +3,10 @@ import {rearBootTrace} from '../../services/rearBootTrace';
 import { useRearStageActive } from '../../hooks/useStageActivity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ObsBrowserSourceApp from '../obs/ObsBrowserSourceApp';
+import {copyFixedRearReceipt} from '../../services/rearFixedStageProjection';
 import { createRearLyricsTransport } from '../../services/rearLyricsTransport';
 import type { ObsBrowserSourceClock } from '../../types/obsBrowserSource';
+import { isRearMachiGestureTarget, isRearMachiPanelTarget } from './rearMachiInteraction';
 import { PlayerState, type Theme } from '../../types';
 import { SkipBack, SkipForward, Play, Pause } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +30,9 @@ export default function RearLyricsPanel() {
     const [progressVisible, setProgressVisible] = useState(false);
     const [controlsEnabled,setControlsEnabled]=useState(false);
     const controlsAllowed=useRef(false);
+    const inputAllowed=useRef(active && !aod);
+    inputAllowed.current=active && !aod;
+    const [machiMode, setMachiMode] = useState(false);
     const [theme, setTheme] = useState<Theme | null>(null);
     const lyricEvidence=useRef({lines:0,hasTrack:false});
     useRearLayoutEvidence(lyricEvidence);
@@ -39,6 +44,7 @@ export default function RearLyricsPanel() {
             if (next !== playingRef.current) { playingRef.current = next; setPlaying(next); }
         }, config => {
             setTheme(config.theme);
+            setMachiMode(config.visualizerMode === 'machi');
             controlsAllowed.current=config.rearTapControls!==false;
             setControlsEnabled(controlsAllowed.current);
             lyricEvidence.current={lines:config.lyrics?.lines.length??0,hasTrack:config.hasTrack===true};
@@ -48,7 +54,7 @@ export default function RearLyricsPanel() {
         });
         return { subscribe: (events: Parameters<typeof source.subscribe>[0]) => source.subscribe({ ...events,
             // The outer document draws the selected background once across the whole rear panel.
-            config: config => {rearBootTrace('config-received');events.config({ ...config, background: { ...config.background, transparent: true } });},
+            config: config => {rearBootTrace('config-received');events.config(copyFixedRearReceipt(config,{ ...config, background: { ...config.background, transparent: true } }));},
         }) };
     }, []);
     const control = async (action: 'previous' | 'play' | 'pause' | 'next') => {
@@ -61,11 +67,12 @@ export default function RearLyricsPanel() {
         finally { window.setTimeout(() => setSending(false), 250); }
     };
     const reveal = useCallback(() => {
-        if(!controlsAllowed.current)return;
+        if(!controlsAllowed.current || !inputAllowed.current)return;
         setProgressVisible(true); clearTimeout(hideTimer.current);
         hideTimer.current = window.setTimeout(() => setProgressVisible(false), 2500);
     }, []);
-    useEffect(()=>{if(controlsEnabled)reveal();else{clearTimeout(hideTimer.current);setProgressVisible(false);}},[controlsEnabled,reveal]);
+    // 只在真正点按 / 显式 reveal 指令时出现；配置到达、舞台重载都不自动弹，避免“突然冒出的音乐控件”。
+    useEffect(()=>{if(!controlsEnabled || !active || aod){clearTimeout(hideTimer.current);setProgressVisible(false);}},[controlsEnabled,active,aod]);
     const configured = useCallback(() => {
         rearBootTrace('configured');
         void fetch('/__folia_rear/ready', { cache: 'no-store' }).catch(() => undefined);
@@ -75,7 +82,6 @@ export default function RearLyricsPanel() {
         document.title = 'Folia Rear Lyrics';
         document.documentElement.dataset.foliaSurface = 'rear-lyrics-panel';
         window.addEventListener('folia-rear-reveal', reveal);
-        reveal();
         return () => { clearTimeout(hideTimer.current); window.removeEventListener('folia-rear-reveal', reveal); };
     }, [reveal]);
     useEffect(() => {
@@ -97,15 +103,24 @@ export default function RearLyricsPanel() {
         update();
         return () => { refreshPausedProgress.current = null; cancelAnimationFrame(frame); };
     }, [progressVisible, active, playing,aod]);
-    return <main data-testid="rear-lyrics-panel" onPointerDownCapture={reveal}
+    return <main data-testid="rear-lyrics-panel"
+        onPointerDownCapture={event => {
+            if (isRearMachiGestureTarget(event.target) || isRearMachiPanelTarget(event.target)) return;
+            reveal();
+        }}
+        onClick={event => {
+            // Machi owns pointer movement and cancels any synthetic click after drag or a held pointer.
+            // Preserve the configured playback-bar reveal only for a genuine, uncancelled tap.
+            if (!isRearMachiPanelTarget(event.target) && isRearMachiGestureTarget(event.target) && !event.defaultPrevented) reveal();
+        }}
         style={{ position: 'fixed', inset: 0, isolation: 'isolate', overflow: 'hidden', touchAction: 'none', userSelect: 'none', background: 'transparent' }}>
-        <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
+        <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: machiMode && active && !aod ? 'auto' : 'none' }}>
             <ObsBrowserSourceApp transport={transport} onConfigured={configured} />
         </div>
         <div hidden={aod||!controlsEnabled} data-testid="rear-progress" aria-hidden={!progressVisible}
-            style={{ position: 'absolute', zIndex: 1, left: '40.6%', right: '6.6%', bottom: 'max(18px, 8%)', opacity: progressVisible ? 1 : 0,
+            style={{ position: 'absolute', zIndex: 1, left: '40.6%', right: machiMode ? 'max(6.6%, 60px)' : '6.6%', bottom: 'max(18px, 8%)', opacity: progressVisible ? 1 : 0,
                 transition: 'opacity 180ms', pointerEvents: progressVisible ? 'auto' : 'none', color: theme?.primaryColor ?? '#eee' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, marginBottom: 7 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: machiMode ? 'clamp(6px, 2vmin, 18px)' : 18, flexWrap: machiMode ? 'wrap' : undefined, marginBottom: 7 }}>
                 {([
                     ['previous', SkipBack, t('ui.previousTrack')], [playing ? 'pause' : 'play', playing ? Pause : Play, playing ? t('mobileLibrary.pause') : t('mobileLibrary.play')],
                     ['next', SkipForward, t('ui.nextTrack')],

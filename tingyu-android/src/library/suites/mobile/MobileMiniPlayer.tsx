@@ -18,7 +18,7 @@ import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { useMiniPlayerSwipe } from './useMiniPlayerSwipe';
 import MiniPlayerProgress from './MiniPlayerProgress';
 import { currentTime } from '../../../stores/motionSignals';
-import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
+import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
 import { selectDisplayDuration } from '../../../stores/usePlaybackStore';
 import { useComposeChrome } from '../../../hooks/useComposeChrome';
 import { useNativeChromeCover } from '../../../hooks/useNativeChromeCover';
@@ -29,6 +29,9 @@ import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { useAudioToolsStore, QUALITY_LABELS } from '../../../stores/useAudioToolsStore';
 import { QualityButton } from '../../../components/audio-tools/AudioToolButtons';
 import { PREHIDE_COMPOSE_CHROME } from '../../../services/nativeChrome';
+import { confirmedPlaybackSource, playbackSourceLabel, usePlayingAudioFormat } from '../../../services/playingAudioFormat';
+import { omni } from '../../../services/onlineMusic/omni';
+import { openNativeToolPage } from '../../../services/nativeMinimalTools';
 
 function subscribeRecovery(notify: () => void) {
     window.addEventListener('tingyu-playback-recovery-ready', notify);
@@ -39,7 +42,9 @@ function subscribeRecovery(notify: () => void) {
 // A cleared queue can also have a perfectly valid current song (including radio).
 function miniTrackKey(state: ReturnType<typeof usePlaybackStore.getState>) {
     const current = state.currentSong;
-    return current ? getPlaybackSongKey(current) : '';
+    if (!current) return '';
+    const id = String(getPlaybackSourceRef(current).mediaId ?? '').trim();
+    return !id || id === 'null' || id === 'undefined' ? '' : getPlaybackSongKey(current);
 }
 
 // src/library/suites/mobile/MobileMiniPlayer.tsx
@@ -59,6 +64,8 @@ export default function MobileMiniPlayer({
     const song = usePlaybackStore(selectDisplaySong);
     const cover = usePlaybackStore(selectDisplayCoverUrl);
     const state = usePlaybackStore(selectDisplayPlayerState);
+    const url = usePlaybackStore(s => s.audioSrc);
+    const sourceLabel = usePlayingAudioFormat(format => playbackSourceLabel(confirmedPlaybackSource(song,url,format),id=>omni.getProviderLabel(id)));
     const glassRef = useRef<HTMLDivElement>(null);
 
     const trackKey = usePlaybackStore(miniTrackKey);
@@ -100,11 +107,11 @@ export default function MobileMiniPlayer({
         trackKey,playing:!!trackKey&&state===PlayerState.PLAYING,disabled:!trackKey||!onTogglePlayback,
         sleepPreferredMinutes,
         duration,canNext:!!trackKey&&!!canNextTrack,canPrevious:!!trackKey&&!!canPreviousTrack,reducedMotion,ink:'#eef5ef',accent:'#86d8b8',
-        labels:{next:nextTrackLabel||t('ui.nextTrack'),previous:previousTrackLabel||t('ui.previousTrack'),play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileLibrary.queue'),quality:'音质切换',qualityValue:QUALITY_LABELS[quality]},
-    },{openStage:openPlayer,toggle,next,previous,queue:openQueue,quality:()=>useAudioToolsStore.getState().show()},currentTime,recoveryHold);
+        labels:{next:nextTrackLabel||t('ui.nextTrack'),previous:previousTrackLabel||t('ui.previousTrack'),play:t('mobileLibrary.play'),pause:t('mobileLibrary.pause'),queue:t('mobileLibrary.queue'),quality:'音质切换',qualityValue:QUALITY_LABELS[quality],source:sourceLabel},
+    },{openStage:openPlayer,toggle,next,previous,queue:openQueue,quality:()=>{void openNativeToolPage('quality').then(opened=>{if(!opened)useAudioToolsStore.getState().show();});}},currentTime,recoveryHold);
     useMobileGlass(glassRef,!compose);
     return (
-        <div ref={glassRef} className="ml-mini" data-testid="mobile-mini-player">
+        <div ref={glassRef} className="ml-mini" data-empty={!trackKey || undefined} data-testid="mobile-mini-player">
             {!compose && <>
             <div className="ml-mini-swipe-window">
                 <span className="ml-mini-preview" aria-hidden="true">
@@ -112,7 +119,7 @@ export default function MobileMiniPlayer({
                     <span data-direction="previous">{previousTrackLabel || t('ui.previousTrack')}</span>
                 </span>
             <button className="ml-mini-track" disabled={!trackKey || !onBackToPlayer} onClick={openPlayer} aria-label={t('mobileLibrary.openStage')}>
-                <MobileArtwork src={cover} />
+                <MobileArtwork scene="mini" src={cover} />
                 <span className="ml-mini-copy">
                     <strong>{song?.name || t('mobileLibrary.nothingPlaying')}</strong>
                     <small>{song ? getSongArtistLabel(song) : t('mobileLibrary.chooseMusic')}</small>

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -18,6 +19,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -32,6 +34,9 @@ import androidx.compose.ui.unit.sp
     scrollResetKey:Any?=null,
     ownsBack:Boolean=true,
     actions:@Composable RowScope.()->Unit={},
+    contentTopPadding:Dp=12.dp,
+    resizeScrollForIme:Boolean=false,
+    providedScrollState:ScrollState?=null,
     content:@Composable ColumnScope.()->Unit,
 ){
     SettingsBackHandler(enabled = ownsBack && (!splitPane || showBack) && !LocalWebOverlayActive.current){onClose()}
@@ -44,16 +49,19 @@ import androidx.compose.ui.unit.sp
     val bottomClearance = if (splitPane) maxOf(hostBottom, (bottom + if (LocalPadWindow.current.expanded) 96f else 36f).dp) else (bottom + 24).dp
     val topBarPad = (top + if (splitPane && LocalPadWindow.current.shortWindow) 14 else 16).dp
     val glass = rememberTyTopGlassState(estimateHeaderBottomDp = topBarPad.value + 76f)
-    val scroll = rememberScrollState()
+    val defaultScroll = rememberScrollState()
+    val scroll = providedScrollState ?: defaultScroll
     val isScrolled by remember(scroll) { derivedStateOf { scroll.value > 0 } }
     LaunchedEffect(scrollResetKey) { if (scrollResetKey != null) scroll.scrollTo(0) }
     Box(Modifier.fillMaxSize().testTag(if(splitPane)"native-settings-split-frame" else "native-settings-fullscreen").let{if(splitPane)it else it.pointerInput(Unit){detectTapGestures(onTap={})}}){
         TyTopGlassContentLayer(glass,colors,null,null,Modifier.fillMaxSize(),lightweight=true){
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).imePadding()){
+            val viewport = if (resizeScrollForIme) Modifier.imePadding().verticalScroll(scroll)
+                else Modifier.verticalScroll(scroll).imePadding()
+            Column(Modifier.fillMaxSize().then(viewport)){
                 Spacer(Modifier.height(glass.contentTop))
                 val maxDetailWidth = if (splitPane) LocalPadWindow.current.settingsDetailMaxWidth.dp else 1040.dp
                 Box(Modifier.fillMaxWidth(),contentAlignment=if(splitPane)Alignment.TopStart else Alignment.TopCenter){
-                    Column(Modifier.widthIn(max=maxDetailWidth).fillMaxWidth().padding(horizontal=22.dp,vertical=12.dp),content=content)
+                    Column(Modifier.widthIn(max=maxDetailWidth).fillMaxWidth().padding(horizontal=22.dp).padding(top=contentTopPadding,bottom=12.dp),content=content)
                 }
                 Spacer(Modifier.height(bottomClearance))
             }

@@ -1,0 +1,11 @@
+{
+  "folium": 1,
+  "id": "pixel-journey",
+  "name": "像素旅途 Pixel Journey",
+  "version": "1.0.0",
+  "author": "furry-maimai-fork",
+  "description": "Zilux2 的「像素旅途」歌词效果：围巾小狐陪你踩过歌词，在落日海港、萤火森林、云上风车、霓虹雨巷、深海遗迹、星河彼岸六处像素风景间穿行；踩字冒险、像素爆破、世界漫游三种演出方式，以及立体镜头、逐字星雨/花瓣/浪花、散字粒子、复古扫描线与背景压暗。完整搬入上游真实渲染与全部 15 个参数（沿途风景与演出方式用 0..63 / 0..7 位掩码，0 为自动），新增透明背景开关（只保留像素歌词字与译文，透出 Folia 自己的背景），读取 Folia 主题 wordColors 给关键词像素渐变着色、只用宿主字体，跟随 Folia 歌词时钟、暂停/静态预览与五种语言界面（zh-CN / zh-TW / en / in / vi）。",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "folia": ">=0.8.0"
+}

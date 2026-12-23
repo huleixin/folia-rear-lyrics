@@ -1,8 +1,10 @@
-import {bindOutputIdentity} from './playbackOutputIdentity';
+import {bindOutputIdentity,publishOutputIdentity} from './playbackOutputIdentity';
 import { notePlaybackTest,playbackTestUriInfo } from './playbackTestLog';
 import { prepareNativeAudioSource, type NativeAudioSource } from './nativeAudioCache';
 import type { NativeAudioOptions, NativeAudioPort, NativeAudioState, NativeQueueTrack, NativeQueueWindow } from '../types/nativeAudio';
-import { claimNativeFormat, receiveNativeFormat, releaseNativeFormat } from './playingAudioFormat';
+import { claimNativeFormat, receiveNativeFormat, registerNativePlaybackSource, releaseNativeFormat } from './playingAudioFormat';
+import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
 // src/services/nativeAudioElement.ts
 // Preserve the existing DOM media-event contract while Media3 owns fetching/decoding/output.
@@ -28,7 +30,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
     let lastEventRevision=-1,engineSession='',trackGeneration=-1,formatUri:string|undefined;
     const retiredSessions:string[]=[];
     let rate=1;
-    let lastSample=-Infinity,seekTarget:number|null=null,seekUntil=0,announcedTrack='';
+    let lastSample=-Infinity,seekTarget:number|null=null,seekUntil=0,announcedTrack='',refreshAnnouncement=false;
     let error:(MediaError & {nativeCode?:number})|null=null,options:NativeAudioOptions={fade:true,analysis:false,loop:false};
     let pending:{resolve:()=>void;reject:(error:unknown)=>void;timer:ReturnType<typeof setTimeout>}|null=null;
     let notifiedContinuationExhausted=false;
@@ -52,12 +54,16 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             if(value.eventRevision<=lastEventRevision)return;
             lastEventRevision=value.eventRevision;
         }
-        if(value.songKey===track&&value.trackGeneration!==undefined)trackGeneration=value.trackGeneration;
+        if(value.songKey===track&&value.trackGeneration!==undefined&&trackGeneration!==value.trackGeneration){trackGeneration=value.trackGeneration;publishOutputIdentity(element);}
         const reportsFormat = value.type==='audio-spec'||value.type==='state'||value.type==='snapshot'||value.type==='session-reuse'||value.type==='queue-transition'||value.type==='load';
         if (reportsFormat || value.errorCode || value.endedBySleep || (value.uri && formatUri !== value.uri)) {
             formatUri = value.uri || formatUri;
             const spec = value.songKey===track&&!value.errorCode&&!value.endedBySleep?value.audioSpec??null:null;
             receiveNativeFormat(id, track, source, formatUri, spec);
+            const song=usePlaybackStore.getState().currentSong;
+            if(value.playing&&value.playbackSource&&value.songKey===track&&song&&getPlaybackSongKey(song)===track){
+                registerNativePlaybackSource(song,source,value.playbackSource,formatUri);
+            }
         }
         if(value.type==='decoder-offer'&&!value.endedBySleep){
             // Only native can confirm that a queued fault still belongs to the audible track.
@@ -81,10 +87,26 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         }
         // Media3 may advance several prepared items while JS is asleep. Reconcile the
         // current native item without replaying or rewinding it when the UI catches up.
-        if(value.songKey&&value.songKey!==track&&value.uri){
-            if(announcedTrack!==value.songKey){announcedTrack=value.songKey;window.dispatchEvent(new CustomEvent('tingyu-native-queue-track',{detail:value}));}
-            return;
-        }        if(value.type!=='clock'&&!value.spectrum)notePlaybackTest('native-state',{type:value.type,status:value.status,playing:value.playing,paused:value.paused,position:value.position,error:value.message??''});
+        if(value.songKey&&value.uri){
+            const changed=value.songKey!==(announcedTrack||track);
+            // B -> A can finish before React rebinds the element from A to B. Compare to
+            // the last delivered key, not only the element key; the return must cancel B.
+            const committedSong = refreshAnnouncement ? usePlaybackStore.getState().currentSong : null;
+            const deliveredButNotShown = committedSong && getPlaybackSongKey(committedSong) !== value.songKey;
+            if(changed||(refreshAnnouncement&&(value.songKey!==track||deliveredButNotShown))){
+                announcedTrack=value.songKey;
+                refreshAnnouncement=false;
+                window.dispatchEvent(new CustomEvent('tingyu-native-queue-track',{detail:value}));
+            }
+            if(value.songKey!==track)return;
+            // The song can still match after a whole shuffle cycle while JS slept.
+            // Refresh just the history; do not reload its lyrics, cover or progress.
+            if(value.historyKeys&&value.type==='snapshot'){
+                window.dispatchEvent(new CustomEvent('tingyu-native-queue-history',{detail:value}));
+            }
+            refreshAnnouncement=false;
+        }
+        if(value.type!=='clock'&&!value.spectrum)notePlaybackTest('native-state',{type:value.type,status:value.status,playing:value.playing,paused:value.paused,position:value.position,error:value.message??''});
         if(value.spectrum){bands.spectrum.set(value.spectrum.length<=1024?value.spectrum:value.spectrum.slice(0,1024));return;}
         // 纯规格帧（onTracksChanged 触发）：规格已在上面入库，不再走媒体元素状态机。
         if(value.type==='audio-spec')return;
@@ -208,14 +230,15 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
      * transition, but it used to suppress them for the whole session: a transition announced to a
      * renderer that was frozen or killed in that instant could never be announced again, so the
      * UI (and every lyric published from it) stayed on the previous song until the next boundary.
-     * Clearing the marker makes the snapshot taken on resume re-announce the real current track.
+     * A new delivery epoch re-announces without forgetting which key was delivered before sleep.
      */
     const refresh=()=>{
         if(document.visibilityState!=='visible'||!id)return;
-        announcedTrack='';
+        refreshAnnouncement=true;
         void send('snapshot').catch(()=>{});
     };
     document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('pageshow',refresh);
     const set=(name:string,descriptor:PropertyDescriptor)=>{original.set(name,Object.getOwnPropertyDescriptor(element,name));Object.defineProperty(element,name,{configurable:true,...descriptor});};
     set('getAttribute',{value:(name:string)=>name.toLowerCase()==='src'?(source||null):originalAttribute(name)});
     set('src',{get:()=>source,set:(value:string)=>element.setAttribute('src',value)});set('currentSrc',{get:()=>source});set('duration',{get:()=>duration});set('paused',{get:()=>paused});
@@ -258,7 +281,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
             if(!uri&&id)void send('detach').catch(()=>{});
             releaseNativeFormat(id);
             rejectPending(abort());source=uri;track=key;id=uri?crypto.randomUUID():'';sequence=0;lastIntent=0;lastEventRevision=-1;
-            formatUri=undefined;trackGeneration=-1;
+            formatUri=undefined;trackGeneration=-1;announcedTrack='';refreshAnnouncement=false;publishOutputIdentity(element);
             if(id)claimNativeFormat(id);
             requestedPlaying=false;notifiedContinuationExhausted=false;
             position=0;duration=0;buffered=0;lastSample=-Infinity;seekTarget=null;anchor=performance.now();paused=true;playing=false;ended=false;error=null;ready=1;metadata=false;bands.spectrum.fill(0);
@@ -273,7 +296,7 @@ export function attachNativeAudioElement(element:HTMLAudioElement,port:NativeAud
         configure(next:NativeAudioOptions){options=next;if(id)void send('configure',next).catch(()=>{});},
         snapshot:()=>({position:time(),paused,source,track,volume,muted,requestedPlaying}),
         dispose(){
-            if(disposed)return Promise.resolve();disposed=true;releaseNativeFormat(id);rejectPending(abort());elements.delete(element);bindOutputIdentity(element);document.removeEventListener('visibilitychange',refresh);
+            if(disposed)return Promise.resolve();disposed=true;releaseNativeFormat(id);rejectPending(abort());elements.delete(element);bindOutputIdentity(element);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('pageshow',refresh);
             for(const [name,descriptor] of original){if(descriptor)Object.defineProperty(element,name,descriptor);else delete (element as unknown as Record<string,unknown>)[name];}
             element.volume=volume;element.muted=muted;
             const stop=(id||ownedId||uncertainId)?send('detach'):work.catch(()=>{});

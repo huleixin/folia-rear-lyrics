@@ -17,7 +17,7 @@ export default function SourceExtensionSettings() {
     useEffect(()=>{if(!settingsOpen)setPage(null);},[settingsOpen]);
     const act=(work:()=>void|Promise<unknown>)=>{setError('');try{void Promise.resolve(work()).catch(()=>setError('保存失败，请重试'));}catch{setError('保存失败，请重试');}};
     return <>
-        <button type="button" className="ty-source-entry" onClick={()=>setPage('advanced')} data-settings-layout="row" data-settings-style='{"font":13,"minHeight":48,"padding":[12,12,12,12],"radius":12,"border":true}'>高级扩展<ChevronRight size={18}/></button>
+        <button type="button" className="ty-source-entry" onClick={()=>setPage('advanced')} data-settings-layout="row" data-settings-style='{"align":"between","font":14,"minHeight":50,"padding":[14,12,14,12],"radius":12,"border":true}'><span data-settings-style='{"grow":true}'>高级扩展</span><ChevronRight size={18}/></button>
         {page&&createPortal(<ThemedDialog isOpen title={page==='advanced'?'高级扩展':'实验性功能'} onClose={()=>{state.cancelConsent();setPage(page==='experimental'?'advanced':null);}}>
             <div className="ty-lx-manager" data-light={isLight||undefined} data-settings-layout="column" data-settings-style='{"gap":16}'>
                 {page==='advanced'?<button type="button" onClick={()=>setPage('experimental')} data-settings-layout="row" data-settings-style='{"minHeight":48,"border":true,"radius":12,"padding":[12,12,12,12]}'>实验性功能<ChevronRight size={18}/></button>:<>

@@ -52,7 +52,7 @@ export const getPlaybackSourceRef = (song: SongResult): PlaybackSourceRef => {
     if (isLocalPlaybackSong(song)) return { kind: 'local', mediaId: song.localRef.songId };
     if (isNavidromePlaybackSong(song)) {
         const carrier = resolveNavidromePlaybackCarrier(song);
-        return { kind: 'navidrome', mediaId: String(carrier?.navidromeData.id || song.id) };
+        return { kind: 'navidrome', mediaId: String(carrier?.navidromeData?.id || song.id) };
     }
     const isLegacyCloudSong = song.sourceType === 'cloud' || song.t === 1 || song.t === 2;
     const providerId: OnlineProviderId = (song as any).providerId || 'netease';

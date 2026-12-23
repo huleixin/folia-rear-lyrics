@@ -133,6 +133,7 @@ export const getPrefetchedData = (song: SongResult, requiredQuality?: AudioQuali
 
     if (cached.audioUrl && cached.audioUrl !== 'CACHED_IN_DB') {
         cached.audioUrl = toSafePlaybackUrl(cached.audioUrl) ?? null;
+        if(cached.audioUrl&&!prefetchedPlaybackAuthorizationValid(song,cached.audioUrl))cached.audioUrl=null;
     }
 
     // 'CACHED_IN_DB' is not a URL. It says the bytes are already in the media cache, so it has no
@@ -198,10 +199,10 @@ export const resolvePrefetchAudioUrl = async (
             return null;
         }
 
-        const audioSource = await omni.getAudioSource(song, audioQuality, { isCurrent: () => !signal.aborted });
+        const audioSource = await omni.getAudioSource(song, audioQuality, { isCurrent: () => !signal.aborted, signal });
         if (signal.aborted) return null;
         const url = toPlayableAudioUrl(audioSource?.url);
-        if (!url) return null;
+        if (!url || audioSource?.qualityFallbackReason) return null;
         registerPlaybackResolution(song, url, audioSource);
         console.log(`[Prefetch] Got audio URL for: ${song.name} (quality: ${audioQuality})`);
         return { audioUrl: url, replayGain: audioSource?.replayGain };
@@ -296,8 +297,10 @@ const prefetchSong = async (
                 data.lyricPreferenceSource = currentSettingsLyricSettings.autoUseBestLyric
                     ? currentSettingsLyricSettings.preferredAlternativeLyricSource
                     : null;
-            } else if (!signal.aborted) {
+            } else if (!signal.aborted) lyricsRequest: {
                 const lyricResult = await omni.getLyrics(song, { userId });
+                if (signal.aborted) return;
+                if (lyricResult.failure) break lyricsRequest;
                 const processed = {
                     mainLrc: lyricResult.mainText ?? null,
                     yrcLrc: lyricResult.wordByWordText ?? null,
@@ -353,7 +356,9 @@ const prefetchSong = async (
                                 } }
                                 : {})
                         });
+                        if (signal.aborted) return;
                         const latestState = await loadOnlineLyricsState(song);
+                        if (signal.aborted) return;
                         if (latestState?.hasOnlineOverride || latestState?.lyricsSource === 'imported' || latestState?.matchedIsPureMusic) {
                             const protectedLyrics = resolveOnlineLyrics(latestState, parsedLyrics);
                             if (protectedLyrics) finalLyrics = protectedLyrics;
@@ -403,6 +408,7 @@ const prefetchSong = async (
         }
     }
 
+    if (signal.aborted) return;
     // Prefetch cover URL (just store the URL, don't download)
     if (!data.coverUrl) {
         const coverUrl = getProviderSongMetadata(song).coverUrl;

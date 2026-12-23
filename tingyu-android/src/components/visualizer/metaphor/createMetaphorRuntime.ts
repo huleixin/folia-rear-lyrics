@@ -55,6 +55,7 @@ import {
     type MetaphorShape,
 } from './metaphorShapes';
 import type { MetaphorTuning } from './types';
+import type { StageMusicDrawing } from '../stageMusicSignal';
 
 // src/components/visualizer/metaphor/createMetaphorRuntime.ts
 // 隐喻的运行时：一个 three.js 的 WebGL 上下文，建一次；换歌、换主题、换设置、暂停都就地推给它（外壳用 useVisualizerPixiHost 托管）。
@@ -70,6 +71,7 @@ export interface MetaphorSong {
 }
 
 export interface MetaphorRuntimeOptions {
+    getStageMusicDrawing?: () => StageMusicDrawing | undefined;
     host: HTMLDivElement;
     song: MetaphorSong;
     theme: Theme;
@@ -792,10 +794,16 @@ export class MetaphorRuntime {
         }
 
         const develop = this.developMaterial.uniforms;
+        const drawing = this.options.getStageMusicDrawing?.();
+        const music = drawing?.read(this.paused || still);
+        // Change the existing print grain and halftone density, not the ink/glyph positions.
+        // Zero grain and disabled halftone retain their authored settings.
+        const grainLift = music ? Math.min(.22, (.20 * music.high + .1 * music.transient) * music.budget) : 0;
+        const dotLift = music ? Math.min(.12, (.095 * music.mid + .07 * music.transient) * music.budget) : 0;
         develop.uTime.value = fluidTime;
         develop.uFlow.value = still ? tuning.flow * 0.5 : tuning.flow * (1 + audio * 0.6);
-        develop.uGrain.value = tuning.grain;
-        develop.uDot.value = DOT_SIZE * tuning.halftone;
+        develop.uGrain.value = tuning.grain * (1 + grainLift);
+        develop.uDot.value = DOT_SIZE * tuning.halftone * (1 - dotLift);
         develop.uAngle.value = still ? 30 * DEG : shot.screenAngle;
         develop.uFlood.value = still ? 0 : fx.flood;
         develop.uInvert.value = !still && shot.invert ? 1 : 0;
@@ -807,6 +815,7 @@ export class MetaphorRuntime {
         this.renderer.render(this.fieldScene, this.camera);
         this.renderer.setRenderTarget(null);
         this.renderer.render(this.developScene, this.developCamera);
+        if (music) drawing?.applied('metaphor', { printGrain: tuning.grain > 0 ? grainLift / .22 : 0, halftoneSpacing: tuning.halftone > 0 ? dotLift / .12 : 0 });
     }
 
     private frame = () => {

@@ -1,6 +1,9 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -10,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -18,6 +24,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -46,26 +57,30 @@ import java.text.DateFormat
 import java.util.Date
 
 // EntitlementsSettingsPage.kt — account status, card redemption and recovery use the same native services.
-private data class CardReceipt(val id: String, val time: Long, val type: String, val scope: String, val calls: Int) {
+private data class CardReceipt(val id: String, val time: Long, val type: String, val scope: String, val calls: Int,
+    val membership: ProMembershipReceipt?) {
     val title: String get() = when {
         type == "ai_topup" -> "AI 通用次数补充"
         type == "internal_test" -> "内测权益"
         scope == "rear_quality" -> "背屏画质 Pro · 永久"
         scope == "full_pro" -> if (type == "full_yearly" || type == "full_lifetime") "全功能 Pro · 音效、Hi-Fi 与背屏画质" else "音效 Pro 和 Hi-Fi Pro"
+        scope == "stage_pro" -> "舞台导演 · 测试权益"
         scope == "hifi_pro" -> "Hi-Fi Pro"
         else -> "音效 Pro"
     }
     companion object {
         fun read(raw: JSONObject?) = raw?.takeIf { it.optLong("redeemedAt") > 0L }?.let {
             CardReceipt(it.optString("id"), it.optLong("redeemedAt"), it.optString("cardType"),
-                it.optString("entitlementScope"), it.optInt("aiCallsGranted"))
+                it.optString("entitlementScope"), it.optInt("aiCallsGranted"), ProMembershipReceipt.read(it))
         }
     }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired: (() -> Unit)? = null, managerOverride: ProAuthManager? = null, initialPurchaseId: String? = null) {
+internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired: (() -> Unit)? = null, managerOverride: ProAuthManager? = null, initialPurchaseId: String? = null,
+    historyReader: (suspend (Long, String) -> JSONObject)? = null,
+) {
     val context = LocalContext.current
     val palette = LocalInterfacePalette.current
     val theme = settingsFlowTheme()
@@ -78,7 +93,10 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     var account by remember { mutableStateOf(ProAuthManager.entitlementState.value) }
     val bundledCatalog = remember(context) { ProCatalog.bundled(context) }
     var catalog by remember(manager, bundledCatalog) { mutableStateOf(ProCatalog.parse(manager.cachedProducts(), bundledCatalog) ?: bundledCatalog) }
-    var purchaseId by rememberSaveable(initialPurchaseId) { mutableStateOf(initialPurchaseId ?: if (onRearQualityAcquired != null) "rear-life" else null) }
+    var purchaseId by rememberSaveable(initialPurchaseId) {
+        mutableStateOf(if (initialPurchaseId in setOf("stage-pro", "stage-life")) "full-life"
+            else initialPurchaseId)
+    }
     var redeemFocus by remember { mutableStateOf(false) }
     val redeemRequester = remember { FocusRequester() }
     val redeemPosition = remember { BringIntoViewRequester() }
@@ -117,7 +135,13 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     var historyBusy by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf(false) }
     var receipts by remember { mutableStateOf(emptyList<CardReceipt>()) }
+    var historyOwner by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val accountOwner = account.accountId to account.deviceToken
+    val matchingReceipts = receipts.takeIf { historyOwner == accountOwner }.orEmpty()
+    val membership = resolveProMembership(account, matchingReceipts.mapNotNull(CardReceipt::membership))
+    var showMembershipDetails by rememberSaveable { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var historyExpanded by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(store) {
         val listener = store.observeEntitlement { account = store.loadEntitlement() }
@@ -125,22 +149,35 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     }
 
     suspend fun loadHistory(append: Boolean = false) {
-        if (account.deviceToken.isBlank()) {
+        val owner = account.accountId to account.deviceToken
+        if (owner.second.isBlank()) {
             receipts = emptyList()
+            historyOwner = null
             more = false
             historyError = false
             return
         }
         historyBusy = true
         try {
-            val last = receipts.lastOrNull().takeIf { append }
-            val reply = manager.listRedemptions(last?.time ?: 0L, last?.id.orEmpty())
-            historyError = !reply.optBoolean("ok")
-            val rows = reply.optJSONArray("receipts")
-            if (!historyError && rows != null) {
+            val read = historyReader ?: manager::listRedemptions
+            var continuePage = append && historyOwner == owner
+            repeat(if (append) 1 else 6) {
+                val last = receipts.lastOrNull().takeIf { continuePage }
+                val reply = read(last?.time ?: 0L, last?.id.orEmpty())
+                // A network result from the previous account must never shape the new member card.
+                if (owner != (account.accountId to account.deviceToken)) return
+                val rows = reply.optJSONArray("receipts")
+                historyError = !reply.optBoolean("ok") || rows == null
+                if (historyError || rows == null) return
                 val batch = (0 until rows.length()).mapNotNull { CardReceipt.read(rows.optJSONObject(it)) }
-                receipts = if (append) (receipts + batch).distinctBy { it.id } else batch
+                receipts = if (continuePage) (receipts + batch).distinctBy { it.id } else batch
+                historyOwner = owner
                 more = reply.optBoolean("hasMore")
+                val cursor = receipts.lastOrNull()
+                if (!more || cursor == null || cursor.id == last?.id || !account.isCurrentlyPro() || !account.isCurrentlyHifiPro()) return
+                val status = resolveProMembership(account, receipts.mapNotNull(CardReceipt::membership)).status
+                if (status == ProMembershipStatus.PERMANENT || status == ProMembershipStatus.ACTIVE_TERM) return
+                continuePage = true
             }
         } finally {
             historyBusy = false
@@ -232,57 +269,63 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
             perform({ manager.redeemCard(submitted) }) { reply ->
                 code = ""
                 val receipt = CardReceipt.read(reply.optJSONObject("receipt"))
-                if (receipt != null) receipts = (listOf(receipt) + receipts).distinctBy { it.id }.sortedByDescending { it.time }
+                if (receipt != null && account.deviceToken.isNotBlank()) {
+                    val owner = account.accountId to account.deviceToken
+                    val prior = receipts.takeIf { historyOwner == owner }.orEmpty()
+                    receipts = (listOf(receipt) + prior).distinctBy { it.id }.sortedByDescending { it.time }
+                    historyOwner = owner
+                }
                 notice = redemptionNotice(reply, receipt, account)
-                refreshQuota()
+                // redeemCard publishes the canonical quota refresh; do not dispatch a second fetch.
                 loadHistory()
             }
         }
     }
 
     MaterialTheme(colorScheme = interfaceMaterialScheme(palette, MaterialTheme.colorScheme)) {
-        SettingsFullScreenFrame(theme, "权益与兑换", "", onClose, actions = {
+        SettingsFullScreenFrame(theme, "权益与兑换", "", onClose, contentTopPadding = 4.dp, resizeScrollForIme = true, actions = {
             TextButton(enabled = !busy && !historyBusy && !quotaRefreshing, onClick = {
                 scope.launch { syncAll() }
             }) { Text(if (quotaRefreshing) "同步中…" else "刷新") }
         }) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val details: @Composable () -> Unit = {
-                    EntitlementGroup("我的权益", theme, trailing = {
-                        TextButton(onClick = { purchaseId = "" }) {
-                            Text("价格与购买 ›")
-                        }
-                    }) {
-                        val proActive = account.isCurrentlyPro()
-                        EntitlementLine("音效 Pro", "高级音效与个性化调音", period(proActive, account.isLifetime, account.proExpiresAtMs), theme, available = proActive)
-                        HorizontalDivider(color = theme.line)
-                        val hifiActive = account.isCurrentlyHifiPro()
-                        EntitlementLine("Hi-Fi Pro", "USB 独占、Bit-Perfect、原生采样率和硬件音量", period(hifiActive, account.hifiIsLifetime || account.isInternalTester, account.hifiExpiresAtMs), theme, available = hifiActive)
-                        HorizontalDivider(color = theme.line)
-                        val rearActive = account.hasRearQuality()
-                        val rearStatus = if (account.rearQualitySource.startsWith("legacy") && rearActive) "已获赠 · 永久"
-                            else period(rearActive, account.hasPermanentRearQuality(), account.rearQualityExpiresAtMs)
-                        EntitlementLine("背屏画质 Pro", "手动锁定原画或省电", rearStatus, theme, available = rearActive,
-                            purchase = if (rearActive || catalog.channels["rear"]?.enabled == false) null else catalog.product("rear-life")?.let { product ->
-                                { TextButton(onClick = { purchaseId = product.id }) { Text("${product.price} 永久 ›") } }
-                            })
-                    }
-                    EntitlementGroup("AI 通用权益", theme, trailing = {
-                        TextButton(onClick = { purchaseId = "ai-5" }) { Text("购买次数 ›") }
-                    }) {
-                        SharedAiQuotaSummary(account = account, quotaState = quotaState, refreshing = quotaRefreshing, theme = theme)
-                    }
+                    TingyuProMembershipCard(membership, theme,
+                        onDetails = { showMembershipDetails = true }, onPurchase = { purchaseId = "" })
+                    SharedAiQuotaSummary(account = account, quotaState = quotaState, refreshing = quotaRefreshing, theme = theme,
+                        onPurchase = { purchaseId = "ai-5" })
                 }
                 val tools: @Composable () -> Unit = {
                     EntitlementGroup("卡密兑换", theme) {
-                        OutlinedTextField(code, { code = it.take(64) }, Modifier.fillMaxWidth().focusRequester(redeemRequester).bringIntoViewRequester(redeemPosition), enabled = !busy,
-                            singleLine = true, label = { Text("输入卡密") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { redeem() }))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(enabled = !busy, onClick = { code = clipboard.getText()?.text.orEmpty().trim().take(64) }) { Text("粘贴") }
-                            Button(onClick = redeem, enabled = code.isNotBlank() && !busy, modifier = Modifier.weight(1f)) {
-                                Text(if (busy) "处理中…" else "立即兑换")
-                            }
+                        val inputFill = lerp(theme.surface, theme.accent, if (palette.light) .055f else .085f)
+                        TextField(
+                            value = code, onValueChange = { code = it.take(64) },
+                            modifier = Modifier.fillMaxWidth().focusRequester(redeemRequester)
+                                .bringIntoViewRequester(redeemPosition).testTag("entitlements-card-input")
+                                .semantics { contentDescription = "输入卡密" },
+                            enabled = !busy, singleLine = true, placeholder = { Text("输入卡密") },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = lerp(inputFill, theme.accent, .07f),
+                                unfocusedContainerColor = inputFill, disabledContainerColor = inputFill,
+                                focusedIndicatorColor = theme.accent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                                focusedPlaceholderColor = theme.muted, unfocusedPlaceholderColor = theme.muted,
+                                focusedTextColor = theme.text, unfocusedTextColor = theme.text,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { redeem() }),
+                            trailingIcon = {
+                                TextButton(enabled = !busy, onClick = { code = clipboard.getText()?.text.orEmpty().trim().take(64) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("entitlements-card-paste")) { Text("粘贴") }
+                            },
+                        )
+                        Button(onClick = redeem, enabled = code.isNotBlank() && !busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entitlements-card-submit"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.button, contentColor = palette.onAccent)) {
+                            Text(if (busy) "处理中…" else "立即兑换")
                         }
                         if (notice.isNotBlank()) Text(notice, color = if (isError) theme.danger else theme.text, fontSize = 13.sp)
                         if (recovery.isNotBlank()) {
@@ -296,36 +339,47 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                                 TextButton(onClick = onRearQualityAcquired) { Text("已保存恢复码，使用背屏画质") }
                             }
                         }
-                        TextButton(enabled = !busy, onClick = { notice = ""; isError = false; accountAction = "manage" }) {
-                            Text(if (account.deviceToken.isBlank()) "使用恢复码找回权益" else "管理设备及恢复码")
-                        }
                     }
-                    EntitlementGroup("兑换记录", theme) {
-                        if (receipts.isEmpty()) Text(when {
-                            historyBusy -> "正在读取"
-                            historyError -> "暂时无法读取兑换记录"
-                            else -> "暂无兑换记录"
-                        }, color = theme.muted, fontSize = 13.sp)
-                        receipts.forEach { entry ->
-                            EntitlementLine(entry.title, dateLabel(entry.time),
-                                if (entry.calls > 0) "已兑换 · +${entry.calls} 次" else "已兑换", theme)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(theme.card)) {
+                        EntitlementActionRow("设备管理与恢复码", "shield-check", theme, tag = "entitlements-manage-device", enabled = !busy) {
+                            notice = ""
+                            isError = false
+                            accountAction = "manage"
                         }
-                        if (historyError || more) {
-                            TextButton(enabled = !historyBusy, onClick = { scope.launch { loadHistory(!historyError) } }) {
-                                Text(if (historyError) "重试" else "加载更多")
+                        HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = theme.line)
+                        EntitlementActionRow("兑换记录", "history", theme, tag = "entitlements-history", expanded = historyExpanded) {
+                            historyExpanded = !historyExpanded
+                        }
+                        if (historyExpanded) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                            if (matchingReceipts.isEmpty()) Text(when {
+                                historyBusy -> "正在读取"
+                                historyError -> "暂时无法读取兑换记录"
+                                else -> "暂无兑换记录"
+                            }, color = theme.muted, fontSize = 13.sp)
+                            matchingReceipts.forEach { entry ->
+                                EntitlementLine(entry.title, dateLabel(entry.time),
+                                    if (entry.calls > 0) "已兑换 · +${entry.calls} 次" else "已兑换", theme)
+                            }
+                            if (historyError || more) {
+                                TextButton(enabled = !historyBusy, onClick = { scope.launch { loadHistory(!historyError) } }) {
+                                    Text(if (historyError) "重试" else "加载更多")
+                                }
                             }
                         }
                     }
                 }
                 if (maxWidth >= 720.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { details() }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { tools() }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { details() }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { tools() }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { details(); tools() }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { details(); tools() }
                 }
             }
+        }
+        if (showMembershipDetails) {
+            ProMembershipDetailsDialog(membership, theme, onDismiss = { showMembershipDetails = false })
         }
         purchaseId?.let { id ->
             EntitlementProductsSheet(catalog, account, id, onDismiss = {
@@ -365,14 +419,30 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
 }
 
 @Composable
-private fun EntitlementGroup(title: String, theme: TyPanelTheme, trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(theme.card, RoundedCornerShape(16.dp)).padding(14.dp),
+private fun EntitlementGroup(title: String, theme: TyPanelTheme, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().background(theme.card, RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), color = theme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            trailing?.invoke()
-        }
+        Text(title, color = theme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         content()
+    }
+}
+
+@Composable
+private fun EntitlementActionRow(
+    title: String, icon: String, theme: TyPanelTheme, tag: String,
+    enabled: Boolean = true, expanded: Boolean? = null, onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
+            .chromeClickable(enabled = enabled, role = Role.Button, corner = 12.dp, onClick = onClick)
+            .then(if (expanded != null) Modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" } else Modifier)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PageIcon(icon, theme.muted, Modifier.size(19.dp))
+        Text(title, Modifier.weight(1f), color = if (enabled) theme.text else theme.muted, fontSize = 14.sp)
+        PageIcon(if (expanded == true) "chevron-down" else "chevron-right", theme.muted, Modifier.size(16.dp))
     }
 }
 
@@ -479,57 +549,72 @@ internal fun EntitlementAccountDialog(action: String, bound: Boolean,
 }
 
 @Composable
-private fun SharedAiQuotaSummary(
+internal fun SharedAiQuotaSummary(
     account: ProEntitlementRecord,
     quotaState: SharedAiQuotaSnapshot,
     refreshing: Boolean,
     theme: TyPanelTheme,
+    onPurchase: () -> Unit,
 ) {
     val effectivePromo = account.effectivePromoCallsRemaining()
     val accountTotal = if (account.deviceToken.isNotBlank()) account.effectiveAiCallsRemaining() else quotaState.accountTotalQuota
-    val available = quotaState.availableQuota
-    val primaryText = when {
-        quotaState.hasConfirmedQuota && available != null -> "当前可用 $available 次"
+    val available = quotaState.availableQuota?.takeIf { quotaState.hasConfirmedQuota }
+    val statusHint = when {
+        available != null && quotaState.status == SharedAiQuotaStatus.STALE_SYNC_ERROR -> "上次确认"
+        available != null -> null
         quotaState.status == SharedAiQuotaStatus.UNAVAILABLE ->
-            if (!quotaState.remoteEnabled && quotaState.entitled) "云端 AI 服务暂未开放"
-            else if (quotaState.entitled) "当前可用 0 次"
+            if (!quotaState.remoteEnabled && quotaState.entitled) "云端服务暂未开放"
             else "暂未取得额度"
-        refreshing -> "正在确认当前可用次数…"
-        quotaState.syncError.isNotBlank() -> "可用次数暂未同步 · 请点击右上角刷新"
-        else -> "正在确认当前可用次数…"
+        refreshing -> "正在同步…"
+        quotaState.syncError.isNotBlank() -> "暂未同步"
+        else -> "正在确认…"
     }
-    Text(primaryText, color = theme.text, fontSize = 15.sp)
-    Text("AI 调音师与 AI 灵感配色共用", color = theme.muted, fontSize = 13.sp)
-    var details by remember { mutableStateOf(false) }
-    if (quotaState.hasConfirmedQuota) TextButton(onClick = { details = !details }) { Text(if (details) "收起额度详情" else "查看额度详情") }
-    if (details) {
-        Text(
-            "账户总额度 $accountTotal 次 · 受每日/每月用量上限约束，当前实际可用 $available 次",
-            color = theme.muted,
-            fontSize = 12.sp,
-        )
+    var details by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().background(theme.card, RoundedCornerShape(16.dp))
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text("AI 通用额度", color = theme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (available != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+                Text(available.toString(), Modifier.weight(1f, fill = false).testTag("entitlements-quota-value"),
+                    color = theme.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, lineHeight = 29.sp)
+                Text("次", Modifier.padding(bottom = 4.dp), color = theme.muted, fontSize = 12.sp)
+            }
+            if (statusHint != null) Text(statusHint, color = theme.muted, fontSize = 12.sp)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            TextButton(onClick = onPurchase, modifier = Modifier.heightIn(min = 48.dp).testTag("entitlements-buy-ai")) { Text("购买次数 ›") }
+            TextButton(onClick = { details = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("entitlements-quota-details")) { Text("额度详情 ›") }
+        }
     }
-    if (details && quotaState.dailyRemaining != null && quotaState.monthlyRemaining != null && quotaState.entitled && quotaState.remoteEnabled) {
-        Text(
-            "今日可用余 ${quotaState.dailyRemaining} 次 · 本月可用余 ${quotaState.monthlyRemaining} 次",
-            color = theme.muted,
-            fontSize = 12.sp,
-        )
-    }
-    if (details && effectivePromo > 0) {
-        Text(
-            "含活动额度 $effectivePromo 次（计入账户总额度，仍受每日/每月可用上限约束）· ${dateLabel(account.promoExpiresAtMs)} 到期",
-            color = theme.muted,
-            fontSize = 12.sp,
-        )
-    }
-    if (quotaState.status == SharedAiQuotaStatus.STALE_SYNC_ERROR && quotaState.syncError.isNotBlank()) {
-        Text(
-            "上次确认：${dateLabel(quotaState.verifiedAtMs)} · ${quotaState.syncError}",
-            color = theme.danger,
-            fontSize = 12.sp,
-        )
-    }
+    if (details) AlertDialog(
+        onDismissRequest = { details = false }, containerColor = theme.surface,
+        title = { Text("额度详情", color = theme.text) },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("AI 调音师与 AI 灵感配色共用", color = theme.text, fontSize = 14.sp)
+                if (available != null) Text("账户总额度 $accountTotal 次 · 受每日/每月用量上限约束，当前实际可用 $available 次",
+                    color = theme.muted, fontSize = 13.sp)
+                else if (statusHint != null) Text(statusHint, color = theme.muted, fontSize = 13.sp)
+                if (quotaState.dailyRemaining != null && quotaState.monthlyRemaining != null && quotaState.entitled && quotaState.remoteEnabled) {
+                    Text("今日可用余 ${quotaState.dailyRemaining} 次 · 本月可用余 ${quotaState.monthlyRemaining} 次",
+                        color = theme.muted, fontSize = 13.sp)
+                }
+                if (effectivePromo > 0) Text(
+                    "含活动额度 $effectivePromo 次（计入账户总额度，仍受每日/每月可用上限约束）· ${dateLabel(account.promoExpiresAtMs)} 到期",
+                    color = theme.muted, fontSize = 13.sp)
+                if (quotaState.syncError.isNotBlank()) {
+                    Text(if (quotaState.verifiedAtMs > 0L) "上次确认：${dateLabel(quotaState.verifiedAtMs)} · ${quotaState.syncError}"
+                        else quotaState.syncError, color = theme.danger, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("完成") } },
+    )
 }
 
 private fun dateLabel(time: Long): String =
@@ -547,7 +632,12 @@ private fun redemptionNotice(reply: JSONObject, receipt: CardReceipt?, account: 
     return buildList {
         add("兑换成功 · ${receipt.title}")
         if (receipt.calls > 0) add("获得 AI 通用次数 ${receipt.calls} 次")
-        if (receipt.type != "ai_topup") {
+        if (receipt.scope == "stage_pro") {
+            add("仅更新舞台导演测试资格，不会升级为永久听屿 Pro")
+        } else if (receipt.scope == "full_pro" && account.hasStagePro()) {
+            add("舞台导演 " + period(true, account.stageProExpiresAtMs == -1L, account.stageProExpiresAtMs))
+        }
+        if (receipt.type != "ai_topup" && receipt.scope != "stage_pro") {
             if (receipt.scope != "hifi_pro") add("音效 Pro ${period(account.isCurrentlyPro(), account.isLifetime, account.proExpiresAtMs)}")
             if (receipt.scope != "sound_pro") add("Hi-Fi Pro ${period(account.isCurrentlyHifiPro(), account.hifiIsLifetime, account.hifiExpiresAtMs)}")
         }

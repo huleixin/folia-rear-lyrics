@@ -10,7 +10,7 @@ import { getVisualizerSurface } from '../../../utils/visualizerSurface';
 import { fitRearLyricFont, rearJitterScale } from '../rearTextFit';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
 import { resolveSubtitleFontSizes } from '../subtitleFontSizes';
-import { buildPostLyricLayoutUnits, buildDisplayWordsFromLayoutUnits } from '../../../utils/lyrics/cjkSemanticLayout';
+import { buildPostLyricLayoutUnits, buildDisplayWordsFromLayoutUnits, resolveRenderableLineWords } from '../../../utils/lyrics/cjkSemanticLayout';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
 import { resolveWordColor } from '../wordColoring';
 import { GlowWord } from '../GlowWord';
@@ -134,7 +134,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
     const displayWords = useMemo(() => {
         if (!activeLine) return [];
         if (resolvedClassicTuning.useLegacyLayout) {
-            return activeLine.words;
+            return resolveRenderableLineWords(activeLine);
         }
         const layoutUnits = buildPostLyricLayoutUnits(activeLine, { semantic: true, sticky: true });
         return buildDisplayWordsFromLayoutUnits(layoutUnits);

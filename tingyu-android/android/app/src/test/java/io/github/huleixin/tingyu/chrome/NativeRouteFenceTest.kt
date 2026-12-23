@@ -5,6 +5,24 @@ import org.junit.Test
 
 // android/app/src/test/java/io/github/huleixin/tingyu/chrome/NativeRouteFenceTest.kt
 class NativeRouteFenceTest {
+    @Test fun directMorphPredicatePreservesEveryGuardCombination(){
+        for(route in listOf("stage","home","settings"))for(bits in 0 until 64){
+            val detour=bits and 1!=0;val overlay=bits and 2!=0;val hasMorph=bits and 4!=0
+            val entry=bits and 8!=0;val exiting=bits and 16!=0;val collapse=bits and 32!=0
+            val expected=!detour&&!overlay&&hasMorph&&((route=="stage"&&!entry)||(exiting&&!collapse))
+            assertEquals("route=$route guards=$bits",expected,webStageDirectMorph(route,detour,overlay,hasMorph,entry,exiting,collapse))
+        }
+    }
+    @Test fun renderedWebDestinationsSurviveMinimalPlayerOwnership() {
+        assertTrue(webSurfaceVisible("stage",false,false,false,false,true))
+        assertTrue(webSurfaceVisible("settings",true,false,false,false,true))
+        assertTrue(webSurfaceVisible("home",true,false,false,false,true))
+        assertFalse(webSurfaceVisible("stage",false,false,false,true,true))
+        assertTrue(webSurfaceVisible("stage",false,false,false,true,false))
+        assertFalse(webSurfaceVisible("stage",false,true,true,false,true))
+        assertTrue(webSurfaceVisible("home",false,true,false,false,true))
+        assertFalse(webSurfaceVisible("home",false,false,false,false,true))
+    }
     @Test fun delayedStageFrameCannotReopenAfterBackOrAnotherNavigation(){
         val fence=NativeRouteFence()
         val stage=fence.request(5,2)!!;assertTrue(fence.current(stage))

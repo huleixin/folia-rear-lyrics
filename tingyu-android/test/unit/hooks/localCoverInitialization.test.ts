@@ -13,7 +13,7 @@ import { PlayerState, type SongResult } from '@/types';
 
 const mocks = vi.hoisted(() => ({ getLocalSong: vi.fn(), preferred: vi.fn() }));
 vi.mock('@/services/db', () => ({ getLocalSong: mocks.getLocalSong }));
-vi.mock('@/services/localCoverAssetUrl', () => ({ getPreferredLocalSongCoverUrl: mocks.preferred }));
+vi.mock('@/services/localAlbumArtworkService', () => ({ resolveLocalPlaybackArtwork: mocks.preferred }));
 
 const COVER = '/__folia_cover/sha256:abc?size=1024';
 const makeSong = (id: string): SongResult => ({

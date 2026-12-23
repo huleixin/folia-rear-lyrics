@@ -174,7 +174,7 @@ export const CappellaBubbleGlow: React.FC<{
             className="pointer-events-none absolute inset-y-0 left-0"
             style={{
                 width: '200%',
-                opacity: motionConfig.glowOpacity,
+                opacity: `calc(${motionConfig.glowOpacity} * var(--cappella-glow-gain, 1))`,
                 // Duplicate one broad sweep in each half so translateX(0) and translateX(-50%) match exactly.
                 background: `linear-gradient(105deg, transparent 0%, ${glowColor} 23%, transparent 34%, transparent 50%, transparent 50%, ${glowColor} 73%, transparent 84%, transparent 100%)`,
                 animation: `cappella-bubble-glow-pan ${motionConfig.glowDuration}s linear infinite`,

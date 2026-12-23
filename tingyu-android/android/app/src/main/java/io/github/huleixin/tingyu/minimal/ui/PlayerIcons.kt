@@ -162,6 +162,10 @@ private class ResolvedIcon(icon: PlayerIcon) {
 /** 播放模式图标：顺序 / 列表循环 / 单曲循环 / 随机，24dp 视觉基准。 */
 @Composable
 fun PlaybackModeIcon(mode: String, tint: Color, modifier: Modifier) {
+    if (mode == "heart") {
+        HeartGlyph(true, tint, modifier)
+        return
+    }
     PlayerVectorIcon(remember(mode) { ResolvedIcon(PlayerIcons.forMode(mode)) }, tint, modifier)
 }
 

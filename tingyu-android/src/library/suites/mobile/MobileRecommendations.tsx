@@ -92,10 +92,10 @@ export default function MobileRecommendations({
         : t("mobileLibrary.newReleasesDescription");
     const image =
       kind === "personal"
-        ? "/assets/mobile-home/guess-you-like.png"
+        ? "/assets/mobile-home/guess-you-like.webp"
         : kind === "daily"
-        ? "/assets/mobile-home/daily-30.png"
-        : "/assets/mobile-home/new-releases.png";
+        ? "/assets/mobile-home/daily-30.webp"
+        : "/assets/mobile-home/new-releases.webp";
     return (
       <article
         className={`ml-feature-card ml-feature-card-${kind}`}

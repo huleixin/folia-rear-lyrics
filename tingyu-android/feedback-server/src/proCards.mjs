@@ -22,11 +22,14 @@ export const PRO_CARD_TYPES = new Set([
     'full_yearly',
     'full_lifetime',
     'rear_quality_lifetime',
+    'stage_lifetime',
+    'stage_trial',
 ]);
 export const PRO_ENTITLEMENT_SCOPES = new Set(['sound_pro', 'hifi_pro', 'full_pro']);
 
 export function resolveCardEntitlementScope(cardType, explicitScope = '') {
     if (cardType === 'rear_quality_lifetime') return 'rear_quality';
+    if (cardType === 'stage_lifetime' || cardType === 'stage_trial') return 'stage_pro';
     if (PRO_ENTITLEMENT_SCOPES.has(explicitScope)) return explicitScope;
     if (cardType === 'hifi_lifetime' || cardType === 'hifi_trial' || cardType === 'hifi_monthly' || cardType === 'hifi_yearly') return 'hifi_pro';
     if (cardType === 'full_lifetime' || cardType === 'full_yearly' || cardType === 'full_monthly' || cardType === 'full_trial' || cardType === 'internal_test') return 'full_pro';
@@ -233,8 +236,11 @@ export function formatProEntitlementSnapshot(account, now = Date.now()) {
             : isProActive
                 ? 'sound_pro'
                 : 'free';
+    const stageExpiresAt = account.status === 'active' ? Number(account.stage_pro_expires_at || 0) : 0;
     return {
         accountId: account.id,
+        stageProEntitled: stageExpiresAt === -1 || stageExpiresAt > now,
+        stageProExpiresAt: stageExpiresAt,
         tier: isProActive ? 'pro' : 'free',
         isPro: isProActive,
         isLifetime: paidIsLifetime,
@@ -312,12 +318,19 @@ async function applyCardRedemption(env, { card, accountId, device, installHash, 
             WHERE id=? AND (rear_quality_source='' OR rear_quality_expires_at>0) AND ${proofOfClaim}`)
             .bind(now, card.id, Number(perks.duration === 0), now, perks.duration, accountId, card.id, claim));
     }
+    if (perks.stage) {
+        statements.push(db.prepare(`UPDATE pro_accounts SET
+            stage_pro_expires_at=CASE WHEN ? OR stage_pro_expires_at=-1 THEN -1
+                ELSE MAX(?,stage_pro_expires_at)+? END, updated_at=?
+            WHERE id=? AND ${proofOfClaim}`)
+            .bind(Number(perks.duration === 0), now, perks.duration, now, accountId, card.id, claim));
+    }
     if ((isFormalCombo && perks.aiCalls > 0) || card.card_type === 'ai_topup' && card.product_id) {
         statements.push(db.prepare(`UPDATE pro_accounts SET purchased_ai_access=1 WHERE id=? AND ${proofOfClaim}`)
             .bind(accountId, card.id, claim));
     }
     // SQLite evaluates the assignments from the current row, including renewals by another device.
-    if (!rearOnly) statements.push(db.prepare(`UPDATE pro_accounts SET
+    if (!rearOnly && perks.scope !== 'stage_pro') statements.push(db.prepare(`UPDATE pro_accounts SET
         tier=CASE WHEN ? THEN 'pro' ELSE tier END,
         pro_expires_at=CASE WHEN NOT ? THEN pro_expires_at WHEN ? OR (tier='pro' AND pro_expires_at=0) THEN 0
             ELSE MAX(?, pro_expires_at)+? END,
@@ -344,6 +357,10 @@ function cardPerks(card) {
     const scope = resolveCardEntitlementScope(type, card.entitlement_scope);
     const isTopup = type === 'ai_topup';
     if (scope === 'rear_quality') return { scope, rear: true, aiCalls: 0, aiTokens: 0 };
+    if (scope === 'stage_pro') return {
+        scope, stage: true, rear: false, aiCalls: 0, aiTokens: 0,
+        duration: type === 'stage_lifetime' ? 0 : Math.max(1, Number(card.duration_days || 7)) * 86400_000,
+    };
     const isLifetimeDuration = ['lifetime', 'hifi_lifetime', 'full_lifetime', 'internal_test'].includes(type)
         || (!isTopup && Number(card.duration_days || 0) === 0);
     const sound = (scope === 'sound_pro' || scope === 'full_pro') && !isTopup ? 1 : 0;
@@ -352,6 +369,7 @@ function cardPerks(card) {
         scope,
         sound,
         hifi,
+        stage: scope === "full_pro" && !isTopup && type.startsWith("full_"),
         rear: !isTopup && Number(card.rear_quality_included) === 1,
         soundLifetime: sound && isLifetimeDuration ? 1 : 0,
         hifiLifetime: hifi && isLifetimeDuration ? 1 : 0,
@@ -430,6 +448,15 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
 
     for (let attempt = 0; attempt < 2; attempt++) {
         const card = await env.DB.prepare('SELECT * FROM pro_cards WHERE code_hash=?').bind(codeHash).first();
+        if (card && (card.card_type === 'stage_lifetime' || card.card_type === 'stage_trial')) {
+            if (!responseV2) return json({ ok: false, code: 'device_proof_invalid', message: '设备签名验证失败' }, 403);
+            // Compatibility guard only (not a client-authentication factor).
+            const firstStageBuild = Math.max(569, Number(env.STAGE_PRO_MIN_VERSION_CODE) || 569);
+            if (!Number.isInteger(body.appVersionCode) || body.appVersionCode < firstStageBuild) {
+                return json({ ok: false, code: 'stage_client_update_required',
+                    message: '请升级到支持舞台 Pro 的听屿版本后再兑换。' }, 409);
+            }
+        }
         if (!card) return unavailable('card_invalid', '卡密无效，请核对后重试');
         const device = await env.DB.prepare('SELECT * FROM pro_devices WHERE install_id_hash=?').bind(installHash).first();
         const existing = device?.status === 'active';

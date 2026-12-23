@@ -22,7 +22,10 @@ public class AudioCachePresenceTest {
         AudioCacheStore store=ctor.newInstance((Context)ApplicationProvider.getApplicationContext());store.awaitWrites();store.clear();return store;
     }
     private void committed(AudioCacheStore store,String key,int size)throws Exception{
-        Files.write(new File(store.dir,AudioCacheStore.hash(key)+".audio").toPath(),new byte[size]);
+        String id=AudioCacheStore.hash(key);
+        try(EncryptedAudioFile.Writer writer=new EncryptedAudioFile.Writer(new File(store.dir,id+".audio"),size,id,EncryptedAudioFileTest.testKey())){
+            writer.write(0,new byte[size],0,size);writer.finish();
+        }
         Files.writeString(new File(store.dir,AudioCacheStore.hash(key)+".json").toPath(),new JSONObject().put("key",key).put("size",size).toString());
     }
     @Test public void missingPartialAndMismatchedFilesNeverReceiveCachedMarks()throws Exception{
@@ -35,8 +38,8 @@ public class AudioCachePresenceTest {
         AudioCacheStore store=store();String route=new String(new char[64]).replace("\0","a");
         String one="offline_v1_lossless_"+route+"_online:qq:one",two="offline_v1_high_"+route+"_online:qq:one";
         committed(store,one,16);committed(store,two,16);store.prefs.edit().putInt("limitGb",0).apply();
-        java.lang.reflect.Method prune=AudioCacheStore.class.getDeclaredMethod("prune",long.class);prune.setAccessible(true);prune.invoke(store,0L);
-        assertEquals(1,store.status().getInt("cached"));assertEquals(32,store.status().getLong("bytes"));assertTrue(store.isComplete(one));assertTrue(store.isComplete(two));
+        java.lang.reflect.Method prune=AudioCacheStore.class.getDeclaredMethod("prune");prune.setAccessible(true);prune.invoke(store);
+        assertEquals(1,store.status().getInt("cached"));assertEquals(2*EncryptedAudioFile.diskSize(16),store.status().getLong("bytes"));assertTrue(store.isComplete(one));assertTrue(store.isComplete(two));
         store.configure(new JSONObject().put("limitGb",1));store.awaitWrites();assertFalse(store.prefs.contains("limitGb"));assertFalse(store.status().has("limitGb"));store.clear();
     }
     @Test public void accumulatedUsageBeyondEightGiBDoesNotRejectNewAudio()throws Exception{

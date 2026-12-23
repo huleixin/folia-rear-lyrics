@@ -14,6 +14,7 @@ import { DIORAMA_HERO_DISTANCE, type DioramaMotionParams } from './cameraPath';
 import { resolveGlobal, type SequencerState, totalGlobalLines } from './dioramaSequencer';
 import { buildDioramaFontSpec } from './dioramaTextRaster';
 import { DioramaParticleField } from './DioramaParticleField';
+import type { StageMusicDrawing } from '../stageMusicSignal';
 import { DIORAMA_MOTE_WINDOW_LINES, resolveDioramaMoteCircumference, resolveDioramaMoteRadial } from './dioramaMoteField';
 import {
     COLOR_DAMP_RATE,
@@ -69,6 +70,8 @@ import { DioramaActiveUnitPlanes } from './DioramaActiveUnitPlanes';
 // 结构推导在 dioramaSceneLayout（纯函数），邻行栅格缓存在 dioramaLineRasterCache，每帧的写入在
 // dioramaSceneFrame，当前行逐单元平面在 DioramaActiveUnitPlanes；这里只做 React 装配与 useFrame 调度。
 interface DioramaSceneProps {
+    stageMusicDrawing?: StageMusicDrawing;
+    musicFrozen: boolean;
     rearSubtitleHeight?: number;
     theme: Theme;
     // The continuous-tunnel sequencer + the sticky GLOBAL line index. The scene resolves each global
@@ -124,6 +127,8 @@ interface DioramaSceneProps {
 }
 
 const DioramaScene: React.FC<DioramaSceneProps> = ({
+    stageMusicDrawing,
+    musicFrozen,
     theme,
     sequencer,
     globalIndex,
@@ -585,6 +590,8 @@ const DioramaScene: React.FC<DioramaSceneProps> = ({
 
             {(geometryMode === 'corridor' ? corridorSpans.length > 0 : particleClusters.length > 0) && (
                 <DioramaParticleField
+                    stageMusicDrawing={stageMusicDrawing}
+                    musicFrozen={musicFrozen}
                     mode={geometryMode}
                     clusters={particleClusters}
                     corridorSpans={corridorSpans}

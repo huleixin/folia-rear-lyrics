@@ -38,15 +38,27 @@ it('keeps an empty queue accessible, releases the recovery hold, and revalidates
         act(()=>usePlaybackStore.setState({transitionDisplay:{song,coverUrl:'cached'} as NonNullable<ReturnType<typeof usePlaybackStore.getState>['transitionDisplay']>}));
         expect(frame()[3]).toMatchObject({trackKey:'',disabled:true});
         expect(frame()[4].openStage()).toBe(false);
+        expect(host.querySelector('.ml-mini')?.getAttribute('data-empty')).toBe('true');
+        act(()=>usePlaybackStore.setState({currentSong:{name:'placeholder'} as SongResult}));
+        expect(frame()[3].trackKey).toBe('');
         await act(async()=>{button('track').click();button('toggle').click();button('queue').click();});
         expect(mini.queue).toHaveBeenCalledTimes(1);
         expect(show).not.toHaveBeenCalled();expect(toggle).not.toHaveBeenCalled();
         act(()=>usePlaybackStore.setState({currentSong:song,transitionDisplay:null}));
         const valid=frame()[4];
+        const node=host.querySelector('.ml-mini');
+        expect(node?.hasAttribute('data-empty')).toBe(false);
+        act(()=>usePlaybackStore.setState({playQueue:[]}));
+        expect(frame()[3].trackKey).toBe('online:netease:44');
         expect(frame()[3].disabled).toBe(false);
         act(()=>{button('track').click();button('toggle').click()});
         act(()=>usePlaybackStore.setState({currentSong:{...song,id:45}}));
+        expect(host.querySelector('.ml-mini')).toBe(node);
+        expect(frame()[3].trackKey).toBe('online:netease:45');
         expect(valid.openStage()).toBe(false);valid.toggle();
+        act(()=>usePlaybackStore.setState({currentSong:null}));
+        expect(node?.getAttribute('data-empty')).toBe('true');
+        expect(frame()[3].trackKey).toBe('');
         expect(show).toHaveBeenCalledTimes(1);expect(toggle).toHaveBeenCalledTimes(1);
     } finally {act(()=>root.unmount());}
 });

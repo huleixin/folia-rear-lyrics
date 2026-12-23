@@ -63,6 +63,8 @@ export interface FlashPlan {
 }
 
 export interface BurstPlan {
+    originX: number;
+    originY: number;
     at: number;
     /** 最后一颗星熄灭的时刻（≤ at + duration）。 */
     end: number;
@@ -521,7 +523,7 @@ export const planBurst = (event: BurstEvent, palette: HanabiPalette, env: BurstE
     let end = at;
     for (const star of stars) end = Math.max(end, star.start + star.life);
     for (const item of flashes) end = Math.max(end, item.at + item.life);
-    return { at, end, stars, flashes };
+    return { at, end, stars, flashes, originX: event.x, originY: event.y };
 };
 
 // ─── 闭式求值 ───────────────────────────────────────────────────────────
@@ -636,7 +638,7 @@ export const burstDemand = (plans: readonly BurstPlan[], time: number) => {
 };
 
 /** 画出 time 时刻的所有星与闪光。超出 budget 时按 rank 等比例抽稀每一朵。返回用掉的精灵数。 */
-export const drawBursts = (plans: readonly BurstPlan[], time: number, budget: number, emit: SparkEmit) => {
+export const drawBursts = (plans: readonly BurstPlan[], time: number, budget: number, emit: SparkEmit, radius = 1, tail = 1) => {
     const demand = burstDemand(plans, time);
     if (demand.stars + demand.flashes === 0 || budget <= 0) return 0;
     const keep = demand.stars + demand.flashes <= budget
@@ -670,16 +672,20 @@ export const drawBursts = (plans: readonly BurstPlan[], time: number, budget: nu
             const base = starBase(star, tau);
             if (base <= 0) continue;
             const head = starPosition(star, tau, scratchA);
-            const hx = head.x;
-            const hy = head.y;
+            const hx = radius === 1 ? head.x : plan.originX + (head.x - plan.originX) * radius;
+            const hy = radius === 1 ? head.y : plan.originY + (head.y - plan.originY) * radius;
             const size = starSize(star, tau);
             if (star.segments > 0) {
-                const step = star.trail / star.segments;
+                const step = (star.trail / star.segments) * tail;
                 let prevX = hx;
                 let prevY = hy;
                 for (let j = 1; j <= star.segments; j += 1) {
                     const back = Math.max(0, tau - step * j);
                     const old = starPosition(star, back, scratchB);
+                    if (radius !== 1) {
+                        old.x = plan.originX + (old.x - plan.originX) * radius;
+                        old.y = plan.originY + (old.y - plan.originY) * radius;
+                    }
                     const fade = (1 - (j - 1) / star.segments) ** 1.3;
                     const thickness = Math.max(1.2, size * 0.75 * (1 - 0.45 * (j / star.segments)));
                     scratchA.x = prevX;

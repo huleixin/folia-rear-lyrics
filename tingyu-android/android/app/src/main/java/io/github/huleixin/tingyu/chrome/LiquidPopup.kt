@@ -1,8 +1,10 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -28,6 +30,8 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/LiquidPopup.kt
+// Motion timing follows Miuix GlassMotion.popupEnter/popupExit and fadeIn/fadeOut
+// (Apache-2.0, compose-miuix-ui/miuix @ 5acd6ec). Scale geometry stays TingYu's .92/.96.
 /** Keep the focusable native window alive until its exit completes; reopening reverses it. */
 @Composable internal fun LiquidPopup(
     visible: Boolean,
@@ -50,10 +54,20 @@ import androidx.compose.ui.window.PopupProperties
         Popup(popupPositionProvider = placement, onDismissRequest = onDismissRequest,
             properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
             AnimatedVisibility(visibleState = visibility,
-                enter = if (reduced) EnterTransition.None else fadeIn(tween(140)) +
-                    scaleIn(spring(dampingRatio = TingYuMotion.PanelDamping, stiffness = TingYuMotion.PanelStiffness), initialScale = .92f, transformOrigin = TransformOrigin(.5f, 0f)),
-                exit = if (reduced) ExitTransition.None else fadeOut(tween(TingYuMotion.PopupExitMs)) +
-                    scaleOut(tween(TingYuMotion.PopupExitMs), targetScale = .96f, transformOrigin = TransformOrigin(.5f, 0f))) {
+                enter = if (reduced) EnterTransition.None else fadeIn(
+                    tween(TingYuMotion.MiuixPopupFadeInMs, easing = LinearEasing),
+                ) + scaleIn(
+                    TingYuMotion.MiuixPopupEnterSpring,
+                    initialScale = .92f,
+                    transformOrigin = TransformOrigin(.5f, 0f),
+                ),
+                exit = if (reduced) ExitTransition.None else fadeOut(
+                    tween(TingYuMotion.MiuixPopupFadeOutMs, easing = LinearEasing),
+                ) + scaleOut(
+                    TingYuMotion.MiuixPopupExitSpring,
+                    targetScale = .96f,
+                    transformOrigin = TransformOrigin(.5f, 0f),
+                )) {
                 content()
             }
         }

@@ -159,7 +159,7 @@ export function PlaybackPreferences({scopes,onClose}:Props) {
         group(b,scopes.find(v=>output.includes(v))!,t('options.audioOutputSettings'));
         if(has('audioOutputSettings')||has('usbAudioOutput')) b.action('usbAudioOutput','USB 音频输出（USB 独占 / Bit-Perfect）',
             ()=>{void chromeNative.openUsbAudioSettings().catch(()=>{});},
-            {hint:'配置 USB DAC 独占驱动、Bit-Perfect 原始直通、UAC 硬件音量与 Hi-Fi Pro 权益'});
+            {hint:'配置 USB DAC 独占驱动、Bit-Perfect 原始直通、UAC 硬件音量与输出策略'});
         if(!has('usbAudioOutput')||has('audioOutputSettings')||has('playbackFade'))
             b.toggle('playbackFade',t('options.playbackFade'),values.fade,audio.handleTogglePlaybackFade,{hint:t('options.playbackFadeDesc')});
         if(window.electron?.requestTranscodeFallback)b.toggle('transcode',t('options.transcodeFallback'),values.transcode,

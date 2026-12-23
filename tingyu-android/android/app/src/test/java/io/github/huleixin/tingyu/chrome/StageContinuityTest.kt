@@ -3,6 +3,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StageContinuityTest {
+    @Test fun webStageSettingsCannotRevealTheCoverWhenShellRouteChanges() {
+        val live = object : androidx.compose.runtime.State<Float> { override val value = .2f }
+        assertSame(live, settingsDetourContinuity(false, true, live))
+        assertNull(settingsDetourContinuity(false, false, live))
+        for (detour in listOf(true, false, true)) {
+            val coverage = settingsDetourContinuity(true, detour, live)
+            assertNotNull(coverage)
+            assertEquals(0f, sourceInk(coverage!!.value), 0f)
+        }
+    }
     @Test fun directEntryAndInterruptedBackHaveOnlyOneHandoff() {
         for (peak in listOf(.05f, .14f, .55f, .86f, 1f)) {
             var last = 0f

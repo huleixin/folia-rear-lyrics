@@ -385,7 +385,19 @@ export class NebbiaRuntime {
         const field = this.condensation ? this.condensation.instances(frozen ? 0 : dt, t.dew, t.dewSize)
             : this.snow ? this.snow.instances(this.fieldInst) : this.motion.fieldInstances(this.fieldInst, t.busSpeed);
         const u = nebbiaFrameUniforms(t, this.motion.shake(), this.spot, this.W, this.H, this.clock.time, aqua, Boolean(this.readingArea));
+        const drawing = this.input.stageMusicDrawing;
+        const music = drawing?.read(frozen || !t.bandMotion);
+        const mistBase = u.mist, glintBase = u.dewGlint;
+        if (music) {
+            if (u.mist > 0 && u.mist < 1) u.mist += (1 - u.mist) * (.70 * music.mid + .22 * music.low) * music.budget;
+            if (this.condensation && u.dewGlint > 0 && u.dewGlint < 2) {
+                u.dewGlint += (2 - u.dewGlint) * (.56 * music.high + .18 * music.transient) * music.budget;
+            }
+        }
         this.gl.render(this.mask.ctx, this.mask.breath.active ? this.mask.breath : null, this.motion.drops, field, u, this.condensation?.changed ?? this.snow?.changed ?? true);
+        if (music && (u.mist !== mistBase || u.dewGlint !== glintBase)) {
+            drawing!.applied('nebbia', { existingMist: u.mist, existingDewGlint: u.dewGlint });
+        }
         if (this.snow) this.gl.drawFlakes(...this.snow.flakeInstances(this.mask.ice ?? []), u.glassShift);
         if (this.fireflies) this.gl.drawFireflies(...this.fireflies.step(frozen ? 0 : dt));
         if (!this.firstDrawn) { this.firstDrawn = true; this.input.onFirstFrame(); }

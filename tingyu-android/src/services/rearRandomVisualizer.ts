@@ -1,4 +1,5 @@
 import type { ObsBrowserSourceConfig } from '../types/obsBrowserSource';
+import { isBuiltinVisualizerMode } from '../types/visualizerModes';
 import { normalizeRandomVisualizerModes, pickSongVisualizerMode, type SongVisualizerPolicy } from '../utils/randomVisualizerModes';
 
 // src/services/rearRandomVisualizer.ts
@@ -7,7 +8,8 @@ export function normalizeRearRandomPolicy(value: SongVisualizerPolicy | undefine
     if (!value) return undefined;
     return { enabled: value.enabled === true, modes: normalizeRandomVisualizerModes(value.modes),
         seed: typeof value.seed === 'string' ? value.seed.slice(0, 160) : 'rear',
-        initialSongKey: typeof value.initialSongKey === 'string' ? value.initialSongKey : '' };
+        initialSongKey: typeof value.initialSongKey === 'string' ? value.initialSongKey : '',
+        ...(value.workshopDefaultAll===true?{workshopDefaultAll:true}:{}) };
 }
 
 export function resolveRearRandomVisualizer(config: ObsBrowserSourceConfig): ObsBrowserSourceConfig {
@@ -15,7 +17,7 @@ export function resolveRearRandomVisualizer(config: ObsBrowserSourceConfig): Obs
     if (!policy?.enabled || !config.hasTrack || !key || key === policy.initialSongKey) return config;
     // Native state already picked once for this song. Both rear documents must use that receipt.
     if (config.randomVisualizerSongKey === key && config.randomVisualizerSelectedMode
-        && policy.modes.includes(config.randomVisualizerSelectedMode))
+        && isBuiltinVisualizerMode(config.randomVisualizerSelectedMode))
         return config.visualizerMode === config.randomVisualizerSelectedMode ? config : { ...config, visualizerMode: config.randomVisualizerSelectedMode };
     const mode = pickSongVisualizerMode(policy.modes, key, policy.seed);
     return mode === config.visualizerMode ? config : { ...config, visualizerMode: mode };

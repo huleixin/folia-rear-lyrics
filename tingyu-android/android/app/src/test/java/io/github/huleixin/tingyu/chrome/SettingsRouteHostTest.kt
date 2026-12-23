@@ -214,14 +214,15 @@ class SettingsRouteHostTest {
             assertTrue("Settled settings title must sit cleanly in top bar ($settledSettingsLeft)",settledSettingsLeft in 40f..120f)
             assertEquals(0,ui.onAllNodesWithText("MiniPlayerTrack").fetchSemanticsNodes().size)
 
-            // 2. 从推荐设置返回推荐首页：按帧推进（Compose Transition 首帧触发重组、第二帧设定 t0，故 48ms/80ms/112ms 为真实动画前几帧）
+            // 2. 从推荐设置返回推荐首页：按帧推进（Compose Transition 首帧触发重组、第二帧设定 t0，故 48ms 是真实动画第一帧）
             ui.mainClock.autoAdvance=false
             val settledBackLeft=ui.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot.left
             ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
             ui.mainClock.advanceTimeBy(48);ui.waitForIdle()
             val earlyBackLeft=ui.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot.left
             val earlyShift=earlyBackLeft-settledBackLeft
-            assertTrue("Settings exit should immediately slide smoothly past 28dp by 48ms (shift=$earlyShift)",earlyShift>40f && earlyBackLeft<385f)
+            // 500ms NavSettleEasing 的第一帧是缓起，不允许瞬间跳 28dp；但必须已经开始移动。
+            assertTrue("Settings exit must start moving on its first frame (shift=$earlyShift)",earlyShift>4f && earlyBackLeft<385f)
             // 退出第 48ms 起底栏与迷你条节点都已随首页就位（不延迟挂载、也不竖直弹跳）
             val navEarlyNodes=ui.onAllNodesWithText("资料库").fetchSemanticsNodes()
             val miniEarlyNodes=ui.onAllNodesWithText("MiniPlayerTrack").fetchSemanticsNodes()
@@ -251,7 +252,7 @@ class SettingsRouteHostTest {
             val midBackLeft=ui.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot.left
             val midShift=midBackLeft-settledBackLeft
             assertTrue("Exiting settings page must keep progressing smoothly across screen (shift=$midShift, early=$earlyShift)",
-                midShift>earlyShift+40f && midShift>150f && midBackLeft<393f)
+                midShift>earlyShift+40f && midShift>40f && midBackLeft<393f)
             // 底部导航与迷你播放器按滑出设置页的左边缘做视口跟随裁切，并在原稳态高度就位（不再出现提前跳入或结束后突然闪烁）
             val navMidNodes=ui.onAllNodesWithText("资料库").fetchSemanticsNodes()
             val miniMidNodes=ui.onAllNodesWithText("MiniPlayerTrack").fetchSemanticsNodes()
@@ -268,7 +269,7 @@ class SettingsRouteHostTest {
             }
 
             ui.mainClock.autoAdvance=true
-            ui.mainClock.advanceTimeBy(260);ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(600);ui.waitForIdle()
             ui.onNodeWithText("推荐设置").assertDoesNotExist()
             ui.onNodeWithText("MiniPlayerTrack").assertIsDisplayed()
             assertEquals(settledHomeLeft,ui.onNodeWithText("推荐内容块").fetchSemanticsNode().boundsInRoot.left,1f)
@@ -292,9 +293,9 @@ class SettingsRouteHostTest {
             ui.mainClock.advanceTimeBy(80);ui.waitForIdle()
             val searchMidBackLeft=ui.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot.left
             assertTrue("Search settings exit must also slide full-width continuously (shift=${searchMidBackLeft-searchSettledBackLeft})",
-                searchMidBackLeft-searchSettledBackLeft>150f && searchMidBackLeft<393f)
+                searchMidBackLeft-searchSettledBackLeft>40f && searchMidBackLeft<393f)
             ui.mainClock.autoAdvance=true
-            ui.mainClock.advanceTimeBy(300);ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(600);ui.waitForIdle()
             ui.onNodeWithText("搜索设置").assertDoesNotExist()
             ui.onNodeWithText("搜索首页内容").assertIsDisplayed()
         } finally { ui.runOnUiThread { host.destroy();web.destroy() } }

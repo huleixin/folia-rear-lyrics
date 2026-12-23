@@ -4,6 +4,7 @@ import type { Line } from '../../../types';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import type { VisualizerSharedProps } from '../definition';
 import { useVisualizerRuntime } from '../runtime';
+import { useStageSceneReadiness } from '../StageSceneHandoff';
 import { useVisualizerSongCommit } from '../songHandover';
 import { resolveSubtitleFontSizes } from '../subtitleFontSizes';
 import VisualizerShell from '../VisualizerShell';
@@ -34,6 +35,9 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
         isDaylight = false, nebbiaTuning = DEFAULT_NEBBIA_TUNING,
     } = props;
     const { t } = useTranslation();
+    const paint = useStageSceneReadiness();
+    const paintRef = useRef(paint);
+    paintRef.current = paint;
     const hostRef = useRef<HTMLDivElement>(null);
     const runtimeRef = useRef<NebbiaRuntime | null>(null);
     const [failed, setFailed] = useState(false);
@@ -83,8 +87,9 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
                 currentTime,
                 vocal: audioBands.vocal,
                 audioBands,
-                onFirstFrame: () => { setDrawn(true); },
-                onFailed: () => { setFailed(true); setDrawn(true); },
+                stageMusicDrawing: props.stageMusicDrawing,
+                onFirstFrame: () => { setDrawn(true); paintRef.current?.painted(); },
+                onFailed: () => { setFailed(true); setDrawn(true); paintRef.current?.failed(); },
                 onRestored: () => setGeneration(value => value + 1),
             }, l.theme, l.tuning, l.renderScale);
             runtime.setFontScale(l.lyricsFontScale);
@@ -95,6 +100,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
             runtime.setSong(l.song);
         } catch (error) {
             console.warn('[Nebbia] runtime failed to start', error);
+            paintRef.current?.failed();
             setFailed(true);
             setDrawn(true);
 
@@ -107,7 +113,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
             runtimeRef.current = null;
             runtime.destroy();
         };
-    }, [audioBands, currentTime, generation, glass, scene, seeThrough]);
+    }, [audioBands, currentTime, generation, glass, scene, seeThrough, props.stageMusicDrawing]);
 
     useEffect(() => { runtimeRef.current?.setSong(song); }, [song]);
     useEffect(() => { runtimeRef.current?.setTuning(nebbiaTuning); }, [nebbiaTuning]);

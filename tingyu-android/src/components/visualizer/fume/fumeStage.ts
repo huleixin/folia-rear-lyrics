@@ -31,6 +31,8 @@ export interface FumeStageDriver {
     currentTime: MotionValue<number>;
     audioPower: MotionValue<number>;
     audioBands: AudioBands;
+    geometryLinkageEnabled?: boolean;
+    stageMusicDrawing?: import('../stageMusicSignal').StageMusicDrawing;
     /** Owned by the component, so a stage re-run keeps the shot. */
     cameraState: FumeCameraState;
     getLineIndex: () => number;

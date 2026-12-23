@@ -45,7 +45,7 @@ const song = (id: number): SongResult => ({ id: String(id), name: `Song ${id}`, 
 describe('playlist header preserves truthful metadata and existing actions', () => {
     it('uses provided artwork, creator and description without invented statistics', () => {
         act(() => root.render(h(MobilePlaylistHeader, {
-            collection, name: collection.name, count: 397, actions: actions(), canSubscribe: false, subscribeEnabled: false, subscribed: false, onSubscribe: vi.fn(),
+            collection, name: collection.name, count: 397, actions: actions(), scope: actions().capabilities.scope,
             detail: { ...collection, creator: { id: 'owner', nickname: '真实创建者', avatarUrl: '/owner.jpg' }, description: '真实简介' },
         })));
         expect(host.querySelector('h1')?.textContent).toBe(collection.name);
@@ -57,13 +57,13 @@ describe('playlist header preserves truthful metadata and existing actions', () 
     });
     it('delegates play, enqueue and subscribe without introducing a second queue', () => {
         const handlers = actions(), save = vi.fn();
-        act(() => root.render(h(MobilePlaylistHeader, { collection, name: collection.name, count: 397, actions: handlers, canSubscribe: true, subscribeEnabled: true, subscribed: false, onSubscribe: save })));
+        act(() => root.render(h(MobilePlaylistHeader, { collection, name: collection.name, count: 397, actions: handlers, scope: handlers.capabilities.scope, subscription: { enabled: true, selected: false, toggle: save } })));
         act(() => { host.querySelector<HTMLButtonElement>('.ml-playlist-play')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.shufflePlay"]')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.enqueue"]')!.click(); host.querySelector<HTMLButtonElement>('[aria-label="mobileLibrary.save"]')!.click(); });
         expect(handlers.playScope).toHaveBeenCalledOnce(); expect(handlers.shuffleScope).toHaveBeenCalledOnce(); expect(handlers.enqueueScope).toHaveBeenCalledOnce(); expect(save).toHaveBeenCalledOnce();
     });
     it('keeps unavailable actions disabled, omits unsupported controls and blank descriptions', () => {
         const handlers = actions(); handlers.capabilities.scope.enabled = false;
-        act(() => root.render(h(MobilePlaylistHeader, { collection, name: collection.name, count: 0, actions: handlers, canSubscribe: false, subscribeEnabled: false, subscribed: false, onSubscribe: vi.fn() })));
+        act(() => root.render(h(MobilePlaylistHeader, { collection, name: collection.name, count: 0, actions: handlers, scope: handlers.capabilities.scope })));
         expect(host.querySelector('.ml-playlist-description')).toBeNull();
         expect(host.querySelector('.ml-playlist-creator')?.textContent).toBe('QQ音乐');
         expect(host.querySelectorAll('.ml-playlist-auxiliary button')).toHaveLength(2);
@@ -72,7 +72,8 @@ describe('playlist header preserves truthful metadata and existing actions', () 
     });
     it('uses a native expandable description and renders untrusted text as text', () => {
         const description = '<img src=x onerror=alert(1)>\n' + '很长的真实描述。'.repeat(20);
-        act(() => root.render(h(MobilePlaylistHeader, { collection: { ...collection, description }, name: collection.name, count: 397, actions: actions(), canSubscribe: false, subscribeEnabled: false, subscribed: false, onSubscribe: vi.fn() })));
+        const handlers = actions();
+        act(() => root.render(h(MobilePlaylistHeader, { collection: { ...collection, description }, name: collection.name, count: 397, actions: handlers, scope: handlers.capabilities.scope })));
         expect(host.querySelector('details summary')?.textContent).toBe(description);
         expect(host.querySelector('details img')).toBeNull();
     });

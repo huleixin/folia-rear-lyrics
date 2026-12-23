@@ -10,6 +10,14 @@ import org.junit.Test
 // 取色移植的回归：色相绕行、直方图过滤、五个颜色的区间、逐字高亮色的对比度守卫。
 class MinimalPaletteTest {
 
+    @Test fun backgroundAdvanceDoesNotBorrowThePreviousTracksPalette() {
+        val previous = buildMinimalPalette(null, light = false)
+        val current = buildMinimalPalette(null, light = true)
+        assertNull(identityMatchedPalette("new", "old", previous, "old", previous))
+        assertEquals(current, identityMatchedPalette("new", "new", current, "old", previous))
+        assertEquals(current, identityMatchedPalette("new", "old", previous, "new", current))
+    }
+
     @Test fun hueBlendTakesTheShortWayAround() {
         // 350° → 10° 走 +20°（经过 0°），不是 -340°
         assertEquals(0f, blendHue(350f, 10f, 0.5f), 0.001f)

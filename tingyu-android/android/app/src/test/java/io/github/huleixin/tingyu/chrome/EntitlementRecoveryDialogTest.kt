@@ -16,7 +16,8 @@ import org.robolectric.annotation.Config
 /** The real unbind dialog works under Robolectric. Recover input/IME interactions live in
  * EntitlementRecoveryDialogDeviceTest because this harness cannot idle its password dialog mount. */
 class EntitlementRecoveryDialogTest {
-    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    private val ui = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val rules = releaseComposeHost(ui)
 
     @Test fun unbindRequiresAcknowledgedSavedCode() {
         var copied = 0

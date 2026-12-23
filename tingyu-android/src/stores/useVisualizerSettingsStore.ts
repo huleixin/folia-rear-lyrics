@@ -38,6 +38,8 @@ import { LUMIERE_TUNING_STORAGE_KEY, VISUALIZER_OPACITY_STORAGE_KEY, clampCladda
 import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
 import { useVisualizerAssetStore } from './useVisualizerAssetStore';
 import { normalizeLumiereTuning } from '../utils/lumiereTuning';
+import { clearWorkshopStage } from '../services/stageWorkshopBridge';
+import { noteManualSmartStageSelection } from '../services/smartStageRuntime';
 
 export type VisualizerSettingsState = {
     stageRenderSettings: StageRenderSettings;
@@ -98,8 +100,8 @@ export type VisualizerSettingsState = {
     handleSetUrlBackgroundSelectedId: (id: string | null) => void;
     handleSetUrlBackgroundList: (items: UrlBackgroundItem[]) => void;
     handleSetVisualizerFrameRate: (frameRate: VisualizerFrameRate) => void;
-    handleSetVisualizerMode: (mode: VisualizerMode, options?: { notify?: boolean }) => void;
-    handleToggleRandomVisualizerModePerSong: (enable: boolean) => void;
+    handleSetVisualizerMode: (mode: VisualizerMode, options?: { notify?: boolean; manual?: boolean }) => void;
+    handleToggleRandomVisualizerModePerSong: (enable: boolean, options?: { notify?: boolean }) => void;
     handleToggleGlowBlurQuantize: (enable: boolean) => void;
     handleSetClassicTuning: (patch: Partial<ClassicTuning>) => void;
     handleResetClassicTuning: () => void;
@@ -366,6 +368,10 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
             localStorage.setItem('visualizer_mode', mode);
         }
         set({ visualizerMode: mode });
+        if (options?.manual || options?.notify !== false) {
+            void clearWorkshopStage('front');
+            noteManualSmartStageSelection(mode);
+        }
         if (options?.notify !== false) {
             setStatusMessage({
                 type: 'info',
@@ -375,9 +381,12 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
             });
         }
     },
-    handleToggleRandomVisualizerModePerSong: (enable) => {
+    handleToggleRandomVisualizerModePerSong: (enable, options) => {
+        if (enable !== get().randomVisualizerModePerSong) void clearWorkshopStage('front');
         setStoredBoolean('random_visualizer_mode_per_song', enable);
         set({ randomVisualizerModePerSong: enable });
+        if (options?.notify === false) return;
+        noteManualSmartStageSelection(null);
         setStatusMessage({
             type: 'info',
             text: i18n.t(`status.randomVisualizerModePerSong${enable ? 'On' : 'Off'}`),
@@ -1105,6 +1114,6 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
 });
 
 // Module-level handle for the assembly layer; an action needs no subscription.
-export const handleSetVisualizerMode = (mode: VisualizerMode, options?: { notify?: boolean }) => (
+export const handleSetVisualizerMode = (mode: VisualizerMode, options?: { notify?: boolean; manual?: boolean }) => (
     useVisualizerSettingsStore.getState().handleSetVisualizerMode(mode, options)
 );

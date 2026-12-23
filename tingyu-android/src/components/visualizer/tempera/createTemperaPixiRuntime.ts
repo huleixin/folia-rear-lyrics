@@ -1,5 +1,5 @@
 import { getStageAntialias } from '../../../utils/stageQualityRuntime';
-import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
+import { resolveSceneResolution } from '../../../utils/stageRenderBudget';
 import type { RearRect } from '../../../utils/rearCameraSafeArea';
 import { resolveSonnetRearReadingArea } from '../sonnet/sonnetRearReadingArea';
 import { getRearSafeInset, resolveVisualizerDimension } from '../../../utils/visualizerSurface';
@@ -10,7 +10,6 @@ import {
     setPixiDisplayTreeVisibility,
     unloadPixiDisplayTree,
 } from '../pixiDisplayResources';
-import { snapResolutionToTexturePool } from '../pixiTextureBudget';
 import type { TemperaProgram } from './types';
 import { findTemperaParagraphIndexAtTime } from './temperaProgram';
 import {
@@ -80,6 +79,7 @@ export interface TemperaRuntimeOptions {
     /** Stored files for the user's placed images, keyed by placement id. */
     imageBlobs?: Map<string, Blob>;
     paused: boolean;
+    readStageMusic?: () => import('../stageMusicSignal').StageMusicDrawing | undefined;
     songTitle?: string | null;
     songArtist?: string | null;
     songAlbum?: string | null;
@@ -154,7 +154,7 @@ export class TemperaPixiRuntime {
         const app = new pixi.Application();
         const width = resolveVisualizerDimension(options.host.clientWidth, 320);
         const height = resolveVisualizerDimension(options.host.clientHeight, 240);
-        const resolution = snapResolutionToTexturePool(width, height, resolveStageRenderRatio(options.tuning.textureResolution, options.tuning.textureResolution, 'tempera'));
+        const resolution = resolveSceneResolution(width, height, options.tuning.textureResolution, 'tempera');
         await app.init({
             width,
             height,
@@ -213,7 +213,7 @@ export class TemperaPixiRuntime {
     private resolveRenderResolution(tuning: TemperaTuning) {
         const width = this.lastWidth || resolveVisualizerDimension(this.options.host.clientWidth, 320);
         const height = this.lastHeight || resolveVisualizerDimension(this.options.host.clientHeight, 240);
-        return snapResolutionToTexturePool(width, height, resolveStageRenderRatio(tuning.textureResolution, tuning.textureResolution, 'tempera'));
+        return resolveSceneResolution(width, height, tuning.textureResolution, 'tempera');
     }
 
     /** Resize only the backing target; preserve lyric program and GPU scene caches. */
@@ -426,6 +426,10 @@ export class TemperaPixiRuntime {
             finalParagraph?.endTime ?? Number.POSITIVE_INFINITY,
         );
         const hasCredits = this.creditsLayer.hasPoster;
+        const musicDrawing = this.options.readStageMusic?.();
+        const music = musicDrawing?.read(this.options.paused || this.options.staticMode);
+        const massPulse = music ? music.mix * music.budget * (.16 * music.low + .085 * music.transient) : 0;
+        let blockFloat = 0;
         let wipeDrawn = false;
         let bounds: RearRect | null = null;
         const safe = this.rearSafe ? { ...this.rearSafe, height: Math.max(20, this.rearSafe.height - this.subtitleSpace) } : null;
@@ -487,7 +491,8 @@ export class TemperaPixiRuntime {
                     && resolveTemperaShotExit(shot, time) < 1;
                 setPixiDisplayTreeVisibility(shot.container, isShotActive || isHandingOff);
                 if (!shot.container.visible) return;
-                updateTemperaShot(shot, time, width, height, this.options.tuning, this.options.theme);
+                const appliedFloat = updateTemperaShot(shot, time, width, height, this.options.tuning, this.options.theme, massPulse);
+                if (isActive && isShotActive) blockFloat = appliedFloat;
             });
             scene.activeShotIndex = activeShotIndex;
 
@@ -524,6 +529,7 @@ export class TemperaPixiRuntime {
         if (import.meta.env.DEV && this.rearSafe) this.app.canvas.dataset.rearCurrentBounds = JSON.stringify({
             safe, readingArea: this.rearReadingArea, bounds, time, subtitleSpace: this.subtitleSpace,
         });
+        if (massPulse > 0 && blockFloat > 0) musicDrawing?.applied('tempera', { driftingBlockScale: blockFloat });
         if (!wipeDrawn) this.overlay.drawWipe(0, 0, width, height, '#000000');
         this.creditsLayer.applyFrame(creditsFrame, hasCredits, time, finalParagraph?.endTime, width, height);
     };

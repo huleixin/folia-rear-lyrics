@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import io.github.huleixin.tingyu.chrome.detourSource
 import io.github.huleixin.tingyu.chrome.visitCover
@@ -202,17 +203,49 @@ internal fun ImmersivePlayerHost(
                 .then(if (!window.isLandscape) Modifier.nestedScroll(scroll) else Modifier)
                 .then(if (page == MeloXNowPlayingPage.Artwork && !window.isLandscape) grabber else Modifier)) {
                 val shared = this
-                val miniSurface = ChromeGlassPresets.active().surface(LocalInterfacePalette.current.light, ChromeGlassPresets.MiniFill)
+                val island = outer?.islandHandoff == true && !preview
+                val sameCover = artwork.songKey == state.mediaId && artwork.url == state.artworkUrl
+                val cover = artwork.bitmap.takeIf { sameCover || !island }
+                val light = LocalInterfacePalette.current.light
+                // The bridge palette is the classic player's interface palette. Its base can be
+                // almost white even though the immersive renderer always uses white controls.
+                val base = if (island) {
+                    val colors = artwork.colors.takeIf { sameCover }
+                    val gradient = remember(colors, state.mediaId, state.artworkUrl) {
+                        val swatches = if (colors != null) {
+                            IslandPlayerMaterial.songField(Color(argb(hslToRgb(colors.average))))
+                        } else {
+                            val palette = buildMinimalPalette(null, false)
+                            listOf(Color(palette.fieldPrimary), Color(palette.fieldSecondary), Color(palette.base))
+                        }
+                        Brush.verticalGradient(swatches)
+                    }
+                    Modifier.background(gradient)
+                } else Modifier.background(ChromeGlassPresets.active().surface(light, ChromeGlassPresets.MiniFill))
+                // This identifier is used only by the renderer's one-frame visual store.
+                val visualKey = remember(island, state.mediaId, state.artworkUrl, cover, light) {
+                    if (island) listOf(state.mediaId, state.artworkUrl, cover?.generationId, light).joinToString("\u0000")
+                    else state.artworkUrl
+                }
                 var paletteReady by remember { mutableStateOf(false) }
-                val paletteVisibility by animateFloatAsState(if (paletteReady) 1f else 0f, tween(if (outer?.reduced == true) 0 else TingYuMotion.CoverCrossfadeMs), label = "immersive-palette-ready")
+                var latePalette by remember { mutableStateOf(false) }
+                val paletteVisibility by animateFloatAsState(if (paletteReady) 1f else 0f,
+                    tween(if (outer?.reduced == true || island && !latePalette) 0 else TingYuMotion.CoverCrossfadeMs),
+                    label = "immersive-palette-ready")
                 Box(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().background(miniSurface)) {
+                    Box(Modifier.fillMaxSize().then(base)) {
                         Box(Modifier.fillMaxSize().graphicsLayer {
                             alpha = (outer?.materialFraction() ?: 1f) * paletteVisibility
                         }.layerBackdrop(backdrop)) {
-                            MeloXFlowingLightBackdrop(state.artworkUrl, state.artworkBitmap, state.isPlaying && active,
-                                state.mediaId, Modifier.fillMaxSize(), onPaletteReady = { paletteReady = true })
+                            MeloXFlowingLightBackdrop(visualKey, cover, state.isPlaying && active,
+                                state.mediaId, Modifier.fillMaxSize(), onPaletteReady = {
+                                    if (!paletteReady) {
+                                        latePalette = (outer?.fraction() ?: 1f) > .18f
+                                        paletteReady = true
+                                    }
+                                }, islandHandoff = island, awaitingCover = island && cover == null && !(sameCover && artwork.settled))
                         }
+                        if (island) IslandTransferRow()
                         CompositionLocalProvider(LocalMeloXPlayerControlsEnabled provides
                             (active && foreground && !preview && !shellTransitioning.value)) {
                             Box(Modifier.fillMaxSize().detourSource(continuity).immersiveSceneReveal(outer)) {

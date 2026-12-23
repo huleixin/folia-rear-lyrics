@@ -1,0 +1,2963 @@
+{
+  "id": "ext:folium.moonfall",
+  "upstreamId": "moonfall",
+  "renderer": "moonfall-canvas-v1",
+  "version": "1.4.0",
+  "license": "AGPL-3.0-only",
+  "sliders": {
+    "descent": {
+      "zh": "移动速度",
+      "value": 60,
+      "min": 0,
+      "max": 140,
+      "step": 5,
+      "unit": "%"
+    },
+    "roll": {
+      "zh": "镜头旋转",
+      "value": 0,
+      "min": -8,
+      "max": 8,
+      "step": 0.5,
+      "unit": "°/秒"
+    },
+    "zoom": {
+      "zh": "镜头远近",
+      "value": 100,
+      "min": 72,
+      "max": 140,
+      "step": 2,
+      "unit": "%"
+    },
+    "tilt": {
+      "zh": "俯视偏角",
+      "value": 0,
+      "min": -14,
+      "max": 14,
+      "step": 1,
+      "unit": "°"
+    },
+    "eccentricity": {
+      "zh": "绕轴半径",
+      "value": 0,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "sweep": {
+      "zh": "绕轴速度",
+      "value": 45,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "sway": {
+      "zh": "左右摇摆",
+      "value": 0,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "bank": {
+      "zh": "侧倾起伏",
+      "value": 0,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "breath": {
+      "zh": "推拉幅度",
+      "value": 0,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "spin": {
+      "zh": "阶梯旋转",
+      "value": 4,
+      "min": -10,
+      "max": 10,
+      "step": 0.5,
+      "unit": "°/秒"
+    },
+    "rise": {
+      "zh": "阶梯起伏",
+      "value": 65,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "width": {
+      "zh": "阶梯宽度",
+      "value": 100,
+      "min": 65,
+      "max": 140,
+      "step": 5,
+      "unit": "%"
+    },
+    "speed": {
+      "zh": "波浪速度",
+      "value": 100,
+      "min": 0,
+      "max": 200,
+      "step": 5,
+      "unit": "%"
+    },
+    "strength": {
+      "zh": "波峰亮度",
+      "value": 95,
+      "min": 0,
+      "max": 160,
+      "step": 5,
+      "unit": "%"
+    },
+    "breadth": {
+      "zh": "光带宽度",
+      "value": 95,
+      "min": 25,
+      "max": 180,
+      "step": 5,
+      "unit": "%"
+    },
+    "spacing": {
+      "zh": "波峰间距",
+      "value": 105,
+      "min": 55,
+      "max": 180,
+      "step": 5,
+      "unit": "%"
+    },
+    "base": {
+      "zh": "阶梯底光",
+      "value": 52,
+      "min": 10,
+      "max": 100,
+      "step": 2,
+      "unit": "%"
+    },
+    "line": {
+      "zh": "金线粗细",
+      "value": 90,
+      "min": 40,
+      "max": 160,
+      "step": 5,
+      "unit": "%"
+    },
+    "threads": {
+      "zh": "交织光丝",
+      "value": 70,
+      "min": 0,
+      "max": 130,
+      "step": 5,
+      "unit": "%"
+    },
+    "runners": {
+      "zh": "沿线流光",
+      "value": 75,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "runnerSpeed": {
+      "zh": "流光速度",
+      "value": 85,
+      "min": 0,
+      "max": 180,
+      "step": 5,
+      "unit": "%"
+    },
+    "fontSize": {
+      "zh": "歌词大小",
+      "value": 100,
+      "min": 65,
+      "max": 135,
+      "step": 5,
+      "unit": "%"
+    },
+    "letterGap": {
+      "zh": "字距",
+      "value": 100,
+      "min": 0,
+      "max": 200,
+      "step": 5,
+      "unit": "%"
+    },
+    "inset": {
+      "zh": "距内沿",
+      "value": 100,
+      "min": 30,
+      "max": 170,
+      "step": 5,
+      "unit": "%"
+    },
+    "arc": {
+      "zh": "弧线跨度",
+      "value": 100,
+      "min": 65,
+      "max": 125,
+      "step": 5,
+      "unit": "%"
+    },
+    "highlight": {
+      "zh": "唱词辉光",
+      "value": 80,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "contrast": {
+      "zh": "文字衬光",
+      "value": 90,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "slide": {
+      "zh": "沿环滑行幅度",
+      "value": 100,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "entrance": {
+      "zh": "滑入时间",
+      "value": 780,
+      "min": 100,
+      "max": 1500,
+      "step": 20,
+      "unit": " ms"
+    },
+    "exit": {
+      "zh": "滑出时间",
+      "value": 840,
+      "min": 100,
+      "max": 1500,
+      "step": 20,
+      "unit": " ms"
+    },
+    "moonSize": {
+      "zh": "主月亮大小",
+      "value": 75,
+      "min": 35,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "orbitRadius": {
+      "zh": "公转半径",
+      "value": 100,
+      "min": 0,
+      "max": 140,
+      "step": 5,
+      "unit": "%"
+    },
+    "moonPhase": {
+      "zh": "初始月相",
+      "value": 125,
+      "min": 0,
+      "max": 360,
+      "step": 5,
+      "unit": "°"
+    },
+    "lunarSpeed": {
+      "zh": "月相变化速度",
+      "value": 80,
+      "min": 0,
+      "max": 200,
+      "step": 5,
+      "unit": "%"
+    },
+    "moonOrbit": {
+      "zh": "月亮公转速度",
+      "value": 45,
+      "min": 0,
+      "max": 170,
+      "step": 5,
+      "unit": "%"
+    },
+    "moonHalo": {
+      "zh": "月晕亮度",
+      "value": 75,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "smallSize": {
+      "zh": "小月相大小",
+      "value": 100,
+      "min": 45,
+      "max": 160,
+      "step": 5,
+      "unit": "%"
+    },
+    "smallSpeed": {
+      "zh": "小月相变化速度",
+      "value": 90,
+      "min": 0,
+      "max": 180,
+      "step": 5,
+      "unit": "%"
+    },
+    "stars": {
+      "zh": "星空密度",
+      "value": 75,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "dust": {
+      "zh": "星尘密度",
+      "value": 55,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    "bloom": {
+      "zh": "整体辉光",
+      "value": 80,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "sky": {
+      "zh": "背景亮度",
+      "value": 100,
+      "min": 10,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "aurora": {
+      "zh": "极光帷幕",
+      "value": 65,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "astrolabe": {
+      "zh": "星盘亮度",
+      "value": 75,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "echo": {
+      "zh": "光环强度",
+      "value": 80,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "sparks": {
+      "zh": "逐字星火",
+      "value": 75,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    },
+    "bass": {
+      "zh": "低频律动",
+      "value": 65,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "%"
+    }
+  },
+  "choices": {
+    "quality": {
+      "zh": "渲染质量",
+      "value": 1,
+      "options": [
+        "省电",
+        "均衡",
+        "精细"
+      ]
+    },
+    "camera": {
+      "zh": "镜头模式",
+      "value": 0,
+      "options": [
+        "平稳移动",
+        "固定镜头",
+        "自由运镜"
+      ]
+    },
+    "travelDirection": {
+      "zh": "移动方向",
+      "value": 0,
+      "options": [
+        "向前推进",
+        "向后拉远"
+      ]
+    },
+    "intro": {
+      "zh": "开场穿入",
+      "value": 0,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "showLyrics": {
+      "zh": "显示歌词",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "ocean": {
+      "zh": "星海光影",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "showEcho": {
+      "zh": "换句光环",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "showAstrolabe": {
+      "zh": "中心星盘",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "waveDirection": {
+      "zh": "光浪方向",
+      "value": 0,
+      "options": [
+        "向下",
+        "向上"
+      ]
+    },
+    "mainMoon": {
+      "zh": "主月亮",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "satellites": {
+      "zh": "月亮星轨",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "smallMoons": {
+      "zh": "外圈小月相",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "followCover": {
+      "zh": "配色方式",
+      "value": 1,
+      "options": [
+        "固定配色",
+        "跟随封面"
+      ]
+    },
+    "palette": {
+      "zh": "场景配色",
+      "value": 0,
+      "options": [
+        "月金",
+        "冰蓝",
+        "蔷薇",
+        "翡翠"
+      ]
+    },
+    "arcSide": {
+      "zh": "歌词沿边位置",
+      "value": 0,
+      "options": [
+        "自动选弧",
+        "上弧",
+        "下弧"
+      ]
+    },
+    "font": {
+      "zh": "备用字体",
+      "value": 1,
+      "options": [
+        "宋体",
+        "黑体",
+        "楷体"
+      ]
+    },
+    "lyricColor": {
+      "zh": "歌词颜色",
+      "value": 0,
+      "options": [
+        "月白",
+        "雾紫",
+        "珊瑚",
+        "跟随场景"
+      ]
+    },
+    "lyricWave": {
+      "zh": "唱词光浪",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "rail": {
+      "zh": "双线扶手",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "decor": {
+      "zh": "边角星盘",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    },
+    "constellation": {
+      "zh": "星座连线",
+      "value": 1,
+      "options": [
+        "关闭",
+        "开启"
+      ]
+    }
+  },
+  "tabs": [
+    {
+      "id": "camera",
+      "title": "镜头",
+      "groups": [
+        {
+          "title": "渲染质量",
+          "items": [
+            "quality"
+          ]
+        },
+        {
+          "title": "镜头模式",
+          "items": [
+            "camera"
+          ]
+        },
+        {
+          "title": "移动方向",
+          "items": [
+            "travelDirection"
+          ]
+        },
+        {
+          "title": "视角",
+          "items": [
+            "zoom",
+            "tilt"
+          ]
+        },
+        {
+          "title": "沿轴移动",
+          "items": [
+            "descent",
+            "roll"
+          ]
+        },
+        {
+          "title": "开场穿入",
+          "items": [
+            "intro"
+          ]
+        },
+        {
+          "title": "自由运镜",
+          "items": [
+            "eccentricity",
+            "sweep",
+            "sway",
+            "bank",
+            "breath"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lyrics",
+      "title": "歌词",
+      "groups": [
+        {
+          "title": "显示歌词",
+          "items": [
+            "showLyrics"
+          ]
+        },
+        {
+          "title": "歌词沿边位置",
+          "items": [
+            "arcSide"
+          ]
+        },
+        {
+          "title": "备用字体",
+          "items": [
+            "font"
+          ],
+          "hint": "优先使用 Folia 当前主题的完整字体栈；仅当宿主字体栈为空时，才使用这里选择的备用字族。"
+        },
+        {
+          "title": "歌词颜色",
+          "items": [
+            "lyricColor"
+          ],
+          "hint": "跟随封面且取到封面色时，歌词色从封面取色；固定配色或无可用封面时按这里选择的颜色。"
+        },
+        {
+          "title": "沿弧排字",
+          "items": [
+            "fontSize",
+            "letterGap",
+            "inset",
+            "arc"
+          ]
+        },
+        {
+          "title": "沿环换句",
+          "items": [
+            "slide",
+            "entrance",
+            "exit"
+          ]
+        },
+        {
+          "title": "唱词光浪",
+          "items": [
+            "lyricWave"
+          ]
+        },
+        {
+          "title": "文字光影",
+          "items": [
+            "highlight",
+            "contrast"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "steps",
+      "title": "阶梯",
+      "groups": [
+        {
+          "title": "螺旋阶梯",
+          "items": [
+            "spin",
+            "rise",
+            "width",
+            "base"
+          ]
+        },
+        {
+          "title": "光浪方向",
+          "items": [
+            "waveDirection"
+          ]
+        },
+        {
+          "title": "光浪",
+          "items": [
+            "strength",
+            "speed",
+            "breadth",
+            "spacing"
+          ]
+        },
+        {
+          "title": "双线扶手",
+          "items": [
+            "rail"
+          ]
+        },
+        {
+          "title": "线条",
+          "items": [
+            "line",
+            "threads",
+            "runners",
+            "runnerSpeed"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "moon",
+      "title": "月相",
+      "groups": [
+        {
+          "title": "主月亮",
+          "items": [
+            "mainMoon"
+          ]
+        },
+        {
+          "title": "月亮星轨",
+          "items": [
+            "satellites"
+          ]
+        },
+        {
+          "title": "主月亮光影",
+          "items": [
+            "moonSize",
+            "moonPhase",
+            "lunarSpeed",
+            "orbitRadius",
+            "moonOrbit",
+            "moonHalo"
+          ]
+        },
+        {
+          "title": "外圈小月相",
+          "items": [
+            "smallMoons"
+          ]
+        },
+        {
+          "title": "外圈月相",
+          "items": [
+            "smallSize",
+            "smallSpeed"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sky",
+      "title": "星空",
+      "groups": [
+        {
+          "title": "配色方式",
+          "items": [
+            "followCover"
+          ],
+          "hint": "星空、阶梯、月相和歌词随歌曲封面一起换色。没有可用封面时使用固定配色。"
+        },
+        {
+          "title": "场景配色",
+          "items": [
+            "palette"
+          ],
+          "hint": "点选任一色板会切回固定配色；跟随封面时色板仅作为无封面兜底。"
+        },
+        {
+          "title": "边角星盘",
+          "items": [
+            "decor"
+          ]
+        },
+        {
+          "title": "星座连线",
+          "items": [
+            "constellation"
+          ]
+        },
+        {
+          "title": "夜空与辉光",
+          "items": [
+            "stars",
+            "dust",
+            "bloom",
+            "sky"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ocean",
+      "title": "星海",
+      "groups": [
+        {
+          "title": "星海光影",
+          "items": [
+            "ocean"
+          ]
+        },
+        {
+          "title": "换句光环",
+          "items": [
+            "showEcho"
+          ]
+        },
+        {
+          "title": "中心星盘",
+          "items": [
+            "showAstrolabe"
+          ]
+        },
+        {
+          "title": "换句涟漪",
+          "items": [
+            "echo"
+          ]
+        },
+        {
+          "title": "深空星盘",
+          "items": [
+            "astrolabe"
+          ]
+        },
+        {
+          "title": "极光与律动",
+          "items": [
+            "aurora",
+            "sparks",
+            "bass"
+          ]
+        }
+      ]
+    }
+  ],
+  "defaults": {
+    "transparentBackground": false,
+    "descent": 60,
+    "roll": 0,
+    "zoom": 100,
+    "tilt": 0,
+    "eccentricity": 0,
+    "sweep": 45,
+    "sway": 0,
+    "bank": 0,
+    "breath": 0,
+    "spin": 4,
+    "rise": 65,
+    "width": 100,
+    "speed": 100,
+    "strength": 95,
+    "breadth": 95,
+    "spacing": 105,
+    "base": 52,
+    "line": 90,
+    "threads": 70,
+    "runners": 75,
+    "runnerSpeed": 85,
+    "fontSize": 100,
+    "letterGap": 100,
+    "inset": 100,
+    "arc": 100,
+    "highlight": 80,
+    "contrast": 90,
+    "slide": 100,
+    "entrance": 780,
+    "exit": 840,
+    "moonSize": 75,
+    "orbitRadius": 100,
+    "moonPhase": 125,
+    "lunarSpeed": 80,
+    "moonOrbit": 45,
+    "moonHalo": 75,
+    "smallSize": 100,
+    "smallSpeed": 90,
+    "stars": 75,
+    "dust": 55,
+    "bloom": 80,
+    "sky": 100,
+    "aurora": 65,
+    "astrolabe": 75,
+    "echo": 80,
+    "sparks": 75,
+    "bass": 65,
+    "quality": "1",
+    "camera": "0",
+    "travelDirection": "0",
+    "intro": "0",
+    "showLyrics": "1",
+    "ocean": "1",
+    "showEcho": "1",
+    "showAstrolabe": "1",
+    "waveDirection": "0",
+    "mainMoon": "1",
+    "satellites": "1",
+    "smallMoons": "1",
+    "followCover": "1",
+    "palette": "0",
+    "arcSide": "0",
+    "font": "1",
+    "lyricColor": "0",
+    "lyricWave": "1",
+    "rail": "1",
+    "decor": "1",
+    "constellation": "1"
+  },
+  "settings": [
+    {
+      "key": "transparentBackground",
+      "type": "boolean",
+      "label": {
+        "zh-CN": "透明背景",
+        "zh-TW": "透明背景",
+        "en": "Transparent background",
+        "in": "Latar belakang transparan",
+        "vi": "Nền trong suốt"
+      },
+      "group": {
+        "zh-CN": "透明背景",
+        "zh-TW": "透明背景",
+        "en": "Transparent background",
+        "in": "Latar belakang transparan",
+        "vi": "Nền trong suốt"
+      },
+      "description": {
+        "zh-CN": "打开后隐藏整屏夜空、月相、阶梯与光浪等背景，只保留歌词、沿线细光与逐字星火，让 Folia 自己的背景直接透出。",
+        "zh-TW": "開啟後隱藏整屏夜空、月相、階梯與光浪等背景，只保留歌詞、沿線細光與逐字星火，讓 Folia 自己的背景直接透出。",
+        "en": "Hides the full-screen night sky, moons, staircase and light waves, keeping only the lyric, its fine rail light and per-glyph sparks so Folia’s own background shows through.",
+        "in": "Menyembunyikan langit malam, bulan, tangga, dan gelombang cahaya layar penuh; hanya lirik, cahaya rel halus, dan percikan tiap huruf yang tersisa sehingga latar Folia sendiri terlihat.",
+        "vi": "Ẩn toàn bộ bầu trời đêm, mặt trăng, bậc thang và sóng sáng; chỉ giữ lời hát, ánh sáng ray mảnh và tia lửa từng chữ để lộ nền của chính Folia."
+      },
+      "defaultValue": false
+    },
+    {
+      "key": "quality",
+      "type": "select",
+      "label": {
+        "zh-CN": "渲染质量",
+        "zh-TW": "渲染質量",
+        "en": "Render quality",
+        "in": "Kualitas render",
+        "vi": "Chất lượng kết xuất"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "省电",
+            "zh-TW": "省電",
+            "en": "Power saver",
+            "in": "Hemat daya",
+            "vi": "Tiết kiệm năng lượng"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "均衡",
+            "zh-TW": "均衡",
+            "en": "Balanced",
+            "in": "Seimbang",
+            "vi": "Cân bằng"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh-CN": "精细",
+            "zh-TW": "精細",
+            "en": "Fine",
+            "in": "Halus",
+            "vi": "Tinh tế"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "camera",
+      "type": "select",
+      "label": {
+        "zh-CN": "镜头模式",
+        "zh-TW": "鏡頭模式",
+        "en": "Camera mode",
+        "in": "Mode kamera",
+        "vi": "Chế độ máy quay"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "平稳移动",
+            "zh-TW": "平穩移動",
+            "en": "Steady travel",
+            "in": "Gerak stabil",
+            "vi": "Di chuyển êm"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "固定镜头",
+            "zh-TW": "固定鏡頭",
+            "en": "Locked camera",
+            "in": "Kamera tetap",
+            "vi": "Máy quay cố định"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh-CN": "自由运镜",
+            "zh-TW": "自由運鏡",
+            "en": "Free camera",
+            "in": "Kamera bebas",
+            "vi": "Máy quay tự do"
+          }
+        }
+      ],
+      "defaultValue": "0",
+      "description": {
+        "zh-CN": "选择镜头运动方式；固定镜头下沿轴移动与开场穿入不生效。",
+        "zh-TW": "選擇鏡頭運動方式；固定鏡頭下沿軸移動與開場穿入不生效。",
+        "en": "Choose how the camera moves; travel along the axis and opening fly-in do not apply to a locked camera.",
+        "in": "Pilih cara kamera bergerak; gerak sepanjang sumbu dan terbang masuk pembuka tidak berlaku untuk kamera tetap.",
+        "vi": "Chọn cách máy quay di chuyển; di chuyển dọc trục và bay vào mở đầu không áp dụng khi cố định máy quay."
+      }
+    },
+    {
+      "key": "travelDirection",
+      "type": "select",
+      "label": {
+        "zh-CN": "移动方向",
+        "zh-TW": "移動方向",
+        "en": "Travel direction",
+        "in": "Arah gerak",
+        "vi": "Hướng di chuyển"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "向前推进",
+            "zh-TW": "向前推進",
+            "en": "Push forward",
+            "in": "Maju ke depan",
+            "vi": "Tiến về trước"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "向后拉远",
+            "zh-TW": "向後拉遠",
+            "en": "Pull back",
+            "in": "Mundur menjauh",
+            "vi": "Lùi ra xa"
+          }
+        }
+      ],
+      "defaultValue": "0"
+    },
+    {
+      "key": "zoom",
+      "type": "number",
+      "label": {
+        "zh-CN": "镜头远近",
+        "zh-TW": "鏡頭遠近",
+        "en": "Camera distance",
+        "in": "Jarak kamera",
+        "vi": "Khoảng cách máy quay"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 72,
+      "max": 140,
+      "step": 2,
+      "defaultValue": 100
+    },
+    {
+      "key": "tilt",
+      "type": "number",
+      "label": {
+        "zh-CN": "俯视偏角",
+        "zh-TW": "俯視偏角",
+        "en": "Downward tilt",
+        "in": "Kemiringan pandang",
+        "vi": "Góc nghiêng nhìn xuống"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": -14,
+      "max": 14,
+      "step": 1,
+      "defaultValue": 0
+    },
+    {
+      "key": "descent",
+      "type": "number",
+      "label": {
+        "zh-CN": "移动速度",
+        "zh-TW": "移動速度",
+        "en": "Travel speed",
+        "in": "Kecepatan gerak",
+        "vi": "Tốc độ di chuyển"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 0,
+      "max": 140,
+      "step": 5,
+      "defaultValue": 60
+    },
+    {
+      "key": "roll",
+      "type": "number",
+      "label": {
+        "zh-CN": "镜头旋转",
+        "zh-TW": "鏡頭旋轉",
+        "en": "Camera roll",
+        "in": "Putaran kamera",
+        "vi": "Xoay máy quay"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": -8,
+      "max": 8,
+      "step": 0.5,
+      "defaultValue": 0
+    },
+    {
+      "key": "intro",
+      "type": "select",
+      "label": {
+        "zh-CN": "开场穿入",
+        "zh-TW": "開場穿入",
+        "en": "Opening fly-in",
+        "in": "Terbang masuk pembuka",
+        "vi": "Bay vào mở đầu"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "0"
+    },
+    {
+      "key": "eccentricity",
+      "type": "number",
+      "label": {
+        "zh-CN": "绕轴半径",
+        "zh-TW": "繞軸半徑",
+        "en": "Orbit radius",
+        "in": "Radius orbit sumbu",
+        "vi": "Bán kính quanh trục"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 0
+    },
+    {
+      "key": "sweep",
+      "type": "number",
+      "label": {
+        "zh-CN": "绕轴速度",
+        "zh-TW": "繞軸速度",
+        "en": "Orbit speed",
+        "in": "Kecepatan orbit sumbu",
+        "vi": "Tốc độ quay quanh trục"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 45
+    },
+    {
+      "key": "sway",
+      "type": "number",
+      "label": {
+        "zh-CN": "左右摇摆",
+        "zh-TW": "左右搖擺",
+        "en": "Side sway",
+        "in": "Goyang kiri-kanan",
+        "vi": "Đung đưa ngang"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 0
+    },
+    {
+      "key": "bank",
+      "type": "number",
+      "label": {
+        "zh-CN": "侧倾起伏",
+        "zh-TW": "側傾起伏",
+        "en": "Roll sway",
+        "in": "Onggok bergelombang",
+        "vi": "Nghiêng lắc lư"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 0
+    },
+    {
+      "key": "breath",
+      "type": "number",
+      "label": {
+        "zh-CN": "推拉幅度",
+        "zh-TW": "推拉幅度",
+        "en": "Dolly breathing",
+        "in": "Napas dolly",
+        "vi": "Đẩy kéo nhịp thở"
+      },
+      "group": {
+        "zh-CN": "镜头",
+        "zh-TW": "鏡頭",
+        "en": "Camera",
+        "in": "Kamera",
+        "vi": "Máy quay"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 0
+    },
+    {
+      "key": "showLyrics",
+      "type": "select",
+      "label": {
+        "zh-CN": "显示歌词",
+        "zh-TW": "顯示歌詞",
+        "en": "Show lyrics",
+        "in": "Tampilkan lirik",
+        "vi": "Hiện lời hát"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "arcSide",
+      "type": "select",
+      "label": {
+        "zh-CN": "歌词沿边位置",
+        "zh-TW": "歌詞沿邊位置",
+        "en": "Lyric arc side",
+        "in": "Sisi busur lirik",
+        "vi": "Vị trí cung lời hát"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "自动选弧",
+            "zh-TW": "自動選弧",
+            "en": "Auto arc",
+            "in": "Busur otomatis",
+            "vi": "Cung tự động"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "上弧",
+            "zh-TW": "上弧",
+            "en": "Upper arc",
+            "in": "Busur atas",
+            "vi": "Cung trên"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh-CN": "下弧",
+            "zh-TW": "下弧",
+            "en": "Lower arc",
+            "in": "Busur bawah",
+            "vi": "Cung dưới"
+          }
+        }
+      ],
+      "defaultValue": "0"
+    },
+    {
+      "key": "font",
+      "type": "select",
+      "label": {
+        "zh-CN": "备用字体",
+        "zh-TW": "備用字體",
+        "en": "Fallback typeface",
+        "in": "Huruf cadangan",
+        "vi": "Kiểu chữ dự phòng"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "宋体",
+            "zh-TW": "宋體",
+            "en": "Songti serif",
+            "in": "Songti (serif)",
+            "vi": "Tống thể (chân)"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "黑体",
+            "zh-TW": "黑體",
+            "en": "Heiti sans",
+            "in": "Heiti (sans)",
+            "vi": "Hắc thể (không chân)"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh-CN": "楷体",
+            "zh-TW": "楷體",
+            "en": "Kaiti script",
+            "in": "Kaiti (skrip)",
+            "vi": "Khải thể (bút)"
+          }
+        }
+      ],
+      "defaultValue": "1",
+      "description": {
+        "zh-CN": "优先使用 Folia 当前主题的完整字体栈；仅当宿主字体栈为空时，才使用这里选择的备用字族。",
+        "zh-TW": "優先使用 Folia 目前主題的完整字體堆疊；僅當宿主字體堆疊為空時，才使用這裡選擇的備用字族。",
+        "en": "Uses Folia’s full theme font stack first; the fallback typeface here is only used when the host stack is empty.",
+        "in": "Mendahulukan tumpukan font lengkap tema Folia saat ini; huruf cadangan di sini hanya dipakai bila tumpukan host kosong.",
+        "vi": "Ưu tiên toàn bộ ngăn xếp phông chữ của giao diện Folia hiện tại; kiểu chữ dự phòng ở đây chỉ dùng khi ngăn xếp máy chủ trống."
+      }
+    },
+    {
+      "key": "lyricColor",
+      "type": "select",
+      "label": {
+        "zh-CN": "歌词颜色",
+        "zh-TW": "歌詞顏色",
+        "en": "Lyric colour",
+        "in": "Warna lirik",
+        "vi": "Màu lời hát"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "月白",
+            "zh-TW": "月白",
+            "en": "Moon white",
+            "in": "Putih bulan",
+            "vi": "Trắng trăng"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "雾紫",
+            "zh-TW": "霧紫",
+            "en": "Mist violet",
+            "in": "Ungu kabut",
+            "vi": "Tím sương"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh-CN": "珊瑚",
+            "zh-TW": "珊瑚",
+            "en": "Coral",
+            "in": "Koral",
+            "vi": "San hô"
+          }
+        },
+        {
+          "value": "3",
+          "label": {
+            "zh-CN": "跟随场景",
+            "zh-TW": "跟隨場景",
+            "en": "Follow scene",
+            "in": "Ikuti pemandangan",
+            "vi": "Theo cảnh"
+          }
+        }
+      ],
+      "defaultValue": "0",
+      "description": {
+        "zh-CN": "跟随封面且取到封面色时，歌词色从封面取色；固定配色或无可用封面时按这里选择的颜色。",
+        "zh-TW": "跟隨封面且取到封面色時，歌詞色從封面取色；固定配色或無可用封面時按這裡選擇的顏色。",
+        "en": "With cover colours available in Follow cover art mode, lyric colour comes from the cover; otherwise the colour chosen here applies.",
+        "in": "Bila warna sampul tersedia dalam mode Ikuti sampul, warna lirik diambil dari sampul; selain itu warna yang dipilih di sini yang berlaku.",
+        "vi": "Khi có màu bìa ở chế độ Theo ảnh bìa, màu lời hát lấy từ bìa; nếu không, dùng màu bạn chọn ở đây."
+      }
+    },
+    {
+      "key": "fontSize",
+      "type": "number",
+      "label": {
+        "zh-CN": "歌词大小",
+        "zh-TW": "歌詞大小",
+        "en": "Lyric size",
+        "in": "Ukuran lirik",
+        "vi": "Cỡ lời hát"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 65,
+      "max": 135,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "letterGap",
+      "type": "number",
+      "label": {
+        "zh-CN": "字距",
+        "zh-TW": "字距",
+        "en": "Letter spacing",
+        "in": "Jarak huruf",
+        "vi": "Khoảng cách chữ"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 0,
+      "max": 200,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "inset",
+      "type": "number",
+      "label": {
+        "zh-CN": "距内沿",
+        "zh-TW": "距內沿",
+        "en": "Inset from rim",
+        "in": "Jarak dari tepi",
+        "vi": "Cách mép trong"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 30,
+      "max": 170,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "arc",
+      "type": "number",
+      "label": {
+        "zh-CN": "弧线跨度",
+        "zh-TW": "弧線跨度",
+        "en": "Arc span",
+        "in": "Bentang busur",
+        "vi": "Độ trải cung"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 65,
+      "max": 125,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "slide",
+      "type": "number",
+      "label": {
+        "zh-CN": "沿环滑行幅度",
+        "zh-TW": "沿環滑行幅度",
+        "en": "Slide along ring",
+        "in": "Geser sepanjang lingkar",
+        "vi": "Trượt dọc vòng"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "entrance",
+      "type": "number",
+      "label": {
+        "zh-CN": "滑入时间",
+        "zh-TW": "滑入時間",
+        "en": "Slide-in time",
+        "in": "Waktu geser masuk",
+        "vi": "Thời gian trượt vào"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 100,
+      "max": 1500,
+      "step": 20,
+      "defaultValue": 780
+    },
+    {
+      "key": "exit",
+      "type": "number",
+      "label": {
+        "zh-CN": "滑出时间",
+        "zh-TW": "滑出時間",
+        "en": "Slide-out time",
+        "in": "Waktu geser keluar",
+        "vi": "Thời gian trượt ra"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 100,
+      "max": 1500,
+      "step": 20,
+      "defaultValue": 840
+    },
+    {
+      "key": "lyricWave",
+      "type": "select",
+      "label": {
+        "zh-CN": "唱词光浪",
+        "zh-TW": "唱詞光浪",
+        "en": "Sung-wave light",
+        "in": "Gelombang cahaya lirik",
+        "vi": "Sóng sáng lời hát"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "highlight",
+      "type": "number",
+      "label": {
+        "zh-CN": "唱词辉光",
+        "zh-TW": "唱詞輝光",
+        "en": "Sung-word glow",
+        "in": "Pendar kata dinyanyikan",
+        "vi": "Ánh tỏa chữ hát"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 80
+    },
+    {
+      "key": "contrast",
+      "type": "number",
+      "label": {
+        "zh-CN": "文字衬光",
+        "zh-TW": "文字襯光",
+        "en": "Text backing glow",
+        "in": "Cahaya latar teks",
+        "vi": "Ánh nền chữ"
+      },
+      "group": {
+        "zh-CN": "歌词",
+        "zh-TW": "歌詞",
+        "en": "Lyrics",
+        "in": "Lirik",
+        "vi": "Lời hát"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 90
+    },
+    {
+      "key": "spin",
+      "type": "number",
+      "label": {
+        "zh-CN": "阶梯旋转",
+        "zh-TW": "階梯旋轉",
+        "en": "Stair rotation",
+        "in": "Rotasi tangga",
+        "vi": "Xoay bậc thang"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": -10,
+      "max": 10,
+      "step": 0.5,
+      "defaultValue": 4
+    },
+    {
+      "key": "rise",
+      "type": "number",
+      "label": {
+        "zh-CN": "阶梯起伏",
+        "zh-TW": "階梯起伏",
+        "en": "Stair undulation",
+        "in": "Naik-turun tangga",
+        "vi": "Nhấp nhô bậc thang"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 65
+    },
+    {
+      "key": "width",
+      "type": "number",
+      "label": {
+        "zh-CN": "阶梯宽度",
+        "zh-TW": "階梯寬度",
+        "en": "Stair width",
+        "in": "Lebar tangga",
+        "vi": "Độ rộng bậc thang"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 65,
+      "max": 140,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "base",
+      "type": "number",
+      "label": {
+        "zh-CN": "阶梯底光",
+        "zh-TW": "階梯底光",
+        "en": "Stair base glow",
+        "in": "Cahaya dasar tangga",
+        "vi": "Ánh sáng nền bậc thang"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 10,
+      "max": 100,
+      "step": 2,
+      "defaultValue": 52
+    },
+    {
+      "key": "waveDirection",
+      "type": "select",
+      "label": {
+        "zh-CN": "光浪方向",
+        "zh-TW": "光浪方向",
+        "en": "Wave direction",
+        "in": "Arah gelombang",
+        "vi": "Hướng sóng sáng"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "向下",
+            "zh-TW": "向下",
+            "en": "Downward",
+            "in": "Ke bawah",
+            "vi": "Xuống dưới"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "向上",
+            "zh-TW": "向上",
+            "en": "Upward",
+            "in": "Ke atas",
+            "vi": "Lên trên"
+          }
+        }
+      ],
+      "defaultValue": "0"
+    },
+    {
+      "key": "strength",
+      "type": "number",
+      "label": {
+        "zh-CN": "波峰亮度",
+        "zh-TW": "波峰亮度",
+        "en": "Crest brightness",
+        "in": "Kecerahan puncak",
+        "vi": "Độ sáng đỉnh sóng"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 0,
+      "max": 160,
+      "step": 5,
+      "defaultValue": 95
+    },
+    {
+      "key": "speed",
+      "type": "number",
+      "label": {
+        "zh-CN": "波浪速度",
+        "zh-TW": "波浪速度",
+        "en": "Wave speed",
+        "in": "Kecepatan gelombang",
+        "vi": "Tốc độ sóng"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 0,
+      "max": 200,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "breadth",
+      "type": "number",
+      "label": {
+        "zh-CN": "光带宽度",
+        "zh-TW": "光帶寬度",
+        "en": "Light band width",
+        "in": "Lebar pita cahaya",
+        "vi": "Độ rộng dải sáng"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 25,
+      "max": 180,
+      "step": 5,
+      "defaultValue": 95
+    },
+    {
+      "key": "spacing",
+      "type": "number",
+      "label": {
+        "zh-CN": "波峰间距",
+        "zh-TW": "波峰間距",
+        "en": "Wave spacing",
+        "in": "Jarak puncak gelombang",
+        "vi": "Khoảng cách đỉnh sóng"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 55,
+      "max": 180,
+      "step": 5,
+      "defaultValue": 105
+    },
+    {
+      "key": "rail",
+      "type": "select",
+      "label": {
+        "zh-CN": "双线扶手",
+        "zh-TW": "雙線扶手",
+        "en": "Twin rails",
+        "in": "Dua rel",
+        "vi": "Tay vịn đôi"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "line",
+      "type": "number",
+      "label": {
+        "zh-CN": "金线粗细",
+        "zh-TW": "金線粗細",
+        "en": "Gold line thickness",
+        "in": "Ketebalan garis emas",
+        "vi": "Độ dày đường vàng"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 40,
+      "max": 160,
+      "step": 5,
+      "defaultValue": 90
+    },
+    {
+      "key": "threads",
+      "type": "number",
+      "label": {
+        "zh-CN": "交织光丝",
+        "zh-TW": "交織光絲",
+        "en": "Interwoven filaments",
+        "in": "Serat cahaya terjalin",
+        "vi": "Sợi sáng đan xen"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 0,
+      "max": 130,
+      "step": 5,
+      "defaultValue": 70
+    },
+    {
+      "key": "runners",
+      "type": "number",
+      "label": {
+        "zh-CN": "沿线流光",
+        "zh-TW": "沿線流光",
+        "en": "Running lights",
+        "in": "Cahaya berjalan",
+        "vi": "Ánh sáng chạy dọc"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 75
+    },
+    {
+      "key": "runnerSpeed",
+      "type": "number",
+      "label": {
+        "zh-CN": "流光速度",
+        "zh-TW": "流光速度",
+        "en": "Runner speed",
+        "in": "Kecepatan cahaya berjalan",
+        "vi": "Tốc độ ánh sáng chạy"
+      },
+      "group": {
+        "zh-CN": "阶梯",
+        "zh-TW": "階梯",
+        "en": "Staircase",
+        "in": "Tangga",
+        "vi": "Bậc thang"
+      },
+      "min": 0,
+      "max": 180,
+      "step": 5,
+      "defaultValue": 85
+    },
+    {
+      "key": "mainMoon",
+      "type": "select",
+      "label": {
+        "zh-CN": "主月亮",
+        "zh-TW": "主月亮",
+        "en": "Main moon",
+        "in": "Bulan utama",
+        "vi": "Mặt trăng chính"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "satellites",
+      "type": "select",
+      "label": {
+        "zh-CN": "月亮星轨",
+        "zh-TW": "月亮星軌",
+        "en": "Moon tracks",
+        "in": "Jalur bulan",
+        "vi": "Quỹ đạo trăng"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "moonSize",
+      "type": "number",
+      "label": {
+        "zh-CN": "主月亮大小",
+        "zh-TW": "主月亮大小",
+        "en": "Main moon size",
+        "in": "Ukuran bulan utama",
+        "vi": "Cỡ mặt trăng chính"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 35,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 75
+    },
+    {
+      "key": "moonPhase",
+      "type": "number",
+      "label": {
+        "zh-CN": "初始月相",
+        "zh-TW": "初始月相",
+        "en": "Starting phase",
+        "in": "Fase awal",
+        "vi": "Pha ban đầu"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 0,
+      "max": 360,
+      "step": 5,
+      "defaultValue": 125
+    },
+    {
+      "key": "lunarSpeed",
+      "type": "number",
+      "label": {
+        "zh-CN": "月相变化速度",
+        "zh-TW": "月相變化速度",
+        "en": "Moon phase speed",
+        "in": "Kecepatan fase bulan",
+        "vi": "Tốc độ đổi pha"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 0,
+      "max": 200,
+      "step": 5,
+      "defaultValue": 80
+    },
+    {
+      "key": "orbitRadius",
+      "type": "number",
+      "label": {
+        "zh-CN": "公转半径",
+        "zh-TW": "公轉半徑",
+        "en": "Orbit radius",
+        "in": "Radius orbit",
+        "vi": "Bán kính quỹ đạo"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 0,
+      "max": 140,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "moonOrbit",
+      "type": "number",
+      "label": {
+        "zh-CN": "月亮公转速度",
+        "zh-TW": "月亮公轉速度",
+        "en": "Moon orbit speed",
+        "in": "Kecepatan orbit bulan",
+        "vi": "Tốc độ quỹ đạo trăng"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 0,
+      "max": 170,
+      "step": 5,
+      "defaultValue": 45
+    },
+    {
+      "key": "moonHalo",
+      "type": "number",
+      "label": {
+        "zh-CN": "月晕亮度",
+        "zh-TW": "月暈亮度",
+        "en": "Moon halo brightness",
+        "in": "Kecerahan halo bulan",
+        "vi": "Độ sáng quầng trăng"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 75
+    },
+    {
+      "key": "smallMoons",
+      "type": "select",
+      "label": {
+        "zh-CN": "外圈小月相",
+        "zh-TW": "外圈小月相",
+        "en": "Outer moons",
+        "in": "Bulan luar",
+        "vi": "Trăng vòng ngoài"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "smallSize",
+      "type": "number",
+      "label": {
+        "zh-CN": "小月相大小",
+        "zh-TW": "小月相大小",
+        "en": "Small moon size",
+        "in": "Ukuran bulan kecil",
+        "vi": "Cỡ trăng nhỏ"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 45,
+      "max": 160,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "smallSpeed",
+      "type": "number",
+      "label": {
+        "zh-CN": "小月相变化速度",
+        "zh-TW": "小月相變化速度",
+        "en": "Small moon speed",
+        "in": "Kecepatan bulan kecil",
+        "vi": "Tốc độ trăng nhỏ"
+      },
+      "group": {
+        "zh-CN": "月相",
+        "zh-TW": "月相",
+        "en": "Moons",
+        "in": "Bulan",
+        "vi": "Mặt trăng"
+      },
+      "min": 0,
+      "max": 180,
+      "step": 5,
+      "defaultValue": 90
+    },
+    {
+      "key": "followCover",
+      "type": "select",
+      "label": {
+        "zh-CN": "配色方式",
+        "zh-TW": "配色方式",
+        "en": "Colour source",
+        "in": "Sumber warna",
+        "vi": "Nguồn màu"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "固定配色",
+            "zh-TW": "固定配色",
+            "en": "Fixed palette",
+            "in": "Palet tetap",
+            "vi": "Bảng màu cố định"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "跟随封面",
+            "zh-TW": "跟隨封面",
+            "en": "Follow cover art",
+            "in": "Ikuti sampul",
+            "vi": "Theo ảnh bìa"
+          }
+        }
+      ],
+      "defaultValue": "1",
+      "description": {
+        "zh-CN": "星空、阶梯、月相和歌词随歌曲封面一起换色。没有可用封面时使用固定配色。",
+        "zh-TW": "星空、階梯、月相和歌詞隨歌曲封面一起換色。沒有可用封面時使用固定配色。",
+        "en": "Stars, staircase, moons and lyrics recolour with the cover art. A fixed palette is used when no cover colours are available.",
+        "in": "Bintang, tangga, bulan, dan lirik ikut berubah warna mengikuti sampul. Palet tetap dipakai bila warna sampul tidak tersedia.",
+        "vi": "Bầu sao, bậc thang, mặt trăng và lời hát đổi màu theo ảnh bìa. Dùng bảng màu cố định khi không có màu bìa."
+      }
+    },
+    {
+      "key": "palette",
+      "type": "select",
+      "label": {
+        "zh-CN": "场景配色",
+        "zh-TW": "場景配色",
+        "en": "Scene palette",
+        "in": "Palet pemandangan",
+        "vi": "Bảng màu cảnh"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "月金",
+            "zh-TW": "月金",
+            "en": "Moon gold",
+            "in": "Emas bulan",
+            "vi": "Vàng trăng"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "冰蓝",
+            "zh-TW": "冰藍",
+            "en": "Ice blue",
+            "in": "Biru es",
+            "vi": "Xanh băng"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh-CN": "蔷薇",
+            "zh-TW": "薔薇",
+            "en": "Rose",
+            "in": "Mawar",
+            "vi": "Hồng tường vi"
+          }
+        },
+        {
+          "value": "3",
+          "label": {
+            "zh-CN": "翡翠",
+            "zh-TW": "翡翠",
+            "en": "Jade",
+            "in": "Giok",
+            "vi": "Ngọc lục bảo"
+          }
+        }
+      ],
+      "defaultValue": "0",
+      "description": {
+        "zh-CN": "点选任一色板会切回固定配色；跟随封面时色板仅作为无封面兜底。",
+        "zh-TW": "點選任一色板會切回固定配色；跟隨封面時色板僅作為無封面兜底。",
+        "en": "Pick any swatch to switch back to a fixed palette; while following cover art, the palette only serves as the no-cover fallback.",
+        "in": "Pilih swatch mana pun untuk kembali ke palet tetap; saat mengikuti sampul, palet hanya menjadi cadangan tanpa sampul.",
+        "vi": "Chọn bất kỳ bảng màu nào để quay lại màu cố định; khi theo ảnh bìa, bảng màu chỉ dùng dự phòng khi không có bìa."
+      }
+    },
+    {
+      "key": "decor",
+      "type": "select",
+      "label": {
+        "zh-CN": "边角星盘",
+        "zh-TW": "邊角星盤",
+        "en": "Corner astrolabes",
+        "in": "Astrolab sudut",
+        "vi": "Đĩa tinh tú góc"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "constellation",
+      "type": "select",
+      "label": {
+        "zh-CN": "星座连线",
+        "zh-TW": "星座連線",
+        "en": "Constellations",
+        "in": "Garis rasi bintang",
+        "vi": "Nối chòm sao"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "stars",
+      "type": "number",
+      "label": {
+        "zh-CN": "星空密度",
+        "zh-TW": "星空密度",
+        "en": "Star density",
+        "in": "Kepadatan bintang",
+        "vi": "Mật độ sao"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 75
+    },
+    {
+      "key": "dust",
+      "type": "number",
+      "label": {
+        "zh-CN": "星尘密度",
+        "zh-TW": "星塵密度",
+        "en": "Stardust density",
+        "in": "Kepadatan debu bintang",
+        "vi": "Mật độ bụi sao"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "defaultValue": 55
+    },
+    {
+      "key": "bloom",
+      "type": "number",
+      "label": {
+        "zh-CN": "整体辉光",
+        "zh-TW": "整體輝光",
+        "en": "Overall bloom",
+        "in": "Pendar keseluruhan",
+        "vi": "Ánh tỏa tổng thể"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 80
+    },
+    {
+      "key": "sky",
+      "type": "number",
+      "label": {
+        "zh-CN": "背景亮度",
+        "zh-TW": "背景亮度",
+        "en": "Background brightness",
+        "in": "Kecerahan latar",
+        "vi": "Độ sáng nền"
+      },
+      "group": {
+        "zh-CN": "星空",
+        "zh-TW": "星空",
+        "en": "Starry sky",
+        "in": "Langit berbintang",
+        "vi": "Bầu trời sao"
+      },
+      "min": 10,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 100
+    },
+    {
+      "key": "ocean",
+      "type": "select",
+      "label": {
+        "zh-CN": "星海光影",
+        "zh-TW": "星海光影",
+        "en": "Star ocean",
+        "in": "Laut bintang",
+        "vi": "Biển sao ánh sáng"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "showEcho",
+      "type": "select",
+      "label": {
+        "zh-CN": "换句光环",
+        "zh-TW": "換句光環",
+        "en": "Line-change halo",
+        "in": "Halo pergantian baris",
+        "vi": "Quầng đổi câu"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "showAstrolabe",
+      "type": "select",
+      "label": {
+        "zh-CN": "中心星盘",
+        "zh-TW": "中心星盤",
+        "en": "Centre astrolabe",
+        "in": "Astrolab tengah",
+        "vi": "Đĩa tinh tú trung tâm"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "options": [
+        {
+          "value": "0",
+          "label": {
+            "zh-CN": "关闭",
+            "zh-TW": "關閉",
+            "en": "Off",
+            "in": "Mati",
+            "vi": "Tắt"
+          }
+        },
+        {
+          "value": "1",
+          "label": {
+            "zh-CN": "开启",
+            "zh-TW": "開啟",
+            "en": "On",
+            "in": "Aktif",
+            "vi": "Bật"
+          }
+        }
+      ],
+      "defaultValue": "1"
+    },
+    {
+      "key": "echo",
+      "type": "number",
+      "label": {
+        "zh-CN": "光环强度",
+        "zh-TW": "光環強度",
+        "en": "Halo strength",
+        "in": "Kekuatan halo",
+        "vi": "Cường độ quầng"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 80
+    },
+    {
+      "key": "astrolabe",
+      "type": "number",
+      "label": {
+        "zh-CN": "星盘亮度",
+        "zh-TW": "星盤亮度",
+        "en": "Astrolabe brightness",
+        "in": "Kecerahan astrolab",
+        "vi": "Độ sáng đĩa tinh tú"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 75
+    },
+    {
+      "key": "aurora",
+      "type": "number",
+      "label": {
+        "zh-CN": "极光帷幕",
+        "zh-TW": "極光帷幕",
+        "en": "Aurora veil",
+        "in": "Tirai aurora",
+        "vi": "Màn cực quang"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 65
+    },
+    {
+      "key": "sparks",
+      "type": "number",
+      "label": {
+        "zh-CN": "逐字星火",
+        "zh-TW": "逐字星火",
+        "en": "Per-glyph sparks",
+        "in": "Percikan per huruf",
+        "vi": "Tia lửa từng chữ"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 75
+    },
+    {
+      "key": "bass",
+      "type": "number",
+      "label": {
+        "zh-CN": "低频律动",
+        "zh-TW": "低頻律動",
+        "en": "Bass pulse",
+        "in": "Denyut bass",
+        "vi": "Nhịp bass"
+      },
+      "group": {
+        "zh-CN": "星海",
+        "zh-TW": "星海",
+        "en": "Star sea",
+        "in": "Laut bintang",
+        "vi": "Biển sao"
+      },
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "defaultValue": 65
+    }
+  ],
+  "assets": []
+}

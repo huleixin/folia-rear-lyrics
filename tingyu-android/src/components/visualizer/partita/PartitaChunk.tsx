@@ -1,6 +1,6 @@
 import { useLyricPhase } from '../useLyricPhase';
 import React from 'react';
-import { motion, MotionValue, Variants } from 'framer-motion';
+import { motion, type MotionProps, MotionValue, Variants } from 'framer-motion';
 import { Theme, Word as WordType } from '../../../types';
 import { GlowWord } from '../GlowWord';
 import { getGlowWordActiveEndTime, type GlowWordRenderProfile } from '../glowWordTiming';
@@ -13,6 +13,11 @@ import { PARTITA_WORD_LAYOUT_STYLE, type WordLayoutConfig, getActiveColor } from
 // The big difference is that here the word lives inside a chunked column layout instead of a free-form line.
 // Chunk is the structural wrapper.
 // It does not own lyric timing directly; it mostly exists so guide lines and grouped word offsets have a place to live.
+// The guide is already absolutely positioned and animated. Compose with the existing
+// Framer transform instead of resizing any element in the playback-clock listener.
+const guideTransform: NonNullable<MotionProps['transformTemplate']> = (_, generated) =>
+    `${generated === 'none' ? '' : generated} scaleY(var(--partita-active-guide-scale, 1))`;
+
 export const PartitaChunk: React.FC<{
     chunkWords: WordType[];
     displayWords: WordType[];
@@ -70,6 +75,8 @@ export const PartitaChunk: React.FC<{
             {showGuideLines && guidePosition === 'left' && (
                 <>
                     <motion.span
+                        data-partita-active-guide={chunkStatus === 'active' ? true : undefined}
+                        transformTemplate={chunkStatus === 'active' ? guideTransform : undefined}
                         className="absolute w-px pointer-events-none"
                         style={{
                             left: '-8px',
@@ -114,6 +121,8 @@ export const PartitaChunk: React.FC<{
             {showGuideLines && guidePosition === 'right' && (
                 <>
                     <motion.span
+                        data-partita-active-guide={chunkStatus === 'active' ? true : undefined}
+                        transformTemplate={chunkStatus === 'active' ? guideTransform : undefined}
                         className="absolute w-px pointer-events-none"
                         style={{
                             right: '-8px',

@@ -1,6 +1,7 @@
 import { json, rate, hash } from './security.mjs';
 import { authenticateBetaDevice } from './beta.mjs';
 import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
+import { PALETTE_PROMPT, validatePaletteOutput } from './aiPalette.mjs';
 
 // feedback-server/src/aiTuner.mjs
 // 听屿音效 Pro 第四阶段服务端豆包 AI 调音代理：
@@ -22,8 +23,30 @@ const SYSTEM_PROMPT_TEMPLATE = [
 const DEFAULT_DOUBAO_API_URL = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
 const DEFAULT_DOUBAO_MODEL_ID = 'doubao-seed-2-1-lite-260915';
 const UPSTREAM_TIMEOUT_MS = 12000;
+const STALE_RESERVATION_MS = 25000;
+const COALESCE_POLL_INTERVAL_MS = 250;
+const MAX_COALESCE_WAIT_MS = 6000;
 const MAX_PROMPT_LENGTH = 240;
 const MAX_HISTORY_TURNS = 4;
+
+async function dbBatch(db, statements) {
+    if (!statements.length) return [];
+    if (typeof db?.batch === 'function') {
+        return db.batch(statements);
+    }
+    const out = [];
+    for (const stmt of statements) {
+        if (typeof stmt.all === 'function') {
+            const res = await stmt.all();
+            out.push(res);
+        } else {
+            out.push(await stmt.run());
+        }
+    }
+    return out;
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const ALLOWED_EFFECT_BOUNDS = {
     highpass: { min: 20, max: 600, neutral: 20, round: true },
@@ -59,6 +82,7 @@ export async function readAiConfig(env) {
             : 'internal_test',
         publicProEnabled: map.public_pro_ai_enabled === 'true',
         promoAiEnabled: map.promo_ai_enabled === 'true',
+        rearQualityPriceCents: Math.max(1, Number(map.rear_quality_price_cents) || 390),
         hifiProEnabled: map.hifi_pro_enabled !== 'false',
         usbExclusiveDefaultEnabled: map.usb_exclusive_default_enabled === 'true',
         doubaoApiUrl: env.DOUBAO_API_URL || map.doubao_api_url || DEFAULT_DOUBAO_API_URL,
@@ -83,14 +107,13 @@ export async function readAiConfig(env) {
  * - internal_test 模式下仅允许明确标记 is_internal_tester=1 的 Pro 账户或有效内测白名单设备。
  * - public_pro 模式下要求有效 Pro 账户且有剩余 AI 额度。
  */
-export async function resolveAiEntitlement(env, { proAuth = null, betaAuth = null, config, now = Date.now() }) {
+export async function resolveAiEntitlement(env, { proAuth = null, betaAuth = null, config, now = Date.now(), preloadedPromo = null }) {
     if (proAuth?.ok) {
         const acc = proAuth.account;
         const snap = formatProEntitlementSnapshot(acc, now);
         const paidLifetime = acc.tier === 'pro' && acc.pro_expires_at === 0;
         const paidOrCardProActive = acc.status === 'active'
-            && acc.tier === 'pro'
-            && (paidLifetime || acc.pro_expires_at > now);
+            && (Number(acc.purchased_ai_access) === 1 || acc.tier === 'pro' && (paidLifetime || acc.pro_expires_at > now));
 
         if (config.serviceMode === 'internal_test' && snap.isInternalTester && snap.paidAiCallsRemaining > 0) {
             return {
@@ -131,10 +154,14 @@ export async function resolveAiEntitlement(env, { proAuth = null, betaAuth = nul
             } else if (!config.promoAiEnabled) {
                 return { allowed: false, code: 'entitlement_required', message: '限免活动云端 AI 调音暂未开放或已暂停，本地音效仍可免费使用。' };
             } else {
-                const claim = await env.DB.prepare(
-                    'SELECT status FROM pro_promo_claims WHERE campaign_id=? AND account_id=? LIMIT 1',
-                ).bind(acc.promo_campaign_id, acc.id).first();
-                const campaign = await env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(acc.promo_campaign_id).first();
+                const [claim, campaign] = preloadedPromo
+                    ? [preloadedPromo.claim, preloadedPromo.campaign]
+                    : await Promise.all([
+                        env.DB.prepare(
+                            'SELECT status FROM pro_promo_claims WHERE campaign_id=? AND account_id=? LIMIT 1',
+                        ).bind(acc.promo_campaign_id, acc.id).first(),
+                        env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(acc.promo_campaign_id).first(),
+                    ]);
                 if (claim && claim.status !== 'active') {
                     return { allowed: false, code: 'entitlement_required', message: '该活动体验资格已被管理员撤销。' };
                 }
@@ -298,92 +325,404 @@ async function authenticateCaller(req, env, path, rawText) {
 }
 
 /** 仅在未真正发起计费请求前失败时退还预留额度 */
-async function refundPreDispatchReservation(env, ent, idempotencyKey, day, month, reservedTokens, reservedCost, now) {
+async function refundPreDispatchReservation(env, ent, idempotencyKey, day, month, reservedTokens, reservedCost, now, extraRequestUpdate = null) {
     const actorId = ent.actorId;
-    await env.DB.prepare(
-        `UPDATE ai_tuner_users
-         SET daily_used = MAX(0, daily_used - 1),
-             monthly_used = MAX(0, monthly_used - 1),
-             updated_at = ?
-         WHERE device_id = ? AND daily_reset_day = ? AND monthly_reset_month = ?`,
-    ).bind(now, actorId, day, month).run();
+    const statements = [
+        env.DB.prepare(
+            `UPDATE ai_tuner_users
+             SET daily_used = MAX(0, daily_used - 1),
+                 monthly_used = MAX(0, monthly_used - 1),
+                 updated_at = ?
+             WHERE device_id = ? AND daily_reset_day = ? AND monthly_reset_month = ?`,
+        ).bind(now, actorId, day, month),
+    ];
 
     if (ent.isProAccount) {
         if (ent.isPromoTrial) {
-            await env.DB.prepare(
-                `UPDATE pro_accounts
-                 SET promo_ai_calls_remaining = promo_ai_calls_remaining + 1,
-                     promo_ai_calls_used = MAX(0, promo_ai_calls_used - 1),
-                     updated_at = ?
-                 WHERE id = ?`,
-            ).bind(now, actorId).run();
-            if (ent.campaignId) {
-                await env.DB.prepare(
-                    `UPDATE pro_promo_campaigns
-                     SET tokens_used = MAX(0, tokens_used - ?),
-                         requests_count = MAX(0, requests_count - 1),
-                         estimated_cost_usd = MAX(0, estimated_cost_usd - ?),
+            statements.push(
+                env.DB.prepare(
+                    `UPDATE pro_accounts
+                     SET promo_ai_calls_remaining = promo_ai_calls_remaining + 1,
+                         promo_ai_calls_used = MAX(0, promo_ai_calls_used - 1),
                          updated_at = ?
                      WHERE id = ?`,
-                ).bind(reservedTokens, reservedCost, now, ent.campaignId).run();
-                await env.DB.prepare(
-                    `UPDATE pro_promo_claims
-                     SET ai_calls_used = MAX(0, ai_calls_used - 1),
-                         ai_tokens_used = MAX(0, ai_tokens_used - ?),
-                         updated_at = ?
-                     WHERE campaign_id = ? AND account_id = ?`,
-                ).bind(reservedTokens, now, ent.campaignId, actorId).run();
+                ).bind(now, actorId),
+            );
+            if (ent.campaignId) {
+                statements.push(
+                    env.DB.prepare(
+                        `UPDATE pro_promo_campaigns
+                         SET tokens_used = MAX(0, tokens_used - ?),
+                             requests_count = MAX(0, requests_count - 1),
+                             estimated_cost_usd = MAX(0, estimated_cost_usd - ?),
+                             updated_at = ?
+                         WHERE id = ?`,
+                    ).bind(reservedTokens, reservedCost, now, ent.campaignId),
+                    env.DB.prepare(
+                        `UPDATE pro_promo_claims
+                         SET ai_calls_used = MAX(0, ai_calls_used - 1),
+                             ai_tokens_used = MAX(0, ai_tokens_used - ?),
+                             updated_at = ?
+                         WHERE campaign_id = ? AND account_id = ?`,
+                    ).bind(reservedTokens, now, ent.campaignId, actorId),
+                );
             }
         } else {
-            await env.DB.prepare(
-                `UPDATE pro_accounts
-                 SET ai_calls_remaining = ai_calls_remaining + 1,
-                     ai_tokens_remaining = ai_tokens_remaining + ?,
-                     updated_at = ?
-                 WHERE id = ?`,
-            ).bind(reservedTokens, now, actorId).run();
+            statements.push(
+                env.DB.prepare(
+                    `UPDATE pro_accounts
+                     SET ai_calls_remaining = ai_calls_remaining + 1,
+                         ai_tokens_remaining = ai_tokens_remaining + ?,
+                         updated_at = ?
+                     WHERE id = ?`,
+                ).bind(reservedTokens, now, actorId),
+            );
         }
     }
 
-    await env.DB.prepare(
+    statements.push(
+        env.DB.prepare(
+            `UPDATE ai_tuner_daily_budget
+             SET total_requests = MAX(0, total_requests - 1),
+                 total_tokens = MAX(0, total_tokens - ?),
+                 estimated_cost_usd = MAX(0, estimated_cost_usd - ?),
+                 failed_requests = failed_requests + 1,
+                 updated_at = ?
+             WHERE day = ?`,
+        ).bind(reservedTokens, reservedCost, now, day),
+        extraRequestUpdate || env.DB.prepare(
+            `UPDATE ai_tuner_requests
+             SET status = 'failed_refunded', estimated_cost_usd = 0, updated_at = ?
+             WHERE idempotency_key = ? AND device_id = ?`,
+        ).bind(now, idempotencyKey, actorId),
+    );
+    await dbBatch(env.DB, statements);
+}
+
+/** Refund the user's call while keeping the provider cost in the shared budget ledger. */
+async function refundInvalidPalette(env, ent, { key, day, month, reservedTokens, error, latency, totalTokens, extraBudgetStmts = [] }) {
+    const now = Date.now(), id = ent.actorId;
+    const db = env.DB;
+    const pending = "EXISTS(SELECT 1 FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=? AND status='reserved')";
+    const statements = [
+        ...extraBudgetStmts,
+        db.prepare(`UPDATE ai_tuner_users SET daily_used = CASE WHEN daily_reset_day=? THEN MAX(0,daily_used-1) ELSE daily_used END,
+                    monthly_used = CASE WHEN monthly_reset_month=? THEN MAX(0,monthly_used-1) ELSE monthly_used END,
+                    updated_at=? WHERE device_id=? AND ${pending}`).bind(day, month, now, id, key, id),
+        db.prepare(`UPDATE ai_tuner_daily_budget SET failed_requests=failed_requests+1, updated_at=? WHERE day=? AND ${pending}`).bind(now, day, key, id),
+    ];
+    if (ent.isPromoTrial) {
+        statements.push(
+            db.prepare(`UPDATE pro_accounts SET promo_ai_calls_remaining=promo_ai_calls_remaining+1, promo_ai_calls_used=MAX(0,promo_ai_calls_used-1), promo_ai_tokens_used=promo_ai_tokens_used+?, updated_at=? WHERE id=? AND ${pending}`).bind(totalTokens, now, id, key, id),
+            db.prepare(`UPDATE pro_promo_claims SET ai_calls_used=MAX(0,ai_calls_used-1), updated_at=? WHERE campaign_id=? AND account_id=? AND ${pending}`).bind(now, ent.campaignId, id, key, id),
+        );
+    } else if (ent.isProAccount) {
+        statements.push(db.prepare(`UPDATE pro_accounts SET ai_calls_remaining=ai_calls_remaining+1, ai_tokens_remaining=ai_tokens_remaining+?, updated_at=? WHERE id=? AND ${pending}`).bind(reservedTokens, now, id, key, id));
+    }
+    statements.push(db.prepare("UPDATE ai_tuner_requests SET status='palette_failed', error_code=?, error_message='未生成有效配色，已退回次数', total_tokens=?, latency_ms=?, updated_at=? WHERE idempotency_key=? AND device_id=? AND status='reserved'")
+        .bind(error, totalTokens, latency, now, key, id));
+    await dbBatch(db, statements);
+}
+
+function resolveTerminalRequest(row) {
+    if (!row) return null;
+    if (row.status === 'completed' && row.response_json) {
+        try { return json(JSON.parse(row.response_json), 200); } catch { /* ignore */ }
+    }
+    if (row.status === 'palette_failed') {
+        return json({ ok: false, code: 'upstream_failed', message: '本次配色未生成有效结果，未扣次数。' }, 502);
+    }
+    if (row.status === 'uncertain_billed') {
+        if (row.error_code === 'unsafe_recipe_rejected') {
+            return json({ ok: false, code: 'unsafe_recipe_rejected', message: 'AI 返回参数未通过安全校验，已拦截应用。' }, 422);
+        }
+        const status = row.error_code === 'upstream_timeout' || row.error_code === 'worker_aborted' ? 504 : 502;
+        return json({ ok: false, code: 'upstream_failed', message: row.error_message || 'AI 服务暂时繁忙，为防重复扣费已冻结本次请求。' }, status);
+    }
+    return null;
+}
+
+async function resolveExistingRequest(env, { row, idempotencyKey, actorId, palette, isMirrorNonceFallback, coalesceWaitMs, minCoalesceAgeMs, now }) {
+    const immediate = resolveTerminalRequest(row);
+    if (immediate) return immediate;
+
+    if (row && (row.status === 'reserving' || row.status === 'reserved')) {
+        let current = row;
+        const refTime = Number(current.updated_at || current.created_at || 0);
+        let ageMs = refTime > 0 ? Math.max(0, now - refTime) : 0;
+
+        if (coalesceWaitMs > 0 && ageMs >= minCoalesceAgeMs && ageMs < STALE_RESERVATION_MS) {
+            const deadline = Date.now() + Math.min(coalesceWaitMs, MAX_COALESCE_WAIT_MS);
+            while (Date.now() < deadline) {
+                await sleep(COALESCE_POLL_INTERVAL_MS);
+                const fresh = await env.DB.prepare(
+                    'SELECT status, error_code, error_message, response_json, created_at, updated_at FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=?',
+                ).bind(idempotencyKey, actorId).first();
+                if (!fresh) {
+                    current = null;
+                    break;
+                }
+                current = fresh;
+                const resolved = resolveTerminalRequest(current);
+                if (resolved) return resolved;
+                if (current.status === 'failed_refunded' || current.status === 'refunded') {
+                    if (!isMirrorNonceFallback) return null;
+                    break;
+                }
+            }
+        }
+
+        if (current && (current.status === 'reserving' || current.status === 'reserved')) {
+            const currRef = Number(current.updated_at || current.created_at || 0);
+            ageMs = currRef > 0 ? Math.max(0, Date.now() - currRef) : 0;
+            if (currRef > 0 && ageMs >= STALE_RESERVATION_MS) {
+                const freezeAt = Date.now();
+                await env.DB.prepare(
+                    "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='worker_aborted', error_message='上次请求因连接超时未完成，为防重复扣费已冻结', updated_at=? WHERE idempotency_key=? AND device_id=? AND status IN ('reserving','reserved')",
+                ).bind(freezeAt, idempotencyKey, actorId).run();
+                if (palette) {
+                    return json({ ok: false, code: 'upstream_failed', message: '本次配色请求已超时中断，请重新尝试。' }, 502);
+                }
+                return json({ ok: false, code: 'upstream_failed', message: '上次调音请求超时中断，为防重复扣费已冻结，请更换描述或重新生成。' }, 504);
+            }
+            return json({
+                ok: false,
+                code: 'rate_limited',
+                message: palette ? '配色请求仍在处理，请稍后重试同一请求。' : '该请求已处理或正在结算中，请更换新的描述重试',
+            }, 409);
+        }
+    }
+
+    if (isMirrorNonceFallback) {
+        return json({ ok: false, code: 'unauthorized', message: '当前设备未授权或签名凭证无效' }, 409);
+    }
+    return null;
+}
+
+function buildDailyBudgetSettleStmt(env, { tokenDelta, promptTokens, completionTokens, costDelta, ent, actualTokens, settledAt, day }) {
+    const isInternalSource = ent.source === 'pro_internal_tester' || ent.source === 'beta_developer';
+    const isPromoSource = ent.isPromoTrial === true;
+    const isPaidProSource = !isInternalSource && !isPromoSource;
+    return env.DB.prepare(
         `UPDATE ai_tuner_daily_budget
-         SET total_requests = MAX(0, total_requests - 1),
-             total_tokens = MAX(0, total_tokens - ?),
-             estimated_cost_usd = MAX(0, estimated_cost_usd - ?),
-             failed_requests = failed_requests + 1,
+         SET total_tokens = MAX(0, total_tokens + ?),
+             input_tokens = input_tokens + ?,
+             output_tokens = output_tokens + ?,
+             estimated_cost_usd = MAX(0, estimated_cost_usd + ?),
+             internal_test_requests = internal_test_requests + ?,
+             internal_test_tokens = internal_test_tokens + ?,
+             pro_requests = pro_requests + ?,
+             pro_tokens = pro_tokens + ?,
+             promo_requests = promo_requests + ?,
+             promo_tokens = promo_tokens + ?,
              updated_at = ?
          WHERE day = ?`,
-    ).bind(reservedTokens, reservedCost, now, day).run();
+    ).bind(
+        tokenDelta,
+        promptTokens,
+        completionTokens,
+        costDelta,
+        isInternalSource ? 1 : 0,
+        isInternalSource ? actualTokens : 0,
+        isPaidProSource ? 1 : 0,
+        isPaidProSource ? actualTokens : 0,
+        isPromoSource ? 1 : 0,
+        isPromoSource ? actualTokens : 0,
+        settledAt,
+        day,
+    );
+}
 
-    await env.DB.prepare(
-        `UPDATE ai_tuner_requests
-         SET status = 'failed_refunded', estimated_cost_usd = 0, updated_at = ?
-         WHERE idempotency_key = ? AND device_id = ?`,
-    ).bind(now, idempotencyKey, actorId).run();
+async function reserveAiResources(env, { ent, idempotencyKey, day, month, reservedTokens, reservedCost, config, now }) {
+    const dailyTokenLimit = (!ent.isPromoTrial && config.serviceMode === 'internal_test') ? config.dailyTestTokenCap : config.monthlyTokenCap;
+    const stmts = [
+        env.DB.prepare(
+            `UPDATE ai_tuner_daily_budget
+             SET total_requests = total_requests + 1,
+                 total_tokens = total_tokens + ?,
+                 estimated_cost_usd = estimated_cost_usd + ?,
+                 updated_at = ?
+             WHERE day = ? AND circuit_open = 0
+               AND (total_tokens + ?) <= ?
+               AND (estimated_cost_usd + ?) <= ?
+             RETURNING total_tokens, estimated_cost_usd`,
+        ).bind(reservedTokens, reservedCost, now, day, reservedTokens, dailyTokenLimit, reservedCost, config.dailyBudgetUsd),
+        env.DB.prepare(
+            `UPDATE ai_tuner_users
+             SET daily_used = daily_used + 1,
+                 monthly_used = monthly_used + 1,
+                 updated_at = ?
+             WHERE device_id = ? AND daily_reset_day = ? AND monthly_reset_month = ?
+               AND daily_used < ? AND monthly_used < ?
+             RETURNING daily_used, monthly_used`,
+        ).bind(now, ent.actorId, day, month, ent.dailyCallLimit, config.perUserMonthlyLimit),
+    ];
+
+    let promoBudgetIdx = -1;
+    let promoCallIdx = -1;
+    let proDeductIdx = -1;
+    if (ent.isPromoTrial) {
+        promoBudgetIdx = stmts.length;
+        stmts.push(
+            env.DB.prepare(
+                `UPDATE pro_promo_campaigns
+                 SET tokens_used = tokens_used + ?,
+                     requests_count = requests_count + 1,
+                     estimated_cost_usd = estimated_cost_usd + ?,
+                     updated_at = ?
+                 WHERE id = ?
+                   AND status = 'active'
+                   AND ai_enabled = 1
+                   AND (starts_at = 0 OR starts_at <= ?)
+                   AND (ends_at = 0 OR ends_at > ?)
+                   AND (tokens_used + ?) <= token_budget
+                 RETURNING tokens_used, token_budget`,
+            ).bind(reservedTokens, reservedCost, now, ent.campaignId, now, now, reservedTokens),
+            env.DB.prepare(
+                `UPDATE pro_promo_claims
+                 SET ai_calls_used = ai_calls_used + 1,
+                     ai_tokens_used = ai_tokens_used + ?,
+                     updated_at = ?
+                 WHERE campaign_id = ? AND account_id = ?
+                   AND EXISTS (SELECT 1 FROM pro_accounts WHERE id = ? AND promo_ai_calls_remaining > 0 AND promo_expires_at > ?)`,
+            ).bind(reservedTokens, now, ent.campaignId, ent.actorId, ent.actorId, now),
+        );
+        promoCallIdx = stmts.length;
+        stmts.push(
+            env.DB.prepare(
+                `UPDATE pro_accounts
+                 SET promo_ai_calls_remaining = promo_ai_calls_remaining - 1,
+                     promo_ai_calls_used = promo_ai_calls_used + 1,
+                     updated_at = ?
+                 WHERE id = ? AND promo_ai_calls_remaining > 0 AND promo_expires_at > ?
+                 RETURNING promo_ai_calls_remaining, ai_calls_remaining, promo_expires_at, tier, status, pro_expires_at, is_internal_tester`,
+            ).bind(now, ent.actorId, now),
+        );
+    } else if (ent.isProAccount) {
+        proDeductIdx = stmts.length;
+        stmts.push(
+            env.DB.prepare(
+                `UPDATE pro_accounts
+                 SET ai_calls_remaining = ai_calls_remaining - 1,
+                     ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?),
+                     updated_at = ?
+                 WHERE id = ? AND ai_calls_remaining > 0
+                 RETURNING ai_calls_remaining, promo_ai_calls_remaining, promo_expires_at, tier, status, pro_expires_at, is_internal_tester`,
+            ).bind(reservedTokens, now, ent.actorId),
+        );
+    }
+
+    stmts.push(
+        env.DB.prepare(
+            "UPDATE ai_tuner_requests SET status='reserved', estimated_cost_usd=?, updated_at=? WHERE idempotency_key=? AND device_id=? AND status='reserving'",
+        ).bind(reservedCost, now, idempotencyKey, ent.actorId),
+    );
+
+    const results = await dbBatch(env.DB, stmts);
+    const budgetReserved = results[0]?.results?.[0] ?? null;
+    const userReserved = results[1]?.results?.[0] ?? null;
+    const promoBudgetReserved = promoBudgetIdx >= 0 ? (results[promoBudgetIdx]?.results?.[0] ?? null) : null;
+    const promoCallDeducted = promoCallIdx >= 0 ? (results[promoCallIdx]?.results?.[0] ?? null) : null;
+    const proDeducted = proDeductIdx >= 0 ? (results[proDeductIdx]?.results?.[0] ?? null) : null;
+
+    const ok = Boolean(
+        budgetReserved
+        && userReserved
+        && (!ent.isPromoTrial || (promoBudgetReserved && promoCallDeducted))
+        && (ent.isPromoTrial || !ent.isProAccount || proDeducted),
+    );
+    if (ok) {
+        return { ok: true, userReserved, accountRow: promoCallDeducted || proDeducted || null };
+    }
+
+    const rollbackStmts = [
+        env.DB.prepare("DELETE FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=? AND status IN ('reserving','reserved')").bind(idempotencyKey, ent.actorId),
+    ];
+    if (budgetReserved) {
+        rollbackStmts.push(
+            env.DB.prepare('UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?')
+                .bind(reservedTokens, reservedCost, now, day),
+        );
+    }
+    if (userReserved) {
+        rollbackStmts.push(
+            env.DB.prepare('UPDATE ai_tuner_users SET daily_used = MAX(0, daily_used - 1), monthly_used = MAX(0, monthly_used - 1), updated_at = ? WHERE device_id = ?')
+                .bind(now, ent.actorId),
+        );
+    }
+    if (promoBudgetReserved) {
+        rollbackStmts.push(
+            env.DB.prepare('UPDATE pro_promo_campaigns SET tokens_used = MAX(0, tokens_used - ?), requests_count = MAX(0, requests_count - 1), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE id = ?')
+                .bind(reservedTokens, reservedCost, now, ent.campaignId),
+        );
+    }
+    if (promoCallDeducted) {
+        rollbackStmts.push(
+            env.DB.prepare('UPDATE pro_accounts SET promo_ai_calls_remaining = promo_ai_calls_remaining + 1, promo_ai_calls_used = MAX(0, promo_ai_calls_used - 1), updated_at = ? WHERE id = ?')
+                .bind(now, ent.actorId),
+            env.DB.prepare('UPDATE pro_promo_claims SET ai_calls_used = MAX(0, ai_calls_used - 1), ai_tokens_used = MAX(0, ai_tokens_used - ?), updated_at = ? WHERE campaign_id = ? AND account_id = ?')
+                .bind(reservedTokens, now, ent.campaignId, ent.actorId),
+        );
+    }
+    if (proDeducted) {
+        rollbackStmts.push(
+            env.DB.prepare('UPDATE pro_accounts SET ai_calls_remaining = ai_calls_remaining + 1, ai_tokens_remaining = ai_tokens_remaining + ?, updated_at = ? WHERE id = ?')
+                .bind(reservedTokens, now, ent.actorId),
+        );
+    }
+    await dbBatch(env.DB, rollbackStmts);
+
+    if (!budgetReserved) {
+        return { ok: false, response: json({ ok: false, code: 'global_budget_exhausted', message: '今日云端 AI 全局 Token 或费用预算已达上限，已自动熔断。' }, 429) };
+    }
+    if (!userReserved) {
+        return { ok: false, response: json({ ok: false, code: 'user_quota_exceeded', message: '你的 AI 调音调用次数已达上限，已保存的配方仍可免费使用。' }, 429) };
+    }
+    if (ent.isPromoTrial && !promoBudgetReserved) {
+        return { ok: false, response: json({ ok: false, code: 'global_budget_exhausted', message: '本次限免活动 Token 预算已耗尽或活动已暂停，已保存配方仍可免费使用。' }, 429) };
+    }
+    if (ent.isPromoTrial) {
+        return { ok: false, response: json({ ok: false, code: 'user_quota_exceeded', message: '本次限免活动赠送 AI 次数已用尽或体验期已结束，已保存配方可继续本地免费使用。' }, 429) };
+    }
+    return { ok: false, response: json({ ok: false, code: 'user_quota_exceeded', message: 'Pro 账户 AI 额度已用尽，可兑换额度补充卡或继续使用本地调音。' }, 429) };
 }
 
 /** POST /api/ai/tuner/status — 查询设备云端 AI 可用状态与真实剩余额度 */
 export async function getAiTunerStatus(req, env) {
     const rawText = await req.text();
-    const { proAuth, betaAuth } = await authenticateCaller(req, env, '/api/ai/tuner/status', rawText);
+    const [{ proAuth, betaAuth }, config] = await Promise.all([
+        authenticateCaller(req, env, '/api/ai/tuner/status', rawText),
+        readAiConfig(env),
+    ]);
     if (!proAuth?.ok && !betaAuth?.ok) {
         return json({ ok: false, code: 'unauthorized', message: '设备未授权或签名无效' }, 401);
     }
 
-    const config = await readAiConfig(env);
     const now = Date.now();
-    const ent = await resolveAiEntitlement(env, { proAuth, betaAuth, config, now });
+    const actorId = proAuth?.account?.id || betaAuth?.device?.id || '';
+    const promoId = proAuth?.ok ? proAuth.account.promo_campaign_id : '';
+    const [userRow, promoClaim, promoCampaign] = await Promise.all([
+        actorId ? env.DB.prepare('SELECT * FROM ai_tuner_users WHERE device_id=?').bind(actorId).first() : Promise.resolve(null),
+        promoId ? env.DB.prepare('SELECT status FROM pro_promo_claims WHERE campaign_id=? AND account_id=? LIMIT 1').bind(promoId, actorId).first() : Promise.resolve(null),
+        promoId ? env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(promoId).first() : Promise.resolve(null),
+    ]);
+    const ent = await resolveAiEntitlement(env, {
+        proAuth,
+        betaAuth,
+        config,
+        now,
+        preloadedPromo: promoId ? { claim: promoClaim, campaign: promoCampaign } : null,
+    });
     const day = utcDayString(now);
     const month = utcMonthString(now);
 
-    const actorId = ent.actorId || proAuth?.account?.id || betaAuth?.device?.id || '';
-    const userRow = actorId
-        ? await env.DB.prepare('SELECT * FROM ai_tuner_users WHERE device_id=?').bind(actorId).first()
-        : null;
     const dailyUsed = userRow && userRow.daily_reset_day === day ? Number(userRow.daily_used || 0) : 0;
     const monthlyUsed = userRow && userRow.monthly_reset_month === month ? Number(userRow.monthly_used || 0) : 0;
     const limit = ent.dailyCallLimit || config.perTesterDailyCalls;
     const snap = proAuth?.ok ? formatProEntitlementSnapshot(proAuth.account, now) : null;
+    const remainingQuota = ent.allowed
+        ? Math.max(0, Math.min(limit - dailyUsed, config.perUserMonthlyLimit - monthlyUsed, snap?.aiCallsRemaining ?? Infinity))
+        : 0;
 
     return json({
         ok: true,
@@ -392,30 +731,38 @@ export async function getAiTunerStatus(req, env) {
         promoAiEnabled: config.promoAiEnabled,
         entitled: ent.allowed,
         entitlementSource: ent.source || 'none',
+        remainingQuota,
+        paletteSupported: true,
         remainingDailyQuota: Math.max(0, limit - dailyUsed),
         remainingMonthlyQuota: Math.max(0, config.perUserMonthlyLimit - monthlyUsed),
+        dailyCallLimit: limit,
+        perUserMonthlyLimit: config.perUserMonthlyLimit,
         accountAiCallsRemaining: snap ? snap.aiCallsRemaining : undefined,
         promoAiCallsRemaining: snap ? snap.promoAiCallsRemaining : undefined,
+        availableQuota: remainingQuota,
     });
 }
 
 /** POST /api/ai/tuner — 受保护的服务端真实豆包调音代理（带保守 Token 预留与实际 usage 结算） */
-export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
+export async function handleAiTunerRequest(req, env, fetchImpl = fetch, feature = 'tuner', options = {}) {
     const rawText = await req.text();
     if (rawText.length > 16384) {
         return json({ ok: false, code: 'unauthorized', message: '请求体积过大' }, 413);
     }
 
-    const { proAuth, betaAuth, body } = await authenticateCaller(req, env, '/api/ai/tuner', rawText);
+    const palette = feature === 'palette';
+    const [{ proAuth, betaAuth, body }, config] = await Promise.all([
+        authenticateCaller(req, env, palette ? '/api/ai/palette' : '/api/ai/tuner', rawText),
+        readAiConfig(env),
+    ]);
     if (!proAuth?.ok && !betaAuth?.ok) {
         return json({ ok: false, code: 'unauthorized', message: '当前设备未授权或签名凭证无效' }, proAuth?.status || betaAuth?.status || 401);
     }
 
-    const config = await readAiConfig(env);
     const now = Date.now();
     const recordDenied = async (actorId, actorType, errorCode, errorMessage) => {
         try {
-            const key = `deny_${now}_${Math.random().toString(36).slice(2, 10)}`;
+            const key = `${palette ? 'palette:' : ''}deny_${now}_${Math.random().toString(36).slice(2, 10)}`;
             await env.DB.prepare(
                 `INSERT INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, error_code, error_message, model, created_at, updated_at)
                  VALUES(?, ?, 'denied', ?, ?, ?, ?, ?, ?)`,
@@ -443,40 +790,60 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
     }
 
     const prompt = typeof body?.prompt === 'string' ? body.prompt.replace(/[\u0000-\u001f]/g, ' ').trim() : '';
-    const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+    const submittedKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+    const idempotencyKey = palette ? 'palette:' + submittedKey : submittedKey;
     const targetChannel = body?.targetChannel === 'web_audio' ? 'web_audio' : 'media3';
 
     if (!prompt || prompt.length > MAX_PROMPT_LENGTH) {
-        return json({ ok: false, code: 'unsafe_recipe_rejected', message: '调音描述长度不合法（1~240 字）' }, 400);
+        return json({ ok: false, code: 'unsafe_recipe_rejected', message: palette ? '配色描述长度须为 1～240 字' : '调音描述长度不合法（1~240 字）' }, 400);
     }
-    if (!/^[a-zA-Z0-9_-]{8,96}$/.test(idempotencyKey)) {
+    if (!/^[a-zA-Z0-9_-]{8,96}$/.test(submittedKey)) {
         return json({ ok: false, code: 'unsafe_recipe_rejected', message: '缺少合法的幂等请求标识' }, 400);
-    }
-
-    // 幂等优先于剩余额度检查：确保最后 1 次调用在弱网重试时仍可取回已成功的结果，不被 quota_exceeded 误拦
-    const callerActorId = proAuth?.account?.id || betaAuth?.device?.id || '';
-    if (callerActorId) {
-        const existingEarly = await env.DB.prepare(
-            'SELECT status, response_json FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=?',
-        ).bind(idempotencyKey, callerActorId).first();
-        if (existingEarly) {
-            if (existingEarly.status === 'completed' && existingEarly.response_json) {
-                try { return json(JSON.parse(existingEarly.response_json), 200); } catch { /* ignore */ }
-            }
-            if (existingEarly.status === 'reserved' || existingEarly.status === 'uncertain_billed') {
-                return json({ ok: false, code: 'rate_limited', message: '该请求已处理或正在结算中，请更换新的描述重试' }, 409);
-            }
-        }
-    }
-
-    const ent = await resolveAiEntitlement(env, { proAuth, betaAuth, config, now });
-    if (!ent.allowed) {
-        await recordDenied(callerActorId || 'anonymous', 'denied', ent.code, ent.message);
-        return json({ ok: false, code: ent.code, message: ent.message }, 403);
     }
 
     const day = utcDayString(now);
     const month = utcMonthString(now);
+    const callerActorId = proAuth?.account?.id || betaAuth?.device?.id || '';
+    const promoId = proAuth?.ok ? proAuth.account.promo_campaign_id : '';
+    const [existingEarly, aggRow, promoClaim, promoCampaign] = await Promise.all([
+        callerActorId
+            ? env.DB.prepare('SELECT status, error_code, error_message, response_json, created_at, updated_at FROM ai_tuner_requests WHERE idempotency_key=? AND device_id=?').bind(idempotencyKey, callerActorId).first()
+            : Promise.resolve(null),
+        env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total_all, COALESCE(SUM(CASE WHEN day LIKE ? THEN total_tokens ELSE 0 END), 0) AS total_month FROM ai_tuner_daily_budget').bind(`${month}%`).first(),
+        promoId
+            ? env.DB.prepare('SELECT status FROM pro_promo_claims WHERE campaign_id=? AND account_id=? LIMIT 1').bind(promoId, callerActorId).first()
+            : Promise.resolve(null),
+        promoId
+            ? env.DB.prepare('SELECT * FROM pro_promo_campaigns WHERE id=?').bind(promoId).first()
+            : Promise.resolve(null),
+    ]);
+
+    // 幂等优先于剩余额度检查：确保弱网/跨节点重试时可取回已成功或进行中请求，不被 quota_exceeded 误拦
+    if (callerActorId) {
+        const existingRes = await resolveExistingRequest(env, {
+            row: existingEarly,
+            idempotencyKey,
+            actorId: callerActorId,
+            palette,
+            isMirrorNonceFallback: Boolean(proAuth?.isMirrorNonceFallback),
+            coalesceWaitMs: Number(options?.coalesceWaitMs ?? 5500),
+            minCoalesceAgeMs: Number(options?.minCoalesceAgeMs ?? 1500),
+            now,
+        });
+        if (existingRes) return existingRes;
+    }
+
+    const ent = await resolveAiEntitlement(env, {
+        proAuth,
+        betaAuth,
+        config,
+        now,
+        preloadedPromo: promoId ? { claim: promoClaim, campaign: promoCampaign } : null,
+    });
+    if (!ent.allowed) {
+        await recordDenied(callerActorId || 'anonymous', 'denied', ent.code, ent.message);
+        return json({ ok: false, code: ent.code, message: ent.message }, 403);
+    }
 
     if (!(await rate(env, `aituner:${ent.actorId}:${Math.floor(now / 60000)}`, 8, 120000))) {
         await env.DB.prepare(
@@ -490,7 +857,7 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
     }
 
     // 构建有界对话上下文（最多 4 条历史，严禁无限增长）
-    const safeHistory = Array.isArray(body?.history)
+    const safeHistory = !palette && Array.isArray(body?.history)
         ? body.history.slice(-MAX_HISTORY_TURNS).map(h => ({
             role: h?.role === 'assistant' ? 'assistant' : 'user',
             content: String(h?.content || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 160),
@@ -499,7 +866,7 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
 
     // 可选：连续追加调音携带当前生效配方摘要，确保豆包基于当前配方做增量微调而非重头再来
     let baseRecipeSummary = '';
-    if (body?.baseRecipe && typeof body.baseRecipe === 'object' && Array.isArray(body.baseRecipe.gains) && body.baseRecipe.gains.length === 10) {
+    if (!palette && body?.baseRecipe && typeof body.baseRecipe === 'object' && Array.isArray(body.baseRecipe.gains) && body.baseRecipe.gains.length === 10) {
         const cleanGains = body.baseRecipe.gains.map(g => Math.max(-9, Math.min(9, Number(Number(g || 0).toFixed(1)))));
         const cleanEff = {};
         if (body.baseRecipe.effects && typeof body.baseRecipe.effects === 'object') {
@@ -514,7 +881,7 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         baseRecipeSummary = JSON.stringify({ name: safeName, gains: cleanGains, effects: cleanEff }).slice(0, 360);
     }
 
-    const systemPrompt = `${SYSTEM_PROMPT_TEMPLATE}\n目标通道: ${targetChannel}。`
+    const systemPrompt = palette ? PALETTE_PROMPT : `${SYSTEM_PROMPT_TEMPLATE}\n目标通道: ${targetChannel}。`
         + (baseRecipeSummary ? `\n当前配方基线（请在此基础上按用户最新追加要求微调，不得推翻重来）：${baseRecipeSummary}` : '');
     const estimatedInputTokens = estimateConservativeTokens(systemPrompt)
         + estimateConservativeTokens(prompt)
@@ -522,152 +889,86 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         + 32;
     const reservedTokens = Math.max(
         config.reservedTokensPerCall,
-        estimatedInputTokens + config.perRequestMaxTokens,
+        estimatedInputTokens + (palette ? Math.min(700, config.perRequestMaxTokens) : config.perRequestMaxTokens),
     );
     const reservedCost = Number(((reservedTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
 
-    // 1. 检查累计测试预算（50万参考额度下的首轮2万/月度预算）与限免活动预算
-    const totalAgg = await env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget').first();
-    const cumulativeTokens = Number(totalAgg?.total || 0);
+    // 1. 检查累计测试预算与月度预算
+    const cumulativeTokens = Number(aggRow?.total_all ?? aggRow?.total ?? 0);
+    const monthlyTokens = Number(aggRow?.total_month ?? 0);
     if (!ent.isPromoTrial && config.serviceMode === 'internal_test' && (cumulativeTokens + reservedTokens) > config.roundTestTokenCap) {
         return json({ ok: false, code: 'global_budget_exhausted', message: '首轮内部测试累计 Token 预算已达上限，已自动熔断保护免费额度。' }, 429);
     }
-    const monthAgg = await env.DB.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget WHERE day LIKE ?').bind(`${month}%`).first();
-    if ((Number(monthAgg?.total || 0) + reservedTokens) > config.monthlyTokenCap) {
+    if ((monthlyTokens + reservedTokens) > config.monthlyTokenCap) {
         return json({ ok: false, code: 'global_budget_exhausted', message: '本月全局 Token 预算已达上限，已暂停云端调用。' }, 429);
     }
 
-    // 2. 初始化用户额度与今日预算记录
-    await env.DB.prepare(
-        `INSERT INTO ai_tuner_users(device_id, entitlement_source, daily_used, daily_reset_day, monthly_used, monthly_reset_month, updated_at)
-         VALUES(?, ?, 0, ?, 0, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET
-            daily_used = CASE WHEN daily_reset_day = excluded.daily_reset_day THEN daily_used ELSE 0 END,
-            daily_reset_day = excluded.daily_reset_day,
-            monthly_used = CASE WHEN monthly_reset_month = excluded.monthly_reset_month THEN monthly_used ELSE 0 END,
-            monthly_reset_month = excluded.monthly_reset_month,
-            updated_at = excluded.updated_at`,
-    ).bind(ent.actorId, ent.source, day, month, now).run();
-
-    await env.DB.prepare(
-        `INSERT OR IGNORE INTO ai_tuner_daily_budget(day, total_requests, total_tokens, estimated_cost_usd, circuit_open, updated_at)
-         VALUES(?, 0, 0, 0, 0, ?)`,
-    ).bind(day, now).run();
-
-    // 3. 原子预留全局日预算（Token 上限 + 美元费用上限双重硬约束）
-    const dailyTokenLimit = (!ent.isPromoTrial && config.serviceMode === 'internal_test') ? config.dailyTestTokenCap : config.monthlyTokenCap;
-    const budgetReserved = await env.DB.prepare(
-        `UPDATE ai_tuner_daily_budget
-         SET total_requests = total_requests + 1,
-             total_tokens = total_tokens + ?,
-             estimated_cost_usd = estimated_cost_usd + ?,
-             updated_at = ?
-         WHERE day = ? AND circuit_open = 0
-           AND (total_tokens + ?) <= ?
-           AND (estimated_cost_usd + ?) <= ?
-         RETURNING total_tokens, estimated_cost_usd`,
-    ).bind(reservedTokens, reservedCost, now, day, reservedTokens, dailyTokenLimit, reservedCost, config.dailyBudgetUsd).first();
-
-    if (!budgetReserved) {
-        return json({ ok: false, code: 'global_budget_exhausted', message: '今日云端 AI 全局 Token 或费用预算已达上限，已自动熔断。' }, 429);
+    // 2. 初始化用户/日预算记录并抢占幂等请求
+    const actorType = ent.isPromoTrial ? 'promo'
+        : (ent.source === 'pro_internal_tester' || ent.source === 'beta_developer') ? 'internal_test' : 'pro';
+    const claimBatch = await dbBatch(env.DB, [
+        env.DB.prepare(
+            `INSERT INTO ai_tuner_users(device_id, entitlement_source, daily_used, daily_reset_day, monthly_used, monthly_reset_month, updated_at)
+             VALUES(?, ?, 0, ?, 0, ?, ?)
+             ON CONFLICT(device_id) DO UPDATE SET
+                daily_used = CASE WHEN daily_reset_day = excluded.daily_reset_day THEN daily_used ELSE 0 END,
+                daily_reset_day = excluded.daily_reset_day,
+                monthly_used = CASE WHEN monthly_reset_month = excluded.monthly_reset_month THEN monthly_used ELSE 0 END,
+                monthly_reset_month = excluded.monthly_reset_month,
+                updated_at = excluded.updated_at`,
+        ).bind(ent.actorId, ent.source, day, month, now),
+        env.DB.prepare(
+            `INSERT OR IGNORE INTO ai_tuner_daily_budget(day, total_requests, total_tokens, estimated_cost_usd, circuit_open, updated_at)
+             VALUES(?, 0, 0, 0, 0, ?)`,
+        ).bind(day, now),
+        env.DB.prepare(
+            `INSERT INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, model, estimated_cost_usd, created_at, updated_at)
+             VALUES(?, ?, 'reserving', ?, ?, ?, ?, ?)
+             ON CONFLICT(idempotency_key) DO UPDATE SET status='reserving', updated_at=excluded.updated_at
+             WHERE ai_tuner_requests.device_id=excluded.device_id AND ai_tuner_requests.status IN ('failed_refunded','refunded')
+             RETURNING idempotency_key`,
+        ).bind(idempotencyKey, ent.actorId, actorType, config.doubaoModelId, reservedCost, now, now),
+    ]);
+    if (!claimBatch?.[2]?.results?.[0]) {
+        return json({ ok: false, code: 'rate_limited', message: '请求正在处理，请用原请求重试。' }, 409);
     }
 
-    // 4. 原子预留用户日/月调用次数（及活动 Token 硬预算 / Pro 账户剩余额度）
-    const userReserved = await env.DB.prepare(
-        `UPDATE ai_tuner_users
-         SET daily_used = daily_used + 1,
-             monthly_used = monthly_used + 1,
-             updated_at = ?
-         WHERE device_id = ? AND daily_reset_day = ? AND monthly_reset_month = ?
-           AND daily_used < ? AND monthly_used < ?
-         RETURNING daily_used, monthly_used`,
-    ).bind(now, ent.actorId, day, month, ent.dailyCallLimit, config.perUserMonthlyLimit).first();
+    // 3. 单次原子批处理预留预算、用户配额、Pro/活动次数并置为 reserved
+    const reservation = await reserveAiResources(env, {
+        ent,
+        idempotencyKey,
+        day,
+        month,
+        reservedTokens,
+        reservedCost,
+        config,
+        now,
+    });
+    if (!reservation.ok) return reservation.response;
+    const { userReserved, accountRow } = reservation;
 
-    if (!userReserved) {
-        await env.DB.prepare(
-            `UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?`,
-        ).bind(reservedTokens, reservedCost, now, day).run();
-        return json({ ok: false, code: 'user_quota_exceeded', message: '你的 AI 调音调用次数已达上限，已保存的配方仍可免费使用。' }, 429);
-    }
-
-    if (ent.isPromoTrial) {
-        const promoBudgetReserved = await env.DB.prepare(
-            `UPDATE pro_promo_campaigns
-             SET tokens_used = tokens_used + ?,
-                 requests_count = requests_count + 1,
-                 estimated_cost_usd = estimated_cost_usd + ?,
-                 updated_at = ?
-             WHERE id = ?
-               AND status = 'active'
-               AND ai_enabled = 1
-               AND (starts_at = 0 OR starts_at <= ?)
-               AND (ends_at = 0 OR ends_at > ?)
-               AND (tokens_used + ?) <= token_budget
-             RETURNING tokens_used, token_budget`,
-        ).bind(reservedTokens, reservedCost, now, ent.campaignId, now, now, reservedTokens).first();
-
-        if (!promoBudgetReserved) {
-            await env.DB.prepare('UPDATE ai_tuner_users SET daily_used = MAX(0, daily_used - 1), monthly_used = MAX(0, monthly_used - 1), updated_at = ? WHERE device_id = ?').bind(now, ent.actorId).run();
-            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?').bind(reservedTokens, reservedCost, now, day).run();
-            return json({ ok: false, code: 'global_budget_exhausted', message: '本次限免活动 Token 预算已耗尽或活动已暂停，已保存配方仍可免费使用。' }, 429);
-        }
-
-        const promoCallDeducted = await env.DB.prepare(
-            `UPDATE pro_accounts
-             SET promo_ai_calls_remaining = promo_ai_calls_remaining - 1,
-                 promo_ai_calls_used = promo_ai_calls_used + 1,
-                 updated_at = ?
-             WHERE id = ? AND promo_ai_calls_remaining > 0 AND promo_expires_at > ?
-             RETURNING promo_ai_calls_remaining`,
-        ).bind(now, ent.actorId, now).first();
-
-        if (!promoCallDeducted) {
-            await env.DB.prepare(
-                'UPDATE pro_promo_campaigns SET tokens_used = MAX(0, tokens_used - ?), requests_count = MAX(0, requests_count - 1), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE id = ?',
-            ).bind(reservedTokens, reservedCost, now, ent.campaignId).run();
-            await env.DB.prepare('UPDATE ai_tuner_users SET daily_used = MAX(0, daily_used - 1), monthly_used = MAX(0, monthly_used - 1), updated_at = ? WHERE device_id = ?').bind(now, ent.actorId).run();
-            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?').bind(reservedTokens, reservedCost, now, day).run();
-            return json({ ok: false, code: 'user_quota_exceeded', message: '本次限免活动赠送 AI 次数已用尽或体验期已结束，已保存配方可继续本地免费使用。' }, 429);
-        }
-
-        await env.DB.prepare(
-            `UPDATE pro_promo_claims
-             SET ai_calls_used = ai_calls_used + 1,
-                 ai_tokens_used = ai_tokens_used + ?,
-                 updated_at = ?
-             WHERE campaign_id = ? AND account_id = ?`,
-        ).bind(reservedTokens, now, ent.campaignId, ent.actorId).run();
-    } else if (ent.isProAccount) {
-        const proDeducted = await env.DB.prepare(
-            `UPDATE pro_accounts
-             SET ai_calls_remaining = ai_calls_remaining - 1,
-                 ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?),
-                 updated_at = ?
-             WHERE id = ? AND ai_calls_remaining > 0
-             RETURNING ai_calls_remaining`,
-        ).bind(reservedTokens, now, ent.actorId).first();
-        if (!proDeducted) {
-            await env.DB.prepare('UPDATE ai_tuner_users SET daily_used = MAX(0, daily_used - 1), monthly_used = MAX(0, monthly_used - 1), updated_at = ? WHERE device_id = ?').bind(now, ent.actorId).run();
-            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET total_requests = MAX(0, total_requests - 1), total_tokens = MAX(0, total_tokens - ?), estimated_cost_usd = MAX(0, estimated_cost_usd - ?), updated_at = ? WHERE day = ?').bind(reservedTokens, reservedCost, now, day).run();
-            return json({ ok: false, code: 'user_quota_exceeded', message: 'Pro 账户 AI 额度已用尽，可兑换额度补充卡或继续使用本地调音。' }, 429);
-        }
-    }
-
-    // 5. 写入幂等占位记录
-    const actorType = ent.isPromoTrial
-        ? 'promo'
-        : (ent.source === 'pro_internal_tester' || ent.source === 'beta_developer')
-            ? 'internal_test'
-            : 'pro';
-    await env.DB.prepare(
-        `INSERT OR REPLACE INTO ai_tuner_requests(idempotency_key, device_id, status, actor_type, model, estimated_cost_usd, response_json, created_at, updated_at)
-         VALUES(?, ?, 'reserved', ?, ?, ?, '', ?, ?)`,
-    ).bind(idempotencyKey, ent.actorId, actorType, config.doubaoModelId, reservedCost, now, now).run();
-
-    // 6. 发起豆包真实请求（关闭深度思考与联网，强制结构化 JSON 输出）
+    // 4. 发起豆包真实请求（关闭深度思考与联网，强制结构化 JSON 输出）
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     const startedAt = Date.now();
+    let paletteRefunded = false;
+    let settledTokens = reservedTokens;
+    const paletteFailure = async (error, status, extraBudgetStmts = []) => {
+        if (!paletteRefunded) {
+            await refundInvalidPalette(env, ent, {
+                key: idempotencyKey,
+                day,
+                month,
+                reservedTokens,
+                error,
+                latency: Date.now() - startedAt,
+                totalTokens: settledTokens,
+                extraBudgetStmts,
+            });
+            paletteRefunded = true;
+        }
+        return json({ ok: false, code: error, message: '本次配色未生成有效结果，未扣次数。' }, status);
+    };
 
     try {
         const upstreamRes = await fetchImpl(config.doubaoApiUrl, {
@@ -678,8 +979,8 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
             },
             body: JSON.stringify({
                 model: config.doubaoModelId,
-                max_tokens: config.perRequestMaxTokens,
-                temperature: 0.4,
+                max_tokens: palette ? Math.min(700, config.perRequestMaxTokens) : config.perRequestMaxTokens,
+                temperature: palette ? 0.75 : 0.4,
                 thinking: { type: 'disabled' },
                 response_format: { type: 'json_object' },
                 messages: [
@@ -693,20 +994,27 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
 
         const latencyMs = Date.now() - startedAt;
 
-        // 明确未计费的鉴权/参数拒绝：可安全退款
+        // 明确未计费的鉴权/参数拒绝：可安全退款（原子合批）
         if (upstreamRes.status === 400 || upstreamRes.status === 401 || upstreamRes.status === 403) {
-            await refundPreDispatchReservation(env, ent, idempotencyKey, day, month, reservedTokens, reservedCost, Date.now());
-            await env.DB.prepare(
-                "UPDATE ai_tuner_requests SET status='refunded', error_code=?, error_message=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
-            ).bind(`http_${upstreamRes.status}`, '上游鉴权或参数拒绝，已退回预留额度', latencyMs, Date.now(), idempotencyKey).run();
+            const refundedAt = Date.now();
+            await refundPreDispatchReservation(
+                env, ent, idempotencyKey, day, month, reservedTokens, reservedCost, refundedAt,
+                env.DB.prepare(
+                    "UPDATE ai_tuner_requests SET status='refunded', estimated_cost_usd=0, error_code=?, error_message=?, latency_ms=?, updated_at=? WHERE idempotency_key=? AND device_id=?",
+                ).bind(`http_${upstreamRes.status}`, '上游鉴权或参数拒绝，已退回预留额度', latencyMs, refundedAt, idempotencyKey, ent.actorId),
+            );
             return json({ ok: false, code: 'upstream_failed', message: 'AI 上游配置校验未通过，已退回本次预留额度。' }, 502);
         }
 
         if (!upstreamRes.ok) {
-            await env.DB.prepare(
-                "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code=?, error_message=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
-            ).bind(`http_${upstreamRes.status}`, '上游返回非 2xx 状态，已冻结防重复扣费', latencyMs, Date.now(), idempotencyKey).run();
-            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
+            if (palette) return await paletteFailure('upstream_failed', 502);
+            const failAt = Date.now();
+            await dbBatch(env.DB, [
+                env.DB.prepare(
+                    "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code=?, error_message=?, latency_ms=?, updated_at=? WHERE idempotency_key=? AND device_id=?",
+                ).bind(`http_${upstreamRes.status}`, '上游返回非 2xx 状态，已冻结防重复扣费', latencyMs, failAt, idempotencyKey, ent.actorId),
+                env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(failAt, day),
+            ]);
             return json({ ok: false, code: 'upstream_failed', message: 'AI 服务暂时繁忙，为防重复扣费已冻结本次请求。' }, 502);
         }
 
@@ -714,105 +1022,127 @@ export async function handleAiTunerRequest(req, env, fetchImpl = fetch) {
         const promptTokens = Number(upstreamData?.usage?.prompt_tokens || 0);
         const completionTokens = Number(upstreamData?.usage?.completion_tokens || 0);
         const actualTokens = Number(upstreamData?.usage?.total_tokens || (promptTokens + completionTokens) || reservedTokens);
+        settledTokens = actualTokens;
         const actualCost = Number(((actualTokens / 1000) * config.costPer1kTokensUsd).toFixed(6));
 
-        // 结算预留 Token 与实际消耗差额，并严格分开统计内部测试 / 限免活动 / 正式 Pro
         const tokenDelta = actualTokens - reservedTokens;
         const costDelta = Number((actualCost - reservedCost).toFixed(6));
-        const isInternalSource = ent.source === 'pro_internal_tester' || ent.source === 'beta_developer';
         const isPromoSource = ent.isPromoTrial === true;
-        const isPaidProSource = !isInternalSource && !isPromoSource;
         const settledAt = Date.now();
-        await env.DB.prepare(
-            `UPDATE ai_tuner_daily_budget
-             SET total_tokens = MAX(0, total_tokens + ?),
-                 input_tokens = input_tokens + ?,
-                 output_tokens = output_tokens + ?,
-                 estimated_cost_usd = MAX(0, estimated_cost_usd + ?),
-                 internal_test_requests = internal_test_requests + ?,
-                 internal_test_tokens = internal_test_tokens + ?,
-                 pro_requests = pro_requests + ?,
-                 pro_tokens = pro_tokens + ?,
-                 promo_requests = promo_requests + ?,
-                 promo_tokens = promo_tokens + ?,
-                 updated_at = ?
-             WHERE day = ?`,
-        ).bind(
+        const budgetSettleStmt = buildDailyBudgetSettleStmt(env, {
             tokenDelta,
             promptTokens,
             completionTokens,
             costDelta,
-            isInternalSource ? 1 : 0,
-            isInternalSource ? actualTokens : 0,
-            isPaidProSource ? 1 : 0,
-            isPaidProSource ? actualTokens : 0,
-            isPromoSource ? 1 : 0,
-            isPromoSource ? actualTokens : 0,
+            ent,
+            actualTokens,
             settledAt,
             day,
-        ).run();
-
-        if (isPromoSource) {
-            await env.DB.prepare(
-                'UPDATE pro_accounts SET promo_ai_tokens_used = promo_ai_tokens_used + ?, updated_at = ? WHERE id = ?',
-            ).bind(actualTokens, settledAt, ent.actorId).run();
-            await env.DB.prepare(
-                `UPDATE pro_promo_campaigns
-                 SET tokens_used = MAX(0, tokens_used + ?),
-                     estimated_cost_usd = MAX(0, estimated_cost_usd + ?),
-                     updated_at = ?
-                 WHERE id = ?`,
-            ).bind(tokenDelta, costDelta, settledAt, ent.campaignId).run();
-            await env.DB.prepare(
-                `UPDATE pro_promo_claims
-                 SET ai_tokens_used = MAX(0, ai_tokens_used + ?),
-                     updated_at = ?
-                 WHERE campaign_id = ? AND account_id = ?`,
-            ).bind(tokenDelta, settledAt, ent.campaignId, ent.actorId).run();
-        } else if (ent.isProAccount) {
-            await env.DB.prepare(
-                'UPDATE pro_accounts SET ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?), ai_calls_used = ai_calls_used + 1, ai_tokens_used = ai_tokens_used + ?, updated_at = ? WHERE id = ?',
-            ).bind(tokenDelta, actualTokens, settledAt, ent.actorId).run();
-        }
+        });
 
         const content = upstreamData?.choices?.[0]?.message?.content;
-        const validated = validateAndSanitizeServerAiOutput(content);
+        const validated = palette ? validatePaletteOutput(content) : validateAndSanitizeServerAiOutput(content);
+        if (palette && !validated.ok) {
+            const extraStmts = [budgetSettleStmt];
+            if (isPromoSource) {
+                extraStmts.push(
+                    env.DB.prepare('UPDATE pro_promo_campaigns SET tokens_used=MAX(0,tokens_used+?), estimated_cost_usd=MAX(0,estimated_cost_usd+?), updated_at=? WHERE id=?').bind(tokenDelta, costDelta, settledAt, ent.campaignId),
+                    env.DB.prepare('UPDATE pro_promo_claims SET ai_tokens_used=MAX(0,ai_tokens_used+?), updated_at=? WHERE campaign_id=? AND account_id=?').bind(tokenDelta, settledAt, ent.campaignId, ent.actorId),
+                );
+            }
+            return await paletteFailure('invalid_palette_result', 422, extraStmts);
+        }
+
+        const accountSettleStmts = [];
+        if (isPromoSource) {
+            accountSettleStmts.push(
+                env.DB.prepare('UPDATE pro_accounts SET promo_ai_tokens_used = promo_ai_tokens_used + ?, updated_at = ? WHERE id = ?')
+                    .bind(actualTokens, settledAt, ent.actorId),
+                env.DB.prepare(
+                    `UPDATE pro_promo_campaigns
+                     SET tokens_used = MAX(0, tokens_used + ?),
+                         estimated_cost_usd = MAX(0, estimated_cost_usd + ?),
+                         updated_at = ?
+                     WHERE id = ?`,
+                ).bind(tokenDelta, costDelta, settledAt, ent.campaignId),
+                env.DB.prepare(
+                    `UPDATE pro_promo_claims
+                     SET ai_tokens_used = MAX(0, ai_tokens_used + ?),
+                         updated_at = ?
+                     WHERE campaign_id = ? AND account_id = ?`,
+                ).bind(tokenDelta, settledAt, ent.campaignId, ent.actorId),
+            );
+        } else if (ent.isProAccount) {
+            accountSettleStmts.push(
+                env.DB.prepare(
+                    'UPDATE pro_accounts SET ai_tokens_remaining = MAX(0, ai_tokens_remaining - ?), ai_calls_used = ai_calls_used + 1, ai_tokens_used = ai_tokens_used + ?, updated_at = ? WHERE id = ?',
+                ).bind(tokenDelta, actualTokens, settledAt, ent.actorId),
+            );
+        }
+
         if (!validated.ok) {
-            // 上游已返回并产生了 Token 消耗，不可退还全局 Token 预算，仅记录失败
-            await env.DB.prepare(
-                "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='unsafe_recipe_rejected', error_message='模型返回未通过安全参数校验', prompt_tokens=?, completion_tokens=?, total_tokens=?, latency_ms=?, updated_at=? WHERE idempotency_key=?",
-            ).bind(promptTokens, completionTokens, actualTokens, latencyMs, Date.now(), idempotencyKey).run();
-            await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
+            // 上游已返回并产生了 Token 消耗，不可退还全局 Token 预算，原子落账并标记拦截
+            await dbBatch(env.DB, [
+                budgetSettleStmt,
+                ...accountSettleStmts,
+                env.DB.prepare(
+                    "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='unsafe_recipe_rejected', error_message='模型返回未通过安全参数校验', prompt_tokens=?, completion_tokens=?, total_tokens=?, latency_ms=?, updated_at=? WHERE idempotency_key=? AND device_id=?",
+                ).bind(promptTokens, completionTokens, actualTokens, latencyMs, settledAt, idempotencyKey, ent.actorId),
+                env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(settledAt, day),
+            ]);
             return json({ ok: false, code: 'unsafe_recipe_rejected', message: 'AI 返回参数未通过安全校验，已拦截应用。' }, 422);
         }
 
-        const remainingQuota = ent.isProAccount
-            ? formatProEntitlementSnapshot(await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(ent.actorId).first(), settledAt).aiCallsRemaining
-            : Math.max(0, ent.dailyCallLimit - Number(userReserved.daily_used));
+        let remainingQuota;
+        if (ent.isProAccount && accountRow) {
+            const paidAiCalls = Math.max(0, Number(accountRow.ai_calls_remaining || 0));
+            const promoExpiresAt = Number(accountRow.promo_expires_at || 0);
+            const promoActive = accountRow.status === 'active' && promoExpiresAt > settledAt;
+            const promoAiCalls = promoActive ? Math.max(0, Number(accountRow.promo_ai_calls_remaining || 0)) : 0;
+            remainingQuota = paidAiCalls + promoAiCalls;
+        } else if (ent.isProAccount) {
+            remainingQuota = formatProEntitlementSnapshot(await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(ent.actorId).first(), settledAt).aiCallsRemaining;
+        } else {
+            remainingQuota = Math.max(0, ent.dailyCallLimit - Number(userReserved.daily_used));
+        }
+        const remainingDailyQuota = Math.max(0, ent.dailyCallLimit - Number(userReserved.daily_used));
+        const remainingMonthlyQuota = Math.max(0, config.perUserMonthlyLimit - Number(userReserved.monthly_used));
+        const availableQuota = Math.max(0, Math.min(remainingQuota, remainingDailyQuota, remainingMonthlyQuota));
 
         const responseBody = {
             ok: true,
-            recipe: validated.recipe,
-            explanation: validated.explanation,
+            ...(palette ? { palettes: validated.palettes } : { recipe: validated.recipe, explanation: validated.explanation }),
             remainingQuota,
+            availableQuota,
+            remainingDailyQuota,
+            remainingMonthlyQuota,
             usage: { promptTokens, completionTokens, totalTokens: actualTokens },
         };
 
-        await env.DB.prepare(
-            `UPDATE ai_tuner_requests
-             SET status = 'completed', error_code = '', error_message = '', estimated_cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, latency_ms = ?, response_json = ?, updated_at = ?
-             WHERE idempotency_key = ?`,
-        ).bind(actualCost, promptTokens, completionTokens, actualTokens, latencyMs, JSON.stringify(responseBody), Date.now(), idempotencyKey).run();
+        // 单次原子提交预算结算、账户扣减与完成响应，杜绝半落库状态
+        await dbBatch(env.DB, [
+            budgetSettleStmt,
+            ...accountSettleStmts,
+            env.DB.prepare(
+                `UPDATE ai_tuner_requests
+                 SET status = 'completed', error_code = '', error_message = '', estimated_cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, latency_ms = ?, response_json = ?, updated_at = ?
+                 WHERE idempotency_key = ? AND device_id = ?`,
+            ).bind(actualCost, promptTokens, completionTokens, actualTokens, latencyMs, JSON.stringify(responseBody), Date.now(), idempotencyKey, ent.actorId),
+        ]);
 
         const promptHash = (await hash(prompt)).slice(0, 12);
         console.info(`[ai-tuner] completed actor=${ent.actorId} promptHash=${promptHash} totalTokens=${actualTokens} latencyMs=${latencyMs}`);
         return json(responseBody, 200);
     } catch {
+        if (palette) return await paletteFailure('upstream_timeout', 504);
         // 超时或连接中断：上游可能已经开始计费，按保守预留保留额度，不盲目退款
-        await env.DB.prepare(
-            "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='upstream_timeout', error_message='请求超时或连接中断', latency_ms=?, updated_at=? WHERE idempotency_key=?",
-        ).bind(Date.now() - startedAt, Date.now(), idempotencyKey).run();
-        await env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(Date.now(), day).run();
+        const timeoutAt = Date.now();
+        await dbBatch(env.DB, [
+            env.DB.prepare(
+                "UPDATE ai_tuner_requests SET status='uncertain_billed', error_code='upstream_timeout', error_message='请求超时或连接中断', latency_ms=?, updated_at=? WHERE idempotency_key=? AND device_id=?",
+            ).bind(timeoutAt - startedAt, timeoutAt, idempotencyKey, ent.actorId),
+            env.DB.prepare('UPDATE ai_tuner_daily_budget SET failed_requests = failed_requests + 1, updated_at = ? WHERE day = ?').bind(timeoutAt, day),
+        ]);
         return json({ ok: false, code: 'upstream_failed', message: 'AI 模型请求超时，为防止重复计费已保留本次记录，请稍后重试。' }, 504);
     } finally {
         clearTimeout(timer);

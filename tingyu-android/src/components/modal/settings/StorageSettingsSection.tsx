@@ -7,7 +7,8 @@ import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../../types';
 import { getSyncConfig, getSyncStatus, saveSyncConfig, setSyncStatus, subscribeSyncConfig, subscribeSyncStatus } from '../../../services/sync/syncConfig';
 import { exportSyncLibraryBundle, importSyncLibraryBundle, isSyncLibraryExportBundle, syncNow, testSyncProviderConnection } from '../../../services/sync/syncCoordinator';
-import { createSyncLibraryZipBlob, readSyncLibraryZipFile } from '../../../services/sync/syncArchive';
+import { createSyncLibraryZipBlob, OWNED_PLAYLISTS_ARCHIVE_PATH, readSyncLibraryZipArchive } from '../../../services/sync/syncArchive';
+import { exportOwnedPlaylistBackup, restoreOwnedPlaylistBackup } from '../../../services/ownedPlaylistBackup';
 import { SYNC_PROVIDER, type SyncProviderConfig, type SyncRuntimeStatus } from '../../../services/sync/syncTypes';
 import { createSafeObjectUrl } from '../../../utils/blobGuards';
 import { formatLocalDateTimeStamp } from '../../../utils/downloadFileName';
@@ -200,8 +201,11 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
     const handleExportSyncLibrary = async () => {
         setSyncAction('exporting');
         try {
-            const bundle = await exportSyncLibraryBundle();
-            const blob = createSyncLibraryZipBlob(bundle);
+            const [bundle, ownedJson] = await Promise.all([
+                exportSyncLibraryBundle(),
+                exportOwnedPlaylistBackup().catch(() => ''),
+            ]);
+            const blob = createSyncLibraryZipBlob(bundle, ownedJson ? { [OWNED_PLAYLISTS_ARCHIVE_PATH]: ownedJson } : undefined);
             const url = createSafeObjectUrl(blob);
             if (!url) throw new TypeError('Sync export must produce a Blob');
             const link = document.createElement('a');
@@ -221,9 +225,10 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
 
         setSyncAction('importing');
         try {
-            const parsed = file.name.toLowerCase().endsWith('.zip')
-                ? await readSyncLibraryZipFile(file)
-                : JSON.parse(await file.text()) as unknown;
+            const archive = file.name.toLowerCase().endsWith('.zip')
+                ? await readSyncLibraryZipArchive(file)
+                : { bundle: JSON.parse(await file.text()) as unknown, ownedPlaylistsJson: undefined };
+            const parsed = archive.bundle;
             if (!isSyncLibraryExportBundle(parsed)) {
                 throw new Error('Invalid Folia sync export');
             }
@@ -234,6 +239,10 @@ const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({
             await importSyncLibraryBundle(parsed, {
                 pushRemote: draftSyncConfig.enabled && syncConfigured,
             });
+            if (archive.ownedPlaylistsJson) {
+                const playlistResult = await restoreOwnedPlaylistBackup(new Blob([archive.ownedPlaylistsJson], { type: 'application/json' }));
+                setSyncSummaryMsg(`已恢复同步库与 ${playlistResult.restored} 个我的歌单（跳过 ${playlistResult.duplicates} 个已有歌单）`);
+            }
         } catch (error) {
             setSyncStatus({ state: 'error', lastError: error instanceof Error ? error.message : String(error) });
         } finally {

@@ -28,8 +28,8 @@ export const isLocalCoverAssetUrl = (url: string | null | undefined): url is str
   && (url.startsWith('folia-cover://asset/') || url.startsWith(WEB_COVER_PATH_PREFIX))
 );
 
-export const getPreferredLocalSongCoverUrl = (song: LocalSong): string | null => {
-  const localCoverUrl = getLocalCoverAssetUrl(song.localCoverAssetId, 1024);
+export const getPreferredLocalSongCoverUrl = (song: LocalSong, size?: number): string | null => {
+  const localCoverUrl = getLocalCoverAssetUrl(song.localCoverAssetId, size);
   return song.useOnlineCover
     ? song.onlineMetadata?.coverUrl || localCoverUrl
     : localCoverUrl || song.onlineMetadata?.coverUrl || null;

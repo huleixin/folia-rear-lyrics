@@ -3,6 +3,7 @@ import {
     clearCrashDiagnostics,
     readCrashDiagnostics,
     recordCrashDiagnostic,
+    installCrashDiagnostics,
 } from '@/utils/crashDiagnostics';
 
 // test/unit/utils/crashDiagnostics.test.ts
@@ -21,6 +22,19 @@ afterEach(() => {
 });
 
 describe('crash diagnostics', () => {
+    it('keeps the actual error name/message when window ErrorEvent.message is empty', async () => {
+        vi.stubGlobal('localStorage', createStorage());
+        const listeners = new Map<string, (event: any) => void>();
+        const recordRuntimeDiagnostic = vi.fn(async () => undefined);
+        vi.stubGlobal('window', {
+            addEventListener: (name: string, listener: (event: any) => void) => listeners.set(name, listener),
+            Capacitor: { Plugins: { FoliaNative: { recordRuntimeDiagnostic } } },
+        });
+        installCrashDiagnostics();
+        listeners.get('error')!({ error: new TypeError('home state failure'), message: '' });
+        expect((await readCrashDiagnostics())[0]).toMatchObject({ type: 'TypeError', name: 'TypeError', message: 'home state failure' });
+        expect(recordRuntimeDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ name: 'TypeError', message: 'home state failure' }));
+    });
     it('keeps WebView errors locally when no native bridge is present', async () => {
         vi.stubGlobal('localStorage', createStorage());
         vi.stubGlobal('window', {});

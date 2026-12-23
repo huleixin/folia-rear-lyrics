@@ -12,6 +12,8 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import org.json.JSONObject;
+import io.github.huleixin.tingyu.workshop.WorkshopStore;
 
 /** Serves the packaged renderer and a same-origin read-only state endpoint; no privileged JS interface. */
 final class RearLyricsWebClient extends WebViewClient {
@@ -49,7 +51,38 @@ final class RearLyricsWebClient extends WebViewClient {
             // 归因靠它区分「显示端生命周期暂停」与「页面活着却不推进」—— 后者才是故障。
             io.github.huleixin.tingyu.playback.LyricSyncLedger.get()
                 .rearHeartbeat(android.os.SystemClock.elapsedRealtime());
-            return text("application/json", RearLyricsState.snapshot(revision));
+            RearStageProProjection.onRendererRead(context, false, RearLyricsState.ecoRequested()
+                || "1".equals(uri.getQueryParameter("aod")));
+            // This path exists only in our Shizuku activity, not the external LSP provider or theme host.
+            if (!"GET".equals(request.getMethod())) return missing();
+            WorkshopRearAutomation.Receipt result = "rear.folia.local".equals(uri.getEncodedAuthority())
+                ? WorkshopRearAutomation.resolve(context, RearLyricsState.appOwnedRandomInput()) : null;
+            return text("application/json", RearLyricsState.snapshotAppOwned(revision,
+                result == null ? null : result.getDescriptor(), result == null ? null : result.getBuiltin()));
+        }
+        // A single verified WOFF2 asset, only for the currently selected compatible rear stage.
+        // No path access, arbitrary URL, installation, or mutable bridge is available here.
+        if ("/__folia_rear/workshop-font".equals(path)) {
+            if (!"GET".equals(request.getMethod()) || !"rear.folia.local".equals(uri.getEncodedAuthority())) return missing();
+            if (!uri.getQueryParameterNames().equals(new java.util.HashSet<>(java.util.Arrays.asList("id", "version", "sha256")))) return missing();
+            for (String key : uri.getQueryParameterNames()) if (uri.getQueryParameters(key).size() != 1) return missing();
+            String id=uri.getQueryParameter("id"), hash=uri.getQueryParameter("sha256");
+            int version;
+            try { version = Integer.parseInt(uri.getQueryParameter("version")); } catch (Exception rejected) { return missing(); }
+            if (id==null || id.length()>96 || !id.matches("ext:[a-z0-9]+(?:[._-][a-z0-9]+)+") || version<1
+                    || hash==null || !hash.matches("[a-f0-9]{64}")) return missing();
+            // A stale background automatic selection cannot grant an asset after this song settled on a fallback.
+            WorkshopRearAutomation.Receipt active=WorkshopRearAutomation.resolve(context, RearLyricsState.appOwnedRandomInput());
+            JSONObject live=active.getDescriptor();
+            JSONObject manifest=live==null?null:live.optJSONObject("manifest");
+            JSONObject asset=live==null?null:live.optJSONObject("fontAsset");
+            if(manifest==null||asset==null||!id.equals(manifest.optString("id"))||version!=manifest.optInt("versionCode")
+                ||!hash.equals(asset.optString("sha256")))return missing();
+            byte[] font=WorkshopStore.appRearFont(context,id,version,hash);
+            if(font==null || font.length<48) return missing();
+            java.util.Map<String,String> headers=new java.util.HashMap<>();
+            headers.put("Cache-Control","no-store"); headers.put("X-Content-Type-Options","nosniff"); headers.put("Content-Length",String.valueOf(font.length));
+            return new WebResourceResponse("font/woff2",null,200,"OK",headers,new ByteArrayInputStream(font));
         }
         // The current song's lyrics straight from the native cache. The foreground WebView used
         // to be the only source, which is why the rear kept the previous song once that WebView
@@ -85,10 +118,33 @@ final class RearLyricsWebClient extends WebViewClient {
         view.post(events::rendererGone);
         return true;
     }
+    private static String nonNullQuery(Uri uri, String name) {
+        String value = uri.getQueryParameter(name);
+        return value == null ? "" : value;
+    }
+
     static void recordTrace(Context context,Uri uri) {
             String event = uri.getQueryParameter("event");
             if (event != null) {
                 String detail = uri.getQueryParameter("detail");
+                if ("stage-music-applied".equals(event)) {
+                    // This route is dispatched only by the existing app-owned rear WebView transport.
+                    // All playback identifiers must match current native state and are never logged.
+                    if (detail != null && detail.length() <= 256) try {
+                        JSONObject report = new JSONObject(detail);
+                        JSONObject channels = report.optJSONObject("channels");
+                        if (channels != null && RearStageProProjection.acceptsSceneReceipt()) {
+                            io.github.huleixin.tingyu.stagepro.StageProRuntime.reportRenderApplied(
+                                "rear", nonNullQuery(uri,"song"), nonNullQuery(uri,"epoch"), nonNullQuery(uri,"outputSessionId"),
+                                Long.parseLong(nonNullQuery(uri,"generation")), report.optString("style"), channels);
+                        }
+                    } catch (org.json.JSONException | NumberFormatException ignored) {}
+                    return;
+                }
+                if ("stage-scene-outcome".equals(event) || "stage-scene-presented".equals(event)) {
+                    recordSceneTrace(context, uri, event, detail);
+                    return;
+                }
                 RearLyricsTrace.record(context, "rear/" + event, detail == null ? "" : detail);
                 // 端到端同步账本：渲染端自己上报「这一版真的画出来了」。
                 // 没有这一条，背屏停更只能归因到「没交付」，无法区分是交付断了还是渲染停了。
@@ -116,6 +172,47 @@ final class RearLyricsWebClient extends WebViewClient {
                             android.os.SystemClock.elapsedRealtime());
                 }
             }
+    }
+    private static void recordSceneTrace(android.content.Context context, Uri uri, String event, String detail) {
+        if (detail == null || detail.length() > 180 || !RearStageProProjection.acceptsSceneReceipt()) return;
+        try {
+            final JSONObject report = new JSONObject(detail);
+            final String style = report.optString("style");
+            final long id = report.optLong("id", -1L);
+            if (id <= 0L || !RearStageProProjection.APP_STYLES.contains(style)) return;
+            final boolean accepted;
+            if ("stage-scene-outcome".equals(event)) {
+                if (!(report.opt("ready") instanceof Boolean)) return;
+                final String retained = report.optString("retainedStyle");
+                if (!retained.isEmpty() && !RearStageProProjection.APP_STYLES.contains(retained)) return;
+                final String cause = "decision_delivery_timeout".equals(report.optString("reason")) ? "decision_delivery_timeout" : "";
+                accepted = io.github.huleixin.tingyu.stagepro.StageProRuntime.reportSceneRenderOutcome(
+                    "rear", nonNullQuery(uri,"song"), nonNullQuery(uri,"epoch"), nonNullQuery(uri,"outputSessionId"),
+                    Long.parseLong(nonNullQuery(uri,"generation")), id, style, report.optBoolean("ready"), retained, cause);
+            } else {
+                final long ms = report.optLong("ms", -1L);
+                if (ms >= 0L && ms <= 10_000L) {
+                    accepted = io.github.huleixin.tingyu.stagepro.StageProRuntime.reportScenePresented(
+                        "rear", nonNullQuery(uri,"song"), nonNullQuery(uri,"epoch"), nonNullQuery(uri,"outputSessionId"),
+                        Long.parseLong(nonNullQuery(uri,"generation")), id, style, ms);
+                } else return;
+            }
+            final org.json.JSONArray timings = report.optJSONArray("timings");
+            if (timings != null && timings.length() == 10) {
+                for (int i = 0; i < timings.length(); i++) {
+                    final Object phase = timings.opt(i);
+                    if (phase != JSONObject.NULL && (!(phase instanceof Number)
+                        || ((Number) phase).doubleValue() < 0 || ((Number) phase).doubleValue() > 10_000)) return;
+                }
+                final String incomingReason = report.optString("reason", "");
+                final String reason = switch (incomingReason) {
+                    case "renderer-error", "webgl-context-lost", "module-load-failed", "first-frame-timeout" -> incomingReason;
+                    default -> "";
+                };
+                RearLyricsTrace.record(context, "rear/" + event, "style=" + style + ", id=" + id
+                    + ", accepted=" + accepted + ", reason=" + reason + ", phaseMs(code/runtime/pixi/context/init/layout/shader/draw/paint/commit)=" + timings);
+            }
+        } catch (org.json.JSONException | NumberFormatException ignored) { }
     }
     private static WebResourceResponse response(String mime, InputStream stream) {
         return new WebResourceResponse(mime, "UTF-8", 200, "OK", Collections.singletonMap("Cache-Control", "no-store"), stream);

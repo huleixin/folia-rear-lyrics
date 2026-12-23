@@ -87,6 +87,23 @@ final class LocalAudioAccess {
         return true;
     }
 
+    /** Recheck the indexed audio and build a volume-specific URI for the system confirmation. */
+    static Uri mediaStoreDeletionTarget(Context context, String ref, String source, String name, long size, long modifiedMs) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isMediaStoreId(ref) || size <= 0 || modifiedMs <= 0) return null;
+        Uri scanUri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ref);
+        if (!scanUri.toString().equals(source)) return null;
+        try (Cursor cursor = context.getContentResolver().query(scanUri, new String[]{
+            MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.MediaColumns.VOLUME_NAME,
+        }, null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst() || !name.equals(cursor.getString(0)) || size != cursor.getLong(1)
+                || modifiedMs / 1000L != cursor.getLong(2)) return null;
+            String volume = cursor.getString(3);
+            if (volume == null || !MediaStore.getExternalVolumeNames(context).contains(volume)) return null;
+            return Uri.withAppendedPath(MediaStore.Audio.Media.getContentUri(volume), ref);
+        }
+    }
+
     private static String mediaStorePath(Context context, String id) {
         Uri uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
         ContentResolver resolver = context.getContentResolver();

@@ -6,13 +6,19 @@ import MobileStageMenu from '@/components/app/overlays/mobile-stage/MobileStageM
 
 // test/unit/hooks/mobileStageMenu.test.ts
 const callbacks = vi.hoisted(() => ({ animate: null as null | ((target: { opacity: number }) => void),
-    openSettings: vi.fn(), closed: vi.fn() }));
+    openSettings: vi.fn(), closed: vi.fn(), android: false }));
+vi.mock('@/utils/platform', async original => ({
+    ...await original<typeof import('@/utils/platform')>(), isAndroidNativeRuntime: () => callbacks.android,
+}));
+vi.mock('@/components/shared/OperationPanel', () => ({ default: ({panel,onAction}: {
+    panel: unknown; onAction: (id: string) => void;
+}) => panel && React.createElement('button', {onClick: () => onAction('appearance')}, 'native appearance') }));
 vi.mock('framer-motion', () => ({ motion: { div: React.forwardRef((props: any, ref) => {
     callbacks.animate = props.onAnimationComplete;
     const { initial, animate, transition, onAnimationComplete, ...dom } = props;
     return React.createElement('div', { ...dom, ref });
 }) } }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async importOriginal => ({ ...await importOriginal<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/components/shared/useLiquidReduced', () => ({ useLiquidReduced: () => false }));
 vi.mock('@/services/modalBackStack', () => ({ registerModalBack: () => () => {} }));
 vi.mock('@/components/app/dialogs/settingsModule', () => ({ warmSettingsModule: () => {} }));
@@ -22,7 +28,9 @@ vi.mock('@/stores/useAudioSettingsStore', () => ({ useAudioSettingsStore: (selec
 }) }));
 vi.mock('@/stores/useAudioToolsStore', () => ({ useAudioToolsStore: {}, QUALITY_LABELS: { standard: 'Standard' } }));
 vi.mock('@/stores/useAppViewStore', () => ({ useAppViewStore: {} }));
-vi.mock('@/stores/useSleepTimerStore', () => ({ useSleepTimerStore: {} }));
+vi.mock('@/stores/useSleepTimerStore', () => ({ useSleepTimerStore: Object.assign(
+    (select: any) => select({ sleepTimerRemainingMs: 0 }), { getState: () => ({}) },
+) }));
 vi.mock('@/services/nativeMinimalQueue', () => ({ openNativeQueueSheet: async () => true }));
 vi.mock('@/services/nativeMinimalTools', () => ({ openNativeToolPage: async () => true }));
 vi.mock('@/services/nativePlayerSleep', () => ({ openNativeSleepTimer: async () => true }));
@@ -31,6 +39,7 @@ let host: HTMLDivElement, root: ReturnType<typeof createRoot>, reopen: () => voi
 beforeEach(async () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers(); callbacks.openSettings.mockReset(); callbacks.closed.mockReset();
+    callbacks.android = false;
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     function Harness() {
         const [closing, setClosing] = useState(false);
@@ -68,4 +77,12 @@ it('cancels pending navigation and late exit callbacks when reopened', async () 
     act(() => oldCompletion({ opacity: 0 }));
     expect(callbacks.openSettings).not.toHaveBeenCalled();
     expect(callbacks.closed).not.toHaveBeenCalled();
+});
+
+
+it('opens the original appearance editor directly in the native stage menu', async () => {
+    callbacks.android = true;
+    await act(async () => root.render(React.createElement(MobileStageMenu, {nativeAnchor:true, onClose:vi.fn()})));
+    await act(async () => host.querySelector('button')!.click());
+    expect(callbacks.openSettings).toHaveBeenCalledExactlyOnceWith('options','visualizer','visualizer');
 });

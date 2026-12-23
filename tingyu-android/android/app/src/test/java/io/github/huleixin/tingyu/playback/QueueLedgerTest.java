@@ -64,4 +64,12 @@ public class QueueLedgerTest {
         assertTrue(plan.accepted);
         assertEquals(0, plan.trim);
     }
+
+    @org.junit.Test public void directionalMappingPicksTheRightOccurrenceInsideAPartialMedia3Window() {
+        java.util.List<String> window=java.util.Arrays.asList("A","B","C","B","D");
+        org.junit.Assert.assertEquals(3,QueueLedger.positionOf(window,2,"B",false));
+        org.junit.Assert.assertEquals(1,QueueLedger.positionOf(window,2,"B",true));
+        org.junit.Assert.assertEquals(1,QueueLedger.positionOf(window,0,"B",true));
+        org.junit.Assert.assertEquals(-1,QueueLedger.positionOf(window,2,"E",false));
+    }
 }

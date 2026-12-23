@@ -1,0 +1,11 @@
+{
+  "folium": 1,
+  "id": "huanjing",
+  "name": "换景 Scene Shift",
+  "version": "1.0.0",
+  "author": "furry-maimai-fork",
+  "description": "Cloudy 律动「换景」的复古纸感组：横线纸、线场与剪报拼贴按歌词段落换景，一句词切成几镜，字词唱到时落进纸面。14 个参数可调（布景、转场、动势、流速、倒数、字号、纸背压痕、批注、页码、纸面小物、肌理、侧光、朱砂色、透明背景），五语言界面，跟随 Folia 的歌词时钟、字体、主题强调色与显示设置。",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "folia": ">=0.8.0"
+}

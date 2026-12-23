@@ -24,6 +24,32 @@ public final class PlaybackSpectrumProcessorTest {
             input.rewind();processor.queueInput(input);assertEquals(4096,processor.getOutput().remaining());
         }finally{finish.countDown();processor.close();}
     }
+    @Test(timeout=5000) public void stageOnlyCadenceIsBoundedWithoutChangingPcmOutput() throws Exception {
+        java.util.concurrent.atomic.AtomicLong now=new java.util.concurrent.atomic.AtomicLong(1000);
+        java.util.concurrent.LinkedBlockingQueue<Long> emitted=new java.util.concurrent.LinkedBlockingQueue<>();
+        PlaybackSpectrumProcessor processor=new PlaybackSpectrumProcessor(bins->emitted.add(now.get()),now::get);
+        try {
+            processor.configure(new AudioProcessor.AudioFormat(48000,2,C.ENCODING_PCM_16BIT));
+            processor.flush();processor.setEmissionIntervalMs(200);processor.setEnabled(true);
+            java.util.function.LongConsumer feed=millis->{
+                now.set(millis);
+                ByteBuffer input=ByteBuffer.allocateDirect(4096).order(ByteOrder.nativeOrder());
+                while(input.hasRemaining())input.putShort((short)1482);
+                input.flip();
+                processor.queueInput(input);
+                ByteBuffer output=processor.getOutput().order(ByteOrder.nativeOrder());
+                assertEquals(4096,output.remaining());
+                while(output.hasRemaining())assertEquals(1482,output.getShort());
+            };
+            feed.accept(1000);
+            assertEquals(Long.valueOf(1000),emitted.poll(2,java.util.concurrent.TimeUnit.SECONDS));
+            feed.accept(1175);
+            assertNull(emitted.poll(100,java.util.concurrent.TimeUnit.MILLISECONDS));
+            feed.accept(1200);
+            assertEquals(Long.valueOf(1200),emitted.poll(2,java.util.concurrent.TimeUnit.SECONDS));
+        } finally { processor.close(); }
+    }
+
     @Test public void sharedEmptyBufferDoesNotCopyItself() throws Exception {
         PlaybackSpectrumProcessor processor=new PlaybackSpectrumProcessor(bins->{});
         processor.configure(new AudioProcessor.AudioFormat(22050,1,C.ENCODING_PCM_16BIT));processor.flush();

@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.ui
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -85,6 +87,7 @@ fun MinimalTransport(
     modifier: Modifier = Modifier,
     onMoreAnchor: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     onOpenQuality: () -> Unit = { commands.openAudioQuality() },
+    compact: Boolean = false,
 ) {
     val live = commands.available && !controls.disabled
     Column(modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
@@ -96,6 +99,7 @@ fun MinimalTransport(
             enabled = live && playback.track.durationMs > 0L,
             playing = playback.playing,
             onSeek = { seconds -> commands.seekTo(seconds) },
+            compact = compact,
         )
         TransportButtons(
             playing = playback.playing,
@@ -105,6 +109,7 @@ fun MinimalTransport(
             commands = commands,
             onPrevious = onPrevious,
             onNext = onNext,
+            compact = compact,
         )
         MinimalPlayerTools(
             controls = controls,
@@ -120,6 +125,7 @@ fun MinimalTransport(
             onMoreAnchor = onMoreAnchor,
             moreMenu = moreMenu,
             onOpenQuality = onOpenQuality,
+            compact = compact,
         )
     }
 }
@@ -133,6 +139,7 @@ private fun SeekRow(
     enabled: Boolean,
     playing: Boolean,
     onSeek: (Double) -> Unit,
+    compact: Boolean,
 ) {
     val duration = playback.track.durationMs / 1000.0
     var dragged by remember(playback.track.key) { mutableStateOf<Double?>(null) }
@@ -150,11 +157,14 @@ private fun SeekRow(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(if (compact) 24.dp else 26.dp)
                 .semantics {
                     contentDescription = "播放进度"
+                    // 2026-12-11：语义进度不参与逐帧动画。这里读整秒派生值，
+                    // 避免 `clock.value` 在组合期每帧失效，把整个 SeekRow 重新组合。
+                    // 视觉轨道仍在 Canvas 的 draw 阶段读时钟，保持跟手。
                     progressBarRangeInfo = ProgressBarRangeInfo(
-                        (dragged ?: playback.positionSecAt(clock.value)).toFloat(),
+                        (dragged ?: elapsedSeconds.toDouble()).toFloat(),
                         0f..duration.toFloat().coerceAtLeast(1f),
                     )
                     setProgress {
@@ -232,8 +242,8 @@ private fun SeekRow(
         }
         // CSS：track 26 + gap 2 + time 14 —— 中心距 25dp。少了这个间距，时间会贴着轨道，
         // 整个传输条比参考矮一截，上方内容就会跟着往下沉。
-        Spacer(Modifier.height(5.dp))
-        Box(Modifier.fillMaxWidth().height(26.dp)) {
+        Spacer(Modifier.height(if (compact) 2.dp else 5.dp))
+        Box(Modifier.fillMaxWidth().height(if (compact) 18.dp else 26.dp)) {
             Text(
                 text = timeText(elapsedSeconds),
                 modifier = Modifier.align(Alignment.CenterStart),
@@ -263,10 +273,11 @@ private fun TransportButtons(
     commands: MinimalPlayerCommands,
     onPrevious: (() -> Boolean)?,
     onNext: (() -> Boolean)?,
+    compact: Boolean,
 ) {
-    Box(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+    Box(Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 14.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(56.dp),
+            Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
         ) {
@@ -308,7 +319,7 @@ internal fun TransportButton(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled && !io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current) 0.94f else 1f,
-        animationSpec = tween(150),
+        animationSpec = TingYuMotion.FastSpring,
         label = "minimal-btn-press",
     )
     Box(
@@ -332,7 +343,7 @@ private fun PlayButton(playing: Boolean, enabled: Boolean, ink: MinimalInk, onCl
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled && !io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current) 0.94f else 1f,
-        animationSpec = tween(130),
+        animationSpec = TingYuMotion.FastSpring,
         label = "minimal-play-press",
     )
     Box(
@@ -374,12 +385,12 @@ private fun PlayButton(playing: Boolean, enabled: Boolean, ink: MinimalInk, onCl
 private fun PlayPauseGlyph(playing: Boolean, color: Color, modifier: Modifier) {
     val playAlpha by animateFloatAsState(
         targetValue = if (playing) 0f else 1f,
-        animationSpec = tween(if(io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current)0 else 170),
+        animationSpec = if(io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current) androidx.compose.animation.core.snap() else tween(TingYuMotion.ControlFadeMs),
         label = "minimal-play-alpha",
     )
     val pauseAlpha by animateFloatAsState(
         targetValue = if (playing) 1f else 0f,
-        animationSpec = tween(if(io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current)0 else 170),
+        animationSpec = if(io.github.huleixin.tingyu.chrome.LocalLiquidReduced.current) androidx.compose.animation.core.snap() else tween(TingYuMotion.ControlFadeMs),
         label = "minimal-pause-alpha",
     )
     Box(modifier) {

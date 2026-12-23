@@ -26,6 +26,7 @@ import org.ostrichbat2k.usbdac.protocol.UacStreamFormat
 import org.ostrichbat2k.usbdac.protocol.UsbAudioSession
 import android.media.AudioFormat
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import java.util.IdentityHashMap
@@ -233,17 +234,26 @@ class UsbAudioOutputProvider(
                 sampleRate in acceptedSampleRates(candidate) && fitsPacketBudget(candidate, sampleRate)
             }
         if (candidates.isEmpty()) return null
+        // ATX001 can accept every isochronous transfer on its 16-bit alternate setting
+        // after a track change yet produce no sound. Keep 44.1 kHz stereo on its packed
+        // 24-bit endpoint when available. OutputConfig still describes the decoder bytes.
+        if (format.pcmEncoding == C.ENCODING_PCM_16BIT && channels == 2 && sampleRate == 44100 &&
+            session.isAtx001) {
+            candidates.firstOrNull { it.subslotSize == 3 && it.bitResolution == 24 }?.let {
+                return ResolvedTarget(it, UsbAudioOutput.InputConversion.PACK_16_TO_24)
+            }
+        }
         return when {
             format.pcmEncoding == C.ENCODING_PCM_FLOAT -> {
                 candidates
-                    .filter { it.subslotSize >= 3 }
+                    .filter { it.subslotSize >= 3 && it.bitResolution >= 24 }
                     .sortedWith(compareBy<UacStreamFormat> { it.subslotSize }.thenBy { kotlin.math.abs(it.bitResolution - 24) })
                     .firstOrNull()
                     ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.FLOAT_TO_INT) }
             }
             isPaddedTwentyFourBitContent(format) -> {
                 candidates
-                    .filter { it.subslotSize == 3 }
+                    .filter { it.subslotSize == 3 && it.bitResolution >= 24 }
                     .sortedWith(compareBy<UacStreamFormat> { kotlin.math.abs(it.bitResolution - 24) })
                     .firstOrNull()
                     ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.DROP_PADDING_BYTE) }
@@ -258,7 +268,7 @@ class UsbAudioOutputProvider(
                 // in 4-byte subslots, pack 3-byte samples losslessly into 4-byte slots instead of
                 // rejecting 24-bit and falling back to 16-bit.
                 candidates
-                    .filter { it.subslotSize == 3 }
+                    .filter { it.subslotSize == 3 && it.bitResolution >= 24 }
                     .sortedWith(compareBy<UacStreamFormat> { kotlin.math.abs(it.bitResolution - 24) })
                     .firstOrNull()
                     ?.let { ResolvedTarget(it, UsbAudioOutput.InputConversion.NONE) }
@@ -326,7 +336,7 @@ class UsbAudioOutputProvider(
     private fun wideIntTargetFormat(targetChannels: Int, sampleRate: Int): UacStreamFormat? =
         allFormats
             .filter {
-                it.subslotSize >= 3 &&
+                it.subslotSize >= 3 && it.bitResolution >= 24 &&
                     targetChannels == channels &&
                     sampleRate in acceptedSampleRates(it) &&
                     fitsPacketBudget(it, sampleRate)
@@ -352,6 +362,7 @@ class UsbAudioOutputProvider(
 
     override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport {
         val format = formatConfig.format
+        if (format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioOutputProvider.FormatSupport.UNSUPPORTED
         if (!usbSettings.autoMatchSampleRate &&
             format.sampleRate != usbAudioManager.controlState.value?.sampleRateHz) {
             return AudioOutputProvider.FormatSupport.UNSUPPORTED
@@ -372,15 +383,18 @@ class UsbAudioOutputProvider(
 
     override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig {
         val format = formatConfig.format
+        if (format.sampleMimeType != MimeTypes.AUDIO_RAW)
+            throw AudioOutputProvider.ConfigurationException("USB requires decoded audio/raw input: $format")
         val resolved = resolveFormatAndConversion(format)
+            ?: throw AudioOutputProvider.ConfigurationException("No USB PCM target for $format")
         val isPadded = isPaddedTwentyFourBitContent(format)
         val encoding =
             when {
                 format.pcmEncoding == C.ENCODING_PCM_FLOAT -> C.ENCODING_PCM_FLOAT
+                resolved.conversion == UsbAudioOutput.InputConversion.PACK_16_TO_24 -> C.ENCODING_PCM_16BIT
                 isPadded -> format.pcmEncoding
-                format.pcmEncoding == C.ENCODING_PCM_24BIT && resolved != null -> C.ENCODING_PCM_24BIT
-                resolved != null -> encodingFor(resolved.format.subslotSize)
-                else -> C.ENCODING_PCM_16BIT
+                format.pcmEncoding == C.ENCODING_PCM_24BIT -> C.ENCODING_PCM_24BIT
+                else -> encodingFor(resolved.format.subslotSize)
             }
         val channelMask = channelMaskFor(channels)
         val config =
@@ -392,12 +406,10 @@ class UsbAudioOutputProvider(
                 .setAudioSessionId(formatConfig.audioSessionId)
                 .setVirtualDeviceId(formatConfig.virtualDeviceId)
                 .build()
-        if (resolved != null) {
-            resolvedTargets[config] = resolved
-            resolvedTargetsOrder.addLast(config)
-            if (resolvedTargetsOrder.size > PADDED_CONFIGS_CAPACITY) {
-                resolvedTargets.remove(resolvedTargetsOrder.removeFirst())
-            }
+        resolvedTargets[config] = resolved
+        resolvedTargetsOrder.addLast(config)
+        if (resolvedTargetsOrder.size > PADDED_CONFIGS_CAPACITY) {
+            resolvedTargets.remove(resolvedTargetsOrder.removeFirst())
         }
         return config
     }
@@ -442,6 +454,7 @@ class UsbAudioOutputProvider(
                 when (conversion) {
                     UsbAudioOutput.InputConversion.FLOAT_TO_INT -> " (converting from float)"
                     UsbAudioOutput.InputConversion.DROP_PADDING_BYTE -> " (dropping 32-bit container padding)"
+                    UsbAudioOutput.InputConversion.PACK_16_TO_24 -> " (packing 16-bit into 24-bit ATX001 transport)"
                     UsbAudioOutput.InputConversion.PACK_24_TO_32 -> " (packing 24-bit into 32-bit container)"
                     UsbAudioOutput.InputConversion.NONE -> ""
                 })

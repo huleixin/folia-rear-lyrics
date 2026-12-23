@@ -285,6 +285,8 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
         currentTime,
         audioPower,
         audioBands,
+        stageMusicDrawing: props.stageMusicDrawing,
+        geometryLinkageEnabled: !props.background?.common?.disableGeometricBackground && !resolvedFumeTuning.disableGeometricBackground,
         cameraState: cameraStateRef.current,
         getLineIndex: () => currentLineIndexRef.current,
         onPrintedContent: () => {
@@ -292,7 +294,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
             hasPrintedContentRef.current = true;
             setHasPrintedContent(true);
         },
-    }), [audioBands, audioPower, currentTime]);
+    }), [audioBands, audioPower, currentTime, props.stageMusicDrawing, props.background?.common?.disableGeometricBackground, resolvedFumeTuning.disableGeometricBackground]);
 
     useFumeCanvasStage(canvasRef, stageScene, stageDriver, paused);
 

@@ -8,6 +8,7 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     totalObservedDevices:'累计观测设备',cumulativeDownloads:'累计下载次数',cumulativePlays:'累计有效播放次数',cumulativeListeningSeconds:'累计有效播放时长',
     pendingFeedback:'待处理用户反馈',diagnosticReports:'诊断报告',pendingIssues:'待处理异常问题',activatedCards:'已兑换或激活卡密',
     activeEntitlements:'有效权益',revenue:'实际收入',androidActiveProAccounts:'Android 有效 Pro 账号',driveActiveBindings:'Drive 有效设备绑定',
+    driveTrialBindings:'免费试用',drivePermanentBindings:'永久激活',driveBetaBindings:'内测授权',driveLimitedBindings:'限时授权',
     driveLaunchTodayUtc:'今日启动观测（UTC）',driveLaunchYesterdayUtc:'昨日启动观测（UTC）',driveObservedLaunchIds:'累计启动观测设备',driveDownloadIdDayEvents:'下载观测事件',driveVerifiedUpdateEvents:'应用内已校验更新下载'
   };
   const fixedNotes={
@@ -113,6 +114,7 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
       el('h3',labels[m.id]||m.label,row);
       el('p',note(m.id,m),row,'muted');
       for(const p of selected){
+        if(m.owner&&m.owner!==p)continue;
         const part=contributing(m.id,p),line=el('div',undefined,row,'workbench-data-part');
         tag(line,p);el('strong',status(part,response.products?.[p]),line);
         if(real(part.value))el('span',numberFmt(part.value)+(m.unit?' '+(m.unit==='ID'?'个安装标识':m.unit):''),line);
@@ -163,8 +165,16 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     if(product==='all'&&m.aggregation!=='sum')el('span','独立口径，不相加',footer,'muted');
     else if(m.status==='partial')el('span','部分数据',footer,'metric-qualifier');
     if(id==='cumulativeDownloads'&&selected.includes('drive')){
+      const apk=contributing('cumulativeDownloads','drive');
+      if(real(apk.value)&&real(apk.startedAt)){
+        const start=new Date(apk.startedAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'});
+        el('span','Drive 自 '+start+' 起统计完整发送',footer,'muted');
+        if(real(apk.mirrors?.cnb)&&real(apk.mirrors?.r2)){
+          el('span','CNB '+numberFmt(apk.mirrors.cnb)+' 次 · R2 '+numberFmt(apk.mirrors.r2)+' 次',footer,'muted');
+        }
+      }
       const alternative=contributing('driveVerifiedUpdateEvents','drive');
-      if(real(alternative.value))el('span','Drive 已校验应用内更新 '+numberFmt(alternative.value)+' 次（非累计下载量）',footer,'muted');
+      if(real(alternative.value))el('span','Drive 已校验应用内更新 '+numberFmt(alternative.value)+' 次（单列）',footer,'muted');
     }
   }
   const compare=box(root,'产品运营对比');
@@ -213,8 +223,24 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
   actionMetric('diagnosticReports','诊断报告','logs');
   const serviceCard=button('',todoGrid,()=>navigate('health'),'workbench-action-card');
   el('span','数据服务关注',serviceCard,'muted');
-  el('strong',anyFailure?'需要关注':'当前读取正常',serviceCard);
-  el('small',anyFailure?'存在读取异常或部分结果':'仅代表当前管理数据读取',serviceCard,'muted');
+  serviceCard.dataset.metric='serviceSummary';
+  const counts={total:0,normal:0,errors:0,attention:0,unknown:0},latencies=[];
+  let missingService=false;
+  for(const {p,value} of sources){
+    const service=value?.serviceStatus,summary=service?.summary;
+    if(summary && Object.keys(counts).every(key=>real(summary[key]))){
+      for(const key of Object.keys(counts))counts[key]+=summary[key];
+    }else missingService=true;
+    if(real(service?.readMs))latencies.push((p==='drive'?'Drive':'Android')+' '+numberFmt(service.readMs)+' ms');
+  }
+  const headline=counts.total?counts.normal+' / '+counts.total+' 项正常':anyFailure?'读取异常':'暂无检测记录';
+  const health=el('strong',headline,serviceCard);
+  if(counts.errors||anyFailure)health.className='metric-qualifier';
+  if(counts.total){
+    el('small','异常 '+counts.errors+' 项 · 需关注 '+counts.attention+' 项 · 未检测 '+counts.unknown+' 项',serviceCard,'muted');
+  }
+  if(missingService)el('small','部分监测结果未返回',serviceCard,'metric-qualifier');
+  if(latencies.length)el('small','读取耗时 · '+latencies.join(' / '),serviceCard,'muted');
   el('span','查看服务状态 ›',serviceCard,'workbench-action-link');
   const business=box(root,'商业化概况',['管理卡密与权益',()=>navigate('pro')]);
   const businessGrid=el('div',undefined,business,'workbench-small-grid');
@@ -223,8 +249,30 @@ export function renderUnifiedOverview({root,response,product,navigate,navigatePr
     const m=byId.get(id);if(!m)continue;
     const c=el('article',undefined,businessGrid,'workbench-small-card');
     el('span',labels[id],c,'muted');
-    el('strong',metricText(id,m),c);
-    if(m.status==='partial')el('small','部分数据',c,'metric-qualifier');
+    c.dataset.metric=id;
+    const owner=id==='androidActiveProAccounts'?'android':id==='driveActiveBindings'?'drive':null;
+    const part=owner?contributing(id,owner):m;
+    el('strong',metricText(id,part,owner?response.products?.[owner]:null),c);
+    if(part.status==='partial')el('small','部分数据',c,'metric-qualifier');
+    if(id==='androidActiveProAccounts')el('small','含赠予和测试权益',c,'muted');
+    if(id==='driveActiveBindings')el('small','按当前有效绑定计数，含试用',c,'muted');
+    if(id==='activatedCards'&&product==='all'){
+      const detail=selected.map(p=>(p==='drive'?'Drive':'Android')+' '+metricText(id,contributing(id,p),response.products?.[p]));
+      el('small',detail.join(' · '),c,'muted');
+    }
+  }
+  if(selected.includes('drive')){
+    const breakdown=el('div',undefined,business,'workbench-binding-breakdown');
+    const title=el('div',undefined,breakdown,'workbench-section-head');
+    el('h3','Drive 有效绑定明细',title);
+    el('small','按授权类型分组，每条绑定只计一次',title,'muted');
+    const list=el('dl',undefined,breakdown,'workbench-binding-list');
+    for(const id of ['driveTrialBindings','drivePermanentBindings','driveBetaBindings','driveLimitedBindings']){
+      const item=el('div',undefined,list);item.dataset.metric=id;
+      const part=contributing(id,'drive');
+      el('dt',labels[id],item);
+      el('dd',metricText(id,part,response.products?.drive),item,real(part.value)?'':'muted');
+    }
   }
   const revenue=byId.get('revenue'),details=el('details',undefined,business,'workbench-business-detail');
   el('summary','商业化数据详情',details);
@@ -271,6 +319,12 @@ export function renderUnifiedServiceStatus({root,response,product='all'}){
     const item=response?.products?.[p],service=item?.serviceStatus,card=el(grid,'article',null,'workbench-product');card.dataset.product=p;
     el(card,'h3',p==='android'?'听屿 Android':'听屿 Drive');
     const list=Array.isArray(service?.checks)?service.checks:[];
+    const summary=service?.summary;
+    if(summary?.total)el(card,'p',summary.normal+' / '+summary.total+' 项正常 · 异常 '+summary.errors+' 项 · 需关注 '+summary.attention+' 项 · 未检测 '+summary.unknown+' 项','muted');
+    if(typeof service?.readMs==='number'){
+      const when=new Date(service.checkedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
+      el(card,'p','管理数据读取耗时 '+service.readMs+' ms'+(service.checkedAt?' · '+when+'（北京时间）':''),'muted');
+    }
     if(!list.length){el(card,'p',item?.status==='error'?'服务数据读取异常。':'暂无可用的服务监测记录。','muted');continue;}
     for(const c of list){
       const row=el(card,'div',null,'workbench-service-row');
@@ -280,6 +334,10 @@ export function renderUnifiedServiceStatus({root,response,product='all'}){
       if(typeof c.note==='string'&&/[㐀-鿿]/.test(c.note))el(row,'p',c.note,'muted');
       const numeric=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;
       const fmt=x=>c.unit==='bytes'?(x/1048576).toLocaleString('zh-CN',{maximumFractionDigits:1})+' MiB':x.toLocaleString('zh-CN')+(c.unit?' '+c.unit:'');
+      const details=[];
+      if(numeric(c.httpStatus))details.push('HTTP '+c.httpStatus);
+      if(numeric(c.latencyMs))details.push('巡检耗时 '+c.latencyMs+' ms');
+      if(details.length)el(row,'p',details.join(' · '),'muted');
       if(numeric(c.value))el(row,'p',fmt(c.value)+(numeric(c.limit)?' / '+fmt(c.limit):''),'muted');
       if(numeric(c.checkedAt)&&c.checkedAt>0)el(row,'p','记录时间：'+new Date(c.checkedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})+'（北京时间）','muted');
     }
@@ -333,6 +391,17 @@ export const unifiedOverviewStyle = `
 .workbench-small-card strong,.workbench-action-card strong{font-size:22px;line-height:1.25;overflow-wrap:normal}
 .workbench-action-card:hover{background:var(--card-sub);border-color:var(--accent)}
 .workbench-action-link{font-size:12px;color:var(--accent);margin-top:auto}
+.workbench-binding-breakdown{margin-top:12px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:var(--control-radius)}
+.workbench-binding-breakdown h3{font-size:14px;margin:0}
+.workbench-binding-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0 0;gap:12px 0}
+.workbench-binding-list>div{padding:0 16px;border-left:1px solid var(--line);display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.workbench-binding-list>div:first-child{border:0;padding-left:0}
+.workbench-binding-list>div:last-child{padding-right:0}
+.workbench-binding-list dt{color:var(--muted);font-size:13px}
+.workbench-binding-list dd{font-size:18px;font-weight:650;margin:0;font-variant-numeric:tabular-nums}
+.workbench-binding-list dd.muted{font-size:13px}
+@container(max-width:860px){.workbench-binding-list{grid-template-columns:repeat(2,minmax(0,1fr))}.workbench-binding-list>div:nth-child(odd){border:0;padding-left:0}.workbench-binding-list>div:nth-child(even){padding-right:0}}
+@container(max-width:540px){.workbench-binding-list>div{flex-direction:column}.workbench-action-card[data-metric="serviceSummary"]{grid-column:1/-1}.workbench-small-card[data-metric="driveActiveBindings"]:nth-child(3){grid-column:1/-1}}
 .workbench-business-detail{padding:8px 0 0;color:var(--muted)}
 .workbench-data-dialog{width:min(680px,calc(100% - 24px));max-height:85dvh;overflow:auto}
 .workbench-data-row{padding:12px 0;border-bottom:1px solid var(--line)}

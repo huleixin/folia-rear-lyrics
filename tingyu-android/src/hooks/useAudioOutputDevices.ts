@@ -83,14 +83,14 @@ const writeSelectedDeviceLabel = (deviceId: string, label: string) => {
  *   2. subscribe to `devicechange` only for as long as the picker is on screen, and never before the
  *      first enumeration — see the subscription effect below for why both halves matter.
  */
-export const useAudioOutputDevices = (selectedDeviceId: string) => {
-    const isSupported = isAudioOutputSelectionSupported();
+export const useAudioOutputDevices = (selectedDeviceId: string, enabled = true) => {
+    const isSupported = enabled && isAudioOutputSelectionSupported();
     const [devices, setDevices] = useState<AudioOutputDeviceOption[]>(() => cachedDevices ?? []);
     const [hasLoaded, setHasLoaded] = useState(() => cachedDevices !== null);
     const [isLoading, setIsLoading] = useState(false);
     const [errorKey, setErrorKey] = useState<AudioOutputDevicesErrorKey | null>(null);
     const isLoadingRef = useRef(false);
-    const [selectedDeviceLabel, setSelectedDeviceLabel] = useState(() => readSelectedDeviceLabel(selectedDeviceId));
+    const [selectedDeviceLabel, setSelectedDeviceLabel] = useState(() => enabled ? readSelectedDeviceLabel(selectedDeviceId) : '');
 
     const load = useCallback(async () => {
         if (!isSupported) {
@@ -161,6 +161,7 @@ export const useAudioOutputDevices = (selectedDeviceId: string) => {
     // Keep the remembered label in sync once a load reveals a name for the active device, so the
     // panel can label it on the next visit without enumerating.
     useEffect(() => {
+        if (!enabled) return;
         if (!selectedDeviceId) {
             setSelectedDeviceLabel('');
             writeSelectedDeviceLabel('', '');
@@ -175,7 +176,7 @@ export const useAudioOutputDevices = (selectedDeviceId: string) => {
         }
 
         setSelectedDeviceLabel(readSelectedDeviceLabel(selectedDeviceId));
-    }, [devices, selectedDeviceId]);
+    }, [devices, enabled, selectedDeviceId]);
 
     // Chromium only re-evaluates whether the video capture service is still needed when a
     // device-change subscription goes away. Enumerating alone never schedules that check, so the

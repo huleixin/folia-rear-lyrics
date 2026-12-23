@@ -71,6 +71,10 @@ export interface OnlineGridViewCollectionDescriptor extends BaseGridViewCollecti
     raw?: any;
     /** Local discovery snapshot; real source identities stay on each track. No remote playlist mutation. */
     discoveryTracks?: import('../../../types').SongResult[];
+    /** Snapshot of the home playback history, with its own removal action. */
+    homeRecent?: boolean;
+    /** Fixed, local collection sharing the mixed-source detail renderer. */
+    ownedPlaylistId?: string;
 }
 
 export type GridViewCollectionDescriptor =

@@ -38,7 +38,7 @@ internal fun selectCarLyricsDevice(
         // Bluetooth class says so, or the user marked it. This keeps old iCAR-style selections
         // from breaking while preventing an explicitly selected headphone from triggering lyrics.
         val marked = settings.carProfiles.firstOrNull { it.id == selected }?.typeOverride == CarDeviceProfile.TYPE_CAR
-        if (explicit != null && (marked || explicit.kind == LyricsDeviceKind.CAR)) return explicit
+        if (explicit != null && (marked || explicit.effectiveKind == LyricsDeviceKind.CAR)) return explicit
     }
     val cars = devices.filter { it.effectiveKind == LyricsDeviceKind.CAR }
     val manual = cars.filter { it.manualKind == LyricsDeviceKind.CAR }

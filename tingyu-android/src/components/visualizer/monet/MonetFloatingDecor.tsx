@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { motion, type MotionValue } from 'framer-motion';
+import type { StageMusicDrawing } from '../stageMusicSignal';
 import type { Theme } from '../../../types';
 import { colorWithAlpha } from '../colorMix';
 import { useLucideIcons } from '../../../hooks/useLucideIcons';
@@ -41,6 +42,9 @@ interface FloatingParticle {
 interface MonetFloatingDecorProps {
     theme: Theme;
     staticMode?: boolean;
+    paused?: boolean;
+    musicDrawing?: StageMusicDrawing;
+    currentTime?: MotionValue<number>;
 }
 
 const PARTICLE_COUNT = 10;
@@ -68,7 +72,34 @@ const buildParticles = (availableIcons: string[]): FloatingParticle[] =>
 const MonetFloatingDecor: React.FC<MonetFloatingDecorProps> = ({
     theme,
     staticMode = false,
+    paused = false,
+    musicDrawing,
+    currentTime,
 }) => {
+    const decor = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!musicDrawing || !currentTime || staticMode) return;
+        const layer = decor.current;
+        if (!layer) return;
+        if (paused) {
+            musicDrawing.read(true);
+            return;
+        }
+        // Reuse the lyric-clock notification; do not add a frame loop or new ornaments.
+        const unsubscribe = currentTime.on('change', () => {
+            const music = musicDrawing.read(document.hidden);
+            const lift = music ? (.36 * music.high + .25 * music.transient) * music.budget : 0;
+            const alpha = .68 + (1 - lift) * .32;
+            layer.style.opacity = lift > .002 ? String(alpha) : '';
+            layer.style.setProperty('--monet-existing-detail', lift > .002 ? String(1 + lift * .75) : '');
+            if (music && lift > .002) musicDrawing.applied('monet', { petalInk: 1 + lift * .75, petalAlpha: alpha });
+        });
+        return () => {
+            unsubscribe();
+            layer.style.removeProperty('opacity');
+            layer.style.removeProperty('--monet-existing-detail');
+        };
+    }, [currentTime, musicDrawing, paused, staticMode]);
     const availableIcons = theme.lyricsIcons ?? [];
     useLucideIcons(availableIcons);
 
@@ -78,6 +109,7 @@ const MonetFloatingDecor: React.FC<MonetFloatingDecorProps> = ({
         [availableIcons.join(',')],
     );
 
+    const detail = { transform: 'scale(var(--monet-existing-detail, 1))' };
     const petalColor = colorWithAlpha(theme.secondaryColor, 0.55);
 
     /** Resolves the visual element for a single particle. */
@@ -113,7 +145,7 @@ const MonetFloatingDecor: React.FC<MonetFloatingDecorProps> = ({
     }
 
     return (
-        <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden">
+        <div ref={decor} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden">
             {particles.map(p => (
                 <motion.div
                     key={p.id}
@@ -133,7 +165,7 @@ const MonetFloatingDecor: React.FC<MonetFloatingDecorProps> = ({
                         delay: p.delay,
                     }}
                 >
-                    {renderParticleContent(p)}
+                    <span className="block" style={detail}>{renderParticleContent(p)}</span>
                 </motion.div>
             ))}
         </div>

@@ -150,6 +150,8 @@ type NativePlugin = {
     ) => Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
     pickAudioFiles?: () => Promise<NativePickResponse>;
     pickAudioFolder?: () => Promise<NativePickResponse>;
+    canDeleteDeviceAudio?: () => Promise<{ supported: boolean }>;
+    deleteDeviceAudio?: (options: { ref: string; source: string; name: string; size: number; modifiedMs: number }) => Promise<{ deleted: boolean }>;
     deleteImportedAudio?: (options: { refs: string[] }) => Promise<{
         deleted?: string[];
         failed?: string[];
@@ -838,6 +840,27 @@ export const pickAndroidLocalFiles = async (): Promise<LocalSong[]> => {
         throw error;
     }
 };
+
+export function deviceAudioDeletionIdentity(song: LocalSong) {
+    const ref = song.nativeAudioRef;
+    const source = song.sourceUri;
+    const modifiedMs = song.fileLastModified;
+    if (!ref || !/^[0-9]+$/.test(ref) || source !== `content://media/external/audio/media/${ref}`
+        || !song.fileName || !(song.fileSize > 0) || !modifiedMs) return undefined;
+    return { ref, source, name: song.fileName, size: song.fileSize, modifiedMs };
+}
+
+let deviceAudioDeleteSupport: Promise<boolean> | undefined;
+export function canDeleteAndroidDeviceAudio(): Promise<boolean> {
+    return deviceAudioDeleteSupport ??= getPlugin()?.canDeleteDeviceAudio?.().then(result => result.supported).catch(() => false)
+        ?? Promise.resolve(false);
+}
+
+export async function deleteAndroidDeviceAudio(identity: NonNullable<ReturnType<typeof deviceAudioDeletionIdentity>>): Promise<boolean> {
+    const plugin = getPlugin();
+    if (!plugin?.deleteDeviceAudio) throw new Error('系统暂不支持确认删除此文件');
+    return (await plugin.deleteDeviceAudio(identity)).deleted;
+}
 
 /**
  * 删除安卓导入时复制进 App 私有目录的音频副本。

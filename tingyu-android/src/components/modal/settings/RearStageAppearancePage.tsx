@@ -1,3 +1,4 @@
+import {rearLyricsPlugin,type RearLyricsStatus} from '../../../services/rearLyricsControl';
 import {isAndroidNativeRuntime} from '../../../utils/platform';
 import {getFoliaNative} from '../../../platform/foliaNative';
 import React,{lazy,Suspense,useEffect,useState,useRef} from 'react';
@@ -7,8 +8,6 @@ import {rearStageEditorProps} from './rearStageEditorProps';
 import {rearStageEditorAssets,rearBackgroundAssets} from './rearStageEditorAssets';
 import {loadRearThemeEditor,peekRearThemeEditor,warmRearThemeEditor} from './rearAppearanceModules';
 import SettingsFrameRateSlider from './SettingsFrameRateSlider';
-import MobileRandomVisualizerSettings from './MobileRandomVisualizerSettings';
-import { normalizeRandomVisualizerModes } from '../../../utils/randomVisualizerModes';
 import type {RearSettingsPage} from './rearControlModel';
 import {useTranslation} from 'react-i18next';
 import {useShallow} from 'zustand/react/shallow';
@@ -20,11 +19,11 @@ function AppearanceSwitch({label,checked,disabled,onChange}:{label:string;checke
     return <button type="button" role="switch" aria-label={label} aria-checked={checked} disabled={disabled}
         className="ty-settings-switch" onClick={onChange} data-settings-layout="row"><span className="ty-settings-switch-thumb" data-settings-layout="wrap"/></button>;
 }
-export default function RearStageAppearancePage({page,open}:{page:RearSettingsPage;open:(page:RearSettingsPage)=>void}){
+export default function RearStageAppearancePage({page,open,status}:{page:RearSettingsPage;open:(page:RearSettingsPage)=>void;status?:RearLyricsStatus|null}){
     // Independent editing does not consume live front-stage snapshots. Avoid rebuilding the
     // preview and every settings control when playback publishes an unrelated front update.
     const state=useRearStageAppearanceStore(useShallow(s=>({mode:s.mode,profile:s.profile,ready:s.ready,error:s.error,
-        front:s.mode==='independent'?null:s.front,frontSongKey:s.frontSongKey,
+        front:s.mode==='independent'?null:s.front,frontSongKey:s.frontSongKey,frontSeed:s.frontSeed,profileEpoch:s.profileEpoch,profileSwitchPending:s.profileSwitchPending,
         initialize:s.initialize,setMode:s.setMode,patch:s.patch,restore:s.restore}))),
         [busy,setBusy]=useState(false),[error,setError]=useState(''),[importText,setImport]=useState('');
     const file=useRef<HTMLInputElement>(null),{t}=useTranslation();
@@ -42,12 +41,16 @@ export default function RearStageAppearancePage({page,open}:{page:RearSettingsPa
     const choose=async(mode:'follow'|'independent')=>{if(busy)return;setBusy(true);setError('');try{await state.setMode(mode);}catch(error){setError(String(error));}finally{setBusy(false);}};
     const profile=state.profile,visual=profile?.visual??state.front?.visual;
     const independent=state.mode==='independent',editable=independent&&!!profile&&state.ready&&!busy;
-    const exportBackup=async()=>{try{const content=JSON.stringify(exportRearAppearance(),null,2);if(isAndroidNativeRuntime()){await getFoliaNative<{shareTextFile:(o:{filename:string;content:string;title:string})=>Promise<void>}>().shareTextFile({filename:'tingyu-rear-appearance.json',content,title:t('rearAppearance.export')});}else{const url=URL.createObjectURL(new Blob([content],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='tingyu-rear-appearance.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}}catch(error){setError(String(error));}};
-    const restore=async(text:string)=>{setBusy(true);setError('');try{await state.restore(JSON.parse(text));}catch(error){setError(String(error));}finally{setBusy(false);}};
+    const exportBackup=async()=>{try{const data=exportRearAppearance();const status=await rearLyricsPlugin()?.getRearLyricsStatus({includeDiagnostics:false});const content=JSON.stringify({...data,...(status?.backendMode==='theme'?{themeAod:{enabled:status.themeAod===true,displayMode:status.themeAodDisplayMode??"simple"}}:{})},null,2);if(isAndroidNativeRuntime()){await getFoliaNative<{shareTextFile:(o:{filename:string;content:string;title:string})=>Promise<void>}>().shareTextFile({filename:'tingyu-rear-appearance.json',content,title:t('rearAppearance.export')});}else{const url=URL.createObjectURL(new Blob([content],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='tingyu-rear-appearance.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}}catch(error){setError(String(error));}};
+    const restore=async(text:string)=>{setBusy(true);setError('');try{const value=JSON.parse(text);await state.restore(value);if(value.themeAod){const status=await rearLyricsPlugin()?.getRearLyricsStatus({includeDiagnostics:false});if(status?.backendMode==='theme'&&typeof value.themeAod.enabled==='boolean')await rearLyricsPlugin()?.setThemeRearOptions({aod:value.themeAod.enabled,...(["simple","stage"].includes(value.themeAod.displayMode)?{aodDisplayMode:value.themeAod.displayMode}:{})});}}catch(error){setError(String(error));}finally{setBusy(false);}};
+    const blockTune=(isAndroidNativeRuntime()&&!status)||(status?.backendMode==='theme'&&status.themeTuneSupported!==true);
     const loading=<p className="ty-rear-editor-loading" role="status" data-settings-layout="wrap">{t('rearAppearance.loading')}</p>;
     if(page==='appearance-editor'&&profile&&independent){
         const props=rearStageEditorProps(profile.visual,()=>open('appearance'));
-        return <div data-rear-editor="stage" data-settings-layout="column"><Suspense fallback={loading}><VisPlayground {...props} presentation="page" {...rearStageEditorAssets()} backgroundActions={{...props.backgroundActions,customImage:rearBackgroundAssets()}} /></Suspense></div>;
+        const canRequestCalibration=Boolean(status && (status.backendMode==='lsp'||status.backendMode==='shizuku')
+            && status.enabled && status.active && !status.sleeping && !status.returnedToSystem
+            && !status.cameraSuspended && !status.yieldingToCamera);
+        return <div data-rear-editor="stage" data-settings-layout="column"><Suspense fallback={loading}><VisPlayground {...props} onMachiRearRecalibrate={canRequestCalibration?props.onMachiRearRecalibrate:undefined} blockedStageMode={blockTune ? 'tune' : undefined} blockedStageHint={blockTune ? t('rearTheme.tuneUnavailable') : undefined} presentation="page" initialEditSection="visualizer" {...rearStageEditorAssets()} backgroundActions={{...props.backgroundActions,customImage:rearBackgroundAssets()}} /></Suspense></div>;
     }
     if(page==='appearance-theme'&&profile&&independent)return <div data-rear-editor="theme" data-settings-layout="column">{ThemeQuickEditor?<ThemeQuickEditor presentation="page" kind="custom" initialTheme={profile.themes??{light:profile.visual.theme,dark:profile.visual.theme}} coverUrl={null} isDaylight={profile.visual.isDaylight} promptSourceText={null} isPureMusic={false} songTitle={undefined} onClose={()=>open('appearance')} onSave={dual=>{state.patch({},undefined,dual);open('appearance');}} />:error?<p className="ty-rear-notice" role="alert" data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{error}</p>:loading}</div>;
     if(page==='appearance-backup')return <div className="ty-rear-center" data-rear-page="appearance-backup" data-settings-layout="column">
@@ -87,20 +90,6 @@ export default function RearStageAppearancePage({page,open}:{page:RearSettingsPa
                     </div>
                 </div>
             </div>
-            <MobileRandomVisualizerSettings settings={{
-                enabled: visual?.randomVisualizer?.enabled === true,
-                pool: normalizeRandomVisualizerModes(visual?.randomVisualizer?.modes),
-                onToggle: enabled => state.patch({ randomVisualizer: {
-                    enabled, modes: normalizeRandomVisualizerModes(visual?.randomVisualizer?.modes),
-                    seed: visual?.randomVisualizer?.seed ?? `rear-${Date.now()}`,
-                    initialSongKey: state.frontSongKey,
-                } }),
-                onPool: modes => state.patch({ randomVisualizer: {
-                    enabled: visual?.randomVisualizer?.enabled === true, modes,
-                    seed: visual?.randomVisualizer?.seed ?? `rear-${Date.now()}`,
-                    initialSongKey: visual?.randomVisualizer?.initialSongKey ?? state.frontSongKey,
-                } }),
-            }}/>
             <div className="ty-settings-card ty-rear-backup-entry" data-settings-style='{"border":true,"radius":14}' data-settings-layout="card"><button className="ty-settings-row" onClick={()=>open('appearance-backup')} data-settings-style='{"align":"center","gap":12,"padding":[14,8,14,8],"minHeight":48}' data-settings-layout="row"><Archive size={18}/><span className="ty-settings-row-copy" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column"><strong data-settings-layout="wrap">{t('rearAppearance.backup')}</strong><small data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{t('rearAppearance.backupHint')}</small></span><ChevronRight size={18}/></button></div>
         </fieldset>
         {(error||state.error)&&<p className="ty-rear-notice" role="alert" data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="wrap">{error||state.error}</p>}

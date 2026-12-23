@@ -78,3 +78,18 @@ it('reset prevents a recovering iframe from replaying the previous visible song'
     relay.publish({revision:2,config:{song:{id:'B'}}} as RearStateSnapshot);
     expect(received).toHaveBeenCalledTimes(1);expect(received.mock.lastCall?.[0].config.song.id).toBe('B');stop();relay.dispose();
 });
+
+it('replays the prior appearance, never its PCM envelope, when the rear iframe reconnects',()=>{
+    const {host,child}=windows(),relay=createRearStateRelay(()=>child,host);
+    const received=vi.fn();
+    const sample = { sequence: 7, rms: .8, low: .9, mid: .3, high: .1, transient: .8, shortEnergy: .4, longEnergy: .3 };
+    const selection = { stage: 'hanabi' as const, trackId: 'A', epoch: 'current', generation: 1, outputSessionId: 'speaker',
+        rhythm: true, musicSupported: true, music: sample };
+    relay.publish({revision:1,stageProSelection:selection});
+    const stop=subscribeRearStateRelay(received,vi.fn(),child);
+    expect(received.mock.lastCall?.[0].stageProSelection?.stage).toBe('hanabi');
+    expect(received.mock.lastCall?.[0].stageProSelection?.music).toBeUndefined();
+    relay.publish({revision:1,stageProSelection:{...selection,music:{...sample,sequence:8}}});
+    expect(received.mock.lastCall?.[0].stageProSelection?.music?.sequence).toBe(8);
+    stop();relay.dispose();
+});

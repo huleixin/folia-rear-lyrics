@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {getUnifiedReadModel,aggregateMetrics} from '../src/unified-read-models.mjs';
+import {getUnifiedReadModel,aggregateMetrics,summarizeServiceChecks} from '../src/unified-read-models.mjs';
 import {signed} from '../src/security.mjs';
 function mk(value){return {value,status:value==null?'unavailable':'available',note:'fixture'}}
 test('only comparable metrics sum, unknown is not zero, one known source is labelled partial',()=>{
@@ -117,4 +117,29 @@ test('real channel metadata, 90-day source trends, actual gaps and current incom
   const plays=t.series.find(x=>x.id==='validPlays');assert.equal(plays.points.at(-1).value,2);
   t=await (await call('trends','range=custom&since='+day(-2)+'&until='+yesterday)).json();assert.equal(t.range.todayPartial,false);assert.ok(t.series.every(s=>s.points.every(p=>!p.todayPartial)));
  }finally{f.sql.close()}
+});
+test('exclusive commercial metrics stay numeric even when another product is unavailable',()=>{
+  const android={status:'ok',metrics:{androidActiveProAccounts:mk(35)}};
+  const drive={status:'ok',metrics:{driveActiveBindings:mk(23),driveTrialBindings:mk(14),
+    drivePermanentBindings:mk(5),driveBetaBindings:mk(2),driveLimitedBindings:mk(2)}};
+  const get=(p,src,id)=>aggregateMetrics(p,src).find(m=>m.id===id);
+  for(const [p,data] of Object.entries({android,drive})){
+    for(const [id,expected] of Object.entries(data.metrics)){
+      for(const src of [{android,drive},{[p]:data}]){
+        const row=get('all',src,id);
+        assert.equal(row.value,expected.value);assert.equal(row.status,'available');
+        assert.equal(row.aggregation,'single');assert.deepEqual(Object.keys(row.contributions),[p]);
+      }
+      assert.equal(get(p==='drive'?'android':'drive',{android,drive},id),undefined);
+    }
+  }
+  drive.metrics.driveTrialBindings=mk(0);
+  assert.equal(get('all',{android,drive},'driveTrialBindings').value,0);
+  assert.equal(get('all',{android,drive:{status:'error'}},'driveActiveBindings').value,null);
+});
+
+test('service summary distinguishes errors, unknown checks and inapplicable observations',()=>{
+  const checks=['available','verified','error','failed','paused','throttled','stale','not_checked','not_published','not_requested'];
+  assert.deepEqual(summarizeServiceChecks(checks.map(status=>({status}))),
+    {total:8,normal:2,errors:2,attention:3,unknown:1});
 });

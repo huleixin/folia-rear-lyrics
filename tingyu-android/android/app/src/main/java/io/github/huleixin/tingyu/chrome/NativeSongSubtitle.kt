@@ -40,7 +40,7 @@ internal fun catalogBadges(specs: List<String>): List<CatalogBadge> {
     val badges = if (item.audioFormatLabel.isNotBlank()) {
         listOf(CatalogBadge(item.audioSpecs.firstOrNull() ?: "standard", item.audioFormatLabel))
     } else catalogBadges(item.audioSpecs)
-    if (badges.isEmpty()&&!item.audioCached) {
+    if (badges.isEmpty() && !item.audioCached && item.sourceLabel.isBlank()) {
         Text(item.subtitle, color = PageMuted, fontSize = size.sp, lineHeight = lineHeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
         return
     }
@@ -49,11 +49,12 @@ internal fun catalogBadges(specs: List<String>): List<CatalogBadge> {
     val measurer = rememberTextMeasurer()
     val badgeStyle = LocalTextStyle.current.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium)
     BoxWithConstraints(modifier.fillMaxWidth().clearAndSetSemantics {
-        contentDescription = listOf(item.subtitle, item.audioSpecsLabel.ifBlank { badges.joinToString(", ") { it.label } },if(item.audioCached)item.audioCachedLabel.ifBlank{"已缓存"}else "")
+        contentDescription = listOf(item.subtitle, item.sourceLabel, item.audioSpecsLabel.ifBlank { badges.joinToString(", ") { it.label } },if(item.audioCached)item.audioCachedLabel.ifBlank{"已缓存"}else "")
             .filter { it.isNotBlank() }.joinToString(", ")
     }) {
+        val sourceWidth = maxWidth * .53f
         val limit = catalogBadgeLimit(screenWidth, density.fontScale)
-        val budget = with(density) { (maxWidth * 0.52f).toPx() - if(item.audioCached)18.dp.toPx()else 0f }
+        val budget = with(density) { (maxWidth * if (item.sourceLabel.isBlank()) .52f else .34f).toPx() - if(item.audioCached)18.dp.toPx()else 0f }
         var used = 0f
         val visible = badges.take(limit).takeWhile { badge ->
             val width = measurer.measure(AnnotatedString(badge.label), badgeStyle).size.width
@@ -63,8 +64,14 @@ internal fun catalogBadges(specs: List<String>): List<CatalogBadge> {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.subtitle, color = PageMuted, fontSize = size.sp, lineHeight = lineHeight, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false))
+            if (item.sourceLabel.isNotBlank()) {
+                Text(if (item.subtitle.isBlank()) item.sourceLabel else "· ${item.sourceLabel}",
+                    color = LocalInterfacePalette.current.ordinary.link,
+                    fontSize = size.sp, lineHeight = lineHeight, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = sourceWidth))
+            }
             visible.forEach { badge -> MinimalCatalogBadge(badge.spec, badge.label) }
-            if(item.audioCached)PageIcon("circle-check",PageInk,Modifier.size(13.dp))
+            if (item.audioCached) PageIcon("circle-check", LocalInterfacePalette.current.ordinary.success.ink, Modifier.size(13.dp))
         }
     }
 }

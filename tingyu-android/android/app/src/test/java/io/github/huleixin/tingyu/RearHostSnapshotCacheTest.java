@@ -37,4 +37,15 @@ public class RearHostSnapshotCacheTest {
         cache.get(-1,0);rev[0]=2;cache.invalidate();
         assertEquals("rear-2",new JSONObject(cache.get(1,50)).getJSONObject("config").getString("theme"));
     }
+    @Test public void anAodChangeUpdatesBudgetWithoutWaitingOnTheClockCache()throws Exception{
+        AtomicInteger reads=new AtomicInteger();
+        RearHostSnapshotCache cache=new RearHostSnapshotCache((known,aod)->packet(1,"A")
+            .put("aod",aod).put("read",reads.incrementAndGet()).toString());
+        assertFalse(new JSONObject(cache.get(1,0,false)).getBoolean("aod"));
+        assertTrue(new JSONObject(cache.get(1,100,true)).getBoolean("aod"));
+        assertTrue(new JSONObject(cache.get(1,200,true)).getBoolean("aod"));
+        assertEquals(2,reads.get());
+        assertFalse(new JSONObject(cache.get(1,300,false)).getBoolean("aod"));
+        assertEquals(3,reads.get());
+    }
 }

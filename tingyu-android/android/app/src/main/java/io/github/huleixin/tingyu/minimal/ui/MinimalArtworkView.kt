@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.ui
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -111,9 +113,8 @@ fun MinimalArtworkView(
     }
 
     // 当前曲的封面 runtime 已经解码过了：先塞进堆叠的缓存，起播那一帧就不会空
-    covers.seed(artwork.songKey, artwork.bitmap)
-    LaunchedEffect(artwork.songKey, artwork.bitmap) {
-        covers.seed(artwork.songKey, artwork.bitmap)
+    LaunchedEffect(artwork.songKey, artwork.url, artwork.bitmap) {
+        covers.seed(artwork.songKey, artwork.bitmap, artwork.url)
     }
 
     val cards = stack.cards
@@ -423,7 +424,7 @@ private fun CoverImage(card: CoverCard, covers: CoverStackArtwork) {
     val bitmap = covers.of(card.songKey)
     Crossfade(
         targetState = bitmap,
-        animationSpec = tween(220),
+        animationSpec = tween(TingYuMotion.CoverCrossfadeMs),
         label = "minimal-cover-${card.key}",
     ) { shown ->
         if (shown != null) {

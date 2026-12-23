@@ -110,7 +110,7 @@ internal fun EntitlementProductsSheet(
                     }
                 }
                 Text(
-                    if (contactOpen) "通过 QQ 购买" else "价格与购买",
+                    if (contactOpen) "通过 QQ 购买" else if (catalog.product(initialId)?.group == "ai") "补充 AI 次数" else "听屿 Pro",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
@@ -388,8 +388,10 @@ private fun PurchaseOption(
                 Text("赠 ${product.aiCalls} 次 AI", color = theme.muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text(product.price, color = theme.accent, textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(product.price, color = theme.accent, textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -401,7 +403,7 @@ private fun OwnedPurchases(
     theme: TyPanelTheme,
     onToggle: () -> Unit,
 ) {
-    val coverage = groups.filterNot { it.kind == "full" }
+    val coverage = groups
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(purchaseCardSurface(theme)).border(1.dp, theme.line, shape)) {
         Row(

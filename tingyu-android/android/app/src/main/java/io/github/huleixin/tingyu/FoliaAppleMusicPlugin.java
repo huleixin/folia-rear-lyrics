@@ -54,6 +54,7 @@ public class FoliaAppleMusicPlugin extends Plugin {
     /** The last URL the page settled on, with the query and any deeper path dropped. UI thread only. */
     private volatile String lastPageUrl;
     private volatile boolean bridgeInjected;
+    private int pageGeneration;
     private volatile boolean loading;
     private volatile boolean lastLoadFailed;
     /** The storefront Apple reports for the signed-in account; the page has to play in this one. */
@@ -222,6 +223,8 @@ public class FoliaAppleMusicPlugin extends Plugin {
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 loading = true;
+                bridgeInjected = false;
+                pageGeneration++;
                 lastLoadFailed = false;
                 if (container != null && url != null) {
                     try {
@@ -333,12 +336,14 @@ public class FoliaAppleMusicPlugin extends Plugin {
      */
     private void probeStorefront() {
         if (webView == null || !bridgeInjected) return;
+        int generation = pageGeneration;
         try {
             JSONObject message = new JSONObject();
             message.put("id", "storefrontprobe");
             message.put("operation", "accountStatus");
             message.put("params", new JSONObject());
             webView.evaluateJavascript("window.__foliaAppleMusicBuild(" + message + ")", value -> {
+                if (!bridgeInjected || pageGeneration != generation) return;
                 if (value == null || "null".equals(value)) return;
                 try {
                     String expression = new JSONArray("[" + value + "]").getString(0);
@@ -394,12 +399,18 @@ public class FoliaAppleMusicPlugin extends Plugin {
         Runnable work = () -> {
             // The caller may have given up while this waited for the page.
             if (!pending.containsKey(id)) return;
+            int generation = pageGeneration;
             try {
                 JSONObject message = new JSONObject();
                 message.put("id", id);
                 message.put("operation", operation);
                 message.put("params", params == null ? new JSONObject() : new JSONObject(params.toString()));
                 webView.evaluateJavascript("window.__foliaAppleMusicBuild(" + message + ")", value -> {
+                    if (!pending.containsKey(id)) return;
+                    if (!bridgeInjected || pageGeneration != generation) {
+                        finishError(id, "not-ready");
+                        return;
+                    }
                     if (value == null || "null".equals(value)) {
                         finishError(id, "invalid-request");
                         return;
@@ -613,7 +624,7 @@ public class FoliaAppleMusicPlugin extends Plugin {
             JSONObject data = object.optJSONObject("data");
             if (data == null) return;
             // The start answer usually precedes the sound; the poll is what confirms it.
-            if (data.optBoolean("isPlaying", false)) playbackStarted = true;
+            if ("playbackStatus".equals(operation) && data.optBoolean("isPlaying", false)) playbackStarted = true;
             String storefront = playbackAnswer ? data.optString("storefront", "") : "";
             if (storefront != null && storefront.matches("[a-z]{2}")) {
                 handler.post(() -> moveToStorefront(storefront));

@@ -66,3 +66,19 @@ export function useNativeTrackLocator({ tracks, matchIndexes, scope, dataKey, cl
         : Math.min(savedOffset, Math.floor(Math.max(0, total - 1) / NATIVE_TRACK_WINDOW) * NATIVE_TRACK_WINDOW);
     return { total, offset, canLocate: sourceIndex >= 0, locate, requestRange, activeKey, activeIndex, playing, locateRevision };
 }
+
+
+// Keep stable Compose keys independent of the bridge window, within the page packet budget.
+export function boundedNativeTrackKeys(tracks: readonly SongResult[], indexes: readonly number[] | null | undefined,
+    keyAt: (song: SongResult, index: number) => string) {
+    const keys: string[] = [];
+    let length = 0;
+    for (let i = 0; i < (indexes?.length ?? tracks.length); i++) {
+        const index = indexes?.[i] ?? i;
+        const key = keyAt(tracks[index], index);
+        length += key.length + 5;
+        if (length > 350_000) return undefined;
+        keys.push(key);
+    }
+    return keys;
+}

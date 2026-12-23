@@ -42,6 +42,8 @@ import io.github.huleixin.tingyu.lyrics.CarLyricsDiagnosticState
 import io.github.huleixin.tingyu.lyrics.CarLyricsDiagnostics
 import io.github.huleixin.tingyu.lyrics.CarLyricsEnvironment
 import io.github.huleixin.tingyu.lyrics.CarLyricsProtocol
+import io.github.huleixin.tingyu.lyrics.requestedCarProtocol
+import io.github.huleixin.tingyu.lyrics.resolve
 import io.github.huleixin.tingyu.lyrics.CarLyricsReason
 import io.github.huleixin.tingyu.lyrics.A2dpLyricsDevices
 import io.github.huleixin.tingyu.lyrics.LyricsDevice
@@ -88,7 +90,7 @@ internal fun BluetoothLyricsSettingsSheet(
         }
     }
     val devices by monitor.state.collectAsState()
-    val diagnostics by CarLyricsDiagnostics.state.collectAsState()
+    val liveDiagnostics by CarLyricsDiagnostics.state.collectAsState()
     val zh = LocalConfiguration.current.locales[0].language == "zh"
     val theme = settingsFlowTheme()
     val reduced = LocalLiquidReduced.current
@@ -102,10 +104,13 @@ internal fun BluetoothLyricsSettingsSheet(
             ?: profiles.firstOrNull { it.typeOverride == CarDeviceProfile.TYPE_CAR }
     }
     val currentDevice = allDevices.firstOrNull { it.id == currentId }
-    val currentProfile = profiles.firstOrNull { it.id == currentId } ?: savedCar
+    val currentProfile = if (currentId.isBlank()) savedCar else profiles.firstOrNull { it.id == currentId }
     val currentName = currentDevice?.name ?: currentProfile?.name.orEmpty()
-    val displayProtocol = displayProtocol(settings, currentProfile, vivoAvailable)
+    val displayProtocol = requestedCarProtocol(settings, currentProfile).resolve(vivoAvailable)
     val permission = A2dpLyricsDevices.hasPermission(activity)
+    val diagnostics = remember(settings, currentDevice, currentProfile, permission, liveDiagnostics) {
+        CarLyricsDiagnostics.forSettings(settings, currentDevice, currentProfile, permission)
+    }
 
     val status = carUiStatus(
         settings = settings,
@@ -231,9 +236,16 @@ internal fun BluetoothLyricsSettingsSheet(
                             }
                             submitted
                         },
+                        onWholeOnly = {
+                            val submitted = LyricsFeatureHost.testBluetooth(wholeOnly = true)
+                            testMessage = if (submitted)
+                                carText(zh, "已提交 WHOLE 和 STATUS，15 秒后恢复当前句。请查看车机下方歌词页。",
+                                    "WHOLE and STATUS sent. LINE resumes in 15 seconds. Check the vehicle lyrics page.")
+                            else carText(zh, "尚未提交，请检查车载蓝牙输出和时间轴。", "Not sent. Check car audio and timed lyrics.")
+                        },
                         onCopy = {
                             val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("tingyu-car-lyrics", CarLyricsDiagnostics.localSummary()))
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("tingyu-car-lyrics", CarLyricsDiagnostics.localSummary(diagnostics)))
                             testMessage = carText(zh, "诊断摘要已复制，可粘贴到反馈中。", "Diagnostic summary copied; paste it into feedback.")
                         },
                     )
@@ -328,6 +340,7 @@ private fun CarLyricsMainPage(
                 options = buildList {
                     add(TySettingOption("auto", carText(zh, "自动识别（推荐）", "Smart (recommended)")))
                     add(TySettingOption("avrcp", carText(zh, "蓝牙兼容", "Bluetooth compatible")))
+                    add(TySettingOption(CarLyricsProtocol.XIAOMI_CARWITH.key, carProtocolLabel(CarLyricsProtocol.XIAOMI_CARWITH, zh)))
                     if (vivoAvailable) add(TySettingOption("vivo_ucar", carText(zh, "vivo JoviInCar（实验）", "vivo JoviInCar (experimental)")))
                     else if (settings.carMode == "vivo_ucar") add(TySettingOption("vivo_ucar", carText(zh, "vivo JoviInCar（当前不可用）", "vivo JoviInCar (unavailable)"), disabled = true))
                 },
@@ -344,7 +357,11 @@ private fun CarLyricsMainPage(
                 ),
             ) { value -> prefs.update { it.copy(btContent = value) } }
             SettingsDivider(theme)
-            if (displayProtocol == CarLyricsProtocol.VIVO_UCAR) {
+            if (displayProtocol == CarLyricsProtocol.XIAOMI_CARWITH) {
+                SettingsItem(theme, carProtocolLabel(displayProtocol, zh),
+                    hint = carText(zh, "向支持的车机发送整首歌词，显示效果取决于车机版本。需要这辆车的蓝牙音频输出，仅投屏时等待连接。可在连接方式切回蓝牙兼容。",
+                        "Sends timed lyrics to compatible cars. Display depends on the head unit. Requires car Bluetooth audio. Switch back to Bluetooth compatible under Connection."))
+            } else if (displayProtocol == CarLyricsProtocol.VIVO_UCAR) {
                 SettingsItem(
                     theme,
                     carText(zh, "显示方式", "Display"),
@@ -407,24 +424,6 @@ private fun CarLyricsMainPage(
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 18.dp),
     )
-}
-
-private fun displayProtocol(
-    settings: LyricsPreferencesState,
-    profile: CarDeviceProfile?,
-    vivoAvailable: Boolean,
-): CarLyricsProtocol {
-    val requested = if (profile != null && profile.protocol != CarDeviceProfile.PROTOCOL_INHERIT) {
-        CarLyricsProtocol.from(profile.protocol)
-    } else {
-        CarLyricsProtocol.from(settings.carMode)
-    }
-    return when {
-        requested == CarLyricsProtocol.VIVO_UCAR && !vivoAvailable -> CarLyricsProtocol.AVRCP
-        requested == CarLyricsProtocol.AUTO && vivoAvailable -> CarLyricsProtocol.VIVO_UCAR
-        requested == CarLyricsProtocol.AUTO -> CarLyricsProtocol.AVRCP
-        else -> requested
-    }
 }
 
 private fun isMarked(profile: CarDeviceProfile?): Boolean =

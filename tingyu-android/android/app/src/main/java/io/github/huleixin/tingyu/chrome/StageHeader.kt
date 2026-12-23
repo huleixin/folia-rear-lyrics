@@ -127,6 +127,8 @@ internal fun StageHeader(
                 Text(s.artist,style=androidx.compose.ui.text.TextStyle(shadow=shadow),color=ink.copy(alpha=.82f),
                     fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
+            TvCastHeaderAction(ink, controls, enabled = enabled, size = side,
+                activeInk = palette.accent, pressScale = material.press)
             ChromeButton(s.label("rotate","旋转"),controls,enabled && s.labels["pending"]!="1",side,
                 onClick={action("stageRotate",0.0)}){
                 val portraitTarget=s.labels["landscape"]=="1"

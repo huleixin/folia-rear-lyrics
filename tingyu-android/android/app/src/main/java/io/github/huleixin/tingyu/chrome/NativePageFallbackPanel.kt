@@ -44,7 +44,7 @@ internal fun NativePageFallbackPanel(
     val background = Brush.verticalGradient(palette.fallbackBackgrounds)
     val ink = palette.fallbackInk
     val muted = palette.fallbackMuted
-    val accent = palette.fallbackAccent
+    val accent = palette.ordinary.link
     val title = when (route) {
         "home" -> "首页没有完成加载"
         "collection" -> "这个歌单没有完成加载"
@@ -58,6 +58,7 @@ internal fun NativePageFallbackPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            PageIcon("circle-alert", palette.ordinary.warning.ink, Modifier.height(InterfaceDesign.Icon.dp))
             Text(title, color = ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 "原生页面暂时没有接管成功。可以重试一次；如果反复出现，请在设置里反馈当前页面名称。",
@@ -65,9 +66,9 @@ internal fun NativePageFallbackPanel(
             )
             Box(
                 Modifier
-                    .height(42.dp)
-                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(21.dp))
-                    .chromeClickable(corner=21.dp) { onRetry() }
+                    .height(InterfaceDesign.TouchTarget.dp)
+                    .background(palette.choiceSurface, RoundedCornerShape(InterfaceDesign.CardRadius.dp))
+                    .chromeClickable(corner=InterfaceDesign.CardRadius.dp) { onRetry() }
                     .padding(horizontal = 26.dp),
                 contentAlignment = Alignment.Center,
             ) {

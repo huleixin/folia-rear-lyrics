@@ -50,6 +50,7 @@ React 负责数据、路由、业务动作与原生桥接；Compose 负责绘制
 | Folia 歌词 / 可视化舞台 | `App.tsx`（`player-visual-surface`）、`components/visualizer/*` | 唯一渲染器 |
 | 舞台顶栏 + 更多菜单 | `components/app/overlays/mobile-stage/MobileStageChrome.tsx:109-175` | 无 Compose 等价物 |
 | 背屏歌词 | `rearLyrics.tsx`、`components/rear/*`、`RearLyricsActivity.java` | 独立 Activity 与 bundle |
+| DLNA 电视舞台输出 | `tv-lyrics.html`、`src/tvLyrics.tsx`、`cast/TvStageRenderer.java` | 应用自有独立虚拟显示，仅投屏会话期间复用全部舞台绘制器，画面直接写入 AVC Surface；不是 Android 页面，禁止作为手机页面后备 |
 | 系统主题背屏 | `theme-stage/entry.tsx`、原 `components/visualizer/*` + MAML 原生 AOD | 系统背屏 WebView 的独立 ZIP，仅主题模式启用；设置仍由 Compose 绘制，禁止作为 App 页面兜底 |
 | 本地导入工具（`MobileLocalTools`） | `library/suites/mobile/native/NativeLocalLibrary.tsx` | 文件选择依赖 HTML `input[type=file]`，原生 SAF 选择器尚未实现 |
 | 歌单「管理歌曲」、登录二维码、其它确认框 | `LocalPlaylistManageSheet.tsx`、`account/*`、`components/shared/ConfirmDialog` 等 | 列表型 / 二维码 / 富内容面板，本轮不在统一面板的六种块之内 |

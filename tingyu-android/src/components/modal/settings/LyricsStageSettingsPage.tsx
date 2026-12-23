@@ -3,14 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useNativeSettingsDocument } from '../../../hooks/useNativeSettingsDocument';
 import { nativeLyricsAvailable, openNativeLyricsSettings } from '../../../services/nativeLyrics';
+import { chromeNative } from '../../../services/nativeChrome';
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
 import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
 import { usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
 import { openPlayerStyles, snapshotPlayerStyle, usePlayerStyleStore } from '../../../stores/usePlayerStyleStore';
 import { usePlayerViewModeStore } from '../../../stores/usePlayerViewModeStore';
 import { useSettingsModalStore, type SettingsSubviewHistoryEntry } from '../../../stores/useSettingsModalStore';
+import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { useTypographySettingsStore } from '../../../stores/useTypographySettingsStore';
-import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import type { NativeSettingsFlowNode } from '../../../types/nativeSettingsDocument';
 import {
     scopedSettingsPageStyle, settingsRowContentStyle, settingsRowCopyStyle, settingsRowStyle, settingsSectionHeadingStyle,
@@ -18,7 +19,6 @@ import {
 } from '../../../types/settingsLayout';
 import { LYRIC_MATCH_SOURCES } from '../../../utils/lyrics/lyricMatchSources';
 import { getLyricProviderPreferenceLabel } from '../../../utils/lyrics/lyricSourceLabels';
-import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../../visualizer/registry';
 import { lyricAnimationEditorDestination, lyricsStageSettingsKey } from './navigation/settingsCatalogRoute';
 import { handleSettingsPaneBack } from './settingsSplitNavigation';
 import { useRearSettingsController } from './useRearSettingsController';
@@ -39,9 +39,6 @@ export default function LyricsStageSettingsPage({ onClose, onToggleTransparent }
     const stageBehavior = useAndroidLayoutSettingsStore(useShallow(s => ({
         rotate: s.lyricsAutoRotate, awake: s.keepScreenOnEnabled, immersive: s.immersiveModeEnabled,
         minimalAwake: s.minimalLyricsKeepOnEnabled,
-    })));
-    const randomStyle = useVisualizerSettingsStore(useShallow(s => ({
-        enabled: s.randomVisualizerModePerSong, modes: s.randomVisualizerModes,
     })));
     const lyrics = useLyricSettingsStore(useShallow(s => ({
         auto: s.autoUseBestLyric, variant: s.lyricVariant, priority: s.localLyricsPriority,
@@ -64,9 +61,14 @@ export default function LyricsStageSettingsPage({ onClose, onToggleTransparent }
     const scoped = (initialSubview: SettingsSubviewHistoryEntry['initialSubview'], id: string, title: string) =>
         open({ initialSubview, catalogScopes: [id], catalogTitle: title });
     const openAnimation = () => open(lyricAnimationEditorDestination);
+    const openStageResources = async () => {
+        try {
+            if ((await chromeNative.openStagePro({ screen: 'front', section: 'resources' })).opened) return;
+        } catch { /* Report success only once the native page was opened. */ }
+        setStatusMessage({ type: 'error', text: copy('暂时无法打开舞台工坊，请重试', 'Stage Workshop is unavailable. Try again.') });
+    };
     const layoutActions = useAndroidLayoutSettingsStore.getState();
     const lyricActions = useLyricSettingsStore.getState();
-    const renderActions = useVisualizerSettingsStore.getState();
     const chromeActions = usePlayerChromeSettingsStore.getState();
     const handlers = new Map<string, (text?: string) => unknown>();
     const link = (id: string, title: string, action: () => unknown, hint?: string): NativeSettingsFlowNode => {
@@ -114,25 +116,12 @@ export default function LyricsStageSettingsPage({ onClose, onToggleTransparent }
             }) },
         ] });
     };
-    const randomModes = VISUALIZER_REGISTRY.map(entry => entry.mode);
-    const randomRows: NativeSettingsFlowNode[] = [];
-    if (randomStyle.enabled) {
-        handlers.set('randomStylePool', text => {
-            let modes: unknown;
-            try { modes = JSON.parse(text ?? ''); } catch { return; }
-            if (Array.isArray(modes) && modes.length > 0 && new Set(modes).size === modes.length
-                && modes.every(mode => randomModes.includes(mode))) renderActions.handleSetRandomVisualizerModes(modes);
-        });
-        randomRows.push({ id: 'randomStylePool', kind: 'multiSelect', title: copy('参与随机的样式', 'Styles included in shuffle'),
-            value: JSON.stringify(randomStyle.modes), options: randomModes.map(mode => ({ value: mode, label: getVisualizerModeLabel(mode, t) })) });
-    }
     group('lyricsStageQuick', copy('歌词舞台', 'Lyric stage'), [
         link('stage-editor', copy('歌词舞台样式与字体编辑器', 'Lyric stage appearance & font editor'),
             openAnimation,
             copy('自定义舞台字体、翻译音译排版、动态背景与配色方案', 'Customize stage fonts, subtitles, backgrounds and theme presets')),
-        toggle('randomStyleRange', t('options.randomStylePerSong'), copy('切歌时自动更换舞台样式。', 'Change the stage style when the song changes.'),
-            randomStyle.enabled, renderActions.handleToggleRandomVisualizerModePerSong),
-        ...randomRows,
+        link('stageResourcesQuick', copy('舞台工坊', 'Stage Workshop'), openStageResources,
+            copy('发现、下载及管理扩展舞台与舞台导演资源', 'Discover, download and manage stage extensions and Stage Director resources')),
     ], 'captions');
     group('stageBehaviorQuick', copy('歌词舞台行为', 'Lyric stage behavior'), [
         toggle('stageLyricsAutoRotateQuick', t('options.lyricsAutoRotate'), t('options.lyricsAutoRotateDesc'), stageBehavior.rotate, layoutActions.setLyricsAutoRotate),

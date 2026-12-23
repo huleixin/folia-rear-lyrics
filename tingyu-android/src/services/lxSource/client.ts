@@ -9,7 +9,7 @@ import { isAndroidNativeRuntime } from '../../utils/platform';
 export interface LxPlaybackRuntime {
     readonly isClosed: boolean;
     readonly ready: Promise<LxCapabilities>;
-    request(payload: unknown, timeoutMs?: number): Promise<unknown>;
+    request(payload: unknown, timeoutMs?: number, task?:string): Promise<unknown>;
     stop(error?: Error): void;
 }
 
@@ -31,10 +31,10 @@ class AndroidLxRuntime implements LxPlaybackRuntime {
             .catch(error => { this.stop(); throw error; });
     }
 
-    async request(payload: unknown, timeoutMs = 65_000): Promise<unknown> {
+    async request(payload: unknown, timeoutMs = 65_000, task?:string): Promise<unknown> {
         await this.ready;
         if (this.closed) throw new Error('音源已停止');
-        const answer = await this.plugin.lxSession({ action: 'run', sessionId: this.sessionId, payload, timeoutMs }).catch(error => {
+        const answer = await this.plugin.lxSession({ action: 'run', sessionId: this.sessionId, payload, timeoutMs,task }).catch(error => {
             if (error?.code === 'LX_SESSION_CLOSED') this.stop();
             throw error;
         });

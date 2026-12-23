@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.immersive.port
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -59,8 +61,8 @@ internal fun MeloXQueuePanel(
         if (showSongHeader) {
             state.queue.items.getOrNull(state.queue.currentIndex)?.let { QueueSongHeaderSurface(it) }
         }
-        AnimatedVisibility(visible, enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
+        AnimatedVisibility(visible, enter = expandVertically(tween(TingYuMotion.SizeMediumMs), expandFrom = Alignment.Top) + fadeIn(tween(TingYuMotion.ControlFadeMs)),
+            exit = shrinkVertically(tween(TingYuMotion.SizeMediumMs), shrinkTowards = Alignment.Top) + fadeOut(tween(TingYuMotion.ControlFadeMs))) {
             Row(Modifier.padding(top = if (compact) 0.dp else 16.dp).fillMaxWidth()
                 .meloXBackdropBlur(CircleShape, if (motionAnimating) 0.dp else 20.dp, Color.Black.copy(alpha=.10f))
                 .padding(if (compact) 3.dp else 8.dp), verticalAlignment=Alignment.CenterVertically,
@@ -93,6 +95,8 @@ internal fun MeloXQueuePanel(
                 if (state.queue.version < 0) item { Text("正在读取队列…", color=Color.White.copy(alpha=.62f)) }
                 else if (state.queue.isEmpty) item { Text("队列为空", color=Color.White.copy(alpha=.62f)) }
                 items(state.queue.items,key={it.uid}) { entry ->
+                    // Miuix demo leaves animateItem() at Compose defaults; no custom
+                    // placement/fade spec was found upstream.
                     QueueRow(entry, state, interactive, entry.uid==currentUid, onInteract, Modifier.animateItem())
                 }
             }

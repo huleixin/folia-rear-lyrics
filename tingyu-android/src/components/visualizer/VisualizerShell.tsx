@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from 'lucide-react';
@@ -6,7 +6,8 @@ import { AudioBands, Theme } from '../../types';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../utils/fontStacks';
 import { type VisualizerSharedProps } from './definition';
 import VisualizerBackgroundRenderer from './backgrounds/VisualizerBackgroundRenderer';
-import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { StageSharedBackdrop, sameStageBackdrop } from './StageSharedBackdrop';
+import { coverForScene, getSizedCoverUrl } from '../../utils/coverUrl';
 import { FoliumStageLayerSlot } from '../../mods/folium/registries/stageLayers';
 import VideoLayer from './videoLayer/VideoLayer';
 import { isMainAppSurface } from '../../utils/appSurface';
@@ -43,6 +44,7 @@ interface VisualizerShellProps {
     sharedProps?: VisualizerShellSharedProps;
     visualizerOpacity?: number;
     renderBackground?: boolean;
+    monetImageFramingEnabled?: boolean;
     children: React.ReactNode;
     className?: string;
 }
@@ -63,6 +65,7 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     sharedProps,
     visualizerOpacity = 1,
     renderBackground = true,
+    monetImageFramingEnabled,
     children,
     className = '',
 }, ref) => {
@@ -71,7 +74,13 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     const [showBackButton, setShowBackButton] = useState(false);
     const playerPanelGuideHotspotRef = useRef(false);
     const touchGuideHideTimeoutRef = useRef<number | null>(null);
-    const resolvedCoverUrl = getSizedCoverUrl(sharedProps?.coverUrl, 1024) || undefined;
+    // On the main stage the model has already selected a decoded same-track image.
+    // Never turn its fallback back into a failed original request in the renderer.
+    const sceneCoverSelected = isMainAppSurface && !sharedProps?.isPreviewMode;
+    const pictureBackdrop = sharedProps?.background?.mode === 'monet' || sharedProps?.background?.mode === 'nomand';
+    const resolvedCoverUrl = (sceneCoverSelected
+        ? pictureBackdrop ? sharedProps?.coverUrl : coverForScene(sharedProps?.coverUrl, 'palette')
+        : getSizedCoverUrl(sharedProps?.coverUrl, 1024)) || undefined;
     const resolvedIsDaylight = sharedProps?.isDaylight ?? false;
     const resolvedVisualizerOpacity = sharedProps?.visualizerOpacity ?? visualizerOpacity;
     const resolvedStaticMode = sharedProps?.staticMode ?? false;
@@ -84,6 +93,30 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     // Artwork covers the whole panel; only the lyric text layer is moved beside the camera.
     const rearSafe = sharedProps?.rearSafeArea ?? getRearSafeInset();
     const showStageLayers = !sharedProps?.isPreviewMode && !resolvedStaticMode;
+    const sharing = useContext(StageSharedBackdrop);
+    const backgroundConfig = sharedProps?.background;
+    const backgroundProps = {
+        monetImageFramingEnabled, config: backgroundConfig, theme, isDaylight: resolvedIsDaylight,
+        sceneCoverSelected, coverUrl: resolvedCoverUrl, audioPower, audioBands, seed: sharedProps?.seed,
+        staticMode: resolvedStaticMode || resolvedBackgroundStaticMode, paused: resolvedPaused,
+    };
+    const eligible = renderBackground && resolvedVisualizerOpacity === 1 && !sharedProps?.isPreviewMode
+        && !backgroundConfig?.transparent && (backgroundConfig?.mode == null || backgroundConfig.mode === 'latent');
+    const latentTuning = backgroundConfig?.latent?.tuning;
+    const latentSpec = useMemo(() => ({
+        theme, coverUrl: resolvedCoverUrl, audioPower, audioBands,
+        staticMode: resolvedStaticMode || resolvedBackgroundStaticMode, paused: resolvedPaused,
+        isDaylight: resolvedIsDaylight, config: { mode: 'latent' as const, latent: { tuning: latentTuning } },
+    }), [theme, resolvedCoverUrl, audioPower, audioBands, resolvedStaticMode, resolvedBackgroundStaticMode,
+        resolvedPaused, resolvedIsDaylight, latentTuning]);
+    const setSharedBackdrop = sharing?.setActive;
+    useLayoutEffect(() => {
+        setSharedBackdrop?.(eligible ? latentSpec : undefined);
+    }, [setSharedBackdrop, eligible, latentSpec]);
+    const reusesBackdrop = eligible && sameStageBackdrop(sharing?.active, latentSpec);
+    const markBackdropReused = sharing?.markReused;
+    useLayoutEffect(() => { markBackdropReused?.(reusesBackdrop); }, [markBackdropReused, reusesBackdrop]);
+    const backdropProvided = eligible && (!!setSharedBackdrop || reusesBackdrop);
 
     const updatePlayerPanelGuideHotspot = (isActive: boolean) => {
         if (playerPanelGuideHotspotRef.current === isActive) {
@@ -198,18 +231,10 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
                 </motion.button>
             )}
 
-            {renderBackground && (
-                <VisualizerBackgroundRenderer
-                    config={sharedProps?.background}
-                    theme={theme}
-                    isDaylight={resolvedIsDaylight}
-                    coverUrl={resolvedCoverUrl}
-                    audioPower={audioPower}
-                    audioBands={audioBands}
-                    seed={sharedProps?.seed}
-                    staticMode={resolvedStaticMode || resolvedBackgroundStaticMode}
-                    paused={resolvedPaused}
-                />
+            {renderBackground && !backdropProvided && (
+                <div data-stage-background style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+                    <VisualizerBackgroundRenderer {...backgroundProps} />
+                </div>
             )}
 
             {/* The built-in video layer follows the same rule as stage layers and stays out of the OBS
@@ -227,7 +252,6 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
             )}
 
             {children}
-
             {showStageLayers && (
                 <FoliumStageLayerSlot
                     slot="player.stage.front"

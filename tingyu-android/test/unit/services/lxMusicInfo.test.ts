@@ -8,7 +8,7 @@ it('keeps QQ mid, numeric song id and media mid distinct, with both script recor
         sourceRef:{kind:'online',providerId:'qq',mediaId:'003sZs4P2hFUVQ',providerData:{songId:560651613,songMid:'003sZs4P2hFUVQ',mediaMid:'media-file',albumMid:'001V8PDy1om05K',source:'wrong'}}} as SongResult;
     const before=structuredClone(song),info=buildLxMusicInfo(song,'tx',{name:'QQ',qualitys:['128k','320k']});
     expect(info).toMatchObject({id:'003sZs4P2hFUVQ',source:'tx',songmid:'003sZs4P2hFUVQ',songId:560651613,strMediaMid:'media-file',interval:'3:56',albumId:'001V8PDy1om05K',
-        meta:{songId:'003sZs4P2hFUVQ',id:560651613,strMediaMid:'media-file'},_types:{'320k':{type:'320k'}}});
+        meta:{songId:'003sZs4P2hFUVQ',id:560651613,strMediaMid:'media-file'},_types:{},types:[]});
     expect(song).toEqual(before);
 });
 

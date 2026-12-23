@@ -55,3 +55,10 @@ it('honors the native selection receipt instead of making a second random choice
     expect(resolveRearRandomVisualizer(config).visualizerMode).toBe('hanabi');
     expect(resolveRearRandomVisualizer({...config,randomVisualizerSongKey:'qq:old',randomVisualizerSelectedMode:'monet'}).visualizerMode).toBe(pickSongVisualizerMode(front.randomVisualizer!.modes,'qq:B','shared'));
 });
+
+it('keeps the native free-random receipt for the current track after a pool edit', () => {
+    const config = { ...front, playbackSongKey: 'qq:B', randomVisualizerSongKey: 'qq:B',
+        randomVisualizerSelectedMode: 'hanabi' as const,
+        randomVisualizer: { ...front.randomVisualizer!, modes: ['classic' as const] } };
+    expect(resolveRearRandomVisualizer(config).visualizerMode).toBe('hanabi');
+});

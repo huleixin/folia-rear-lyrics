@@ -1,0 +1,24 @@
+{
+  "revision": 1,
+  "styles": {
+    "cadenza": ["dreamy", "atmospheric"],
+    "cappella": ["lyrical", "romantic"],
+    "claddagh": ["lyrical", "rhythmic"],
+    "classic": ["lyrical", "calm"],
+    "diorama": ["dreamy", "atmospheric"],
+    "fume": ["minimal", "lyrical"],
+    "hanabi": ["dynamic", "rhythmic"],
+    "nebbia": ["dreamy", "calm", "atmospheric"],
+    "machi": ["atmospheric", "dreamy"],
+    "metaphor": ["dynamic", "rhythmic"],
+    "lumiere": ["dreamy", "atmospheric", "rhythmic"],
+    "monet": ["lyrical", "romantic", "calm"],
+    "partita": ["lyrical", "rhythmic"],
+    "pendolo": ["rhythmic", "atmospheric"],
+    "sonnet": ["dynamic", "rhythmic", "lyrical"],
+    "still": ["minimal", "calm"],
+    "tempera": ["dynamic", "rhythmic"],
+    "tilt": ["lyrical", "minimal"],
+    "tune": ["dreamy", "rhythmic", "atmospheric"]
+  }
+}

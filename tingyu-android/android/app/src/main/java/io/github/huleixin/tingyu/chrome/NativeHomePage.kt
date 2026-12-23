@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,7 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -91,18 +93,19 @@ import kotlinx.coroutines.launch
                     item(key = "discovery-sources") {
                         Column {
                             Spacer(Modifier.height(32.dp))
+                            HomeUpdateBanner(Modifier.padding(start=start,end=end))
                             if (platformSection != null && platformSection.items.isNotEmpty()) {
                                 UnifiedPlatformFilterBar(platformSection, Modifier.padding(top = 8.dp),
                                     horizontalPadding = start, progress = collapseProgress, action = action)
                             }
                         }
                     }
-                }
+                } else item(key="optional-update"){ HomeUpdateBanner(Modifier.padding(start=start,end=end)) }
                 sections.forEach { section ->
                     when {
                         section.layout=="discoveryHero" && section.items.isNotEmpty() -> item(key=section.id){DiscoveryHero(section,Modifier.padding(start=start,end=end,top=12.dp,bottom=4.dp),action)}
-                        section.layout=="radarCards" && section.items.isNotEmpty() -> item(key=section.id){Column(Modifier.padding(start=start,end=end,top=24.dp)){
-                            PageSectionHeading(section,Modifier.padding(bottom=12.dp),action)
+                        section.layout=="radarCards" && section.items.isNotEmpty() -> item(key=section.id){Column(Modifier.padding(start=start,end=end,top=14.dp)){
+                            PageSectionHeading(section,Modifier.padding(bottom=8.dp),action)
                             DiscoveryRadars(section,action=action)
                         }}
                         section.layout=="textActions" && section.items.isNotEmpty() -> item(key=section.id){DiscoveryTextActions(section,Modifier.padding(start=start,end=end),action)}
@@ -116,11 +119,11 @@ import kotlinx.coroutines.launch
                             Column(Modifier.padding(top=if(discovery)24.dp else 4.dp)) {
                                 PageSectionHeading(section,Modifier.padding(start=start,end=end,bottom=if(discovery)12.dp else 4.dp),action)
                                 LazyRow(contentPadding=PaddingValues(start=start,end=end),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                                    items(section.items,key={it.id}) { item ->
+                                    items(section.items,key={it.id},contentType={"${section.id}:card"}) { item ->
                                         val cover=NativePageDesign.recentWidth(viewport,wide).dp
                                         val source=rememberCoverSource(item.action,9.dp)
                                         Column(Modifier.width(cover)) {
-                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key)}
+                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key,resourceKey=item.id,maxSizePx=with(androidx.compose.ui.platform.LocalDensity.current){cover.roundToPx()})}
                                             Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f).chromeClickable(enabled=!item.disabled,corner=10.dp){source.select();action(item.action,"",0.0)}){
                                                     Text(item.title,color=PageInk,fontSize=13.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -138,11 +141,11 @@ import kotlinx.coroutines.launch
                             Column(Modifier.padding(top=if(discovery)24.dp else 4.dp)) {
                                 PageSectionHeading(section,Modifier.padding(start=start,end=end,bottom=if(discovery)12.dp else 4.dp),action)
                                 LazyRow(contentPadding=PaddingValues(start=start,end=end),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                                    items(section.items,key={it.id}) { item ->
+                                    items(section.items,key={it.id},contentType={"${section.id}:card"}) { item ->
                                         val cover=NativePageDesign.recentWidth(viewport,wide).dp
                                         val source=rememberCoverSource(item.action,9.dp)
                                         Column(Modifier.width(cover)) {
-                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key)}
+                                            Box(Modifier.chromeClickable(enabled=!item.disabled,corner=12.dp){source.select();action(item.action,"",0.0)}){PageArtwork(item.image,Modifier.fillMaxWidth().aspectRatio(1f),sharedAction=source.key,resourceKey=item.id,maxSizePx=with(androidx.compose.ui.platform.LocalDensity.current){cover.roundToPx()})}
                                             Text(item.title,color=PageInk,fontSize=13.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=4.dp))
                                             if(item.subtitle.isNotBlank())Text(item.subtitle,color=PageMuted,fontSize=12.sp,lineHeight=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=2.dp))
                                         }
@@ -150,32 +153,22 @@ import kotlinx.coroutines.launch
                                 }
                             }
                         }
-                        // 本地首页的四个快捷入口：四张独立轻量玻璃卡（深绿半透明、小圆角、
-                        // 圆形图标容器），图标在上 / 名称居中 / 真实数量在下，无竖线分隔；
+                        // 快捷入口使用主题派生的功能色。图标在上 / 名称居中，无竖线分隔；
                         // 按压沿用 ChromeMaterial 的缩放+透明度反馈。导航与计数逻辑不变。
                         section.layout=="quickLinks" && discovery && section.items.isNotEmpty() -> item(key=section.id){
-                            val palette = LocalInterfacePalette.current
-                            val isGlacierLight = palette.light && palette.style == "glacier"
-                            val tintColors = if (isGlacierLight) {
-                                listOf(Color(0xFFDDE8F5), Color(0xFFF0E2EB), Color(0xFFDCEDEA), Color(0xFFEEE8DC))
-                            } else {
-                                listOf(Color(0x246289B4), Color(0x24BB829C), Color(0x24639D98), Color(0x24AD9876))
-                            }
-                            val iconColors = listOf(Color(0xFF6289B4), Color(0xFFBB829C), Color(0xFF639D98), Color(0xFFAD9876))
                             Row(Modifier.padding(start=start,end=end,top=12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                                 section.items.forEachIndexed { idx, item ->
+                                    val paint = LocalInterfacePalette.current.ordinary.function(homeFunction(item, idx))
                                     val interaction=remember { MutableInteractionSource() }
                                     val pressed by interaction.collectIsPressedAsState()
-                                    val scale by animateFloatAsState(if(pressed)0.97f else 1f,tween(120),label="quick-press")
+                                    val scale by animateFloatAsState(if(pressed)0.97f else 1f,TingYuMotion.FastSpring,label="quick-press")
                                     Column(Modifier.weight(1f).height(76.dp)
                                         .graphicsLayer{scaleX=scale;scaleY=scale;alpha=if(item.disabled)0.48f else if(pressed)0.85f else 1f}
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(LocalInterfacePalette.current.homeQuickCard)
+                                        .background(if (pressed) paint.selected else paint.surface)
                                         .clickable(interactionSource=interaction,indication=null,enabled=!item.disabled&&item.action.isNotBlank()){action(item.action,"",0.0)},
                                         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-                                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp))
-                                            .background(tintColors[idx % tintColors.size]),
-                                            contentAlignment=Alignment.Center){PageIcon(if(item.image.isNotBlank())item.image else "music2",iconColors[idx % iconColors.size],Modifier.size(23.dp))}
+                                        HomeQuickLinkIcon(item, paint)
                                         Spacer(Modifier.height(6.dp))
                                         Text(item.title,color=PageInk,fontSize=12.sp,lineHeight=15.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
                                     }
@@ -201,17 +194,22 @@ import kotlinx.coroutines.launch
                                         val deep=if(index==0)Color(0xFF16303C) else Color(0xFF231B33)
                                         val deepEnd=if(index==0)Color(0xFF0F212B) else Color(0xFF15101F)
                                         val sheen=if(index==0)Color(0x2E5FA8C0) else Color(0x2E8F72C9)
+                                        val bgBrush = remember(deep, deepEnd) { Brush.linearGradient(0f to deep, 1f to deepEnd) }
                                         Box(Modifier.weight(1f).heightIn(min=86.dp)
                                             .graphicsLayer{scaleX=scale;scaleY=scale;alpha=if(pressed)0.9f else 1f}
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(Brush.linearGradient(0f to deep,1f to deepEnd))
-                                            .drawBehind {
+                                            .background(bgBrush)
+                                            .drawWithCache {
                                                 // 轻微流光：柔光从左上（左卡）/右上（右卡）淡出；
                                                 // 再叠一层对角微光做抽象纹理，统一但不完全相同。
-                                                drawRect(Brush.radialGradient(colors=listOf(sheen,Color(0x00000000)),
-                                                    center=Offset(if(index==0)0f else size.width,0f),radius=size.width*1.15f))
-                                                drawRect(Brush.linearGradient(colors=listOf(Color(0x0FFFFFFF),Color(0x00000000)),
-                                                    start=Offset(0f,size.height),end=Offset(size.width*.6f,0f)))
+                                                val radial = Brush.radialGradient(colors=listOf(sheen,Color(0x00000000)),
+                                                    center=Offset(if(index==0)0f else size.width,0f),radius=size.width*1.15f)
+                                                val linear = Brush.linearGradient(colors=listOf(Color(0x0FFFFFFF),Color(0x00000000)),
+                                                    start=Offset(0f,size.height),end=Offset(size.width*.6f,0f))
+                                                onDrawBehind {
+                                                    drawRect(radial)
+                                                    drawRect(linear)
+                                                }
                                             }
                                             .clickable(interactionSource=interaction,indication=null,enabled=!item.disabled&&item.action.isNotBlank()){action(item.action,"",0.0)}) {
                                             Column(Modifier.fillMaxWidth().padding(start=14.dp,end=50.dp,top=12.dp,bottom=10.dp)) {
@@ -233,7 +231,7 @@ import kotlinx.coroutines.launch
                             val plCols = padWindow.adaptiveColumns(viewport, minItemWidth = 156f, gap = 12f, minColumns = 2, maxColumns = 6)
                             val plItems = if (discovery) section.items.take(plCols * 2) else section.items
                             item(key="${section.id}:heading"){PageSectionHeading(section,Modifier.padding(start=start,end=end,top=24.dp,bottom=12.dp),action)}
-                            items(plItems.chunked(plCols),key={"${section.id}:${it.first().id}"}){row->
+                            items(plItems.chunked(plCols),key={"${section.id}:${it.first().id}"},contentType={"${section.id}:grid-row"}){row->
                                 Row(Modifier.fillMaxWidth().padding(start=start,end=end,bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                                     row.forEach{NativeHomePlaylist(it,Modifier.weight(1f),action)}
                                     repeat((plCols-row.size).coerceAtLeast(0)){Spacer(Modifier.weight(1f))}
@@ -253,7 +251,7 @@ import kotlinx.coroutines.launch
                         }
                         section.layout=="rows" -> {
                             item(key="${section.id}:heading"){PageSectionHeading(section,Modifier.padding(start=start,end=end,top=if(discovery)24.dp else 0.dp,bottom=if(discovery)12.dp else 4.dp),action)}
-                            items(section.items,key={it.id}) { item -> Box(Modifier.padding(start=start,end=end)){NativePageRow(item,62.dp,46.dp,14,12,divider=true){action(it,"",0.0)}} }
+                            items(section.items,key={it.id},contentType={"${section.id}:row"}) { item -> Box(Modifier.padding(start=start,end=end)){NativePageRow(item,62.dp,46.dp,14,12,divider=true){action(it,"",0.0)}} }
                             if(section.footerAction.isNotBlank()){
                                 item(key="${section.id}:footer"){
                                     Row(Modifier.fillMaxWidth().padding(start=start,end=end,top=4.dp),horizontalArrangement=Arrangement.End){
@@ -315,6 +313,8 @@ import kotlinx.coroutines.launch
         }
     }
 }
+private val LocalHeroCardScrim = Brush.verticalGradient(0f to Color(0x00000000), 0.55f to Color(0x00000000), 1f to Color(0x29000000))
+
 @Composable internal fun NativeHeroRail(section:NativePageSection,viewport:Float,start:androidx.compose.ui.unit.Dp,end:androidx.compose.ui.unit.Dp,wide:Boolean,short:Boolean,action:PageAction) {
     val state=rememberLazyListState();val scope=rememberCoroutineScope()
     val width=NativePageDesign.heroWidth(viewport,wide,short).dp
@@ -322,23 +322,22 @@ import kotlinx.coroutines.launch
     val title=(if(short)30f else (viewport*.09f).coerceIn(31f,40f)).sp
     LazyRow(state=state,flingBehavior=rememberSnapFlingBehavior(state,snapPosition=SnapPosition.Start),
         contentPadding=PaddingValues(start=start,end=end,bottom=4.dp),horizontalArrangement=Arrangement.spacedBy(11.dp)){
-        items(section.items,key={it.id}) { item ->
+        items(section.items,key={it.id},contentType={"hero-card"}) { item ->
             // 眉题：在线首页第一张卡是 TINGYU，本地首页第一张是 TINGYU · LOCAL（对应设计图）。
             val eyebrow=when(item.id) { "guess-you-like"->"TINGYU"; "local-most-played"->"TINGYU · LOCAL"; else->"" }
             // 本地三张卡用的成品背景图底部偏亮，白色副标题/按钮对比度不足；
-            // 只对 local-* 加一层非常轻的底部渐变遮罩（≤16% 黑），在线卡的既有设计不动。
+            // 只对 local-* 加一层非常轻的底部渐变遮罩（≤16% 黑），标题与操作区另按文字实际范围保护。
             val localScrim=item.id.startsWith("local-")
             Box(Modifier.width(width).height(height).clip(RoundedCornerShape(15.dp)).background(Color(0xFF172320))
                 .clickable(enabled=!item.disabled && item.action.isNotBlank()){action(item.action,"",0.0)}) {
                 AsyncImage(pageImage(item.image),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-                if(localScrim)Box(Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(0f to Color(0x00000000),0.55f to Color(0x00000000),1f to Color(0x29000000))))
-                if(eyebrow.isNotBlank())Text(eyebrow,color=Color.White.copy(alpha=.92f),fontSize=10.sp,letterSpacing=3.sp,modifier=Modifier.offset(18.dp,18.dp))
+                if(localScrim)Box(Modifier.fillMaxSize().background(LocalHeroCardScrim))
+                if(eyebrow.isNotBlank())Text(eyebrow,color=Color.White.copy(alpha=.92f),fontSize=10.sp,letterSpacing=3.sp,modifier=Modifier.offset(18.dp,18.dp).posterBacking())
                 Text(item.title,color=Color.White,fontSize=title,lineHeight=title*1.14f,fontWeight=FontWeight(780),letterSpacing=(-1.1).sp,
-                    modifier=Modifier.padding(start=18.dp,top=if(short)40.dp else 50.dp).width(width*.8f))
+                    modifier=Modifier.padding(start=18.dp,top=if(short)40.dp else 50.dp).width(width*.8f).wrapContentWidth(Alignment.Start).posterBacking())
                 if(eyebrow.isNotBlank())Box(Modifier.offset(18.dp,(50+title.value*2.28f+10).dp).size(16.dp,2.dp).background(Color(0x99FFFFFF),RoundedCornerShape(2.dp)))
-                Text(item.subtitle,color=Color(0xD9FFFDF2),fontSize=12.sp,lineHeight=18.sp,maxLines=2,modifier=Modifier.align(Alignment.BottomStart).padding(start=18.dp,bottom=64.dp))
-                Row(Modifier.align(Alignment.BottomStart).padding(start=18.dp,bottom=12.dp).height(40.dp)
+                Text(item.subtitle,color=Color(0xFFFFFDF2),fontSize=12.sp,lineHeight=18.sp,maxLines=2,modifier=Modifier.align(Alignment.BottomStart).padding(start=18.dp,bottom=64.dp).posterBacking())
+                Row(Modifier.align(Alignment.BottomStart).padding(start=18.dp,bottom=12.dp).height(40.dp).posterBacking()
                     .chromeClickable(enabled=!item.disabled,corner=8.dp){action(item.action,"",0.0)},verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                     Text(item.secondaryLabel.ifBlank{if(item.disabled)"暂不可用"else"查看歌曲"},color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Medium)
                     if(!item.disabled)PageIcon("chevron-right",Color.White,Modifier.size(14.dp))
@@ -347,8 +346,9 @@ import kotlinx.coroutines.launch
         }
     }
     Row(Modifier.fillMaxWidth().padding(top=4.dp,bottom=6.dp).height(15.dp),horizontalArrangement=Arrangement.spacedBy(7.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically){
+        val activeHeroIndex by remember(state) { derivedStateOf { state.firstVisibleItemIndex } }
         section.items.forEachIndexed { index,_ -> Box(Modifier.size(14.dp,3.dp).clip(RoundedCornerShape(4.dp))
-            .background(if(state.firstVisibleItemIndex==index)LocalInterfacePalette.current.homeDotActive else LocalInterfacePalette.current.homeDotIdle).clickable{scope.launch{state.animateScrollToItem(index)}}) }
+            .background(if(activeHeroIndex==index)LocalInterfacePalette.current.homeDotActive else LocalInterfacePalette.current.homeDotIdle).clickable{scope.launch{state.animateScrollToItem(index)}}) }
     }
 }
 @Composable private fun NativeHomePlaylist(item:NativePageItem,modifier:Modifier,action:PageAction){
@@ -369,7 +369,9 @@ import kotlinx.coroutines.launch
             verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)
         ){
-            PageArtwork(item.image,Modifier.size(42.dp),10.dp,sharedAction=source.key)
+            val lowTier = io.github.huleixin.tingyu.LocalPerformanceTier.current == io.github.huleixin.tingyu.DevicePerformanceTier.LOW
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            PageArtwork(item.image,Modifier.size(42.dp),10.dp,sharedAction=source.key,allowRgb565=lowTier, maxSizePx = (42f * density * 1.5f).toInt().coerceAtLeast(140))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.Center){
                 Text(item.title,color=PageInk,fontSize=13.sp,lineHeight=17.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 if(item.subtitle.isNotBlank()){
@@ -385,6 +387,31 @@ import kotlinx.coroutines.launch
     }
 }
 
+private val homeFunctionColors = listOf(
+    PageFunctionColor.PLAYBACK,
+    PageFunctionColor.FAVORITE,
+    PageFunctionColor.AUDIO,
+    PageFunctionColor.TRENDING,
+)
+
+private fun homeFunction(item: NativePageItem, index: Int) = when (item.image) {
+    "calendar" -> PageFunctionColor.PLAYBACK
+    "heart" -> PageFunctionColor.FAVORITE
+    "radio" -> PageFunctionColor.AUDIO
+    "chart-no-axes-column" -> PageFunctionColor.TRENDING
+    else -> homeFunctionColors[index % homeFunctionColors.size]
+}
+
+@Composable
+private fun HomeQuickLinkIcon(item: NativePageItem, paint: FunctionPaint) {
+    Box(
+        Modifier.size(36.dp).background(paint.highlight, RoundedCornerShape(percent = 50)),
+        contentAlignment = Alignment.Center,
+    ) {
+        PageIcon(item.image.ifBlank { "music2" }, paint.ink, Modifier.size(InterfaceDesign.Icon.dp))
+    }
+}
+
 @Composable
 internal fun HomeQuickLinks(
     section: NativePageSection,
@@ -393,8 +420,7 @@ internal fun HomeQuickLinks(
     action: PageAction,
 ) {
     if (section.items.isEmpty()) return
-    val tintColors = listOf(Color(0x246289B4), Color(0x24BB829C), Color(0x24639D98), Color(0x24AD9876))
-    val iconColors = listOf(Color(0xFF6289B4), Color(0xFFBB829C), Color(0xFF639D98), Color(0xFFAD9876))
+    val palette = LocalInterfacePalette.current
     val perRow = when {
         availableWidth >= 380.dp -> section.items.size.coerceAtMost(6)
         section.items.size == 4 -> 2
@@ -405,9 +431,10 @@ internal fun HomeQuickLinks(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEachIndexed { colIdx, item ->
                     val idx = rowIdx * perRow + colIdx
+                    val paint = palette.ordinary.function(homeFunction(item, idx))
                     val interaction = remember { MutableInteractionSource() }
                     val pressed by interaction.collectIsPressedAsState()
-                    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(120), label = "quick-press")
+                    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, TingYuMotion.FastSpring, label = "quick-press")
                     Column(
                         Modifier
                             .weight(1f)
@@ -418,7 +445,7 @@ internal fun HomeQuickLinks(
                                 alpha = if (item.disabled) 0.48f else if (pressed) 0.85f else 1f
                             }
                             .clip(RoundedCornerShape(14.dp))
-                            .background(LocalInterfacePalette.current.homeQuickCard)
+                            .background(if (pressed) paint.selected else paint.surface)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
@@ -427,19 +454,7 @@ internal fun HomeQuickLinks(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(17.dp))
-                                .background(tintColors[idx % tintColors.size]),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PageIcon(
-                                if (item.image.isNotBlank()) item.image else "music2",
-                                iconColors[idx % iconColors.size],
-                                Modifier.size(20.dp),
-                            )
-                        }
+                        HomeQuickLinkIcon(item, paint)
                         Spacer(Modifier.height(5.dp))
                         Text(
                             item.title,
@@ -577,5 +592,37 @@ internal fun HomePullToRefresh(
         },
     ) {
         content(pullOffsetPx)
+    }
+}
+
+@Composable
+internal fun HomeUpdateBanner(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val manager = remember(context) { io.github.huleixin.tingyu.update.UpdateManager.getInstance(context) }
+    val state by manager.state.collectAsState()
+    val revision by manager.bannerRevision.collectAsState()
+    val manifest = remember(state.decision, revision) { manager.visibleBanner(state) }
+    // Keep the measured row until shrink-out finishes, including an asynchronous dismissal.
+    androidx.compose.animation.AnimatedVisibility(visible = manifest != null) {
+        val version = manifest?.latestVersionName.orEmpty()
+        val last = remember { mutableStateOf(version) }
+        if (manifest != null) SideEffect { last.value = version }
+        OptionalUpdateBannerRow(manifest?.latestVersionName ?: last.value, modifier,
+            onOpen = { if (manifest != null) manager.openDialogIfUpdateAvailable() },
+            onClose = { if (manifest != null) manager.dismissBanner(manifest) })
+    }
+}
+
+@Composable
+internal fun OptionalUpdateBannerRow(version: String, modifier: Modifier = Modifier, onOpen: () -> Unit, onClose: () -> Unit) {
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp)
+        .clip(RoundedCornerShape(12.dp)).background(PageInk.copy(alpha = .06f)),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(onClick = onOpen)
+            .heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("发现新版本 $version", Modifier.weight(1f), color = PageInk, fontSize = 14.sp)
+            Text("查看更新", color = PageInk, fontSize = 14.sp)
+        }
+        UnifiedHeaderIconButton("关闭此版本提醒", "x", PageInk, onClick = onClose)
     }
 }

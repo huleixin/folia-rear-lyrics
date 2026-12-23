@@ -3,18 +3,28 @@ package io.github.huleixin.tingyu;
 import org.json.JSONObject;
 
 /** In-memory relay: full visual configuration changes rarely, clock/audio are cheap incremental updates. */
-final class RearLyricsState {
+public final class RearLyricsState {
     private static JSONObject config, clock, audio;
     private static JSONObject uploadedFont;
     private static int revision;
     private static String styleStamp = "";
     private static JSONObject styledConfig, styledSource;
+    private static boolean manualQuality;
+    private static String fixedModeStamp;
+    private static volatile boolean fixedMainPlayback;
+    static synchronized boolean ecoRequested() {
+        return config != null && "eco".equals(config.optString("rearQuality"))
+            && io.github.huleixin.tingyu.pro.ProAuthManager.rearQualityEntitled();
+    }
+    public static void qualityAccessChanged() { RearHostUpdates.changed(); }
     static synchronized boolean hasConfig() { return config != null; }
+    static boolean fixedMainPlaybackAvailable(){return fixedMainPlayback;}
 
     static synchronized void update(JSONObject value) {
         JSONObject nextConfig = value.optJSONObject("config");
         if (nextConfig != null) {
-            config = nextConfig; revision++; RearHostUpdates.changed();
+            JSONObject checked=RearFixedConfigProjection.sanitize(nextConfig,config==null?"classic":config.optString("visualizerMode","classic"));
+            if(checked!=null){boolean main=RearFixedConfigProjection.mainTrackActive(checked);if(main&&RearFixedConfigProjection.ordinaryModeChanged(config,checked))RearFixedBuiltinMode.ordinaryModeChanged();config = checked;fixedMainPlayback=main; revision++; RearHostUpdates.changed();}
         }
         if (value.has("uploadedFont")) uploadedFont = value.optJSONObject("uploadedFont");
         if (value.optJSONObject("clock") != null) clock = value.optJSONObject("clock");
@@ -22,6 +32,24 @@ final class RearLyricsState {
     }
 
     static synchronized String snapshot(int knownRevision) {
+        return snapshotInternal(knownRevision, null, false, null);
+    }
+    /** Only the app-owned rear WebView supplies this verified DTO. Existing LSP/theme snapshots stay unchanged. */
+    static synchronized String snapshotAppOwned(int knownRevision, JSONObject workshopRearStage, String appRandomBuiltin) {
+        return snapshotInternal(knownRevision, workshopRearStage, true, appRandomBuiltin);
+    }
+    static synchronized JSONObject appOwnedRandomInput() {
+        if(config==null || !"main".equals(config.optString("activePlaybackContext"))) return null;
+        JSONObject policy=config.optJSONObject("randomVisualizer");
+        if(policy==null||!policy.optBoolean("enabled"))return null;
+        try {return new JSONObject().put("policy",new JSONObject(policy.toString()))
+            .put("current",config.optString("visualizerMode","classic"));}
+        catch(Exception ignored){return null;}
+    }
+    private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin) {
+        return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,true);
+    }
+    private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin, boolean allowFixed) {
         try {
             JSONObject value = new JSONObject().put("clock", clock).put("audio", audio);
             // Native track authority: present on every packet, because it is cheap and because a
@@ -37,8 +65,13 @@ final class RearLyricsState {
                 value.put("owner", track);
                 value.put("track", "media3".equals(track.optString("engine"))?track:JSONObject.NULL);
             }
+            boolean mainTrack=RearFixedConfigProjection.mainTrackActive(config);
+            String fixedMode=allowFixed&&mainTrack?RearFixedBuiltinMode.projectedMode(track,appOwned):null;
+            String lspBuiltin=allowFixed&&mainTrack&&fixedMode==null?RearFixedBuiltinMode.projectedBuiltin(track,appOwned):null;
+            String fixedStampValue=fixedMode!=null?fixedMode:lspBuiltin==null?null:"builtin:"+lspBuiltin;
+            if(!appOwned&&RearFixedConfigProjection.changed(fixedModeStamp,fixedStampValue)){fixedModeStamp=fixedStampValue;revision++;}
             JSONObject effective = config;
-            if (config != null && config.optJSONObject("randomVisualizer") != null) {
+            if(fixedMode==null&&lspBuiltin==null&&config!=null&&config.optJSONObject("randomVisualizer")!=null){
                 JSONObject policy = config.optJSONObject("randomVisualizer");
                 String song = !"stage".equals(config.optString("activePlaybackContext")) && !track.optString("songKey").isEmpty()
                     ? track.optString("songKey") : config.optString("playbackSongKey");
@@ -52,9 +85,35 @@ final class RearLyricsState {
                 }
                 effective = styledConfig;
             }
-            value.put("revision", revision);
-            if (knownRevision != revision && effective != null) value.put("config", effective).put("uploadedFont", uploadedFont);
-            return value.toString();
+            boolean manual = io.github.huleixin.tingyu.pro.ProAuthManager.rearQualityEntitled();
+            if (manual != manualQuality) { manualQuality = manual; revision++; }
+            // Keep the base config intact, so a stale or revoked Pro result restores free behavior.
+            boolean theme = RearStageProProjection.themeDemand();
+            JSONObject pro = fixedMode==null?RearStageProProjection.selection(config, track, theme):null;
+            if (!appOwned && pro!=null) pro.remove("workshopStageId");
+            // A rhythm tick is only a small receipt delta. Keep full lyrics/fonts/art on
+            // the existing base configuration revision and do not deep-copy them for it.
+            value.put("revision", revision)
+                .put("stageProSelection", pro == null ? JSONObject.NULL : pro);
+            if (knownRevision != revision && effective != null) {
+                JSONObject delivered = RearFixedConfigProjection.deliver(effective,fixedMode);
+                if(delivered==null)return "{}";
+                if(lspBuiltin!=null){delivered.put("visualizerMode",lspBuiltin).put("randomVisualizerSelectedMode",lspBuiltin).put("randomVisualizerSongKey",track.optString("songKey"));}
+                // App-owned random receipt never changes the shared LSP/theme snapshot or ledger.
+                if(appOwned && appRandomBuiltin!=null && !appRandomBuiltin.isEmpty()&&!RearFixedConfigProjection.spoofed(appRandomBuiltin)) {
+                    delivered.put("visualizerMode",appRandomBuiltin)
+                        .put("randomVisualizerSelectedMode",appRandomBuiltin)
+                        .put("randomVisualizerSongKey",track.optString("songKey"));
+                }
+                if (!manual) delivered.put("rearQuality", "auto");
+                delivered.put("rearQualityLimited", !manual);
+                value.put("config", delivered).put("uploadedFont", uploadedFont);
+            }
+            if (appOwned) value.put("workshopRearStage", workshopRearStage == null ? JSONObject.NULL : workshopRearStage);
+            String wire=value.toString();
+            // Recompute the ordinary fallback at most once if the native selection changed during composition.
+            if(fixedMode!=null&&!fixedMode.equals(RearFixedBuiltinMode.projectedMode(track,appOwned))||lspBuiltin!=null&&!lspBuiltin.equals(RearFixedBuiltinMode.projectedBuiltin(track,appOwned)))return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,false);
+            return wire;
         } catch (Exception error) { return "{}"; }
     }
 }

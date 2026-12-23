@@ -14,6 +14,7 @@ internal fun carKindLabel(kind: LyricsDeviceKind, zh: Boolean): String = when (k
 }
 
 internal fun carProtocolLabel(protocol: CarLyricsProtocol, zh: Boolean): String = when (protocol) {
+    CarLyricsProtocol.XIAOMI_CARWITH -> carText(zh, "小米 CarWith（实验）", "Xiaomi CarWith (experimental)")
     CarLyricsProtocol.AUTO -> carText(zh, "自动识别", "Smart")
     CarLyricsProtocol.AVRCP -> carText(zh, "蓝牙兼容", "Bluetooth compatible")
     CarLyricsProtocol.VIVO_UCAR -> carText(zh, "vivo JoviInCar（实验）", "vivo JoviInCar (experimental)")

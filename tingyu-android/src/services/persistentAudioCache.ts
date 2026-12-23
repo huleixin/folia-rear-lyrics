@@ -8,7 +8,7 @@ import type { AudioTrackFormat } from '../types/nativeAudio';
 import { cleanFormat } from '../utils/actualAudioFormat';
 
 // Persistent files stay native; no base64 or complete Blob crosses the bridge on replay.
-export async function readPersistentAudio(song:SongResult,quality:AudioQualityPreference):Promise<{url:string;originalRecording:boolean;format?:AudioTrackFormat;providerId?:string;reportedQuality?:ReportedAudioQuality;qualityFallbackReason?:AudioQualityFallbackReason}|null>{
+export async function readPersistentAudio(song:SongResult,quality:AudioQualityPreference):Promise<{url:string;originalRecording:boolean;format?:AudioTrackFormat;providerId?:string;actualMediaId?:string;provenance?:OmniAudioSource['provenance'];reportedQuality?:ReportedAudioQuality;qualityFallbackReason?:AudioQualityFallbackReason}|null>{
     if(!isCapacitorAndroid())return null;
     const route=getAudioCacheRoute(),ref=song.sourceRef;
     try{
@@ -22,11 +22,16 @@ export async function readPersistentAudio(song:SongResult,quality:AudioQualityPr
         let mediaIdFromMeta: string | undefined;
         let reportedQuality: ReportedAudioQuality | undefined;
         let qualityFallbackReason: AudioQualityFallbackReason | undefined;
+        let provenance: OmniAudioSource['provenance'];
         if (actual.startsWith('{')) {
             try {
                 const parsed = JSON.parse(actual) as Record<string, unknown>;
                 if (typeof parsed.providerId === 'string') providerId = parsed.providerId;
                 if (typeof parsed.mediaId === 'string' || typeof parsed.mediaId === 'number') mediaIdFromMeta = String(parsed.mediaId);
+                if(typeof parsed.scriptId==='string'&&parsed.scriptId&&providerId)provenance={
+                    scriptId:parsed.scriptId,scriptName:typeof parsed.scriptName==='string'?parsed.scriptName:undefined,
+                    scriptVersion:typeof parsed.scriptVersion==='string'?parsed.scriptVersion:'',providerId,mediaId:mediaIdFromMeta??'',
+                };
                 if (isAudioQualityPreference(parsed.reportedQuality)) reportedQuality = parsed.reportedQuality;
                 if (typeof parsed.qualityFallbackReason === 'string') qualityFallbackReason = parsed.qualityFallbackReason as AudioQualityFallbackReason;
             } catch {/* Old metadata. */}
@@ -44,13 +49,15 @@ export async function readPersistentAudio(song:SongResult,quality:AudioQualityPr
             originalRecording,
             ...(format?{format}:{}),
             ...(providerId?{providerId}:{}),
+            ...(mediaIdFromMeta?{actualMediaId:mediaIdFromMeta}:{}),
+            ...(provenance?{provenance}:{}),
             ...(reportedQuality?{reportedQuality}:{}),
             ...(qualityFallbackReason?{qualityFallbackReason}:{}),
         };
     }catch{return null;}
 }
 export async function bindPersistentAudio(song:SongResult,quality:AudioQualityPreference,source:OmniAudioSource|null){
-    if(!isCapacitorAndroid()||!source)return;
+    if(!isCapacitorAndroid()||!source||source.qualityFallbackReason)return;
     const ref=song.sourceRef,p=source.provenance??source.backupSource;
     const baseMeta = p ? { ...p } : ref?.kind==='online' ? { providerId: ref.providerId, mediaId: ref.mediaId } : undefined;
     const actual = baseMeta ? JSON.stringify({

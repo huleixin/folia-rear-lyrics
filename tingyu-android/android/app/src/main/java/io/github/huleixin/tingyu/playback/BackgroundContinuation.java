@@ -143,6 +143,9 @@ public final class BackgroundContinuation {
         default Decision networkDecision(NativePlaylist.Track track) { return Decision.TAKE_OVER; }
         /** 主线程执行：加入 Media3 并在需要时恢复播放；真正入队或已在队列里才返回 true。 */
         boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation);
+        default boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation, SourceResolution source) {
+            return adopt(track, uri, requestId, generation);
+        }
         /** 让监督器在 delayMs 之后重新排程（失败后退避再试，而不是每 1.5 秒一次）。 */
         void rearmSupervision(long delayMs);
         /** 主线程执行。 */
@@ -176,7 +179,7 @@ public final class BackgroundContinuation {
         if (resolution == null || !resolution.ok()) throw new IllegalArgumentException("resolution not ok");
         String uri;
         if (resolution.isLxSource() && registrar == DEFAULT) {
-            uri = io.github.huleixin.tingyu.LocalAudioServer.shared(PlaybackDiagnostics.contextOrNull()).registerLxAudio(resolution.url);
+            uri = io.github.huleixin.tingyu.LocalAudioServer.shared(PlaybackDiagnostics.contextOrNull()).registerLxAudio(resolution.url,resolution.lxTask);
         } else {
             uri = resolution.proxy() ? registrar.register(resolution.url) : resolution.url;
         }
@@ -450,7 +453,7 @@ public final class BackgroundContinuation {
             failures++;
             String status = resolution == null ? "null" : resolution.status.name().toLowerCase(java.util.Locale.US);
             String reason = resolution == null ? "null resolution" : resolution.reason;
-            PlaybackDiagnostics.note("continuation-failed", new com.getcapacitor.JSObject()
+            PlaybackDiagnostics.note("continuation-failed", new com.getcapacitor.JSObject().put("task",resolution==null?"":resolution.lxTask)
                 .put("song", PlaybackDiagnostics.anonKey(track.songKey))
                 .put("source", track.sourceId)
                 .put("resolver", resolverId)
@@ -496,7 +499,7 @@ public final class BackgroundContinuation {
             recheckOnMain(host, anchor, track, requestId, backoff);
             return;
         }
-        PlaybackDiagnostics.note("continuation-resolved", new com.getcapacitor.JSObject()
+        PlaybackDiagnostics.note("continuation-resolved", new com.getcapacitor.JSObject().put("task",resolution.lxTask)
             .put("song", PlaybackDiagnostics.anonKey(track.songKey))
             .put("provider", track.providerId)
             .put("source", track.sourceId)
@@ -532,7 +535,7 @@ public final class BackgroundContinuation {
             }
             String rejection = "rejected";
             try {
-                if (host.adopt(track, uri, requestId, generation)) {
+                if (host.adopt(track, uri, requestId, generation, resolution)) {
                     clearBudget(budgetKey);
                     lastSkippedCount = 0;
                     lastSkipReason = "";

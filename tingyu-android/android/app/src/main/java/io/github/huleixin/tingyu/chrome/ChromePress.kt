@@ -1,7 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.PressInteraction
@@ -12,10 +12,8 @@ import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -52,8 +50,12 @@ internal fun pagePressTint(): Color = LocalInterfacePalette.current.pressTint
  * 给 [source] 绑定的控件加按压反馈。必须配合
  * `clickable(interactionSource = source, indication = null, …)` 使用。
  *
- * @param scaleTo 目标缩放（1f = 不缩放）。小控件建议 0.93f，行级控件保持 1f 只走 tint。
+ * @param scaleTo 目标缩放（1f = 不缩放）。小控件建议 0.93f，行级控件用 0.995f 的极轻缩放。
  * @param tint    按压叠色，传 [Color.Unspecified] 表示只用缩放。
+ *
+ * Press-in/out springs follow Miuix GlassPress (pressDown .99/.15s, pressUp .99/.30s;
+ * Apache-2.0, compose-miuix-ui/miuix @ 5acd6ec, miuix-glass/.../glass/GlassPress.kt).
+ * Scale amplitude stays TingYu's existing values; rows remain .995 by design.
  */
 @Composable
 internal fun Modifier.chromePressed(
@@ -62,30 +64,37 @@ internal fun Modifier.chromePressed(
     tint: Color = Color.Unspecified,
     scaleTo: Float = 1f,
 ): Modifier {
-    val pressed by source.collectIsPressedAsState()
     val reduced = LocalLiquidReduced.current
     val tintProgress = remember(source) { Animatable(0f) }
     LaunchedEffect(source, reduced) {
         source.interactions.filter { it is PressInteraction }.collectLatest { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> tintProgress.snapTo(1f)
-                is PressInteraction.Release -> tintProgress.animateTo(0f, tween(if(reduced)0 else 220))
-                is PressInteraction.Cancel -> tintProgress.animateTo(0f, tween(if(reduced)0 else 70))
+                is PressInteraction.Release -> tintProgress.animateTo(0f, tween(if(reduced)0 else TingYuMotion.FooterEnterMs, easing = TingYuMotion.Quick))
+                is PressInteraction.Cancel -> tintProgress.animateTo(0f, tween(if(reduced)0 else TingYuMotion.QuickFadeMs, easing = TingYuMotion.Quick))
             }
         }
     }
-    // damping 0.62 / stiffness 1100：按下快、回弹略过冲，和底栏选中项的 press 曲线同一手感。
-    val progress by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 1f else 0f,
-        animationSpec = spring(dampingRatio = .62f, stiffness = 1100f),
-        label = "chrome-pressed",
-    )
     var modifier = this
     if (scaleTo != 1f) {
+        val scaleProgress = remember(source) { Animatable(1f) }
+        LaunchedEffect(source, reduced, scaleTo) {
+            source.interactions.filter { it is PressInteraction }.collectLatest { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        if (reduced) scaleProgress.snapTo(scaleTo)
+                        else scaleProgress.animateTo(scaleTo, TingYuMotion.MiuixPressDownSpring)
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        if (reduced) scaleProgress.snapTo(1f)
+                        else scaleProgress.animateTo(1f, TingYuMotion.MiuixPressUpSpring)
+                    }
+                }
+            }
+        }
         modifier = modifier.graphicsLayer {
-            val scale = 1f + (scaleTo - 1f) * progress
-            scaleX = scale
-            scaleY = scale
+            scaleX = scaleProgress.value
+            scaleY = scaleProgress.value
         }
     }
     if (tint.isSpecified) {
@@ -101,10 +110,10 @@ internal fun Modifier.chromePressed(
     return modifier
 }
 
-/** 行级控件的常用组合：圆角 tint，无缩放。shape 由调用方按行高决定。 */
+/** 行级控件的常用组合：极轻缩放，无 tint。shape 由调用方按行高决定。 */
 @Composable
 internal fun Modifier.chromeRowPressed(source: InteractionSource, corner: androidx.compose.ui.unit.Dp = 14.dp): Modifier =
-    chromePressed(source, RoundedCornerShape(corner), pagePressTint())
+    chromePressed(source, RoundedCornerShape(corner), scaleTo = .995f)
 
 /** 小尺寸控件（图标、底栏入口）：只做轻微缩放，不叠色。 */
 @Composable
@@ -130,14 +139,14 @@ internal fun Modifier.chromeClickable(
     enabled: Boolean = true,
     role: androidx.compose.ui.semantics.Role? = null,
     corner: androidx.compose.ui.unit.Dp = 14.dp,
-    scaleTo: Float = 1f,
+    scaleTo: Float = .995f,
     tint: Color? = null,
     onClick: () -> Unit,
 ): Modifier {
     val source = androidx.compose.runtime.remember { MutableInteractionSource() }
     val origin = LocalMotionOrigin.current
     val bounds = androidx.compose.runtime.remember { MotionOrigin() }
-    val resolvedTint = tint ?: if (scaleTo != 1f) Color.Unspecified else pagePressTint()
+    val resolvedTint = tint ?: Color.Unspecified
     return onGloballyPositioned { bounds.bounds = it.boundsInRoot() }.chromePressed(source, RoundedCornerShape(corner), resolvedTint, scaleTo)
         .clickable(
             interactionSource = source,

@@ -235,6 +235,7 @@ public final class NavigationTiming {
                 .put("gitCommit",BuildConfig.BUILD_ID.substring(BuildConfig.BUILD_ID.lastIndexOf('@')+1).replace("-dirty","")))
             .put("recording",recording && SystemClock.elapsedRealtime() < sessionEnd)
             .put("performance",pageSnapshot).put("device",deviceState())
+            .put("smartStage",io.github.huleixin.tingyu.stagepro.StageProRuntime.diagnosticsSnapshot())
             .put("javaHeapUsedBytes",Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())
             .put("gcCount",Build.VERSION.SDK_INT >= 23 ? android.os.Debug.getRuntimeStat("art.gc.gc-count") : JSONObject.NULL)
             .put("frames",frameSnapshot)

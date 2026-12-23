@@ -348,6 +348,7 @@ public final class RearHostHooks {
         private WeakReference<Activity> launcher = new WeakReference<>(null);
         private RearHostView host;
         private RearNativeCardOwner card;
+        private boolean attaching;
         private String assistantEvidence="";
         private IBinder lifeline;
         private boolean resumed;
@@ -376,7 +377,13 @@ public final class RearHostHooks {
             this.context = RearHostContext.resolve(application);
             log("context ready type=" + context.getClass().getName());
             this.process = processName;
-            RearMamlProbe.changed=v->{if(!lease.isEmpty())main.post(()->{if(!lease.isEmpty())attach("maml-event");});};
+            // MAML 回调就在 UI 线程：同步挂载，别先 post 一帧让原生卡片画出来（Folia 也是同步 addView）。
+            // 布局回调（isInLayout）里不能 addView，退回下一轮消息。
+            RearMamlProbe.changed=v->{
+                if(lease.isEmpty())return;
+                if(!(v!=null&&v.isInLayout())&&Looper.myLooper()==main.getLooper())runAttach("maml-event");
+                else main.post(()->{if(!lease.isEmpty())runAttach("maml-event");});
+            };
             RearMamlProbe.paused=(v,value)->{if(card!=null&&card.container==v&&host!=null)host.resumed(!value);};
             RearSystemCardBinding.changed=()->mediaChanged(null);
             RearAssistantMusic.changed=()->mediaChanged(null);
@@ -557,6 +564,15 @@ public final class RearHostHooks {
         }
 
         // ------------------------------------------------------------ attach / launch
+
+        /** 防重入：addView 会触发 layout/visibility 回调，可能再次回调到这里。 */
+        private void runAttach(String why) {
+            if (attaching) return;
+            attaching = true;
+            try { attach(why); }
+            catch (Throwable error) { lastFailure = "attach failed: " + error.getClass().getSimpleName(); }
+            finally { attaching = false; }
+        }
 
         private int attach(String why) {
             if(lease.isEmpty())return FAILED;

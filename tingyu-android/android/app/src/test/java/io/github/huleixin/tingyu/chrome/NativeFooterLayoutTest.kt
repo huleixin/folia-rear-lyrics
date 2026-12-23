@@ -5,6 +5,59 @@ import org.junit.Test
 
 // android/app/src/test/java/io/github/huleixin/tingyu/chrome/NativeFooterLayoutTest.kt
 class NativeFooterLayoutTest {
+    @Test fun browsingSheetsKeepTheSameFooterTargetsAsTheirPage() {
+        for (route in listOf("home", "search", "collection")) {
+            for (width in listOf(393f, 1000f)) {
+                for (id in listOf("nav", "mini")) {
+                    val detail = route == "collection"
+                    val base = NativeFooterLayout.targetVisible(id, route, detail = detail, width = width)
+                    val blocked = NativeFooterLayout.webOverlayBlocksFooter(route, webOverlay = true, webSheetOverlay = true)
+                    assertEquals(base, NativeFooterLayout.targetVisible(id, route, detail = detail, width = width, webOverlay = blocked))
+                }
+            }
+        }
+        assertTrue(NativeFooterLayout.webOverlayBlocksFooter("home", webOverlay = true, webSheetOverlay = false))
+        assertTrue(NativeFooterLayout.webOverlayBlocksFooter("stage", webOverlay = true, webSheetOverlay = true))
+    }
+
+    @Test fun playerHandoffCannotKeepAnEmptySettingsPlayerBandAlive() {
+        for (phase in FooterPresencePhase.entries) {
+            assertFalse(NativeFooterLayout.handoffPending(false, phase))
+        }
+        assertTrue(NativeFooterLayout.handoffPending(true, FooterPresencePhase.HIDDEN))
+        assertTrue(NativeFooterLayout.handoffPending(true, FooterPresencePhase.MOVING))
+        assertFalse(NativeFooterLayout.handoffPending(true, FooterPresencePhase.SETTLED))
+    }
+
+    @Test fun playerCollapseHandoffReleasesBeforeSettingsNavOnlyLayout() {
+        var held = true
+        val homeTarget = NativeFooterLayout.targetVisible("mini", "home")
+        assertTrue(NativeFooterLayout.handoffPending(homeTarget, FooterPresencePhase.MOVING))
+        held = held && NativeFooterLayout.handoffPending(homeTarget, FooterPresencePhase.SETTLED)
+        assertFalse(held)
+        // Settings must collapse the same dock to navigation + safe inset, with no mini slot.
+        val miniTarget = NativeFooterLayout.targetVisible("mini", "settings", settingsRoot = true)
+        val navTarget = NativeFooterLayout.targetVisible("nav", "settings", settingsRoot = true)
+        assertFalse(miniTarget)
+        assertTrue(navTarget)
+        for (phase in FooterPresencePhase.entries) {
+            assertFalse(NativeFooterLayout.handoffPending(miniTarget, phase))
+        }
+        val dock = GuiyuDockLayout.panelRect(393f, 852f, 24f, if (miniTarget) 1f else 0f, if (navTarget) 1f else 0f)
+        assertEquals(GuiyuDockLayout.CollapsedHeightDp + 24f, dock.height, .001f)
+        assertEquals(852f, dock.top + dock.height, .001f)
+        assertEquals(dock.height + 12f, nativePageBottomClearance(0f, 852f, listOf(dock.top), 12f), .001f)
+    }
+
+    @Test fun fullStageUnmountsLiveAndRetainedMiniOutsideMotionHandoffs() {
+        assertFalse(NativeFooterLayout.miniMountAllowed("stage", true, false, false, false))
+        assertTrue(NativeFooterLayout.miniMountAllowed("stage", true, false, true, false))
+        assertFalse(NativeFooterLayout.miniMountAllowed("stage", true, true, false, false))
+        assertTrue(NativeFooterLayout.miniMountAllowed("stage", true, true, false, true))
+        assertTrue(NativeFooterLayout.miniMountAllowed("stage", false, false, false, false))
+        assertTrue(NativeFooterLayout.miniMountAllowed("home", false, false, false, false))
+    }
+
     @Test fun verticalRailDoesNotConsumeThePageBottomViewport(){
         val tops=listOf("nav","mini").filter{NativeFooterLayout.bottomBar(it,1280f)}.map{NativeFooterLayout.rect(it,1280f,854f,24f,0f,false).top}
         assertEquals(88f,nativePageBottomClearance(0f,854f,tops,12f),.1f)
@@ -95,6 +148,28 @@ class NativeFooterLayoutTest {
         assertEquals(220,NativeFooterLayout.SettingsDepthExitMs)
         assertEquals(14f,NativeFooterLayout.SettingsDepthOffsetDp,0f)
     }
+
+    @Test fun settingsFooterAndSelectionStayWithOutgoingPageUntilItsTargetIsPresented(){
+        val outgoing = NativeFooterLayout.pendingSettingsTab("home:recommend", "settings", true)
+        assertEquals(0,outgoing)
+        assertTrue(NativeFooterLayout.targetVisible("nav","home",settingsRoot=true))
+        assertTrue(NativeFooterLayout.targetVisible("mini","home",settingsRoot=true))
+        assertFalse(NativeFooterLayout.targetVisible("nav","settings",settingsRoot=false))
+        assertEquals(0,NativeFooterLayout.navSelection("home","home",0,0))
+
+        val incoming = NativeFooterLayout.pendingSettingsTab("settings:index", "settings", true)
+        assertEquals(null,incoming)
+        assertTrue(NativeFooterLayout.targetVisible("nav","settings",settingsRoot=true))
+        assertFalse(NativeFooterLayout.targetVisible("mini","settings",settingsRoot=true))
+        assertEquals(3,NativeFooterLayout.navSelection("settings","home",3,0))
+
+        val returning = NativeFooterLayout.pendingSettingsTab("settings:index", "home", false)
+        assertEquals(3,returning)
+        assertEquals(2,NativeFooterLayout.pendingSettingsTab("search:qq","settings",true))
+        assertEquals(1,NativeFooterLayout.pendingSettingsTab("library:local","settings",true))
+        assertEquals(2,NativeFooterLayout.pendingSettingsTab("search:qq","settings",true))
+        assertEquals(null,NativeFooterLayout.pendingSettingsTab("settings:document:audio","home",false))
+    }
     @Test fun stageGeometryIsIndependentOfHiddenHtmlAnimationPoses(){
         val stage=NativeFooterLayout.rect("stage",393f,852f,30f,22f,false)
         // 紧凑一体胶囊：96dp 高（原 136dp），左右 10dp 与迷你播放器同一条安全边距。
@@ -116,12 +191,12 @@ class NativeFooterLayoutTest {
     @Test fun returningWithoutChangingSongRestoresTheHomeNavigationAndMiniPosition(){
         val home=NativeFooterLayout.rect("mini",393f,852f,30f,22f,false)
         val detail=NativeFooterLayout.rect("mini",393f,852f,30f,22f,true)
-        assertEquals(60f,detail.top-home.top,0f)
+        assertEquals(59.5f,detail.top-home.top,0f)
         assertFalse(NativeFooterLayout.visible("nav","collection",true,393f))
         assertTrue(NativeFooterLayout.visible("nav","home",false,393f))
         assertFalse(NativeFooterLayout.visible("mini","stage",false,393f))
         assertEquals(home,NativeFooterLayout.rect("mini",393f,852f,30f,22f,false))
-        assertEquals(22f+8f,852f-detail.top-detail.height,0f)
+        assertEquals(22f,852f-detail.top-detail.height,0f)
     }
     @Test fun tabletPlaylistKeepsItsNavigationRail(){
         assertTrue(NativeFooterLayout.visible("nav","collection",true,1000f))
@@ -210,5 +285,58 @@ class NativeFooterLayoutTest {
         assertEquals(0, NativeFooterLayout.navSelection("home", footer.route, primaryTab, 0))
         primaryTab = NativeFooterLayout.nextPrimaryTab("home", 1, primaryTab)
         assertEquals(1, NativeFooterLayout.navSelection("home", footer.route, primaryTab, 1))
+    }
+
+    @Test fun islandUsesOneAnchorForBothStatesAndAvoidsSystemBars() {
+        for (bottom in listOf(0f, 20f, 24f, 44f, 48f)) {
+            fun rect(id:String, detail:Boolean=false) = chromeFooterRect(id,375f,817f,24f,bottom,3.25f,detail=detail)
+            val nav = rect("nav")
+            val mini = rect("mini")
+            val detail = rect("mini",true)
+            assertEquals(325f,nav.width,0f)
+            assertEquals(25f,nav.left,0f)
+            assertEquals(53.5f,nav.height,0f)
+            assertEquals(46f,mini.height,0f)
+            assertEquals(nav.left,mini.left,0f)
+            assertEquals(nav.width,mini.width,0f)
+            assertEquals(if(bottom>=44f) bottom+8f else 22f,817f-nav.top-nav.height,0f)
+            assertEquals(nav.top+nav.height,detail.top+detail.height,0f)
+            assertEquals(6f,nav.top-mini.top-mini.height,0f)
+            fun clearance(tops:List<Float>)=nativePageBottomClearance(0f,817f,tops,12f)
+            assertEquals(52f,clearance(listOf(nav.top,mini.top))-clearance(listOf(nav.top)),0f)
+        }
+        assertEquals(56f,chromeFooterRect("nav",780f,390f,0f,0f,2f,sideInsetDp=48f).left,0f)
+    }
+
+    @Test fun pendingMiniKeepsOnlyTheVisibleSourceNavPaintedAndNeverEnablesNavigation() {
+        for (route in listOf("home", "collection", "search")) {
+            val source = NativeFooterRoute(route)
+            assertFalse(NativeFooterLayout.targetVisible("nav", route, pendingStageEntry = true))
+            assertTrue(NativeFooterLayout.holdMiniSourceNav(true, "minimal", source, 360f))
+            assertFalse(NativeFooterLayout.holdMiniSourceNav(true, "stage", source, 360f))
+            assertFalse(NativeFooterLayout.holdMiniSourceNav(false, "minimal", source, 360f))
+        }
+        for (detail in listOf(NativeFooterRoute("collection", detail = true),
+            NativeFooterRoute("collection", artist = true))) {
+            assertFalse(NativeFooterLayout.holdMiniSourceNav(true, "minimal", detail, 360f))
+        }
+    }
+
+    @Test fun islandRequiresAnAcceptedTrackNotAPlaybackClock() {
+        for (key in listOf("", "local:1", "local:1", "online:qq:2", "stage:3", " ")) {
+            val eligible = NativeFooterLayout.islandMiniEligible(true,key)
+            assertEquals(key.isNotBlank(),eligible)
+            assertTrue(NativeFooterLayout.islandMiniEligible(false,key))
+            assertFalse(eligible && NativeFooterLayout.targetVisible("mini","settings"))
+        }
+    }
+
+    @Test fun onlySettingsRootTabFollowsPageFade() {
+        for (key in listOf("home","library","search")) {
+            assertTrue(NativeFooterLayout.settingsTab(key,"settings:index"))
+            assertTrue(NativeFooterLayout.settingsTab("settings:index",key))
+        }
+        for (key in listOf("stage","collection:playlist:a","settings:appearance","settings:index"))
+            assertFalse(NativeFooterLayout.settingsTab("settings:index",key))
     }
 }

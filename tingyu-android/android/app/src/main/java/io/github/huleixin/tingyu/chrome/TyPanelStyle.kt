@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -18,6 +20,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/TyPanelStyle.kt
 //
@@ -56,47 +60,77 @@ internal data class TyPanelTheme(
             return from(InterfacePalette(light, style))
         }
         internal fun from(p: InterfacePalette): TyPanelTheme {
-            return TyPanelTheme(p.panelSurface,p.panelCard,p.panelInk,p.panelMuted,p.panelAccent,
-                p.panelLine,if(p.light) .28f else .55f,p.panelDanger,p.toggleKnob)
+            return TyPanelTheme(p.sheet,p.surface,p.ink,p.muted,p.ordinary.link,
+                p.controlDivider,if(p.light) .28f else .55f,p.ordinary.error.ink,p.toggleKnob)
         }
+    }
+}
+
+/** Opaque surfaces for player chrome; artwork tint is sampled when the menu opens. */
+@Composable
+internal fun playerPanelTheme(backdrop: Color? = null): TyPanelTheme {
+    val current = LocalInterfacePalette.current
+    return remember(current, backdrop) {
+        val light = backdrop?.let { it.luminance() > .38f } ?: current.light
+        val p = if (light == current.light) current else InterfacePalette(light, current.style)
+        val theme = TyPanelTheme.from(p)
+        val tone = backdrop ?: p.backgrounds.firstOrNull() ?: p.surface
+        val surface = lerp(theme.surface.copy(alpha = 1f), tone.copy(alpha = 1f), if (backdrop == null) .32f else .16f)
+        fun legible(color: Color, ratio: Float): Color {
+            val bg = surface.luminance()
+            fun contrast(c: Color): Float {
+                val l = c.luminance()
+                return (maxOf(l, bg) + .05f) / (minOf(l, bg) + .05f)
+            }
+            if (contrast(color) >= ratio) return color.copy(alpha = 1f)
+            val anchor = if (contrast(Color.Black) > contrast(Color.White)) Color.Black else Color.White
+            return (1..10).asSequence().map { lerp(color.copy(alpha = 1f), anchor, it / 10f) }
+                .firstOrNull { contrast(it) >= ratio } ?: anchor
+        }
+        theme.copy(surface = surface, text = legible(theme.text, 4.5f), muted = legible(theme.muted, 4.5f), accent = legible(theme.accent, 4.5f))
     }
 }
 
 /** 面板尺寸常量（dp）。进出场、圆角、行高全部收在这里，页面不再各写一份。 */
 internal object TyPanelDims {
     /** 底部面板顶圆角：22dp（原 MinimalToolsSheets）。 */
-    const val TopRadius = 22f
+    val TopRadius = InterfaceDesign.SheetRadius.toFloat()
     /** 居中对话框圆角：20dp。 */
-    const val DialogRadius = 20f
+    val DialogRadius = InterfaceDesign.DialogRadius.toFloat()
     /** 操作行最小高度：48dp（触摸目标下限）。 */
-    const val ActionRowMinHeight = 48f
+    val ActionRowMinHeight = InterfaceDesign.ActionRow.toFloat()
     /** 面板左右内边距。 */
-    const val HorizontalPadding = 20f
+    val HorizontalPadding = InterfaceDesign.SheetInset.toFloat()
     /** 面板底部安全留白（无手势条时的呼吸位）。 */
-    const val BottomPadding = 22f
+    val BottomPadding = InterfaceDesign.SheetBottom.toFloat()
     /** 默认最大高度占屏比；长列表页由调用方提高。 */
     const val DefaultHeightFraction = 0.86f
 }
 
 /**
- * 统一底部面板进出场：原 260ms 上滑在 Liquid Motion 中改为柔和弹簧，
- * 保留 200ms 渐入和下滑 + 渐隐 200/140ms 的既有收起节奏。
- * 与极简队列/工具页同一节奏 —— 这是"Liquid Glass 之下统一动效"的唯一一份实现。
+ * 统一底部面板进出场（2026-12-12 Miuix 对标）：
+ * 进入/收起走 Miuix Glass bottom sheet 的 .90 / .38s 弹簧；
+ * 遮罩 300ms 渐显、250ms 渐隐。几何位移仍用听屿原有 0.6/0.55 屏高，保留视觉设计。
+ * Source: compose-miuix-ui/miuix @ 5acd6ec, miuix-ui/.../layout/SheetMotion.kt.
  */
 internal object TyPanelMotion {
     val Enter: EnterTransition = slideInVertically(
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio=TingYuMotion.PanelDamping,stiffness=TingYuMotion.PanelStiffness),
+        animationSpec = TingYuMotion.MiuixSheetSlideOffsetSpring,
         initialOffsetY = { (it * 0.6f).toInt() },
-    ) + fadeIn(tween(200, easing = TingYuMotion.SheetIn))
+    ) + fadeIn(tween(TingYuMotion.MediumMs, easing = TingYuMotion.SheetIn))
 
     val Exit: ExitTransition = slideOutVertically(
-        animationSpec = tween(220, easing = TingYuMotion.StageExit),
+        animationSpec = TingYuMotion.MiuixSheetSlideOffsetSpring,
         targetOffsetY = { (it * 0.55f).toInt() },
-    ) + fadeOut(tween(140, easing = TingYuMotion.StageExit))
+    ) + fadeOut(tween(TingYuMotion.ShortMs, easing = TingYuMotion.StageExit))
 
-    /** 遮罩只渐显渐隐，不吃滑移 —— 遮罩跟着面板一起滑会像"整屏在动"。 */
-    val ScrimEnter: EnterTransition = fadeIn(tween(260, easing = TingYuMotion.SheetIn))
-    val ScrimExit: ExitTransition = fadeOut(tween(200, easing = TingYuMotion.StageExit))
+    /** 遮罩只渐显渐隐；数值取自 Miuix SheetMotion 的 Glass 预设。 */
+    val ScrimEnter: EnterTransition = fadeIn(
+        tween(TingYuMotion.MiuixSheetScrimInMs, easing = TingYuMotion.MiuixDecelerate),
+    )
+    val ScrimExit: ExitTransition = fadeOut(
+        tween(TingYuMotion.MiuixSheetScrimOutMs, easing = TingYuMotion.MiuixAccelerate),
+    )
 }
 
 /**

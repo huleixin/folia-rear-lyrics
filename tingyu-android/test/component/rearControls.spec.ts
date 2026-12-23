@@ -75,6 +75,8 @@ for (const mode of ['machi', 'nebbia', 'hanabi'] as const) {
         await expect(progress).toBeHidden();
         enabled = true; revision++;
         await expect(progress).toBeVisible();
+        await expect(progress).toHaveCSS('opacity', '0');
+        await page.mouse.click(260, 70);
         await expect(progress).toHaveCSS('opacity', '1');
         expect(errors).toEqual([]);
     });

@@ -16,19 +16,13 @@ import io.github.huleixin.tingyu.lx.LxLimits;
 final class LxAudioProxy {
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
         .dns(LxEgress.dns)
+        .eventListenerFactory(call -> LxEgress.events("audio-resource"))
         .proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build();
 
     static boolean isPublicAddress(InetAddress address) {
-        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-            || address.isSiteLocalAddress() || address.isMulticastAddress()) return false;
-        byte[] b = address.getAddress();
-        if (b.length == 16) return (b[0] & 0xfe) != 0xfc;
-        int first = b[0] & 255, second = b[1] & 255;
-        return first != 0 && first < 224 && !(first == 100 && second >= 64 && second <= 127)
-            && !(first == 198 && (second == 18 || second == 19))
-            && !(first == 192 && second == 0);
+        return LxEgress.isPublicAddress(address);
     }
 
     static HttpUrl validate(String value) throws IOException {

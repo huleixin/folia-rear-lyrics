@@ -9,6 +9,7 @@ import {
     HEX_CARD_MIN_SCALE_DEFAULT,
 } from '../../../utils/hexCardFalloff';
 import { useGridViewSettingsStore } from '../../../stores/useGridViewSettingsStore';
+import SafeRangeInput from '../../shared/SafeRangeInput';
 
 // src/components/modal/settings/GridViewSettingsSection.tsx
 // Look of the folia card grid: full-bleed covers plus the two floors of the distance falloff.
@@ -85,17 +86,18 @@ const GridViewSettingsSection: React.FC<GridViewSettingsSectionProps> = ({
                     {Math.round(value * 100)}%
                 </span>
             </div>
-            <input
-                type="range"
+            <SafeRangeInput
                 min={bounds.min}
                 max={bounds.max}
                 step={0.01}
                 value={value}
-                onChange={event => onChange(Number(event.currentTarget.value))}
+                valueText={`${Math.round(value * 100)}%`}
+                onValueChange={onChange}
                 className="w-full accent-current"
                 style={{ accentColor: theme?.accentColor }}
                 aria-label={label}
-             data-settings-layout="column"/>
+                data-settings-layout="column"
+            />
         </div>
     );
 

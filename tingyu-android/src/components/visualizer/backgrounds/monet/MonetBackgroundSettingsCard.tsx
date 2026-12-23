@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import FastColorPicker from '../../../shared/FastColorPicker';
 import { ImagePlus, Trash2 } from 'lucide-react';
 import {
@@ -8,10 +8,15 @@ import {
     type MonetBackgroundSource,
     type MonetBackgroundTuning,
     type MonetBackgroundWashColorMode,
+    type MonetImageFraming,
+    type MonetImageOrientation,
     type Theme,
 } from '../../../../types';
 import { colorWithAlpha } from '../../colorMix';
 import BackgroundToggleRow from '../BackgroundToggleRow';
+import { NATIVE_FIRST } from '../../../../services/nativePages';
+import { MonetCustomImageLayer } from './MonetBackgroundLayer';
+import { DEFAULT_MONET_IMAGE_FRAMING, monetImageOrientation, normalizeMonetImageFramings } from './monetImageFraming';
 
 // src/components/visualizer/backgrounds/monet/MonetBackgroundSettingsCard.tsx
 // Background settings for the shell-level Monet image layer.
@@ -22,6 +27,7 @@ interface PresetOption<T> {
 }
 
 interface MonetBackgroundSettingsCardProps {
+    customFramingEnabled?: boolean;
     t: (key: string) => string;
     isDaylight: boolean;
     theme: Theme;
@@ -156,6 +162,7 @@ const normalizeHexInput = (value: string) => {
 };
 
 export const MonetBackgroundSettingsCard: React.FC<MonetBackgroundSettingsCardProps> = ({
+    customFramingEnabled,
     t,
     isDaylight,
     theme,
@@ -172,6 +179,22 @@ export const MonetBackgroundSettingsCard: React.FC<MonetBackgroundSettingsCardPr
 }) => {
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const [feedback, setFeedback] = useState<string | null>(null);
+    const previewHost = useRef<HTMLDivElement>(null);
+    const readWindow = () => ({ width: window.innerWidth, height: window.innerHeight });
+    const [viewport, setViewport] = useState(readWindow);
+    const [editOrientation, setEditOrientation] = useState<MonetImageOrientation | null>(null);
+    useEffect(() => {
+        if (!customFramingEnabled) return;
+        const resize = () => setViewport(readWindow());
+        window.addEventListener('resize', resize);
+        return () => window.removeEventListener('resize', resize);
+    }, [customFramingEnabled]);
+    const orientation = editOrientation ?? monetImageOrientation(viewport);
+    const longAspect = Math.max(viewport.width, viewport.height, 1) / Math.max(1, Math.min(viewport.width, viewport.height));
+    const previewAspect = orientation === 'landscape' ? longAspect : 1 / longAspect;
+    const framings = normalizeMonetImageFramings(tuning.customImageFraming);
+    const framing = framings[orientation];
+    const updateFraming = (next: MonetImageFraming) => onTuningChange?.({ customImageFraming: { ...framings, [orientation]: next } });
     const resolvedTuning = {
         backgroundSource: tuning.backgroundSource ?? DEFAULT_MONET_BACKGROUND_TUNING.backgroundSource,
         backgroundLayout: tuning.backgroundLayout ?? DEFAULT_MONET_BACKGROUND_TUNING.backgroundLayout,
@@ -204,6 +227,7 @@ export const MonetBackgroundSettingsCard: React.FC<MonetBackgroundSettingsCardPr
         { value: 'theme', label: t('options.monetBackgroundWashTheme') },
         { value: 'custom', label: t('options.monetBackgroundWashCustom') },
     ]), [t]);
+    const customImageActive = customFramingEnabled && monetBackgroundImage && resolvedTuning.backgroundSource === 'uploaded-global';
 
     const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(event.target.files ?? []);
@@ -290,6 +314,41 @@ export const MonetBackgroundSettingsCard: React.FC<MonetBackgroundSettingsCardPr
                         onChange={(event) => void handleFileChange(event)}
                      data-settings-layout="column"/>
                 </div>
+                {customImageActive && (
+                    <div className="space-y-3" data-settings-style='{"gap":12}' data-settings-layout="column">
+                        <PresetGroup label={t('options.monetImageOrientation')} theme={theme} isDaylight={isDaylight}
+                            value={orientation} onChange={setEditOrientation} options={[
+                                { value: 'portrait', label: t('options.monetImagePortrait') },
+                                { value: 'landscape', label: t('options.monetImageLandscape') },
+                            ]} />
+                        <div ref={previewHost} data-native-live={NATIVE_FIRST ? 'true' : undefined} data-preview-drag="true"
+                            className="relative grid h-40 place-items-center overflow-hidden rounded-xl"
+                            style={{ containerType: 'size' }} data-settings-layout="card">
+                            <div className="relative overflow-hidden rounded-xl" style={{
+                                width: `min(100%, calc(100cqh * ${previewAspect}))`, aspectRatio: previewAspect,
+                            }}>
+                                <MonetCustomImageLayer key={monetBackgroundImage.url} image={monetBackgroundImage} theme={theme}
+                                    tuning={tuning} staticMode framing={framing} onFramingChange={updateFraming} previewHost={previewHost} />
+                            </div>
+                        </div>
+                        <p className="text-xs" style={{ color: theme.secondaryColor }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
+                            {t('options.monetImageDrag')}
+                        </p>
+                        <PresetGroup<MonetImageFraming['fit']> label={t('options.monetImageFit')} theme={theme} isDaylight={isDaylight}
+                            value={framing.fit} onChange={fit => updateFraming({ ...framing, fit })} options={[
+                                { value: 'contain', label: t('options.monetImageContain') },
+                                { value: 'cover', label: t('options.monetImageCover') },
+                            ]} />
+                        <SliderControl label={t('options.monetImageZoom')} valueLabel={`${Math.round(framing.zoom * 100)}%`}
+                            min={100} max={200} step={1} value={Math.round(framing.zoom * 100)}
+                            onChange={zoom => updateFraming({ ...framing, zoom: zoom / 100 })} rangeInputClass={rangeInputClass}
+                            onSliderPointerDown={onSliderPointerDown} onSliderCommit={onSliderCommit} />
+                        <button type="button" className="text-sm font-medium" style={{ color: theme.accentColor }}
+                            onClick={() => updateFraming(DEFAULT_MONET_IMAGE_FRAMING)} data-settings-layout="row">
+                            {t('options.monetImageReset')}
+                        </button>
+                    </div>
+                )}
             </div>
 
             {/* Section 2: Layout & Position */}
@@ -306,7 +365,7 @@ export const MonetBackgroundSettingsCard: React.FC<MonetBackgroundSettingsCardPr
                     theme={theme}
                 />
 
-                {resolvedTuning.backgroundLayout === 'half-pane-gradient' && (
+                {resolvedTuning.backgroundLayout === 'half-pane-gradient' && !customImageActive && (
                     <SliderControl
                         label={t('options.monetHalfPaneOffsetX')}
                         valueLabel={`${Math.round(resolvedTuning.backgroundHalfPaneOffsetX)}%`}

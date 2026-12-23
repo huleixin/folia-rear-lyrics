@@ -1,0 +1,5 @@
+import type {StageContext} from './stageContext';
+export interface PixelEngineOptions {scenes:number;acts:number;speed:number;motion:number;fox:number;size:number;translation:number;sparks:number;scan:number;contrast:number;interval:number;magic:number;detail:number;camera:number;depth:number}
+export interface PixelSong {trackKey:string;title:string;artist:string;album:string;lyricOffsetMs:number;durationMs:number;lines:ReadonlyArray<{timeMs:number;durationMs:number;text:string;translation:string;words:ReadonlyArray<{text:string;startMs:number;endMs:number;spaceBefore:boolean}>;keywordRanges:ReadonlyArray<{startOffset:number;endOffset:number;color:string;priority:number}>}>}
+export function projectPixelSong(context:StageContext,album:string|null|undefined,colors:ReadonlyArray<{word:string;color:string}>,staticIndex?:number):PixelSong;
+export function pixelOptionsFor(settings:Readonly<PixelEngineOptions&{transparentBackground:boolean}>,context:StageContext):PixelEngineOptions&{transparent:boolean};

@@ -125,6 +125,9 @@ const buildSoftFocusCover = (coverUrl: string): Promise<string | null> => new Pr
 // composite, and each tile appears as it lands - THAT is the grid/raster flicker, and it is why big
 // covers flicker while small ones never do. A 384px source uploads in a single tile: no flicker, any
 // cover size. The offscreen decode of the full-res image to build this never touches the screen.
+import { getRearQuality } from '../../../../utils/stagePowerPolicy';
+import { subscribeStageQuality, rearBackgroundScale } from '../../../../utils/stageQualityRuntime';
+import { useSyncExternalStore } from 'react';
 const COVER_BLUR_SOURCE_MAX = 384;
 const buildDownscaledCover = (coverUrl: string, maxSize: number): Promise<string | null> => new Promise((resolve) => {
     if (typeof document === 'undefined') {
@@ -200,6 +203,8 @@ const FluidBackground: React.FC<FluidBackgroundProps> = memo(({ coverUrl, theme 
     // tiny single-tile texture, never a large tiled one. A new cover is stacked once its small source is
     // built; the layer still decode-gates before fading in (belt-and-suspenders, instant on a tiny image),
     // and once the top layer has faded in the ones beneath it are pruned. iOS keeps its own soft-focus path.
+    const sourceSize = useSyncExternalStore(subscribeStageQuality, () => getRearQuality() === 'max' ? 0 :
+        Math.round(COVER_BLUR_SOURCE_MAX * rearBackgroundScale('background')), () => COVER_BLUR_SOURCE_MAX);
     const coverKeyRef = useRef(0);
     const [coverLayers, setCoverLayers] = useState<Array<{ url: string; sourceCover: string; key: number }>>([]);
     const [readyCoverKeys, setReadyCoverKeys] = useState<Set<number>>(() => new Set());
@@ -207,19 +212,20 @@ const FluidBackground: React.FC<FluidBackgroundProps> = memo(({ coverUrl, theme 
         if (isIOSSafari) return undefined;
         if (!coverUrl) { setCoverLayers([]); return undefined; }
         let cancelled = false;
-        void buildDownscaledCover(coverUrl, COVER_BLUR_SOURCE_MAX).then((smallUrl) => {
+        void (sourceSize ? buildDownscaledCover(coverUrl, sourceSize) : Promise.resolve(coverUrl)).then((smallUrl) => {
             if (cancelled) return;
             const src = smallUrl ?? coverUrl;
+            const identity = sourceSize + ":" + coverUrl;
             setCoverLayers((prev) => {
                 const top = prev[prev.length - 1];
-                if (top && top.sourceCover === coverUrl) return prev;
+                if (top && top.sourceCover === identity) return prev;
                 coverKeyRef.current += 1;
                 // Keep only the current top (to fade out beneath the newcomer) plus the newcomer.
-                return [...(top ? [top] : []), { url: src, sourceCover: coverUrl, key: coverKeyRef.current }];
+                return [...(top ? [top] : []), { url: src, sourceCover: identity, key: coverKeyRef.current }];
             });
         });
         return () => { cancelled = true; };
-    }, [coverUrl, isIOSSafari]);
+    }, [coverUrl, isIOSSafari, sourceSize]);
     const markCoverReady = useCallback((key: number) => {
         setReadyCoverKeys((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
     }, []);

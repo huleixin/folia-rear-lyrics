@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { type MotionValue } from 'framer-motion';
 import * as THREE from 'three';
+import type { StageMusicDrawing } from '../stageMusicSignal';
 import { type AudioBands, type DioramaGeometryMode } from '../../../types';
 import { DIORAMA_STEP_DISTANCE, hashSeed, seededUnit } from './cameraPath';
 import { type DioramaParticleClusterAnchor } from './dioramaGeometry';
@@ -40,6 +41,8 @@ import {
 // envelope - no custom compressor or beat analysis. All reads land on shader uniforms; React state never
 // participates frame-by-frame, and the camera is never read into the audio path.
 interface DioramaParticleFieldProps {
+    stageMusicDrawing?: StageMusicDrawing;
+    musicFrozen: boolean;
     mode: DioramaGeometryMode;
     clusters: DioramaParticleClusterAnchor[];
     corridorSpans: DioramaParticleCorridorSpan[];
@@ -167,6 +170,8 @@ const CLOUD_MAX_SWELL = MAX_WAVE * CLOUD_SWELL;
 const CORRIDOR_MAX_SWELL_REACH = MAX_WAVE * CORRIDOR_MAX_SWELL;
 
 export const DioramaParticleField: React.FC<DioramaParticleFieldProps> = ({
+    stageMusicDrawing,
+    musicFrozen,
     mode,
     clusters,
     corridorSpans,
@@ -322,13 +327,23 @@ export const DioramaParticleField: React.FC<DioramaParticleFieldProps> = ({
         // wave to displacement. The corridor keeps a floor plus a slow lift on sustained energy so its
         // walls still breathe with the track between hits, and the geometry-independent `gain` is the
         // slider - the whole of the slider's effect, in one multiply.
-        const amplitude = gain * (isCorridor
+        const music = stageMusicDrawing?.read(musicFrozen || gain <= .001);
+        // Preserve the authored wave and the disabled audio-level setting. Only animate the
+        // existing point lattice: the camera, lyric planes, geometry count and colours stay fixed.
+        const swellLift = music ? Math.min(.28, (.20 * music.low + .14 * music.transient) * music.budget) : 0;
+        // Let the authored particle clusters breathe from their own local anchors on a hit.
+        // The enclosed corridor can only swell slightly: never pump its walls around the camera.
+        const clusterLift = music
+            ? (isCorridor ? .014 : .13) * Math.min(1, (.7 * music.low + .68 * music.transient) * music.budget * Math.min(1, gain))
+            : 0;
+        const amplitude = gain * (1 + swellLift) * (isCorridor
             ? Math.min(CORRIDOR_MAX_SWELL, CORRIDOR_QUIET_SWELL + bass.sustained * 0.18 + mid.sustained * 0.08)
             : CLOUD_SWELL);
         const flow = isCorridor ? 1 : 0;
         const scatterDistance = isCorridor ? 6 : 1.4;
         // Bigger, sparser points on the tunnel wall (the reference's cylinder uses size 2 vs the box 1.1).
-        const sizeBase = isCorridor ? 0.072 : 0.05;
+        const sizeLift = music ? Math.min(.34, (.26 * music.high + .20 * music.transient) * music.budget * Math.min(1, gain)) : 0;
+        const sizeBase = (isCorridor ? 0.072 : 0.05) * (1 + sizeLift);
         // The corridor's swell rarely saturates, so pow(d,3) needs a bigger gain for a rolling region to
         // visibly thicken and brighten - that growth is the reference's real signature, not the travel.
         const sizeGain = isCorridor ? 0.34 : 0.3;
@@ -354,10 +369,13 @@ export const DioramaParticleField: React.FC<DioramaParticleFieldProps> = ({
             u.uScatter.value = scatterDistance;
             u.uSizeBase.value = sizeBase;
             u.uSizeGain.value = sizeGain;
-            u.uPulse.value = elasticPulse;
+            u.uPulse.value = elasticPulse * (1 + clusterLift);
             u.uSpectralCentroid.value = centroid;
             u.uViewportHeight.value = viewportHeight;
             lerpDioramaParticleMaterialColors(target, targetColors, colorAmount);
+        }
+        if (music && (swellLift > 0 || sizeLift > 0)) {
+            stageMusicDrawing?.applied('diorama', { pointRadius: sizeLift / .34, pointCloudSwell: swellLift / .28 });
         }
     });
 

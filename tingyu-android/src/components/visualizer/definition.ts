@@ -31,6 +31,7 @@ import {
 } from '../../types';
 import type { VisualizerTuningBundle } from './tuningRegistry';
 import type { VisualizerBackgroundConfig } from './backgrounds/definition';
+import type { StageMusicDrawing } from './stageMusicSignal';
 import type { RearRect } from '../../utils/rearCameraSafeArea';
 
 // src/components/visualizer/definition.ts
@@ -84,6 +85,11 @@ export interface VisualizerSharedProps {
     /** Panel-space reading box, also supplied by the rear profile's live preview. */
     rearSafeArea?: RearRect;
     visualizerTunings?: VisualizerTuningBundle;
+    /** Local Stage Pro updates are applied to the currently matched renderer without remount. */
+    stageProModulation?: Record<string, number>;
+    stageMusicDrawing?: StageMusicDrawing;
+    stageMusicEnabled?: boolean;
+    stageMusicLimited?: boolean;
     classicTuning?: ClassicTuning;
     cadenzaTuning?: CadenzaTuning;
     partitaTuning?: PartitaTuning;
@@ -114,6 +120,12 @@ export interface VisualizerSharedProps {
     onHanabiTuningChange?: (patch: Partial<HanabiTuning>) => void;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
+    /** Explicitly false for hidden/preparing copies and low-power rear surfaces. */
+    machiInteractive?: boolean;
+    /** The rear only writes back if its independent profile has a supported commit route. */
+    machiPersist?: boolean;
+    /** Short-lived trusted phone-to-rear request, never a saved orientation. */
+    machiCalibrationRequest?: number;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
     onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
 }
@@ -172,6 +184,8 @@ export interface VisualizerSettingsPanelProps {
     onHanabiTuningChange?: (patch: Partial<HanabiTuning>) => void;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
+    machiRearScene?: import('./machi/types').MachiSceneId | null;
+    onMachiRearRecalibrate?: () => void;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
     onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
     /** Mark slider drag start so onChange only updates draft. */

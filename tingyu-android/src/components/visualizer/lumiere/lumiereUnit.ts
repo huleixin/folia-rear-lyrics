@@ -27,6 +27,8 @@ export interface LumiereUnitOptions {
     /** 全局共享的光点纹理（createLightSprites），由运行时持有与销毁。 */
     sprites: LightSprites;
     audioAt?: (time: number) => LumiereAudioFrame;
+    musicAt?: () => Readonly<import('../stageMusicSignal').StageMusicFrame> | undefined;
+    musicApplied?: (fog: number, motes: number) => void;
     /** 统一覆盖排版（不给则按光位）。 */
     typography?: WindowTypography;
 }
@@ -80,6 +82,8 @@ export const createLumiereUnit = (pixi: PixiModule, options: LumiereUnitOptions)
             ? { start: paragraph.transitionOut.startTime, end: paragraph.transitionOut.endTime }
             : null,
         audioAt: options.audioAt,
+        musicAt: options.musicAt,
+        musicApplied: options.musicApplied,
         typography: options.typography,
         sections: paragraph.sections,
     });

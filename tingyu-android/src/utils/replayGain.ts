@@ -1,4 +1,5 @@
-import type { ReplayGainInfo, ReplayGainMode } from '../types';
+import type { LocalSong, ReplayGainInfo, ReplayGainMode, SongResult } from '../types';
+import { resolveNavidromePlaybackCarrier } from './appPlaybackGuards';
 
 // src/utils/replayGain.ts
 
@@ -19,6 +20,38 @@ export const toFiniteNumber = (value: unknown): number | undefined => {
 export const decibelsToLinearPeak = (decibels: unknown): number | undefined => {
     const value = toFiniteNumber(decibels);
     return value === undefined ? undefined : Math.pow(10, value / 20);
+};
+
+export const formatReplayGainDecibels = (decibels: number): string => {
+    const fixed = (Math.abs(decibels) < 0.005 ? 0 : decibels).toFixed(2);
+    return `${decibels > 0.005 ? '+' : ''}${fixed} dB`;
+};
+
+export const resolveSongReplayGainInfo = (
+    song: SongResult | null | undefined,
+    localSong?: Pick<LocalSong, 'replayGain' | 'replayGainTrackGain' | 'replayGainAlbumGain' | 'replayGainTrackPeak' | 'replayGainAlbumPeak'>,
+): ReplayGainInfo | undefined => {
+    if (!song && !localSong) return undefined;
+    const navidromeGain = resolveNavidromePlaybackCarrier(song)?.navidromeData.replayGain;
+    if (navidromeGain) return navidromeGain;
+    if (song && typeof song.replayGain === 'object' && song.replayGain) {
+        return song.replayGain;
+    }
+    const flat = (localSong ?? song) as {
+        replayGain?: number;
+        replayGainTrackGain?: number;
+        replayGainAlbumGain?: number;
+        replayGainTrackPeak?: number;
+        replayGainAlbumPeak?: number;
+    } | undefined;
+    const trackGain = toFiniteNumber(flat?.replayGainTrackGain) ?? toFiniteNumber(flat?.replayGain);
+    const albumGain = toFiniteNumber(flat?.replayGainAlbumGain);
+    const trackPeak = toFiniteNumber(flat?.replayGainTrackPeak);
+    const albumPeak = toFiniteNumber(flat?.replayGainAlbumPeak);
+    if (trackGain === undefined && albumGain === undefined && trackPeak === undefined && albumPeak === undefined) {
+        return undefined;
+    }
+    return { trackGain, albumGain, trackPeak, albumPeak };
 };
 
 // Selects the requested mode, applies album-to-track fallback, and prevents positive gain from clipping.

@@ -255,6 +255,29 @@ describe('localMusicService', () => {
     describe('local audio playback input', () => {
         afterEach(() => vi.restoreAllMocks());
 
+        it.each(['audio/mp4','audio/x-m4a','application/octet-stream',''])('passes an imported M4A file unchanged to browser compatibility, MIME %s',async mime=>{
+            const bytes=new Uint8Array([0,0,0,24,102,116,121,112,77,52,65,32,0,0,0,0]);
+            const file=new File([bytes],'Local.m4a',{type:mime});
+            const createUrl=vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:local-m4a');
+            expect(await getAudioFromFile(file)).toBe('blob:local-m4a');
+            expect(createUrl).toHaveBeenCalledWith(file);
+            // The original bytes and the supplied MIME survive; this does not assert the browser can decode ALAC.
+            expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+            expect(file.type).toBe(mime);
+        });
+
+        it('preserves the complete local M4A ref and streams original native bytes instead of browser transcoding',async()=>{
+            (window as any).Capacitor={Plugins:{FoliaNative:{localAudioServerPort:async()=>({port:45678})}}};
+            const fetcher=vi.fn(async()=>({ok:true,status:206}));vi.stubGlobal('fetch',fetcher);
+            const createUrl=vi.spyOn(URL,'createObjectURL');
+            const ref='content://media/external/audio/media/15';
+            const song=createSong({fileName:'Local.m4a',nativeAudioRef:ref,mimeType:'audio/mp4'});
+            const uri='http://127.0.0.1:45678/audio/'+encodeURIComponent(ref);
+            expect(await getAudioFromLocalSong(song)).toBe(uri);
+            expect(fetcher).toHaveBeenCalledWith(uri,{headers:{Range:'bytes=0-0'}});
+            expect(createUrl).not.toHaveBeenCalled();
+        });
+
         it.each(['accessible', 'persisted', 'stale'] as const)('repairs FLAC playback from a %s file handle', async route => {
             const source = flac([block(6, picture({ mime: '', image: jpeg }), true)]);
             const handle = new FakeFileHandle('Cover.flac', { content: source, type: 'audio/flac' });

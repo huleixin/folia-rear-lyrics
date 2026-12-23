@@ -12,6 +12,8 @@
 //  - 只记关键事件：同一 (module,event) 一秒一条，不逐帧、不逐进度；
 //  - 脱敏：只放行标量，敏感键直接丢弃。
 
+import {isWorkshopDiagnosticEvent,isWorkshopDiagnosticName,sanitizeWorkshopDiagnosticFields} from './workshopDiagnosticFields.mjs';
+
 export type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
 export type DiagnosticModule =
@@ -103,7 +105,14 @@ const safeStorage = {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return [];
             const parsed = JSON.parse(raw);
-            return Array.isArray(parsed) ? parsed.filter(isEvent).slice(-MAX_EVENTS) : [];
+            return Array.isArray(parsed) ? parsed.filter(isEvent).filter(event=>!isWorkshopDiagnosticName(event.e)||isWorkshopDiagnosticEvent(event.m,event.e)).slice(-MAX_EVENTS).map(event=>{
+                if(!isWorkshopDiagnosticEvent(event.m,event.e))return event;
+                // Sanitize legacy Workshop entries loaded from the pre-586 local ring as well.
+                const clean:DiagnosticEvent={t:event.t,m:event.m,l:['debug','info','warn','error','fatal'].includes(event.l)?event.l:'info',e:event.e};
+                if(typeof event.s==='string'&&/^[a-f0-9]{8}$/i.test(event.s))clean.s=event.s;
+                const safe=sanitizeWorkshopDiagnosticFields(event.m,event.e,event.f);if(Object.keys(safe).length)clean.f=safe;
+                return clean;
+            }) : [];
         } catch {
             return [];
         }
@@ -214,8 +223,12 @@ export const diagnosticEvent = (
 ): void => {
     try {
         if (!module || !name) return;
+        const workshop=isWorkshopDiagnosticEvent(module,name);
+        if(isWorkshopDiagnosticName(name)&&!workshop)return;
+        const workshopFields=workshop?sanitizeWorkshopDiagnosticFields(module,name,fields):undefined;
         if (level === 'debug' || level === 'info') {
-            const key = `${module}:${name}`;
+            // Settings preview and actual player are different hosts; never let one hide the other's phase transition.
+            const key = workshop?`${module}:${name}:${workshopFields?.host??'unknown'}:${workshopFields?.phase??workshopFields?.status??'unknown'}`:`${module}:${name}`;
             const now = Date.now();
             const last = lastAtByKey.get(key);
             if (last !== undefined && now - last < THROTTLE_MS) return;
@@ -228,10 +241,10 @@ export const diagnosticEvent = (
             l: level,
             e: clampText(name, 60),
         };
-        if (sessionId) event.s = sessionId;
-        if (ref) event.r = clampText(ref, 48);
-        const safe = sanitizeFields(fields);
-        if (safe) event.f = safe;
+        if (sessionId&&(!workshop||/^[a-f0-9]{8}$/i.test(sessionId))) event.s = sessionId;
+        if (ref&&!workshop) event.r = clampText(ref, 48);
+        const safe = workshop?workshopFields:sanitizeFields(fields);
+        if (safe&&Object.keys(safe).length) event.f = safe;
 
         events.push(event);
         if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);

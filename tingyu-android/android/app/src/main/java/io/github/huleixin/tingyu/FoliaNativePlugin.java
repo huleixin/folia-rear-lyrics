@@ -152,6 +152,23 @@ public class FoliaNativePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    // TV projection control is native/service-owned; WebView is only its visual config publisher.
+    @PluginMethod public void getTvCastState(PluginCall call) {
+        call.resolve(io.github.huleixin.tingyu.cast.TvCastController.stateJson());
+    }
+
+    @PluginMethod public void publishTvStageConfig(PluginCall call) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            boolean accepted = io.github.huleixin.tingyu.cast.TvStageRenderer.publishFromPhone(call.getData());
+            call.resolve(new JSObject().put("accepted", accepted));
+        });
+    }
+
+    public static void publishTvCastState(JSObject state) {
+        FoliaNativePlugin plugin = instance;
+        if (plugin != null) plugin.notifyListeners("tvCastStateChanged", state);
+    }
+
     public static void dispatchMediaAction(String action) {
         emitMediaAction(action);
     }
@@ -1126,6 +1143,26 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     /** Compose actions do not carry browser user activation; open SAF directly. */
+    // Clipboard access requires a visible user gesture, even from the application bridge.
+    @PluginMethod
+    public void pasteLxSource(PluginCall call) {
+        getActivity().runOnUiThread(() -> new android.app.AlertDialog.Builder(getActivity())
+            .setTitle("粘贴音源脚本")
+            .setMessage("仅在确认后读取剪贴板中的文本。请确认内容来自可信来源。")
+            .setOnCancelListener(d -> call.resolve(new JSObject().put("cancelled", true)))
+            .setNegativeButton("取消", (d, w) -> call.resolve(new JSObject().put("cancelled", true)))
+            .setPositiveButton("粘贴", (d, w) -> {
+                try {
+                    android.content.ClipboardManager cm = getContext().getSystemService(android.content.ClipboardManager.class);
+                    android.content.ClipData clip = cm.getPrimaryClip();
+                    CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+                    if (text == null || text.length() == 0) { call.reject("请粘贴 LX 脚本文本"); return; }
+                    if (text.length() > NativeTextDocument.MAX_BYTES) { call.reject("音源脚本不能超过 5 MiB"); return; }
+                    call.resolve(new JSObject().put("text", text.toString()));
+                } catch (RuntimeException e) { call.reject("请粘贴可读取的纯文本"); }
+            }).show());
+    }
+
     @PluginMethod
     public void pickLxSourceFile(PluginCall call) {
         if (isSourcePickerOpen) { call.reject("文件选择器已打开"); return; }
@@ -1150,11 +1187,12 @@ public class FoliaNativePlugin extends Plugin {
             if ((name == null || name.trim().isEmpty()) && uri.getLastPathSegment() != null) {
                 name = uri.getLastPathSegment();
             }
-            if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".js")) {
-                throw new IOException("请选择 .js 音源文件");
-            }
             try (InputStream input = getContext().getContentResolver().openInputStream(uri)) {
-                return new JSObject().put("name", name).put("text", NativeTextDocument.read(input));
+                if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                    byte[] data = NativeTextDocument.readBytes(input);
+                    return new JSObject().put("name", name).put("archive", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+                }
+                return new JSObject().put("name", name == null ? "source" : name).put("text", NativeTextDocument.read(input));
             }
         });
         new Thread(() -> {
@@ -1381,7 +1419,7 @@ public class FoliaNativePlugin extends Plugin {
         try {
             if (localAudioServer == null) localAudioServer = LocalAudioServer.shared(getContext());
             String localUrl = Boolean.TRUE.equals(call.getBoolean("lxSource", false))
-                ? localAudioServer.registerLxAudio(url) : localAudioServer.registerRemoteAudio(url);
+                ? localAudioServer.registerLxAudio(url,call.getString("lxTask","")) : localAudioServer.registerRemoteAudio(url);
             JSObject result = new JSObject();
             result.put("url", localUrl);
             call.resolve(result);

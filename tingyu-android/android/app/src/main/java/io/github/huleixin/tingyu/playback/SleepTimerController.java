@@ -61,7 +61,9 @@ public final class SleepTimerController {
     public void compatibilityDestroyed(android.webkit.WebView web){
         if(compatible==null||!compatible.owns(web))return;
         CompatibleAudioFocus.get(context).release();
-        io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(compatible.lease);output.detach(compatible);compatible=null;
+        io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(compatible.lease);
+        io.github.huleixin.tingyu.stagepro.StageProRuntime.compatibleStopped(compatible.lease);
+        output.detach(compatible);compatible=null;
         if(state.active||pausePending){reason="output-disconnected";persist();publish();}
     }
     public JSObject compatibility(android.webkit.WebView web,JSObject message){
@@ -82,7 +84,9 @@ public final class SleepTimerController {
             if(!message.optBoolean("paused"))throw new IllegalStateException("Compatible output not paused");
             CompatibleAudioFocus.get(context).release();
             BackgroundPlaybackDiagnostics.noteTransport("compatible-bridge", "release");
-            io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(lease);compatible.barrier(false);output.detach(compatible);compatible=null;return new JSObject().put("accepted",true);
+            io.github.huleixin.tingyu.RearNativeTrack.releaseCompatible(lease);
+            if(compatible.owns(web))io.github.huleixin.tingyu.stagepro.StageProRuntime.compatibleStopped(lease);
+            compatible.barrier(false);output.detach(compatible);compatible=null;return new JSObject().put("accepted",true);
         }
         long revision=message.optLong("revision");
         if(revision<compatible.revision)return new JSObject().put("accepted",false);
@@ -91,6 +95,10 @@ public final class SleepTimerController {
         compatible.lastBridgeUpdateAt = SystemClock.elapsedRealtime();
         io.github.huleixin.tingyu.RearNativeTrack.compatible(lease,compatible.songKey,message.optString("playbackAttempt"));
         io.github.huleixin.tingyu.RearNativeTrack.onCompatibleClock(lease,compatible.songKey,message.optString("playbackAttempt"),message);
+        // Stage Pro follows the accepted compatibility lease for clear diagnostics, never browser PCM.
+        if(compatible.owns(web)&&!NativeAudioEngine.isActive()&&!compatible.songKey.isEmpty())
+            io.github.huleixin.tingyu.stagepro.StageProRuntime.compatibleTrack(context,compatible.songKey,
+                io.github.huleixin.tingyu.RearNativeTrack.epoch(),lease,null,compatible.playing);
         if("resume".equals(action))pauseAttempts=0;
         check();applyBarrier();
         boolean blocked=pausePending;

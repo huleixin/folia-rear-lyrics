@@ -52,13 +52,17 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
         subtitleUpcomingLyricsBlur,
         background,
         sonnetTuning = DEFAULT_SONNET_TUNING,
+        stageProModulation,
     } = props;
     const transparentBackground = background?.transparent ?? false;
     const { t } = useTranslation();
     // Mod-driven per-frame multipliers (K3Panel etc.). Read once per render; the
     // runtime hot-swaps them via setModulation so the Pixi context is never rebuilt.
     // Keys are the Folium tunables declared in ./entry.tsx.
-    const modulation = useFoliumTunings('sonnet');
+    const modTunings = useFoliumTunings('sonnet');
+    const modulation = useMemo(() => stageProModulation ? { ...modTunings, ...stageProModulation } : modTunings, [modTunings, stageProModulation]);
+    const modulationRef = useRef(modulation);
+    modulationRef.current = modulation;
     const hostRef = useRef<HTMLDivElement>(null);
     const subtitleRef = useRef<HTMLDivElement>(null);
     const subtitleSpace = useRearSubtitleSpace(subtitleRef, showText, height => runtimeRef.current?.setSubtitleSpace(height));
@@ -66,6 +70,8 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
     subtitleSpaceRef.current = subtitleSpace;
     const pausedRef = useRef(paused);
     pausedRef.current = paused;
+    const stageMusicRef = useRef(props.stageMusicDrawing);
+    stageMusicRef.current = props.stageMusicDrawing;
     const sonnetTuningRef = useRef(sonnetTuning);
     sonnetTuningRef.current = sonnetTuning;
     const latestSongMetadataRef = useRef<SonnetSongMetadata>({
@@ -155,6 +161,7 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
                 theme: song.theme,
                 tuning: sonnetTuningRef.current,
                 currentTime,
+                readStageMusic: () => stageMusicRef.current,
                 audioPower,
                 audioBands,
                 lyricsFontScale,
@@ -165,12 +172,13 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
                 songArtist: metadata.artist,
                 songAlbum: metadata.album,
                 signal,
-                modulation,
+                modulation: modulationRef.current,
             });
             runtime.setSubtitleSpace(subtitleSpaceRef.current);
             runtime.setSongMetadata(latestSongMetadataRef.current);
             // The tuning may have moved on while Pixi was importing or initializing.
             runtime.setTuning(sonnetTuningRef.current);
+            runtime.setModulation(modulationRef.current);
             // The pause state may have changed while Pixi was importing or initializing.
             runtime.setPaused(pausedRef.current);
             return runtime;

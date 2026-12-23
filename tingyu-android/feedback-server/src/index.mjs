@@ -133,6 +133,11 @@ import {
 } from './communityGroups.mjs';
 import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
 import { tracedEnvironment } from './trace.mjs';
+import { routeStageWorkshopQa, stageWorkshopQaConfigured } from './stage-workshop-route.mjs';
+import { routeStageWorkshopStable } from './stage-workshop-stable.mjs';
+import { verified as workshopVerified } from './security.mjs';
+import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
+const workshopQaDeps = { identity, rate, ipKey, signed, verified:workshopVerified, authenticateProDevice, formatProEntitlementSnapshot };
 
 // feedback-server/src/index.mjs: unified Tingyu Developer Console + public feedback & signed update policy endpoints.
 const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://cnb.cool; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -148,6 +153,8 @@ async function route(req, env, trace, ctx) {
   if (p === '/health') return json({ ok: true });
   if (!env.FEEDBACK_READ_TOKEN || !env.FEEDBACK_ADMIN_TOKEN) return json({ error: 'service_not_configured' }, 503);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
+  if (p.startsWith('/api/stage-workshop/test/')) return routeStageWorkshopQa(req,env,workshopQaDeps);
+  if (p.startsWith('/api/stage-workshop/stable/')) return routeStageWorkshopStable(req, env);
 
   // Public user feedback & signed update policy endpoints (zero impact from admin auth)
   if (p === '/api/feedback/challenge' && req.method === 'GET') return challenge(req, env);
@@ -293,6 +300,13 @@ async function route(req, env, trace, ctx) {
       return json({ error: 'prepare_role_restricted' }, 403);
     }
 
+    if (p.startsWith('/api/admin/stage-workshop/stable/')) return routeStageWorkshopStable(req, env);
+    if (p.startsWith('/api/admin/stage-workshop/test/')) {
+      if (role !== 'admin') return json({error:'admin_required'},403);
+      if (req.headers.get('X-Tingyu-Product') !== 'android') return json({error:'product_mismatch'},403);
+      return routeStageWorkshopQa(req,env,workshopQaDeps);
+    }
+
     // The unified management read layer reuses existing authentication and does not grant
     // any new product scope. Explicit product=all/drive is available only to the console owner.
     const unified = /^\/api\/admin\/unified\/(overview|trends|feedback|diagnostics|issues|announcements|entitlements|releases|release-ops)$/.exec(p);
@@ -310,6 +324,7 @@ async function route(req, env, trace, ctx) {
         role,
         driveAccess: await hasDriveAccess(req,env),
         remotePublishReady: Boolean(env.UPDATE_SIGNING_PRIVATE_KEY_JWK && env.RELEASE_PUBLISH_SECRET),
+        ...(role === 'admin' && stageWorkshopQaConfigured(env) ? {stageWorkshopQaEnabled:true} : {}),
       });
     }
     if (p === '/api/admin/pairings' && req.method === 'POST') {

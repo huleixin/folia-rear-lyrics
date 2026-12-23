@@ -1,8 +1,9 @@
+import type { StageSceneReadiness } from '../StageSceneHandoff';
+import type { StageMusicDrawing } from '../stageMusicSignal';
 import { getStageAntialias } from '../../../utils/stageQualityRuntime';
 import { bindVisualizerTickerRate } from '../../../utils/visualizerFrameChannel';
 import { resolveStageRenderRatio } from '../../../utils/stageRenderBudget';
-import { resolveVisualizerDimension } from '../../../utils/visualizerSurface';
-import { getVisualizerSurface } from '../../../utils/visualizerSurface';
+import { getVisualizerSurface, resolveVisualizerDimension } from '../../../utils/visualizerSurface';
 // Copyright (c) 2026 chthollyphile
 import type { MotionValue } from 'framer-motion';
 import type { Container } from 'pixi.js';
@@ -53,6 +54,9 @@ export interface HanabiRuntimeOptions {
     paused: boolean;
     metadata: HanabiCreditsMetadata;
     signal?: AbortSignal;
+    themeIcons?: Promise<void>;
+    mark?: StageSceneReadiness['mark'];
+    stageMusicDrawing?: StageMusicDrawing;
 }
 
 /** 场景要重建时等多久（滑块拖动、窗口拖拽缩放时不每帧重建）。 */
@@ -64,6 +68,25 @@ const MAX_RESOLUTION = 2;
 /** 夜空不透明度到这里以上，配色按深色底算（纸白字、亮色描边）。 */
 const DARK_SKY = 0.5;
 const NIGHT_BACKGROUND = '#0b0d24';
+
+const hanabiCancelled = () => new DOMException('Hanabi runtime creation was cancelled', 'AbortError');
+
+// When a pending artwork module becomes irrelevant, release the renderer now rather
+// than retaining its WebGL context until a stalled download completes.
+async function waitForThemeIcons(icons?: Promise<void>, signal?: AbortSignal) {
+    if (signal?.aborted) throw hanabiCancelled();
+    if (!icons) return;
+    if (!signal) return icons;
+    let onAbort: () => void = () => {};
+    try {
+        await Promise.race([icons, new Promise<never>((_, reject) => {
+            onAbort = () => reject(hanabiCancelled());
+            signal.addEventListener('abort', onAbort, { once: true });
+        })]);
+    } finally {
+        signal.removeEventListener('abort', onAbort);
+    }
+}
 
 const resolveRenderResolution = (devicePixelRatio: number) => resolveStageRenderRatio(devicePixelRatio, MAX_RESOLUTION, 'hanabi');
 
@@ -123,52 +146,64 @@ export class HanabiPixiRuntime {
 
     static async create(options: HanabiRuntimeOptions) {
         const pixi = await loadPixi();
+        if (options.signal?.aborted) throw hanabiCancelled();
+        options.mark?.('pixi-module');
         const contextOptions = {
             // 画布透明：夜空不透明度小于 1 时 folia 的共享背景要透出来。
             backgroundAlpha: 0,
             antialias: getStageAntialias('hanabi', false),
             powerPreference: 'high-performance',
         } as const;
-        const context = await makePixiContext(pixi, contextOptions, options.signal);
+        const context = await makePixiContext(pixi, contextOptions, options.signal,
+            () => options.mark?.('webgl-context-created'));
+        if (context.context) options.mark?.('webgl-context');
+        const ensureLive = () => {
+            if (options.signal?.aborted) throw hanabiCancelled();
+        };
         const app = new pixi.Application();
         const width = getVisualizerSurface()?.paintWidth ?? resolveVisualizerDimension(options.host.clientWidth, MIN_WIDTH);
         const height = resolveVisualizerDimension(options.host.clientHeight, MIN_HEIGHT);
         const resolution = resolveRenderResolution(window.devicePixelRatio);
-        await app.init({
-            width,
-            height,
-            ...contextOptions,
-            ...context,
-            autoDensity: true,
-            resolution,
-            autoStart: false,
-            sharedTicker: false,
-            preference: 'webgl',
-        });
-        if (app.renderer.type !== pixi.RendererType.WEBGL) {
-            app.destroy({ removeView: true });
-            throw new Error('Hanabi requires WebGL');
-        }
-        const runtime = new HanabiPixiRuntime(pixi, options, app);
-        runtime.renderResolution = resolution;
-        runtime.sky = new HanabiSkyLayer(pixi);
-        runtime.sceneLayer = new pixi.Container();
-        // 交叉渐变时两个段落场景叠放，按段落顺序排。
-        runtime.sceneLayer.sortableChildren = true;
-        runtime.overlayLayer = new pixi.Container();
-        runtime.credits = new HanabiCreditsLayer(pixi);
-        app.stage.addChild(runtime.sky.view, runtime.sceneLayer, runtime.credits.holder, runtime.overlayLayer);
+        let runtime: HanabiPixiRuntime | undefined;
+        try {
+            ensureLive();
+            await app.init({
+                width,
+                height,
+                ...contextOptions,
+                ...context,
+                autoDensity: true,
+                resolution,
+                autoStart: false,
+                sharedTicker: false,
+                preference: 'webgl',
+            });
+            options.mark?.('runtime-init');
+            await waitForThemeIcons(options.themeIcons, options.signal);
+            ensureLive();
+            if (app.renderer.type !== pixi.RendererType.WEBGL) throw new Error('Hanabi requires WebGL');
+            runtime = new HanabiPixiRuntime(pixi, options, app);
+            runtime.renderResolution = resolution;
+            runtime.sky = new HanabiSkyLayer(pixi);
+            runtime.sceneLayer = new pixi.Container();
+            // 交叉渐变时两个段落场景叠放，按段落顺序排。
+            runtime.sceneLayer.sortableChildren = true;
+            runtime.overlayLayer = new pixi.Container();
+            runtime.credits = new HanabiCreditsLayer(pixi);
+            app.stage.addChild(runtime.sky.view, runtime.sceneLayer, runtime.credits.holder, runtime.overlayLayer);
 
-        if (options.signal?.aborted) {
-            runtime.destroy();
-            throw new DOMException('Hanabi runtime creation was cancelled', 'AbortError');
+            ensureLive();
+            await runtime.install();
+            ensureLive();
+            return runtime;
+        } catch (error) {
+            // A rejected install never returns a runtime to the React owner. This layer is
+            // responsible for releasing partially built scene caches, textures and its context.
+            if (runtime) runtime.destroy();
+            else if (app.renderer) app.destroy({ removeView: true }, { children: true });
+            else context.context?.getExtension('WEBGL_lose_context')?.loseContext();
+            throw error;
         }
-        await runtime.install();
-        if (options.signal?.aborted) {
-            runtime.destroy();
-            throw new DOMException('Hanabi runtime creation was cancelled', 'AbortError');
-        }
-        return runtime;
     }
 
     /** 第一帧分几步做（同绘光）：建上下文后另起一个任务建第一个场景并链接着色器，之后画布才放上页面。 */
@@ -177,7 +212,9 @@ export class HanabiPixiRuntime {
         if (this.options.signal?.aborted) return;
         this.resizeToHost(true);
         this.renderFrame();
+        this.options.mark?.('layout');
         await linkPixiPrograms(this.pixi, this.app.renderer, this.app.stage, 'Hanabi', this.options.signal);
+        this.options.mark?.('shader-link');
         if (this.options.signal?.aborted) return;
         this.options.host.appendChild(this.app.canvas);
         this.app.canvas.style.cssText = 'width:100%;height:100%;display:block';
@@ -189,6 +226,7 @@ export class HanabiPixiRuntime {
         });
         this.resizeObserver.observe(this.options.host);
         this.app.renderer.render(this.app.stage);
+        this.options.mark?.('first-draw');
         if (!this.options.paused) this.app.start();
     }
 
@@ -357,6 +395,12 @@ export class HanabiPixiRuntime {
         const beats = this.readBeatSource();
         this.applyBeatPulse();
         this.applyScreenBloom(time);
+        const drawing = this.options.stageMusicDrawing;
+        const music = drawing?.read(tuning.textOnly || tuning.sparkAmount <= 0 || creditsFrame.active
+            || this.options.paused || this.options.staticMode || this.songSwap.active);
+        const radius = music ? 1 + (.25 * music.low + .23 * music.transient) * music.budget : 1;
+        const tail = music ? 1 + (.30 * music.high + .15 * music.mid) * music.budget : 1;
+        let paintedBursts = 0;
 
         const lyricAlpha = creditsFrame.active ? creditsFrame.lyricAlpha : 1;
         const lyricBlur = creditsFrame.active ? creditsFrame.lyricBlur : 0;
@@ -367,7 +411,7 @@ export class HanabiPixiRuntime {
             const alpha = (layer?.alpha ?? 0) * lyricAlpha;
             entry.holder.visible = alpha > 0.002;
             if (!entry.holder.visible || !layer) return;
-            entry.scene.update(time, beats);
+            paintedBursts += entry.scene.update(time, beats, radius, tail);
             applyHanabiLayerFrame(this.pixi, entry, {
                 alpha,
                 scale: layer.scale,
@@ -379,6 +423,9 @@ export class HanabiPixiRuntime {
             const bounds = entry.scene.constrainCurrentLine(time);
             if (import.meta.env.DEV && bounds) this.app.canvas.dataset.rearCurrentBounds = JSON.stringify(bounds);
         });
+        if (paintedBursts > 0 && music && (radius !== 1 || tail !== 1)) {
+            drawing!.applied('hanabi', { burstRadius: radius, sparkTail: tail });
+        }
         this.credits.update(time, creditsFrame, this.width, this.height);
     };
 

@@ -44,6 +44,8 @@ public class RearNativeCardPolicyTest {
         assertFalse(RearNativeCardPolicy.mayPrepare(own,false,1,1,904,572));
         assertFalse(RearNativeCardPolicy.mayPrepare(own,true,0,0,904,572));
         assertFalse(RearNativeCardPolicy.mayPrepare(own,true,2,1,904,572));
-        assertFalse(RearNativeCardPolicy.mayPrepare(own,true,1,1,0,572));
+        // 预挂不要求尺寸：卡片刚 attach 时还是 0x0，必须先盖住原生控件；可见挂载仍要求量过尺寸。
+        assertTrue(RearNativeCardPolicy.mayPrepare(own,true,1,1,0,572));
+        assertFalse(RearNativeCardPolicy.mayMount(own,true,true,1,1,0,572));
     }
 }

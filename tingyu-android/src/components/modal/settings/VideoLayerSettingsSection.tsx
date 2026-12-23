@@ -11,6 +11,7 @@ import {
 } from '../../../stores/useVideoLayerSettingsStore';
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { VideoLayerFileTooLargeError } from '../../../services/videoLayerFile';
+import SafeRangeInput from '../../shared/SafeRangeInput';
 
 // src/components/modal/settings/VideoLayerSettingsSection.tsx
 // Settings for the built-in video layer behind the lyrics. Reads the store directly, the way
@@ -184,17 +185,18 @@ const VideoLayerSettingsSection: React.FC<VideoLayerSettingsSectionProps> = ({
                             {Math.round(settings.opacity * 100)}%
                         </span>
                     </div>
-                    <input
-                        type="range"
+                    <SafeRangeInput
                         min={VIDEO_LAYER_OPACITY_BOUNDS.min}
                         max={VIDEO_LAYER_OPACITY_BOUNDS.max}
                         step={0.05}
                         value={settings.opacity}
-                        onChange={event => actions.setOpacity(Number(event.currentTarget.value))}
+                        valueText={`${Math.round(settings.opacity * 100)}%`}
+                        onValueChange={actions.setOpacity}
                         className="w-full accent-current"
                         style={{ accentColor: theme?.accentColor }}
                         aria-label={t('options.videoLayerOpacity')}
-                     data-settings-layout="column"/>
+                        data-settings-layout="column"
+                    />
                 </div>
 
                 <div className="space-y-2" data-settings-style='{"gap":8}' data-settings-layout="column">

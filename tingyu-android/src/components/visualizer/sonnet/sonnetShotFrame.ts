@@ -30,6 +30,7 @@ export interface SonnetShotFrameContext {
     audioPower?: MotionValue<number>;
     /** Mod multiplier lookup; 1 when the key is absent. */
     mod: (key: string) => number;
+    music?: Readonly<import('../stageMusicSignal').StageMusicFrame>;
 }
 
 /** Reads a mod modulation key, falling back to 1 so the frame is unchanged when absent. */
@@ -73,7 +74,7 @@ export const updateSonnetShot = (
     width: number,
     height: number,
     shakeIntensity: number,
-    { tuning, theme, audioBands, audioPower: audioPowerValue, mod }: SonnetShotFrameContext,
+    { tuning, theme, audioBands, audioPower: audioPowerValue, mod, music }: SonnetShotFrameContext,
 ) => {
     const progress = resolveShotProgress(view.shot, time);
     const motion = tuning.typographyMotion * resolveSonnetAnimationScale(theme) * mod('motionScale');
@@ -170,9 +171,12 @@ export const updateSonnetShot = (
         view.mgParticleLayer.position.set(particleParallaxX, particleParallaxY);
         
         // Continuous independent rotation based on shot time
-        view.mgParticleLayer.rotation = (time - view.shot.startTime) * 0.05 * mod('mgSwimScale');
+        const pulse = music ? music.mix * music.budget : 0;
+        view.mgParticleLayer.rotation = (time - view.shot.startTime) * 0.05 * mod('mgSwimScale')
+            + (music ? pulse * .085 * music.mid : 0);
         // Slower scale response creates depth illusion
-        view.mgParticleLayer.scale.set(1 + (cameraFrame.scale - 1) * 0.3);
+        view.mgParticleLayer.scale.set((1 + (cameraFrame.scale - 1) * 0.3)
+            * (music ? 1 + pulse * (.12 * music.low + .065 * music.transient) : 1));
     }
     
     if (view.mgFixedGeoLayer) {

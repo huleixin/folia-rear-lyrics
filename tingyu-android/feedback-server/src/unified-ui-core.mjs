@@ -1,5 +1,5 @@
 // The two product services remain independent. This controller owns only browser presentation.
-export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, renderActivationOps, driveRenderer, renderOverview, renderCharts, renderVersionBars, renderServiceStatus}) {
+export function createUnifiedController({session, navigate, message, renderSupport, renderManagement, renderActivationOps, driveRenderer, renderOverview, renderCharts, renderVersionBars, renderServiceStatus, renderStageWorkshop}) {
   const get = id => document.getElementById(id);
   const titles = {android:'听屿 Android', drive:'听屿 Drive', all:'全部产品'};
   const uniqueAndroid = new Set(['community','ai','security','settings']);
@@ -8,6 +8,8 @@ export function createUnifiedController({session, navigate, message, renderSuppo
   const support = new Set(['feedback','logs','issues']);
   const dashboard = new Set(['overview','operations','analytics','health']);
   const knownViews=new Set([...dashboard,...support,...management,...uniqueAndroid,'activationOps','grants']);
+  const stageWorkshopEnabled=session.role==='admin'&&session.stageWorkshopQaEnabled===true&&typeof renderStageWorkshop==='function';
+  if(stageWorkshopEnabled)knownViews.add('stageWorkshop');
   let product = 'all', route = null, controller = null, activeRoot = null, explicitDashboardRefresh = false;
   const access = Boolean(session.driveAccess);
   try {
@@ -35,13 +37,16 @@ export function createUnifiedController({session, navigate, message, renderSuppo
       b.disabled = !access;
     }
     get('console-product').setAttribute('aria-label','管理产品：'+titles[product]);
+    const workshopNav=document.querySelector('[data-view="stageWorkshop"]');
+    if(workshopNav)workshopNav.hidden=!stageWorkshopEnabled||product==='drive';
   }
   function updateScope(next) {
     if (!access || !titles[next] || next === product) return;
     product = next;
     try { sessionStorage.setItem('ty_console_product', product); } catch {}
     setSelection();
-    navigate(route?.returnView || route?.view || 'overview');
+    const dest=route?.returnView || route?.view || 'overview';
+    navigate(dest==='stageWorkshop'&&product==='drive'?'overview':dest);
   }
   for (const b of document.querySelectorAll('[data-console-product]')) {
     b.onclick = () => updateScope(b.dataset.consoleProduct);
@@ -77,7 +82,8 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     const target = access && (scoped==='android'||scoped==='drive') ? scoped : null;
     const selected=target||product;
     let mode='unified';
-    if(support.has(view)||dashboard.has(view))mode='unified';
+    if(view==='stageWorkshop')mode='unified';
+    else if(support.has(view)||dashboard.has(view))mode='unified';
     else if(uniqueAndroid.has(view))mode=selected==='drive'?'unified':'legacy';
     else if(combinedBusiness.has(view))mode=selected==='all'?'mixed':selected==='android'?'legacy':'drive-scoped';
     else if(view==='devices'||view==='grants')mode=selected==='android'?'unified':'drive-scoped';
@@ -397,7 +403,10 @@ export function createUnifiedController({session, navigate, message, renderSuppo
     activeRoot=root;
     const ctx={root,view:active.view,product:active.target||product,signal,api:initApi(signal),openScoped,role:session.role,force};
     try{
-      if(active.view==='activationOps' && access && (product==='drive'||product==='all')){await renderActivationOps(ctx);}
+      if(active.view==='stageWorkshop'){
+        if(!stageWorkshopEnabled||ctx.product==='drive'){el('p','舞台资源仅供已授权的 Android 隔离测试管理员使用。',root,'muted');return;}
+        await renderStageWorkshop({root,signal,message});
+      }else if(active.view==='activationOps' && access && (product==='drive'||product==='all')){await renderActivationOps(ctx);}
       else if(active.mode==='drive-scoped'||active.mode==='mixed'){
         if(!driveView[active.view]){scopedEntries(ctx);return;}
         root.classList.add('drive-embedded');
@@ -415,7 +424,7 @@ export function createUnifiedController({session, navigate, message, renderSuppo
   return {plan,mount,restoreHistory,refresh:()=>{
     explicitDashboardRefresh=route?.mode==='unified'&&dashboard.has(route.view);
     navigate(route?.view||'overview',{scoped:route?.target,returnView:route?.returnView,force:true});
-  },scope:()=>product};
+  },scope:()=>product,canStageWorkshop:()=>stageWorkshopEnabled&&product!=='drive'};
 }
 
 export const unifiedConsoleStyle = `

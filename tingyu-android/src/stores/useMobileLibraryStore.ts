@@ -4,6 +4,9 @@ import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
 // src/stores/useMobileLibraryStore.ts
 const HISTORY_KEY = 'folia_mobile_recent_tracks_v1';
+const persistHistory = (tracks: SongResult[]) => {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(tracks)); } catch { /* Keep session history. */ }
+};
 let nextCollectionPlayToken = 0;
 export const MOBILE_HISTORY_LIMIT = 24;
 
@@ -67,6 +70,7 @@ type MobileLibraryState = {
     setLocalMusicOpen: (open: boolean) => void;
     recentTracks: SongResult[];
     remember: (song: SongResult) => void;
+    removeRecent: (song: SongResult) => void;
 };
 export const useMobileLibraryStore = create<MobileLibraryState>((set, get) => ({
     pendingCollectionPlay: null,
@@ -91,10 +95,14 @@ export const useMobileLibraryStore = create<MobileLibraryState>((set, get) => ({
         if (song.sourceRef && song.sourceRef.kind !== 'online') return;
         const recentTracks = prependMobileHistory(previous, song);
         set({ recentTracks });
-        try {
-            localStorage.setItem(HISTORY_KEY, JSON.stringify(recentTracks));
-        } catch {
-            /* Session history still works. */
-        }
+        persistHistory(recentTracks);
+    },
+    removeRecent: (song) => {
+        const previous = get().recentTracks;
+        const key = getPlaybackSongKey(song);
+        const recentTracks = previous.filter(item => getPlaybackSongKey(item) !== key);
+        if (previous.length === recentTracks.length) return;
+        set({ recentTracks });
+        persistHistory(recentTracks);
     },
 }));

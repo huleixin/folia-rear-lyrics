@@ -8,3 +8,7 @@
     transition: background-color 180ms ease, border-color 180ms ease;
 }
 .mobile-library.ml-footer[data-footer-motion='true'] > nav[aria-hidden='true'] { pointer-events: none; }
+/* Keep the bridge node mounted through recovery. The Android fallback has no empty hit area. */
+@media (max-width: 839px) {
+    [data-folia-android='true'] .mobile-library.ml-footer > .ml-mini[data-empty='true'] { display: none; }
+}

@@ -1,0 +1,46 @@
+package io.github.huleixin.tingyu
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34])
+class WorkshopRearAutomationTest {
+    private val ids=listOf("ext:cloudy.huanjing","ext:zilux.pixel-journey","ext:folium.moonfall","ext:wjk.sweet-lyrics")
+    private fun policy(default:Boolean?)=JSONObject().put("enabled",true).apply{if(default!=null)put("workshopDefaultAll",default)}
+    private fun snapshot()=JSONObject().put("configured",true).put("supportedTargets",JSONArray(listOf("front","rear")))
+        .put("installed",JSONArray(ids.map{JSONObject().put("available",true).put("manifest",JSONObject()
+            .put("id",it).put("targets",JSONArray(listOf("front","rear"))))}))
+    @Test fun legacyCustomPoolNeverEnlargesEvenIfItsContentsMatchAllBuiltins(){
+        assertTrue(WorkshopRearAutomation.candidates(policy(null),snapshot()).isEmpty())
+        assertTrue(WorkshopRearAutomation.candidates(policy(false),snapshot()).isEmpty())
+        assertEquals(ids,WorkshopRearAutomation.candidates(policy(true),snapshot()))
+    }
+    @Test fun onlyInstalledCurrentTargetAndAvailableParticipate(){
+        val s=snapshot()
+        val a=s.getJSONArray("installed")
+        a.getJSONObject(0).put("available",false)
+        a.getJSONObject(1).getJSONObject("manifest").put("targets",JSONArray(listOf("front")))
+        assertEquals(ids.drop(2),WorkshopRearAutomation.candidates(policy(true),s))
+        s.put("supportedTargets",JSONArray(listOf("front")))
+        assertTrue(WorkshopRearAutomation.candidates(policy(true),s).isEmpty())
+        assertTrue(WorkshopRearAutomation.candidates(policy(true),snapshot().put("configured",false)).isEmpty())
+    }
+    @Test fun canonicalAvailabilityUsesRearOnlyAndFailsClosedWhenMissing(){
+        val s=snapshot();val rows=s.getJSONArray("installed")
+        fun status(front:Boolean,rear:Boolean)=JSONObject().put("front",JSONObject().put("canUse",front)).put("rear",JSONObject().put("canUse",rear))
+        // Canonical target verdict takes precedence over global compatibility from another target.
+        rows.getJSONObject(0).put("available",false).put("availability",status(false,true))
+        rows.getJSONObject(1).put("available",true).put("availability",status(true,false))
+        rows.getJSONObject(2).put("available",true).put("availability",JSONObject().put("front",JSONObject().put("canUse",true)))
+        rows.getJSONObject(3).put("available",true).put("availability",JSONObject.NULL)
+        assertEquals(listOf(ids[0]),WorkshopRearAutomation.candidates(policy(true),s))
+        s.put("supportedTargets",JSONArray(listOf("front")))
+        assertTrue(WorkshopRearAutomation.candidates(policy(true),s).isEmpty())
+    }
+}

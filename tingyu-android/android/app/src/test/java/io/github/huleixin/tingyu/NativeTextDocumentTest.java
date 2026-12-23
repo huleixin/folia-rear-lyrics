@@ -15,7 +15,7 @@ public class NativeTextDocumentTest {
     @Test public void acceptsExactLimitButRejectsLargerDocuments() throws Exception {
         assertEquals(NativeTextDocument.MAX_BYTES, NativeTextDocument.read(new ByteArrayInputStream(new byte[NativeTextDocument.MAX_BYTES])).length());
         try { NativeTextDocument.read(new ByteArrayInputStream(new byte[NativeTextDocument.MAX_BYTES+1])); fail("must reject oversize"); }
-        catch(IOException expected) { assertTrue(expected.getMessage().contains("1 MB")); }
+        catch(IOException expected) { assertTrue(expected.getMessage().contains("5 MiB")); }
     }
     @Test(expected=IOException.class) public void reportsUnreadableDocument() throws Exception { NativeTextDocument.read(null); }
 }

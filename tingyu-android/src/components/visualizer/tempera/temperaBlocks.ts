@@ -10,9 +10,8 @@ import {
 
 // src/components/visualizer/tempera/temperaBlocks.ts
 // Screentone MG layer per shot: owns enter/exit motion state and delegates all geometry to
-// temperaCompositions. Timings are fractions of the shot's own duration, so the graphics
-// advance with the lyric rather than finishing in a fixed fraction of a second. Nothing here
-// reacts to audio; a seek repaints exactly the same frame.
+// temperaCompositions. Timings are fractions of the shot's own duration, so the graphics advance with the lyric. Existing floating geometry
+// can take a frame-local music amplitude without changing its timeline.
 type PixiModule = typeof import('pixi.js');
 type Graphics = import('pixi.js').Graphics;
 
@@ -24,7 +23,7 @@ export interface TemperaBlocksView {
      * paced against the lyric so the graphics land with the words, while the creep runs for the
      * whole visible life so a shot with a long instrumental tail never freezes.
      */
-    updateTime: (time: number, shotStart: number, shotEnd: number, lyricEnd?: number) => void;
+    updateTime: (time: number, shotStart: number, shotEnd: number, lyricEnd?: number, musicPulse?: number) => number;
 }
 
 export interface TemperaBlocksOptions {
@@ -135,7 +134,7 @@ export const buildTemperaBlocks = (
         });
     };
 
-    const updateTime = (time: number, shotStart: number, shotEnd: number, lyricEnd?: number) => {
+    const updateTime = (time: number, shotStart: number, shotEnd: number, lyricEnd?: number, musicPulse = 0) => {
         const duration = Math.max(shotEnd - shotStart, 0.2);
         const paceDuration = Math.max((lyricEnd ?? shotEnd) - shotStart, 0.2);
         const progress = clamp01((time - shotStart) / duration);
@@ -143,6 +142,7 @@ export const buildTemperaBlocks = (
         // axis, so the frame is always already moving when the next composition arrives.
         const creep = easeTemperaInOut(progress) * carry * 0.35;
         resolveSchedule(paceDuration);
+        let appliedFloat = 0;
 
         for (let index = 0; index < items.length; index += 1) {
             const item = items[index]!;
@@ -157,11 +157,13 @@ export const buildTemperaBlocks = (
             if (item.drift || item.grow) {
                 // A slow float replaces the old audio pulse: deterministic, seek-safe, and it
                 // keeps decor from looking frozen once the shot has settled.
-                const float = item.drift ? 1 + Math.sin(time * 0.5 + item.driftPhase) * 0.02 : 1;
+                const float = item.drift ? 1 + Math.sin(time * 0.5 + item.driftPhase) * 0.02 + musicPulse : 1;
+                if (item.drift && item.node.visible && item.baseAlpha > 0) appliedFloat = float;
                 item.node.scale.set(item.grow ? Math.max(0.0001, enter) * float : float, float);
                 if (item.drift) item.node.rotation = Math.sin(time * 0.33 + item.driftPhase) * 0.012;
             }
         }
+        return appliedFloat;
     };
 
     return { container, updateTime };

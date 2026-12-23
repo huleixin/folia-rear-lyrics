@@ -8,6 +8,7 @@ import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import { colorWithAlpha, mixColors } from '../colorMix';
 import { isGlowBlurQuantized } from '../../../utils/glowBlurQuantize';
 import { prepareActiveAndUpcoming, useVisualizerRuntime } from '../runtime';
+import { useStageSceneReadiness } from '../StageSceneHandoff';
 import { type VisualizerSharedProps } from '../definition';
 import { prepareVisualizerCanvas } from '../../../utils/visualizerSurface';
 import VisualizerShell from '../VisualizerShell';
@@ -70,6 +71,9 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
         subtitleTheme,
         audioPower,
         audioBands,
+        stageMusicDrawing,
+        paused,
+        staticMode,
         showText = true,
         cadenzaTuning = DEFAULT_CADENZA_TUNING,
         lyricsFontScale = 1,
@@ -89,6 +93,9 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
     const lineLayerRef = useRef<HTMLDivElement>(null);
     const overlayRef = useRef<HTMLDivElement>(null);
     const overlayNodesRef = useRef<Map<string, OverlayWordNodes>>(new Map());
+    const paint = useStageSceneReadiness();
+    const paintRef = useRef(paint);
+    paintRef.current = paint;
     const textCanvasRef = useRef<HTMLCanvasElement>(null);
     const animatedPlacementRef = useRef<Map<string, AnimatedPlacementState>>(new Map());
     const preparedStateCacheRef = useRef<Map<string, PreparedState>>(new Map());
@@ -227,7 +234,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
 
         let frameId = 0;
         const textContext = textCanvas.getContext('2d');
-        if (!textContext) return;
+        if (!textContext) { paintRef.current?.failed(); return; }
 
         // Everything below is fixed for this prepared line, so it is worked out once per effect
         // run rather than every frame: the placement ids, and per placement its graphemes and
@@ -258,6 +265,9 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
 
         const draw = () => {
             const now = performance.now();
+            const music = stageMusicDrawing?.read(!!paused || !!staticMode || !activeLine?.isChorus || !showText, now);
+            const rippleGain = music ? 1 + music.mix * music.budget * (.19 * music.low + .12 * music.transient) : 1;
+            let usedRipple = 0;
             const dt = lastFrameTimeRef.current === null
                 ? 1 / 60
                 : clamp((now - lastFrameTimeRef.current) / 1000, 1 / 240, 0.05);
@@ -391,9 +401,10 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
                     const scaledLeft = drawX - (visualWidth - placement.width) / 2;
                     if (status === 'active' && !placement.isInterlude) {
                         if (activeLine.isChorus) {
-                            const rippleRadius = Math.max(visualWidth, highlightHeight) * (0.55 + progress * 0.45);
+                            const rippleRadius = Math.max(visualWidth, highlightHeight) * (0.55 + progress * 0.45) * rippleGain;
                             textContext.strokeStyle = colorWithAlpha(placement.color, 0.45 * (1 - progress) * animatedState.bodyAlpha);
-                            textContext.lineWidth = 1.2;
+                            textContext.lineWidth = 1.2 * (music ? 1 + music.high * music.mix * music.budget * .32 : 1);
+                            if (music && progress < 1 && animatedState.bodyAlpha > .015) usedRipple = rippleRadius;
                             textContext.beginPath();
                             textContext.arc(
                                 scaledLeft + visualWidth / 2,
@@ -478,10 +489,12 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
             // Use this draw loop's final transforms, rather than adding a second animation loop.
             if (rear) fitRearLine();
 
+            if (usedRipple) stageMusicDrawing?.applied('cadenza', { chorusRippleRadius: usedRipple, chorusRippleGain: rippleGain }, now);
             frameId = requestVisualizerAnimationFrame(draw);
         };
 
         draw();
+        paintRef.current?.painted();
         return () => {
             cancelVisualizerAnimationFrame(frameId);
             fontSet?.removeEventListener('loadingdone', forgetAscents);
@@ -490,6 +503,9 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
         };
     }, [
         audioPower,
+        stageMusicDrawing,
+        paused,
+        staticMode,
         currentTime,
         activeLine,
         preparedState,

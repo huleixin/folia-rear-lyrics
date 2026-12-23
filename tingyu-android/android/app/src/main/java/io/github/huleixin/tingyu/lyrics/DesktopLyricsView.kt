@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.lyrics
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.Alignment
@@ -41,7 +43,7 @@ internal fun DesktopLyricsView(projection: LyricsProjection, settings: LyricsPre
         Column(Modifier.fillMaxWidth().padding(top = if (settings.locked) 0.dp else 16.dp)) {
         // Key by epoch so song changes cannot fade out the previous song. Same-song lines crossfade.
         key(projection.songKey, projection.epoch) {
-            Crossfade(targetState = projection.index, animationSpec = tween(180), label = "desktop-line") { index ->
+            Crossfade(targetState = projection.index, animationSpec = tween(TingYuMotion.ControlFadeMs), label = "desktop-line") { index ->
                 Column {
                     val split = style.doubleLine && style.splitLines
                     val base = if (split && index >= 0) index - index % 2 else index

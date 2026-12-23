@@ -8,6 +8,7 @@ import {
     richTextToPlainText,
 } from '../../shared/updateProtocol.mjs';
 import { json, hash, equal, limitedJson, edgeRate, ipKey } from './security.mjs';
+import { stableSourceLocation, stableSourceMatchesApk, stableSourceIsListed } from '../../shared/stableReleaseSource.mjs';
 
 // feedback-server/src/releases.mjs
 // 统一开发者管理中心：版本候选管理、下载节点核验、受控策略签名发布、紧急解除强制更新、防篡改哈希链审计及反馈联动。
@@ -35,6 +36,7 @@ export async function computeApprovalDigest({
     minSupportedVersionCode,
     forceUpdate,
     releaseNotes,
+    source,
 }) {
     const raw = JSON.stringify([
         String(id),
@@ -45,7 +47,9 @@ export async function computeApprovalDigest({
         Boolean(forceUpdate),
         String(releaseNotes).trim(),
     ]);
-    return hash(raw);
+    return hash(channel === 'stable' && source
+        ? JSON.stringify([raw, source.commit, source.archiveSha256, source.archiveSizeBytes])
+        : raw);
 }
 
 export async function appendAuditLog(env, {
@@ -645,14 +649,14 @@ export async function upsertCandidateRelease(req, env, role) {
         return json({ error: 'apk_signature_cert_mismatch' }, 400);
     }
 
+    const forceUpdate = data.forceUpdate === true;
     const minSupported = Number.isInteger(data.minSupportedVersionCode) && data.minSupportedVersionCode >= 1
         ? data.minSupportedVersionCode
-        : (data.forceUpdate !== false ? versionCode : 1);
+        : (forceUpdate ? versionCode : 1);
     if (minSupported > versionCode) {
         return json({ error: 'min_supported_exceeds_version_code' }, 400);
     }
 
-    const forceUpdate = data.forceUpdate !== false;
     const minSdk = Number.isInteger(data.minSdk) ? data.minSdk : 24;
     const abis = Array.isArray(data.supportedAbis) && data.supportedAbis.length > 0
         ? data.supportedAbis.map(a => String(a).slice(0, 32))
@@ -854,6 +858,12 @@ export async function updateReleaseReview(req, env, id, role) {
         if (!urls.length) {
             return json({ error: 'cannot_approve_without_download_urls' }, 400);
         }
+        const source = parseJsonSafe(existing.verification_json, {}).correspondingSource;
+        if (existing.channel === 'stable' && (source?.commit !== existing.git_commit || !stableSourceMatchesApk(source, {
+            versionName: existing.version_name, versionCode: existing.version_code, sha256: existing.sha256,
+        }))) {
+            return json({ error: 'stable_corresponding_source_required' }, 400);
+        }
         nextStatus = 'approved';
         approvedDigest = await computeApprovalDigest({
             id: existing.id,
@@ -863,6 +873,7 @@ export async function updateReleaseReview(req, env, id, role) {
             minSupportedVersionCode: nextMinCode,
             forceUpdate: nextForce,
             releaseNotes: nextNotes,
+            source,
         });
         approvedAt = now;
     } else {
@@ -969,6 +980,13 @@ export async function publishApprovedRelease(req, env, id, role) {
     if (release.status !== 'approved' || !release.approved_digest) {
         return json({ error: 'candidate_not_approved' }, 409);
     }
+    const correspondingSource = parseJsonSafe(release.verification_json, {}).correspondingSource;
+    if (release.channel === 'stable' && (correspondingSource?.commit !== release.git_commit ||
+        !stableSourceMatchesApk(correspondingSource, {
+            versionName: release.version_name, versionCode: release.version_code, sha256: release.sha256,
+        }))) {
+        return json({ error: 'stable_corresponding_source_required' }, 400);
+    }
 
     // 校验管理员确认绑定的摘要与当前候选完全一致（任何参数修改都会导致摘要失配，要求重新审核）
     const currentDigest = await computeApprovalDigest({
@@ -979,6 +997,7 @@ export async function publishApprovedRelease(req, env, id, role) {
         minSupportedVersionCode: release.min_supported_version_code,
         forceUpdate: Boolean(release.force_update),
         releaseNotes: release.release_notes,
+        source: correspondingSource,
     });
     if (currentDigest !== release.approved_digest || (body.expectedDigest && body.expectedDigest !== currentDigest)) {
         return json({ error: 'approval_digest_mismatch_reapproval_required' }, 409);
@@ -1002,6 +1021,15 @@ export async function publishApprovedRelease(req, env, id, role) {
     } else if (release.channel === 'stable') {
         if (downloadUrls.some(u => String(u?.url || '').includes('/api/beta/download'))) {
             return json({ error: 'stable_cannot_use_private_beta_urls' }, 403);
+        }
+        try {
+            const { releaseApi } = stableSourceLocation(release.version_name);
+            const sourceRelease = await fetch(releaseApi, { headers: { 'User-Agent': 'Tingyu-release' }, signal: AbortSignal.timeout(10_000) });
+            if (!sourceRelease.ok || !stableSourceIsListed(await sourceRelease.json(), correspondingSource)) {
+                return json({ error: 'stable_corresponding_source_unavailable' }, 409);
+            }
+        } catch {
+            return json({ error: 'stable_corresponding_source_probe_failed' }, 502);
         }
     }
     let reachableCount = 0;

@@ -40,7 +40,17 @@ export interface ObsBrowserSourceStatus {
 export interface ObsBrowserSourceConfig {
     /** Provider-aware identity for native rear handoff; raw song.id is not globally unique. */
     visualAssetsReady?:boolean;
+    rearQualityLimited?: boolean;
+    rearQuality?:import('../utils/stagePowerPolicy').RearQuality;
+    rearPerformanceTier?:import('../services/rearLyricsControl').DevicePerformanceTier;
     rearTapControls?:boolean;
+    /** Ephemeral rear-only calibration command, never part of a saved appearance profile. */
+    rearMachiCalibrationRequest?:number;
+    rearStageProSelection?: import('./rearStagePro').RearStageProSelection;
+    /** Projected by the app-owned rear transport, never persisted or accepted from OBS. */
+    rearWorkshopStage?: import('../components/visualizer/workshop/stageContext').RuntimeDescriptor|null;
+    /** Renderer-local handoff state; not a persisted configuration or a pending scene. */
+    rearWaitingForStageDecision?: boolean;
     playbackSongKey?: string;
     playbackSessionId?: string;
     playbackEpoch?: string;

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { retainSettingsCatalogActions } from '../settingsSplitNavigation';
 import { useTranslation } from 'react-i18next';
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
-import { useLocalLibraryAutoScanState } from '../../../../hooks/useLocalLibraryAutoScan';
+import { useLocalLibraryAutoScanSupport } from '../../../../hooks/useLocalLibraryAutoScan';
 import { hasLibrarySuiteChoice } from '../../../../library/registry';
 import { useIsBravaisLibraryActive } from '../../../../library/app/bravaisLibraryActive';
 import { nativeLyricsAvailable, openNativeLyricsSettings } from '../../../../services/nativeLyrics';
@@ -12,7 +12,7 @@ import { getColorOsLyricsSupport } from '../../../../platform/foliaColorOsLyrics
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import type { PageActions, PageItem, NativePageModel } from '../../../../types/nativePages';
 import type { SettingsNavGroup } from './settingsNavModel';
-import { settingsCatalogKey } from './settingsCatalogRoute';
+import { settingsCatalogKey, settingsLandingDestination } from './settingsCatalogRoute';
 import {
     ANDROID_SETTINGS_CATALOG,
     availableCatalogEntries,
@@ -25,37 +25,57 @@ import {
     type Category,
 } from './androidSettingsCatalog';
 
+let cachedColorOsSupport: boolean | null = null;
+let colorOsCheck: Promise<boolean> | undefined;
+const catalogEntries = new Map(ANDROID_SETTINGS_CATALOG.flatMap(category => category.entries.map(item => [item.id, { category, item }] as const)));
+
 export function useAndroidSettingsCatalog(
     enabled: boolean,
     rear: boolean,
     rearAwake: boolean,
     legacyGroups: SettingsNavGroup[],
-    rearCapable: boolean = rear,
+    rearCapable: boolean | null = rear,
 ) {
     const { t, i18n } = useTranslation();
     const locale = i18n.resolvedLanguage ?? i18n.language;
-    const route = useSettingsModalStore(state => state.settingsModalState.catalogPage);
-    const query = useSettingsModalStore(state => state.settingsModalState.catalogQuery ?? '');
-    const [colorOs, setColorOs] = useState(false);
-    const { supported: localWatch } = useLocalLibraryAutoScanState();
+    const route = useSettingsModalStore(state => settingsLandingDestination(state.settingsModalState).catalogPage);
+    const query = useSettingsModalStore(state => settingsLandingDestination(state.settingsModalState).catalogPage === 'search' ? state.settingsModalState.catalogQuery ?? '' : '');
+    const [colorOs, setColorOs] = useState(() => cachedColorOsSupport ?? false);
+    const localWatch = useLocalLibraryAutoScanSupport();
     const bravais = useIsBravaisLibraryActive();
     useEffect(() => {
         if (!enabled) return;
+        if (cachedColorOsSupport !== null) { setColorOs(cachedColorOsSupport); return; }
         let active = true;
-        void getColorOsLyricsSupport().then(value => {
-            if (active) setColorOs(value.supported);
-        }).catch(() => {});
+        colorOsCheck ??= getColorOsLyricsSupport()
+            .then(value => {
+                const isNative = typeof value.nativeColorOs === 'boolean' ? value.nativeColorOs : value.supported;
+                cachedColorOsSupport = isNative;
+                return isNative;
+            })
+            .finally(() => { colorOsCheck = undefined; });
+        void colorOsCheck.then(supported => { if (active) setColorOs(supported); }, () => {});
         return () => {
             active = false;
         };
     }, [enabled]);
-    const actions: PageActions = {};
+    const suiteChoice = hasLibrarySuiteChoice();
+    const lyricsOutput = nativeLyricsAvailable();
+    const result = useMemo(() => buildCatalog(enabled, route, query, locale, t,
+        { rear, rearAwake, colorOs, localWatch, bravais, suiteChoice, lyricsOutput }, legacyGroups, rearCapable),
+    [enabled, route, query, locale, t, rear, rearAwake, colorOs, localWatch, bravais, suiteChoice, lyricsOutput, legacyGroups, rearCapable]);
     useEffect(() => {
-        if (enabled && !route) retainSettingsCatalogActions(actions);
-    }, [enabled, route, actions]);
+        if (enabled && !route) retainSettingsCatalogActions(result.actions);
+    }, [enabled, route, result.actions]);
+    return result;
+}
+
+function buildCatalog(enabled: boolean, route: string | undefined, query: string, locale: string,
+    t: ReturnType<typeof useTranslation>['t'], caps: Parameters<typeof getCategoryInlineScopes>[1],
+    legacyGroups: SettingsNavGroup[], rearCapable: boolean | null) {
+    const actions: PageActions = {};
     if (!enabled) return { actions, model: null };
     const store = useSettingsModalStore.getState;
-    const caps = { rear, rearAwake, colorOs, localWatch, bravais, suiteChoice: hasLibrarySuiteChoice(), lyricsOutput: nativeLyricsAvailable() };
     const copy = (zh: string, en: string) => catalogCopy([zh, en], locale);
     const prompt = copy('搜索设置、功能或关键词', 'Search settings, controls or keywords');
 
@@ -114,6 +134,8 @@ export function useAndroidSettingsCatalog(
             ? { id: item.id, title: catalogLabel(item, t, locale), subtitle: path, action: 'catalog:announcements' }
             : 'action' in item.target && item.target.action === 'usb-audio'
                 ? { id: item.id, title: catalogLabel(item, t, locale), subtitle: path, action: 'catalog:usbAudio' }
+                : 'action' in item.target && item.target.action === 'entitlements'
+                    ? { id: item.id, title: catalogLabel(item, t, locale), subtitle: path, action: 'catalog:entitlements' }
                 : row(item.id, catalogLabel(item, t, locale), path, () => openEntry(item, parentCategory));
 
     const model: NativePageModel = {
@@ -161,27 +183,19 @@ export function useAndroidSettingsCatalog(
             store().setSettingsCatalogQuery('');
             store().pushSettingsDestination({ catalogPage: 'search' });
         };
-        const findAny = (id: string) =>
-            ANDROID_SETTINGS_CATALOG.flatMap(cat => cat.entries.map(item => ({ cat, item }))).find(pair => pair.item.id === id);
         const shortcutFor = (id: string): PageItem[] => {
-            const pair = findAny(id);
-            return pair ? [rowFor(pair.item, '', pair.cat)] : [];
+            const pair = catalogEntries.get(id);
+            return pair ? [rowFor(pair.item, '', pair.category)] : [];
         };
-        const shortcuts: PageItem[] = rearCapable
-            ? [
-                ...shortcutFor('stage-editor'),
-                ...shortcutFor('rear-entry'),
-                ...shortcutFor('accounts'),
-                ...shortcutFor('sleep'),
-            ]
-            : [
-                ...shortcutFor('stage-editor'),
-                ...shortcutFor('effects'),
-                ...shortcutFor('accounts'),
-                ...shortcutFor('sleep'),
-            ];
+        const shortcuts: PageItem[] = [
+            ...shortcutFor('stage-editor'),
+            ...(rearCapable === null ? [] : shortcutFor(rearCapable ? 'rear-entry' : 'effects')),
+            ...shortcutFor('accounts'),
+            ...shortcutFor('sleep'),
+        ];
         model.sections.push({ id: 'catalog-search-entry', layout: 'input', placeholder: prompt, action: 'catalog:search' });
         model.sections.push({ id: 'catalog-shortcuts', title: copy('常用功能', 'Shortcuts'), layout: 'quickLinks', items: shortcuts });
+        model.sections.push({ id: 'catalog-entitlements', layout: 'rows', items: shortcutFor('entitlements') });
         model.sections.push({
             id: 'catalog-categories',
             title: copy('全部设置', 'All settings'),

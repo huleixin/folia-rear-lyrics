@@ -765,6 +765,60 @@ class ProAuthManager(
         }
     }
 
+    // Older deployments do not expose the distinct Stage Pro field yet.
+    // Reuse device-authenticated redemption history only when the user opens Stage Pro.
+    suspend fun refreshLegacyStagePro(): Unit = withContext(Dispatchers.IO) {
+        sharedAiLock.withLock {
+            val local = store.loadEntitlement()
+            if (local.deviceToken.isBlank()) return@withLock
+            val status = postSigned("/api/pro/status", JSONObject(), entitlementOrigins)
+            if (!status.optBoolean("ok")) return@withLock
+            val statusEntitlement = status.optJSONObject("entitlement") ?: return@withLock
+            val authoritative = statusEntitlement.has("stageProExpiresAt")
+            persistServerEntitlement(status)
+            val account = store.loadEntitlement()
+            if (authoritative || account.accountId != local.accountId || account.deviceToken.isBlank()) return@withLock
+            if (!account.isCurrentlyPro() || !account.isCurrentlyHifiPro()) {
+                val next = account.copy(stageProExpiresAtMs = 0L)
+                store.saveEntitlement(next)
+                publishEntitlement(next)
+                return@withLock
+            }
+            val receipts = mutableListOf<StageComboReceipt>()
+            val seen = mutableSetOf<String>()
+            var beforeAt = 0L
+            var beforeId = ""
+            repeat(20) {
+                val params = JSONObject().apply {
+                    if (beforeAt > 0L) put("beforeAt", beforeAt).put("beforeId", beforeId)
+                }
+                val page = postSigned("/api/pro/redemptions", params, entitlementOrigins)
+                if (!page.optBoolean("ok")) return@withLock
+                val rows = page.optJSONArray("receipts") ?: return@withLock
+                for (index in 0 until rows.length()) {
+                    val item = rows.optJSONObject(index) ?: continue
+                    val id = item.optString("id")
+                    if (id.isNotEmpty() && seen.add(id)) {
+                        receipts += StageComboReceipt(item.optString("cardType"), item.optString("entitlementScope"),
+                            item.optLong("redeemedAt"), item.optInt("durationDays", -1))
+                    }
+                }
+                if (!page.optBoolean("hasMore")) {
+                    val next = account.copy(stageProExpiresAtMs = stageComboExpiry(receipts))
+                    store.saveEntitlement(next)
+                    publishEntitlement(next)
+                    return@withLock
+                }
+                val last = rows.optJSONObject(rows.length() - 1) ?: return@withLock
+                val nextAt = last.optLong("redeemedAt")
+                val nextId = last.optString("id")
+                if (nextAt <= 0L || nextId.isBlank() || (nextAt == beforeAt && nextId == beforeId)) return@withLock
+                beforeAt = nextAt
+                beforeId = nextId
+            }
+        }
+    }
+
     private fun inheritBetaRearQuality(res: JSONObject, baseUrls: List<String>) {
         if (res.optBoolean("rearQualityAuthoritative") || betaStore.loadAuthorization()?.isCurrentlyValid() != true) return
         val account = store.loadEntitlement()
@@ -801,6 +855,10 @@ class ProAuthManager(
         rearQualityHandler.removeCallbacks(expireRearQuality)
         if (record.hasRearQuality() && record.rearQualityExpiresAtMs > 0L) {
             rearQualityHandler.postDelayed(expireRearQuality, (record.rearQualityExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(1L))
+        }
+        rearQualityHandler.removeCallbacks(expireStagePro)
+        if (record.hasStagePro() && record.stageProExpiresAtMs > 0L) {
+            rearQualityHandler.postDelayed(expireStagePro, (record.stageProExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(1L))
         }
         if (changed) io.github.huleixin.tingyu.RearLyricsState.qualityAccessChanged()
     }
@@ -844,6 +902,8 @@ class ProAuthManager(
         } else if (accountId == existing.accountId) existing.rearQualitySource else ""
         val record = ProEntitlementRecord(
             accountId = accountId,
+            stageProExpiresAtMs = if (ent.has("stageProExpiresAt")) ent.optLong("stageProExpiresAt")
+                else if (accountId == existing.accountId) existing.stageProExpiresAtMs else 0L,
             rearQualitySource = rearSource,
             rearQualityExpiresAtMs = if (ent.has("rearQualitySource")) ent.optLong("rearQualityExpiresAt")
                 else if (accountId == existing.accountId) existing.rearQualityExpiresAtMs else 0L,
@@ -1010,6 +1070,7 @@ class ProAuthManager(
     )
 
     companion object {
+        @JvmStatic fun stageProEntitled() = entitlementStateFlow.value.hasStagePro()
         @JvmStatic fun rearQualityEntitled() = entitlementStateFlow.value.hasRearQuality()
         private val sharedAiLock = Mutex()
         private val paletteRequestLock = Mutex()
@@ -1029,6 +1090,12 @@ class ProAuthManager(
             if (record.rearQualityExpiresAtMs > 0L && !record.hasRearQuality()) {
                 entitlementStateFlow.value = record.copy(rearQualitySource = "")
                 io.github.huleixin.tingyu.RearLyricsState.qualityAccessChanged()
+            }
+        }
+        private val expireStagePro = Runnable {
+            val record = entitlementStateFlow.value
+            if (record.stageProExpiresAtMs > 0L && !record.hasStagePro()) {
+                entitlementStateFlow.compareAndSet(record, record.copy(stageProExpiresAtMs = 0L))
             }
         }
         private val entitlementStateFlow = MutableStateFlow(ProEntitlementRecord())

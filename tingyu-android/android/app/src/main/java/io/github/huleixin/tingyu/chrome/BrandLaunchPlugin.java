@@ -35,6 +35,7 @@ public class BrandLaunchPlugin extends Plugin {
                     .put("style", InterfaceAppearance.style(getContext()))
                     .put("mode", InterfaceAppearance.mode(getContext()))
                     .put("light", InterfaceAppearance.light(getContext()))
+                    .put("customTheme", CustomThemeStore.snapshot(getContext()))
                     .put("reduced", state.getReduced())
                     .toString();
             } catch (Exception ignored) { return "{}"; }

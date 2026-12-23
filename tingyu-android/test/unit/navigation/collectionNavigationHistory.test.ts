@@ -134,6 +134,53 @@ const openThreeLayers = () => {
     run(() => navigation.pushCollection(polaris));
 };
 
+describe('player detail detours preserve the original visit', () => {
+    it.each([
+        ['home', polaris], ['home', skyline], ['home', root],
+        ['search', polaris], ['search', skyline], ['collection', skyline],
+    ] as const)('restores %s after %s through capsule and Android Back', async (source, detail) => {
+        if (source === 'search') run(() => navigation.navigateToSearch({query:'original results', sourceTab:'netease'}));
+        if (source === 'collection') run(() => navigation.navigateToCollection(root, 'home'));
+        const sourceState = historyState();
+        for (const returnToPlayer of [() => navigation.navigateToPlayer(), () => nativeBack()]) {
+            run(() => navigation.navigateToPlayer());
+            const playerState = historyState();
+            expect(playerState.playerSession).toBeTruthy();
+            run(() => navigation.navigateToCollection(detail, 'player'));
+            expect(historyState().playerSession).toBe(playerState.playerSession);
+            run(returnToPlayer);
+            await settle();
+            expect(historyState()).toEqual(playerState);
+            expect(useAppViewStore.getState().view).toBe('player');
+            run(() => navigation.navigateBackFromPlayer());
+            await settle();
+            expect(historyState()).toEqual(sourceState);
+            expect(stackIds()).toEqual(ids(sourceState.collection));
+            expect(useSearchNavigationStore.getState().isSearchOpen).toBe(source === 'search');
+        }
+    });
+
+    it('returns across nested details once, ignoring duplicate capsule taps and pushes while history traverses', async () => {
+        run(() => navigation.navigateToPlayer());
+        const playerState = historyState();
+        run(() => navigation.navigateToCollection(polaris, 'player'));
+        run(() => navigation.pushCollection(skyline));
+        const go = vi.spyOn(window.history, 'go');
+        run(() => {
+            navigation.navigateToPlayer();
+            navigation.navigateToPlayer();
+            navigation.navigateToCollection(root, 'player');
+        });
+        expect(go).toHaveBeenCalledExactlyOnceWith(-2);
+        await settle();
+        expect(historyState()).toEqual(playerState);
+        run(() => navigation.navigateBackFromPlayer());
+        await settle();
+        expect(useAppViewStore.getState().view).toBe('home');
+        expect(stackIds()).toEqual([]);
+    });
+});
+
 describe('native Android Back bridge', () => {
     it('closes a capture-phase dialog, then pops exactly one collection layer per press', async () => {
         openThreeLayers();
@@ -362,6 +409,7 @@ describe('minimal player stage return', () => {
         run(() => navigation.navigateToPlayer());
         run(() => usePlayerViewModeStore.getState().setPage('lyrics'));
         run(() => usePlayerViewModeStore.getState().openStage());
+        run(() => usePlayerViewModeStore.getState().stageSurfaceReady(usePlayerViewModeStore.getState().stageTransitionId));
         const historyIndex = window.history.state.appHistoryIndex;
         // This is the playback interaction listener that runs before navigateBackInApp.
         const escape = (event: KeyboardEvent) => {

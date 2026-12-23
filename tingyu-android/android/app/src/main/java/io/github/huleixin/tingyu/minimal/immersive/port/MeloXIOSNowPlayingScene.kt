@@ -2457,8 +2457,14 @@ private fun SceneGrabber(onDismiss: () -> Unit, dragModifier: Modifier,
         androidx.compose.material3.IconButton(enabled = LocalMeloXPlayerControlsEnabled.current, onClick = { if (tapToDismiss) onDismiss() }, modifier = Modifier.size(44.dp).semantics { contentDescription = "收起播放器" }) {
             io.github.huleixin.tingyu.chrome.PageIcon("chevron-down", Color.White, Modifier.size(24.dp))
         }
-        Spacer(Modifier.weight(1f))
-
+        // Landscape overlays this row above the right column. Keep the TV action by
+        // collapse on the left so it does not cover the existing header actions.
+        val landscape = io.github.huleixin.tingyu.chrome.LocalPadWindow.current.landscape
+        if (!landscape) Spacer(Modifier.weight(1f))
+        io.github.huleixin.tingyu.chrome.TvCastHeaderAction(
+            Color.White, enabled = LocalMeloXPlayerControlsEnabled.current,
+        )
+        if (landscape) Spacer(Modifier.weight(1f))
     }
 }
 

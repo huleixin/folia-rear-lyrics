@@ -65,6 +65,7 @@ export interface LumiereRuntimeOptions {
     paused: boolean;
     metadata: LumiereSongMetadata;
     signal?: AbortSignal;
+    stageMusicDrawing?: import('../stageMusicSignal').StageMusicDrawing;
 }
 
 /** 场景要重建时等多久（滑块拖动、窗口拖拽缩放时不每帧重建）。 */
@@ -107,6 +108,10 @@ export class LumierePixiRuntime {
     });
     private readonly audio: LumiereAudioSampler;
     private readonly audioAt = () => this.audio.frame;
+    private music?: Readonly<import('../stageMusicSignal').StageMusicFrame>;
+    private readonly musicAt = () => this.music;
+    private readonly musicApplied = (fog: number, motes: number) =>
+        this.options.stageMusicDrawing?.applied('lumiere', { existingFog: fog, existingMotes: motes });
 
     /** 暗场底：在所有场景与片尾卡之下，不随段落转场变（见 lumiereDarkField.ts）。 */
     private darkField!: LumiereDarkFieldLayer;
@@ -254,6 +259,8 @@ export class LumierePixiRuntime {
             tuning: this.sceneTuning,
             sprites: this.sprites,
             audioAt: this.audioAt,
+            musicAt: this.musicAt,
+            musicApplied: this.musicApplied,
             showText: this.options.showText,
             quality: this.quality,
         }, index);
@@ -271,7 +278,10 @@ export class LumierePixiRuntime {
     private renderFrame = () => {
         if (this.destroyed) return;
         const time = this.options.currentTime.get();
-        this.audio.sample(performance.now(), this.options.paused);
+        const now = performance.now();
+        this.audio.sample(now, this.options.paused);
+        this.music = this.options.stageMusicDrawing?.read(this.options.paused || this.options.staticMode
+            || this.options.tuning.textOnly || this.options.tuning.audioResponse <= 0 || this.songSwap.active, now);
         this.songSwap.advance();
         if (this.rebuildDue) {
             this.rebuildDue = false;

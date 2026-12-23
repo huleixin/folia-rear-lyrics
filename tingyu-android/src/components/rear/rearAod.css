@@ -1,7 +1,7 @@
 /* src/components/rear/rearAod.css — only documents receiving the LSP AOD mode opt in. */
-html[data-rear-aod='true'] *,
-html[data-rear-aod='true'] *::before,
-html[data-rear-aod='true'] *::after {
+html[data-rear-mode='HIDDEN'] *,
+html[data-rear-mode='HIDDEN'] *::before,
+html[data-rear-mode='HIDDEN'] *::after {
     animation-play-state: paused !important;
     transition: none !important;
 }

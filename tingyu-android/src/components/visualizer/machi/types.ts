@@ -125,6 +125,9 @@ export interface MachiTuning {
     motion: boolean;
     /** 运镜的快慢（倍数）。 */
     motionSpeed: number;
+    /** Optional gravity-driven camera parallax; neutral by default. */
+    parallaxEnabled: boolean;
+    parallaxStrength: number;
     /** 光圈（f 值）。 */
     aperture: number;
     dof: number;
@@ -154,6 +157,8 @@ export const DEFAULT_MACHI_TUNING: MachiTuning = {
     views: DEFAULT_MACHI_VIEWS,
     motion: false,
     motionSpeed: 1,
+    parallaxEnabled: false,
+    parallaxStrength: 0.5,
     aperture: 8,
     dof: 1,
     dofRange: 1,

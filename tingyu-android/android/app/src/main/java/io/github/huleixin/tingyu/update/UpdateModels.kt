@@ -139,7 +139,8 @@ data class UpdateUiState(
     val betaActivation: BetaActivationUiState = BetaActivationUiState(),
 ) {
     val isForceUpdateActive: Boolean
-        get() = decision.mode == UpdateDecisionMode.FORCE_UPDATE && decision.manifest != null
+        get() = decision.mode == UpdateDecisionMode.FORCE_UPDATE && decision.manifest != null &&
+            download.phase != DownloadPhase.FAILED
 }
 
 sealed class ManifestVerifyResult {

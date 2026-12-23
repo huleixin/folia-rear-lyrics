@@ -18,11 +18,41 @@ export function symbol(value,max=100) {
   const s=String(value??'');
   return s.length<=max && /^[a-zA-Z0-9_.: +()-]*$/.test(s) && !SECRET.test(s) ? s : '';
 }
-function fields(input={}) {
+function fields(input={}, usb=false) {
   const out={};
   for(const key of NUMBERS) if(Number.isFinite(input[key]) && Math.abs(input[key])<=1e12) out[key]=input[key];
   for(const key of FLAGS) if(typeof input[key]==='boolean') out[key]=input[key];
   for(const key of SYMBOLS) {const s=symbol(input[key]);if(s) out[key]=s;}
+  if(usb){
+    for(const key of ['vid','pid','uacVersion','channels','clockId','rateHz','bitDepth','interfaceId','alternateSetting','configurationIndex','configurationValue','returnCode','expectedBytes','urbsSubmitted','urbsReaped','underrunCount','reapErrors','badPacketCount','shortBytesCount','framesOutput'])
+      if(Number.isFinite(input[key]))out[key]=input[key];
+    for(const key of ['granted','cached','force','hasDeviceExtra','hasGrantedExtra','simulated'])if(typeof input[key]==='boolean')out[key]=input[key];
+    for(const key of ['attemptId','deviceName','sampleRates','bitDepths','channelCounts','clockType','syncTypes','reason','streamId'])if(input[key]!==undefined)out[key]=scrubText(input[key],360);
+  }
+  return out;
+}
+function usbAttempt(input) {
+  if(!input||typeof input!=='object')return null;
+  const out=fields(input,true);
+  for(const key of ['startedAtMs','updatedAtMs'])if(Number.isFinite(input[key]))out[key]=input[key];
+  for(const key of ['failureStage','failureReason'])if(input[key]!==undefined)out[key]=scrubText(input[key],360);
+  return out;
+}
+function eventFields(event,e) {
+  const out=fields(event.f,event.m==='audio'&&e.startsWith('usb-'));
+  if(['media3','playback'].includes(event.m) && e==='previous-process-exit'){
+    for(const key of ['importance','exitTimestampMs','pssKb','rssKb'])
+      if(Number.isSafeInteger(event.f?.[key]))out[key]=event.f[key];
+    if(Number.isInteger(event.f?.status))out.status=event.f.status;
+    if(typeof event.f?.description==='string')out.description=scrubText(event.f.description,240);
+  }
+  if(['media3','playback'].includes(event.m) && e==='memory-pressure'){
+    for(const key of ['level','javaHeapKb','nativeHeapKb','jsSilentMs'])
+      if(Number.isSafeInteger(event.f?.[key]))out[key]=event.f[key];
+  }
+  if(event.m==='js'&&['window-error','unhandled-rejection'].includes(e)){
+    for(const key of ['name','message'])if(event.f?.[key]!==undefined)out[key]=scrubText(event.f[key],key==='message'?2000:240);
+  }
   return out;
 }
 const MAX_EVENTS = 500;
@@ -35,6 +65,10 @@ function feedbackEventWindow(events) {
   for (let index = events.length - 1; index >= 0 && retained.size < BACKGROUND_EVENT_LIMIT; index--) {
     const event = events[index];
     if (event?.m === 'playback' && event.e === 'background-playback-summary') retained.add(index);
+  }
+  let usbCount=0;
+  for(let index=events.length-1;index>=0&&usbCount<96;index--){
+    if(events[index]?.m==='audio'&&typeof events[index]?.e==='string'&&events[index].e.startsWith('usb-')){retained.add(index);usbCount++;}
   }
   for (let index = events.length - 1; index >= 0 && retained.size < MAX_EVENTS; index--) retained.add(index);
   return [...retained].sort((a,b) => a-b).map(index => events[index]);
@@ -58,11 +92,11 @@ export function sanitizeDiagnostics(input) {
   return {schema:'tingyu-cloud-diagnostic/1',
     events:feedbackEventWindow(Array.isArray(input.events)?input.events:[]).flatMap(event=>{
       if(!MODULES.includes(event?.m))return [];const e=symbol(event.e,80);if(!e)return [];
-      return [{t:Number.isFinite(event.t)?event.t:0,m:event.m,l:['debug','info','warn','error','fatal'].includes(event.l)?event.l:'info',e,f:fields(event.f)}];}),
+      return [{t:Number.isFinite(event.t)?event.t:0,m:event.m,l:['debug','info','warn','error','fatal'].includes(event.l)?event.l:'info',e,f:eventFields(event,e)}];}),
     crashes:(Array.isArray(input.crashes)?input.crashes:[]).slice(-10).map(c=>({at:Number.isFinite(c.at)?c.at:0,
-      source:symbol(c.source,80),type:symbol(c.type,180),version:symbol(c.version,40),versionCode:Number.isInteger(c.versionCode)?c.versionCode:0,
+      source:symbol(c.source,80),type:symbol(c.type,180),...(c.name!==undefined?{name:scrubText(c.name,240)}:{}),...(c.message!==undefined?{message:scrubText(c.message,2000)}:{}),version:symbol(c.version,40),versionCode:Number.isInteger(c.versionCode)?c.versionCode:0,
       commit:/^[a-f0-9]{7,40}$/.test(c.commit??'')?c.commit:'',stack:safeStack(c.stack)})).filter(c=>c.stack||/crash|error|exception|anr|uncaught|renderer/i.test(c.source+' '+c.type)),
-    performance:fields(input.performance)};
+    performance:fields(input.performance),...(input.usbExclusive!==undefined?{usbExclusive:usbAttempt(input.usbExclusive)}:{})};
 }
 export function sanitizeFeedback(input) {
   if(!CATEGORIES.includes(input?.category))throw new Error('invalid_category');const m=input.metadata??{};

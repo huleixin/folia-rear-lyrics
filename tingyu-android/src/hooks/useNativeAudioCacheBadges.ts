@@ -9,8 +9,6 @@ import type { NativePageModel } from '../types/nativePages';
 // src/hooks/useNativeAudioCacheBadges.ts
 // Batch-check only the presented songs, never full playlists or one native call per row.
 export function useNativeAudioCacheBadges(model: NativePageModel | null, active: boolean) {
-    useAudioSettingsStore(s => s.audioQuality);
-    useLxSourceStore(s => s.revision);
     const { t } = useTranslation();
     const signature = useMemo(() => {
         const keys = new Set<string>();
@@ -22,17 +20,23 @@ export function useNativeAudioCacheBadges(model: NativePageModel | null, active:
         }
         return [...keys].join('\n');
     }, [model?.sections]);
+    useAudioSettingsStore(s => active && signature ? s.audioQuality : null);
+    useLxSourceStore(s => active && signature ? s.revision : null);
     const [snapshot, setSnapshot] = useState<{ signature: string; keys: Set<string> }>({ signature: '', keys: new Set() });
     useEffect(() => {
         if (!active || !isCapacitorAndroid() || !signature) return;
         let alive = true, ticket = 0, timer: ReturnType<typeof setTimeout> | undefined;
+        const requestedKeys = signature.split('\n');
+        const publish = (keys: Set<string>) => setSnapshot(previous =>
+            previous.signature === signature && previous.keys.size === keys.size &&
+                [...keys].every(key => previous.keys.has(key)) ? previous : { signature, keys });
         const load = async () => {
             if (document.visibilityState !== 'visible') return;
             const own = ++ticket;
             try {
-                const result = await getTingyuPlayback<{ audioOffline(o: object): Promise<{ keys: string[] }> }>().audioOffline({ action: 'contains', keys: signature.split('\n') });
-                if (alive && own === ticket) setSnapshot({ signature, keys: new Set(result.keys) });
-            } catch { if (alive && own === ticket) setSnapshot({ signature, keys: new Set() }); }
+                const result = await getTingyuPlayback<{ audioOffline(o: object): Promise<{ keys: string[] }> }>().audioOffline({ action: 'contains', keys: requestedKeys });
+                if (alive && own === ticket) publish(new Set(result.keys));
+            } catch { if (alive && own === ticket) publish(new Set()); }
             if (alive && own === ticket) timer = setTimeout(load, 5000);
         };
         const refresh = () => { ticket++; clearTimeout(timer); if (document.visibilityState === 'visible') void load(); };

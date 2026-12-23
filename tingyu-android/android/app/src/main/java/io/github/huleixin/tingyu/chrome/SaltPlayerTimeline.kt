@@ -7,6 +7,12 @@ package io.github.huleixin.tingyu.chrome
 internal object SaltPlayerTimeline {
     const val EnterMs = 980
     const val ExitMs = 500
+    /** 录制轨迹中外壳真正落定的时刻；之后的 980ms 尾部原本只是等待装饰淡入。 */
+    const val ShellOpenMs = 566f
+    /** 点击展开时钟：保留 0–566ms 轨迹，尾部压到 600ms，并用最后 34ms 做微过冲。 */
+    const val ClassicOpenMs = 600
+    const val DecorFadeStartMs = 420f
+    const val DecorFadeEndMs = 600f
     private val opening = arrayOf(
         floatArrayOf(0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f),
         floatArrayOf(34.000000f, 0.158940f, 0.153846f, 0.153846f, 0.095238f, 0.383260f, 0.097046f, 0.275109f),

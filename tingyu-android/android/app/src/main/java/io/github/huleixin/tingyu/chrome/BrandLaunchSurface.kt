@@ -1,7 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -38,7 +37,10 @@ internal fun BrandLaunchSurface(
     val progress = remember { Animatable(if (reduced) 1f else 0f) }
     LaunchedEffect(reduced) {
         if (!reduced) {
-            progress.animateTo(1f, tween(750, easing = CubicBezierEasing(0.2f, 0.85f, 0.2f, 1f)))
+            progress.animateTo(
+                1f,
+                tween(TingYuMotion.BrandLaunchMs, easing = TingYuMotion.StageEnter),
+            )
         }
     }
 

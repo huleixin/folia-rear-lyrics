@@ -20,7 +20,7 @@ internal fun immersiveSettleSpec() = spring<Float>(dampingRatio = 1f,
 
 internal class ImmersivePlayerMotion(val panel: Rect?, val cover: Rect?,
     val entry: State<Float>, val exit: NativeStageExit, val leaving: State<Float>, val reduced: Boolean,
-    val interactive: PlayerPanelState? = null) {
+    val interactive: PlayerPanelState? = null, val islandHandoff: Boolean = false) {
     fun fraction(): Float = interactive?.takeIf { it.initialized }?.progress
         ?: (entry.value * (if (exit.active) 1f - leaving.value else 1f)).coerceIn(0f, 1f)
 
@@ -29,10 +29,15 @@ internal class ImmersivePlayerMotion(val panel: Rect?, val cover: Rect?,
         return lerp(panel ?: Rect(0f,size.height,size.width,size.height), Rect(Offset.Zero,size), fraction())
     }
     fun coverBounds(target: Rect): Rect = lerp(cover ?: target, target, fraction())
-    fun miniAlpha() = 1f - playerMotionReveal(fraction(), 0f, .12f)
-    // Fade only the final overlap, where the live mini bar takes over the same pixels.
-    fun shellAlpha() = if (panel != null) playerMotionReveal(fraction(), 0f, .12f) else 1f
+    // The real bar owns exactly the landed frame. The clipped shell and moving cover own all travel.
+    fun miniAlpha() = if (islandHandoff) 1f - shellAlpha() else 1f - playerMotionReveal(fraction(), 0f, .12f)
+    fun shellAlpha() = when {
+        panel == null -> 1f
+        islandHandoff -> if (fraction() > 0f) 1f else 0f
+        else -> playerMotionReveal(fraction(), 0f, .12f)
+    }
     fun materialFraction(): Float {
+        if (islandHandoff) return IslandPlayerMaterial.flow(fraction())
         val p = ((fraction() - .03f) / .80f).coerceIn(0f, 1f)
         return p * p * (3f - 2f * p)
     }

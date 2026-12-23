@@ -22,6 +22,9 @@ final class SourceAudioFormat {
         if ("audio/flac".equals(format.sampleMimeType) && !format.initializationData.isEmpty()) {
             int bits = flacDepth(format.initializationData.get(0), format.sampleRate);
             if (bits > 0) result.put("bitsPerSample", bits);
+        } else if ("audio/alac".equals(format.sampleMimeType)) {
+            AlacDecoder.Config config=AlacDecoder.Config.from(format);
+            if(config!=null)result.put("bitsPerSample",config.bits);
         } else if ("audio/raw".equals(format.sampleMimeType) && isWavContainer(format.containerMimeType)) {
             int bits = pcmBitDepth(format.pcmEncoding);
             if (bits > 0) result.put("bitsPerSample", bits);
@@ -71,6 +74,19 @@ final class SourceAudioFormat {
 
     private static int positive(MediaFormat format, String key) {
         return format.containsKey(key) ? Math.max(0, format.getInteger(key)) : 0;
+    }
+
+    static JSONObject clean(JSONObject legacy) throws org.json.JSONException {
+        JSONObject safe = new JSONObject();
+        for (String field : new String[]{"mime","container","codecs"}) {
+            String value = legacy.optString(field);
+            if (value.matches("[a-zA-Z0-9_.+/-]{1,80}")) safe.put(field,value);
+        }
+        for (String field : new String[]{"sampleRate","channels","bitrate","bitsPerSample"}) {
+            int value = legacy.optInt(field);
+            if (value > 0) safe.put(field,value);
+        }
+        return safe;
     }
 
     /** STREAMINFO may have a native FLAC marker and metadata-block header or be bare codec data. */

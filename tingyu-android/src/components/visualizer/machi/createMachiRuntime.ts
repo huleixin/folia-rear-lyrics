@@ -1,3 +1,4 @@
+import { subscribeMachiGravity } from './engine/gravity';
 import * as THREE from 'three';
 import type { MotionValue } from 'framer-motion';
 import type { AudioBands, Line, LyricRenderQuality, Theme } from '../../../types';
@@ -97,15 +98,23 @@ export interface MachiRuntimeOptions {
     currentTime: MotionValue<number>;
     audioPower: MotionValue<number>;
     audioBands: AudioBands;
+    stageMusicDrawing?: import('../stageMusicSignal').StageMusicDrawing;
     paused: boolean;
     staticMode: boolean;
     showText: boolean;
     /** 样式架小图、主题乐园预览：低分辨率、不接拖拽。 */
     previewMode: boolean;
+    interactionElement?: HTMLElement | null;
+    interactive?: boolean;
+    persistView?: boolean;
+    onGravityAvailable?: (available: boolean) => void;
+    onInteractionState?: (enabled:boolean) => void;
     /** 透明模式：不画天空，天空像素透出底下的桌面（画布带 alpha；切换时外壳重建运行时）。 */
     transparent: boolean;
     /** 自定义视角下拖动停稳了：新视角（相对默认构图）与它属于哪个场景，交给外面存进 tuning。 */
     onViewChange?: (view: MachiCameraView, scene: MachiSceneId) => void;
+    onViewSettled?: (view: MachiCameraView) => void;
+    onManualView?: (view: MachiCameraView) => void;
     /** 换上了一个场景（取景控制条按它调视角）。 */
     onSceneShown?: (scene: MachiSceneId) => void;
     /** 主题没有图标时招牌上的兜底图标。 */
@@ -237,6 +246,7 @@ export class MachiRuntime {
     private readonly liveMotion = new MachiLiveMotion();
     private readonly stopActivity: () => void;
     private readonly intersection: IntersectionObserver;
+    private gravitySubscription: ReturnType<typeof subscribeMachiGravity> | null = null;
     private visible = true;
     private active = true;
     private boardTarget: MachiBoardTarget | null = null;
@@ -357,13 +367,16 @@ export class MachiRuntime {
         }
         this.scene.background = options.transparent ? null : this.sky.texture;
         this.camera.onCommit = view => {
-            if (this.tuning.camera === 'custom') this.options.onViewChange?.(view, this.stageId);
+            if (!this.disposed && this.options.persistView && this.tuning.camera === 'custom') this.options.onViewChange?.(view, this.stageId);
         };
+        this.camera.onViewSettled = view => { if (!this.disposed) this.options.onViewSettled?.(view); };
+        this.camera.onManualView = view => { if (!this.disposed) this.options.onManualView?.(view); };
         this.camera.onWake = () => this.wake();
         this.camera.setMotion(options.tuning.motion, options.tuning.motionSpeed);
         this.stopActivity = () => {};
         this.intersection = new IntersectionObserver(entries => {
             this.visible = entries[0]?.isIntersecting ?? true;
+            this.syncInteraction();
             if (!this.visible) this.stopLoop(); else this.wake();
         }, { threshold: 0.01 });
         this.intersection.observe(options.host);
@@ -378,7 +391,7 @@ export class MachiRuntime {
     private start() {
         this.holding = false;
         this.reportDegrade();
-        if (!this.options.previewMode && !this.options.rearSafeArea && this.tuning.camera === 'custom') this.camera.attach(this.renderer.domElement);
+        this.syncInteraction();
         this.clockTimer = window.setInterval(this.onClockCheck, CLOCK_CHECK_MS);
         // 第一帧在 create 里画好：换样式的过渡等它（firstFrame.ts）。
         this.renderFrame(performance.now());
@@ -448,6 +461,7 @@ export class MachiRuntime {
         const definition = MACHI_SCENES[id];
         const palette = resolveMachiPalette(this.theme, this.song.seed, definition.resolveArt);
         this.blend.setTarget(palette, !this.stage || this.staticMode);
+        this.camera.flushManual();
         this.stageId = id;
         // 新场景按此刻的歌建：建好以前再换的歌由 switchScene 补上。
         this.songChangedWhileBuilding = false;
@@ -509,6 +523,7 @@ export class MachiRuntime {
         this.pendingScene = id;
         if (this.fadePhase === 'building') return;
         this.fadePhase = 'out';
+        this.syncInteraction();
         this.wantsFrame = true;
         this.wake();
     }
@@ -558,7 +573,7 @@ export class MachiRuntime {
             }
         } else if (this.fadePhase === 'in') {
             this.fade = Math.min(1, this.fade + step / SCENE_FADE_IN);
-            if (this.fade === 1) this.fadePhase = 'idle';
+            if (this.fade === 1) { this.fadePhase = 'idle'; this.syncInteraction(); }
         }
     }
 
@@ -576,6 +591,9 @@ export class MachiRuntime {
         event.preventDefault();
         console.warn('[Machi] WebGL context lost, rebuilding the runtime');
         this.stopLoop();
+        if(this.interactionState){this.interactionState=false;this.options.onInteractionState?.(false);}
+        this.camera.detach();
+        this.gravitySubscription?.dispose(); this.gravitySubscription=null;
         this.options.onContextLost();
     };
 
@@ -596,8 +614,7 @@ export class MachiRuntime {
 
     setRearSafeArea(area: RearRect | undefined) {
         this.options.rearSafeArea = area;
-        if (area) this.camera.detach();
-        else if (!this.options.previewMode && this.tuning.camera === 'custom') this.camera.attach(this.renderer.domElement);
+        this.syncInteraction();
         this.camera.setRearArea(this.normalizedRearArea());
         this.wake();
     }
@@ -714,12 +731,54 @@ export class MachiRuntime {
 
     private readonly onActivity = () => {
         this.active = isMainStageActive();
+        this.syncInteraction();
         if (!this.active) this.stopLoop(); else this.wake();
     };
 
+    /** One ownership path for init, tuning, actual visibility, transition and teardown. */
+    private interactionState=false;
+    private syncInteraction() {
+        const enabled = !this.disposed && !this.holding && !this.options.previewMode
+            && this.fadePhase === 'idle' && !!this.options.interactive && this.visible && this.active && !document.hidden;
+        if(enabled!==this.interactionState){this.interactionState=enabled;this.options.onInteractionState?.(enabled);}
+        this.camera.setPersistence(!!this.options.persistView);
+        if (enabled && this.options.interactionElement?.isConnected) this.camera.attach(this.options.interactionElement);
+        else this.camera.detach(!enabled);
+        const gravityEnabled = enabled && this.tuning.parallaxEnabled;
+        if (gravityEnabled && !this.gravitySubscription) {
+            this.gravitySubscription = subscribeMachiGravity({
+                rear: !!this.options.rearSafeArea,
+                strength: this.tuning.parallaxStrength,
+                onOffset: value => this.camera.setGravity(value),
+                onAvailable: this.options.onGravityAvailable,
+            });
+        } else if (!gravityEnabled && this.gravitySubscription) {
+            this.gravitySubscription.dispose();
+            this.gravitySubscription = null;
+            this.camera.setGravity({azimuth:0,elevation:0});
+        }
+        if (gravityEnabled) this.gravitySubscription?.setStrength(this.tuning.parallaxStrength);
+    }
+
+    setInteraction(element: HTMLElement | null, interactive: boolean, persistView: boolean) {
+        this.options.interactionElement = element;
+        this.options.interactive = interactive;
+        this.options.persistView = persistView;
+        this.syncInteraction();
+    }
+
+    currentView() { return this.camera.editableOffset(); }
+    previewView(view: MachiCameraView, commit: boolean) { this.camera.previewOffset(view, commit); }
+    resetView() { this.camera.resetFraming(); }
+    fixTemporaryView() { this.camera.fixTemporary(); }
+    closeFraming() { this.camera.cancelPreview(); }
+    recalibrateGravity() { if(!this.gravitySubscription)return false; this.gravitySubscription.recalibrate(); return true; }
+
+    private renderingFrame = false;
+
     private wake() {
         if (this.disposed || this.raf || this.holding || this.fadePhase === 'building' || !this.active || !this.visible || document.hidden) return;
-        this.clock.resync();
+        if (!this.renderingFrame) this.clock.resync();
         this.raf = requestVisualizerAnimationFrame(this.frame);
     }
 
@@ -731,7 +790,8 @@ export class MachiRuntime {
     private readonly frame = (now: number) => {
         this.raf = 0;
         if (this.disposed || this.holding || this.fadePhase === 'building' || !this.active || !this.visible || document.hidden) return;
-        this.renderFrame(now);
+        this.renderingFrame = true;
+        try { this.renderFrame(now); } finally { this.renderingFrame = false; }
         // 这一帧里可能已经有人 wake() 排过下一帧（镜头摆位、换场景都会叫醒）：再排一次就多出一条并行的渲染链，
         // 每个刷新周期画两遍，而且会越滚越多。
         if (this.raf) return;
@@ -868,7 +928,18 @@ export class MachiRuntime {
         const intensity = INTENSITY_SCALE[this.theme.animationIntensity] ?? 1;
         const environment = this.environment;
         const look = this.look;
-        const rain = environment.rain * (0.62 + 0.22 * audio + 0.12 * this.chorus) * intensity;
+        const drawing = this.options.stageMusicDrawing;
+        const music = drawing?.read(this.clock.paused || this.staticMode || !this.tuning.bandMotion);
+        const motion = Math.min(1, this.tuning.motionStrength) * (music?.budget ?? 0);
+        const rain = environment.rain * (0.62 + 0.22 * audio + 0.12 * this.chorus) * intensity
+            * (1 + motion * ((music?.high ?? 0) * .46 + (music?.mid ?? 0) * .22));
+        // Only modulate lamps already in the scene; no screen flash or ripple is scheduled here.
+        const neonLift = 1 + motion * (1 - environment.daylight)
+            * ((music?.low ?? 0) * .19 + (music?.transient ?? 0) * .28);
+        if (neonLift !== 1) {
+            beat.neon *= neonLift;
+            for (let i = 0; i < beat.neonGroups.length; i++) beat.neonGroups[i] = beat.neonGroups[i]! * neonLift;
+        }
         const camera = this.camera.camera;
         const pixelsPerUnit = (this.size.height * this.pixelRatio) / ((camera.top - camera.bottom) / camera.zoom);
         this.weather.update({
@@ -925,6 +996,9 @@ export class MachiRuntime {
             atmosphere,
             beat,
         });
+        if (music && motion > 0 && (rain > 0 || neonLift !== 1)) {
+            drawing!.applied('machi', { existingRain: rain, existingLamps: beat.neon });
+        }
     }
 
     /**
@@ -1032,8 +1106,7 @@ export class MachiRuntime {
         }
         if (previous.timeOfDay !== tuning.timeOfDay || previous.weather !== tuning.weather) this.refreshEnvironmentTarget();
         this.camera.setCustom(this.customView(this.stageId));
-        if (!this.options.rearSafeArea && this.tuning.camera === 'custom') this.camera.attach(this.renderer.domElement);
-        else this.camera.detach();
+        this.syncInteraction();
         this.camera.setMotion(tuning.motion, tuning.motionSpeed);
         if (qualityKey(previous.quality) !== qualityKey(tuning.quality)) {
             // 换了画质设置：自动降级从这套设置重新开始，不拿上一套降级时的平均帧时比。
@@ -1152,6 +1225,7 @@ export class MachiRuntime {
         this.resizeObserver.disconnect();
         this.intersection.disconnect();
         this.stopActivity();
+        this.gravitySubscription?.dispose(); this.gravitySubscription = null;
         this.camera.dispose();
         withdrawMachiShownScene(this);
         withdrawMachiDegrade(this);

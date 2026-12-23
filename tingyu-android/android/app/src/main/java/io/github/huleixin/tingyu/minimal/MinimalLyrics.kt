@@ -167,3 +167,23 @@ data class MinimalLyrics(
         private fun finite(value: Double): Double = if (value.isFinite()) value.coerceIn(0.0, 604800.0) else 0.0
     }
 }
+
+/** One recent projection, confined to the player's lyrics worker. */
+internal class MinimalLyricsProjection {
+    private data class Entry(val rows: String, val lyrics: MinimalLyrics)
+    private var last: Entry? = null
+
+    fun resolve(rows: String?, songKey: String, epoch: String, version: String): MinimalLyrics {
+        // The version alone does not describe native fallback rows or all offset changes.
+        last?.let { (cachedRows, lyrics) ->
+            if (lyrics.songKey == songKey && lyrics.epoch == epoch && lyrics.version == version && cachedRows == rows) {
+                return lyrics
+            }
+        }
+        val lyrics = MinimalLyrics.fromRows(rows, songKey, epoch, version)
+        last = if (rows != null && rows.length <= 512 * 1024 &&
+            (lyrics.status == MinimalLyricsStatus.READY || lyrics.status == MinimalLyricsStatus.NONE)
+        ) Entry(rows, lyrics) else null
+        return lyrics
+    }
+}

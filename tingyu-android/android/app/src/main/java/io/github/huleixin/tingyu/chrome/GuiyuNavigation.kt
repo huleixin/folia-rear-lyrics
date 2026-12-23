@@ -42,6 +42,9 @@ import kotlin.math.roundToInt
 
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/GuiyuNavigation.kt
 // 归屿的导航内容保留同一个选中动画，面板和播放进度由共享底栏绘制。
+private val GUIYU_TAB_ICONS = arrayOf("recommend", "library", "search", "settings")
+private val GUIYU_TAB_LABELS = arrayOf("推荐", "资料库", "搜索", "设置")
+
 @Composable
 internal fun GuiyuNavigation(
     s: ChromeSurface,
@@ -131,7 +134,7 @@ internal fun GuiyuNavigation(
                 repeat(4) { index ->
                     val context = LocalContext.current
                     val px = with(density) { 20.dp.roundToPx() }
-                    val name = listOf("recommend", "library", "search", "settings")[index]
+                    val name = GUIYU_TAB_ICONS[index]
                     val bitmap = remember(index, s.light, px) {
                         (GlassNavIcons.load(context, name, false, s.light, px) as BitmapDrawable).bitmap.asImageBitmap()
                     }
@@ -139,6 +142,9 @@ internal fun GuiyuNavigation(
                     val source = remember { MutableInteractionSource() }
                     val active = motion.targetIndex == index && s.selected >= 0
                     fun weight() = if (latest.selected < 0 || latest.disabled) 0f else (1f - abs(motion.value - index)).coerceIn(0f, 1f)
+                    val labelWeight by remember(index) {
+                        derivedStateOf { if (weight() >= .5f) FontWeight.SemiBold else FontWeight.Normal }
+                    }
                     Column(
                         Modifier.weight(1f).fillMaxHeight().padding(top = 2.dp, bottom = 6.dp)
                             .semantics { selected = active }
@@ -165,10 +171,10 @@ internal fun GuiyuNavigation(
                         }
                         Spacer(Modifier.height(3.dp))
                         BasicText(
-                            s.label("nav$index", listOf("推荐", "资料库", "搜索", "设置")[index]),
+                            s.label("nav$index", GUIYU_TAB_LABELS[index]),
                             style = LocalTextStyle.current.copy(
                                 fontSize = 9.5.sp,
-                                fontWeight = FontWeight((400 + 200f * weight()).roundToInt()),
+                                fontWeight = labelWeight,
                             ),
                             color = { lerp(muted, accent, weight()) },
                             maxLines = 1,

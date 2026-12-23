@@ -105,6 +105,16 @@ afterEach(() => {
 });
 
 describe('NativeHomeOverview 解析期 hold（录屏 68804 回归）', () => {
+    it('publishes exactly the three bundled lossless hero artworks without requiring an external cover URL',()=>{
+        act(()=>root.render(h(NativeHomeOverview,{root:{current:host},props:makeProps(),sources:makeSources('guest'),onReady:vi.fn(),onSources:vi.fn()})));
+        const items=captured.model!.sections.find(s=>s.id==='hero')!.items!;
+        expect(items.map(x=>[x.id,x.image,x.action])).toEqual([
+            ['guess-you-like','/assets/mobile-home/guess-you-like.webp','hero:guess-you-like'],
+            ['daily-30','/assets/mobile-home/daily-30.webp','hero:daily-30'],
+            ['new-releases','/assets/mobile-home/new-releases.webp','hero:new-releases'],
+        ]);
+    });
+
     it('publishes all loaded playlist summaries while warming only the original four', async () => {
         const sources=makeSources('authenticated',true);
         sources.online.collections=Array.from({length:25},(_,i)=>({id:`pl${i}`,name:`歌单${i}`,coverUrl:'/cover.jpg',trackCount:i,type:'playlist'})) as typeof sources.online.collections;

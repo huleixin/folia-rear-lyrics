@@ -9,7 +9,8 @@ import {
     stepSmooth,
     targetIntervalMs,
 } from '../../../src/components/perfCheck/perfCheckPlan';
-import { PerfCheckCancelled, runPerfCheck } from '../../../src/components/perfCheck/perfCheckRunner';
+import { PerfCheckCancelled, runPerfCheck, sampleVisualizerFrames } from '../../../src/components/perfCheck/perfCheckRunner';
+import { createPerfCpu, perfStage } from '../../../src/components/perfCheck/perfCheckTask';
 import { readCurrentPerfCheckSettings, applyPerfCheckChoice } from '../../../src/components/perfCheck/perfCheckPlatform';
 import { useVisualizerSettingsStore } from '../../../src/stores/useVisualizerSettingsStore';
 import {
@@ -93,6 +94,11 @@ describe('perfCheckPlan', () => {
 });
 
 describe('runPerfCheck', () => {
+    it('does not recommend settings when the test stage produced no valid frame samples',async()=>{
+        await expect(runPerfCheck({current:{frameRate:60,scale:1,antialias:'off'},apply:()=>{},onProgress:()=>{},signal:new AbortController().signal,
+            deps:{readDisplayMetrics:async()=>null,measureRafMs:async()=>16.67,sampleFrames:async()=>[],
+                runCpu:()=>({ops:1,durationMs:1,opsPerSecond:1,index:'unknown'}),collectGpu:()=>({supported:false}),waitFn:async()=>{}}})).rejects.toThrow('未产生有效帧样本');
+    });
     it('distinguishes native display refresh rate, uncapped RAF cadence, and GPU render FPS without auto-overwriting settings', async () => {
         useVisualizerSettingsStore.setState({
             visualizerFrameRate: 60,
@@ -161,6 +167,140 @@ describe('runPerfCheck', () => {
         });
 
         await expect(promise).rejects.toBeInstanceOf(PerfCheckCancelled);
+    });
+
+    it('degrades to null when native display metrics time out or reject', async () => {
+        const report = await runPerfCheck({
+            current: { frameRate: 60, scale: 1, antialias: 'off' },
+            apply: () => undefined,
+            onProgress: () => undefined,
+            signal: new AbortController().signal,
+            deps: {
+                readDisplayMetrics: async () => { throw Error('bridge stuck'); },
+                measureRafMs: async () => 16.67,
+                sampleFrames: async () => Array.from({ length: 30 }, () => 16.67),
+                runCpu: () => ({ ops: 1000, durationMs: 12, opsPerSecond: 1e7, index: 'fast' }),
+                collectGpu: () => ({ supported: true, renderer: 'Controlled GPU' }),
+                waitFn: async () => undefined,
+            },
+        });
+        expect(report.displayRefreshHz).toBeNull();
+        expect(report.rafHz).toBeCloseTo(60, 1);
+    });
+
+    it('aborts in-flight CPU probes immediately when frame sampling fails', async () => {
+        let cpuAborted = false;
+        await expect(runPerfCheck({
+            current: { frameRate: 60, scale: 1, antialias: 'off' },
+            apply: () => undefined,
+            onProgress: () => undefined,
+            signal: new AbortController().signal,
+            deps: {
+                readDisplayMetrics: async () => null,
+                measureRafMs: async () => 16.67,
+                sampleFrames: async (ms) => ms <= 2600
+                    ? Array.from({ length: 10 }, () => 16.67)
+                    : Promise.reject(Error('测试舞台帧回调停发')),
+                runCpu: (budget, stepSignal) => {
+                    if (budget === 80) return { ops: 1000, durationMs: 12, opsPerSecond: 1e7, index: 'fast' };
+                    return new Promise((_resolve, reject) => {
+                        stepSignal?.addEventListener('abort', () => {
+                            cpuAborted = true;
+                            reject(new PerfCheckCancelled());
+                        }, { once: true });
+                    });
+                },
+                collectGpu: () => ({ supported: true }),
+                waitFn: async () => undefined,
+            },
+        })).rejects.toThrow('停发');
+        expect(cpuAborted).toBe(true);
+    });
+
+    it('fails fast when visualizer frame callbacks stop arriving and cleans up on cancel', async () => {
+        const cancelAnimationFrame = vi.fn();
+        vi.stubGlobal('window', {
+            requestAnimationFrame: vi.fn(() => 42),
+            cancelAnimationFrame,
+        });
+        try {
+            await expect(sampleVisualizerFrames(2600, new AbortController().signal, 30)).rejects.toThrow('停发');
+            expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
+            const controller = new AbortController();
+            const task = sampleVisualizerFrames(2600, controller.signal, 5000);
+            controller.abort();
+            await expect(task).rejects.toBeInstanceOf(PerfCheckCancelled);
+            expect(cancelAnimationFrame).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe('perfCheckTask worker lifecycle', () => {
+    it('executes CPU probes in a dedicated Worker and terminates it on cancel, error, and dispose', async () => {
+        const instances: Array<{
+            onmessage: ((event: MessageEvent) => void) | null;
+            onerror: (() => void) | null;
+            onmessageerror: (() => void) | null;
+            postMessage: ReturnType<typeof vi.fn>;
+            terminate: ReturnType<typeof vi.fn>;
+        }> = [];
+        const FakeWorker = vi.fn(function (this: any) {
+            const inst: (typeof instances)[number] = {
+                onmessage: null,
+                onerror: null,
+                onmessageerror: null,
+                postMessage: vi.fn((budget: number) => {
+                    if (budget === 45) {
+                        queueMicrotask(() => inst.onmessage?.({ data: { ops: 500, durationMs: 12, opsPerSecond: 5e7, index: 'fast' } } as MessageEvent));
+                    }
+                }),
+                terminate: vi.fn(),
+            };
+            instances.push(inst);
+            return inst;
+        });
+        vi.stubGlobal('Worker', FakeWorker);
+        try {
+            const controller = new AbortController();
+            const cpu = createPerfCpu(controller.signal);
+            const result = await cpu.run(45);
+            expect(result.index).toBe('fast');
+            expect(instances).toHaveLength(1);
+            expect(instances[0].terminate).not.toHaveBeenCalled();
+
+            // Aborting a single step terminates the worker cleanly.
+            const stepController = new AbortController();
+            const stepRun = cpu.run(80, stepController.signal);
+            await vi.waitFor(() => expect(instances[0].postMessage).toHaveBeenCalledWith(80));
+            stepController.abort();
+            await expect(stepRun).rejects.toBeInstanceOf(PerfCheckCancelled);
+            expect(instances[0].terminate).toHaveBeenCalledTimes(1);
+
+            // Worker error cleans up and rejects.
+            const errorRun = cpu.run(60);
+            await vi.waitFor(() => expect(instances).toHaveLength(2));
+            instances[1].onerror?.();
+            await expect(errorRun).rejects.toThrow('无法启动');
+            expect(instances[1].terminate).toHaveBeenCalledTimes(1);
+
+            // Dispose terminates an active idle worker on cancel.
+            await cpu.run(45);
+            expect(instances).toHaveLength(3);
+            controller.abort();
+            expect(instances[2].terminate).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('rejects perfStage on timeout and aborts inner work', async () => {
+        let aborted = false;
+        await expect(perfStage('桥接探测', 20, new AbortController().signal, (inner) => new Promise(() => {
+            inner.addEventListener('abort', () => { aborted = true; }, { once: true });
+        }))).rejects.toThrow('桥接探测超时');
+        expect(aborted).toBe(true);
     });
 });
 

@@ -36,7 +36,7 @@ describe('main pagination compatibility in Library Core', () => {
         const resource = createOnlineCollectionResource('mixed', ports);
         resource.ensure(collection, {});
         await settle();
-        expect(ports.getCollectionTracks.mock.calls).toEqual([[collection, { limit: 1000, offset: 150 }]]);
+        expect(ports.getCollectionTracks.mock.calls).toEqual([[collection, { limit: 300, offset: 150 }]]);
         expect(resource.getSnapshot().tracks.map(track => track.id)).toEqual(['a', 'b', 'last']);
         resource.dispose();
     });

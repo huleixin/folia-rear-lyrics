@@ -7,11 +7,14 @@ export type QishuiRecord = Record<string, any>;
 export const record = (raw: unknown): QishuiRecord => raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 const text = (value: unknown) => value == null ? '' : String(value);
 export function qishuiImage(raw: unknown): string {
-    if (typeof raw === 'string') return raw.startsWith('https://') ? raw : '';
+    const rewriteSize = (href: string): string => href.replace(/(~tplv-[a-z0-9-]+)-image\.image(?:$|[?#])/i, '$1-resize:480:480.image');
+    if (typeof raw === 'string') return raw.startsWith('https://') ? rewriteSize(raw) : '';
     const value = record(raw);
     const url = Array.isArray(value.urls) ? value.urls.find((item: unknown) => typeof item === 'string' && item.startsWith('https://')) : '';
     if (!url) return '';
-    return value.uri && url.endsWith('/') ? `${url}${value.uri}${value.template_prefix ? `~${value.template_prefix}-image.image` : ''}` : url;
+    return value.uri && url.endsWith('/')
+        ? `${url}${value.uri}${value.template_prefix ? `~${value.template_prefix}-resize:480:480.image` : ''}`
+        : rewriteSize(url);
 }
 export function normalizeQishuiSong(raw: unknown): UnifiedSong {
     const song = record(raw);
@@ -21,15 +24,20 @@ export function normalizeQishuiSong(raw: unknown): UnifiedSong {
     if (!/^\d+$/.test(id)) throw new OnlineProviderError('invalid-response', 'Qishui track ID is missing', 'qishui');
     const related = record(song.related_info);
     const album = record(related.album_link);
+    const baseAlbum = record(base.album);
     const artists = Array.isArray(related.artist_links) ? related.artist_links : base.song_maker_team?.composers || [];
+    const coverUrl = qishuiImage(song.display_info?.cover_url)
+        || qishuiImage(album.url_cover)
+        || qishuiImage(album.cover_url)
+        || qishuiImage(baseAlbum.url_cover);
     return {
         id, name: text(base.name), durationMs: Math.max(0, Number(base.duration_ms) || 0),
         artists: artists.filter((artist: QishuiRecord) => artist.name).map((artist: QishuiRecord) => ({
             id: text(artist.id), name: text(artist.name), ...(artist.id ? { catalogRef: { providerId: 'qishui', kind: 'artist' as const, id: text(artist.id) } } : {}),
         })),
         // The car SDK has no album endpoint; retain metadata without an unusable album link.
-        album: { id: text(album.id), name: text(album.name), coverUrl: qishuiImage(song.display_info?.cover_url) },
-        sourceRef: { kind: 'online', providerId: 'qishui', mediaId: id },
+        album: { id: text(album.id), name: text(album.name), coverUrl },
+        sourceRef: { kind: 'online', providerId: 'qishui', mediaId: id, providerData: { qualityHints: record(song.quality_hints) } },
     };
 }
 export function normalizeQishuiCollection(raw: unknown, type = 'playlist'): ProviderCollection {

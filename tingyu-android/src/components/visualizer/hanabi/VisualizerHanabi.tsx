@@ -101,11 +101,13 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning?: Hanabi
         // 只有真正需要新 WebGL 上下文的输入；歌、tuning、暂停、静态模式都就地推给运行时。
         rebuildKey: [currentTime],
         song: songContext,
-        create: async (host, song, signal) => {
-            const [{ HanabiPixiRuntime }] = await Promise.all([
-                import('./createHanabiPixiRuntime'),
-                loadHanabiIcons(song.theme),
-            ]);
+        create: async (host, song, signal, mark) => {
+            // Request the theme's real icons in parallel with renderer startup. The first
+            // frame still waits for these assets before constructing any glyph particles.
+            const themeIcons = loadHanabiIcons(song.theme).then(() => mark?.('theme-icons-ready'));
+            // A candidate can be cancelled before the renderer awaits this work.
+            void themeIcons.catch(() => undefined);
+            const { HanabiPixiRuntime } = await import('./createHanabiPixiRuntime');
             const latest = latestRef.current;
             const runtime = await HanabiPixiRuntime.create({
                 host,
@@ -116,7 +118,10 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning?: Hanabi
                 showText: latest.showText,
                 paused: latest.paused,
                 metadata: metadataRef.current,
+                stageMusicDrawing: props.stageMusicDrawing,
+                themeIcons,
                 signal,
+                mark,
             });
             const current = latestRef.current;
             runtime.setSongMetadata(metadataRef.current);

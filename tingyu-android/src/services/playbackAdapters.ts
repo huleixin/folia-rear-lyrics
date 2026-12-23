@@ -2,7 +2,8 @@ import { AmllDbPlatform, LocalSong, LyricProviderSource, SongResult, UnifiedSong
 import { NavidromeSong } from '../types/navidrome';
 import type { LocalLibraryAssignment, LocalLibraryEntity } from '../types/localLibrary';
 import { buildLocalLibraryIndex, followEntityRedirect, type LocalLibraryIndex } from '../utils/localLibraryIndex';
-import { getLocalCoverAssetUrl } from './localCoverAssetUrl';
+import { getPreferredLocalSongCoverUrl } from './localCoverAssetUrl';
+import { createLocalAlbumArtworkLookup } from '../utils/localAlbumArtwork';
 import { buildLocalSourceRevision, buildNavidromeSourceRevision } from './playbackRecovery/sourceRevision';
 import { fileAudioFormat, resolvePlayingQualityLevel } from '../utils/actualAudioFormat';
 
@@ -212,18 +213,18 @@ export function buildLocalQueue(
     currentSong?: UnifiedSong,
     catalog?: LocalLibraryDisplayCatalog,
     coverSize: number = QUEUE_COVER_SIZE,
+    albumArtwork?: (song: LocalSong) => string | null,
+    preparedCatalogIndex?: LocalLibraryIndex,
 ): UnifiedSong[] {
-    const catalogIndex = catalog
+    const catalogIndex = preparedCatalogIndex ?? (catalog
         ? buildLocalLibraryIndex(catalog.entities, catalog.assignments)
-        : undefined;
+        : undefined);
+    const artwork = albumArtwork ?? createLocalAlbumArtworkLookup(queue, song => getPreferredLocalSongCoverUrl(song, coverSize), catalogIndex);
     const convertedQueue = queue.map(song => {
-        const localCoverUrl = getLocalCoverAssetUrl(song.localCoverAssetId, coverSize);
         return applyLocalLibraryEntityDisplay(buildUnifiedLocalSong({
             localSong: song,
             matchedSong: null,
-            coverUrl: song.useOnlineCover
-                ? song.onlineMetadata?.coverUrl || localCoverUrl
-                : localCoverUrl,
+            coverUrl: artwork(song),
             preferOnlineMetadata: false,
         }), catalog, catalogIndex);
     });

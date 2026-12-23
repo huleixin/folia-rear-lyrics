@@ -49,7 +49,7 @@ data class CarDeviceProfile(
         const val PROTOCOL_INHERIT = "inherit"
 
         private val types = setOf(TYPE_AUTO, TYPE_CAR, TYPE_HEADSET, TYPE_SPEAKER, TYPE_UNKNOWN)
-        private val protocols = setOf(PROTOCOL_INHERIT, "avrcp", "vivo_ucar")
+        private val protocols = setOf(PROTOCOL_INHERIT, "avrcp", "vivo_ucar", CarLyricsProtocol.XIAOMI_CARWITH.key)
 
         fun from(value: JSONObject): CarDeviceProfile {
             val offset = if (value.has("offsetMs") && !value.isNull("offsetMs")) value.optInt("offsetMs", 0).coerceIn(-3000, 3000) else null
@@ -72,6 +72,7 @@ data class LyricsPreferencesState(
     val btMode:String="title",val btContent:String="original",val btIntervalMs:Int=1500,val btMaxChars:Int=180,
     val carMode: String = "auto", val carOffsetMs: Int = 0,
     val carProfiles: List<CarDeviceProfile> = emptyList(),
+    val colorOsLyrics: Boolean = true,
 ) {
     /** The historical "bluetooth" key is the single source of truth for the car lyrics switch. */
     val carEnabled: Boolean get() = bluetooth
@@ -81,6 +82,7 @@ data class LyricsPreferencesState(
         .put("btMode",btMode).put("btContent",btContent).put("btIntervalMs",btIntervalMs).put("btMaxChars",btMaxChars)
         .put("carMode", carMode).put("carOffsetMs", carOffsetMs)
         .put("carProfiles", org.json.JSONArray().also { array -> carProfiles.take(16).forEach { array.put(it.json()) } })
+        .put("colorOsLyrics", colorOsLyrics)
     companion object {
         fun from(value: JSONObject): LyricsPreferencesState {
             fun coordinate(key: String, default: Float) = value.optDouble(key, default.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else default }
@@ -95,8 +97,9 @@ data class LyricsPreferencesState(
                 value.optString("btMode","title").takeIf{it in setOf("title","title_song","artist","album","two_lines")}?:"title",
                 value.optString("btContent","original").takeIf{it in setOf("original","translation","paired")}?:"original",
                 value.optInt("btIntervalMs",1500).coerceIn(1500,5000),value.optInt("btMaxChars",180).coerceIn(32,180),
-                value.optString("carMode", "auto").takeIf { it in setOf("auto", "avrcp", "vivo_ucar") } ?: "auto",
-                value.optInt("carOffsetMs", 0).coerceIn(-3000, 3000), profiles)
+                CarLyricsProtocol.from(value.optString("carMode", "auto")).key,
+                value.optInt("carOffsetMs", 0).coerceIn(-3000, 3000), profiles,
+                value.optBoolean("colorOsLyrics", true))
         }
     }
 }

@@ -1,8 +1,9 @@
-import { selectedLxScript } from './lxSource/selection';
 import { getAudioCacheRoute } from './onlineMusic/resourceKeys';
 import { enabledLxScripts } from './lxSource/selection';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
+import { readLxScriptCode } from './lxSource/scriptFiles';
+import { useSourceRelaySettings } from '../stores/useSourceRelaySettings';
 
 // src/services/lxNativeScriptSync.ts
 // 把用户启用的洛雪脚本交给原生。
@@ -14,6 +15,7 @@ import { getTingyuPlayback } from '../platform/tingyuPlayback';
 // 只传脚本正文与头信息，不传任何凭据；原生侧同样不落任何用户凭据。
 
 interface TingyuPlaybackLx {
+    stageLxBackupScript(options: { ref: string; code: string }): Promise<void>;
     setLxScript(options: {
         id: string;
         name: string;
@@ -39,15 +41,23 @@ export const readLxNativeSyncState = () => ({ ...lastSync });
 
 export const syncLxScriptToNative = (): Promise<void> => {
     const {policy}=useLxSourceStore.getState();
-    const active=selectedLxScript();
-    const payload={cacheRoute:getAudioCacheRoute(),id:active?.id??'',name:active?.name??'',version:active?.version??'',description:active?.description??'',author:active?.author??'',homepage:active?.homepage??'',code:active?.code??'',policy:JSON.stringify(policy),fallbackScripts:enabledLxScripts().slice(1).map(({previous,capabilities,importUrl,...script})=>script)};
-    const signature=JSON.stringify(payload);
+    const [active,...backups]=enabledLxScripts();
+    const payload={cacheRoute:getAudioCacheRoute(),id:active?.id??'',name:active?.name??'',version:active?.version??'',description:active?.description??'',author:active?.author??'',homepage:active?.homepage??'',code:active?.code??'',policy:JSON.stringify(policy),fallbackScripts:backups.map(({previous,capabilities,importUrl,...script})=>script)};
+    const signature=JSON.stringify({...payload,activeRef:active?.codeRef});
     if(signature===queuedSignature)return syncQueue;
     queuedSignature=signature;
     // Serialize mutations so a slow old install can never overwrite the new selection.
     syncQueue=syncQueue.then(async()=>{
+        if (queuedSignature !== signature) return;
         try {
-            const result=await getTingyuPlayback<TingyuPlaybackLx>().setLxScript(payload);
+            const bridge=getTingyuPlayback<TingyuPlaybackLx>();
+            for (const backup of backups) {
+                if (queuedSignature !== signature) return;
+                if (backup.codeRef) await bridge.stageLxBackupScript({ref:backup.codeRef,code:await readLxScriptCode(backup)});
+            }
+            const code=active?.codeRef?await readLxScriptCode(active):payload.code;
+            if (queuedSignature !== signature) return;
+            const result=await bridge.setLxScript({...payload,code});
             lastSync={at:Date.now(),installed:result?.installed===true,error:null};
             if(active&&result?.installed!==true&&queuedSignature===signature)queuedSignature='';
         }catch(error){
@@ -59,7 +69,11 @@ export const syncLxScriptToNative = (): Promise<void> => {
 };
 
 // 用户在设置里启用/切换/删除脚本时立刻同步，不等下一次播放。
-useLxSourceStore.subscribe(() => { void syncLxScriptToNative(); });
+useLxSourceStore.subscribe((next,previous) => {
+    if(next.revision!==previous.revision||next.activeId!==previous.activeId||next.scripts!==previous.scripts
+        ||next.extensionEnabled!==previous.extensionEnabled)void syncLxScriptToNative();
+});
+useSourceRelaySettings.subscribe((next,previous)=>{if(next.enabled!==previous.enabled)void syncLxScriptToNative();});
 
 /** 测试用：忘掉上次同步的内容，强制下一次真的下发。 */
 export const resetLxScriptSyncForTest = (): void => {

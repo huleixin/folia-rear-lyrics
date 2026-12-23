@@ -4,6 +4,8 @@ import { getVisualizerModeLabel } from '../components/visualizer/registry';
 import type { VisualizerMode } from '../types';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { useVisualizerSettingsStore } from '../stores/useVisualizerSettingsStore';
+import { selectDisplaySong, usePlaybackStore } from '../stores/usePlaybackStore';
+import { selectFrontStageMode, useSmartStagePresentation } from '../services/smartStageRuntime';
 
 // src/hooks/useVisualizerModeStepper.ts
 // 面板里用箭头逐个切换歌词动画。每步都弹一次切换提示会刷屏，
@@ -62,8 +64,9 @@ export const useVisualizerModeStepper = (modes: VisualizerMode[]) => {
         }
 
         const stateVisualizer = useVisualizerSettingsStore.getState();
-        const target = stepFrom(stateVisualizer.visualizerMode, direction, availableModes);
-        stateVisualizer.handleSetVisualizerMode(target, { notify: false });
+        const current = selectFrontStageMode(useSmartStagePresentation.getState(), selectDisplaySong(usePlaybackStore.getState()), stateVisualizer.visualizerMode);
+        const target = stepFrom(current, direction, availableModes);
+        stateVisualizer.handleSetVisualizerMode(target, { notify: false, manual: true });
         scheduleNotify();
     }, [scheduleNotify]);
 

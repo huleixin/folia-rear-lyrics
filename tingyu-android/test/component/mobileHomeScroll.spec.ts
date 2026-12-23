@@ -73,7 +73,7 @@ for (const width of [360, 393, 430]) {
                 // Isolated probe fixtures exercise a populated horizontal rail; never shipped as app data.
                 useMobileLibraryStore.setState({ recentTracks: Array.from({ length: 12 }, (_, index) => ({
                     id: `scroll-test-${index}`, name: `测试歌曲 ${index + 1}`, artists: [{ id: 1, name: '滚动测试' }],
-                    album: { id: index, name: '', coverUrl: `/assets/mobile-home/${index % 2 ? 'daily-30' : 'guess-you-like'}.png` },
+                    album: { id: index, name: '', coverUrl: `/assets/mobile-home/${index % 2 ? 'daily-30' : 'guess-you-like'}.webp` },
                     durationMs: 1000, sourceRef: { kind: 'online', providerId: 'probe-a', mediaId: `scroll-test-${index}` },
                 })) });
             });

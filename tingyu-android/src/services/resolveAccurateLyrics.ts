@@ -16,14 +16,14 @@ export async function resolveAccurateLyrics(song:SongResult,result:OmniLyricsRes
     if(state?.hasOnlineOverride||state?.lyricsSource==='imported'||state?.matchedIsPureMusic){if(selected)await cacheSharedLyrics(song,selected,'confirmed-match');return selected;}
     let lyrics=selected,confirmed=!settings.autoUseBestLyric;
     let selection:LyricData['resourceSelection']={source:song.sourceRef?.kind==='online'?String(song.sourceRef.providerId):'platform',mediaId:String(song.id)};
-    if(settings.autoUseBestLyric){
+    if(settings.autoUseBestLyric || result.failure){
         const metadata=getProviderSongMetadata(song),id=song.sourceRef?.kind==='online'?song.sourceRef.providerId:'';
         const providerId:'qq'|'netease'|'kugou'|null=id==='qq'||id==='netease'||id==='kugou'?id as 'qq'|'netease'|'kugou':null;
         try{
             const match=await autoMatchBestLyric(song.name,metadata.artists.map(a=>a.name).join(', '),metadata.durationMs,{
                 album:metadata.album?.name,preferredSource:settings.preferredAlternativeLyricSource,
                 songHasLyrics:hasRenderableLyrics(result.lyrics)||result.isPureMusic===true,
-                ...(providerId?{providerCandidate:{providerId,song,lyricsResult:{lyrics:result.lyrics,isPureMusic:result.isPureMusic}}}:{}),
+                ...(providerId?{providerCandidate:{providerId,song,lyricsResult:result}}:{}),
             });
             if(match&&'lyrics' in match){lyrics=match.lyrics;confirmed=true;selection={source:match.source,mediaId:String(match.id)};}
         }catch{/* A transport failure leaves a provisional platform version, never a none conclusion. */}

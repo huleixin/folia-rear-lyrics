@@ -38,7 +38,7 @@ export default function MobileQueueSheet({ model }: { model: PlayerPanelViewMode
             <span className="mobile-sheet-handle" />
             <header><Music2 size={22} /><strong>{playback.currentSong?.name || t('queue.title')}</strong>
                 <button onClick={playback.onToggle} aria-label={t('ui.close')} autoFocus><X size={22} /></button></header>
-            <QueueTab {...queue} currentSong={playback.currentSong} shouldScrollToCurrent isDaylight={interfaceLight}
+            <QueueTab {...queue} currentSong={playback.currentSong} onOpenOperations={playback.onToggle} shouldScrollToCurrent isDaylight={interfaceLight}
                 canSaveLocalPlaylist={canSaveQueueAsLocalPlaylist(playback.currentSong, queue.playQueue)} />
         </motion.section>
     </motion.div>;

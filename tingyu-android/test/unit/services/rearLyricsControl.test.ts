@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toggleRearCardKeepAwake, canUseRearLyrics, toggleRearLyrics, setRearLyricsBackend, setRearControlEngine, type RearLyricsStatus } from '../../../src/services/rearLyricsControl';
+import { toggleRearCoverSleep, toggleRearCardKeepAwake, canUseRearLyrics, toggleRearLyrics, setRearLyricsBackend, setRearControlEngine, type RearLyricsStatus } from '../../../src/services/rearLyricsControl';
 import { rearSettingsHint, rearSettingsFingerprint, rearSettingsState } from '../../../src/components/modal/settings/rearLyricsSettingsModel';
 
 // test/unit/services/rearLyricsControl.test.ts
@@ -99,3 +99,5 @@ it('gates native-card keep awake by backend and framework, while allowing an exi
         else expect(plugin.setRearCardKeepAwake).not.toHaveBeenCalled();
     }
 });
+
+it('does not call privileged window settings from theme mode',async()=>{const plugin=install({backendMode:'theme',enabled:false});expect(await toggleRearCoverSleep()).toBe(false);expect(await setRearControlEngine('legacy')).toBe(false);expect(plugin.startRearLyrics).not.toHaveBeenCalled();});

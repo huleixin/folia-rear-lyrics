@@ -53,7 +53,7 @@ import { loadOnlineLyricsState, resolveOnlineLyrics, saveOnlineLyricsState, getO
 import { commitUserLyricChoice } from '../platform/foliaColorOsLyrics';
 import { hasLocalSongCover } from '../utils/localSongCover';
 import { isSameLocalSongRecord } from '../utils/localSongRecordEquality';
-import { getLocalCoverAssetUrl } from '../services/localCoverAssetUrl';
+import { loadLocalPlaybackArtwork, resolveLocalPlaybackArtwork } from '../services/localAlbumArtworkService';
 import { applyMatchedMetadata } from '../services/localLibraryCatalogService';
 import { setLocalSongPureMusicMark } from '../services/localSongMatchSelectionService';
 import { buildLocalSongLyricMatchContext, shouldRefreshLocalSongLyricsFromMetadata, shouldRunLocalSongAutomaticMatch } from '../utils/lyrics/localSongMatchContext';
@@ -501,18 +501,16 @@ export function useLibraryPlaybackController({
     }, [patchLocalSongsInState, setStatusMsg]);
 
     const resolveLocalMetadataUI = useCallback(async (localData: LocalSong, matchedSong: SongResult | null) => {
-        const localCoverUrl = getLocalCoverAssetUrl(localData.localCoverAssetId);
-        const preferOnlineCover = localData.useOnlineCover === true;
-        let coverUrl = preferOnlineCover
-            ? (localData.onlineMetadata?.coverUrl || localCoverUrl || null)
-            : localCoverUrl;
+        const albumArtwork = getLocalLibraryCatalogSnapshot().then(async catalog => ({
+            catalog,
+            artwork: await resolveLocalPlaybackArtwork(localData, catalog),
+        }));
+        const [{ catalog, artwork }, resolvedLyrics] = await Promise.all([
+            albumArtwork,
+            resolveLocalSongLyrics(localData, useLyricSettingsStore.getState().localLyricsPriority),
+        ]);
+        let coverUrl = artwork;
 
-        const resolvedLyrics = await resolveLocalSongLyrics(
-            localData,
-            useLyricSettingsStore.getState().localLyricsPriority,
-        );
-
-        const catalog = await getLocalLibraryCatalogSnapshot();
         let unifiedSong = applyLocalLibraryEntityDisplay(buildUnifiedLocalSong({
             localSong: localData,
             matchedSong,
@@ -717,7 +715,7 @@ export function useLibraryPlaybackController({
         setAudioSrc(playbackUrl);
 
         if (initialMeta.coverUrl) {
-            loadCachedOrFetchCover(`cover_local_${preparedLocalSong.id}`, initialMeta.coverUrl).then((resolvedCoverUrl) => {
+            loadLocalPlaybackArtwork(preparedLocalSong.id, initialMeta.coverUrl).then((resolvedCoverUrl) => {
                 if (isCurrent() && currentSongRef.current === initialSongKey) {
                     setManagedCachedCoverUrl(resolvedCoverUrl);
                 }
@@ -769,7 +767,7 @@ export function useLibraryPlaybackController({
                 setIsLyricsLoading(false);
 
                 if (updatedMeta.coverUrl && updatedMeta.coverUrl !== initialMeta.coverUrl) {
-                    loadCachedOrFetchCover(`cover_local_${updatedLocalSong.id}`, updatedMeta.coverUrl).then((resolvedCoverUrl) => {
+                    loadLocalPlaybackArtwork(updatedLocalSong.id, updatedMeta.coverUrl).then((resolvedCoverUrl) => {
                         if (isCurrent() && currentSongRef.current === initialSongKey) {
                             setManagedCachedCoverUrl(resolvedCoverUrl);
                         }
@@ -1364,8 +1362,13 @@ export function useLibraryPlaybackController({
                     if (updatedSong.useOnlineCover && updatedSong.onlineMetadata?.coverUrl) {
                         try {
                             const resolvedCoverUrl = await loadCachedOrFetchCover(`cover_local_${updatedSong.id}`, updatedSong.onlineMetadata.coverUrl);
+                            if (!isCurrentLyricEdit()) {
+                                if (isBlobObjectUrl(resolvedCoverUrl)) URL.revokeObjectURL(resolvedCoverUrl);
+                                return;
+                            }
                             setManagedCachedCoverUrl(resolvedCoverUrl || updatedSong.onlineMetadata.coverUrl);
                         } catch (error) {
+                            if (!isCurrentLyricEdit()) return;
                             console.warn('Failed to cache updated cover:', error);
                             setManagedCachedCoverUrl(updatedSong.onlineMetadata.coverUrl);
                         }

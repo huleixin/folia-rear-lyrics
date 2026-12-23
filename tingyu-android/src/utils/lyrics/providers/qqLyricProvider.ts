@@ -6,6 +6,7 @@
  */
 
 import { SongResult } from '../../../types';
+import { OnlineProviderError } from '../../../types/onlineMusic';
 import { parseLyricsByFormat } from '../parserCore';
 import { detectTimedLyricFormat } from '../formatDetection';
 import { qrcDecrypt } from './qrcDecrypt';
@@ -77,7 +78,9 @@ async function requestQQ(method: string, module: string, param: any): Promise<an
   });
 
   if (!response.ok) {
-    throw new Error(`QQ Music API request failed: ${response.status}`);
+    const retryAfter = response.headers.get('Retry-After');
+    const retryMs = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
+    throw new OnlineProviderError('invalid-response', 'QQ lyric endpoint failed', 'qq', undefined, response.status, retryMs);
   }
 
   const data = await response.json();
@@ -113,7 +116,7 @@ function detectIsQrc(content: string): boolean {
 /**
  * Searches songs on QQ Music.
  */
-export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20): Promise<SongResult[]> {
+export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20, strict = false): Promise<SongResult[]> {
   const safeKeyword = keyword.trim();
   if (!safeKeyword) return [];
 
@@ -143,6 +146,7 @@ export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20): 
       const artists = (info.singer || []).map((s: any, idx: number) => ({
         id: s.id || idx,
         name: s.name || 'Unknown Artist',
+        ...(s.mid ? { catalogRef: { providerId: 'qq', kind: 'artist', id: s.mid } } : {}),
       }));
       
       const albumMid = info.album?.mid;
@@ -158,12 +162,14 @@ export async function searchQQLyrics(keyword: string, page = 1, pageSize = 20): 
           id: Number(info.album?.id || 0),
           name: info.album?.name || 'Unknown Album',
           coverUrl: picUrl,
+          ...(albumMid ? { catalogRef: { providerId: 'qq', kind: 'album', id: albumMid } } : {}),
         },
         durationMs: (info.interval || 0) * 1000,
         qqMid: info.mid,
       };
     });
   } catch (error) {
+    if (strict) throw error;
     console.error('[QQMusic] Search failed:', error);
     return [];
   }
@@ -201,34 +207,39 @@ export async function fetchQQLyrics(
     type: 0,
   };
 
-  try {
-    const data = await requestQQ("GetPlayLyricInfo", "music.musichallSong.PlayLyricInfo", param);
-    const encryptedLyricHex = data?.lyric;
-    const encryptedTransHex = data?.trans;
-    const encryptedRomanizationHex = data?.roma;
-
-    if (!encryptedLyricHex) {
-      return null;
-    }
-
-    const decryptedLyric = await qrcDecrypt(encryptedLyricHex);
-    const decryptedTrans = encryptedTransHex ? await qrcDecrypt(encryptedTransHex) : '';
-    const decryptedRomanization = encryptedRomanizationHex ? await qrcDecrypt(encryptedRomanizationHex) : '';
-
-    const isQrc = detectIsQrc(decryptedLyric);
-    const format = isQrc ? 'qrc' : detectTimedLyricFormat(decryptedLyric);
-
-    const parsed = parseLyricsByFormat(format, decryptedLyric, decryptedTrans, {}, decryptedRomanization);
-    if (!parsed) {
-      return null;
-    }
-    parsed.isWordByWord = isQrc;
-    if (options.chorusRanges && options.chorusRanges.length > 0) {
-      return applyNeteaseChorusByTime(parsed, options.chorusRanges);
-    }
-    return applyDetectedChorusEffects(parsed, decryptedLyric);
-  } catch (error) {
-    console.error('[QQMusic] Fetch lyrics failed:', error);
-    return null;
+  const data = await requestQQ("GetPlayLyricInfo", "music.musichallSong.PlayLyricInfo", param);
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !('lyric' in data)) {
+    throw new SyntaxError('Invalid QQ lyric payload');
   }
+  const encryptedLyricHex = data.lyric;
+  const encryptedTransHex = data?.trans;
+  const encryptedRomanizationHex = data?.roma;
+
+  if (encryptedLyricHex == null || encryptedLyricHex === '') return null;
+  if (typeof encryptedLyricHex !== 'string') throw new SyntaxError('Invalid QQ lyric payload');
+
+  let decryptedLyric: string;
+  let decryptedTrans: string;
+  let decryptedRomanization: string;
+  try {
+    decryptedLyric = await qrcDecrypt(encryptedLyricHex);
+    decryptedTrans = encryptedTransHex ? await qrcDecrypt(encryptedTransHex) : '';
+    decryptedRomanization = encryptedRomanizationHex ? await qrcDecrypt(encryptedRomanizationHex) : '';
+  } catch {
+    throw new SyntaxError('Could not decode QQ lyric response');
+  }
+
+  const isQrc = detectIsQrc(decryptedLyric);
+  const format = isQrc ? 'qrc' : detectTimedLyricFormat(decryptedLyric);
+
+  const parsed = parseLyricsByFormat(format, decryptedLyric, decryptedTrans, {}, decryptedRomanization);
+  if (!parsed) {
+    throw new SyntaxError('Invalid QQ lyric response');
+  }
+  parsed.isWordByWord = isQrc;
+  if (options.chorusRanges && options.chorusRanges.length > 0) {
+    return applyNeteaseChorusByTime(parsed, options.chorusRanges);
+  }
+  return applyDetectedChorusEffects(parsed, decryptedLyric);
+
 }

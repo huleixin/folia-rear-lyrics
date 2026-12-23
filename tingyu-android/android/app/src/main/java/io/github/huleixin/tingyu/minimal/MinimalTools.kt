@@ -21,12 +21,37 @@ data class MinimalQualityOption(
     val selectable: Boolean = true,
 )
 
+/** 手动换源 · 音乐平台条目。 */
+data class MinimalSourcePlatform(
+    val key: String,
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val badge: String = "",
+    val isOriginal: Boolean = false,
+    val active: Boolean = false,
+    val selected: Boolean = false,
+)
+
+/** 手动换源 · 第三方解析渠道条目。 */
+data class MinimalSourceChannel(
+    val key: String,
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val badge: String = "",
+    val healthy: Boolean = true,
+    val active: Boolean = false,
+    val selected: Boolean = false,
+)
+
 /** 音质页的投影。 */
 data class MinimalQualityState(
     val current: String = "",
     val currentLabel: String = "",
     val preferredLabel: String = "",
     val actual: String = "",
+    val outputRoute: String = "",
     val specs: String = "",
     val status: String = "",
     val source: String = "",
@@ -37,6 +62,23 @@ data class MinimalQualityState(
     val error: String = "",
     val local: Boolean = false,
     val options: List<MinimalQualityOption> = emptyList(),
+    val originalSource: String = "",
+    val songTitle: String = "",
+    val artist: String = "",
+    val sourceKindLabel: String = "",
+    val actualQualityLabel: String = "",
+    val sourceMode: String = "auto",
+    val activeChoiceKey: String = "auto",
+    val activeChoiceLabel: String = "自动选择",
+    val autoSubtitle: String = "",
+    val canSwitchSources: Boolean = false,
+    val sourceDisabledReason: String = "",
+    val platforms: List<MinimalSourcePlatform> = emptyList(),
+    val channels: List<MinimalSourceChannel> = emptyList(),
+    val channelsHint: String = "",
+    val attempts: List<String> = emptyList(),
+    val sourceChoices: List<Pair<String, String>> = emptyList(),
+    val searchingSources: Boolean = false,
 )
 
 data class MinimalSoundscapeCard(
@@ -236,18 +278,74 @@ data class MinimalTools(
                     )
                 }
             } else emptyList()
+            val parsedPlatforms = qualityJson.optJSONArray("platforms")?.let { list ->
+                (0 until minOf(list.length(), 16)).mapNotNull { idx ->
+                    val item = list.optJSONObject(idx) ?: return@mapNotNull null
+                    val key = item.optString("key", "").take(64)
+                    val label = item.optString("label", "").take(60)
+                    if (key.isEmpty() || label.isEmpty()) return@mapNotNull null
+                    MinimalSourcePlatform(
+                        key = key,
+                        id = item.optString("id", "").take(48),
+                        label = label,
+                        subtitle = item.optString("subtitle", "").take(96),
+                        badge = item.optString("badge", "").take(32),
+                        isOriginal = item.optBoolean("isOriginal", false),
+                        active = item.optBoolean("active", false),
+                        selected = item.optBoolean("selected", false),
+                    )
+                }
+            }.orEmpty()
+            val parsedChannels = qualityJson.optJSONArray("channels")?.let { list ->
+                (0 until minOf(list.length(), 16)).mapNotNull { idx ->
+                    val item = list.optJSONObject(idx) ?: return@mapNotNull null
+                    val key = item.optString("key", "").take(80)
+                    val label = item.optString("label", "").take(80)
+                    if (key.isEmpty() || label.isEmpty()) return@mapNotNull null
+                    MinimalSourceChannel(
+                        key = key,
+                        id = item.optString("id", "").take(64),
+                        label = label,
+                        subtitle = item.optString("subtitle", "").take(120),
+                        badge = item.optString("badge", "").take(32),
+                        healthy = item.optBoolean("healthy", true),
+                        active = item.optBoolean("active", false),
+                        selected = item.optBoolean("selected", false),
+                    )
+                }
+            }.orEmpty()
             val quality = MinimalQualityState(
                 current = qualityJson.optString("current", ""),
                 currentLabel = qualityJson.optString("currentLabel", ""),
                 preferredLabel = qualityJson.optString("preferredLabel", ""),
+                outputRoute = qualityJson.optString("outputRoute", ""),
                 actual = qualityJson.optString("actual", ""),
                 specs = qualityJson.optString("specs", "").take(120),
                 status = qualityJson.optString("status", "").take(120),
                 source = qualityJson.optString("source", "").take(60),
+                originalSource = qualityJson.optString("originalSource").take(120),
+                songTitle = qualityJson.optString("songTitle").take(200),
+                artist = qualityJson.optString("artist", "").take(160),
+                sourceKindLabel = qualityJson.optString("sourceKindLabel", "").take(32),
+                actualQualityLabel = qualityJson.optString("actualQualityLabel", "").take(80),
+                sourceMode = qualityJson.optString("sourceMode", "auto").take(16),
+                activeChoiceKey = qualityJson.optString("activeChoiceKey", "auto").take(80),
+                activeChoiceLabel = qualityJson.optString("activeChoiceLabel", "自动选择").take(80),
+                autoSubtitle = qualityJson.optString("autoSubtitle", "").take(120),
+                canSwitchSources = qualityJson.optBoolean("canSwitchSources", false),
+                sourceDisabledReason = qualityJson.optString("sourceDisabledReason", "").take(120),
+                platforms = parsedPlatforms,
+                channels = parsedChannels,
+                channelsHint = qualityJson.optString("channelsHint", "").take(160),
+                attempts = qualityJson.optJSONArray("attempts")?.let { list -> (0 until minOf(list.length(), 12)).map { list.optString(it).take(180) } }.orEmpty(),
+                sourceChoices = qualityJson.optJSONArray("choices")?.let { list -> (0 until minOf(list.length(), 16)).mapNotNull {
+                    list.optJSONObject(it)?.let { item -> item.optString("key").take(180) to item.optString("label").take(120) }
+                } }.orEmpty(),
+                searchingSources = qualityJson.optBoolean("searchingSources"),
                 reported = qualityJson.optString("reported", "").take(32),
                 switching = qualityJson.optBoolean("switching", false),
                 downgraded = qualityJson.optBoolean("downgraded", false),
-                notice = qualityJson.optString("notice", "").take(160),
+                notice = qualityJson.optString("notice", "").take(240),
                 error = qualityJson.optString("error", ""),
                 local = qualityJson.optBoolean("local", false),
                 options = parsedOptions,

@@ -11,6 +11,7 @@
         android:xlargeScreens="true" />
 
     <queries>
+        <package android:name="com.android.thememanager" />
         <package android:name="com.xiaomi.subscreencenter" />
         <package android:name="com.vivo.car.networking" />
         <package android:name="com.vivo.musicwidgetmix" />
@@ -29,6 +30,9 @@
     <application
         android:name=".TingyuApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/audio_cache_backup_rules"
+        android:dataExtractionRules="@xml/audio_cache_data_extraction"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="${tingyuAppLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -51,6 +55,7 @@
         <!-- 背屏中心是另一个应用（系统应用）：Android 11+ 的包可见性会拦 content provider
              调用。forceQueryable 让宿主 register 不被可见性挡住，真正的门仍是 Provider 内的
              UID 校验（只接受 com.xiaomi.subscreencenter）。 -->
+        <provider android:name=".ThemeRearProvider" android:authorities="${applicationId}.theme" android:exported="true" android:forceQueryable="true" android:grantUriPermissions="false" />
         <provider android:name=".RearHostProvider" android:authorities="${applicationId}.rearhost"
             android:exported="true" android:forceQueryable="true" android:grantUriPermissions="false" />
         <!-- HyperOS opt-in for activities launched on the Xiaomi rear display. -->
@@ -71,6 +76,10 @@
             android:name=".FoliaPlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".cast.TvCastService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <receiver
             android:name=".PlaybackActionReceiver"
             android:exported="false" />
@@ -148,6 +157,10 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- TV streaming is explicitly started by the user, entirely on the selected LAN. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 把<b>自己的</b>背屏歌词任务重新置顶（ActivityManager.moveTaskToFront）。normal 级，安装即授予；

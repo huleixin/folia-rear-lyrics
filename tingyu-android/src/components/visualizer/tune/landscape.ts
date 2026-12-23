@@ -3,7 +3,7 @@ import { hillGround, type Stage } from './stage';
 
 // The outdoor scenes (flight, hills, snow) as characters: sun or moon, ridges, ground, trees and a campsite.
 // Distances in character rows account for the terminal's 1:2 cell aspect.
-function halo(g: Grid, t: number) {
+function halo(g: Grid, t: number, sceneryGlow: number) {
     const r = Math.min(g.cols * 0.21, g.rows * 0.174);
     for (let y = Math.floor(g.horizon - 1.2 * r); y < g.horizon + r; y++) {
         for (let x = 0; x < g.cols; x++) {
@@ -11,7 +11,7 @@ function halo(g: Grid, t: number) {
             const d = Math.hypot(dx, (y - g.horizon) / r);
             const k = dx < 0 ? x + y : x - y;
             if (d < 0.58) g.put(x, y, noise(x + Math.floor(t * 2), y) > 0.93 ? '~' : ' ', 0.24);
-            else if (d < 1 && Math.abs(dx) < 0.8) g.put(x, y, noise(x, y) > 0.97 ? '^' : 'V', 0.85 - 0.4 * d);
+            else if (d < 1 && Math.abs(dx) < 0.8) g.put(x, y, noise(x, y) > 0.97 ? '^' : 'V', Math.min(1, (0.85 - 0.4 * d) * (1 + sceneryGlow)));
             else if (d < 1.16 && k % (d < 1 ? 3 : 4) === 0) g.put(x, y, dx < 0 ? '/' : '\\', 0.44);
         }
     }
@@ -52,12 +52,12 @@ function camp(g: Grid, s: Stage) {
     }
 }
 
-export function landscape(g: Grid, s: Stage) {
+export function landscape(g: Grid, s: Stage, sceneryGlow = 0) {
     const { scene, t, cam, world } = s;
     const flight = scene === 0;
     const snow = scene === 3;
     const scroll = flight ? t * g.cols * 0.04 : cam;
-    if (flight) halo(g, t);
+    if (flight) halo(g, t, sceneryGlow);
     else g.art(Math.floor(g.cols * 0.79 - cam * 0.08), Math.floor(g.rows * 0.44), [' ,--.', '/@@( ', '|@@( ', ' \\@@) ', '  -- '], 0.92);
 
     for (let x = 0; x < g.cols; x++) {
@@ -74,7 +74,7 @@ export function landscape(g: Grid, s: Stage) {
             } else if (y < ground || flight) {
                 g.put(x, y, y === near ? 'A' : ' /\\|,  #'[Math.floor(n * 7)], 0.27 + n * 0.22);
             } else {
-                const glow = snow ? 0.5 * Math.exp(-Math.hypot(wx - world * 0.32 - 18, 2 * (y - ground)) / 16) : 0;
+                const glow = snow ? 0.5 * (1 + sceneryGlow * .6) * Math.exp(-Math.hypot(wx - world * 0.32 - 18, 2 * (y - ground)) / 16) : 0;
                 g.put(x, y, y === ground ? '_' : '  .,:~'[Math.floor(n * 6)], 0.22 + glow + n * 0.25);
             }
         }

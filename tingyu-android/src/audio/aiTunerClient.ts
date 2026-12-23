@@ -27,6 +27,7 @@ export type AiTunerClientResult =
         explanation: string;
         sourceMode: 'local_test' | 'remote_ai';
         remainingQuota?: number;
+        availableQuota?: number;
     }
     | {
         ok: false;
@@ -164,12 +165,16 @@ export const requestAiTunerGeneration = async (
                     message: '云端 AI 返回参数未通过安全校验，已拒绝应用并保留当前音效。',
                 };
             }
+            const rawAvailable = (rawRes as { availableQuota?: unknown }).availableQuota;
             return {
                 ok: true,
                 recipe: validated.recipe,
                 explanation: validated.explanation,
                 sourceMode: 'remote_ai',
                 remainingQuota: rawRes.remainingQuota,
+                availableQuota: typeof rawAvailable === 'number' && Number.isFinite(rawAvailable)
+                    ? Math.max(0, rawAvailable)
+                    : undefined,
             };
         } catch {
             return {
@@ -244,6 +249,9 @@ export const requestAiTunerGeneration = async (
             explanation: validated.explanation,
             sourceMode: 'remote_ai',
             remainingQuota: data.remainingQuota,
+            availableQuota: typeof (data as { availableQuota?: unknown }).availableQuota === 'number'
+                ? Math.max(0, Number((data as { availableQuota?: unknown }).availableQuota))
+                : undefined,
         };
     } catch (err) {
         if (options.signal?.aborted) {

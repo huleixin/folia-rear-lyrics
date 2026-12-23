@@ -51,7 +51,7 @@ test('sandbox preview through real loopback API: layout, expiry, permanent, unbi
     };
     await signIn();
     assert.equal(await page.locator('input[name=test-plan]:checked').inputValue(),'test-pro-lifetime');
-    assert.deepEqual(await page.locator('#plans strong').allTextContents(),['¥3.90','¥14.90','¥24.90']);
+    assert.deepEqual(await page.locator('#plans strong').allTextContents(),['¥3.90','¥19.90','¥39.90']);
     assert.equal(await page.locator('#redemption-off').isVisible(),true);
     assert.equal(await page.locator('#membership').textContent(),'未开通');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -63,7 +63,7 @@ test('sandbox preview through real loopback API: layout, expiry, permanent, unbi
       product:'android',kind:'rear_quality_pro',paidCents:390,paid:true,verifiedSameBuyer:true});
     await page.locator('#refresh').click();
     await page.waitForFunction(()=>document.querySelector('#membership').textContent.includes('历史权益'));
-    assert.match(await page.locator('#quote').textContent(),/21\.00/);
+    assert.match(await page.locator('#quote').textContent(),/36\.00/);
     await page.locator('#card').fill('not-a-fixture-card');
     const pending=outgoing.length;
     await page.locator('#redeem-form button').click();

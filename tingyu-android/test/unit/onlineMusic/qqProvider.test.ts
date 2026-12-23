@@ -814,7 +814,7 @@ describe('qqProvider', () => {
             fetchedAt: expect.any(Number),
             quality: 'high',
             requestedQuality: 'lossless',
-            qualityFallbackReason: 'unsupported',
+            qualityFallbackReason: 'unconfirmed',
             qualityVerified: false,
         });
         expect(requestMock.mock.calls).toEqual([
@@ -1119,7 +1119,7 @@ describe('qqProvider', () => {
             items: [expect.objectContaining({ qqMid: '003rJSwm3TechU' })],
         });
         expect(requestMock.mock.calls).toEqual([
-            ['song_list_detail', { disstid: '7' }],
+            ['song_list_detail', { disstid: '7', limit: 50, offset: 0 }],
             ['user_liked_songs', { offset: 0, limit: 100 }],
             ['user_liked_songs', { offset: 0, limit: 50 }],
         ]);
@@ -1269,13 +1269,13 @@ describe('qqProvider', () => {
     });
 
     // 上游的 total 可能比实际读得到的多（被过滤掉的歌）：只看 total 的话会一直翻空页。
-    it('stops paging an owned playlist on an empty page even when the total promises more', async () => {
+    it('preserves incomplete state when the owned playlist ends below its reported total', async () => {
         requestMock.mockResolvedValue({ code: 200, songs: [], total: 37, more: false });
         const collection = normalizeQqCollection({ tid: 7, dirId: 2, dirName: '新建歌单' });
 
         await expect(qqProvider.catalog!.getPlaylistTracks!(7, 50, 36, collection)).resolves.toMatchObject({
             items: [],
-            hasMore: false,
+            hasMore: true,
             nextOffset: 36,
         });
     });

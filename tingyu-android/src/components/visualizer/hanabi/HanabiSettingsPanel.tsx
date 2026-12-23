@@ -146,7 +146,7 @@ export default function HanabiSettingsPanelBridge(props: VisualizerSettingsPanel
     useEffect(() => { if (!dragging.current) { setDraft(saved); latest.current = saved; } }, [saved]);
     const commit = () => {
         dragging.current = false;
-        useVisualizerSettingsStore.getState().handleSetHanabiTuning(latest.current);
+        if (!props.onHanabiTuningChange) useVisualizerSettingsStore.getState().handleSetHanabiTuning(latest.current);
         props.onSliderCommit?.();
     };
     return <HanabiSettingsPanel {...props} hanabiTuning={props.hanabiTuning ?? draft}

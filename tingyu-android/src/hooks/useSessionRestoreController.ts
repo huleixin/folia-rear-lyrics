@@ -13,6 +13,7 @@ import { getFromCache, getLocalSongs } from '../services/db';
 import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
 import { appDatabase } from '../services/appDatabase';
 import { createLocalPlaybackReconciler } from '../utils/localPlaybackReconciliation';
+import { refreshRecoveredLocalArtwork } from '../services/localAlbumArtworkService';
 import { prefetchNearbySongs } from '../services/prefetchService';
 import type { ThemeCacheSongKey } from '../services/themeCache';
 import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccountStore';
@@ -106,8 +107,10 @@ export function useSessionRestoreController({
                     const legacy = reply.status === 'empty'
                         ? { song:await getFromCache<SongResult>('last_song'),queue:await getFromCache<SongResult[]>('last_queue')??[] }
                         : undefined;
-                    const plan = chooseRecoveryPlan(reply,legacy);
-                    if (!plan || generation !== playbackGenerationRef.current || usePlaybackStore.getState().currentSong) { finishRecovery(reply); return; }
+                    const snapshotPlan = chooseRecoveryPlan(reply,legacy);
+                    if (!snapshotPlan || generation !== playbackGenerationRef.current || usePlaybackStore.getState().currentSong) { finishRecovery(reply); return; }
+                    const plan = await refreshRecoveredLocalArtwork(snapshotPlan);
+                    if (generation !== playbackGenerationRef.current || usePlaybackStore.getState().currentSong) { finishRecovery(reply); return; }
                     shouldAutoPlayRef.current=false;
                     const settings=useAudioSettingsStore.getState();
                     const loop=plan.mode==='shuffle'?(plan.loopMode??settings.loopMode):plan.mode;

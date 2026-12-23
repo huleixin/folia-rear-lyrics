@@ -22,6 +22,10 @@ public final class InterfaceAppearance {
         catch(ClassCastException invalid){return "classic";}
     }
     public static int launchTheme(Context context) {return InterfaceThemes.INSTANCE.launchTheme(style(context),mode(context));}
+    public static int launchColor(Context context) {
+        String style=style(context);
+        return "custom".equals(style) ? CustomThemeStore.launchColor(context,light(context)) : LaunchSurface.INSTANCE.color(light(context),style);
+    }
     public static boolean systemLight(Context context) { return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_NO; }
     public static boolean light(Context context) { return resolve(mode(context),systemLight(context)); }
     public static void save(Context context,String mode) {save(context,mode,style(context));}

@@ -95,8 +95,15 @@ describe('onlineMetadataSearchService', () => {
         await searchOnlineMetadata('qq', 'custom user text', {
             title: 'Target Song', artist: '', durationMs: 0,
         });
-        expect(searchQQLyrics).toHaveBeenCalledWith('custom user text', 1, 10);
+        expect(searchQQLyrics).toHaveBeenCalledWith('custom user text', 1, 10, true);
         expect(neteaseApi.cloudSearch).not.toHaveBeenCalled();
+    });
+
+    it('distinguishes a QQ request error from a successful search with no candidates', async () => {
+        const target = { title: 'Target Song', artist: '', durationMs: 0 };
+        vi.mocked(searchQQLyrics).mockRejectedValueOnce(new Error('request failed')).mockResolvedValueOnce([]);
+        await expect(searchOnlineMetadata('qq', 'Target Song', target)).rejects.toThrow('request failed');
+        await expect(searchOnlineMetadata('qq', 'Target Song', target)).resolves.toEqual([]);
     });
 
     it('stops waiting for a provider request when cancelled', async () => {

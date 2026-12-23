@@ -16,6 +16,7 @@ it.each(['qq', 'netease', 'kugou'])('keeps %s playlist/account identity while us
     const script = { id: 'playlist-test',name:'test',version:'1',description:'',author:'',homepage:'', code: '', capabilities: { tx: { name: 'QQ', qualitys: ['128k'] } } } as LxScript;
     useLxSourceStore.setState({extensionEnabled:true, scripts: [script], activeId: null });
     useOnlineProviderAccountStore.getState().setActiveProviderId(provider);
+    useLxSourceStore.getState().setPolicy({routing:'lx-first'});
     omni.activateLxSource(script.id);
     expect(useOnlineProviderAccountStore.getState().activeProviderId).toBe(provider);
     const song = { id: '7', name: 'Song', artists: [], album: { id: '', name: '' }, durationMs: 120000,
@@ -24,6 +25,6 @@ it.each(['qq', 'netease', 'kugou'])('keeps %s playlist/account identity while us
     resolve.mockResolvedValue({ url: 'https://audio.example/lx.mp3', quality: 'high', fetchedAt: 1 });
     expect(isSongUnavailable(song)).toBe(false);
     expect((await omni.getAudioSource(song, 'high'))?.url).toContain('/lx.mp3');
-    expect(resolve).toHaveBeenCalledWith(song, 'high');
+    expect(resolve).toHaveBeenCalledWith(song, 'high',undefined,expect.any(Function),undefined,undefined);
     expect(song).toEqual(before);
 });

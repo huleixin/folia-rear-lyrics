@@ -34,19 +34,22 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 import io.github.huleixin.tingyu.coloros.ColorOsLyricBridge;
+import io.github.huleixin.tingyu.playback.PlaybackArtworkBinding;
 
 public class FoliaPlaybackService extends Service {
     private static final String CHANNEL_ID = "folia_playback";
     private static final int NOTIFICATION_ID = 31009;
     public static final String ACTION_REFRESH_METADATA = "io.github.huleixin.tingyu.action.REFRESH_METADATA";
     private MediaSession mediaSession;
+    private io.github.huleixin.tingyu.playback.usb.UsbMediaSessionVolume usbSessionVolume;
     private final ExecutorService artworkExecutor = Executors.newSingleThreadExecutor();
     // 封面下载统一走 NativeArtworkRepository（songKey 键，内存 LRU + 磁盘缓存）。
     // 此前服务这里自建 OkHttp、以 URL 为键独立下载独立缓存 —— 与 SongInfoLoader 的
     // 仓库互不命中，同一张图被两条链各下载一次、各存一份，锁屏与舞台还会互相触发重建。
-    private final Set<String> pendingArtworkUrls = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<PlaybackArtworkBinding.Track> pendingArtwork = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final PlaybackArtworkBinding artworkBinding = new PlaybackArtworkBinding();
     private boolean publishedPlayback = false;
-    private String artworkAttemptUrl = "";
+    private PlaybackArtworkBinding.Track artworkAttempt;
     private long artworkAttemptAt = 0L;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile String currentArtworkUrl = "";
@@ -294,6 +297,8 @@ public class FoliaPlaybackService extends Service {
         mediaSession = new MediaSession(this, "FoliaPlayback");
         mediaSession.setPlaybackToLocal(new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        usbSessionVolume = new io.github.huleixin.tingyu.playback.usb.UsbMediaSessionVolume(mediaSession,
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(this));
         mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         mediaSession.setSessionActivity(PendingIntent.getActivity(this, 0,
             new Intent(this, MainActivity.class)
@@ -432,24 +437,25 @@ public class FoliaPlaybackService extends Service {
         if (tag == null) return;
         String key = tag.optString("songKey");
         if (key.isEmpty()) return;
+        boolean songChanged = !key.equals(cachedSongKey);
         cachedSongKey = key;
         lyricGeneration++;
         lyricGuard.onTrack(key, lyricGeneration);
-        if (tag.has("title")) cachedTitle = tag.optString("title");
-        if (tag.has("artist")) cachedArtist = tag.optString("artist");
-        if (tag.has("album")) cachedAlbum = tag.optString("album");
-        if (tag.has("coverUrl")) cachedCoverUrl = tag.optString("coverUrl");
-        // 队列项的封面字段名是 `artwork`（只有播放插件推当前曲时才叫 coverUrl）。少了这一条，
-        // 服务被系统重建后卡片一定会退回占位图，而且原生自己也补不回来。
-        if (cachedCoverUrl.isEmpty() && tag.has("artwork")) cachedCoverUrl = tag.optString("artwork");
+        if (songChanged || tag.has("title")) cachedTitle = tag.optString("title");
+        if (songChanged || tag.has("artist")) cachedArtist = tag.optString("artist");
+        if (songChanged || tag.has("album")) cachedAlbum = tag.optString("album");
+        // Current-item fields only: an item without cover art cannot inherit a preceding item's URI.
+        String cover = tag.optString("coverUrl", "").trim();
+        if (cover.isEmpty()) cover = tag.optString("artwork", "").trim();
+        if (songChanged || !cover.isEmpty()) cachedCoverUrl = cover;
         long duration = tag.optLong("duration", 0L);
         if (duration <= 0L) duration = tag.optLong("durationMs", 0L);
-        if (duration > 0) cachedDurationMs = duration;
+        if (songChanged || duration > 0) cachedDurationMs = Math.max(0L, duration);
         cachedPositionMs = Math.max(0L, tag.optLong("position", 0L));
         cachedPositionUpdatedAt = SystemClock.elapsedRealtime();
         cachedPlaying = tag.optBoolean("playing", false);
         publishedPlayback = true;
-        currentArtworkUrl = cachedCoverUrl.trim();
+        bindArtwork();
         io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("service-restore-engine",
             new com.getcapacitor.JSObject()
                 .put("song", io.github.huleixin.tingyu.playback.PlaybackDiagnostics.anonKey(cachedSongKey))
@@ -609,8 +615,8 @@ public class FoliaPlaybackService extends Service {
      * <p>三道闸：仍在这一首、服务仍在跑、位图非空。任何一条不满足就什么都不做 ——
      * 把上一首的封面写进新歌，比不显示封面糟得多。
      */
-    public static boolean applyNativeArtwork(String songKey, Bitmap bitmap) {
-        return applyNativeArtwork(songKey, bitmap, 1);
+    public static boolean applyNativeArtwork(String songKey, String artworkUrl, Bitmap bitmap) {
+        return applyNativeArtwork(songKey, artworkUrl == null ? "" : artworkUrl.trim(), bitmap, 1);
     }
 
     /**
@@ -620,12 +626,14 @@ public class FoliaPlaybackService extends Service {
      *                直接丢弃会让这首永远没有封面（服务自己的下载路径可能同样失败），
      *                所以这里给它一次按引擎当前曲确认过的延后重试。
      */
-    private static boolean applyNativeArtwork(String songKey, Bitmap bitmap, int retries) {
+    private static boolean applyNativeArtwork(String songKey, String artworkUrl, Bitmap bitmap, int retries) {
         FoliaPlaybackService service = activeService;
         if (service == null || !running || songKey == null || bitmap == null || bitmap.isRecycled()) return false;
         service.mainHandler.post(() -> {
             try {
                 if (activeService != service || !running) return;
+                boolean engineIsSong = songKey.equals(io.github.huleixin.tingyu.playback.NativeAudioEngine.currentKey());
+                if (io.github.huleixin.tingyu.playback.NativeAudioEngine.isActive() && !engineIsSong) return;
                 boolean matched = songKey.equals(service.cachedSongKey);
                 io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("artwork-apply",
                     new com.getcapacitor.JSObject()
@@ -636,19 +644,19 @@ public class FoliaPlaybackService extends Service {
                 if (!matched) {
                     // 服务还没跟上，但引擎已经在放这一首：稍后再认一次，仍然要求服务那时
                     // 的当前曲就是它 —— 不能用「引擎说是」直接把封面写进别人的 metadata。
-                    boolean engineIsSong = songKey.equals(
-                        io.github.huleixin.tingyu.playback.NativeAudioEngine.currentKey());
                     if (retries > 0 && engineIsSong && !bitmap.isRecycled()) {
                         service.mainHandler.postDelayed(
-                            () -> applyNativeArtwork(songKey, bitmap, retries - 1), 700L);
+                            () -> applyNativeArtwork(songKey, artworkUrl, bitmap, retries - 1), 700L);
                     }
                     return;
                 }
-                // 记「这张图属于哪个地址」时用服务自己的封面字段：`currentArtworkUrl` 可能要等到
-                // 下一次 onStartCommand。若在这里写进一个空串，紧接着的发布就会因为
-                // 「URL 为空」把刚拿到的封面当成过期清掉。
-                String url = service.cachedCoverUrl == null ? "" : service.cachedCoverUrl.trim();
-                if (url.isEmpty()) url = service.currentArtworkUrl;
+                PlaybackArtworkBinding.Track current = service.artworkBinding.current();
+                if (!current.acceptsNativeResult(songKey, artworkUrl)) return;
+                if (current.url.isEmpty()) {
+                    service.cachedCoverUrl = artworkUrl;
+                    service.bindArtwork();
+                }
+                String url = service.currentArtworkUrl;
                 if (bitmap == service.appliedArtworkBitmap && url.equals(service.appliedArtworkUrl)) return;
                 Bitmap fitted = fitForNotification(bitmap);
                 service.appliedArtworkBitmap = fitted;
@@ -815,13 +823,8 @@ public class FoliaPlaybackService extends Service {
         publishedPlayback = true;
         lastPlaying = cachedPlaying;
         recordServiceStartIfNoteworthy();
-        currentArtworkUrl = cachedCoverUrl.trim();
+        bindArtwork();
         Bitmap retainedArtwork = appliedArtworkBitmap;
-        if (!currentArtworkUrl.equals(appliedArtworkUrl) || currentArtworkUrl.isEmpty()) {
-            appliedArtworkUrl = "";
-            appliedArtworkBitmap = null;
-            retainedArtwork = null;
-        }
         if (!currentArtworkUrl.equals(lastRequestedCoverUrl)) {
             lastRequestedCoverUrl = currentArtworkUrl;
             FoliaNativePlugin.notePlaybackArtwork(
@@ -854,6 +857,23 @@ public class FoliaPlaybackService extends Service {
         }
     }
 
+    private void bindArtwork() {
+        PlaybackArtworkBinding.Track previous = artworkBinding.current();
+        PlaybackArtworkBinding.Track next = artworkBinding.bind(cachedSongKey, cachedCoverUrl.trim());
+        currentArtworkUrl = next.url;
+        if (previous != next || next.url.isEmpty()) {
+            appliedArtworkUrl = "";
+            appliedArtworkBitmap = null;
+            artworkAttempt = null;
+        }
+    }
+
+    private boolean stillOwnsArtwork(PlaybackArtworkBinding.Track request) {
+        return activeService == this && running && artworkBinding.owns(request)
+            && (!io.github.huleixin.tingyu.playback.NativeAudioEngine.isActive()
+                || request.songKey.equals(io.github.huleixin.tingyu.playback.NativeAudioEngine.currentKey()));
+    }
+
     private void refreshArtwork() {
         refreshArtwork(1);
     }
@@ -867,23 +887,32 @@ public class FoliaPlaybackService extends Service {
      *                这一首、这张地址。
      */
     private void refreshArtwork(int retries) {
-        if (currentArtworkUrl.isEmpty() || currentArtworkUrl.equals(appliedArtworkUrl)) return;
+        PlaybackArtworkBinding.Track request = artworkBinding.current();
+        if (request.url.isEmpty() || request.url.equals(appliedArtworkUrl) || !stillOwnsArtwork(request)) return;
         long now = SystemClock.elapsedRealtime();
-        if (currentArtworkUrl.equals(artworkAttemptUrl) && now - artworkAttemptAt < 30_000L) return;
-        artworkAttemptUrl = currentArtworkUrl;
+        if (request == artworkAttempt && now - artworkAttemptAt < 30_000L) return;
+        artworkAttempt = request;
         artworkAttemptAt = now;
-        String requestedCover = currentArtworkUrl;
-        loadArtwork(requestedCover, bitmap -> {
-            if (!requestedCover.equals(currentArtworkUrl)) return;
+        loadArtwork(request, bitmap -> {
+            if (!stillOwnsArtwork(request)) return;
             if (bitmap == null && retries > 0) {
                 io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("artwork-retry",
                     new com.getcapacitor.JSObject()
                         .put("song", io.github.huleixin.tingyu.playback.PlaybackDiagnostics.anonKey(cachedSongKey))
                         .put("remaining", retries - 1));
                 // 放开冷却闸门，让下一跳真的会再联网一次。
-                artworkAttemptUrl = "";
-                mainHandler.postDelayed(() -> refreshArtwork(retries - 1), 4_000L);
+                mainHandler.postDelayed(() -> {
+                    if (!stillOwnsArtwork(request) || artworkAttempt != request) return;
+                    artworkAttempt = null;
+                    refreshArtwork(retries - 1);
+                }, 4_000L);
                 return;
+            }
+            if (bitmap != null) {
+                appliedArtworkUrl = request.url;
+                appliedArtworkBitmap = bitmap;
+            } else if (appliedArtworkBitmap != null) {
+                return; // SongInfoLoader resolved the same item while this attempt was pending.
             }
             publishMetadata(bitmap);
             FoliaNativePlugin.notePlaybackArtworkApplied(bitmap != null);
@@ -941,7 +970,9 @@ public class FoliaPlaybackService extends Service {
         // The track being published is the one the player is on: priming the next window must
         // not be able to evict its timeline, or the boundary publishes an empty lyric field.
         ColorOsLyricBridge.pin(songKey);
-        ColorOsLyricBridge.attach(metadata, songKey);
+        boolean colorOsEnabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(this)
+                .getState().getValue().getColorOsLyrics();
+        ColorOsLyricBridge.attach(metadata, songKey, colorOsEnabled);
         MediaMetadata built = metadata.build();
         // Read the payload back out of the object that is about to reach the session, instead of
         // trusting that "we asked for lyrics for this songKey". songKey equality says nothing
@@ -1125,7 +1156,9 @@ public class FoliaPlaybackService extends Service {
             .setState(state, position, playing ? io.github.huleixin.tingyu.playback.NativeAudioEngine.mediaSpeed(songKey) : 0f);
         if (continuationUnavailable) builder.setErrorMessage("暂时无法加载下一首，可重试播放");
         else if (playbackFailure) builder.setErrorMessage("播放中断，可重试播放");
-        if (ColorOsLyricBridge.isSupported() && ColorOsLyricBridge.hasTranslationFor(songKey)) {
+        boolean colorOsEnabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(this)
+                .getState().getValue().getColorOsLyrics();
+        if (ColorOsLyricBridge.isSupported() && colorOsEnabled && ColorOsLyricBridge.hasTranslationFor(songKey)) {
             builder.addCustomAction(new PlaybackState.CustomAction.Builder(
                 ColorOsLyricBridge.ACTION_TOGGLE_TRANSLATION,
                 "翻译",
@@ -1190,9 +1223,8 @@ public class FoliaPlaybackService extends Service {
         return builder.build();
     }
 
-    private void loadArtwork(String value, ArtworkCallback callback) {
-        if (value == null || value.isEmpty()) return;
-        if (value.equals(appliedArtworkUrl)) return;
+    private void loadArtwork(PlaybackArtworkBinding.Track request, ArtworkCallback callback) {
+        String value = request.url;
         // 本地曲库的封面（content URI / ID3 APIC / FLAC 内嵌图）由 WebView 侧统一转成
         // data:image/jpeg;base64 过桥。它没有可下载的 URL，但 NativeArtworkRepository 已经
         // 内置 Base64 解码：放行即可走同一个位图通道，写进 MediaSession 的 METADATA_KEY_ART
@@ -1200,40 +1232,41 @@ public class FoliaPlaybackService extends Service {
         // 写成 ART_URI（见 isPublishableArtworkUri），本地封面必须走这里的位图路径。
         // blob: / folia-cover:// 这类 WebView 内部地址原生依旧读不到，保持拒绝。
         boolean inlineArtwork = value.startsWith("data:image/") && value.contains(";base64,");
-        if (!inlineArtwork && !(value.startsWith("http://") || value.startsWith("https://"))) {
+        String ownOriginal = "content://" + BuildConfig.APPLICATION_ID + ".artwork/local/";
+        boolean localOriginal = value.startsWith(ownOriginal)
+            && value.length() == ownOriginal.length() + 64
+            && value.substring(ownOriginal.length()).matches("[0-9a-f]{64}");
+        if (!inlineArtwork && !localOriginal && !(value.startsWith("http://") || value.startsWith("https://"))) {
             FoliaNativePlugin.notePlaybackArtwork(value, "error", "unsupported-cover-url");
             return;
         }
-        if (!pendingArtworkUrls.add(value)) return;
+        if (!pendingArtwork.add(request)) return;
         artworkExecutor.execute(() -> {
-            if (!value.equals(currentArtworkUrl)) { pendingArtworkUrls.remove(value); return; }
-            // 统一封面通道：与 SongInfoLoader 共用同一个 songKey 键的仓库。
-            // 前台(或预取)已经拿到的封面，这里直接命中，不再重新下载。
-            String cacheKey = cachedSongKey == null || cachedSongKey.isEmpty() ? "url:" + value : cachedSongKey;
-            io.github.huleixin.tingyu.playback.NativeArtworkRepository.Result result =
-                io.github.huleixin.tingyu.playback.NativeArtworkRepository
-                    .get(getApplicationContext()).load(cacheKey, value);
-            pendingArtworkUrls.remove(value);
-            Bitmap bitmap = result.bitmap;
-            String failure = bitmap == null ? result.status.name().toLowerCase(java.util.Locale.US)
-                + (result.httpStatus > 0 ? "-" + result.httpStatus : "") : "";
-            if (bitmap != null) bitmap = fitForNotification(bitmap);
-            Bitmap resolved = bitmap;
-            if (resolved != null) {
+            try {
+                if (!artworkBinding.owns(request)) return;
+                // Freeze both identity and URL before dispatch; never cache under a newer song key.
+                io.github.huleixin.tingyu.playback.NativeArtworkRepository.Result result =
+                    io.github.huleixin.tingyu.playback.NativeArtworkRepository.get(getApplicationContext())
+                        .loadNotificationPixels(request.cacheKey(), value);
+                Bitmap resolved = result.bitmap == null ? null : fitForNotification(result.bitmap);
                 mainHandler.post(() -> {
-                    if (value.equals(currentArtworkUrl)) {
-                        appliedArtworkUrl = value;
-                        appliedArtworkBitmap = resolved;
+                    if (!stillOwnsArtwork(request)) return;
+                    if (resolved != null) {
                         FoliaNativePlugin.notePlaybackArtwork(
-                            value,
-                            "loaded",
-                            resolved.getWidth() + "x" + resolved.getHeight()
-                        );
+                            value, "loaded", resolved.getWidth() + "x" + resolved.getHeight());
+                    } else {
+                        String failure = result.status.name().toLowerCase(java.util.Locale.US)
+                            + (result.httpStatus > 0 ? "-" + result.httpStatus : "");
+                        FoliaNativePlugin.notePlaybackArtwork(value, "error", failure);
                     }
                     callback.onLoaded(resolved);
                 });
-            } else {
-                FoliaNativePlugin.notePlaybackArtwork(value, "error", failure.isEmpty() ? "unknown" : failure);
+            } catch (RuntimeException error) {
+                mainHandler.post(() -> {
+                    if (stillOwnsArtwork(request)) callback.onLoaded(null);
+                });
+            } finally {
+                pendingArtwork.remove(request);
             }
         });
     }
@@ -1310,7 +1343,7 @@ public class FoliaPlaybackService extends Service {
 
     private void emit(String action) {
         io.github.huleixin.tingyu.playback.BackgroundPlaybackDiagnostics.noteTransport("media-session", action);
-        FoliaNativePlugin.emitMediaAction(action);
+        FoliaNativePlugin.emitMediaAction(action, "media-session");
     }
 
     private void recordServiceLifecycle(String type, String message) {
@@ -1446,6 +1479,7 @@ public class FoliaPlaybackService extends Service {
 
     private void ensureLyricPublished(String trigger, int round) {
         if (mediaSession == null) return;
+        if (!io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(this).getState().getValue().getColorOsLyrics()) return;
         String songKey = cachedSongKey;
         if (songKey == null || songKey.isEmpty()) return;
         long generation = lyricGeneration;
@@ -1599,6 +1633,7 @@ public class FoliaPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        io.github.huleixin.tingyu.cast.TvCastController.onPlaybackServiceDestroyed();
         if (lyricsFeatures != null) { lyricsFeatures.close(); lyricsFeatures = null; }
         // Recorded before the engine is released so the trail keeps the last song and
         // position; releaseIfPresent then writes its own engine-release entry.
@@ -1616,10 +1651,12 @@ public class FoliaPlaybackService extends Service {
         mainHandler.removeCallbacks(sessionClockRunnable);
         updatePlaybackLocks(false);
         RearLyricsCoordinator.get(this).stopped();
+        artworkBinding.bind("", "");
         currentArtworkUrl = "";
         artworkExecutor.shutdownNow();
         // No callback was ever registered; the controller was only a read-back handle.
         selfController = null;
+        if (usbSessionVolume != null) usbSessionVolume.close();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();

@@ -1,3 +1,4 @@
+import { clearNativeOriginalArtwork } from './nativeCoverThumbnail';
 import { isCapacitorAndroid } from '../platform/runtime';
 import { fetchNativeImageBlob } from './nativeImageFetch';
 import { getFromCache, removeFromCache, saveToCache } from './db';
@@ -37,12 +38,28 @@ const buildCoverRequestUrl = (coverUrl: string): string => {
     return coverUrl;
 };
 
-const fetchCoverBlob = async (coverUrl: string): Promise<Blob> => {
+const readRemoteCover = async (coverUrl: string): Promise<Blob> => {
     const native = await fetchNativeImageBlob(coverUrl);
     if (native) return native;
     const response = await fetch(buildCoverRequestUrl(coverUrl), { mode: 'cors' });
     if (response.ok === false) throw new Error(`Cover request failed: ${response.status}`);
     return await response.blob();
+};
+
+// Request identity is the actual URL including its size/opaque parameters, not the song ID.
+const exactArtworkRequests=new Map<string,Promise<Blob>>();
+const pendingArtwork:(()=>void)[]=[];
+let activeArtwork=0;
+const pumpArtwork=()=>{while(activeArtwork<4&&pendingArtwork.length){activeArtwork++;pendingArtwork.shift()!();}};
+const fetchCoverBlob=(coverUrl:string):Promise<Blob>=>{
+    const existing=exactArtworkRequests.get(coverUrl);if(existing)return existing;
+    if(pendingArtwork.length>=32)return Promise.reject(Error('Artwork queue full'));
+    const task=new Promise<Blob>((resolve,reject)=>pendingArtwork.push(()=>{
+        void readRemoteCover(coverUrl).then(resolve,reject).finally(()=>{activeArtwork--;pumpArtwork()});
+    }));
+    exactArtworkRequests.set(coverUrl,task);
+    void task.finally(()=>{if(exactArtworkRequests.get(coverUrl)===task)exactArtworkRequests.delete(coverUrl)}).catch(()=>{});
+    pumpArtwork();return task;
 };
 
 async function readCachedCoverBlob(cacheKey: string): Promise<Blob | null> {
@@ -135,8 +152,8 @@ export async function loadCachedOrFetchCover(cacheKey: string, coverUrl?: string
             void job.finally(() => { if (downloads.get(cacheKey) === job) downloads.delete(cacheKey); }).catch(() => {});
         }
         return createSafeObjectUrl(await job) || coverUrl;
-    } catch (error) {
-        console.warn('Failed to cache cover:', error);
+    } catch {
+        console.warn('Failed to cache cover');
         return coverUrl;
     }
 }
@@ -172,6 +189,7 @@ export async function removeCachedCover(cacheKey: string): Promise<void> {
 }
 
 export async function clearCoverAssets(): Promise<void> {
+    clearNativeOriginalArtwork();
     blobReads.clear(); downloads.clear(); residentSizes.clear(); residentBytes = 0;
     await clearStoredCoverAssets();
 }

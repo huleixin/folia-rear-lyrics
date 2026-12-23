@@ -1,3 +1,4 @@
+import { useVisibleCoverArtwork } from '../../../hooks/useVisibleCoverArtwork';
 import { useMemo } from 'react';
 import { resolvePlayerChromeHidden, useAndroidMobilePlayerStage } from '../../../hooks/useAndroidMobilePlayerStage';
 import { useStageControlVisibility } from '../../../hooks/useStageControlVisibility';
@@ -72,7 +73,8 @@ export const useAppOverlaysModel = (deps: AppOverlaysDeps): AppOverlaysModel => 
     // the same track for its whole length. See the note on `coverUrl` above.
     const displaySong = usePlaybackStore(selectDisplaySong);
     const displayLyrics = usePlaybackStore(selectDisplayLyrics);
-    const displayCoverUrl = usePlaybackStore(selectDisplayCoverUrl);
+    const fallbackCoverUrl = usePlaybackStore(selectDisplayCoverUrl);
+    const displayCoverUrl = useVisibleCoverArtwork(fallbackCoverUrl,displaySong,currentView === 'player' && !isAndroidMobileStage,'player');
     const displayDuration = usePlaybackStore(selectDisplayDuration);
     const displayPlayerState = usePlaybackStore(selectDisplayPlayerState);
     const playerControlSlotContext = useMemo(() => ({

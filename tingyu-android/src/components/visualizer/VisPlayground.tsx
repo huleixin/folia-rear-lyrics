@@ -1,7 +1,13 @@
+import { PlayerState } from '../../types';
+import { selectDisplayCoverUrl, selectDisplayLyrics, selectDisplayPlayerState, selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackStore';
+import { lyricCurrentTime } from '../../stores/motionSignals';
+import { DEFAULT_HANABI_TUNING, type HanabiTuning } from './hanabi/types';
+import { useRearStageAppearanceStore } from '../../stores/useRearStageAppearanceStore';
 import type { EditorStageConfig } from './editorStageConfig';
+import { useWorkshopActive, useWorkshopSnapshot } from '../../services/stageWorkshopBridge';
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
 import { DEFAULT_NEBBIA_TUNING, type NebbiaTuning } from './nebbia/types';
-import { DEFAULT_MACHI_TUNING, type MachiTuning } from './machi/types';
+import { DEFAULT_MACHI_TUNING, type MachiTuning, type MachiSceneId } from './machi/types';
 import { DEFAULT_METAPHOR_TUNING, type MetaphorTuning } from './metaphor/types';
 import { DEFAULT_TUNE_TUNING, type TuneTuning } from './tune/types';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,6 +15,8 @@ import { motion, useMotionValue } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Palette, Loader2, Pause, Play, Search, Sparkles, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { List, useListRef } from 'react-window';
+import { StageModePicker, StageAppearanceTools, useStageProAppearance } from './StageAppearanceEnhancements';
+import { applyStageProTuning, captureOrdinaryStageTuning, stageProModulation } from './stageProVisual';
 import VisualizerRenderer from './VisualizerRenderer';
 import {useInterfaceLight} from '../../hooks/useInterfaceAppearance';
 import {
@@ -74,6 +82,11 @@ import type { RearRect } from '../../utils/rearCameraSafeArea';
 
 interface VisPlaygroundProps {
     rearScope?:boolean;
+    machiRearScene?: MachiSceneId|null;
+    onMachiRearPreview?: (value?: Partial<MachiTuning>) => void;
+    onMachiRearRecalibrate?: () => void;
+    blockedStageMode?:VisualizerMode;
+    blockedStageHint?:string;
     presentation?:'modal'|'page';
     onOpenTheme?:()=>void;
     theme?: Theme;
@@ -323,11 +336,16 @@ const dedupeLocalFonts = (fonts: LocalFontDataLike[]) => {
 
 const VisPlayground: React.FC<VisPlaygroundProps> = ({
     rearScope=false,
+    machiRearScene,
+    onMachiRearPreview,
+    onMachiRearRecalibrate,
+    blockedStageMode,
+    blockedStageHint,
     presentation='modal',
     onOpenTheme,
     theme,
     isDaylight,
-    visualizerMode,
+    visualizerMode: legacyVisualizerMode,
     initialEditSection = 'common',
     visualizerOpacity = 1,
     staticMode = false,
@@ -460,6 +478,33 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     const previewRoot=useRef<HTMLDivElement>(null);
     const previewCanvas=useRef<HTMLDivElement>(null);
     const [rearPreviewArea,setRearPreviewArea]=useState<RearRect>();
+    const appearance = useStageProAppearance(rearScope ? 'rear' : 'front', legacyVisualizerMode,
+        NATIVE_FIRST && presentation === 'page', onVisualizerModeChange);
+    const workshopPreview = useWorkshopActive(NATIVE_FIRST && appearance.mode === 'fixed','manual',undefined,rearScope?'rear':'front');
+    const [activeEditSection, setActiveEditSection] = useState<VisPlaygroundEditSection>(initialEditSection);
+    const tuningPreviewInline = appearance.enabled && appearance.enhanced && !!appearance.config &&
+        appearance.showTuning && activeEditSection === 'visualizer';
+    const [isPreviewPaused, setIsPreviewPaused] = useState(false);
+    const previewSong = usePlaybackStore(selectDisplaySong);
+    const previewLyrics = usePlaybackStore(selectDisplayLyrics);
+    const previewCover = usePlaybackStore(selectDisplayCoverUrl);
+    const previewPlaying = usePlaybackStore(selectDisplayPlayerState) === PlayerState.PLAYING;
+    const [liveAnchor, setLiveAnchor] = useState({seconds:0, clockMs:0, song:null as typeof previewSong});
+    useEffect(() => {
+        if (!NATIVE_FIRST || !previewSong) return;
+        let anchor = {seconds:lyricCurrentTime.get(), clockMs:Date.now(), song:previewSong};
+        const sync = (seconds:number) => {
+            anchor = {seconds, clockMs:Date.now(), song:previewSong};
+            setLiveAnchor(anchor);
+        };
+        sync(anchor.seconds);
+        return lyricCurrentTime.on('change', seconds => {
+            const elapsed = Date.now() - anchor.clockMs;
+            const expected = anchor.seconds + (previewPlaying ? elapsed / 1000 : 0);
+            // Coarse drift/seek feedback. Never capture or serialize the page per frame.
+            if ((!previewPlaying || elapsed >= 100) && Math.abs(seconds - expected) >= .35) sync(seconds);
+        });
+    }, [previewSong,previewPlaying,isPreviewPaused]);
     useEffect(()=>{
         const element=previewCanvas.current;
         if(!rearScope||!element)return;
@@ -471,10 +516,10 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         const observer=new ResizeObserver(measure);
         observer.observe(element);
         return()=>observer.disconnect();
-    },[rearScope]);
+    },[rearScope,tuningPreviewInline]);
     const previewVisible=useNativePreviewVisible(previewRoot);
-    const [isPreviewPaused, setIsPreviewPaused] = useState(false);
     const previewReady = !NATIVE_FIRST;
+    const visualizerMode = appearance.style;
     const currentLineIndex = usePreviewLineIndex(currentTime, previewPlaceholder, visualizerMode);
     const [fontPickerTarget, setFontPickerTarget] = useState<'lyrics' | 'subtitle' | 'none'>('none');
     const isFontPickerOpen = fontPickerTarget !== 'none';
@@ -519,10 +564,11 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     const onTuneTuningChange = (patch: Partial<TuneTuning>) => { if(controlledTuneChange)controlledTuneChange(patch);else if (!rearScope) useVisualizerSettingsStore.getState().handleSetTuneTuning(patch); };
     const [draftNebbiaTuning, setDraftNebbiaTuning] = useState(nebbiaTuning);
     const [draftMachiTuning, setDraftMachiTuning] = useState(machiTuning);
+    const latestMachiRearPreview=useRef(onMachiRearPreview);
+    latestMachiRearPreview.current=onMachiRearPreview;
     const [draftMetaphorTuning, setDraftMetaphorTuning] = useState(metaphorTuning);
     const [draftTuneTuning, setDraftTuneTuning] = useState(tuneTuning);
     const [draftLumiereTuning, setDraftLumiereTuning] = useState<LumiereTuning>(lumiereTuning);
-    const [activeEditSection, setActiveEditSection] = useState<VisPlaygroundEditSection>(initialEditSection);
     const fontListRef = React.useRef<HTMLDivElement>(null);
     const fontVirtualListRef = useListRef(null);
     const fontUploadInputRef = React.useRef<HTMLInputElement>(null);
@@ -624,6 +670,11 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         ...draftTemperaTuning,
         textureResolution: temperaTuning.textureResolution,
     }), [draftTemperaTuning, temperaTuning.textureResolution]);
+    const frontHanabi = useVisualizerSettingsStore(state => rearScope ? undefined : state.hanabiTuning);
+    const rearHanabi = useRearStageAppearanceStore(state => rearScope ? state.profile?.visual.visualizerTunings?.hanabi : undefined);
+    const hanabiTuning = (rearScope ? rearHanabi : frontHanabi) ?? DEFAULT_HANABI_TUNING;
+    const [draftHanabiTuning,setDraftHanabiTuning] = useState(hanabiTuning);
+    useEffect(() => setDraftHanabiTuning(hanabiTuning), [hanabiTuning]);
     const draftVisualizerTunings = useMemo(() => ({
         classic: draftClassicTuning,
         cadenza: cadenzaTuning,
@@ -638,11 +689,12 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         sonnet: draftSonnetTuning,
         tempera: previewTemperaTuning,
         lumiere: draftLumiereTuning,
+        hanabi: draftHanabiTuning,
         nebbia: draftNebbiaTuning,
         machi: draftMachiTuning,
         metaphor: draftMetaphorTuning,
         tune: draftTuneTuning,
-    }), [cadenzaTuning, cappellaTuning, draftClassicTuning, draftDioramaTuning, draftLumiereTuning, draftNebbiaTuning, draftMachiTuning, draftMetaphorTuning, draftMonetTuning, draftPendoloTuning, draftSonnetTuning, draftTiltTuning, draftTuneTuning, previewTemperaTuning, resolvedCladdaghTuning, resolvedFumeTuning, resolvedPartitaTuning]);
+    }), [draftHanabiTuning, cadenzaTuning, cappellaTuning, draftClassicTuning, draftDioramaTuning, draftLumiereTuning, draftNebbiaTuning, draftMachiTuning, draftMetaphorTuning, draftMonetTuning, draftPendoloTuning, draftSonnetTuning, draftTiltTuning, draftTuneTuning, previewTemperaTuning, resolvedCladdaghTuning, resolvedFumeTuning, resolvedPartitaTuning]);
     const currentFontLabel = customFontLabel || customFontFamily || t('options.customFont');
     const fontStyleOptions: PresetOption<Theme['fontStyle'] | 'custom'>[] = useMemo(() => ([
         ...builtinFontOptions,
@@ -694,6 +746,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     useEffect(() => { setDraftTemperaTuning(temperaTuning); }, [temperaTuning]);
     useEffect(() => { setDraftNebbiaTuning(nebbiaTuning); }, [nebbiaTuning]);
     useEffect(() => { setDraftMachiTuning(machiTuning); }, [machiTuning]);
+    useEffect(() => () => latestMachiRearPreview.current?.(), [visualizerMode]);
     useEffect(() => { setDraftMetaphorTuning(metaphorTuning); }, [metaphorTuning]);
     useEffect(() => { setDraftTuneTuning(tuneTuning); }, [tuneTuning]);
     useEffect(() => { setDraftLumiereTuning(lumiereTuning); }, [lumiereTuning]);
@@ -715,7 +768,8 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     });
 
     const visualizerEntry = getVisualizerRegistryEntry(visualizerMode);
-    const modeLabel = getVisualizerModeLabel(visualizerMode, t);
+    const workshopPreviewSnapshot = useWorkshopSnapshot(Boolean(workshopPreview));
+    const modeLabel = workshopPreview ? (workshopPreviewSnapshot.installed.find(entry => entry.manifest.id === workshopPreview.id)?.manifest.name ?? workshopPreview.id) : getVisualizerModeLabel(visualizerMode, t);
     const hotspotLabels = useMemo<Record<Exclude<VisPlaygroundEditSection, 'common'>, string>>(() => ({
         background: t('options.previewBackgroundHotspot'),
         visualizer: t('options.previewVisualizerHotspot'),
@@ -746,7 +800,10 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     ].join(' ');
 
     const handleResetVisualizerTuning = () => {
-        visualizerEntry.resetSettings?.({
+        if (!visualizerEntry.resetSettings) return;
+        appearance.releaseBaseOverrides(visualizerMode,
+            captureOrdinaryStageTuning(visualizerMode, draftVisualizerTunings[visualizerMode as keyof typeof draftVisualizerTunings]) ?? {});
+        visualizerEntry.resetSettings({
             resetClassicTuning: onResetClassicTuning,
             resetPartitaTuning: onResetPartitaTuning,
             resetFumeTuning: onResetFumeTuning,
@@ -767,6 +824,14 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
             setDraftMetaphorTuning,
             setDraftTuneTuning,
             resetLumiereTuning: onResetLumiereTuning,
+            resetHanabiTuning: () => {
+                if (!rearScope) useVisualizerSettingsStore.getState().handleResetHanabiTuning();
+                else {
+                    const rear = useRearStageAppearanceStore.getState();
+                    rear.patch({visualizerTunings:{...rear.profile?.visual.visualizerTunings,hanabi:DEFAULT_HANABI_TUNING}});
+                }
+            },
+            setDraftHanabiTuning,
             setDraftFumeTuning,
             setDraftCladdaghTuning,
             setDraftPendoloTuning,
@@ -930,23 +995,36 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         handleSelectBuiltinFont(next);
     };
 
+    const stageBaseChange = <P extends object,>(mode: VisualizerMode, patch: P, persist?: (value:P)=>void) => {
+        if (!persist) return;
+        appearance.previewBase(mode,patch);
+        const commit = () => {
+            persist(patch);
+            appearance.releaseBaseOverrides(mode,patch);
+        };
+        if (isDraggingSlider.current) pendingCommitRef.current = commit;
+        else commit();
+    };
+    const handleHanabiTuningDraft = (patch: Partial<HanabiTuning>) => {
+        setDraftHanabiTuning(previous => ({...previous,...patch}));
+        stageBaseChange('hanabi',patch,value => {
+            if (rearScope) {
+                const rear = useRearStageAppearanceStore.getState();
+                const bundle = rear.profile?.visual.visualizerTunings;
+                rear.patch({visualizerTunings:{...bundle,hanabi:{...(bundle?.hanabi ?? DEFAULT_HANABI_TUNING),...value}}});
+            } else useVisualizerSettingsStore.getState().handleSetHanabiTuning(value);
+        });
+    };
+
     /** Update draft only during slider drag; commit immediately for buttons. */
     const handleFumeTuningChange = (patch: Partial<FumeTuning>) => {
         setDraftFumeTuning(previous => ({ ...previous, ...patch }));
-        if (!isDraggingSlider.current) {
-            onFumeTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onFumeTuningChange?.(patch);
-        }
+        stageBaseChange('fume',patch,onFumeTuningChange);
     };
 
     const handleCladdaghTuningChange = (patch: Partial<CladdaghTuning>) => {
         setDraftCladdaghTuning(previous => ({ ...previous, ...patch }));
-        if (!isDraggingSlider.current) {
-            onCladdaghTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onCladdaghTuningChange?.(patch);
-        }
+        stageBaseChange('claddagh',patch,onCladdaghTuningChange);
     };
 
     const handleBackgroundOpacityDraft = (opacity: number) => {
@@ -1026,11 +1104,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
 
     const handleClassicTuningDraft = (patch: Partial<ClassicTuning>) => {
         setDraftClassicTuning(prev => ({ ...prev, ...patch }));
-        if (!isDraggingSlider.current) {
-            onClassicTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onClassicTuningChange?.(patch);
-        }
+        stageBaseChange('classic',patch,onClassicTuningChange);
     };
 
     const handlePartitaTuningDraft = (patch: Partial<PartitaTuning>) => {
@@ -1054,11 +1128,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
 
     const handleDioramaTuningDraft = (patch: Partial<DioramaTuning>) => {
         setDraftDioramaTuning(prev => ({ ...prev, ...patch }));
-        if (!isDraggingSlider.current) {
-            onDioramaTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onDioramaTuningChange?.(patch);
-        }
+        stageBaseChange('diorama',patch,onDioramaTuningChange);
     };
 
     const handleMonetBackgroundTuningDraft = (patch: Partial<MonetBackgroundTuning>) => {
@@ -1103,11 +1173,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     const handlePendoloTuningDraft = (patch: Partial<PendoloTuning>) => {
         const next = { ...draftPendoloTuning, ...patch };
         setDraftPendoloTuning(next);
-        if (!isDraggingSlider.current) {
-            onPendoloTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onPendoloTuningChange?.(patch);
-        }
+        stageBaseChange('pendolo',patch,onPendoloTuningChange);
     };
 
     const handleSonnetTuningDraft = (patch: Partial<SonnetTuning>) => {
@@ -1123,44 +1189,25 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     const handleTemperaTuningDraft = (patch: Partial<TemperaTuning>) => {
         const next = { ...draftTemperaTuning, ...patch };
         setDraftTemperaTuning(next);
-        if (!isDraggingSlider.current) {
-            onTemperaTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onTemperaTuningChange?.(patch);
-        }
+        stageBaseChange('tempera',patch,onTemperaTuningChange);
     };
 
     const handleLumiereTuningDraft = (patch: Partial<LumiereTuning>) => {
         setDraftLumiereTuning(prev => ({ ...prev, ...patch }));
-        if (!isDraggingSlider.current) {
-            onLumiereTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onLumiereTuningChange?.(patch);
-        }
+        stageBaseChange('lumiere',patch,onLumiereTuningChange);
     };
     const handleNebbiaTuningDraft = (patch: Partial<NebbiaTuning>) => {
         setDraftNebbiaTuning(prev => ({ ...prev, ...patch }));
-        if (!isDraggingSlider.current) {
-            onNebbiaTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onNebbiaTuningChange?.(patch);
-        }
+        stageBaseChange('nebbia',patch,onNebbiaTuningChange);
     };
     const handleMachiTuningDraft = (patch: Partial<MachiTuning>) => {
         setDraftMachiTuning(prev => ({ ...prev, ...patch }));
-        if (!isDraggingSlider.current) {
-            onMachiTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onMachiTuningChange?.(patch);
-        }
+        if(rearScope && isDraggingSlider.current)onMachiRearPreview?.(patch);
+        stageBaseChange('machi',patch,onMachiTuningChange);
     };
     const handleMetaphorTuningDraft = (patch: Partial<MetaphorTuning>) => {
         setDraftMetaphorTuning(prev => ({ ...prev, ...patch }));
-        if (!isDraggingSlider.current) {
-            onMetaphorTuningChange?.(patch);
-        } else {
-            pendingCommitRef.current = () => onMetaphorTuningChange?.(patch);
-        }
+        stageBaseChange('metaphor',patch,onMetaphorTuningChange);
     };
     const handleTuneTuningDraft = (patch: Partial<TuneTuning>) => {
         setDraftTuneTuning(prev => ({ ...prev, ...patch }));
@@ -1241,7 +1288,12 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
     // One source for the original web preview and the isolated Android document.
     // Lyrics, artwork fixtures and the per-frame clock stay inside the renderer.
     const editorStage: EditorStageConfig = {
-        label: modeLabel, caption: t('ui.livePreview'), text: previewPlaceholderId,
+        ...(workshopPreview ? {workshopPreview} : {}),
+        label: modeLabel, caption: NATIVE_FIRST ? (previewSong && liveAnchor.song === previewSong ? '当前歌曲预览' : '示例预览') : t('ui.livePreview'), text: previewPlaceholderId,
+        ...(NATIVE_FIRST && previewSong && liveAnchor.song === previewSong ? {
+            live: {lines:previewLyrics?.lines ?? [], title:previewSong.name, coverUrl:previewCover ?? undefined,
+                seconds:liveAnchor.seconds, clockMs:liveAnchor.clockMs, playing:previewPlaying},
+        } : {}),
         paused: isPreviewPaused, rear: rearScope,
         props: {
             showText: true, isPreviewMode: true,
@@ -1263,7 +1315,8 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
             showSubtitleTranslation,
             subtitleContentMode: resolvedSubtitleContentMode,
             subtitleOverlayLayout,
-            visualizerTunings: draftVisualizerTunings,
+            visualizerTunings: applyStageProTuning(visualizerMode, draftVisualizerTunings, appearance.params),
+            stageProModulation: stageProModulation(visualizerMode, appearance.params),
             cappellaCustomEmojiImages,
             cappellaCustomAvatarImages,
             monetPortraitImage,
@@ -1302,46 +1355,9 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
         },
     };
 
-    return (
-        <motion.div ref={previewRoot}
-            initial={NATIVE_FIRST||presentation==='page'?false:{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            data-stage-presentation={presentation}
-            className={presentation==='page'?"ty-rear-stage-editor":"fixed inset-0 z-[140] backdrop-blur-xl p-3 sm:p-5"}
-            style={presentation==='page'?undefined:{ backgroundColor: overlayBackground }}
-            onClick={onClose}
-         data-settings-style='{"padding":[12,12,12,12]}' data-settings-layout="column">
-            <motion.div
-                initial={NATIVE_FIRST||presentation==='page'?false:{ opacity: 0, y: 18, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 18, scale: 0.98 }}
-                transition={{ duration: 0.2, ease: 'easeOut' }}
-                onClick={(event) => event.stopPropagation()}
-                data-ponder="vis-playground"
-                className={`mx-auto flex h-full max-w-[1600px] flex-col overflow-hidden rounded-[32px] border ${borderColor} ${glassBg} shadow-[0_24px_80px_rgba(0,0,0,0.28)]`}
-             data-settings-style='{"radius":32,"border":true}' data-settings-layout="card">
-                {presentation!=='page'&&<div className={`flex items-center justify-between border-b px-4 py-4 sm:px-6 ${isDaylight ? 'border-black/10' : 'border-white/10'}`} data-settings-style='{"align":"between","divider":true,"padding":[16,16,16,16]}' data-settings-layout="row">
-                    <div className="flex items-center gap-3 min-w-0" data-settings-style='{"align":"center","gap":12,"grow":true}' data-settings-layout="row">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className={`h-10 w-10 rounded-full border flex items-center justify-center transition-colors ${isDaylight ? 'border-black/10 bg-black/[0.035] hover:bg-black/[0.07]' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}
-                            style={{ color: isDaylight ? '#213E34' : 'var(--text-primary)' }}
-                         data-settings-style='{"align":"center","center":true,"height":40,"width":40,"radius":64,"border":true}' data-settings-layout="row">
-                            <ChevronLeft size={18} />
-                        </button>
-                        <div className="min-w-0" data-settings-layout="column">
-                            <div className="text-lg sm:text-xl font-semibold truncate" style={{ color: isDaylight ? '#213E34' : 'var(--text-primary)' }} data-settings-style='{"font":18,"weight":600}' data-settings-layout="column">
-                                {t('options.lyricsStyleSettings')}
-                            </div>
-                        </div>
-                    </div>
-                </div>}
-
-                <div data-settings-page-body data-settings-layout="column" data-settings-style='{"padding":[18,0,18,0],"gap":16}' className="ty-stage-editor-content grid min-h-0 flex-1 gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.25fr)_360px]">
-                    <div data-folia-stage-preview="true" data-settings-style={rearScope?'{"preview":"rear-stage"}':'{"preview":"stage"}'}
+    // Exactly one preview slot. Reuse the existing renderer contract and clock.
+    const stagePreview = (
+        <div data-folia-stage-preview="true" data-settings-style={rearScope?'{"preview":"rear-stage"}':'{"preview":"stage"}'}
                         data-ty-editor-color={previewTheme.backgroundColor}
                         data-ty-editor-scene={visualizerMode + '/' + previewPlaceholderId}
                         data-ty-editor-stage={NATIVE_FIRST ? JSON.stringify(editorStage) : undefined} style={{contain:'layout paint',isolation:'isolate',...(rearScope?{aspectRatio:'976 / 596'}:{})}} className={'relative '+(rearScope?'':'min-h-[320px] ')+'overflow-hidden rounded-[28px] border border-white/10 bg-black/20'} data-settings-layout="card">
@@ -1387,12 +1403,56 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                             {isPreviewPaused ? <Play size={17} fill="currentColor" /> : <Pause size={17} fill="currentColor" />}
                         </button>
                     </div>
+    );
+
+    return (
+        <motion.div ref={previewRoot}
+            initial={NATIVE_FIRST||presentation==='page'?false:{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            data-stage-presentation={presentation}
+            className={presentation==='page'?"ty-rear-stage-editor":"fixed inset-0 z-[140] backdrop-blur-xl p-3 sm:p-5"}
+            style={presentation==='page'?undefined:{ backgroundColor: overlayBackground }}
+            onClick={onClose}
+         data-settings-style='{"padding":[12,12,12,12]}' data-settings-layout="column">
+            <motion.div
+                initial={NATIVE_FIRST||presentation==='page'?false:{ opacity: 0, y: 18, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 18, scale: 0.98 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                onClick={(event) => event.stopPropagation()}
+                data-ponder="vis-playground"
+                className={`mx-auto flex h-full max-w-[1600px] flex-col overflow-hidden rounded-[32px] border ${borderColor} ${glassBg} shadow-[0_24px_80px_rgba(0,0,0,0.28)]`}
+             data-settings-style='{"radius":32,"border":true}' data-settings-layout="card">
+                {presentation!=='page'&&<div className={`flex items-center justify-between border-b px-4 py-4 sm:px-6 ${isDaylight ? 'border-black/10' : 'border-white/10'}`} data-settings-style='{"align":"between","divider":true,"padding":[16,16,16,16]}' data-settings-layout="row">
+                    <div className="flex items-center gap-3 min-w-0" data-settings-style='{"align":"center","gap":12,"grow":true}' data-settings-layout="row">
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className={`h-10 w-10 rounded-full border flex items-center justify-center transition-colors ${isDaylight ? 'border-black/10 bg-black/[0.035] hover:bg-black/[0.07]' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}
+                            style={{ color: isDaylight ? '#213E34' : 'var(--text-primary)' }}
+                         data-settings-style='{"align":"center","center":true,"height":40,"width":40,"radius":64,"border":true}' data-settings-layout="row">
+                            <ChevronLeft size={18} />
+                        </button>
+                        <div className="min-w-0" data-settings-layout="column">
+                            <div className="text-lg sm:text-xl font-semibold truncate" style={{ color: isDaylight ? '#213E34' : 'var(--text-primary)' }} data-settings-style='{"font":18,"weight":600}' data-settings-layout="column">
+                                {t('options.lyricsStyleSettings')}
+                            </div>
+                        </div>
+                    </div>
+                </div>}
+
+                <div data-settings-page-body data-settings-layout="column" data-settings-style='{"padding":[18,0,18,0],"gap":16}' className="ty-stage-editor-content grid min-h-0 flex-1 gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.25fr)_360px]">
+                    {!tuningPreviewInline && stagePreview}
 
                     {onOpenTheme&&<button type="button" className="ty-stage-theme-entry ty-settings-card ty-settings-row" onClick={onOpenTheme} data-settings-style='{"gap":12,"padding":[14,8,14,8],"minHeight":48,"border":true,"radius":14,"align":"center"}' data-settings-layout="row">
                         <Palette size={20}/><span className="ty-settings-row-copy" data-settings-style='{"gap":4,"grow":true}' data-settings-layout="column"><strong data-settings-layout="wrap">{t('rearAppearance.theme')}</strong></span><ChevronRight size={20}/>
                     </button>}
                     <VisPlaygroundSettingsPanel
                         readOnlyExternalTunings={rearScope}
+                        machiRearScene={machiRearScene}
+                        onMachiRearRecalibrate={onMachiRearRecalibrate}
                         activeSection={activeEditSection}
                         onSectionChange={setActiveEditSection}
                         t={t}
@@ -1400,7 +1460,16 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                         theme={settingsChromeTheme}
                         visualizerMode={visualizerMode}
                         visualizerEntry={visualizerEntry}
-                        onVisualizerModeChange={onVisualizerModeChange}
+                        blockedStageMode={blockedStageMode}
+                        blockedStageHint={blockedStageHint}
+                        onVisualizerModeChange={mode=>{if(mode!==blockedStageMode)(appearance.enabled ? appearance.selectStyle : onVisualizerModeChange)?.(mode);}}
+                        stageModePicker={<StageModePicker stage={appearance} t={t}/>}
+                        workshopScreen={appearance.enabled ? appearance.screen : undefined}
+                        workshopManual={appearance.mode === 'fixed'}
+                        onOpenWorkshop={appearance.enabled ? appearance.openWorkshop : undefined}
+                        stageAppearanceTools={<StageAppearanceTools stage={{...appearance,open:(target) => appearance.open(target,
+                            target === 'presets' ? captureOrdinaryStageTuning(visualizerMode,
+                                draftVisualizerTunings[visualizerMode as keyof typeof draftVisualizerTunings]) : undefined)}} previewSlot={tuningPreviewInline ? stagePreview : undefined}/>}
                         onResetVisualizerTuning={handleResetVisualizerTuning}
                         controlCardBg={controlCardBg}
                         rangeInputClass={rangeInputClass}
@@ -1429,13 +1498,13 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                         onFontWeightChange={handleFontWeightDraft}
                         onFontWeightFollowChange={handleFontWeightFollowChange}
                         onResetCommonSettings={handleResetCommonSettings}
-                        classicTuning={draftClassicTuning}
+                        classicTuning={appearance.effectiveBase('classic',draftClassicTuning)}
                         onClassicTuningChange={handleClassicTuningDraft}
                         partitaTuning={resolvedPartitaTuning}
                         onPartitaTuningChange={handlePartitaTuningDraft}
-                        fumeTuning={resolvedFumeTuning}
+                        fumeTuning={appearance.effectiveBase('fume',resolvedFumeTuning)}
                         onFumeTuningChange={handleFumeTuningChange}
-                        claddaghTuning={draftCladdaghTuning}
+                        claddaghTuning={appearance.effectiveBase('claddagh',draftCladdaghTuning)}
                         onCladdaghTuningChange={handleCladdaghTuningChange}
                         cappellaTuning={cappellaTuning}
                         cappellaCustomEmojiImages={cappellaCustomEmojiImages}
@@ -1449,25 +1518,27 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                         isLoadingCappellaCustomAvatarPack={isLoadingCappellaCustomAvatarPack}
                         tiltTuning={draftTiltTuning}
                         onTiltTuningChange={handleTiltTuningDraft}
-                        dioramaTuning={draftDioramaTuning}
+                        dioramaTuning={appearance.effectiveBase('diorama',draftDioramaTuning)}
                         onDioramaTuningChange={handleDioramaTuningDraft}
                         monetTuning={draftMonetTuning}
                         onMonetTuningChange={handleMonetTuningDraft}
-                        pendoloTuning={draftPendoloTuning}
+                        pendoloTuning={appearance.effectiveBase('pendolo',draftPendoloTuning)}
                         onPendoloTuningChange={handlePendoloTuningDraft}
                         sonnetTuning={draftSonnetTuning}
                         onSonnetTuningChange={handleSonnetTuningDraft}
-                        temperaTuning={draftTemperaTuning}
+                        temperaTuning={appearance.effectiveBase('tempera',draftTemperaTuning)}
                         onTemperaTuningChange={handleTemperaTuningDraft}
-                        nebbiaTuning={draftNebbiaTuning}
-                        machiTuning={draftMachiTuning}
-                        metaphorTuning={draftMetaphorTuning}
+                        nebbiaTuning={appearance.effectiveBase('nebbia',draftNebbiaTuning)}
+                        machiTuning={appearance.effectiveBase('machi',draftMachiTuning)}
+                        metaphorTuning={appearance.effectiveBase('metaphor',draftMetaphorTuning)}
                         tuneTuning={draftTuneTuning}
                         onNebbiaTuningChange={handleNebbiaTuningDraft}
                         onMachiTuningChange={handleMachiTuningDraft}
                         onMetaphorTuningChange={handleMetaphorTuningDraft}
                         onTuneTuningChange={handleTuneTuningDraft}
-                        lumiereTuning={draftLumiereTuning}
+                        hanabiTuning={appearance.effectiveBase('hanabi',draftHanabiTuning)}
+                        onHanabiTuningChange={handleHanabiTuningDraft}
+                        lumiereTuning={appearance.effectiveBase('lumiere',draftLumiereTuning)}
                         onLumiereTuningChange={handleLumiereTuningDraft}
                         onResetMonetTuning={onResetMonetTuning}
                         monetPortraitImage={monetPortraitImage}

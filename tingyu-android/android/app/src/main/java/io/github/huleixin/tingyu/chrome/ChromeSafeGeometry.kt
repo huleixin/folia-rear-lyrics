@@ -28,9 +28,10 @@ internal fun chromeFooterRect(
     density:Float,
     keyboardPx:Float=0f,
     detail:Boolean=false,
+    sideInsetDp:Float=0f,
 ):ChromeRect {
     val boostDp=if(id=="nav"||id=="mini")keyboardPx/density else 0f
-    return NativeFooterLayout.rect(id,widthDp,heightDp+boostDp,safeTopDp,safeBottomDp,detail)
+    return NativeFooterLayout.rect(id,widthDp,heightDp+boostDp,safeTopDp,safeBottomDp,detail,sideInsetDp)
 }
 
 /**

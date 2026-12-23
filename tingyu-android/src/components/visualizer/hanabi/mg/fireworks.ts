@@ -83,7 +83,7 @@ export const createFireworks: CreateFireworks = (pixi, textures, options) => {
         pool.used = 0;
     };
 
-    const update = (time: number, bursts: readonly BurstEvent[], launches: readonly LaunchEvent[]) => {
+    const update = (time: number, bursts: readonly BurstEvent[], launches: readonly LaunchEvent[], radius = 1, tail = 1) => {
         used = 0;
         active.length = 0;
         // 先粗筛时间窗（duration 是上限），只给可能在燃烧的事件取方案。
@@ -107,10 +107,11 @@ export const createFireworks: CreateFireworks = (pixi, textures, options) => {
             if (used >= launchBudget) break;
             if (!drawLaunch(launch, time, unit, emit)) break;
         }
-        drawBursts(active, time, maxParticles - used, emit);
+        const paintedBursts = drawBursts(active, time, maxParticles - used, emit, radius, tail);
         hideRest(normal);
         hideRest(additive);
         view.visible = used > 0;
+        return paintedBursts;
     };
 
     return {

@@ -7,10 +7,13 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.platform.LocalContext
 
 // UI adapter for the existing system music stream. Does not create an audio player.
 class ImmersiveSystemVolume(context: Context) {
+    val usb = io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context)
     private val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     var available by mutableStateOf(try { !audio.isVolumeFixed } catch (_: SecurityException) { false })
         private set
@@ -19,7 +22,7 @@ class ImmersiveSystemVolume(context: Context) {
     var dragging = false
     private fun read(): Float = try {
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+        usb.directVolumeFraction() ?: (audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max)
     }
     catch (_: SecurityException) { available = false; 0f }
     fun sync(): Boolean {
@@ -29,7 +32,8 @@ class ImmersiveSystemVolume(context: Context) {
         return changed
     }
     fun set(next: Float) {
-        if (!available || !next.isFinite()) return
+        if (!next.isFinite() || usb.setDirectVolumeFraction(next, "app_player")) return
+        if (!available) return
         try {
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
             val index = kotlin.math.round(next.coerceIn(0f, 1f) * max).toInt()
@@ -44,6 +48,7 @@ class ImmersiveSystemVolume(context: Context) {
 internal fun rememberImmersiveSystemVolume(): ImmersiveSystemVolume {
     val context = LocalContext.current
     val volume = remember(context) { ImmersiveSystemVolume(context) }
+    LaunchedEffect(volume) { volume.usb.snapshot.map { volume.usb.directVolumeFraction() }.distinctUntilChanged().collect { volume.sync() } }
     DisposableEffect(context, volume) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { volume.sync() }

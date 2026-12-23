@@ -54,7 +54,7 @@ class LxSandboxService : Service() {
                 session.operation(requestId, timeout) {
                     val input = LxSandboxWire.receive(pipe, LxSandboxWire.MAX_START)
                     val code = input.getString("code")
-                    require(code.toByteArray(Charsets.UTF_8).size <= LxSandboxWire.MAX_SCRIPT) { "音源脚本不能超过 1 MB" }
+                    require(code.toByteArray(Charsets.UTF_8).size <= LxSandboxWire.MAX_SCRIPT) { "音源脚本不能超过 5 MiB" }
                     session.engine.start(code, input.getJSONObject("info"), timeout)
                     JSONObject().put("capabilities", session.engine.capabilityDetails).put("updateAlert", session.engine.updateAlert)
                 }

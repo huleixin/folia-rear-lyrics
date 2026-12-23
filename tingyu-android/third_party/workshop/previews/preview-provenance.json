@@ -1,0 +1,70 @@
+{
+  "ext:cloudy.huanjing": {
+    "source": "scene-shift/adapted-default8.png",
+    "sourceSha256": "e5b8877c37ecf48c1c59714085175a3a3557cfcd47287b961a34b441380df1f0",
+    "sourcePixels": [
+      1024,
+      600
+    ],
+    "author": "furry-maimai-fork; nya-owo / Cloudy",
+    "license": "AGPL-3.0",
+    "notice": "scene-shift/NOTICE-HOST-INTEGRATION.md",
+    "marketCommit": "681bee3ea5842a57f39ddd99c4fa3f0f03ec3d2d",
+    "output": "huanjing.webp",
+    "sha256": "4ca53340afff409d758da6263ff0c701b25ead5c18c0868da7b92080fc775e10",
+    "actualSize": 9690,
+    "quality": 90,
+    "transform": "Lanczos contain to 320x200, centered dark letterbox only; no cropping/compositing/added graphics, original synthetic lyric fixture capture"
+  },
+  "ext:zilux.pixel-journey": {
+    "source": "pixel-journey/pixel-journey-rendered-reference.png",
+    "sourceSha256": "175caf72fc622716f13a9fab6aabecf694378878630071b46132f13c6928d9bf",
+    "sourcePixels": [
+      960,
+      540
+    ],
+    "author": "furry-maimai-fork; KaFuuChino2006 / Zilux2",
+    "license": "AGPL-3.0-only",
+    "notice": "pixel-journey/corresponding-source",
+    "marketCommit": "681bee3ea5842a57f39ddd99c4fa3f0f03ec3d2d",
+    "output": "pixel-journey.webp",
+    "sha256": "35d5311b32f586cdfe254eec653a03616440160cbbca6e60e51e8d34d7354a2f",
+    "actualSize": 17810,
+    "quality": 90,
+    "transform": "Lanczos contain to 320x200, centered dark letterbox only; no cropping/compositing/added graphics, original synthetic lyric fixture capture"
+  },
+  "ext:folium.moonfall": {
+    "source": "moonfall/qa/wide-default-8-candidate.png",
+    "sourceSha256": "4e747401b6837b180f678e04fd759b033ae32ce7014fa4d095912688e43a48f3",
+    "sourcePixels": [
+      960,
+      540
+    ],
+    "author": "furry-maimai-fork; KaFuuChino2006 / Zilux2",
+    "license": "AGPL-3.0-only",
+    "notice": "moonfall",
+    "marketCommit": "681bee3ea5842a57f39ddd99c4fa3f0f03ec3d2d",
+    "output": "moonfall.webp",
+    "sha256": "d4e6cdf131e8a345fc26394d8375195c58a9acfb255d2dd23930c1deac12b5c6",
+    "actualSize": 23750,
+    "quality": 90,
+    "transform": "Lanczos contain to 320x200, centered dark letterbox only; no cropping/compositing/added graphics, original synthetic lyric fixture capture"
+  },
+  "ext:wjk.sweet-lyrics": {
+    "source": "sweet/sweet-real-canvas-fixture.png",
+    "sourceSha256": "3bece38f10894090b84596c7f4a2dffe34e6471e2544105f48fed39520d28d63",
+    "sourcePixels": [
+      960,
+      540
+    ],
+    "author": "WJK; Dymon ShouXieTi font author",
+    "license": "MIT; OFL-1.1 font",
+    "notice": "sweet/SWEET-ADAPTATION.md",
+    "marketCommit": "681bee3ea5842a57f39ddd99c4fa3f0f03ec3d2d",
+    "output": "sweet-lyrics.webp",
+    "sha256": "10be8ba10befb8a28fb750d335759a2313ef1647bbc028452dd66ca7bdb250c6",
+    "actualSize": 8230,
+    "quality": 90,
+    "transform": "Lanczos contain to 320x200, centered dark letterbox only; no cropping/compositing/added graphics, original synthetic lyric fixture capture"
+  }
+}

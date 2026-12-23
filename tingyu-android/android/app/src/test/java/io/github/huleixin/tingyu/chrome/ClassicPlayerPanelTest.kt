@@ -25,6 +25,25 @@ class ClassicPlayerPanelTest {
     private val morph = MinimalPlayerMorph(miniPanel, miniCover, mutableStateOf(1f), exit, mutableStateOf(0f), false, panel)
     private var now = 0L
 
+    @Test fun floatingBarHandsOffOnceForBothDirections() {
+        val floating = MinimalPlayerMorph(miniPanel, miniCover, mutableStateOf(1f), exit,
+            mutableStateOf(0f), false, panel, true)
+        panel.prepareEntry()
+        assertEquals(1f, floating.miniAlpha(), 0f)
+        panel.open(false)
+        repeat(2) { pass ->
+            repeat(55) {
+                frame()
+                val moving = floating.panelBounds(size) != miniPanel || floating.coverBounds(fullCover, size) != miniCover
+                assertEquals(if (moving) 0f else 1f, floating.miniAlpha(), 0f)
+                assertEquals(1f - floating.miniAlpha(), floating.shellAlpha(), 0f)
+                assertEquals(floating.shellAlpha(), floating.coverAlpha(), 0f)
+            }
+            if (pass == 0) panel.close(false)
+        }
+        assertEquals(1f,floating.miniAlpha(),0f)
+    }
+
     @After fun closeScope() { scope.cancel() }
 
     private fun frame() {
@@ -58,6 +77,57 @@ class ClassicPlayerPanelTest {
         }
     }
 
+    @Test fun routeCommitKeepsPreparedEntryAndDetailReturnKeepsTheSamePlayer() {
+        panel.syncRoute(false, false, false)
+        panel.prepareEntry()
+        panel.syncRoute(false, true, false)
+        panel.syncRoute(true, false, false)
+        assertTrue(panel.awaitingEntry)
+        assertEquals(0f, panel.progress, 0f)
+        panel.open(false)
+        repeat(8) { frame() }
+        assertTrue(panel.progress in .001f.. .999f)
+        repeat(60) { frame() }
+        val expanded = panel.classicFrame
+        panel.syncRoute(false, false, true)
+        panel.syncRoute(true, false, true)
+        assertSame(expanded, panel.classicFrame)
+        assertFalse(panel.awaitingEntry)
+        panel.close(false)
+        repeat(34) { frame() }
+        panel.syncRoute(false, false, false)
+        assertFalse(panel.initialized)
+        assertNull(panel.classicFrame)
+        assertFalse(panel.collapsePending)
+        panel.prepareEntry()
+        assertTrue(panel.awaitingEntry)
+        assertEquals(0f, panel.progress, 0f)
+    }
+
+    @Test fun asynchronousRouteCommitDoesNotResetAnExpansionGesture() {
+        panel.prepareEntry()
+        panel.beginDrag(0f)
+        panel.dragBy(-245f, miniPanel.top)
+        val held = morph.coverBounds(fullCover, size)
+        panel.syncRoute(true, false, false)
+        assertTrue(panel.dragging)
+        assertEquals(held, morph.coverBounds(fullCover, size))
+        panel.release(0f, canceled = true)
+        repeat(60) { frame() }
+        assertEquals(0f, panel.progress, 0f)
+    }
+
+    @Test fun reducedMotionStillRespectsTheAccessibilitySetting() {
+        panel.prepareEntry()
+        panel.syncRoute(true, false, false)
+        panel.open(true)
+        assertEquals(1f, panel.progress, 0f)
+        assertFalse(panel.awaitingEntry)
+        panel.close(true)
+        assertEquals(0f, panel.progress, 0f)
+        assertTrue(panel.collapsePending)
+    }
+
     @Test fun rapidReversalsPreserveCurrentGeometryAndIgnoreCanceledExit() {
         panel.open(false)
         repeat(8) { frame() }
@@ -82,12 +152,13 @@ class ClassicPlayerPanelTest {
         assertEquals(0f, early.decorations, 0f)
         assertTrue(early.channels[6] > early.channels[0])
         assertTrue(early.header > early.controls)
-        repeat(34) { frame() }
-        assertEquals(1f, panel.progress, .001f)
+        repeat(14) { frame() }
+        assertTrue("progress=${panel.progress}", panel.progress in .5f.. .99f)
         assertTrue(morph.active())
-        assertTrue(morph.decorations() in .001f.. .999f)
-        repeat(24) { frame() }
+        repeat(20) { frame() }
+        assertEquals(1f, panel.progress, .001f)
         assertFalse(morph.active())
+        assertEquals(1f, morph.decorations(), .001f)
     }
 
     @Test fun dragFromMiniHoldsAndReversesSpatiallyBeforeVelocitySettles() {

@@ -7,6 +7,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 // test/unit/services/settingsPageLayout.test.ts
 const all = (n: SettingsLayoutNode): SettingsLayoutNode[] => [n, ...(n.children ?? []).flatMap(all)];
 afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+it('retains text hierarchy and growing columns even when a span only declares style tokens',()=>{
+    document.body.innerHTML=`<main><button data-settings-layout="row"><span data-settings-style='{"grow":true,"font":14}'>高级扩展</span><span data-settings-style='{"font":11,"tone":"muted"}'>v1</span></button></main>`;
+    const tree=all(captureSemanticSettings(document.querySelector('main')!,'settings','设置').document.flow!.layout!);
+    expect(tree.some(n=>n.style?.grow&&n.style.font===14)).toBe(true);
+    expect(tree.some(n=>n.style?.tone==='muted'&&n.style.font===11)).toBe(true);
+});
 it('preserves declared cards, horizontal copy/toggle and choice grids without reading rectangles', () => {
     document.body.innerHTML = `<main><header><button><svg class="lucide-chevron-left"></svg></button><h1>播放控制</h1><button aria-label="帮助">?</button></header>
       <section data-settings-page-body data-settings-style='{"padding":[22,0,22,0]}'>

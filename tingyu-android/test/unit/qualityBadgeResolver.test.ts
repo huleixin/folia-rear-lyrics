@@ -15,7 +15,7 @@ describe('identified playback formats', () => {
         [{mime:'audio/flac',bitsPerSample:24,sampleRate:96000}, 'hires', 'Hi-Res · 24bit/96kHz'],
         [{mime:'audio/flac',sampleRate:96000}, 'flac', 'FLAC · 96kHz'],
         [{mime:'audio/dsd',sampleRate:2822400}, 'flac', 'DSD · 2822.4kHz'],
-        [{mime:'audio/eac3'}, 'standard', 'E-AC-3'],
+        [{mime:'audio/eac3'}, 'spatial', 'E-AC-3 (兼容)'],
         [{mime:'audio/raw'}, 'standard', 'PCM'],
     ] as const)('renders source evidence %j', (format,level,labelOverride) => {
         expect(resolvePlayingQualityLevel(format)).toEqual({level,labelOverride});
@@ -41,7 +41,7 @@ describe('identified playback formats', () => {
             receiveNativeFormat('tier-owner',key,url,url,spec);
             expect(playbackQualityDetails(song,url,'hires')).toMatchObject({
                 shortLabel:'FLAC', actual:'FLAC · 16bit/44.1kHz · 2 声道', reportedLabel:'Hi-Res',
-                status:'已降级 · 原因未确认',
+                status:'未达到首选 · 平台返回了其他音轨',
             });
             registerPlaybackResolution(song,url,{url,quality:'hires',reportedQuality:'master',fetchedAt:1});
             expect(playbackQualityDetails(song,url,'hires').shortLabel).toBe('FLAC');
@@ -50,7 +50,7 @@ describe('identified playback formats', () => {
             receiveNativeFormat('tier-owner',key,url,'https://audio.example/replaced',spec);
             expect(playbackQualityDetails(song,url,'hires').shortLabel).toBe('FLAC');
             registerPlaybackResolution(song,url,null,true);
-            expect(playbackQualityDetails(song,url,'hires').status).toBe('已降级 · 使用已缓存音频');
+            expect(playbackQualityDetails(song,url,'hires').status).toBe('未达到首选 · 使用已缓存音频');
         }finally{
             releaseNativeFormat('tier-owner');
         }

@@ -50,7 +50,7 @@ internal object CarLyricsLrc {
         return lines.all { kotlin.math.abs(it.startSec) < 0.01 }
     }
 
-    private fun textFor(line: MinimalLyricLine, content: CarLyricsContent): String? {
+    internal fun textFor(line: MinimalLyricLine, content: CarLyricsContent): String? {
         val original = clean(line.text)
         val translation = line.translation?.let(::clean)?.takeIf { it.isNotEmpty() }
         val text = when (content) {

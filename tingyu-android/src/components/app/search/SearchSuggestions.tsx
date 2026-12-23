@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronRight, Disc3, Loader2, Music2, Search, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SearchSuggestion } from '../../../types/search';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
+import { coverForScene } from '../../../utils/coverUrl';
 import { HighlightedText } from './searchHighlight';
 
 // src/components/app/search/SearchSuggestions.tsx
@@ -39,7 +39,7 @@ const SuggestionRow: React.FC<{
         </button>;
     }
     if (suggestion.kind === 'artist') {
-        const cover = getSizedCoverUrl(suggestion.hit.coverUrl, 120);
+        const cover = coverForScene(suggestion.hit.coverUrl, 'list');
         return <button type="button" className="ty-suggest-row" onClick={() => onArtist(suggestion)}>
             <span className="ty-suggest-icon" data-round="true">{cover ? <img src={cover} alt="" loading="lazy" /> : <UserRound size={18} />}</span>
             <span className="ty-suggest-copy">
@@ -50,7 +50,7 @@ const SuggestionRow: React.FC<{
         </button>;
     }
     if (suggestion.kind === 'album') {
-        const cover = getSizedCoverUrl(suggestion.hit.coverUrl, 120);
+        const cover = coverForScene(suggestion.hit.coverUrl, 'list');
         return <button type="button" className="ty-suggest-row" onClick={() => onAlbum(suggestion)}>
             <span className="ty-suggest-icon">{cover ? <img src={cover} alt="" loading="lazy" /> : <Disc3 size={18} />}</span>
             <span className="ty-suggest-copy">
@@ -61,7 +61,7 @@ const SuggestionRow: React.FC<{
         </button>;
     }
     return <button type="button" className="ty-suggest-row" onClick={() => onSong(suggestion)}>
-        <span className="ty-suggest-icon">{suggestion.coverUrl ? <img src={getSizedCoverUrl(suggestion.coverUrl, 96) || undefined} alt="" loading="lazy" /> : <Music2 size={18} />}</span>
+        <span className="ty-suggest-icon">{suggestion.coverUrl ? <img src={coverForScene(suggestion.coverUrl, 'list') || undefined} alt="" loading="lazy" /> : <Music2 size={18} />}</span>
         <span className="ty-suggest-copy">
             <span className="ty-suggest-title"><HighlightedText text={suggestion.name} query={query} /></span>
             {suggestion.artistName && <span className="ty-suggest-meta">{suggestion.artistName}</span>}

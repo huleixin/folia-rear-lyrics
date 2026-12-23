@@ -2,6 +2,8 @@ package io.github.huleixin.tingyu.minimal
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,6 +105,19 @@ class MinimalLyricsTest {
         val lyrics = MinimalLyrics.fromRows(sample, "tx:1", "epoch", "bridge-3")
         assertEquals("bridge-3", lyrics.version)
         assertEquals("epoch", lyrics.epoch)
+    }
+
+    @Test fun projectionReusesExactRowsButUpdatesChangedTimingsUnderTheSameVersion() {
+        val projection = MinimalLyricsProjection()
+        val first = projection.resolve(sample, "tx:1", "e1", "v1")
+        assertSame(first, projection.resolve(sample, "tx:1", "e1", "v1"))
+
+        val changed = sample.replace("\"startTime\":2.0", "\"startTime\":2.5")
+        val shifted = projection.resolve(changed, "tx:1", "e1", "v1")
+        assertEquals(2.5, shifted.lines[1].startSec, 0.0)
+        assertNotSame(first, shifted)
+        assertNotSame(shifted, projection.resolve(changed, "tx:1", "e2", "v1"))
+        assertEquals(MinimalLyricsStatus.STALE, projection.resolve(changed, "tx:2", "e2", "v1").status)
     }
 
     @Test fun rowsWithUnknownSongKeyAreTrusted() {

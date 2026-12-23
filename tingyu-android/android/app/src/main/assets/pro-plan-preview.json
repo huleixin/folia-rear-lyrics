@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "plans": [
+    { "term": "month", "days": 30, "priceCents": 390 },
+    { "term": "year", "days": 365, "priceCents": 1990 },
+    { "term": "lifetime", "days": null, "priceCents": 3990 }
+  ]
+}

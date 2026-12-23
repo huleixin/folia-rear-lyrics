@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COVER_MAX_SIZE, COVER_SIZE_STEPS, describeCoverUrl, getCoverIdentity, getOriginalCoverUrl, getSizedCoverUrl, resolveCoverSizeStep } from '@/utils/coverUrl';
+import { coverForScene, COVER_MAX_SIZE, COVER_SIZE_STEPS, describeCoverUrl, getCoverIdentity, getOriginalCoverUrl, getSizedCoverUrl, resolveCoverSizeStep } from '@/utils/coverUrl';
 
 // test/unit/utils/coverUrl.test.ts
 
@@ -264,5 +264,36 @@ describe('coverUrl utilities', () => {
             expect(getOriginalCoverUrl('https://img1.kuwo.cn/star/albumcover/240/1.jpg'))
                 .toBe('https://img1.kuwo.cn/star/albumcover/1200/1.jpg');
         });
+    });
+});
+
+describe('scene-aware artwork contract',()=>{
+    const qq='https://y.gtimg.cn/music/photo_new/T002R300x300M0000016l2F430zMux.jpg?max_age=2592000';
+    const netease='https://p1.music.126.net/public/album.jpg?param=300y300';
+    it('uses only evidenced QQ buckets and preserves actual original for the visible player',()=>{
+        expect(coverForScene(qq,'player')).toContain('T002M000');
+        expect(coverForScene(qq,'stage')).toContain('T002M000');
+        expect(coverForScene(qq,'home',160,3)).toContain('R500x500');
+        expect(coverForScene(qq,'home',240,3)).toContain('R800x800');
+        expect(coverForScene(qq,'detail',300,2)).toContain('R800x800');
+        expect(coverForScene(qq,'mini',60,2)).toContain('R300x300');
+        expect(coverForScene(netease,'immersive')).toBe('https://p1.music.126.net/public/album.jpg');
+    });
+    it('does not modify opaque or signed third-party cover variants',()=>{
+        for(const url of [
+            'https://p1.music.126.net/public/album.jpg?param=300y300&signature=opaque',
+            qq+'&token=reserved',
+            'https://example.org/cover.jpg?param=10&token=opaque',
+            'https://not126.net/x.jpg?param=100y100',
+        ]){
+            expect(coverForScene(url,'player')).toBe(url);
+            expect(coverForScene(url,'list',80,2)).toBe(url);
+        }
+    });
+    it('requests raw local embedded asset without a lossy size parameter',()=>{
+        const url='/__folia_cover/sha256:artwork?size=1024';
+        expect(coverForScene(url,'player')).toBe('/__folia_cover/sha256:artwork');
+        expect(coverForScene(url,'mini',48,2)).toBe('/__folia_cover/sha256:artwork?size=512');
+        expect(coverForScene('https://localhost/__folia_cover/sha256:artwork?size=512','player')).toBe('https://localhost/__folia_cover/sha256:artwork');
     });
 });

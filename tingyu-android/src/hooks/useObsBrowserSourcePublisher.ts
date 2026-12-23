@@ -1,5 +1,6 @@
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
-import { SongVisualizerPolicyTracker } from '../utils/randomVisualizerModes';
+import { SongVisualizerPolicyTracker, RANDOM_VISUALIZER_POOL_STORAGE_KEY } from '../utils/randomVisualizerModes';
+import { BUILTIN_VISUALIZER_MODES } from '../types/visualizerModes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MotionValue } from 'framer-motion';
 import type {
@@ -59,6 +60,7 @@ import { useVisualizerTunings } from '../components/visualizer/useVisualizerTuni
 import { useVisualizerBackgroundConfig } from '../components/visualizer/useVisualizerBackgroundConfig';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
 import { useRearLyricsPublisher } from './useRearLyricsPublisher';
+import { useTvCastPublisher } from './useTvCastPublisher';
 import type { RearPlaybackClockReader } from '../types/rearLyricsClock';
 
 // src/hooks/useObsBrowserSourcePublisher.ts
@@ -263,7 +265,11 @@ export const useObsBrowserSourcePublisher = ({
     if (!randomPolicyTracker.current) randomPolicyTracker.current = new SongVisualizerPolicyTracker();
     const config = useMemo<ObsBrowserSourceConfig>(() => {
         const songKey = currentSong ? getPlaybackSongKey(currentSong) : '';
-        const randomVisualizer = randomPolicyTracker.current!.update(randomEnabled, randomModes, songKey, visualizerMode);
+        // Do not infer default merely because a saved custom list happens to contain all builtins.
+        let workshopDefaultAll=false;
+        try { workshopDefaultAll=localStorage.getItem(RANDOM_VISUALIZER_POOL_STORAGE_KEY)===null
+            && randomModes.length===BUILTIN_VISUALIZER_MODES.length && BUILTIN_VISUALIZER_MODES.every(id=>randomModes.includes(id)); } catch { /* old/custom remains excluded */ }
+        const randomVisualizer = randomPolicyTracker.current!.update(randomEnabled, randomModes, songKey, visualizerMode, workshopDefaultAll);
         const resolvedBackground = {
             ...background,
             customImage: obsCustomImages.monetBackground,
@@ -363,6 +369,7 @@ export const useObsBrowserSourcePublisher = ({
     }), [audioBands, audioPower]);
 
     useRearLyricsPublisher(config, buildClock, buildAudio, readRearPlaybackClock);
+    useTvCastPublisher(config, coverUrl, duration, offsetMs);
 
     const publishClock = useCallback(() => {
         if (!window.electron?.publishObsBrowserSourceClock) {

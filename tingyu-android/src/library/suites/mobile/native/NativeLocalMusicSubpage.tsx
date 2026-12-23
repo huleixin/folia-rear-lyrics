@@ -38,7 +38,7 @@ import OperationPanel from '../../../../components/shared/OperationPanel';
 import type { NativePanelActionRow } from '../../../../types/nativePanels';
 import LocalSongActionSheet, { type LocalSongMenu } from './LocalSongActionSheet';
 import LocalLibraryManagementPanel from './LocalLibraryManagementPanel';
-import { NATIVE_TRACK_WINDOW, useNativeTrackLocator } from './useNativeTrackLocator';
+import { boundedNativeTrackKeys, NATIVE_TRACK_WINDOW, useNativeTrackLocator } from './useNativeTrackLocator';
 
 // src/library/suites/mobile/native/NativeLocalMusicSubpage.tsx
 
@@ -83,9 +83,8 @@ export default function NativeLocalMusicSubpage({
     const browsing = useAppViewStore(s => s.view !== 'player');
     const settingsOpen = useSettingsModalStore(s => s.settingsModalState.isOpen);
     const searchOpen = useSearchNavigationStore(s => s.isSearchOpen);
-    const interactive = NATIVE_FIRST
-        ? open && !hasCollectionStack && browsing && !settingsOpen && !searchOpen
-        : open && !hasCollectionStack;
+    const mounted = open && !hasCollectionStack && (!NATIVE_FIRST || !settingsOpen && !searchOpen);
+    const interactive = mounted && (!NATIVE_FIRST || browsing);
 
     const { importBusy } = useLibraryHomeActions(props.homeResources.actions);
     const homeActions = props.homeResources.actions;
@@ -138,21 +137,17 @@ export default function NativeLocalMusicSubpage({
     const isSongsTab = tab === 'songs';
     const isFoldersTab = tab === 'folders';
 
-    const rawSongs = useMemo(() => {
-        if (isSongsTab) return sortLocalFolderSongs(props.localSongs, sortField, sortDirection);
-        if (isFoldersTab) return sortLocalFolderSongs(folder.songs, sortField, sortDirection);
-        return sortLocalFolderSongs(props.localSongs, sortField, sortDirection);
-    }, [isSongsTab, isFoldersTab, props.localSongs, folder.songs, sortField, sortDirection]);
-
     const allQueueTracks = useMemo(
         () => buildLocalQueue(sortLocalFolderSongs(props.localSongs, sortField, sortDirection), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE),
         [props.localSongs, sortField, sortDirection, props.localLibraryCatalog],
     );
 
-    const scopeTracks = useMemo(
-        () => (isSongsTab ? allQueueTracks : buildLocalQueue(rawSongs, undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE)),
-        [isSongsTab, allQueueTracks, rawSongs, props.localLibraryCatalog],
+    const folderQueueTracks = useMemo(
+        () => isFoldersTab ? buildLocalQueue(sortLocalFolderSongs(folder.songs, sortField, sortDirection),
+            undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE) : null,
+        [isFoldersTab, folder.songs, sortField, sortDirection, props.localLibraryCatalog],
     );
+    const scopeTracks = folderQueueTracks ?? allQueueTracks;
 
     const play = useLibraryTrackPlayback(props.onPlaySong, props.onTogglePlayback);
     const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -164,6 +159,7 @@ export default function NativeLocalMusicSubpage({
         });
     }, [scopeTracks, normalizedQuery]);
     const filteredSongs = useMemo(() => matchIndexes?.map(index => scopeTracks[index]) ?? scopeTracks, [scopeTracks, matchIndexes]);
+    const rowKeys = useMemo(() => boundedNativeTrackKeys(filteredSongs, null, getPlaybackSongKey), [filteredSongs]);
     const listScope = `${tab}:${folder.path}`;
     const dataKey = JSON.stringify([listScope, normalizedQuery, sortField, sortDirection]);
     const { offset: songOffset, activeKey, activeIndex, playing, locateRevision, canLocate, locate, requestRange } = useNativeTrackLocator({
@@ -358,6 +354,7 @@ export default function NativeLocalMusicSubpage({
                 total: filteredSongs.length,
                 offset: songOffset,
                 request: 'songRange',
+                rowKeys,
                 items: filteredSongs.slice(songOffset, songOffset + NATIVE_TRACK_WINDOW).map((song, localIdx) => {
                     const absIndex = songOffset + localIdx;
                     const artist = getSongArtistLabel(song);
@@ -366,7 +363,7 @@ export default function NativeLocalMusicSubpage({
                     const rowId = `${absIndex}:${getPlaybackSongKey(song)}`;
                     return {
                         ...catalogBadgePageFields(song, t, true),
-                        id: rowId,
+                        id: rowKeys?.[absIndex] ?? rowId,
                         title: song.name,
                         subtitle,
                         duration: formatPageDuration(
@@ -475,7 +472,7 @@ export default function NativeLocalMusicSubpage({
         return () => match[1] === 'play' ? play(song, filteredSongs) : openSongMenu(song);
     });
 
-    useNativePage(anchorRef, 'collection', interactive, model, boundActions);
+    useNativePage(anchorRef, 'collection', mounted, model, boundActions);
 
     if (!open && !manageOpen && !menu && !libraryManagement) return null;
 

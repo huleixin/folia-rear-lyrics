@@ -1,3 +1,5 @@
+import { ensureDiscoveryRoamingNext, isDiscoveryRoamingActive } from './discovery/roaming';
+import { ensurePersonalFmNextTracks } from './onlineMusic/personalFmSession';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
@@ -85,28 +87,45 @@ export const replenishNativeQueue = async (reason: string, songKey: string): Pro
         // Resolving from a foreign anchor would corrupt the order; the next transition retries.
         return;
     }
+    const roaming = isDiscoveryRoamingActive();
+    const dynamic = roaming || store.isFmMode;
+    const loop = roaming || (store.isFmMode && settings.loopMode === 'all') ? 'off' : settings.loopMode;
+    const anchorIndex = store.playQueue.findIndex(candidate => getPlaybackSongKey(candidate) === anchor);
     const controller = new AbortController();
     inflight = (async () => {
         try {
-            if (settings.loopMode === 'one' || hasBeforePlayHook()) {
+            if (loop === 'one' || hasBeforePlayHook()) {
                 // Native repeat-one owns the boundary; extension hooks must be able to cancel.
                 await setNativeAudioQueue(element, [], {
                     anchor, continues: false, verdict: 'finished', generation: nextNativeQueueGeneration(),
                 });
                 return;
             }
+            if (dynamic && anchorIndex === store.playQueue.length - 1) {
+                if (roaming) await ensureDiscoveryRoamingNext();
+                else await ensurePersonalFmNextTracks({
+                    isFmMode: true, currentSong: store.currentSong, playQueue: store.playQueue,
+                    setPlayQueue: store.setPlayQueue, getLiveState: usePlaybackStore.getState,
+                }, store.playQueue[anchorIndex]).catch(() => []);
+            }
+            const live = usePlaybackStore.getState();
+            const isValid = () => !controller.signal.aborted && (target?.() ?? null) === element
+                && usePlaybackStore.getState().activePlaybackContext === 'main'
+                && usePlaybackStore.getState().playQueue === live.playQueue
+                && isDiscoveryRoamingActive() === roaming && usePlaybackStore.getState().isFmMode === store.isFmMode;
+            if (!isValid() || !live.playQueue.some(song => getPlaybackSongKey(song) === anchor)) return;
             const window = await resolveNativeQueueWindow({
                 songKey: anchor,
-                queue: store.playQueue,
+                queue: live.playQueue,
                 localSongs,
                 quality: settings.audioQuality,
-                loop: settings.loopMode,
-                shuffleActive: shufflePlayback.active(),
+                loop,
+                shuffleActive: !dynamic && shufflePlayback.active(),
                 signal: controller.signal,
-                isCurrent: () => !controller.signal.aborted && (target?.() ?? null) === element,
+                isCurrent: isValid,
                 maxResolved: 1,
             });
-            if (controller.signal.aborted || (target?.() ?? null) !== element) return;
+            if (!isValid()) return;
             await setNativeAudioQueue(element, window.tracks, {
                 anchor,
                 continues: window.continues,

@@ -25,6 +25,7 @@ function createMockDb(initialConfig = { ai_enabled: 'false', daily_budget_usd: '
         config,
         prepare(sql) {
             return {
+                sql,
                 args: [],
                 bind(...args) {
                     this.args = args;
@@ -55,6 +56,24 @@ function createMockDb(initialConfig = { ai_enabled: 'false', daily_budget_usd: '
                     if (sql.includes('FROM ai_tuner_requests WHERE idempotency_key=?')) {
                         const row = requests.get(this.args[0]);
                         return row && row.device_id === this.args[1] ? { ...row } : null;
+                    }
+                    if (sql.includes('RETURNING idempotency_key')) {
+                        const [key, devId, actorType, model, cost, created, updated] = this.args;
+                        const prior = requests.get(key);
+                        if (prior && (prior.device_id !== devId || !['refunded', 'failed_refunded'].includes(prior.status))) return null;
+                        requests.set(key, { idempotency_key:key, device_id:devId, status:'reserving', actorType, model, estimated_cost_usd:cost, created_at:created, updated_at:updated });
+                        return { idempotency_key:key };
+                    }
+                    if (sql.includes('AS total_all')) {
+                        const prefix = String(this.args[0] || '').replace(/%$/, '');
+                        let totalAll = 0;
+                        let totalMonth = 0;
+                        for (const [day, row] of budgets.entries()) {
+                            const tok = Number(row.total_tokens || 0);
+                            totalAll += tok;
+                            if (!prefix || String(day).startsWith(prefix)) totalMonth += tok;
+                        }
+                        return { total_all: totalAll, total_month: totalMonth };
                     }
                     if (sql.includes('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM ai_tuner_daily_budget')) {
                         return { total: 0 };
@@ -132,26 +151,63 @@ function createMockDb(initialConfig = { ai_enabled: 'false', daily_budget_usd: '
                             row.estimated_cost_usd = Math.max(0, Number((row.estimated_cost_usd - cost).toFixed(6)));
                             row.updated_at = now;
                         }
-                    } else if (sql.includes('INSERT OR REPLACE INTO ai_tuner_requests')) {
-                        const [key, devId, status, cost, resJson, created, updated] = this.args;
-                        requests.set(key, { idempotency_key: key, device_id: devId, status, estimated_cost_usd: cost, response_json: resJson, created_at: created, updated_at: updated });
+                    } else if (sql.includes("SET status='reserved'")) {
+                        const row = requests.get(this.args[2]);
+                        if (row) row.status = 'reserved';
+                    } else if (sql.includes('DELETE FROM ai_tuner_requests')) {
+                        if (['reserving', 'reserved'].includes(requests.get(this.args[0])?.status)) requests.delete(this.args[0]);
+                    } else if (sql.includes("SET status='refunded'") || sql.includes("SET status = 'refunded'")) {
+                        const [errCode, errMsg, latency, now, key] = this.args;
+                        const row = requests.get(key);
+                        if (row) {
+                            row.status = 'refunded';
+                            row.error_code = errCode;
+                            row.error_message = errMsg;
+                            row.latency_ms = latency;
+                            row.estimated_cost_usd = 0;
+                            row.updated_at = now;
+                        }
                     } else if (sql.includes("SET status = 'failed_refunded'")) {
                         const [now, key] = this.args;
                         const row = requests.get(key);
                         if (row) { row.status = 'failed_refunded'; row.estimated_cost_usd = 0; row.updated_at = now; }
                     } else if (sql.includes("SET status = 'completed'")) {
-                        const key = this.args[this.args.length - 1];
-                        const resJson = this.args[this.args.length - 3];
+                        const hasDeviceGuard = sql.includes('AND device_id=?') || sql.includes('AND device_id = ?');
+                        const key = hasDeviceGuard ? this.args[this.args.length - 2] : this.args[this.args.length - 1];
+                        const updatedAt = hasDeviceGuard ? this.args[this.args.length - 3] : this.args[this.args.length - 2];
+                        const resJson = hasDeviceGuard ? this.args[this.args.length - 4] : this.args[this.args.length - 3];
                         const row = requests.get(key);
-                        if (row) { row.status = 'completed'; row.response_json = resJson; row.updated_at = this.args[this.args.length - 2]; }
-                    } else if (sql.includes('SET total_tokens = total_tokens + ?')) {
+                        if (row) { row.status = 'completed'; row.response_json = resJson; row.updated_at = updatedAt; }
+                    } else if (sql.includes('SET total_tokens = total_tokens + ?') || sql.includes('SET total_tokens = MAX(0, total_tokens + ?)')) {
                         const [tokens, now, day] = this.args;
                         const row = budgets.get(day);
-                        if (row) { row.total_tokens += tokens; row.updated_at = now; }
+                        if (row) { row.total_tokens = Math.max(0, (row.total_tokens || 0) + tokens); row.updated_at = now; }
                     }
                     return { success: true };
                 },
             };
+        },
+        async batch(statements) {
+            const out = [];
+            for (const stmt of statements) {
+                const sql = String(stmt.sql || '');
+                if (sql.includes('RETURNING')) {
+                    const row = await stmt.first();
+                    out.push({ results: row ? [row] : [], success: true });
+                } else if (/^\s*SELECT\b/i.test(sql)) {
+                    if (sql.includes('FROM ai_tuner_config')) {
+                        const res = await stmt.all();
+                        out.push({ results: res.results || [], success: true });
+                    } else {
+                        const row = await stmt.first();
+                        out.push({ results: row ? [row] : [], success: true });
+                    }
+                } else {
+                    await stmt.run();
+                    out.push({ results: [], success: true });
+                }
+            }
+            return out;
         },
     };
 }

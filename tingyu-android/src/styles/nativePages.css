@@ -36,6 +36,13 @@ html[data-native-settings-document='true'] [data-native-live='true'] * {
     visibility: visible !important;
     pointer-events: auto !important;
 }
+/* The benchmark is a full-screen diagnostic surface, never a semantic form portal.
+   Native shell ownership and CSS visibility must both permit it. */
+html[data-native-settings-document='true'] [data-native-perf-check='true'],
+html[data-native-settings-document='true'] [data-native-perf-check='true'] * {
+    visibility: visible !important;
+    pointer-events: auto !important;
+}
 html[data-native-first='true']:is([data-native-route='home'],[data-native-route='collection'],[data-native-route='search'],[data-native-route='settings']) [data-folia-app-shell] {
     background: transparent !important;
 }
@@ -74,6 +81,9 @@ html[data-native-settings-semantic='true'] [data-native-live-carrier='true']:not
 html[data-native-settings-semantic='true'] [data-native-document-root] {
     transform: none !important;
     background: transparent !important;
+    box-shadow: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
 }
 html[data-native-settings-semantic='true'] [data-native-preview] {
     visibility: hidden !important;

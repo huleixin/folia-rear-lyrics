@@ -99,6 +99,179 @@ class UsbRound3PcmAndPermissionTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun standbyDeckCannotHandBackThePlayingDecksUsbOrReplaceItsRoute() {
+        val managerCalls = mutableListOf<String>()
+        val manager = proxy<UsbAudioManager> { name, _ -> managerCalls.add(name); null }
+        val standby = RoutingAudioSink(manager, proxy<AudioSink> { _, _ -> null }, canUseUsb = { false })
+        standby.configure(pcmFormat(C.ENCODING_PCM_16BIT), 0, null)
+        standby.pause()
+        standby.flush()
+        standby.reset()
+        standby.release()
+        assertTrue("Standby touched the primary DAC: $managerCalls", managerCalls.isEmpty())
+    }
+
+    @Test
+    fun endOfTrackPollingKeepsTheOldSinkUntilNextTracksFirstBuffer() {
+        var usbAvailable = false
+        var pending = true
+        var systemResets = 0
+        var usbWrites = 0
+        val usb = proxy<AudioSink> { name, _ -> when (name) {
+            "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "handleBuffer" -> { usbWrites++; true }
+            else -> null
+        } }
+        val system = proxy<AudioSink> { name, _ -> when (name) {
+            "hasPendingData" -> pending
+            "reset" -> { systemResets++; null }
+            else -> null
+        } }
+        val manager = proxy<UsbAudioManager> { name, _ -> if (name == "resolveActiveSink" && usbAvailable) usb else null }
+        val routing = RoutingAudioSink(manager, system)
+        routing.configure(pcmFormat(C.ENCODING_PCM_16BIT, 44100), 0, null)
+        routing.play()
+        usbAvailable = true
+        pending = false
+        routing.playToEndOfStream()
+        routing.getCurrentPositionUs(true)
+        routing.isEnded()
+        assertEquals("Polling at EOS must not start a USB stream without PCM", 0, systemResets)
+        pending = true
+        routing.configure(pcmFormat(C.ENCODING_PCM_16BIT, 48000), 0, null)
+        val next = ByteBuffer.allocateDirect(16)
+        assertFalse(routing.handleBuffer(next, 0, 1))
+        assertEquals(0, usbWrites)
+        pending = false
+        assertTrue(routing.handleBuffer(next, 0, 1))
+        assertEquals(1, usbWrites)
+        assertEquals(1, systemResets)
+        routing.release()
+    }
+
+    @Test
+    fun unplugDuringPartialWriteResumesAtFirstIncompleteFrameAndItsTimestamp() {
+        var attached = true
+        val usb = proxy<AudioSink> { name, args -> when (name) {
+            "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "handleBuffer" -> {
+                val pcm = args!![0] as ByteBuffer
+                pcm.position(pcm.position() + 5) // One stereo frame plus part of the next one.
+                false
+            }
+            else -> null
+        } }
+        val manager = proxy<UsbAudioManager> { name, _ -> if (name == "resolveActiveSink" && attached) usb else null }
+        val fallback = proxy<AudioSink> { name, args -> if (name == "handleBuffer") {
+            val pcm = args!![0] as ByteBuffer
+            assertEquals(4, pcm.position())
+            assertEquals(1_000_020L, args[1])
+            pcm.position(pcm.limit())
+            true
+        } else null }
+        val routing = RoutingAudioSink(manager, fallback)
+        routing.configure(pcmFormat(C.ENCODING_PCM_16BIT, 48000), 0, null)
+        routing.play()
+        val input = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
+        assertFalse(routing.handleBuffer(input, 1_000_000L, 1))
+        attached = false
+        routing.getCurrentPositionUs(false)
+        assertTrue(routing.handleBuffer(input, 1_000_000L, 1))
+        assertEquals(16, input.position())
+        routing.release()
+    }
+
+    @Test
+    fun failedAsyncClaimLeavesTheDecoderBufferIntactForFallback() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val finish = java.util.concurrent.CountDownLatch(1)
+        val ended = java.util.concurrent.CountDownLatch(1)
+        val manager = proxy<UsbAudioManager> { name, _ ->
+            when (name) {
+                "requestClaim" -> {
+                    entered.countDown()
+                    finish.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    UsbAudioManager.ClaimOutcome.FAILED
+                }
+                "endClaimAttempt" -> { ended.countDown(); null }
+                else -> null
+            }
+        }
+        val dev = mockUsbDevice("/dev/bus/usb/001/002")
+        val iface = newUsbInterface(1)
+        val fmt = UacStreamFormat(1, 16, 2, 0, 1, 588, sampleRates = listOf(44100))
+        val topology = UacPlaybackTopology(1, 0, 1, 1, -1, -1, -1, -1, -1, 0, 0, 2, listOf(fmt))
+        val session = UsbAudioSession(dev, newUsbConnection(dev), topology, iface, mapOf(1 to iface))
+        val out = UsbAudioOutput(session, fmt, 2, 44100, dummyPrefs(), UsbAudioOutput.InputConversion.NONE, manager)
+        val pcm = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            out.play()
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(out.write(pcm, 1, 0L))
+            assertEquals(0, pcm.position())
+            finish.countDown()
+            assertTrue(ended.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            try {
+                out.write(pcm, 1, 0L)
+                fail("USB must surface a failed claim to the routing sink")
+            } catch (expected: AudioOutput.WriteException) {
+                assertTrue(expected.isRecoverable)
+                assertEquals(0, pcm.position())
+            }
+        } finally {
+            finish.countDown()
+            out.release()
+        }
+    }
+
+    @Test
+    fun failedExclusiveWritePlaysFragmentedPcmOnFallbackWithoutLosingBytes() {
+        val fmt = pcmFormat(C.ENCODING_PCM_16BIT, 44100)
+        val usb = proxy<AudioSink> { name, _ -> when (name) {
+            "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "handleBuffer" -> throw AudioSink.WriteException(-1, fmt, false)
+            else -> null
+        } }
+        val captured = ByteArrayOutputStream()
+        var retry: ByteBuffer? = null
+        val system = proxy<AudioSink> { name, args -> if (name == "handleBuffer") {
+            val pcm = args!![0] as ByteBuffer
+            if (retry == null) {
+                // Exercise Media3's actual first-buffer fade-in on a disposable copy.
+                val copy = ByteBuffer.allocateDirect(pcm.remaining()).order(ByteOrder.LITTLE_ENDIAN)
+                copy.put(pcm.duplicate()).flip()
+                PcmAudioUtil.rampUpVolume(copy, C.ENCODING_PCM_16BIT, 4, 0, 882)
+                assertEquals(0, pcm.remaining() % 4)
+                retry = pcm
+                repeat(2) { captured.write(pcm.get().toInt()) }
+                false
+            } else {
+                assertTrue("AudioSink retries require identical buffer objects", retry === pcm)
+                while (pcm.hasRemaining()) captured.write(pcm.get().toInt())
+                retry = null
+                true
+            }
+        } else null }
+        val manager = proxy<UsbAudioManager> { name, _ -> if (name == "resolveActiveSink") usb else null }
+        val routing = RoutingAudioSink(manager, system)
+        routing.configure(fmt, 0, null)
+        routing.play()
+        val bytes = ByteArray(28) { (it + 1).toByte() }
+        var offset = 0
+        for (size in listOf(13, 1, 2, 12)) {
+            val input = ByteBuffer.allocateDirect(size).order(ByteOrder.LITTLE_ENDIAN)
+            input.put(bytes, offset, size).flip()
+            var attempts = 0
+            while (!routing.handleBuffer(input, offset * 1000000L / (44100 * 4), 1)) {
+                assertTrue("Playback must make progress after fallback", ++attempts < 5)
+            }
+            offset += size
+        }
+        assertArrayEquals(bytes, captured.toByteArray())
+        routing.release()
+    }
+
+    @Test
     fun media3PcmAudioUtilRampUpVolumeThrowsBufferUnderflowOnNonSampleMultiple() {
         // Demonstrates the upstream Media3 1.11.1 bug directly: loop checks buffer.hasRemaining()
         // (>= 1 byte) rather than remaining >= sampleSize, so 16-bit odd length (e.g. 5 bytes) or
@@ -112,8 +285,14 @@ class UsbRound3PcmAndPermissionTest {
         }
 
         // Also reproduce through DefaultAudioSink.handleBuffer when pipeline is non-operational:
-        val output = proxy<AudioOutput> { name, _ ->
+        val rendered = ByteArrayOutputStream()
+        val output = proxy<AudioOutput> { name, args ->
             when (name) {
+                "write" -> {
+                    val samples = args!![0] as ByteBuffer
+                    while (samples.hasRemaining()) rendered.write(samples.get().toInt())
+                    true
+                }
                 "getAudioSessionId" -> 1
                 "getSampleRate" -> 48000
                 "getBufferSizeInFrames" -> 4096L
@@ -151,6 +330,38 @@ class UsbRound3PcmAndPermissionTest {
             }
         } finally {
             defaultSink.release()
+        }
+
+        // Same system sink and fade-in, now entered through the production USB failure path.
+        val format = pcmFormat(C.ENCODING_PCM_16BIT)
+        val failingUsb = proxy<AudioSink> { name, _ -> when (name) {
+            "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            "handleBuffer" -> throw AudioSink.WriteException(-1, format, false)
+            else -> null
+        } }
+        val manager = proxy<UsbAudioManager> { name, _ -> if (name == "resolveActiveSink") failingUsb else null }
+        val system = DefaultAudioSink.Builder(context).setAudioOutputProvider(provider).build()
+        val routed = RoutingAudioSink(manager, system)
+        try {
+            routed.configure(format, 0, null)
+            routed.play()
+            val raw = ByteArray(7680) { ((it % 127) + 1).toByte() }
+            var offset = 0
+            for (size in listOf(3, 3838, 3839)) {
+                val input = ByteBuffer.allocateDirect(size).order(ByteOrder.LITTLE_ENDIAN)
+                input.put(raw, offset, size).flip()
+                var attempts = 0
+                while (!routed.handleBuffer(input, offset / 4 * 1_000_000L / 48000, 1)) {
+                    assertTrue(++attempts < 10)
+                }
+                offset += size
+            }
+            val played = rendered.toByteArray()
+            assertEquals(raw.size, played.size)
+            // The first 20 ms go through Media3's fade-in, subsequent samples are unmodified.
+            assertArrayEquals(raw.copyOfRange(3840, raw.size), played.copyOfRange(3840, played.size))
+        } finally {
+            routed.release()
         }
     }
 
@@ -406,17 +617,16 @@ class UsbRound3PcmAndPermissionTest {
             },
         )
 
-        // USB throwing WriteException after corrupting mid-frame position must throw WriteException loudly (not forward corrupted frame to fallback)
+        // A partial USB frame is restarted at its first channel on fallback.
+        fallbackThrowsUnderflow = false
         usbAvailable = true
         throwMidFrameFromUsb = true
         routing.configure(pcmFormat(C.ENCODING_PCM_16BIT, 48000), 0, null)
         val unalignedSrc = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
-        try {
-            routing.handleBuffer(unalignedSrc, 2000L, 1)
-            fail("Mid-frame position mutation before USB WriteException must fail loudly instead of leaking corrupted bytes to fallback")
-        } catch (expected: AudioSink.WriteException) {
-            assertFalse(expected.isRecoverable)
-        }
+        assertFalse(routing.handleBuffer(unalignedSrc, 2000L, 1))
+        assertEquals(0, unalignedSrc.position())
+        assertTrue(routing.handleBuffer(unalignedSrc, 2000L, 1))
+        assertEquals(unalignedSrc.limit(), unalignedSrc.position())
         routing.release()
         assertEquals(listOf(44100, 48000), usbConfiguredFormats)
     }

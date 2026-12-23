@@ -29,12 +29,14 @@ class MeloXPlaybackUiState(
     val isPlaying: Boolean get() = playback.playing && !playback.buffering
     val hasPrevious: Boolean get() = controls.canPrevious
     val liked: Boolean get() = controls.liked
-    val qualityLabel: String get() = controls.qualityLabelOverride.ifBlank { controls.quality }
+    val qualityLabel: String get() = listOf(controls.quality.ifBlank { controls.qualityLabelOverride }, controls.sourceLabel)
+        .filter(String::isNotBlank).joinToString(" · ")
     val volumeAvailable: Boolean get() = systemVolume?.available == true
     val volume: Float get() = systemVolume?.value ?: 0f
     fun previous() { commands?.previous() }
     fun next() { commands?.next() }
     fun togglePlayPause() { commands?.toggle() }
+    fun addToPlaylist() { commands?.addToPlaylist(mediaId) }
     fun like() { commands?.like() }
     fun openStage() { commands?.openStage() }
     fun beginVolumeDrag() { systemVolume?.dragging = true }

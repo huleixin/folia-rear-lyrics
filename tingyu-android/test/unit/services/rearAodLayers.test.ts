@@ -6,13 +6,14 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import RearLyricsSurface from '@/components/rear/RearLyricsSurface';
 import {applyRearMode} from '@/services/rearAodRuntime';
+import {PlayerState} from '@/types';
 
 // test/unit/services/rearAodLayers.test.ts
-vi.mock('@/components/visualizer/backgrounds/VisualizerBackgroundRenderer',()=>({default:()=>React.createElement('div',{'data-testid':'background-renderer'})}));
+vi.mock('@/components/visualizer/backgrounds/VisualizerBackgroundRenderer',()=>({default:({staticMode,paused}: {staticMode?:boolean;paused:boolean})=>React.createElement('div',{'data-testid':'background-renderer','data-static':!!staticMode,'data-paused':paused})}));
 vi.mock('@/services/rearBootTrace',()=>({rearBootTrace:vi.fn()}));
 vi.mock('@/hooks/useStageActivity',()=>({useRearStageActive:()=>true}));
 vi.mock('@/hooks/useRearViewport',()=>({useRearViewport:()=>({left:0,top:0,width:400,height:300})}));
-vi.mock('@/services/rearLyricsTransport',()=>({createRearLyricsTransport:()=>({subscribe:(events:any)=>{events.config({theme:{backgroundColor:'#e0eee0'},background:{},visualizerOpacity:1});return()=>{};}})}));
+vi.mock('@/services/rearLyricsTransport',()=>({createRearLyricsTransport:()=>({subscribe:(events:any)=>{events.config({theme:{backgroundColor:'#e0eee0'},background:{},visualizerOpacity:1});events.clock({playerState:PlayerState.PLAYING});return()=>{};}})}));
 vi.mock('@/services/rearStateRelay',()=>({createRearStateRelay:()=>({publish:vi.fn(),setConnected:vi.fn(),reset:vi.fn(),dispose:vi.fn()})}));
 afterEach(()=>{document.body.innerHTML='';document.head.querySelectorAll('[data-test-aod]').forEach(el=>el.remove());delete document.documentElement.dataset.rearAod;delete document.documentElement.dataset.foliaSurface;vi.unstubAllGlobals();});
 it('dims only the background and keeps the lyric iframe outside that filter before, during and after AOD',async()=>{
@@ -24,9 +25,14 @@ it('dims only the background and keeps the lyric iframe outside that filter befo
     const frame=container.querySelector('iframe')!;
     expect(stage.style.filter).toBe('');expect(wallpaper.style.filter).toBe('');
     await act(async()=>{applyRearMode({mode:'AOD',sequence:1});});
-    expect(stage.style.filter).toBe('');expect(wallpaper.style.filter).toContain('brightness(.38)');
+    expect(stage.style.filter).toBe('');expect(wallpaper.style.filter).toBe('brightness(.72) saturate(.82)');
     expect(wallpaper.contains(frame)).toBe(false);expect(frame.style.filter).toBe('');
-    await act(async()=>{applyRearMode({mode:'NORMAL',sequence:2});});
+    const background=wallpaper.querySelector('[data-testid=background-renderer]') as HTMLElement;
+    expect(background.dataset.static).toBe('false');
+    expect(background.dataset.paused).toBe('false');
+    await act(async()=>{applyRearMode({mode:'HIDDEN',sequence:2});});
+    expect(background.dataset.paused).toBe('true');
+    await act(async()=>{applyRearMode({mode:'NORMAL',sequence:3});});
     expect(stage.style.filter).toBe('');expect(wallpaper.style.filter).toBe('');
     await act(async()=>root.unmount());
 });

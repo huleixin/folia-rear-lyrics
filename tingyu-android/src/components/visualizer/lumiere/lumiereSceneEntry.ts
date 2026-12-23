@@ -41,6 +41,8 @@ export interface LumiereSceneBuildContext {
     tuning: LumiereSceneTuning;
     sprites: LightSprites;
     audioAt: (time: number) => LumiereAudioFrame;
+    musicAt?: () => Readonly<import('../stageMusicSignal').StageMusicFrame> | undefined;
+    musicApplied?: (fog: number, motes: number) => void;
     showText: boolean;
     quality: LumiereSceneQuality;
 }
@@ -85,6 +87,8 @@ export const buildLumiereSceneEntry = (
         tuning: context.tuning,
         sprites: context.sprites,
         audioAt: context.audioAt,
+        musicAt: context.musicAt,
+        musicApplied: context.musicApplied,
     });
     unit.scene.text.visible = context.showText;
     applyLumiereSceneQuality(unit.scene, context.quality);

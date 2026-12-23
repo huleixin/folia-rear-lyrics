@@ -1,14 +1,19 @@
 import { normalizeCatalogAccess, normalizeCatalogAudioSpecs, type CatalogAudioFields, type CatalogAudioSpec } from '../../types/catalogAudioSpecs';
+import type { TrackQualityCatalog } from '../../types/onlineMusic';
 
 // src/services/onlineMusic/catalogAudioSpecs.ts
 const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-const integer = (value: unknown): number | undefined => {
+export const normalizeCatalogFileSize = (value: unknown): number | undefined => {
     const parsed = typeof value === 'string' && /^\d{1,15}$/.test(value) ? Number(value) : value;
     return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 };
+const integer = normalizeCatalogFileSize;
 const positive = (value: unknown) => (integer(value) ?? 0) > 0;
 const supplied = (raw: Record<string, any>, key: string) => Object.hasOwn(raw, key) && raw[key] !== undefined;
 const presentHash = (value: unknown) => typeof value === 'string' && /^[a-f\d]{32}$/i.test(value) && !/^0+$/.test(value);
+
+export const listedTrackQualities = (specs: readonly CatalogAudioSpec[] | undefined): TrackQualityCatalog =>
+    Object.fromEntries((specs ?? []).filter(spec => spec !== 'dts').map(spec => [spec, 'listed']));
 const fields = (raw: Record<string, any>, specs: CatalogAudioSpec[], authoritative: boolean): CatalogAudioFields => {
     const catalogAudioSpecs = normalizeCatalogAudioSpecs(authoritative ? specs : raw.catalogAudioSpecs);
     return catalogAudioSpecs ? { catalogAudioSpecs } : {};

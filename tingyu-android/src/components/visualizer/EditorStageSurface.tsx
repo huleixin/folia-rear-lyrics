@@ -1,3 +1,4 @@
+import { requestVisualizerAnimationFrame, cancelVisualizerAnimationFrame } from '../../utils/visualizerFrameChannel';
 import '../../utils/intlSegmenter';
 import '../../i18n/config';
 import '../../index.css';
@@ -14,6 +15,10 @@ import { usePreviewLineIndex } from './usePreviewLineIndex';
 import { hasVisualizerMode } from './registry';
 import VisualizerRenderer from './VisualizerRenderer';
 import { shareStageValues, type EditorStageConfig } from './editorStageConfig';
+import {projectWorkshopPreview} from './workshop/stageContext';
+import {hasDrawableEditorStage} from './editorStageDrawable';
+import {loadEditorWorkshopFont} from '../../services/stageWorkshopBridge';
+const WorkshopStageRenderer=React.lazy(()=>import('./workshop/WorkshopStageRenderer'));
 
 installGlobalVisualizerFrameRateLimiter(undefined, true);
 const root = createRoot(document.getElementById('root')!);
@@ -35,8 +40,9 @@ export async function prepare({props}: EditorStageConfig) {
 
 type SurfaceProps = {config: EditorStageConfig; ticket: number; ready: () => void; failed: () => void};
 function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
-    const {props, text, paused, rear} = config;
+    const {props, text, paused, rear, live} = config;
     const fixture = VIS_PLAYGROUND_PREVIEW_PLACEHOLDERS[text];
+    const workshop=useMemo(()=>projectWorkshopPreview(config.workshopPreview,rear?'rear':'front'),[rear,config.workshopPreview]);
     const currentTime = useMotionValue(0);
     const audioPower = useMotionValue(0.24);
     const bass = useMotionValue(0.18);
@@ -47,9 +53,24 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
     const spectrum = useMotionValue(new Uint8Array(64));
     const audioBands = useMemo(() => ({ bass, lowMid, mid, vocal, treble, spectrum }),
         [bass, lowMid, mid, vocal, treble, spectrum]);
-    const currentLineIndex = usePreviewLineIndex(currentTime, fixture, props.mode);
+    const timeline = useMemo(() => live ? {...fixture, lines:live.lines} : fixture, [fixture, live?.lines]);
+    const currentLineIndex = usePreviewLineIndex(currentTime, timeline, props.mode);
+    React.useEffect(() => {
+        if (!live) return;
+        let frame=0;
+        const running=live.playing && !paused;
+        const tick=()=>{
+            currentTime.set(Math.max(0,live.seconds + (running ? Math.max(0,Date.now()-live.clockMs)/1000 : 0)));
+            if(running) frame=requestVisualizerAnimationFrame(tick);
+        };
+        audioPower.set(0);
+        bass.set(0); lowMid.set(0); mid.set(0); vocal.set(0); treble.set(0);
+        spectrum.set(new Uint8Array(0));
+        tick();
+        return ()=>cancelVisualizerAnimationFrame(frame);
+    },[currentTime,audioPower,bass,lowMid,mid,vocal,treble,spectrum,live?.seconds,live?.clockMs,live?.playing,paused]);
     useVisPlaygroundPreviewPlayback({currentTime, audioPower, ...audioBands, visualizerMode: props.mode,
-        loopDuration: fixture.loopDuration, playbackKey: text, isPaused: paused, isolatedEditor: true});
+        loopDuration: fixture.loopDuration, playbackKey: text, isPaused: paused || !!live, isolatedEditor: true});
     // AndroidView can report a non-zero innerHeight while a 100%-height
     // ancestor resolves to zero. Use the measured CSS viewport, never a phone preset.
     const shell = React.useRef<HTMLDivElement>(null);
@@ -91,10 +112,11 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
             if (location.search === '?trace') console.debug('TY.editor:' + step + ':' + ticket);
         };
         report('committed');
-        // A lazy scene may commit while the WebView still has a zero-size viewport.
-        // Wait for actual layout and (for Hanabi) the asynchronously mounted Pixi canvas.
-        const drawable = () => node.clientWidth && node.clientHeight && node.childElementCount &&
-            (props.mode !== 'hanabi' || node.querySelector('.z-10 > canvas'));
+        // A workshop descriptor owns this real surface even when the persisted built-in
+        // fallback mode is Hanabi. Its trusted onSurfaceReady is called only after draw;
+        // confirm that the exact installed extension/version canvas is still present and
+        // measured. Never apply another renderer's structural fence to it.
+        const drawable = () => hasDrawableEditorStage(node, props.mode, workshop);
         if (!drawable()) await new Promise<void>(resolve => {
             const check = () => { if (!valid() || drawable()) finish(); };
             const resized = new ResizeObserver(check);
@@ -102,7 +124,7 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
             function finish() { resized.disconnect(); attached.disconnect(); resolve(); }
             signal.addEventListener('abort',finish,{once:true});
             resized.observe(node);
-            attached.observe(node,{subtree:true,childList:true});
+            attached.observe(node,{subtree:true,childList:true,...(workshop?{attributes:true,attributeFilter:['data-workshop-stage','data-workshop-version','data-workshop-line','width','height']}:{} )});
             check();
         });
         if (!valid()) return;
@@ -119,7 +141,7 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
         window.requestAnimationFrame(() => {
             if (valid() && drawable()) ready();
         });
-    }, [ready, ticket, props.mode]);
+    }, [ready, ticket, props.mode, workshop?.id, workshop?.versionCode, workshop?.generation]);
 
     return <div data-folia-stage-preview="true" ref={shell}
         style={{position:'fixed',left:0,top:0,transform:'translate3d(0,0,0)',
@@ -130,10 +152,16 @@ function EditorStageSurface({config, ticket, ready, failed}: SurfaceProps) {
         </div>
         <div className="absolute right-4 top-4 z-20 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs backdrop-blur-md" style={{color:'rgba(255,255,255,0.78)'}}>{config.label}</div>
         <div style={{position:'absolute',inset:0}} data-request={ticket} ref={canvas}>
-            {(!rear || area) && <VisualizerRenderer {...props} key={props.mode}
+            {workshop?<React.Suspense fallback={null}>
+                <WorkshopStageRenderer {...props} descriptor={workshop} enabled={true} loadFont={loadEditorWorkshopFont}
+                    trackInstance={live?.title??text} duration={live?undefined:fixture.loopDuration}
+                    currentTime={currentTime} currentLineIndex={currentLineIndex} lines={timeline.lines}
+                    audioPower={audioPower} audioBands={audioBands} songTitle={live?.title??fixture.title}
+                    paused={paused||(live?!live.playing:false)} surfaceRequest={ticket} onSurfaceReady={committed} onSurfaceError={failed}/>
+                </React.Suspense>:(!rear || area) && <VisualizerRenderer {...props} key={props.mode}
                 sceneOwner={rear ? 'rear-editor' : 'stage-editor'} rearSafeArea={rear ? area : undefined}
-                currentTime={currentTime} currentLineIndex={currentLineIndex} lines={fixture.lines}
-                audioPower={audioPower} audioBands={audioBands} songTitle={fixture.title} coverUrl={fixture.coverUrl}
+                currentTime={currentTime} currentLineIndex={currentLineIndex} lines={timeline.lines}
+                audioPower={audioPower} audioBands={audioBands} songTitle={live?.title ?? fixture.title} coverUrl={live ? live.coverUrl : fixture.coverUrl}
                 surfaceRequest={ticket} onSurfaceReady={committed} onSurfaceError={failed}/>}
         </div>
     </div>;

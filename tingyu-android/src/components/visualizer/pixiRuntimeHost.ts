@@ -1,6 +1,7 @@
 import { useStageAntialias } from '../../hooks/useStageRenderQuality';
 import { subscribeStageQuality } from '../../utils/stageQualityRuntime';
 import { useCallback, useEffect, useRef, type DependencyList, type RefObject } from 'react';
+import { useStageSceneReadiness, type StageSceneReadiness } from './StageSceneHandoff';
 
 // src/components/visualizer/pixiRuntimeHost.ts
 // Mount-once lifecycle for the imperative Pixi directors (tempera, sonnet). Those runtimes used
@@ -21,7 +22,7 @@ export interface VisualizerPixiHostOptions<TRuntime, TSong> {
     rebuildKey: DependencyList;
     /** Everything that changes per track, as one object whose identity changes with it. */
     song: TSong;
-    create: (host: HTMLDivElement, song: TSong, signal: AbortSignal) => Promise<TRuntime>;
+    create: (host: HTMLDivElement, song: TSong, signal: AbortSignal, mark?: StageSceneReadiness['mark']) => Promise<TRuntime>;
     /** Applies a new song to a live runtime. Resolves when the handover has finished. */
     swap: (runtime: TRuntime, song: TSong, signal: AbortSignal) => Promise<void> | void;
     destroy: (runtime: TRuntime) => void;
@@ -46,6 +47,9 @@ export const useVisualizerPixiHost = <TRuntime, TSong>({
     destroy,
     onFailedChange,
 }: VisualizerPixiHostOptions<TRuntime, TSong>) => {
+    const showPaint = useStageSceneReadiness();
+    const readiness = useRef(showPaint);
+    readiness.current = showPaint;
     const qualityAntialias = useStageAntialias(label.toLowerCase(), label === 'Sonnet' || label === 'Tempera');
     const runtimeRef = useRef<TRuntime | null>(null);
     const songRef = useRef(song);
@@ -111,7 +115,9 @@ export const useVisualizerPixiHost = <TRuntime, TSong>({
         // Read now, but reconciled against the newest value below: the song can move on while
         // Pixi is importing or initializing.
         const initialSong = songRef.current;
-        void createRef.current(host, initialSong, abortController.signal)
+        const mark = readiness.current?.mark;
+        mark?.('runtime-start');
+        void createRef.current(host, initialSong, abortController.signal, mark)
             .then(runtime => {
                 if (disposed) {
                     destroyRef.current(runtime);
@@ -122,11 +128,12 @@ export const useVisualizerPixiHost = <TRuntime, TSong>({
                 refreshQuality();
                 appliedSongRef.current = initialSong;
                 void drainSong();
+                readiness.current?.painted();
             })
             .catch(error => {
                 if (isAbort(error)) return;
                 console.error(`[${label}] Pixi runtime initialization failed`, error);
-                if (!disposed) onFailedRef.current?.(true);
+                if (!disposed) { onFailedRef.current?.(true); readiness.current?.failed(); }
             });
         return () => {
             disposed = true;

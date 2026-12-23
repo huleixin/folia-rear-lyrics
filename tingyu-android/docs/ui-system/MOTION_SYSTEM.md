@@ -106,3 +106,41 @@ TyPanelOverlay 保留关闭中的面板直到动画结束；歌曲菜单从真�
 极简播放器替换 1.5.6 的整页缩放为分轨外壳 / 实际封面 overlay / 分层控件；Folia 原舞台入口的安全变形降级保留。
 极简 ↔ 舞台由一个原生 detour 时钟统一驱动 WebView 和舞台控制条，减少阶段标记过期导致的动画丢失。
 完整测量方法、代码入口与验证边界见 SALT_PLAYER_FRAME_AUDIT.md。
+
+## 1.5.317 动效曲线校准
+
+跨端参数明确区分 Soft（大型共享转场，`.22,1,.36,1`）、Standard（普通页面，`.2,0,0,1`）、Quick（短距离状态变化，`.2,.8,.2,1`）、Damped（已有面板/编辑弹窗高阻尼弹簧）、Micro（已有按压反馈高阻尼）和 Gesture（保留手势速度驱动与现有吸附规则）。CSS 短控件继续使用 Quick。
+
+设置子页采用 Quick 以满足早期跟手门槛（1.5.317 历史口径；1.5.331 已把手机设置路由统一为 500ms Miuix NavSettle，一级页签入口仍保留 TAB 200ms），普通路由采用 Standard，舞台/封面共享转场采用 Soft，页签、工具内短切换采用 Quick；通用确认框使用 Standard，编辑弹窗保留 Damped。保留时长、几何、透明度、圆角、手势和歌词内部时钟。按压缩放将动画状态读取放进 graphicsLayer，避免动画值逐帧触发外围组合。
+
+## 1.5.328 Miuix 动效参数对标
+
+固定 Miuix `5acd6ecc63fefdd81686c71989ff90f6944b2497`（Apache-2.0），只提取物理参数，不引入依赖、不替换组件。新增 `TingYuMotion` 的 `Miuix*` token，用于底部抽屉、居中弹窗、锚定菜单、下拉弹层、底部导航指示器和按压缩放/松开；`ChromePress` 保留原有缩放幅度（行级 0.995、紧凑控件 0.93），只替换按下/松开弹簧。1.5.328 首轮页面转场、播放器录制轨迹、歌词、overscroll 和玻璃材质未改；页面转场与开关/滑杆在 1.5.329 第二轮补齐，见下节。
+
+逐项采用/保留理由、Miuix 原始参数与源码路径见 [MOTION_MIUIX_COMPARISON_2026-12-12.md](MOTION_MIUIX_COMPARISON_2026-12-12.md)；许可与来源见 [third_party/miuix/PROVENANCE.md](../../third_party/miuix/PROVENANCE.md)。
+
+## 1.5.329 第二轮：页面转场复核与控件补齐
+
+复核 `miuix-nav` 后修正上一轮误读：程序化 push/pop 不是 `146`，而是 **500ms `NavSettleEasing(response=.8, damping=.95)`**；`146 / 1.0 / .0025` 只是手势 commit/cancel 的 live spring。默认几何为进入页全宽滑入、被覆盖页 25% 视差 + alpha .9，默认 preset 无缩放。普通页面路由和整页面板使用 500ms；但 1.5.330 的手机设置二级/三级**实际没有**走这条 500ms，仍用 `SettingsSpring(1400/.82)` 的 `graphicsLayer.translationX`，1.5.331 才统一；`Navigation` 的前进/后退方向仍由 entering/covered 角色决定。
+
+开关/滑杆补齐 Miuix 参数：开关拇指位置 `.6/329.9`、轨道颜色 `.99/438.6`、按压缩放 1.127 `.6/987`；滑杆拖动 `.9/1755`、松手 `.96/322`、拇指缩放 1.127。4 处 `animateContentSize` 收进 `SizeShortMs/SizeMediumMs/PanelExitMs`，2 处 `animateItem` 保留 Compose 默认。Overscroll 与预测性返回跟手预览因滚动/路由架构原因未在本轮落地，具体障碍与后续范围见对比文档第 7 节。
+
+逐项表、tween 盘点（1.5.329 当时口径：193 处，33 处 token 化，剩余 160 处；后续以 1.5.331 的 162 调用/155 可核对分类为准）和构建发布记录见 [MOTION_MIUIX_COMPARISON_2026-12-12.md](MOTION_MIUIX_COMPARISON_2026-12-12.md)。
+
+## 1.5.330 第三轮：tween A/B 收口与 Overscroll
+
+按“逐处分类、A 类必须进 token、B 类必须写理由”的口径重新扫描：原始 168 处 `tween(`，A 类 132、B 类 36。A 类 119 处已在第一/二轮 token 化；本轮再改 18 个调用点，13 个改弹簧/尺寸弹簧/快照后不再使用 tween，5 个只保留 alpha/品牌时间线的 token tween，A 类裸 duration 为 0。B 类 36 处保留 linear/tween：时钟、进度、旋转、电平、滚动落位、注释，逐处理由见 [MOTION_TWEEN_AB_ROUND3.md](MOTION_TWEEN_AB_ROUND3.md)。
+
+新增 token：`BrandLaunchMs`、`IconMorphMs`、`LyricsControlsFadeMs`、`StandardDpSpring`、`StandardSizeSpring`。Overscroll 以 `TingYuOverscroll.kt` / `TingYuOverscrollSpring.kt` 端口落地，根 provider 覆盖 Compose 滚动容器；WebView 舞台不覆盖，列遗留。预测性返回只出 `SeekableTransitionState` 方案，未改路由；页面转场 500ms 保留待真机确认。
+
+发布：`1.5.330 (546)` 已上 `private_beta`，policyRevision 222，R2/备份双节点完整下载 SHA-256 一致；`stable` 1.5.325(541)/29、`testing` 1.5.84(300)/10 均未动，签名证书 SHA-256 未变。
+
+## 1.5.331 第四轮：设置页转场核查与预测性返回灰度
+
+核查确认 1.5.330 手机设置二级/三级并未使用 500ms `NavSettleEasing`：实际由 `SettingsSpring(1400/.82)` 驱动 `graphicsLayer.translationX`，视觉落定约 150–225ms；`SettingsPageMs=280` 只用于底栏 presence 和刷新延迟。1.5.331 已删除 `SettingsPageMs`、`SettingsSpring`、`SettingsOffsetSpring`，把设置路由 hold、slot 横移、nav presence 统一为 500ms `MiuixNavProgrammaticMs/Easing`；一级页签进入设置索引仍保留 TAB 200ms + `StandardOffsetSpring`。
+
+预测性返回本轮灰度：`SettingsRouteMotion` 改用 `SeekableTransitionState` + `rememberTransition`，`SettingsBackHandler` 在页面允许时消费 `PredictiveBackHandler`；提交动画由 route host 的 `PendingSettingsBack` 完成，避免 `AnimatedContent` 销毁 outgoing slot 时取消手势协程。父页由 `NativeRouteMotion.previous` + `NativePageRetention` 按 key 查找；父页不可保留、WebView overlay、内部 modal、公告详情、蓝牙非 Main 页和平板分栏均不启用预览。
+
+tween 口径：当前扫描 162 个调用（155 个 `tween(` + 7 个 `tween<...>`）；上一轮可核对的 155 个为 A119（全部 token tween，非弹簧）+ B36（14 命名常量 + 22 裸数值）。A 类“已 token 化”不等于“已弹簧化”；“33 处引用 TingYuMotion”是更窄的文件/调用点口径，不能与 119 混用。逐处设置路径、tween 明细和验证边界见 [MOTION_SETTINGS_ROUTE_ROUND4_2026-12-12.md](MOTION_SETTINGS_ROUTE_ROUND4_2026-12-12.md)。
+
+验证：模拟器 Debug 设置页 push/back 3 次，`dumpsys gfxinfo` 392 帧、47 janky（11.99%）、50th 24ms、90th 46ms；未做 120Hz 真机验证，不能作为 Release 帧率结论。全量单测 1979 项、6 失败、1 跳过，均为既有基线；设置路由/返回定向测试通过。1.5.331 已构建 Release 并激活 `private_beta`，版本 `1.5.331 (547)`，policyRevision 223。

@@ -228,7 +228,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
           main: 'index.html',
           stageClient: 'stage-client.html',
           rearLyrics: 'rear-lyrics.html',
-          ...(isCapacitorBuild ? { editorStage: 'editor-stage.html' } : {}),
+          ...(isCapacitorBuild ? { editorStage: 'editor-stage.html', tvLyrics: 'tv-lyrics.html' } : {}),
         },
         output: {
           // Rolldown ignores manualChunks once codeSplitting is set, so every manual split lives here.

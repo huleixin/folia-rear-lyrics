@@ -151,6 +151,7 @@ public final class CrashDiagnostics {
             entry.put("source", limit(source, 80));
             entry.put("thread", limit(threadName, 120));
             entry.put("type", limit(type, 240));
+            entry.put("name", limit(type, 240));
             entry.put("message", limit(io.github.huleixin.tingyu.feedback.CrashPrivacy.text(message), 2_000));
             entry.put("stack", limit(io.github.huleixin.tingyu.feedback.CrashPrivacy.stack(stack), MAX_STACK_CHARS));
             entry.put("version", BuildConfig.VERSION_NAME);

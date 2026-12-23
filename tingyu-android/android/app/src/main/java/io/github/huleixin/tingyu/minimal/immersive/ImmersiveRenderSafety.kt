@@ -1,10 +1,11 @@
 package io.github.huleixin.tingyu.minimal.immersive
 
-import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import io.github.huleixin.tingyu.DevicePerformanceTier
+import io.github.huleixin.tingyu.DevicePerformanceTierResolver
 import io.github.huleixin.tingyu.chrome.LocalLiquidReduced
 import io.github.huleixin.tingyu.diagnostics.DiagnosticLog
 import io.github.huleixin.tingyu.minimal.immersive.port.*
@@ -36,17 +37,24 @@ internal object ImmersiveRenderSafety {
 @Composable internal fun ApplyImmersiveRenderPolicy(preview: Boolean) {
     val context = LocalContext.current
     val reduced = LocalLiquidReduced.current
-    val lowRam = remember(context) {
+    val tier = remember(context) {
         ImmersiveRenderSafety.attach(context)
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        DevicePerformanceTierResolver.resolve(context)
     }
     SideEffect {
         if (!preview) {
             MeloXSettingsRuntime.reduceMotion = reduced
             MeloXSettingsRuntime.lyricReduceMotion = reduced
-            MeloXSettingsRuntime.lyricRenderingQuality = if (lowRam || ImmersiveRenderSafety.gpuDisabled)
-                MeloXLyricsRenderingQuality.Balanced else MeloXLyricsRenderingQuality.High
-            MeloXSettingsRuntime.lyricBackgroundFrameRate = if (lowRam) 15 else 24
+            MeloXSettingsRuntime.lyricRenderingQuality = when {
+                tier == DevicePerformanceTier.LOW || ImmersiveRenderSafety.gpuDisabled -> MeloXLyricsRenderingQuality.Low
+                tier == DevicePerformanceTier.BALANCED -> MeloXLyricsRenderingQuality.Balanced
+                else -> MeloXLyricsRenderingQuality.High
+            }
+            MeloXSettingsRuntime.lyricBackgroundFrameRate = when (tier) {
+                DevicePerformanceTier.LOW -> 15
+                DevicePerformanceTier.BALANCED -> 20
+                DevicePerformanceTier.HIGH -> 24
+            }
         }
     }
 }

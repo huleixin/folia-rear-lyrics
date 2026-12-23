@@ -29,7 +29,8 @@ import { PREHIDE_COMPOSE_CHROME } from '../../../../services/nativeChrome';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
 import { playbackModeLabelKey, playbackModeLegacyToken, resolvePlaybackMode } from '../../../../utils/playbackMode';
-import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import { selectDisplaySong, usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import { useFrontStageMode } from '../../../../hooks/useSmartStage';
 import { scheduleSettingsWarmup } from '../../dialogs/settingsModule';
 import { useVisibleLyricStage } from '../../../../hooks/useAndroidMobilePlayerStage';
 import { useStageOrientation } from '../../../../hooks/useStageOrientation';
@@ -82,7 +83,9 @@ export default function MobileStageChrome({
         });
     };
     const { bg, ink, rawAccent, accent, lightBackground, backdropColor } = resolveMobileStagePalette(controls);
-    const scene = useVisualizerSettingsStore(s => s.visualizerMode);
+    const stagePreference = useVisualizerSettingsStore(s => s.visualizerMode);
+    const displaySong = usePlaybackStore(selectDisplaySong);
+    const scene = useFrontStageMode(displaySong, stagePreference);
     const nightSky = useVisualizerSettingsStore(s => !s.hanabiTuning.textOnly && s.hanabiTuning.sky >= .5);
     const windowScene = useVisualizerSettingsStore(s => s.nebbiaTuning.behind);
     const vignette = useVisualizerSettingsStore(s => s.visualizerBackgroundMode === 'common' && !s.disableVisualizerVignette);
@@ -138,7 +141,7 @@ export default function MobileStageChrome({
             onPointerCancel={() => stageControlHold('web-controls', false)}
         >
             {nativeHeader && menuRendered && <MobileStageMenu nativeAnchor onClose={closeMenu} closing={!menuOpen}
-                onClosed={()=>setMenuRendered(false)} lightBackdrop={lightBackground} backdrop={backdropColor} hasFixedQueue/>}
+                onClosed={()=>setMenuRendered(false)} lightBackdrop={lightBackground} backdrop={backdropColor} hasFixedQueue machiFramingAvailable={scene === 'machi'}/>}
             {!nativeHeader && <header className="mps-header">
                 {/* Collapse, on its own, where the minimal page keeps it. It used to be a chevron
                     laid over the artwork: the same pixels answered "go back" and "that is the
@@ -209,6 +212,7 @@ export default function MobileStageChrome({
                         onClosed={() => setMenuRendered(false)}
                         onClose={closeMenu}
                         hasFixedQueue={Boolean(controls && !controls.hideControlBar)}
+                        machiFramingAvailable={scene === 'machi'}
                     />
                 )}
             </header>}

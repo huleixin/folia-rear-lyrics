@@ -130,6 +130,8 @@ public final class NativePlaylist {
      * 调用方必须据此判定不可用，而不是猜一个。
      */
     private Track previous;
+    private String previousAnchor = "";
+    private long orderRevision, visitEpoch;
     // 1.5.0: shuffle tracks now retains the complete round, including its played prefix.
     private Mode mode = Mode.SEQUENCE;
     private boolean loopAll;
@@ -139,6 +141,8 @@ public final class NativePlaylist {
     private String origin = "none";
     private List<Track> nextRound;
     private String observedKey = "";
+    private final List<Track> playbackHistory = new ArrayList<>();
+    private int historyCursor = -1;
 
     private NativePlaylist() { }
 
@@ -150,7 +154,7 @@ public final class NativePlaylist {
     public static void resetForTest() {
         synchronized (INSTANCE.lock) {
             INSTANCE.tracks = Collections.emptyList();
-            INSTANCE.previous = null;
+            INSTANCE.previous = null; INSTANCE.previousAnchor = ""; INSTANCE.orderRevision = 0; INSTANCE.visitEpoch = 0;
             INSTANCE.mode = Mode.SEQUENCE;
             INSTANCE.loopAll = false;
             INSTANCE.browserBeforePlay = false;
@@ -159,6 +163,8 @@ public final class NativePlaylist {
             INSTANCE.origin = "none";
             INSTANCE.nextRound = null;
             INSTANCE.observedKey = "";
+            INSTANCE.playbackHistory.clear();
+            INSTANCE.historyCursor = -1;
         }
     }
 
@@ -184,19 +190,80 @@ public final class NativePlaylist {
 
     public long replace(List<Track> ordered, Mode mode, boolean loopAll, long syncedAt, String origin,
                         Track previous, boolean browserBeforePlay) {
+        return replace(ordered, mode, loopAll, syncedAt, origin, previous, browserBeforePlay, "", Collections.emptyList(), -1);
+    }
+
+    public long replace(List<Track> ordered, Mode mode, boolean loopAll, long syncedAt, String origin,
+                        Track previous, boolean browserBeforePlay, String anchor, List<String> history, int cursor) {
         synchronized (lock) {
-            this.tracks = ordered == null
-                ? Collections.<Track>emptyList()
-                : Collections.unmodifiableList(new ArrayList<>(ordered));
+            Mode nextMode = mode == null ? Mode.SEQUENCE : mode;
+            List<Track> incoming = ordered == null ? Collections.emptyList() : ordered;
+            boolean sameOrder = incoming.size() == tracks.size();
+            if (sameOrder) for (int i = 0; i < tracks.size(); i++) {
+                if (!tracks.get(i).songKey.equals(incoming.get(i).songKey)) { sameOrder = false; break; }
+            }
+            if (!sameOrder || nextMode != this.mode || this.loopAll != loopAll) {
+                orderRevision++; nextRound = null;
+            }
+            this.tracks = Collections.unmodifiableList(new ArrayList<>(incoming));
+            if (!orderedContains(incoming, observedKey)) {
+                playbackHistory.clear(); historyCursor = -1;
+            } else if (!sameOrder) {
+                for (int i = playbackHistory.size() - 1; i >= 0; i--) {
+                    if (!orderedContains(incoming, playbackHistory.get(i).songKey)) {
+                        playbackHistory.remove(i); if (i <= historyCursor) historyCursor--;
+                    }
+                }
+            }
             this.previous = previous;
-            this.nextRound = null;
-            this.mode = mode == null ? Mode.SEQUENCE : mode;
+            this.previousAnchor = anchor == null ? "" : anchor;
+            // Import only on initial attachment. A JS snapshot is not a seek and must
+            // never rewind an established native cursor, even when its keys still exist.
+            if (nextMode == Mode.SHUFFLE && playbackHistory.size() <= 1 && !previousAnchor.isEmpty()
+                    && (historyCursor < 0 || previousAnchor.equals(observedKey))
+                    && history != null && cursor >= 0 && cursor < history.size()
+                    && history.get(cursor).equals(previousAnchor)) {
+                int start = Math.max(0, Math.min(cursor - 127, history.size() - 256));
+                int stop = Math.min(start + 256, history.size());
+                List<Track> imported = new ArrayList<>(); int mapped = -1;
+                for (int i = start; i < stop; i++) {
+                    Track heard = trackFor(history.get(i));
+                    if (heard == null) continue;
+                    if (i == cursor) mapped = imported.size();
+                    imported.add(heard);
+                }
+                if (mapped >= 0 && (historyCursor != mapped || !sameKeys(playbackHistory, imported))) {
+                    visitEpoch++;
+                    playbackHistory.clear(); playbackHistory.addAll(imported);
+                    historyCursor = mapped; observedKey = previousAnchor;
+                }
+            }
+            this.mode = nextMode;
             this.loopAll = loopAll;
             this.browserBeforePlay = browserBeforePlay;
             this.syncedAt = syncedAt;
             this.origin = origin == null ? "none" : origin;
             this.generation += 1;
             return this.generation;
+        }
+    }
+
+    long replaceFromBrowser(List<Track> incoming, Mode mode, boolean loopAll, long time, Track previous,
+            boolean beforePlay, String anchor, List<String> history, int cursor, String active) {
+        synchronized (lock) {
+            if (staleSnapshot(anchor, active, incoming)) return -1;
+            return replace(incoming, mode, loopAll, time, "webview", previous, beforePlay, anchor, history, cursor);
+        }
+    }
+
+    boolean staleSnapshot(String anchor, String active, List<Track> incoming) {
+        synchronized (lock) {
+            if (anchor == null || anchor.isEmpty() || observedKey.isEmpty() || !observedKey.equals(active)
+                    || anchor.equals(active) || !contains(anchor) || tracks.size() != incoming.size()) return false;
+            java.util.HashSet<String> keys = new java.util.HashSet<>();
+            for (Track t : incoming) keys.add(t.songKey);
+            for (Track t : tracks) if (!keys.contains(t.songKey)) return false;
+            return true;
         }
     }
 
@@ -210,12 +277,73 @@ public final class NativePlaylist {
      * <p>只读快照，不推进任何游标 —— 调用方拿到的是"如果现在按上一首，会播哪首"。
      */
     public Track previous() {
-        synchronized (lock) { return previous; }
+        synchronized (lock) { return observedKey.isEmpty() ? previous : manualTarget(observedKey, true); }
+    }
+
+    private static boolean orderedContains(List<Track> ordered, String key) {
+        if (ordered != null) for (Track track : ordered) if (track.songKey.equals(key)) return true;
+        return false;
+    }
+
+    /** A projected command position; no history is written until Media3 commits. */
+    static final class Position {
+        final Track track;
+        final int history;
+        final List<Track> round;
+        final long revision, visit;
+        final Position prior;
+        final boolean backwards;
+        Position(Track t, int h, List<Track> r, long rev, long visit, Position p, boolean b) {
+            track=t; history=h; round=r; revision=rev; this.visit=visit; prior=p; backwards=b;
+        }
+    }
+
+    Position plan(String current, Position pending, boolean back) {
+        synchronized (lock) {
+            Position from = pending;
+            if (from == null || from.revision != orderRevision || from.visit != visitEpoch) {
+                Track anchor = trackFor(current);
+                if (anchor == null) return null;
+                from = new Position(anchor, current.equals(observedKey) ? historyCursor : -1,
+                    tracks, orderRevision, visitEpoch, null, false);
+            }
+            if (from.prior != null && back != from.backwards) return from.prior;
+            int h = from.history + (back ? -1 : 1);
+            if (mode == Mode.SHUFFLE && from.history >= 0 && h >= 0 && h < playbackHistory.size()) {
+                return new Position(playbackHistory.get(h), h, from.round, orderRevision, visitEpoch, from, back);
+            }
+            if (mode == Mode.SHUFFLE && back) {
+                return previous != null && previousAnchor.equals(from.track.songKey)
+                    && !previous.songKey.equals(from.track.songKey) && contains(previous.songKey)
+                    ? new Position(previous, -1, from.round, orderRevision, visitEpoch, from, true) : null;
+            }
+            List<Track> round = from.round;
+            int i = -1;
+            for (int j = 0; j < round.size(); j++) if (round.get(j).songKey.equals(from.track.songKey)) { i=j; break; }
+            if (i < 0) return null;
+            i += back ? -1 : 1;
+            if (i < 0 || i >= round.size()) {
+                if (mode != Mode.LOOP_ALL && !(mode == Mode.SHUFFLE && loopAll)) return null;
+                if (mode == Mode.SHUFFLE) round = sameKeys(round, tracks) ? followingRound() : ShuffleCycle.next(round);
+                i = back ? round.size() - 1 : 0;
+            }
+            return new Position(round.get(i), -1, round, orderRevision, visitEpoch, from, back);
+        }
+    }
+
+    public Track manualTarget(String current, boolean backwards) {
+        Position pos = plan(current, null, backwards);
+        return pos == null ? null : pos.track;
+    }
+
+    boolean valid(Position target) {
+        synchronized (lock) { return target != null && target.revision == orderRevision && target.visit == visitEpoch && contains(target.track.songKey); }
     }
 
     /** 只改模式（用户在通知栏/界面切了循环），同样换代次。 */
     public long setMode(Mode mode, boolean loopAll) {
         synchronized (lock) {
+            if (this.mode != mode || this.loopAll != loopAll) orderRevision++;
             this.mode = mode == null ? Mode.SEQUENCE : mode;
             this.loopAll = loopAll;
             this.generation += 1;
@@ -333,6 +461,11 @@ public final class NativePlaylist {
             }
             int index = indexOf(currentSongKey);
             if (index < 0) return new Step(Outcome.END, null, -1, generation);
+            if (mode == Mode.SHUFFLE && currentSongKey.equals(observedKey) && historyCursor >= 0
+                    && historyCursor + 1 < playbackHistory.size()) {
+                Track next = playbackHistory.get(historyCursor+1);
+                return new Step(Outcome.ADVANCE, next, indexOf(next.songKey), generation);
+            }
             int next = index + 1;
             if (next < tracks.size()) return new Step(Outcome.ADVANCE, tracks.get(next), next, generation);
             boolean wrap = mode == Mode.LOOP_ALL || (mode == Mode.SHUFFLE && loopAll);
@@ -362,6 +495,11 @@ public final class NativePlaylist {
         synchronized (lock) {
             int index = indexOf(currentSongKey);
             if (index < 0) return null;
+            if (offset > 0 && mode == Mode.SHUFFLE && currentSongKey.equals(observedKey) && historyCursor >= 0) {
+                int remaining = playbackHistory.size() - historyCursor - 1;
+                if (offset <= remaining) return playbackHistory.get(historyCursor + offset);
+                if (remaining > 0) { index = indexOf(playbackHistory.get(playbackHistory.size()-1).songKey); offset -= remaining; }
+            }
             int target = index + offset;
             if (target < 0 || target >= tracks.size()) {
                 boolean wrap = mode == Mode.LOOP_ALL || (mode == Mode.SHUFFLE && loopAll);
@@ -390,19 +528,72 @@ public final class NativePlaylist {
     }
 
     public boolean observeCurrent(String key, boolean automatic) {
+        return observeCurrent(key, automatic, false);
+    }
+
+    public boolean observeCurrent(String key, boolean automatic, boolean backwards) {
+        return observeCurrent(key, automatic, backwards, null);
+    }
+
+    boolean observeCurrent(String key, boolean automatic, boolean backwards, Position target) {
         synchronized (lock) {
             boolean changed = false;
-            if (key != null && !key.equals(observedKey) && contains(key)
-                    && mode == Mode.SHUFFLE && loopAll && tracks.size() > 1
-                    && observedKey.equals(tracks.get(tracks.size() - 1).songKey)
-                    && (automatic || key.equals(followingRound().get(0).songKey))) {
-                previous = trackFor(observedKey);
-                tracks = Collections.unmodifiableList(new ArrayList<>(followingRound()));
-                nextRound = null;
-                changed = true;
+            int priorCursor = historyCursor;
+            boolean planned = valid(target) && target.track.songKey.equals(key);
+            boolean same = key != null && key.equals(observedKey);
+            int forward = historyCursor + 1;
+            boolean replay = mode == Mode.SHUFFLE && forward >= 0 && forward < playbackHistory.size()
+                        && playbackHistory.get(forward).songKey.equals(key);
+            if (!same && key != null && contains(key) && !backwards && mode == Mode.SHUFFLE
+                    && loopAll && tracks.size() > 1 && !replay && (!planned || target.history < 0)) {
+                List<Track> committed = null;
+                if (planned && target.round != null && !sameKeys(tracks, target.round)) committed = target.round;
+                else if (observedKey.equals(tracks.get(tracks.size()-1).songKey)
+                        && (automatic || key.equals(followingRound().get(0).songKey))) committed = followingRound();
+                if (committed != null) {
+                    tracks = Collections.unmodifiableList(new ArrayList<>(committed)); nextRound = null;
+                    orderRevision++; changed = true;
+                }
             }
+            Track entered = trackFor(key);
+            if (entered != null && (!same || historyCursor < 0 || planned)) {
+                if (planned && target.history >= 0 && target.history < playbackHistory.size()
+                        && playbackHistory.get(target.history).songKey.equals(key)) historyCursor = target.history;
+                else if (same && historyCursor >= 0) { /* repeated Media3 notification */ }
+                else if ((backwards || !automatic && !planned && !replay) && historyCursor > 0
+                        && playbackHistory.get(historyCursor - 1).songKey.equals(key)) historyCursor--;
+                else if (!backwards && replay) historyCursor++;
+                else if (backwards && historyCursor >= 0) {
+                    // A known previous snapshot not in our buffer goes BEFORE the old song.
+                    playbackHistory.add(historyCursor, entered);
+                    if (playbackHistory.size() > 256) playbackHistory.remove(playbackHistory.size()-1);
+                } else {
+                    while (playbackHistory.size() > historyCursor + 1) playbackHistory.remove(playbackHistory.size()-1);
+                    playbackHistory.add(entered);
+                    if (playbackHistory.size() > 256) playbackHistory.remove(0);
+                    historyCursor = playbackHistory.size()-1;
+                }
+            }
+            if (!same && previousAnchor.equals(observedKey)) { previousAnchor = ""; previous = null; }
+            if (!same || historyCursor != priorCursor) visitEpoch++;
             observedKey = key == null ? "" : key;
             return changed;
+        }
+    }
+
+    private static boolean sameKeys(List<Track> a, List<Track> b) {
+        if (a == b) return true;
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) if (!a.get(i).songKey.equals(b.get(i).songKey)) return false;
+        return true;
+    }
+
+    void writeHistory(org.json.JSONObject state) {
+        synchronized (lock) {
+            org.json.JSONArray keys = new org.json.JSONArray();
+            for (Track t : playbackHistory) keys.put(t.songKey);
+            try { state.put("historyKeys", keys); state.put("historyCursor", historyCursor); }
+            catch (org.json.JSONException ignore) { }
         }
     }
 
@@ -424,7 +615,7 @@ public final class NativePlaylist {
                     .put("loopAll", loopAll)
                     .put("generation", generation)
                     .put("syncedAt", syncedAt)
-                    .put("origin", origin);
+                    .put("origin", origin).put("historySize", playbackHistory.size()).put("historyCursor", historyCursor);
             } catch (Exception error) {
                 return new org.json.JSONObject();
             }

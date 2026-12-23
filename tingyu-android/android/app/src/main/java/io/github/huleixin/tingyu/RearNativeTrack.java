@@ -43,6 +43,9 @@ public final class RearNativeTrack {
     private static volatile boolean buffering = false;
     private static volatile long updatedAt = 0L;
 
+    private static volatile String standbySong = null;
+    public static synchronized void markStandby(String key) { standbySong = key; RearHostUpdates.changed(); }
+    static boolean standbyFor(String key) { return key.equals(standbySong); }
     private RearNativeTrack() {}
 
     /** Bind only after the output controller has accepted this source lease. */
@@ -67,6 +70,7 @@ public final class RearNativeTrack {
         long age=System.currentTimeMillis()-value.optLong("capturedAtMs",0);
         if(!Double.isFinite(pos)||pos<0||age< -1000||age>4000)return;
         playbackRate=Double.isFinite(speed)&&speed>0&&speed<=8?(float)speed:1f;
+        if(!playing&&value.optBoolean("playing"))standbySong=null;
         playing=value.optBoolean("playing");buffering=value.optBoolean("buffering");
         positionMs=(long)pos + (playing && !buffering ? (long)(Math.max(0,age)*playbackRate) : 0); anchorAt=elapsedClock.getAsLong(); compatibleClock=true;
         applyMeta(value);updatedAt=System.currentTimeMillis();eventRevision++;RearHostUpdates.changed();
@@ -85,6 +89,7 @@ public final class RearNativeTrack {
             return;
         }
         String from = songKey;
+        standbySong = null;
         songKey = next;
         title = ""; artist = ""; playbackRate = 1f;
         compatibleClock = false;
@@ -127,6 +132,7 @@ public final class RearNativeTrack {
             positionMs = positionMsNow;
             anchorAt = elapsedClock.getAsLong();
         }
+        if(isPlaying&&!playing)standbySong=null;
         playing = isPlaying;
         updatedAt = System.currentTimeMillis();
         if(changed)RearHostUpdates.changed();

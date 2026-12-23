@@ -48,6 +48,8 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
         private set
     @Volatile var capabilities: Map<String, List<String>> = emptyMap()
         private set
+    @Volatile var wireQualities: Map<String, Map<String, String>> = emptyMap()
+        private set
     @Volatile var updateAlert: JSONObject? = null
         private set
     val started: Boolean get() = !closed.get() && capabilities.isNotEmpty()
@@ -92,18 +94,22 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
         }
         val result = exchange(LxSandboxWire.START, JSONObject().put("code", code).put("info", info), LxSandboxWire.MAX_START, timeout)
         capabilityDetails = result.getJSONObject("capabilities")
-        capabilities = LxPlatform.validateCapabilities(capabilityDetails)
+        val snapshot = LxPlatform.validateCapabilitySnapshot(capabilityDetails)
+        capabilities = snapshot.capabilities
+        wireQualities = snapshot.wireQualities
         updateAlert = result.optJSONObject("updateAlert")
         hooks.note("lx-init", JSONObject().put("sources", capabilities.keys.joinToString(",")).put("bytes", code.length))
     }
 
-    suspend fun request(payload: JSONObject, timeout: Long): LxOutcome {
-        val result = exchange(LxSandboxWire.RUN, payload, LxSandboxWire.MAX_COMMAND, timeout)
+    // The command mutex serializes actions. Capture the owner at HTTP dispatch, not completion.
+    @Volatile private var actionTask = ""
+    suspend fun request(payload: JSONObject, timeout: Long, task: String = ""): LxOutcome {
+        val result = exchange(LxSandboxWire.RUN, payload, LxSandboxWire.MAX_COMMAND, timeout, task)
         return LxOutcome(result.optBoolean("ok"), result.optString("value").takeIf { result.has("value") },
             result.optString("reason"), result.optBoolean("json"))
     }
 
-    private suspend fun exchange(kind: Int, body: JSONObject, limit: Int, timeout: Long): JSONObject {
+    private suspend fun exchange(kind: Int, body: JSONObject, limit: Int, timeout: Long, task: String = ""): JSONObject {
         val startedAt = System.nanoTime()
         var dispatched = false
         val answer = try {
@@ -116,10 +122,12 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
                     val wait = CompletableDeferred<JSONObject>()
                     pending[requestId] = wait
                     try {
+                        actionTask = task.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }.orEmpty()
                         dispatched = true
                         LxSandboxWire.send(endpoint, LxSandboxWire.message(kind, id, requestId, remaining, receiver), body, limit)
                         wait.await()
                     } finally {
+                        actionTask = ""
                         pending.remove(requestId)
                     }
                 }
@@ -150,7 +158,7 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
             }
             LxSandboxWire.HTTP -> {
                 if (pipe != null) {
-                    val task = HttpTask()
+                    val task = HttpTask(actionTask)
                     if (http.size >= 12 || http.putIfAbsent(requestId, task) != null) pipe.close()
                     else task.job = scope.launch {
                         try {
@@ -188,12 +196,14 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
         return try {
             val response = runInterruptible(Dispatchers.IO) { LxHttp.request(url, options, task::bind) }
             val parsed = JSONObject(response)
+            task.note(parsed.optInt("statusCode"))
             hooks.http(host, parsed.optInt("statusCode"), response.length)
             JSONObject().put("response", parsed)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             val reason = LxRedaction.clean(error.message).replace(Regex("https?://\\S+"), "<url>").take(120)
+            task.note(-1)
             hooks.http(host, -1, 0)
             hooks.note("lx-http-error", JSONObject().put("host", host.take(48)).put("type", error.javaClass.simpleName)
                 .put("message", reason).put("elapsedMs", (System.nanoTime() - startedAt) / 1_000_000))
@@ -218,7 +228,12 @@ internal class LxSandboxClient(context: Context, private val hooks: LxHooks = Lx
         scope.cancel()
     }
 
-    private class HttpTask {
+    private class HttpTask(private val owner: String) {
+        private val startNs = System.nanoTime()
+        fun note(status: Int) {
+            if(owner.isNotEmpty()) io.github.huleixin.tingyu.playback.PlaybackDiagnostics.note("lx-action-http",
+                JSONObject().put("task",owner).put("status",status).put("ms",(System.nanoTime()-startNs)/1_000_000L))
+        }
         private val cancelled = AtomicBoolean()
         @Volatile private var call: Call? = null
         @Volatile var job: Job? = null

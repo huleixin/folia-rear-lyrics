@@ -22,7 +22,9 @@ class NativePageDesignTest {
         assertEquals(52,NativePageDesign.DirectoryArt)
         assertEquals(16,NativePageDesign.DirectoryRow-NativePageDesign.DirectoryArt)
         assertEquals(40,NativePageDesign.LibraryFilter)
-        assertEquals(46,NativePageDesign.SearchField)
+        assertEquals(48,NativePageDesign.SearchField)
+        assertEquals(16,NativePageDesign.SearchFieldRadius)
+        assertEquals(36,NativePageDesign.FilterPillHeight)
         assertEquals(13,NativePageDesign.SettingsRowTitle)
         assertEquals(13,NativePageDesign.SettingsGroupTitle)
     }

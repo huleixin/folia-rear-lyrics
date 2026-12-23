@@ -311,7 +311,7 @@ export interface HanabiTextures {
 export interface FireworksLayer {
     view: Container;
     /** 画出 time 时刻所有仍在燃烧的烟花与尾迹（纯由 time 与事件决定）。 */
-    update: (time: number, bursts: readonly BurstEvent[], launches: readonly LaunchEvent[]) => void;
+    update: (time: number, bursts: readonly BurstEvent[], launches: readonly LaunchEvent[], radius?: number, tail?: number) => number;
     destroy: () => void;
 }
 

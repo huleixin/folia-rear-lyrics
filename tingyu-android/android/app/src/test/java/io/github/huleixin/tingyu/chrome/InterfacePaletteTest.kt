@@ -1,16 +1,50 @@
 package io.github.huleixin.tingyu.chrome
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.*
 import org.junit.Test
 
 // android/app/src/test/java/io/github/huleixin/tingyu/chrome/InterfacePaletteTest.kt
 class InterfacePaletteTest {
+    @Test fun posterRolesRemainReadableOnArbitraryCrops() = with(DiscoveryCardColors) {
+        fun check(ink: Color, surface: Color, minimum: Double = 4.5) {
+            val ratio = themeContrast(ink.compositeOver(surface).toArgb(), surface.toArgb())
+            assertTrue("$ink over $surface = $ratio", ratio >= minimum)
+        }
+        for (art in listOf(Color.White, Color.Black, Color(0xFF030408), Color.Yellow, Color.Blue)) {
+            val track = RoamTrack.compositeOver(art)
+            check(ActionInk, ActionWash.compositeOver(art))
+            check(RoamTitle, track)
+            check(RoamButtonBg, track)
+            check(RoamSubtitle, track)
+            check(RoamButtonFg, RoamButtonBg)
+            check(RoamSubtitle, CaptionPaper.compositeOver(art))
+            check(RoamTitle, CaptionPaper.compositeOver(art))
+            check(Color.White, CoverMenu.compositeOver(art), 3.0)
+            check(Color.White.copy(alpha = .92f), HeroShade.compositeOver(art))
+        }
+    }
+
+    @Test fun coverActionsUseLegibleForegroundOnResolvedButton() {
+        for (light in listOf(false, true)) {
+            val themes = listOf(InterfacePalette(light, "classic"), InterfacePalette(light, "glacier")) +
+                listOf("#FFFFFF", "#000000", "#FFFF00", "#003366").map {
+                    CustomInterfaceTheme(ThemeSeed(it)).palette(light)
+                }
+            themes.forEach {
+                val bg = it.button.compositeOver(it.surface)
+                assertTrue("crop action $it", themeContrast(it.onAccent.toArgb(), bg.toArgb()) >= 4.5)
+            }
+        }
+    }
+
     @Test fun glacierKeepsOpticsAndStageWhileReplacingOrdinaryHue(){
         for(light in listOf(false,true)){
             val p=InterfacePalette(light,"glacier")
-            assertEquals(if(light)Color(0xFFE3ECF5)else Color(0xFF101A28),p.launch)
-            assertEquals(if(light)Color(0xFF172A38)else Color(0xFFE8F1F9),p.ink)
+            assertEquals(if(light)Color(0xFFE8EFF5)else Color(0xFF101A28),p.launch)
+            assertEquals(if(light)Color(0xFF192E3B)else Color(0xFFE8F1F9),p.ink)
             val stage=ChromeSurface.parse(org.json.JSONObject("""{"id":"stage","session":"s","generation":1,"revision":1,"viewportWidth":393,"data":{"light":false}}"""))
             assertSame(stage,stage.interfacePaint(p))
             for(spec in ChromeGlassPresets.all){

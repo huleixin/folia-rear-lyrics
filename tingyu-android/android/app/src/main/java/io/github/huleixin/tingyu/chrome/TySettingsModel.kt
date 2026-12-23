@@ -25,7 +25,7 @@ import org.json.JSONObject
 // 不迁移的部分（有意保留 DOM 测量）：实时可视化预览岛（VisPlayground / ThemePark /
 // GlobalLyricOffsetPreview）—— 它们需要真实的浏览器像素，本身就是 WebView 的强项。
 
-data class TySettingOption(val value: String, val label: String, val disabled: Boolean = false)
+data class TySettingOption(val value: String, val label: String, val disabled: Boolean = false, val subtitle:String = "")
 
 /**
  * 一个设置条目。`kind` 决定渲染成哪种控件，控件之间共享同一套行结构与触摸目标。
@@ -66,9 +66,10 @@ data class TySettingsPage(
     val modal: TySettingsPage? = null,
     val layout: SettingsLayoutNode? = null,
     val headerActions: List<String> = emptyList(),
+    val backPreview: Boolean = true,
 ) {
     companion object {
-        private val KINDS = setOf("group", "action", "switch", "checkbox", "select", "slider", "input", "note", "color", "preview", "image", "reorder", "source", "sourceOrder", "moduleOrder")
+        private val KINDS = setOf("multiSelect", "group", "action", "switch", "checkbox", "select", "slider", "input", "note", "color", "preview", "image", "reorder", "source", "sourceOrder", "moduleOrder")
         private const val MAX_NODES = 2000
         private const val MAX_PACKET = 400_000
 
@@ -111,6 +112,7 @@ data class TySettingsPage(
                 title = value.optString("title").take(200),
                 subtitle = value.optString("subtitle").take(400),
                 nodes = nodes,
+                backPreview = value.optBoolean("backPreview", true),
                 modal = value.optJSONObject("modal")?.let { modal -> parseWithoutModal(modal) },
                 layout = value.optJSONObject("layout")?.let { SettingsLayoutNode.parse(it) },
                 headerActions = value.optJSONArray("headerActions")?.let { a -> (0 until a.length().coerceAtMost(4)).map { a.optString(it) } } ?: emptyList(),
@@ -130,7 +132,7 @@ data class TySettingsPage(
             (0 until minOf(this?.length() ?: 0, 300)).mapNotNull { i ->
                 val o = this?.optJSONObject(i) ?: return@mapNotNull null
                 val v = o.optString("value").take(200)
-                TySettingOption(v, o.optString("label").take(200).ifEmpty { v }, o.optBoolean("disabled"))
+                TySettingOption(v, o.optString("label").take(200).ifEmpty { v }, o.optBoolean("disabled"),o.optString("subtitle").take(200))
             }
     }
 }

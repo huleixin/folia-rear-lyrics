@@ -68,6 +68,28 @@ describe('autoMatchBestLyric', () => {
         searchAmllDbSongsMock.mockResolvedValue([]);
     });
 
+    it.each(['network', 'rate-limited', 'invalid-response'] as const)(
+        'skips a failing primary candidate (%s) and keeps a cross-source match',
+        async kind => {
+            const song = {
+                id: 101,
+                name: 'Song Title',
+                artists: [{ id: 1, name: 'Artist Name' }],
+                album: { id: 2, name: 'Album' },
+                durationMs: 200000,
+                sourceRef: { kind: 'online' as const, providerId: 'netease', mediaId: '101' },
+            };
+            searchQQLyricsMock.mockResolvedValue([{ ...song, sourceRef: undefined, id: 201, qqMid: 'qq-mid' }]);
+            fetchQQLyricsMock.mockResolvedValue(createLyrics(true));
+            const result = await autoMatchBestLyric(song.name, song.artists[0].name, song.durationMs, {
+                preferredSource: 'netease',
+                providerCandidate: { providerId: 'netease', song, lyricsResult: { lyrics: null, isPureMusic: false, failure: { kind } } },
+            });
+            expect(result).toMatchObject({ source: 'qq', id: 201, lyrics: createLyrics(true) });
+            expect(getLyricMock).not.toHaveBeenCalled();
+        },
+    );
+
     it('tries the default QQ preference before a prefetched NetEase word-by-word candidate', async () => {
         const neteaseSong = {
             id: 101,

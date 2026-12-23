@@ -42,7 +42,7 @@ describe('localCoverAssetUrl', () => {
             matchedAt: 1,
         };
 
-        expect(getPreferredLocalSongCoverUrl(song({ localCoverAssetId: assetId }))).toBe(`${localUrl}?size=1024`);
+        expect(getPreferredLocalSongCoverUrl(song({ localCoverAssetId: assetId }))).toBe(localUrl);
         expect(getPreferredLocalSongCoverUrl(song({ localCoverAssetId: assetId, useOnlineCover: true, onlineMetadata })))
             .toBe(onlineMetadata.coverUrl);
     });

@@ -146,7 +146,4 @@ export const qishuiRecommendations: OnlineRecommendationProvider = {
         }
         return normalized;
     },
-    async getRecommendedCollections(limit) {
-        return getQishuiSceneCollections(limit);
-    },
 };

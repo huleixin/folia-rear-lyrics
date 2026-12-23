@@ -6,6 +6,10 @@ import android.webkit.WebView
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/ChromeSamplingPolicy.kt
 // Only a visible glass reader may record WebView. Native pages have a separate source.
 internal object ChromeSamplingPolicy {
+    // Home and overview gestures can take focus while the system still animates our window.
+    // Keep its WebView layer until the stage is covered or the Activity stops.
+    fun webPresentation(route:String, exiting:Boolean, overlay:Boolean, active:Boolean)=
+        active&&!overlay&&(route=="stage"||exiting)
     fun webReader(route:String, exiting:Boolean, overlay:Boolean, active:Boolean, focused:Boolean, readers:Int)=
         active&&focused&&!overlay&&(route=="stage"||exiting)&&readers>0
 }

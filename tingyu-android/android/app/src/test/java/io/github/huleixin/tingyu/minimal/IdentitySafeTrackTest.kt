@@ -28,6 +28,16 @@ class IdentitySafeTrackTest {
     )
 
     @Test
+    fun stagedOriginalCanReplaceSameTrackPreviewButNeverAnotherTrack() {
+        val original = "content://${io.github.huleixin.tingyu.BuildConfig.APPLICATION_ID}.artwork/local/" + "a".repeat(64)
+        fun cover(key: String, uri: String) = identitySafeTrack("local:a", "", "", JSONObject(),
+            bridge(key, cover = uri), catalog("local:a","A")).artwork
+        assertEquals(original, cover("local:a",original))
+        assertEquals("catalog-artwork", cover("local:b",original))
+        assertEquals("catalog-artwork", cover("local:a",original + "?other=1"))
+    }
+
+    @Test
     fun `media3 已换歌但元数据为空时不得沿用旧桥帧的歌名`() {
         // nativeKey = 新歌 B，title 空；桥帧还在描述旧歌 A。
         val native = JSONObject().put("songKey", "qq:b").put("title", "").put("artist", "")

@@ -96,7 +96,9 @@ export function semanticControl(element: HTMLElement, actions: PageActions, fall
         max: number(ruler ? element.getAttribute('aria-valuemax') : input.max, 100),
         step: number(input.step, ruler ? 1 : 0), unit: ruler ? ' ms' : '',
         placeholder: element.getAttribute('placeholder') ?? '', multiline: element instanceof HTMLTextAreaElement,
-        inputType: element.dataset.nativeOrderInline === 'true' ? 'inline-order' : element.dataset.nativeOrderSummary === 'true' ? 'summary-order' : element.hasAttribute('data-native-standard') ? 'standard' : element.matches('[aria-pressed],[role="option"],[role="radio"]') ? 'choice' : type || 'text', immediate: kind === 'input',
+        inputType: element.hasAttribute('data-stage-setting-row') ?
+            (element.hasAttribute('aria-expanded') ? (element.getAttribute('aria-expanded') === 'true' ? 'stage-row-expanded' : 'stage-row-collapsed') : 'stage-row') :
+            element.dataset.nativeOrderInline === 'true' ? 'inline-order' : element.dataset.nativeOrderSummary === 'true' ? 'summary-order' : element.hasAttribute('data-native-standard') ? 'standard' : element.matches('[aria-pressed],[role="option"],[role="radio"]') ? 'choice' : type || 'text', immediate: kind === 'input',
         confirmLabel: String(i18n.t('ui.confirm', { defaultValue: '确定' })),
         detail: element.getAttribute('aria-pressed') === 'true' || element.getAttribute('aria-selected') === 'true' || element.matches('[role="radio"][aria-checked="true"]') ? '✓' : undefined,
     };

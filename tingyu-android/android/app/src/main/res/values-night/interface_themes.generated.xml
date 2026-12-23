@@ -3,7 +3,7 @@
 <resources>
   <color name="interface_launch_classic_light">#F4F5EE</color>
   <color name="interface_launch_classic_dark">#102D25</color>
-  <color name="interface_launch_glacier_light">#E3ECF5</color>
+  <color name="interface_launch_glacier_light">#E8EFF5</color>
   <color name="interface_launch_glacier_dark">#101A28</color>
   <style name="InterfaceLaunch_classic_Light" parent="AppTheme.NoActionBarLaunch">
     <item name="android:windowBackground">#F4F5EE</item>
@@ -27,9 +27,9 @@
     <item name="android:windowLightNavigationBar">false</item>
   </style>
   <style name="InterfaceLaunch_glacier_Light" parent="AppTheme.NoActionBarLaunch">
-    <item name="android:windowBackground">#E3ECF5</item>
-    <item name="windowSplashScreenBackground">#E3ECF5</item>
-    <item name="android:windowSplashScreenBackground">#E3ECF5</item>
+    <item name="android:windowBackground">#E8EFF5</item>
+    <item name="windowSplashScreenBackground">#E8EFF5</item>
+    <item name="android:windowSplashScreenBackground">#E8EFF5</item>
     <item name="android:windowLightStatusBar">true</item>
     <item name="android:windowLightNavigationBar">true</item>
   </style>

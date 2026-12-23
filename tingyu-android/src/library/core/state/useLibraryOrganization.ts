@@ -9,16 +9,17 @@ export type CollectionOrganization = { pinned?: boolean; group?: string; order?:
 type Store = {
     source: string; layout: 'list' | 'grid'; sort: LibrarySortKey;
     groupByPlatform: boolean; platformOrder: string[];
+    showOwnedGroup: boolean; showSmartGroup: boolean;
     collapsedGroups: Record<string, boolean>;
     rules: SmartRule[]; collections: Record<string, CollectionOrganization>;
-    patch: (value: Partial<Pick<Store, 'source' | 'layout' | 'sort' | 'groupByPlatform' | 'platformOrder'>>) => void;
+    patch: (value: Partial<Pick<Store, 'source' | 'layout' | 'sort' | 'groupByPlatform' | 'platformOrder' | 'showOwnedGroup' | 'showSmartGroup'>>) => void;
     toggleGroup: (groupId: string) => void;
     setAllGroupsCollapsed: (groupIds: string[], collapsed: boolean) => void;
     saveRule: (rule: SmartRule) => void; removeRule: (id: string) => void;
     organize: (key: string, value: CollectionOrganization) => void;
 };
 export const useLibraryOrganization = create<Store>()(persist(set => ({
-    source: 'all', layout: 'list', sort: 'source', groupByPlatform: true, platformOrder: [], collapsedGroups: {}, rules: [], collections: {},
+    source: 'all', layout: 'list', sort: 'source', groupByPlatform: true, platformOrder: [], showOwnedGroup: true, showSmartGroup: true, collapsedGroups: {}, rules: [], collections: {},
     patch: value => set(value),
     toggleGroup: groupId => set(state => ({
         collapsedGroups: { ...state.collapsedGroups, [groupId]: !state.collapsedGroups[groupId] },

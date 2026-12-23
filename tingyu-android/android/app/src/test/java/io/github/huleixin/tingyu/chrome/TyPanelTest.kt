@@ -20,6 +20,28 @@ class TyPanelTest {
 
     private fun panel(json: String) = TyPanel.parse(JSONObject(json))
 
+    @Test fun parsesNestedSheetReturnAndIndependentTrailingAction() {
+        val parsed = panel("""{"id":"search-track-menu","session":"s","revision":2,"navigationKey":"menu:3:1","backAction":"search-source-back","blocks":[{"kind":"actions","id":"sources","items":[{"id":"source-play:1","label":"QQ音乐","secondary":{"id":"source-menu:1","label":"更多 · QQ音乐"}}]}]}""")
+        assertEquals("menu:3:1", parsed.navigationKey)
+        assertEquals("search-source-back", parsed.backAction)
+        val action = (parsed.blocks.single() as TyPanelBlock.Actions).items.single()
+        assertEquals("source-play:1", action.id)
+        assertEquals("source-menu:1", action.secondary?.id)
+    }
+
+    @Test fun songQuickLayoutAndPlaylistToggleKeepTheirPresentation() {
+        val parsed = panel("""{"id":"p","session":"s","blocks":[
+            {"kind":"actions","id":"quick","layout":"quick","items":[{"id":"like","label":"收藏","icon":"heart","selected":true}]},
+            {"kind":"toggle","id":"pin","label":"置顶歌单","icon":"pin","value":true}
+        ]}""")
+        val quick = parsed.blocks[0] as TyPanelBlock.Actions
+        assertEquals("quick", quick.layout)
+        assertTrue(quick.items[0].selected)
+        val pin = parsed.blocks[1] as TyPanelBlock.Toggle
+        assertEquals("pin", pin.icon)
+        assertTrue(pin.value)
+    }
+
     @Test fun parsesEveryBlockKindInOrder() {
         val parsed = panel(
             """

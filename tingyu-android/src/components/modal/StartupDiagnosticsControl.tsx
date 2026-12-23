@@ -127,6 +127,7 @@ export default function StartupDiagnosticsControl({renderPage}: {renderPage?: (b
             registered:[...registeredPerformanceSurfaces].map(id=>({id,name:label(id)})),
             performance,frames,device,recording,frameWindowStartedAt,recordingStoppedAt,javaHeapUsedBytes,gcCount,
             webView:webPerformanceSnapshot(true),
+            smartStage:result.smartStage ?? null,
         },null,2),'性能诊断');
         return result;
     });
@@ -197,6 +198,21 @@ export default function StartupDiagnosticsControl({renderPage}: {renderPage?: (b
             b.note(`${label(e.from)} → ${label(e.surface)} · ${issueLabels[e.kind]} · 会话内 +${e.sinceSessionMs??'—'} ms`);
         }
     }
+    const smart = snapshot?.smartStage;
+    if (smart?.analysis) {
+        b.group('智能舞台诊断');
+        const { bpm, source } = smart.analysis;
+        const evidence = source === 'native_pcm' ? '播放器音频' : source === 'cached_profile' ? '缓存分析' :
+            source === 'metadata' ? '歌曲标签' : '音频尚未测得';
+        b.note((smart.previousObservation ? '最近一次 · ' : '') + evidence +
+            (typeof bpm === 'number' && Number.isFinite(bpm) ? ' · ' + bpm.toFixed(1) + ' BPM' : ''));
+        for (const side of ['front','rear'] as const) {
+            const item = smart.render?.[side];
+            if (item?.style) b.note((side === 'front' ? '正屏' : '背屏') +
+                ' · 发送 ' + (item.signalPackets ?? 0) + ' 次 · 渲染器实用回执 ' + (item.rendererReceipts ?? 0) + ' 次' +
+                (item.ecoLimited ? ' · 省电策略' : ''));
+        }
+    }
     b.group('报告管理');
     action('report','查看完整统计',()=>toggle('report'),!data);
     if (detail === 'report') {
@@ -206,7 +222,7 @@ export default function StartupDiagnosticsControl({renderPage}: {renderPage?: (b
         b.note(`全会话丢失回调 ${count(frames?.callbackReportsLost)} · 重复报告 ${count(frames?.duplicateReports)} · 共享 VSync 提交 ${count(frames?.sharedVsyncSubmissions)} · 延长截止 ${count(frames?.extendedSystemDeadlines)} · 时钟异常 ${count(frames?.invalidDeadlineClock)}。回调丢失不是屏幕掉帧。`);
         b.note(`原始截止最大值 ${ms(frames?.rawDeadlineMaxMs)}，异常或缺失的系统截止未纳入有效预算。模型交接、内容绘制及首个应用完成帧分别统计，均不是实测交互就绪或物理呈现。`);
     }
-    action('export','导出脱敏报告',report,!data);
+    action('export','导出脱敏报告',report,!data && !smart?.analysis);
     action('clear','清空诊断记录',()=>setConfirm('clear'),!data || snapshot?.recording);
     confirmation('clear');
     if (renderPage) return renderPage(b);

@@ -35,15 +35,31 @@ const event = (kind: BurstKind, at = 10, extra: Partial<BurstEvent> = {}): Burst
 });
 
 type Op = [string, number, number, number, number, number, number, number];
-const record = (budget: number, plans: readonly BurstPlan[], time: number) => {
+const record = (budget: number, plans: readonly BurstPlan[], time: number, radius = 1, tail = 1) => {
     const ops: Op[] = [];
     const emit: SparkEmit = (texture, x, y, w, h, r, a, tint) => {
         ops.push([texture, x, y, w, h, r, a, tint]);
         return true;
     };
-    drawBursts(plans, time, budget, emit);
+    drawBursts(plans, time, budget, emit, radius, tail);
     return ops;
 };
+
+it('modulates the same fireworks plan without new sprites or mutating the baseline', () => {
+    const original = event('kiku');
+    const plan = planBurst(original, palette, env);
+    const time = original.at + 0.62;
+    const baseline = record(5000, [plan], time);
+    const spread = record(5000, [plan], time, 1.25, 1.15);
+    const pick = (ops: Op[]) => ops.find(op => op[0] === 'star4' || op[0] === 'glow')!;
+    const a = pick(baseline);
+    const b = pick(spread);
+    expect(b[1] - original.x).toBeCloseTo((a[1] - original.x) * 1.25);
+    expect(b[2] - original.y).toBeCloseTo((a[2] - original.y) * 1.25);
+    expect(spread.length).toBe(baseline.length);
+    expect(record(5000, [plan], time)).toEqual(baseline);
+    expect(record(5000, [plan], original.at - .1, 1.25, 1.15)).toEqual([]);
+});
 
 describe('hanabi 烟花的闭式解', () => {
     it('同一事件同一时刻结果相同（确定性）', () => {

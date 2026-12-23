@@ -62,6 +62,8 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
     subtitleSpaceRef.current = subtitleSpace;
     const pausedRef = useRef(paused);
     pausedRef.current = paused;
+    const stageMusicRef = useRef(props.stageMusicDrawing);
+    stageMusicRef.current = props.stageMusicDrawing;
     const temperaTuningRef = useRef(temperaTuning);
     temperaTuningRef.current = temperaTuning;
     const latestSongMetadataRef = useRef<TemperaSongMetadata>({
@@ -201,6 +203,7 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
                 theme: song.theme,
                 tuning: temperaTuningRef.current,
                 currentTime,
+                readStageMusic: () => stageMusicRef.current,
                 lyricsFontScale,
                 staticMode,
                 coverColors: song.coverColors,

@@ -11,6 +11,7 @@
 //   error     —— provider 抛错（网络 / 权限 / 地区 / 会员…），带上错误码与分类 kind。
 
 import { diagnosticEvent } from '../services/diagnostics/diagnosticLog';
+import { redactLx } from '../services/lxSource/diagnostics';
 
 export type OnlinePlaybackStage = 'resolve' | 'media';
 export type OnlinePlaybackOutcome = 'ok' | 'no-source' | 'error';
@@ -82,7 +83,7 @@ export const noteOnlinePlaybackOutcome = (input: {
         quality: text(input.quality, '-').slice(0, 24),
         kind: text(input.kind).slice(0, 40),
         code: text(input.code).slice(0, 40),
-        detail: text(input.detail).slice(0, 160),
+        detail: redactLx(text(input.detail)).slice(0, 160),
         elapsedMs: Math.max(0, Math.round(Number(input.elapsedMs) || 0)),
     });
     if (records.length > MAX_RECORDS) records.splice(0, records.length - MAX_RECORDS);
@@ -101,7 +102,7 @@ export const noteOnlinePlaybackOutcome = (input: {
             kind: input.kind ?? '',
             code: input.code ?? '',
             ms: Math.max(0, Math.round(Number(input.elapsedMs) || 0)),
-            detail: input.detail ?? '',
+            detail: redactLx(text(input.detail)).slice(0,160),
         },
     );
 };

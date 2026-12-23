@@ -77,6 +77,8 @@ export interface LumiereSceneOptions {
      * 参数是当前播放时间；folia 里接实时分析（参数可以忽略），不给就当安静。
      */
     audioAt?: (time: number) => LumiereAudioFrame;
+    musicAt?: () => Readonly<import('../stageMusicSignal').StageMusicFrame> | undefined;
+    musicApplied?: (fog: number, motes: number) => void;
     /** 统一覆盖整个单元的排版（不给则按各镜头光位的默认排版）。 */
     typography?: WindowTypography;
     /** 单元由几个段落无缝拼成时（轨迹过渡）各段落的范围：运镜按段落往返推拉，而不是整个单元推一次。 */
@@ -453,12 +455,18 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         if (handoff < 1 || glareK < 1) rig = blendRig(rigs[index - 1]!, rigs[index]!, handoff, glareK);
         // 仅显示歌词文字（textOnly）：图形组整个不画，这些层也不必每帧更新；光束照常算（上面），字的明暗靠它。
         if (!tuning.textOnly) {
+            const music = options.musicAt?.();
+            const gain = Math.min(1, response) * (music?.budget ?? 0);
+            const fog = tuning.fogDensity * (1 + boost * 0.5) * (1 + 0.2 * Math.min(1, audio.power) * response)
+                * (1 + gain * (.30 * (music?.mid ?? 0) + .18 * (music?.low ?? 0)));
+            const motesAlpha = exit * (1 + 0.5 * Math.min(1, audio.treble) * response)
+                * (1 + gain * (.42 * (music?.high ?? 0) + .13 * (music?.transient ?? 0)));
             field.update({
                 beams,
                 rig,
                 time,
                 // 整体响度让烟雾浓一点（最多 +20%）。
-                fogScale: tuning.fogDensity * (1 + boost * 0.5) * (1 + 0.2 * Math.min(1, audio.power) * response),
+                fogScale: fog,
                 color: palette.light,
                 glareScale: intensity * tuning.lightIntensity * (1 + boost * 1.5 + ignite),
                 dark: LUMIERE_SHADER_NO_DARK,
@@ -493,7 +501,8 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
                 }
             });
             // 高频让浮尘闪得更亮（最多 +50%）。
-            motes.update(time, beams, lightHex, exit * (1 + 0.5 * Math.min(1, audio.treble) * response));
+            motes.update(time, beams, lightHex, motesAlpha);
+            if (music && gain > 0 && (fog > 0 || motesAlpha > 0)) options.musicApplied?.(fog, motesAlpha);
             frontMotes?.update(time, beams, lightHex, exit);
         }
         window.update({

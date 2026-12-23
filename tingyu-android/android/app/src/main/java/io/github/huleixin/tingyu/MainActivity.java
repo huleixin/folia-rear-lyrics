@@ -249,6 +249,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(io.github.huleixin.tingyu.playback.TingyuPlaybackPlugin.class);
         registerPlugin(io.github.huleixin.tingyu.lyrics.TingyuLyricsPlugin.class);
         registerPlugin(io.github.huleixin.tingyu.pro.ProEntitlementPlugin.class);
+        if ("io.github.huleixin.tingyu".equals(getPackageName())) {
+            registerPlugin(io.github.huleixin.tingyu.stagepro.StageProPackPlugin.class);
+            registerPlugin(io.github.huleixin.tingyu.workshop.WorkshopPlugin.class);
+        }
         // 安全模式「跳过非必要模块」：原生 Compose 页面不是启动必需品，少装一份就少一个崩溃面。
         if (BuildConfig.COMPOSE_CHROME && !skipOptional) registerPlugin(io.github.huleixin.tingyu.chrome.TingyuChromePlugin.class);
         if (BuildConfig.GLASS_LAB) {

@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -28,8 +30,8 @@ internal fun MediaDetailToolbar(identity:String,searching:Boolean,section:Native
     }
     AnimatedContent(targetState=searching&&section!=null,modifier=Modifier.fillMaxWidth().height(NativeSearchBarHeight),
         transitionSpec={
-            ((fadeIn(tween(140,delayMillis=80))+slideInVertically(tween(140,delayMillis=80)){travel})
-                togetherWith fadeOut(tween(80))).using(null)
+            ((fadeIn(tween(TingYuMotion.PageFadeMs,delayMillis=80))+slideInVertically(tween(TingYuMotion.PageFadeMs,delayMillis=80)){travel})
+                togetherWith fadeOut(tween(TingYuMotion.QuickFadeMs))).using(null)
         },label="media-toolbar-search"){search->
         if(search&&section!=null){
             val focus=remember{FocusRequester()}

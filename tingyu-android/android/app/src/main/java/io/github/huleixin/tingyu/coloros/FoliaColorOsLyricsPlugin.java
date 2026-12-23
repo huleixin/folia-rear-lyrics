@@ -19,12 +19,35 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
     @PluginMethod
     public void isSupported(PluginCall call) {
         ColorOsLyricBridge.Detection detection = ColorOsLyricBridge.detect();
+        boolean enabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(getContext())
+                .getState().getValue().getColorOsLyrics();
         JSObject result = new JSObject();
         // LyricInfo is MediaSession metadata, independent of the display consumer or ROM.
         result.put("supported", true);
         result.put("nativeColorOs", detection.supported);
         result.put("colorOsMajor", detection.colorOsMajor);
         result.put("detail", detection.detail);
+        result.put("enabled", enabled);
+        call.resolve(result);
+    }
+
+    /** Persist the user toggle for system MediaSession lyricInfo publication and refresh session metadata. */
+    @PluginMethod
+    public void setEnabled(PluginCall call) {
+        boolean enabled = !Boolean.FALSE.equals(call.getBoolean("enabled", Boolean.TRUE));
+        io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(getContext()).update(state ->
+                state.copy(
+                        state.getDesktop(), state.getLocked(), state.getHideInApp(),
+                        state.getX(), state.getY(), state.getStyle(),
+                        state.getBluetooth(), state.getDevice(), state.getBtMode(),
+                        state.getBtContent(), state.getBtIntervalMs(), state.getBtMaxChars(),
+                        state.getCarMode(), state.getCarOffsetMs(), state.getCarProfiles(),
+                        enabled
+                ));
+        ColorOsLyricBridge.requestRefresh(getContext());
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        result.put("enabled", enabled);
         call.resolve(result);
     }
 
@@ -167,7 +190,13 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
     public void setLyricOffset(PluginCall call) {
         String songKey = call.getString("songKey");
         Double offset = call.getDouble("offsetMs");
-        long value = offset == null ? 0L : Math.round(offset);
+        applyLyricOffset(getContext(), songKey, offset == null ? 0L : Math.round(offset));
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        call.resolve(result);
+    }
+
+    static void applyLyricOffset(android.content.Context context, String songKey, long value) {
         long previous = songKey == null || songKey.isEmpty()
                 ? io.github.huleixin.tingyu.playback.LyricTimelineOffset.global()
                 : io.github.huleixin.tingyu.playback.LyricTimelineOffset.forSong(songKey);
@@ -177,7 +206,7 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
             io.github.huleixin.tingyu.playback.LyricTimelineOffset.set(songKey, value);
         }
         // 镜像到盘：进程重建后（WebView 还没启动）原生兜底取词仍能拿到正确偏移。
-        io.github.huleixin.tingyu.playback.LyricOffsetPersistence.save(getContext());
+        io.github.huleixin.tingyu.playback.LyricOffsetPersistence.save(context);
         io.github.huleixin.tingyu.playback.LyricSyncLedger.get().offset(value);
         if (previous != value) {
             // 交付结果变了而内容没变：递增版本号让自检守卫重建 metadata（新偏移进岛），
@@ -186,11 +215,11 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
                 ColorOsLyricBridge.bumpRevision(songKey);
                 io.github.huleixin.tingyu.RearNativeLyricLines.clear();
             }
-            ColorOsLyricBridge.requestRefresh(getContext());
+            io.github.huleixin.tingyu.minimal.MinimalPlayerRuntime runtime =
+                    io.github.huleixin.tingyu.minimal.MinimalPlayerRuntime.peek();
+            if (runtime != null) runtime.onLyricOffsetChanged(songKey);
+            ColorOsLyricBridge.requestRefresh(context);
         }
-        JSObject result = new JSObject();
-        result.put("ok", true);
-        call.resolve(result);
     }
 
     /** 当前歌词通道状态（诊断面板用；只有哈希后的身份，不含歌词正文）。 */
@@ -208,6 +237,13 @@ public class FoliaColorOsLyricsPlugin extends Plugin {
             }
         }
         JSObject result = new JSObject();
+        ColorOsLyricBridge.Detection detection = ColorOsLyricBridge.detect();
+        boolean enabled = io.github.huleixin.tingyu.lyrics.LyricsPreferences.get(getContext())
+                .getState().getValue().getColorOsLyrics();
+        result.put("enabled", enabled);
+        result.put("nativeColorOs", detection.supported);
+        result.put("colorOsMajor", detection.colorOsMajor);
+        result.put("romDetail", detection.detail);
         result.put("state", ColorOsLyricBridge.stateOf(songKey));
         result.put("detail", ColorOsLyricBridge.describe(songKey));
         // 端到端同步账本：一次调用就能拿到「哪一环断了」的结论，不必再逐条翻日志。

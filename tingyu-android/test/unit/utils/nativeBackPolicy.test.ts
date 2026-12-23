@@ -29,11 +29,15 @@ it('keeps root Back native, but routes settings, queue and DOM dialogs through t
     expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ handledInWeb: true }));
     useMobileLibraryStore.getState().setPage('home');
     expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ handledInWeb: false }));
+    // The underlying page already needs Web Back. Opening a menu must still publish
+    // the changed precedence so landscape can send Back to the menu before rotating.
+    useAppViewStore.setState({ isPanelOpen: true });
     const menu = document.createElement('div'); menu.setAttribute('role', 'menu'); document.body.append(menu);
     await Promise.resolve();
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ handledInWeb: true }));
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ handledInWeb: true, overlayInWeb: true }));
     menu.remove(); await Promise.resolve();
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ handledInWeb: false }));
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ handledInWeb: true, overlayInWeb: false }));
+    useAppViewStore.setState({ isPanelOpen: false });
     const revisions = publish.mock.calls.map(call => (call as unknown as [{ revision: number }])[0].revision);
     expect(revisions.every((value, index) => index === 0 || value > revisions[index - 1])).toBe(true);
     const count = publish.mock.calls.length; useAppViewStore.setState({ panelTab: 'queue' });

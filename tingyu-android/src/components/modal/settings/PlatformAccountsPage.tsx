@@ -326,8 +326,9 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             }
             const usesWindow = omni.usesLoginWindow(providerId);
             if (!qr?.key || (!qr?.imageUrl && !usesWindow)) {
+                if (qr?.key) void omni.cancelQrLogin(providerId, qr.key).catch(() => {});
                 const recovered = await refreshProviderAccount(providerId);
-                if (!recovered) {
+                if (qrTokenRef.current === sessionToken && !recovered) {
                     setNotice(`${omni.getProviderLabel(providerId, false)}暂未返回二维码，请重试`);
                 }
                 return;
@@ -373,6 +374,8 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                                 freshness: 'fresh',
                                 lastUpdatedAt: Date.now(),
                             });
+                            // Confirmation consumes the QR ticket; do not cancel it while syncing the account cache.
+                            activeQrRef.current = null;
                             await saveProviderAccountSnapshot(providerId, {
                                 user,
                                 collections: prevCollections,
@@ -381,7 +384,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                             void import('../../../services/nativePlaylistSync')
                                 .then(({ syncNativePlaybackAccount }) => syncNativePlaybackAccount(providerId))
                                 .catch(() => {});
-                            activeQrRef.current = null;
+                            if (qrTokenRef.current !== sessionToken) return;
                             setQrLogin(null);
                             setNotice(`${omni.getProviderLabel(providerId, false)}登录成功`);
                             // Sync collections and likes after QR re-login without holding the modal open.
@@ -401,16 +404,29 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                         }
                     } catch { /* Continue polling on transient errors. */ }
                 }
+                if (qrTokenRef.current === sessionToken) {
+                    stopActiveQr();
+                    setQrLogin(cur => cur ? { ...cur, statusText: '二维码已过期，请点击刷新', expired: true } : null);
+                }
             };
             void poll();
         } catch {
-            setNotice(`${omni.getProviderLabel(providerId, false)}二维码获取失败，请重试`);
+            if (qrTokenRef.current === sessionToken) {
+                setNotice(`${omni.getProviderLabel(providerId, false)}二维码获取失败，请重试`);
+            }
         } finally {
-            setBusyId(null);
+            if (qrTokenRef.current === sessionToken) setBusyId(null);
         }
     };
 
     const startProviderLogin = async (providerId: OnlineProviderId, options?: { forceLogin?: boolean }) => {
+        stopActiveQr();
+        const sessionToken = qrTokenRef.current;
+        const isCurrent = () => qrTokenRef.current === sessionToken;
+        setQrLogin(null);
+        setMethodPicker(null);
+        setFormLogin(null);
+        setFormValues({});
         setNotice('');
         setBusyId(providerId);
         try {
@@ -419,8 +435,10 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 const currentPhase = resolveAccountDisplayState(currentAccount).phase;
                 if (currentPhase === 'resolving') {
                     const recovered = await omni.getLoginStatus(providerId).catch(() => null);
+                    if (!isCurrent()) return;
                     if (recovered) {
                         const snapshot = await loadProviderAccountSnapshot(providerId).catch(() => null);
+                        if (!isCurrent()) return;
                         const matching = snapshot && String(snapshot.user.id) === String(recovered.id) ? snapshot : null;
                         useOnlineProviderAccountStore.getState().updateAccount(providerId, {
                             status: 'authenticated',
@@ -437,7 +455,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                             collections: matching?.collections || [],
                             likedSongIds: matching?.likedSongIds || [],
                         }).catch(() => {});
-                        setNotice(`${omni.getProviderLabel(providerId, false)}登录状态已恢复`);
+                        if (isCurrent()) setNotice(`${omni.getProviderLabel(providerId, false)}登录状态已恢复`);
                         return;
                     }
                 }
@@ -449,7 +467,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 setFormLogin({ providerId, form: loginForm });
                 if (providerId === 'fnmusic') {
                     void fnMusicBridgeStatus().then(status => {
-                        if (!status) return;
+                        if (!isCurrent() || !status) return;
                         setFormValues(prev => ({
                             base: prev.base || status.base || '',
                             username: prev.username || status.username || '',
@@ -460,6 +478,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
                 return;
             }
             const methods = await omni.resolveQrLoginMethods(providerId);
+            if (!isCurrent()) return;
             const step = selectQrLoginStep(methods);
             if (step.kind === 'pick') {
                 setMethodPicker({ providerId, methods: step.methods });
@@ -467,9 +486,9 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             }
             await beginQrSession(providerId, step.method, methods, false);
         } catch {
-            setNotice(`${omni.getProviderLabel(providerId, false)}登录未完成，请重试`);
+            if (isCurrent()) setNotice(`${omni.getProviderLabel(providerId, false)}登录未完成，请重试`);
         } finally {
-            setBusyId(null);
+            if (isCurrent()) setBusyId(null);
         }
     };
 
@@ -554,6 +573,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             const label = omni.getProviderLabel(qr.providerId,false);
             const cancel = () => {
                 stopActiveQr();
+                setBusyId(null);
                 setQrLogin(null);
                 if (qr.canReturnToMethods) setMethodPicker({providerId:qr.providerId,methods:qr.methods});
             };
@@ -568,7 +588,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
         } else if (methodPicker) {
             const picker = methodPicker;
             show('method','登录 ' + omni.getProviderLabel(picker.providerId,false),() => {
-                stopActiveQr(); setMethodPicker(null);
+                stopActiveQr(); setBusyId(null); setMethodPicker(null);
             },'请选择登录方式');
             for (const method of picker.methods) {
                 button('method-' + method.id,qrMethodLabel(method),() => {
@@ -580,6 +600,7 @@ export default function PlatformAccountsPage({ onClose }: { onClose: () => void 
             // or secret is part of the page packet, action or saved state.
             const {providerId, form} = formLogin;
             show('server','登录 ' + omni.getProviderLabel(providerId,false),() => {
+                stopActiveQr();
                 setFormLogin(null); setFormValues({}); setFormErrorKey(null);
             },form.noteKey ? t(form.noteKey) : undefined);
             panel.push({id:'server',kind:'action',inputType:'fnmusic-server',

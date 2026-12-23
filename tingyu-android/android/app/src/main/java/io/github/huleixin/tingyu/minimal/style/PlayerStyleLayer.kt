@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.style
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,7 +38,7 @@ internal fun PlayerStyleLayer(controller: PlayerStyleController, light: Boolean,
     TyPanelOverlay(panel != PlayerStylePanel.CLOSED, light,
         modifier = Modifier.fillMaxSize().zIndex(10f), onClose = controller::back) {
         AnimatedContent(if (panel == PlayerStylePanel.CLOSED) retained else panel,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "player-style-panel") { page ->
+            transitionSpec = { fadeIn(tween(TingYuMotion.CoverCrossfadeMs)) togetherWith fadeOut(tween(TingYuMotion.FooterExitMs)) }, label = "player-style-panel") { page ->
             if (page == PlayerStylePanel.COFFEE) {
                 SupportSheets("coffee", null, controller::back, onReturnAndExperience = controller::experience)
             } else {

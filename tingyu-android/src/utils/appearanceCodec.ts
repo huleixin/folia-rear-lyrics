@@ -1,5 +1,6 @@
 import { validIslandStyle } from '../services/interfaceAppearance';
 import { normalizeStageRenderSettings } from './stageQualitySettings';
+import { normalizeMonetImageFramings } from '../components/visualizer/backgrounds/monet/monetImageFraming';
 import { normalizeRandomVisualizerModes } from './randomVisualizerModes';
 import {
     DEFAULT_CLADDAGH_TUNING,
@@ -235,6 +236,7 @@ const compressMonetBackground = (t: any): any => ({
     mbde: t.backgroundDriftEnabled,
     mbds: t.backgroundDriftStrength,
     mbse: t.backgroundStreaksEnabled,
+    mif: t.customImageFraming,
 });
 const decompressMonetBackground = (o: any): any => ({
     backgroundSource: o.mbs || DEFAULT_MONET_BACKGROUND_TUNING.backgroundSource,
@@ -250,6 +252,7 @@ const decompressMonetBackground = (o: any): any => ({
     backgroundDriftEnabled: o.mbde !== undefined ? o.mbde : DEFAULT_MONET_BACKGROUND_TUNING.backgroundDriftEnabled,
     backgroundDriftStrength: o.mbds !== undefined ? o.mbds : DEFAULT_MONET_BACKGROUND_TUNING.backgroundDriftStrength,
     backgroundStreaksEnabled: o.mbse !== undefined ? o.mbse : DEFAULT_MONET_BACKGROUND_TUNING.backgroundStreaksEnabled,
+    ...(o.mif != null && { customImageFraming: normalizeMonetImageFramings(o.mif) }),
 });
 
 const compressNomandBackground = (t: any): any => ({

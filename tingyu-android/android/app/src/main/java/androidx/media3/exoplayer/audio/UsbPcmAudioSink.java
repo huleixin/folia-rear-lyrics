@@ -622,6 +622,9 @@ public final class UsbPcmAudioSink implements AudioSink {
 
   @Override
   public @SinkFormatSupport int getFormatSupport(Format format) {
+    if (!MimeTypes.AUDIO_RAW.equals(format.sampleMimeType)) {
+      return SINK_FORMAT_UNSUPPORTED;
+    }
     // Tingyu USB: ask the provider about the literal decoded PCM encoding.
     boolean transcodingViaAudioProcessors = false;
     switch (audioOutputProvider.getFormatSupport(getFormatConfig(format)).supportLevel) {
@@ -713,11 +716,7 @@ public final class UsbPcmAudioSink implements AudioSink {
               .build();
       outputPcmFrameSize = Util.getPcmFrameSize(outputFormat.encoding, outputFormat.channelCount);
     } else {
-      // Audio processing is not supported in offload or passthrough mode.
-      audioProcessingPipeline = new AudioProcessingPipeline(ImmutableList.of());
-      inputPcmFrameSize = C.LENGTH_UNSET;
-      outputPcmFrameSize = C.LENGTH_UNSET;
-      afterProcessingFormat = inputFormat;
+      throw new ConfigurationException("USB PCM sink requires decoded audio/raw", inputFormat);
     }
 
     OutputConfig outputConfig;

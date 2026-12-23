@@ -512,7 +512,8 @@ export function useThemeController({
         });
     };
 
-    const restoreThemeFromLastAppliedPointer = async () => {
+    const restoreThemeFromLastAppliedPointer = async (shouldApply: () => boolean = () => true) => {
+        if (!shouldApply()) return 'none' as const;
         const pointer = readStoredLastAppliedThemePointer();
 
         if (pointer === 'custom' && customTheme) {
@@ -522,12 +523,14 @@ export function useThemeController({
 
         if (pointer === 'ai') {
             const lastDualTheme = await getLastDualTheme();
+            if (!shouldApply()) return 'none' as const;
             if (lastDualTheme) {
                 applyDualTheme(lastDualTheme, { respectCustomPreference: false });
                 return 'fallback-dual' as const;
             }
 
             const lastLegacyTheme = await getLastLegacyTheme();
+            if (!shouldApply()) return 'none' as const;
             if (lastLegacyTheme) {
                 applyLegacyTheme(lastLegacyTheme, { respectCustomPreference: false });
                 return 'legacy' as const;
@@ -542,11 +545,17 @@ export function useThemeController({
 
     const restoreCachedThemeForSong = async (
         songOrId: ThemeCacheSongKey | SongResult,
-        options?: { allowLastUsedFallback?: boolean; preserveCurrentOnMiss?: boolean }
+        options?: { allowLastUsedFallback?: boolean; preserveCurrentOnMiss?: boolean; shouldApply?: () => boolean }
     ) => {
+        const expectedKey = typeof songOrId === 'object' ? getPlaybackSongKey(songOrId) : null;
+        const shouldApply = options?.shouldApply ?? (() => {
+            const live = usePlaybackStore.getState().currentSong;
+            return expectedKey === null || (live !== null && getPlaybackSongKey(live) === expectedKey);
+        });
+        if (!shouldApply()) return 'none' as const;
         if (!songThemeAutoSwitchEnabled) {
             if (options?.allowLastUsedFallback) {
-                return restoreThemeFromLastAppliedPointer();
+                return restoreThemeFromLastAppliedPointer(shouldApply);
             }
             return 'restored' as const;
         }
@@ -554,6 +563,7 @@ export function useThemeController({
         const cachedTheme = typeof songOrId === 'object'
             ? await getCachedThemeStateForSong(songOrId)
             : await getCachedThemeState(songOrId);
+        if (!shouldApply()) return 'none' as const;
 
         if (cachedTheme.kind === 'dual') {
             setCurrentSongHasLocalAiTheme(true);
@@ -571,12 +581,14 @@ export function useThemeController({
 
         if (options?.allowLastUsedFallback) {
             const lastDualTheme = await getLastDualTheme();
+            if (!shouldApply()) return 'none' as const;
             if (lastDualTheme) {
                 applyDualTheme(lastDualTheme, { respectCustomPreference: false });
                 return 'fallback-dual' as const;
             }
 
             const lastLegacyTheme = await getLastLegacyTheme();
+            if (!shouldApply()) return 'none' as const;
             if (lastLegacyTheme) {
                 applyLegacyTheme(lastLegacyTheme, { respectCustomPreference: false });
                 return 'legacy' as const;

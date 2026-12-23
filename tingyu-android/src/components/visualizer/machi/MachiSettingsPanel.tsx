@@ -111,14 +111,21 @@ const MachiSettingsPanel: React.FC<VisualizerSettingsPanelProps & { tuning: Mach
     onSliderPointerDown,
     onSliderCommit,
     readOnlyExternalTunings,
+    machiRearScene,
+    onMachiRearRecalibrate,
 }) => {
     const custom = tuning.camera === 'custom';
     // 滑块调哪个场景的视角：选定了场景就是它；“自动”时默认是正在画的那个，也可以自己挑。
     const shownScene = React.useSyncExternalStore(subscribeMachiShownScene, getMachiShownScene, getMachiShownScene);
     const [pickedScene, setPickedScene] = React.useState<MachiSceneId | null>(null);
-    const viewScene = tuning.scene !== 'auto' ? tuning.scene : pickedScene ?? shownScene ?? MACHI_SCENE_IDS[0];
-    const view = tuning.views[viewScene];
-    const setView = (next: MachiCameraView) => onTuningChange?.({ views: { ...tuning.views, [viewScene]: next } });
+    // Rear auto is derived from the rear profile/playback seed, NEVER the front renderer's shown scene.
+    // If there is no rear prediction, require a deliberate target rather than writing to an arbitrary scene.
+    const viewScene = tuning.scene !== 'auto' ? tuning.scene : pickedScene ??
+        (readOnlyExternalTunings ? machiRearScene ?? null : shownScene ?? MACHI_SCENE_IDS[0]);
+    const view = viewScene ? tuning.views[viewScene] : null;
+    const setView = (next: MachiCameraView) => {
+        if (viewScene) onTuningChange?.({ views: { ...tuning.views, [viewScene]: next } });
+    };
     const quality = tuning.quality;
     const preset = resolveMachiQualityPreset(quality);
     const setQuality = (patch: Partial<MachiQuality>) => onTuningChange?.({ quality: { ...quality, ...patch } });
@@ -164,7 +171,7 @@ const MachiSettingsPanel: React.FC<VisualizerSettingsPanelProps & { tuning: Mach
             </Group>
 
             <Group def={CAMERA_GROUP}>
-                {custom && <button type="button" className="m-4 rounded-xl border px-3 py-2" onClick={() => setView(DEFAULT_MACHI_VIEW)}>{t('options.machiViewReset')}</button>}
+                {custom && view && <button type="button" className="m-4 rounded-xl border px-3 py-2" onClick={() => setView(DEFAULT_MACHI_VIEW)}>{t('options.machiViewReset')}</button>}
                 <Row label={t('options.machiCameraMode')} note={t('options.machiCameraModeHint')}>
                     <Segmented<MachiCameraMode>
                         value={tuning.camera}
@@ -173,15 +180,16 @@ const MachiSettingsPanel: React.FC<VisualizerSettingsPanelProps & { tuning: Mach
                     />
                 </Row>
                 {custom && tuning.scene === 'auto' && (
-                    <Row label={t('options.machiViewScene')} note={t('options.machiViewSceneHint')}>
-                        <Segmented<MachiSceneId>
-                            value={viewScene}
+                    <Row label={t('options.machiViewScene')} note={t(readOnlyExternalTunings?'options.machiRearSceneHint':'options.machiViewSceneHint')}>
+                        <Segmented<MachiSceneId | ''>
+                            value={viewScene ?? ''}
                             options={MACHI_SCENE_IDS.map(scene => ({ value: scene, label: t(MACHI_SCENE_LABEL_KEYS[scene]) }))}
-                            onChange={setPickedScene}
+                            onChange={scene=>{if(scene)setPickedScene(scene);}}
                         />
                     </Row>
                 )}
-                {custom && MACHI_VIEW_SLIDERS.map(slider => (
+                {custom && !view && <p className="px-4 text-xs opacity-70">{t('options.machiRearSceneChoose')}</p>}
+                {custom && view && MACHI_VIEW_SLIDERS.map(slider => (
                     <SliderRow
                         key={slider.key}
                         label={t(slider.labelKey)}
@@ -213,6 +221,21 @@ const MachiSettingsPanel: React.FC<VisualizerSettingsPanelProps & { tuning: Mach
                     onDragStart={onSliderPointerDown}
                     onDragEnd={onSliderCommit}
                 />
+                <ToggleRow
+                    label={t('options.machiParallax')}
+                    note={t('options.machiParallaxHint')}
+                    checked={tuning.parallaxEnabled}
+                    onChange={parallaxEnabled => onTuningChange({ parallaxEnabled })}
+                />
+                <SliderRow
+                    label={t('options.machiParallaxStrength')} value={tuning.parallaxStrength}
+                    min={0} max={1} step={.05} format={percent} disabled={!tuning.parallaxEnabled}
+                    onChange={parallaxStrength => onTuningChange({ parallaxStrength })}
+                    onDragStart={onSliderPointerDown} onDragEnd={onSliderCommit}
+                />
+                {readOnlyExternalTunings && onMachiRearRecalibrate && <button type="button"
+                    className="m-4 min-h-10 rounded-xl border px-3 py-2 text-sm disabled:opacity-40"
+                    disabled={!tuning.parallaxEnabled} onClick={onMachiRearRecalibrate}>{t('options.machiRearRecalibrate')}</button>}
             </Group>
 
             <Group def={DOF_GROUP}>

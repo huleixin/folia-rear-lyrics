@@ -76,6 +76,6 @@ class LyricsFeatureHost(private val context: Context, private val sink: CarLyric
         private var active: LyricsFeatureHost? = null
 
         @JvmStatic
-        fun testBluetooth() = active?.car?.test() == true
+        fun testBluetooth(wholeOnly: Boolean = false) = active?.car?.test(wholeOnly) == true
     }
 }

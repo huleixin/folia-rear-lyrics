@@ -6,8 +6,10 @@ internal class ClassicPlayerFrame(
     val channels: FloatArray,
     val shell: Float, val decorations: Float, val mini: Float,
     val header: Float, val controls: Float, val lyrics: Float,
+    /** 外壳落定后的微过冲量（0.004 = 0.4%），只影响绘制，不参与布局。 */
+    val settle: Float = 0f,
 ) {
-    val expanded: Boolean get() = channels.all { it >= .9999f } && shell >= .9999f &&
+    val expanded: Boolean get() = settle <= .0001f && channels.all { it >= .9999f } && shell >= .9999f &&
         decorations >= .9999f && mini <= .0001f && header >= .9999f &&
         controls >= .9999f && lyrics >= .9999f
     fun section(role: String) = when (role) {
@@ -41,11 +43,28 @@ internal class ClassicPlayerFrame(
     companion object {
         val Collapsed get() = ClassicPlayerFrame(FloatArray(7), 0f, 0f, 1f, 0f, 0f, 0f)
         val Expanded get() = ClassicPlayerFrame(FloatArray(7) { 1f }, 1f, 1f, 0f, 1f, 1f, 1f)
-        fun opening(fraction: Float): ClassicPlayerFrame {
-            val ms = fraction * SaltPlayerTimeline.EnterMs
-            return ClassicPlayerFrame(SaltPlayerTimeline.sample(ms), ramp(ms, 0f, 35f),
-                ramp(ms, 600f, 980f), 1f - ramp(ms, 0f, 35f),
-                ramp(ms, 75f, 190f), ramp(ms, 150f, 350f), ramp(ms, 100f, 240f))
+        fun opening(fraction: Float): ClassicPlayerFrame =
+            openingAt(fraction * SaltPlayerTimeline.EnterMs)
+
+        /** 按**毫秒**取帧：外壳轨迹只取录制的前 566ms，尾部用 34ms 完成装饰淡入和微过冲。 */
+        fun openingAt(ms: Float): ClassicPlayerFrame {
+            val clock = ms.coerceIn(0f, SaltPlayerTimeline.ClassicOpenMs.toFloat())
+            val shellMs = clock.coerceAtMost(SaltPlayerTimeline.ShellOpenMs)
+            val settleWindow = SaltPlayerTimeline.ClassicOpenMs - SaltPlayerTimeline.ShellOpenMs
+            val settle = if (clock > SaltPlayerTimeline.ShellOpenMs && settleWindow > 0f) {
+                kotlin.math.sin(((clock - SaltPlayerTimeline.ShellOpenMs) / settleWindow) * kotlin.math.PI)
+                    .toFloat() * .004f
+            } else 0f
+            return ClassicPlayerFrame(
+                SaltPlayerTimeline.sample(shellMs),
+                ramp(clock, 0f, 35f),
+                ramp(clock, SaltPlayerTimeline.DecorFadeStartMs, SaltPlayerTimeline.DecorFadeEndMs),
+                1f - ramp(clock, 0f, 35f),
+                ramp(clock, 75f, 190f),
+                ramp(clock, 150f, 350f),
+                ramp(clock, 100f, 240f),
+                settle,
+            )
         }
         private fun ramp(ms: Float, start: Float, end: Float): Float {
             val p = ((ms - start) / (end - start)).coerceIn(0f, 1f)

@@ -20,6 +20,7 @@ export function getDiscoveryRecommendationKind(collection: ProviderCollection): 
 }
 
 export function getDiscoveryCollectionsSectionTitle(effectiveSource: string, collections: ProviderCollection[]): string {
+    if (effectiveSource === 'appleMusic') return 'Apple Music 推荐';
     if (effectiveSource === 'qishui') return '汽水场景电台';
     if (effectiveSource === 'kugou') return '酷狗动态推荐';
     if (effectiveSource === 'bodian') return '精选歌单与 AI 推荐';
@@ -31,6 +32,7 @@ export function getDiscoveryCollectionsSectionTitle(effectiveSource: string, col
 }
 
 export function getDiscoveryCollectionsMoreTitle(effectiveSource: string): string {
+    if (effectiveSource === 'appleMusic') return '全部 Apple Music 推荐';
     if (effectiveSource === 'qishui') return '全部场景电台';
     if (effectiveSource === 'kugou') return '全部动态推荐';
     if (effectiveSource === 'bodian') return '全部精选与 AI 推荐';

@@ -6,7 +6,7 @@ import { stage, type Stage } from './stage';
 
 // One frame of a scene into the grid: the sky and the room or landscape behind the character.
 // Room furniture and actor stops share the same scrolling world.
-function room(g: Grid, s: Stage) {
+function room(g: Grid, s: Stage, sceneryGlow: number) {
     const { cam, world, t } = s;
     const at = (p: number) => Math.floor(world * p) - cam;
     const f = g.floor;
@@ -14,7 +14,7 @@ function room(g: Grid, s: Stage) {
         const wx = x + cam;
         for (let y = 0; y < g.rows; y++) {
             const beam = Math.abs(wx - world * 0.3 + 12);
-            const light = 0.17 + 0.47 * Math.exp(-Math.hypot(beam, (y - f + 6) * 2) / 16);
+            const light = 0.17 + 0.47 * (1 + sceneryGlow * .7) * Math.exp(-Math.hypot(beam, (y - f + 6) * 2) / 16);
             if (y > f) {
                 const seam = Math.floor((x - g.cols / 2) / (1 + (y - f) / 12) + cam) % 11 === 0;
                 g.put(x, y, seam ? (x > g.cols / 2 ? '\\' : '/') : y % 4 === 0 ? '_' : '.', light);
@@ -25,7 +25,7 @@ function room(g: Grid, s: Stage) {
         }
         const wire = Math.floor(g.rows * 0.38 + 1.6 * Math.sin(wx / 9));
         g.put(x, wire, '-', 0.38);
-        if (wx % 5 === 0) g.put(x, wire + 1, '*', 0.8 + 0.2 * Math.sin(wx + t));
+        if (wx % 5 === 0) g.put(x, wire + 1, '*', Math.min(1, (0.8 + 0.2 * Math.sin(wx + t)) * (1 + sceneryGlow)));
     }
     for (let dx = -14; dx <= 14; dx++) {
         for (let dy = 0; dy < 12; dy++) {
@@ -56,10 +56,10 @@ function room(g: Grid, s: Stage) {
     g.art(at(0.91) + 14, f, [' ___ ', '/___\\', '  |  ', '  |  ', '  |  ', '  |  ', '  |  ', ' _|_ ']);
 }
 
-export function drawScene(g: Grid, scene: number, t: number, walk = t, pose?: Pose, trick: Doing | null = null) {
+export function drawScene(g: Grid, scene: number, t: number, walk = t, pose?: Pose, trick: Doing | null = null, sceneryGlow = 0) {
     const s = stage(g, scene, t, walk, pose, trick);
     g.data.fill(0);
-    if (scene === 2) room(g, s);
+    if (scene === 2) room(g, s, sceneryGlow);
     else {
         for (let x = 0; x < g.cols; x++) {
             const wx = x + Math.floor(s.cam * 0.12);
@@ -67,13 +67,13 @@ export function drawScene(g: Grid, scene: number, t: number, walk = t, pose?: Po
             for (let y = 0; y < g.horizon + 6; y++) {
                 const n = noise(wx, y);
                 const v = y / g.rows;
-                if (n > 0.984) g.put(x, y, n > 0.997 ? '*' : '.', 0.63 + 0.26 * Math.sin(t * 2 + wx));
-                else if (scene === 3 && v > 0.32 && v < 0.41 + cloud * 0.09) g.put(x, y, '|:.'[Math.floor(n * 3)], cloud * 0.53);
+                if (n > 0.984) g.put(x, y, n > 0.997 ? '*' : '.', Math.min(1, (0.63 + 0.26 * Math.sin(t * 2 + wx)) * (1 + sceneryGlow)));
+                else if (scene === 3 && v > 0.32 && v < 0.41 + cloud * 0.09) g.put(x, y, '|:.'[Math.floor(n * 3)], Math.min(1, cloud * .53 * (1 + .6 * sceneryGlow)));
                 else if (v > 0.4 && Math.abs(v - 0.49 + cloud * 0.06) < 0.023 && n < cloud) g.put(x, y, '~-='[Math.floor(n * 3)], 0.41);
                 else if (n < v * 0.72) g.put(x, y, n < 0.1 ? '.' : ':', v * 0.6);
             }
         }
-        landscape(g, s);
+        landscape(g, s, sceneryGlow);
     }
     for (let y = 0; y < g.rows; y++) {
         const fade = y < g.rows * 0.36 ? 0.28 : Math.max(0.25, 1 - Math.max(0, y / g.rows - 0.8) * 5);

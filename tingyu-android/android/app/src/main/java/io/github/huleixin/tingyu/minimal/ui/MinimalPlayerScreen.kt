@@ -3,6 +3,7 @@ package io.github.huleixin.tingyu.minimal.ui
 import io.github.huleixin.tingyu.chrome.MinimalCoverOverlay
 import io.github.huleixin.tingyu.chrome.minimalSection
 import io.github.huleixin.tingyu.chrome.minimalBackground
+import io.github.huleixin.tingyu.chrome.IslandTransferRow
 import io.github.huleixin.tingyu.chrome.LiquidIcon
 import io.github.huleixin.tingyu.chrome.LocalLiquidReduced
 import io.github.huleixin.tingyu.chrome.TingYuMotion
@@ -177,18 +178,21 @@ fun MinimalPlayerScreen(
     // 顺访舞台时保留同一份 pager/封面控制器，由宿主把它放在 WebView 舞台下面。
 
     val playback = state.playback
+    // Playback and bitmap are separate flows; never paint a bitmap from another selection.
+    val displayArtwork = artwork.takeIf { it.songKey == playback.track.key }
+        ?: remember(playback.track.key) { MinimalArtwork(songKey = playback.track.key) }
     // 主题只有一个来源：桥上说的（和 palette 同源）。桥还没说话时才用宿主给的界面主题。
     val dark = !(state.controls.light ?: light)
     val ink = remember(dark) { minimalInk(!dark) }
     // 配色优先用 JS 送来的那一份（`buildMinimalPalette` 的输出，和 WebView 页面逐字节一致）；
     // 只有桥上还没有配色时，才用原生这份移植兜底。
-    val local = remember(artwork.colors, artwork.songKey, dark) {
-        buildMinimalPalette(artwork.colors, !dark)
+    val local = remember(displayArtwork.colors, displayArtwork.songKey, dark) {
+        buildMinimalPalette(displayArtwork.colors, !dark)
     }
     val palette = state.palette ?: local
     val clock = rememberMinimalClock(playback,sourceVisible)
     val liveLyrics by rememberUpdatedState<@Composable (Boolean, Boolean) -> Unit> { visible, pagerBusy ->
-        MinimalLyricsPage(state, artwork, palette, ink, clock, active = visible && sourceVisible,
+        MinimalLyricsPage(state, displayArtwork, palette, ink, clock, active = visible && sourceVisible,
             pagerBusy = pagerBusy, onSeek = { commands.seekTo(it) }, scroll = lyricScroll)
     }
     // Keep manual scroll hold and the lyric timeline while moving out of the portrait pager.
@@ -419,6 +423,7 @@ fun MinimalPlayerScreen(
             still = still,
             modifier = Modifier.fillMaxSize().minimalBackground().background(Color(palette.base)),
         )
+        IslandTransferRow()
 
         Box(
             Modifier.fillMaxSize()
@@ -433,7 +438,7 @@ fun MinimalPlayerScreen(
             if (lyricsSideBySide) {
                 Row(Modifier.fillMaxSize()) {
                     MinimalCoverPage(
-                        state, artwork, palette, ink, !dark, clock, !detour, still, coverStackState, coverCaches,
+                        state, displayArtwork, palette, ink, !dark, clock, !detour, still, coverStackState, coverCaches,
                         onOpenLyrics = {},
                         coverGesture = Modifier.coverStackDrag(coverStackState, coverController),
                         modifier = Modifier.weight(1f),
@@ -454,6 +459,7 @@ fun MinimalPlayerScreen(
                     commands = commands,
                     onCollapse = onCollapse,
                     onOpenStage = onOpenStage,
+                    tvCastEnabled = sourceVisible && !detour,
                     modifier = Modifier.minimalSection("header"),
                     landscapeMetadata = if (lyricsSideBySide) {
                         {
@@ -515,7 +521,7 @@ fun MinimalPlayerScreen(
                     if (index == 0) {
                         MinimalCoverPage(
                             state = state,
-                            artwork = artwork,
+                            artwork = displayArtwork,
                             palette = palette,
                             ink = ink,
                             light = !dark,
@@ -640,7 +646,9 @@ private fun TopBar(
     onOpenStage: () -> Unit,
     modifier: Modifier = Modifier,
     landscapeMetadata: (@Composable () -> Unit)? = null,
+    tvCastEnabled: Boolean = true,
 ) {
+    val compactStage = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 340 || landscapeMetadata != null
     val collapse: @Composable () -> Unit = {
         TopIcon("收起播放页", onClick = onCollapse) {
             Canvas(Modifier.size(23.dp)) {
@@ -653,6 +661,8 @@ private fun TopBar(
     }
     val actions: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            io.github.huleixin.tingyu.chrome.TvCastHeaderAction(ink.ink,
+                enabled = tvCastEnabled && trackKey.isNotBlank())
             if (trackKey.isNotBlank()) TopIcon("添加到歌单", onClick = { commands.addToPlaylist(trackKey) }) {
                 PlaylistAddGlyph(ink.ink, Modifier.size(21.dp))
             }
@@ -668,11 +678,11 @@ private fun TopBar(
 
             if (onLyricsPage) {
                 val stageInteraction = remember { MutableInteractionSource() }
-                Row(Modifier.height(48.dp).width(112.dp).semantics { contentDescription = "歌词舞台" }
+                Row(Modifier.height(48.dp).width(if (compactStage) 44.dp else 112.dp).semantics { contentDescription = "歌词舞台" }
                     .clickable(interactionSource = stageInteraction, indication = null, onClick = onOpenStage), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                     LyricStageIcon(ink.ink, Modifier.size(28.dp))
-                    Text("歌词舞台", color = ink.ink, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                    if (!compactStage) Text("歌词舞台", color = ink.ink, fontSize = 14.sp, maxLines = 1, softWrap = false)
                 }
             }
         }

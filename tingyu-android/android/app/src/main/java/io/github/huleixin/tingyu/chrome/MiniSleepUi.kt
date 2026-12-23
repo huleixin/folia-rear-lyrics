@@ -30,22 +30,24 @@ internal class MiniSleepUi(private val timer:SleepTimerController) {
         catch(failure:Exception){error="取消失败，请稍后再试";false}
     }
 }
+internal val LocalMiniSleepUi = staticCompositionLocalOf<MiniSleepUi?> { null }
+
 @Composable internal fun rememberMiniSleepUi(rendering:Boolean):MiniSleepUi {
     val context=LocalContext.current
     val ui=remember(context){MiniSleepUi(SleepTimerController.get(context))}
     DisposableEffect(ui,rendering){if(rendering)ui.observe();onDispose{ui.close()}}
     return ui
 }
-@Composable internal fun sleepDisplayNow(snapshot:MiniSleepSnapshot,rendering:Boolean,precise:Boolean):Long {
+@Composable internal fun sleepDisplayNow(snapshot: MiniSleepSnapshot, rendering: Boolean): Long {
     var now by remember(snapshot){mutableLongStateOf(SystemClock.elapsedRealtime())}
-    LaunchedEffect(snapshot,rendering,precise){
+    LaunchedEffect(snapshot,rendering){
         if(!rendering||!snapshot.active||snapshot.waiting)return@LaunchedEffect
         while(isActive){
             now=SystemClock.elapsedRealtime()
             val remaining=snapshot.remainingAt(now)
             if(remaining==0L)break
-            // The badge changes at minute boundaries; only an open menu displays seconds.
-            delay(if(precise)minOf(1000,remaining)else minOf(remaining,remaining%60000+1))
+            // Recompute at each minute boundary and at zero. The controller owns expiry.
+            delay((remaining - 1) % 60_000 + 1)
         }
     }
     return now

@@ -18,7 +18,9 @@ const parseZipJson = (files: Record<string, Uint8Array>, path: string): unknown 
     return JSON.parse(strFromU8(file));
 };
 
-export const createSyncLibraryZipBlob = (bundle: SyncLibraryExportBundle): Blob => {
+export const OWNED_PLAYLISTS_ARCHIVE_PATH = 'playlists/owned-playlists.json';
+
+export const createSyncLibraryZipBlob = (bundle: SyncLibraryExportBundle, extraTextFiles?: Record<string, string>): Blob => {
     const files: Record<string, Uint8Array> = {
         'meta.json': encodeJson({
             kind: ARCHIVE_KIND,
@@ -31,13 +33,28 @@ export const createSyncLibraryZipBlob = (bundle: SyncLibraryExportBundle): Blob 
     if (bundle.settings) {
         files['settings/current.json'] = encodeJson(bundle.settings);
     }
+    if (extraTextFiles) {
+        for (const [path, content] of Object.entries(extraTextFiles)) {
+            if (content) files[path] = strToU8(content);
+        }
+    }
 
     const zipped = zipSync(files, { level: 6 });
     return new Blob([zipped], { type: 'application/zip' });
 };
 
-export const readSyncLibraryZipFile = async (file: File): Promise<SyncLibraryExportBundle> => {
-    const files = unzipSync(new Uint8Array(await file.arrayBuffer()));
+const readFileBytes = async (file: Blob): Promise<Uint8Array> => {
+    if (typeof file.arrayBuffer === 'function') return new Uint8Array(await file.arrayBuffer());
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+        reader.onerror = () => reject(reader.error ?? new Error('zip-read-failed'));
+        reader.readAsArrayBuffer(file);
+    });
+};
+
+export const readSyncLibraryZipArchive = async (file: File): Promise<{ bundle: SyncLibraryExportBundle; ownedPlaylistsJson?: string }> => {
+    const files = unzipSync(await readFileBytes(file));
     const meta = parseZipJson(files, 'meta.json') as { kind?: unknown; schemaVersion?: unknown; exportedAt?: unknown } | null;
     if (!meta || meta.kind !== ARCHIVE_KIND || meta.schemaVersion !== SYNC_SCHEMA_VERSION || typeof meta.exportedAt !== 'string') {
         throw new Error('Invalid Folia sync zip export');
@@ -53,5 +70,13 @@ export const readSyncLibraryZipFile = async (file: File): Promise<SyncLibraryExp
     if (!bundle) {
         throw new Error('Invalid Folia sync zip export');
     }
-    return bundle;
+    const ownedBytes = files[OWNED_PLAYLISTS_ARCHIVE_PATH];
+    return {
+        bundle,
+        ...(ownedBytes ? { ownedPlaylistsJson: strFromU8(ownedBytes) } : {}),
+    };
 };
+
+export const readSyncLibraryZipFile = async (file: File): Promise<SyncLibraryExportBundle> => (
+    (await readSyncLibraryZipArchive(file)).bundle
+);

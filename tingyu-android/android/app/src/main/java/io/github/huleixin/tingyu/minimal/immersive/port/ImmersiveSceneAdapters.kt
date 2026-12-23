@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.immersive.port
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -33,6 +35,7 @@ import io.github.huleixin.tingyu.minimal.immersive.MeloXPlaybackUiState
 internal enum class MeloXNowPlayingPage { Artwork, Lyrics, Queue }
 internal val LocalImmersiveBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalImmersiveSafeTop = staticCompositionLocalOf { 0f }
+internal val LocalImmersiveSafeBottom = staticCompositionLocalOf { 0f }
 @Composable
 internal fun Modifier.meloXPlayerStatusBarsPadding(): Modifier {
     val density = LocalDensity.current
@@ -42,9 +45,17 @@ internal fun Modifier.meloXPlayerStatusBarsPadding(): Modifier {
 }
 internal fun Modifier.meloXPlayerNavigationBarsPadding() = navigationBarsPadding()
 internal fun Modifier.meloXPlayerDisplayCutoutPadding() = displayCutoutPadding()
+@Composable
+internal fun Modifier.meloXLandscapePlayerBodyPadding(twoPane: Boolean): Modifier {
+    if (twoPane) return padding(top = ImmersiveTopBarHeight)
+    // The chrome overlays the player. Split its height around the body to keep the same
+    // size budget while centering both the shared artwork and the controls in the safe area.
+    val barInset = ImmersiveTopBarHeight / 2
+    return padding(top = barInset, bottom = barInset + LocalImmersiveSafeBottom.current.dp)
+}
 internal fun Modifier.meloXIconDrawingScale() = this // Upstream drawing scale is 1f.
-internal fun meloXContentEnter() = fadeIn(tween(320, easing = FastOutSlowInEasing))
-internal fun meloXContentExit() = fadeOut(tween(240, easing = FastOutSlowInEasing))
+internal fun meloXContentEnter() = fadeIn(tween(TingYuMotion.LongMs, easing = FastOutSlowInEasing))
+internal fun meloXContentExit() = fadeOut(tween(TingYuMotion.SceneExitMs, easing = FastOutSlowInEasing))
 internal fun meloXPlayerTweenDurationMillis() = 460
 internal fun sceneFormatDuration(ms: Long): String =
     (ms.coerceAtLeast(0) / 60_000).toString() + ":" + (ms.coerceAtLeast(0) / 1000 % 60).toString().padStart(2, '0')

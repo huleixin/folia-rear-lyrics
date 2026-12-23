@@ -33,7 +33,7 @@ function bad(r,error,status){
     assert.equal(r.json.error,error);
 }
 const ok=r=>{assert.equal(r.res.ok,true,JSON.stringify(r.json));return r.json;};
-const product=(sku='test-pro-month',state='enabled')=>({sku,state,priceCents:{'test-pro-month':390,'test-pro-year':1490,'test-pro-lifetime':2490}[sku],sortOrder:2,mappingDraft:'fixture-afdian-pro'});
+const product=(sku='test-pro-month',state='enabled')=>({sku,state,priceCents:{'test-pro-month':390,'test-pro-year':1990,'test-pro-lifetime':3990}[sku],sortOrder:2,mappingDraft:'fixture-afdian-pro'});
 const id='fixture-person';
 const device='fixture-device';
 
@@ -88,7 +88,7 @@ test('real catalog writes reload, rollback to preview and do not expose mapping 
     const a=browser(s.origin),b=browser(s.origin);
     ok(await a.login('admin',cfg.adminKey));ok(await b.login('tester',cfg.testerKey));
     const initial=ok(await a.get('/api/admin/catalog'));
-    assert.deepEqual(initial.map(r=>r.priceCents),[390,1490,2490]);
+    assert.deepEqual(initial.map(r=>r.priceCents),[390,1990,3990]);
     const sku='test-pro-month';
     ok(await a.post('/api/admin/catalog',{...product(),priceCents:399}));
     assert.equal(ok(await a.get('/api/admin/catalog')).find(row=>row.sku===sku).priceCents,399);
@@ -161,10 +161,10 @@ test('fixture history accepts actual fields with verified amounts only and never
     const a=browser(s.origin);ok(await a.login('admin',cfg.adminKey));
     const use={subject:id,kind:'audio_pro',startsAt:Date.now()-500,expiresAt:null,paid:true,verifiedSameBuyer:true,product:'android'};
     ok(await a.post('/api/admin/history',{...use,id:'fixture-history1',paidOrderId:'fixture-old1',paidCents:1290}));
-    assert.equal(ok(await a.get('/api/admin/quote?subject='+id)).differenceCents,1200);
+    assert.equal(ok(await a.get('/api/admin/quote?subject='+id)).differenceCents,2700);
     ok(await a.post('/api/admin/history',{...use,id:'fixture-history2',kind:'hifi_pro',paidOrderId:'fixture-old2',paidCents:1690}));
     const quote=ok(await a.get('/api/admin/quote?subject='+id));
-    assert.equal(quote.differenceCents,0);assert.equal(quote.status,'eligible');
+    assert.equal(quote.differenceCents,1010);assert.equal(quote.status,'partial');
     assert.equal(ok(await a.get('/api/admin/entitlement?subject='+id)).status,'partial');
 });
 

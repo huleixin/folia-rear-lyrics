@@ -99,6 +99,7 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
         const updateColors = () => {
             const bassPower = paused ? 0 : normalizePower(smoothedBass.get());
             const vocalPower = paused ? 0 : normalizePower(smoothedVocal.get());
+            const music = props.stageMusicDrawing?.read(paused || Boolean(props.staticMode));
             const fromColor = theme.primaryColor || '#ffffff';
             let toColor = theme.accentColor || '#ffffff';
             // If primary and accent are the same, try secondary
@@ -113,7 +114,7 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
             // Color response (using maximum of bass and vocal energy for high responsiveness)
             const colorPower = Math.max(bassPower, vocalPower);
             const colorDelta = Math.max(0, colorPower - 0.02);
-            const colorRatio = Math.min(1.0, colorDelta / 0.58);
+            const colorRatio = Math.min(1.0, colorDelta / 0.58 + (music ? music.mid * .16 * music.budget : 0));
 
             // Mix between fromColor and toColor, pulsing alpha from 0.2 to 0.95 (vivid color beat)
             const mixed = mixColors(fromColor, toColor, colorRatio, 0.2 + 0.75 * colorRatio);
@@ -129,7 +130,8 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
 
             // Apply dynamic length scaling using scaleX and subtle thickness scaling using scaleY
             const scaleX = Math.min(1.0 + bassSqr * 1.5, rearAxis?.maxScaleX ?? Infinity);
-            const scaleY = 1.0 + bassSqr * 0.5;
+            const musicThickness = music ? Math.min(.64, (.40 * music.low + .36 * music.transient) * music.budget) : 0;
+            const scaleY = 1.0 + bassSqr * .5 + musicThickness;
             lineEl.style.transform = `translate(-50%, -50%) rotate(${centerNormalTiltDeg}deg) scale(${scaleX}, ${scaleY})`;
 
             // Smoothly transition glow intensity (transition duration ~330ms at 60fps)
@@ -151,6 +153,8 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
                 lineEl.style.filter = 'none';
             }
 
+            if (music) props.stageMusicDrawing?.applied('claddagh', { axisThickness: musicThickness / .64, axisColorMix: colorRatio });
+
             // Finish a pending glow transition, then hold the axis without an idle RAF loop.
             if (!paused || Math.abs(diff) > 0.01) frameId = requestVisualizerAnimationFrame(updateColors);
         };
@@ -160,7 +164,7 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
         return () => {
             cancelVisualizerAnimationFrame(frameId);
         };
-    }, [smoothedBass, smoothedVocal, theme.primaryColor, theme.accentColor, theme.secondaryColor, centerNormalTiltDeg, paused, isChorus, claddaghTuning.showAxisLine, rearAxis?.maxScaleX]);
+    }, [smoothedBass, smoothedVocal, theme.primaryColor, theme.accentColor, theme.secondaryColor, centerNormalTiltDeg, paused, isChorus, claddaghTuning.showAxisLine, rearAxis?.maxScaleX, props.stageMusicDrawing, props.staticMode]);
 
     // Initialize dimensions on mount to avoid zero size on first render
     useEffect(() => {

@@ -33,6 +33,14 @@ class LiquidMotionTest {
         assertTrue("animation did not start after 60 frames",condition())
     }
 
+    @Test fun ownedPlaylistCardsShareTheExistingMediaDetailCoverTransitionEligibility() {
+        assertTrue(isMediaDetailCoverAction("open:album:42"))
+        assertTrue(isMediaDetailCoverAction("playlist:provider:42"))
+        assertTrue(isMediaDetailCoverAction("owned:open:playlist-42"))
+        assertFalse(isMediaDetailCoverAction("owned:manage:playlist-42"))
+        assertFalse(isMediaDetailCoverAction("requestTracks"))
+    }
+
     @Test fun sharedCoverKeepsNestedBackIdentityAndDoesNotReuseUnrelatedClicks() {
         val selection=CoverSelection()
         val first=CoverBinding("home/card-one",10.dp)

@@ -3,7 +3,7 @@ package io.github.huleixin.tingyu.chrome
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import io.github.huleixin.tingyu.chrome.CommittedBackHandler as BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,7 +74,7 @@ internal fun DiscoveryCoverSettingsPage(
     var statusMessage by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = pendingCropKind == null) { onClose() }
+    SettingsBackHandler(enabled = pendingCropKind == null && !LocalWebOverlayActive.current) { onClose() }
 
     val topInset = (safe?.top ?: 0f).dp
     val bottomInset = (safe?.bottom ?: 0f).dp
@@ -123,7 +122,7 @@ internal fun DiscoveryCoverSettingsPage(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (statusMessage.isNotBlank()) {
-                Text(statusMessage, color = palette.accent, fontSize = 12.5.sp)
+                Text(statusMessage, color = palette.ordinary.link, fontSize = 12.5.sp)
             }
 
             COVER_SLOTS.forEach { slot ->
@@ -150,7 +149,7 @@ internal fun DiscoveryCoverSettingsPage(
                         }
                         Text(
                             if (isCustom) "已自定义" else "系统默认",
-                            color = if (isCustom) palette.accent else palette.muted,
+                            color = if (isCustom) palette.ordinary.link else palette.muted,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -164,31 +163,19 @@ internal fun DiscoveryCoverSettingsPage(
                                 .height(112.dp)
                                 .clip(RoundedCornerShape(14.dp)),
                         ) {
-                            DiscoveryAssetImage(slot.kind, Modifier.fillMaxSize())
-                            if (isCustom) {
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                0.0f to Color(0x99FFFFFF),
-                                                0.55f to Color(0x4DFFFFFF),
-                                                0.85f to Color.Transparent,
-                                            ),
-                                        ),
-                                )
-                            }
+                            DiscoveryAssetImage(slot.kind, Modifier.fillMaxSize().background(DiscoveryCardColors.RoamPaper))
+                            Box(Modifier.matchParentSize().roamPoster(isCustom, preview = true))
                             Column(
                                 Modifier
                                     .fillMaxSize()
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("听屿漫游", color = Color(0xFF203747), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text("听屿漫游", color = DiscoveryCardColors.RoamTitle, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 Box(
                                     Modifier
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF203F59))
+                                        .background(DiscoveryCardColors.RoamButtonBg)
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
                                     Text("立即漫游", color = Color.White, fontSize = 11.sp)
@@ -254,7 +241,7 @@ internal fun DiscoveryCoverSettingsPage(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("从相册选择", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("从相册选择", color = palette.choiceInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
 
                         if (isCustom) {
@@ -497,11 +484,11 @@ private fun CoverCropPreviewDialog(
                                 Box(
                                     Modifier
                                         .clip(RoundedCornerShape(9.dp))
-                                        .background(palette.accent)
+                                        .background(palette.button)
                                         .clickable(enabled = !busy, onClick = onRepick)
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                 ) {
-                                    Text("重新选择", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Text("重新选择", color = palette.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
@@ -521,20 +508,10 @@ private fun CoverCropPreviewDialog(
                             )
                         }
                         if (slot.isBanner) {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            0.0f to Color(0x99FFFFFF),
-                                            0.55f to Color(0x4DFFFFFF),
-                                            0.85f to Color.Transparent,
-                                        ),
-                                    ),
-                            )
+                            Box(Modifier.matchParentSize().roamPoster(custom = true, preview = true))
                             Text(
                                 "听屿漫游",
-                                color = Color(0xFF203747),
+                                color = DiscoveryCardColors.RoamTitle,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
@@ -578,7 +555,7 @@ private fun CoverCropPreviewDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("${String.format("%.1f", zoom)}×", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${String.format("%.1f", zoom)}×", color = palette.ordinary.link, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "重置",
                             color = palette.muted,
@@ -659,13 +636,13 @@ private fun CoverCropPreviewDialog(
                         .weight(1f)
                         .height(44.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (canSave) palette.accent else palette.accent.copy(alpha = 0.4f))
+                        .background(if (canSave) palette.button else palette.button.copy(alpha = 0.4f))
                         .clickable(enabled = canSave) {
                             onSave(centerX, centerY, zoom)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (busy) "保存中…" else "保存并生效", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(if (busy) "保存中…" else "保存并生效", color = palette.onAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

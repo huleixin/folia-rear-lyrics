@@ -138,6 +138,21 @@ describe('Android settings catalogue', () => {
         expect(find('ColorOS',{colorOs:true})).toContain('coloros');
     });
 
+    it('finds the original style editor for Pro controls with no extra Pro settings route', () => {
+        for (const query of ['舞台 Pro', '频谱联动', '节奏联动', '高级调节', 'stage pro']) {
+            const match = searchAndroidSettings(query, 'zh-CN', translate, {}, []).find(hit => hit.item?.id === 'stage-editor');
+            expect(match?.category.id).toBe('lyrics-stage');
+            expect(match?.item?.target).toEqual({ subview: 'visualizer', visualizer:'visualizer', standalone:true });
+        }
+        expect(find('舞台 Pro')).not.toContain('stage-pro');
+    });
+
+    it('finds stage resource management under Lyrics & Stage instead of the membership page', () => {
+        const hit = searchAndroidSettings('舞台资源', 'zh-CN', translate, {}, []).find(hit => hit.item?.id === 'stage-resources');
+        expect(hit?.category.id).toBe('lyrics-stage');
+        expect(hit?.item?.target).toEqual({ subview: 'appearance', scopes: ['stageResourcesQuick'] });
+    });
+
     it('returns from a focused category control to the same search query and then to the index', () => {
         const store = useSettingsModalStore.getState();
         store.openSettings('options');

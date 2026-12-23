@@ -18,7 +18,7 @@ describe('track link targets', () => {
         const navidromeSong: NavidromeSong = {
             id: -1,
             name: 'Song',
-            artists: [{ id: 0, name: 'Artist' }],
+            artists: [{ id: 0, name: 'Artist' }, { id: 0, name: 'Guest' }],
             album: { id: 0, name: 'Album' },
             durationMs: 180_000,
             isNavidrome: true,
@@ -34,6 +34,7 @@ describe('track link targets', () => {
         const [track] = buildNavidromeQueue([navidromeSong]);
 
         expect(resolveTrackArtistTargetId(track, track.artists[0])).toBe('artist-1');
+        expect(resolveTrackArtistTargetId(track, track.artists[1])).toBeUndefined();
         expect(resolveTrackAlbumTargetId(track)).toBe('album-1');
     });
 

@@ -71,7 +71,9 @@ public class LxHttpMappingTest {
             .put("form", new JSONObject().put("a", "1").put("b", "x y")));
         assertEquals("POST", plan.getMethod());
         assertEquals("application/x-www-form-urlencoded", header(plan, "Content-Type"));
-        assertEquals("a=1&b=x+y", plan.getBody());
+        assertEquals("a=1&b=x%20y", plan.getBody());
+        assertEquals("application/json", header(plan,"Accept"));
+        assertEquals(13000L,plan.getTimeoutMs());
     }
 
     @Test public void hostHeaderIsDroppedWhileExplicitScriptCookieIsPreserved() throws Exception {

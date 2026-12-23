@@ -15,12 +15,25 @@ import kotlin.math.roundToLong
 enum class CarLyricsProtocol(val key: String) {
     AUTO("auto"),
     AVRCP("avrcp"),
-    VIVO_UCAR("vivo_ucar");
+    VIVO_UCAR("vivo_ucar"),
+    XIAOMI_CARWITH("xiaomi_carwith");
 
     companion object {
         fun from(value: String): CarLyricsProtocol = values().firstOrNull { it.key == value } ?: AUTO
     }
 }
+
+internal fun requestedCarProtocol(settings: LyricsPreferencesState, profile: CarDeviceProfile?) =
+    CarLyricsProtocol.from(profile?.protocol?.takeUnless { it == CarDeviceProfile.PROTOCOL_INHERIT } ?: settings.carMode)
+
+// A generic car UI, installed package or manufacturer never opts a device into CarWith.
+internal fun CarLyricsProtocol.resolve(vivoAvailable: Boolean): CarLyricsProtocol = when (this) {
+    CarLyricsProtocol.AUTO, CarLyricsProtocol.VIVO_UCAR ->
+        if (vivoAvailable) CarLyricsProtocol.VIVO_UCAR else CarLyricsProtocol.AVRCP
+    else -> this
+}
+
+internal fun CarLyricsProtocol.blockedByCarUi(carUi: Boolean) = this == CarLyricsProtocol.AVRCP && carUi
 
 enum class CarLyricsContent(val key: String) {
     ORIGINAL("original"),
@@ -115,7 +128,7 @@ object CarLyricsEnvironment {
     }
 
     fun protocolAvailable(context: Context, protocol: CarLyricsProtocol): Boolean = when (protocol) {
-        CarLyricsProtocol.AVRCP, CarLyricsProtocol.AUTO -> true
+        CarLyricsProtocol.AVRCP, CarLyricsProtocol.AUTO, CarLyricsProtocol.XIAOMI_CARWITH -> true
         CarLyricsProtocol.VIVO_UCAR -> vivoAvailable(context)
     }
 
@@ -124,7 +137,7 @@ object CarLyricsEnvironment {
             titleField = true, secondField = true, fullTimeline = false,
             translation = true, offset = true,
         )
-        CarLyricsProtocol.VIVO_UCAR -> CarLyricsCapabilities(
+        CarLyricsProtocol.VIVO_UCAR, CarLyricsProtocol.XIAOMI_CARWITH -> CarLyricsCapabilities(
             titleField = false, secondField = false, fullTimeline = true,
             translation = true, offset = true,
         )

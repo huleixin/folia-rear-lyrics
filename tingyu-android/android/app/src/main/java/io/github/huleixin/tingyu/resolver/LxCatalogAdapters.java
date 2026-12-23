@@ -57,7 +57,9 @@ final class LxCatalogAdapters {
                 id=text(row,"copyrightId");String songId=text(row,"songId");if(songId.isEmpty())continue;
                 title=text(row,"name");album=text(row,"album");duration=row.optLong("duration")*1000;
                 JSONArray names=row.optJSONArray("singerList");if(names!=null)for(int n=0;n<Math.min(20,names.length());n++)if(names.optJSONObject(n)!=null)artists.put(text(names.optJSONObject(n),"name"));
-                data.put("songId",songId).put("songMid",songId).put("copyrightId",id).put("albumId",text(row,"albumId"));
+                data.put("songId",songId).put("songMid",songId).put("copyrightId",id).put("albumId",text(row,"albumId"))
+                    .put("lrcUrl",text(row,text(row,"lrcUrl").isEmpty()?"lyricUrl":"lrcUrl"))
+                    .put("mrcUrl",text(row,"mrcurl")).put("trcUrl",text(row,"trcUrl"));
             }else{
                 id=text(row,"FileHash");title=text(row,"SongName");album=text(row,"AlbumName");duration=row.optLong("Duration")*1000;
                 for(String name:text(row,"SingerName").split("[、;&]"))if(!name.trim().isEmpty())artists.put(name.trim());

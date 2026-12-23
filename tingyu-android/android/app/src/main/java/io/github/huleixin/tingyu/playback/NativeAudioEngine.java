@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.playback;
 
+import io.github.huleixin.tingyu.stagepro.StageProRuntime;
+import io.github.huleixin.tingyu.stagepro.StageProShowTimeline;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
@@ -137,16 +139,31 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     }
 
     private void discardObsoleteNativeSuccessor(){
-        int nextIndex=player.getCurrentMediaItemIndex()+1;
-        if(nextIndex>=player.getMediaItemCount())return;
-        MediaItem item=player.getMediaItemAt(nextIndex);
-        if(item.localConfiguration==null||!(item.localConfiguration.tag instanceof JSObject)
-                ||!((JSObject)item.localConfiguration.tag).optBoolean("nativeContinuation"))return;
+        int currentIndex=player.getCurrentMediaItemIndex();
+        int nextIndex=currentIndex+1;
         NativePlaylist playlist=NativePlaylist.get();
-        NativePlaylist.Step next=playlist.advance(currentSongKey());
-        if(playlist.needsBrowserBeforePlay()||next.outcome!=NativePlaylist.Outcome.ADVANCE
-                ||!next.hasTrack()||!next.track.songKey.equals(item.mediaId))
-            player.removeMediaItems(nextIndex,player.getMediaItemCount());
+        if(nextIndex<player.getMediaItemCount()){
+            MediaItem item=player.getMediaItemAt(nextIndex);
+            if(item.localConfiguration!=null&&(item.localConfiguration.tag instanceof JSObject)
+                    &&((JSObject)item.localConfiguration.tag).optBoolean("nativeContinuation")){
+                NativePlaylist.Step next=playlist.advance(currentSongKey());
+                if(playlist.needsBrowserBeforePlay()||next.outcome!=NativePlaylist.Outcome.ADVANCE
+                        ||!next.hasTrack()||!next.track.songKey.equals(item.mediaId))
+                    player.removeMediaItems(nextIndex,player.getMediaItemCount());
+            }
+        }
+        for(int index=currentIndex+1;index<player.getMediaItemCount();index++){
+            MediaItem queuedItem=player.getMediaItemAt(index);
+            if(queuedItem.localConfiguration==null||!(queuedItem.localConfiguration.tag instanceof JSObject))continue;
+            JSObject tag=(JSObject)queuedItem.localConfiguration.tag;
+            if(!tag.optString("backupProviderId","").isEmpty())continue;
+            NativePlaylist.Track track=playlist.trackFor(queuedItem.mediaId);
+            if(track==null||track.providerData==null||track.providerData.isEmpty())continue;
+            try{
+                double nextGain=new org.json.JSONObject(track.providerData).optDouble("replayGain",1);
+                tag.put("replayGain",(Double.isFinite(nextGain)&&nextGain>0)?nextGain:1.0);
+            }catch(org.json.JSONException ignored){}
+        }
     }
     /** The item Media3 is really on, for callers that must not trust the UI's idea of it. */
     public static String currentKey(){
@@ -213,25 +230,27 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         return isActive()&&Looper.myLooper()==Looper.getMainLooper()&&engine.songKey.equals(key)
             ?engine.player.getPlaybackParameters().speed:1f;
     }
-    public static boolean mediaAction(String action){
+    public static boolean mediaAction(String action) {
+        return mediaAction(action, "native-control", SystemClock.elapsedRealtimeNanos());
+    }
+    public static boolean mediaAction(String action, String origin, long requestId){
         if(!isActive())return false;
-        if(action.equals("next")&&Looper.myLooper()==Looper.getMainLooper()){
-            NativeAudioEngine engine=instance;
-            if(engine.player.hasNextMediaItem()){
-                engine.player.seekToNextMediaItem();return true;
-            }
-            if(!engine.desiredPaused()&&!NativePlaylist.get().needsBrowserBeforePlay()&&engine.nativeReady()){
-                if(engine.continuationExhausted)BackgroundContinuation.get().resetBudgets();
-                engine.requestedNextFrom=engine.currentSongKey();
-                engine.superviseQueue("media-session-next");
-                return true;
-            }
+        if (action.equals("previous") || action.equals("next")) {
+            // Scoped accounts and user before-play hooks retain their existing business owner.
+            if (NativePlaylist.get().needsBrowserBeforePlay()) return false;
+            NativeAudioEngine engine = instance;
+            Runnable navigate = () -> engine.navigateMedia(action, origin, requestId);
+            if (Looper.myLooper() == Looper.getMainLooper()) navigate.run(); else engine.main.post(navigate);
+            return true;
         }
         if(!java.util.Arrays.asList("play","pause","stop","toggle").contains(action))return false;
         NativeAudioEngine engine=instance;
         Runnable transport=()->{
             if(instance!=engine||engine.sourceId.isEmpty())return;
             engine.transport(NativeTransportIntent.resolve(action,engine.desiredPaused,engine.player.getPlayWhenReady()),true);
+            PlaybackDiagnostics.note("media-control-transport", new JSObject().put("id", requestId)
+                .put("source", origin).put("action", action).put("phase", "applied")
+                .put("playWhenReady", engine.player.getPlayWhenReady()).put("playing", engine.player.isPlaying()));
         };
         if(Looper.myLooper()==Looper.getMainLooper())transport.run();else engine.main.post(transport);return true;
     }
@@ -243,8 +262,172 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     public static JSObject peekRecoveryState() {
         return isActive() && Looper.myLooper()==Looper.getMainLooper() ? instance.snapshot("session-reuse",true) : null;
     }
-    public static void releaseIfPresent(){if(instance!=null){instance.release();instance=null;}}
+    public static void releaseIfPresent(){if(instance!=null){instance.release();instance=null;}StageProRuntime.mediaStopped();}
+    public static void updateStageProAnalysis(boolean enabled){
+        NativeAudioEngine engine=instance;
+        if(engine==null)return;
+        engine.main.post(()->{
+            if(instance==engine&&!engine.released&&engine.spectrum!=null){
+                engine.applyStageSpectrumPolicy();
+            }
+        });
+    }
+    private void applyStageSpectrumPolicy(){
+        // Stage Pro has a dedicated bounded PCM observer. Do not turn the legacy FFT on for Pro alone.
+        spectrum.setEmissionIntervalMs(50);
+        spectrum.setEnabled(analysisRequested||castEncoder!=null);
+        applyStageFeaturePolicy();
+    }
+    private record StageFeatureOwner(PlaybackSpectrumProcessor processor,String key,String epoch,String lease,
+                                     String unavailable,boolean profile,boolean live){}
+    private record StagePulseDelivery(StageFeatureOwner owner,long generation,StagePcmFeatures.Pulse pulse,long time){}
+    private StageFeatureOwner stageFeatureOwner;
+    private final StageProShowTimeline stageShow = new StageProShowTimeline();
+    private MediaItem.LocalConfiguration stageShowAsset;
+    private String stageShowAssetVersion = "";
+    private long stageShowPcmGeneration = -1, stagePlayingEdgeAt;
+
+    private void resetStageShowStream(){
+        stageShow.discontinuity();
+        stageShowPcmGeneration=-1;
+        pendingStagePulse.set(null);
+    }
+
+    private static String stageAssetVersion(MediaItem.LocalConfiguration asset){
+        if(asset==null)return "";
+        org.json.JSONObject tag=asset.tag instanceof org.json.JSONObject?(org.json.JSONObject)asset.tag:null;
+        String version=tag==null?"":tag.optString("audioVersion");
+        boolean remote="https".equals(asset.uri.getScheme())||"http".equals(asset.uri.getScheme());
+        // Mutable local/content files without a declared version cannot safely reuse cache.
+        if(!remote&&version.isEmpty())return "";
+        // Keep only an opaque process-local fingerprint; the URL may carry CDN credentials.
+        try{
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            digest.update(asset.uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if(tag!=null)for(String field:new String[]{"actualSource","actualMediaId","reportedQuality","audioVersion"}){
+                digest.update((byte)0);
+                digest.update(tag.optString(field).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return android.util.Base64.encodeToString(digest.digest(),android.util.Base64.NO_WRAP);
+        }catch(java.security.NoSuchAlgorithmException ignored){return "";}
+    }
+    private String stageVersionFor(MediaItem.LocalConfiguration asset){
+        if(stageShowAsset!=asset){
+            stageShowAsset=asset;
+            stageShowAssetVersion=stageAssetVersion(asset);
+        }
+        return stageShowAssetVersion;
+    }
+    private final java.util.concurrent.atomic.AtomicReference<StagePulseDelivery> pendingStagePulse =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean stagePulsePosted =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    private void applyStageFeaturePolicy(){
+        if(spectrum==null)return;
+        StageFeatureOwner next=null;
+        if(StageProRuntime.wantsOutputCapability()&&!sourceId.isEmpty()&&!decoderClaimed){
+            MediaItem item=player.getCurrentMediaItem();
+            String epoch=io.github.huleixin.tingyu.RearNativeTrack.epoch();
+            if(item!=null){
+                // Do not change either transport to obtain analysis data.
+                String unavailable=stageOutputUnavailable();
+                StageProRuntime.mediaOutputCapability(item.mediaId,epoch,sourceId,unavailable);
+                boolean profile=StageProRuntime.wantsPlaybackFeatures(item.mediaId,epoch,sourceId);
+                boolean live=StageProRuntime.wantsPlaybackPulse(item.mediaId,epoch,sourceId);
+                if(profile||live)next=new StageFeatureOwner(spectrum,item.mediaId,epoch,sourceId,unavailable,profile,live);
+            }
+        }
+        if(java.util.Objects.equals(next,stageFeatureOwner))return;
+        StageFeatureOwner previous=stageFeatureOwner;
+        stageFeatureOwner=next;
+        if(previous==null||next==null||previous.processor()!=next.processor()
+                ||!previous.key().equals(next.key())||!previous.epoch().equals(next.epoch())
+                ||!previous.lease().equals(next.lease())||!previous.unavailable().equals(next.unavailable())){
+            resetStageShowStream();
+        }
+        if(previous!=null&&previous.processor()!=(next==null?null:next.processor()))
+            previous.processor().setStageFeaturesObserver(null,null);
+        if(next==null)return;
+        StageFeatureOwner captured=next;
+        if(!captured.unavailable().isEmpty()){
+            captured.processor().setStageFeaturesObserver(null,null);
+            if(captured.profile())
+                StageProRuntime.mediaPlaybackFeaturesUnavailable(captured.key(),captured.epoch(),captured.lease(),captured.unavailable());
+            return;
+        }
+        captured.processor().setTimedStageFeaturesObserver(captured.profile()?(result,generation)->{
+            main.post(()->{
+                if(!validStageCapture(captured,generation))return;
+                StageProRuntime.offerPlaybackFeatures(captured.key(),captured.epoch(),captured.lease(),
+                    result.bpm(),result.energy(),result.bpmConfidence(),result.low(),result.mid(),result.high(),
+                    result.transientEnergy(),result.dynamicRange(),result.rhythmStability(),result.analysisMs());
+            });
+        }:null,captured.live()?(pulse,generation,observedAtMs)->{
+            pendingStagePulse.set(new StagePulseDelivery(captured,generation,pulse,observedAtMs));
+            scheduleStagePulseDelivery();
+        }:null);
+    }
+    private String stageOutputUnavailable(){
+        if(isBitPerfectBypassActive())return "usb_exclusive";
+        // The custom USB-direct processor is not a Stage Pro tap, even with DSP enabled.
+        io.github.huleixin.tingyu.playback.usb.AudioOutputManager.LivePipelineSnapshot output =
+            io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).getSnapshot().getValue();
+        if("usb_exclusive_dac".equals(output.getEffectiveRouteId()))return "usb_exclusive";
+        if(output.getCompatibleChannelActive())return "compatible_output";
+        return stageOffloadActive||player.isSleepingForOffload()?"offload":"";
+    }
+    private boolean validStageCapture(StageFeatureOwner captured,long generation){
+        if(released||stageFeatureOwner!=captured||captured.processor().stageAnalysisGeneration()!=generation
+                ||!sourceId.equals(captured.lease())||!captured.epoch().equals(io.github.huleixin.tingyu.RearNativeTrack.epoch())
+                ||decoderClaimed)return false;
+        MediaItem item=player.getCurrentMediaItem();
+        return item!=null&&captured.key().equals(item.mediaId);
+    }
+    private void scheduleStagePulseDelivery(){
+        if(!stagePulsePosted.compareAndSet(false,true))return;
+        main.post(()->{
+            try{
+                StagePulseDelivery delivery=pendingStagePulse.getAndSet(null);
+                if(delivery==null||delivery.time()<stagePlayingEdgeAt||SystemClock.elapsedRealtime()-delivery.time()>280
+                        ||!validStageCapture(delivery.owner(),delivery.generation())||!player.isPlaying())return;
+                if(mixer!=null&&mixer.overlapping()){resetStageShowStream();return;}
+                StageFeatureOwner owner=delivery.owner();
+                StagePcmFeatures.Pulse pulse=delivery.pulse();
+                if(!StageProRuntime.wantsPlaybackPulse(owner.key(),owner.epoch(),owner.lease()))return;
+                MediaItem item=player.getCurrentMediaItem();
+                if(item==null)return;
+                if(stageShowPcmGeneration!=delivery.generation()){
+                    stageShow.discontinuity();
+                    stageShowPcmGeneration=delivery.generation();
+                }
+                stageShow.bind(owner.key(),stageVersionFor(item.localConfiguration),player.getDuration());
+                long observedPositionMs=player.getCurrentPosition();
+                StageProShowTimeline.Event show=stageShow.observe(observedPositionMs,pulse.rms(),pulse.shortEnergy(),
+                    pulse.longEnergy(),pulse.transientEnergy());
+                StageProRuntime.offerPlaybackPulse(owner.key(),owner.epoch(),owner.lease(),pulse.rms(),pulse.low(),
+                    pulse.mid(),pulse.high(),pulse.transientEnergy(),pulse.shortEnergy(),pulse.longEnergy(),show,
+                    delivery.time(),observedPositionMs);
+            }finally{
+                stagePulsePosted.set(false);
+                if(pendingStagePulse.get()!=null)scheduleStagePulseDelivery();
+            }
+        });
+    }
     private final Handler main=new Handler(Looper.getMainLooper());
+    private boolean stageOffloadActive;
+    private final ExoPlayer.AudioOffloadListener stageOffloadListener=new ExoPlayer.AudioOffloadListener(){
+        @Override public void onOffloadedPlayback(boolean offloaded){
+            stageOffloadActive=offloaded;
+            if(!released)applyStageFeaturePolicy();
+        }
+        @Override public void onSleepingForOffloadChanged(boolean sleeping){
+            if(!released)applyStageFeaturePolicy();
+        }
+    };
+    // A TV session only taps the current normal Media3 PCM deck, not the USB/direct path.
+    private volatile io.github.huleixin.tingyu.cast.CastAvEncoder castEncoder;
+    private boolean castLocalMuted;
+    private long castAnchorPendingMs=-1;
     private ExoPlayer player;
     private NativeAudioDeck activeDeck;
     private Player.Listener engineListener;
@@ -382,8 +565,14 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             if(sourceId.isEmpty()||decoderClaimed)return;
             MediaItem rearItem=player.getCurrentMediaItem();
             if(rearItem==null)return;
-            io.github.huleixin.tingyu.RearNativeTrack.bindNative(sourceId,rearItem.mediaId,rearItem.localConfiguration!=null&&rearItem.localConfiguration.tag instanceof JSObject?(JSObject)rearItem.localConfiguration.tag:null);
-            io.github.huleixin.tingyu.RearNativeTrack.onPlayback(player.isPlaying(),Math.max(0L,player.getCurrentPosition()),player.getPlaybackParameters().speed);
+            JSObject rearTag=rearItem.localConfiguration!=null&&rearItem.localConfiguration.tag instanceof JSObject
+                ?(JSObject)rearItem.localConfiguration.tag:null;
+            io.github.huleixin.tingyu.RearNativeTrack.bindNative(sourceId,rearItem.mediaId,rearTag);
+            boolean rearPlaying=player.isPlaying();
+            io.github.huleixin.tingyu.RearNativeTrack.onPlayback(rearPlaying,Math.max(0L,player.getCurrentPosition()),player.getPlaybackParameters().speed);
+            StageProRuntime.mediaTrack(context,rearItem.mediaId,io.github.huleixin.tingyu.RearNativeTrack.epoch(),
+                sourceId,rearTag,rearPlaying,stageVersionFor(rearItem.localConfiguration));
+            applyStageFeaturePolicy();
             io.github.huleixin.tingyu.RearNativeTrack.onDuration(player.getDuration());
         }catch(Throwable ignored){
             // 背屏时钟同步失败绝不能影响播放。
@@ -502,6 +691,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 if(player!=null&&(mixer==null||!mixer.overlapping())){
                     player.setVolume(bypass?1.0f:volume);
                 }
+                applyStageFeaturePolicy();
                 refreshUsbPipelineTelemetry();
                 emit("audio-spec",false);
             });
@@ -510,10 +700,30 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event(
             "playback", "info", "media3-engine-created", null);
         engineListener=new Player.Listener(){
+            @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline,int reason){
+                if(castEncoder!=null){String error=castIncompatibility();if(error!=null){player.pause();castEncoder.fail(error);}}
+            }
             @Override public void onTracksChanged(androidx.media3.common.Tracks tracks){
                 // 音轨规格变化（换歌 / 换质 / 解码器切换）立刻把最新快照递给 JS：
                 // 上一首歌的规格不允许残留到下一首的标签上。
                 formatItem=player.getCurrentMediaItem();sourceTracks=tracks;
+                // Media3 can report READY and advance an audio-only item's clock even
+                // when every audio track is unsupported (e.g. ALAC without a decoder).
+                // Do not infer silence from PCM amplitudes: intentional silence is valid.
+                if(!decoderClaimed&&formatItem!=null&&!sourceId.isEmpty()
+                        && UnsupportedAudioSelection.knownUnplayable(tracks)) {
+                    MediaItem item=formatItem;
+                    String owner=sourceId;
+                    long ticket=retryGeneration;
+                    main.post(()->{
+                        if(decoderClaimed||failure!=null||offeredDecoderFailure!=null||!owner.equals(sourceId)
+                                ||ticket!=retryGeneration||item!=player.getCurrentMediaItem()
+                                ||!UnsupportedAudioSelection.knownUnplayable(player.getCurrentTracks()))return;
+                        player.pause();
+                        engineListener.onPlayerError(new PlaybackException("No supported audio track",null,
+                            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED));
+                    });
+                }
                 refreshUsbPipelineTelemetry();
                 if(decoderClaimed||sourceId.isEmpty())return;
                 emit("audio-spec",false);
@@ -527,7 +737,12 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 if(sourceId.isEmpty()||item==null||item.localConfiguration==null||!(item.localConfiguration.tag instanceof JSObject))return;
                 JSObject queued=(JSObject)item.localConfiguration.tag;
                 if(!songKey.equals(item.mediaId))resetTrackRecovery();
-                songKey=item.mediaId;songUri=item.localConfiguration.uri.toString();endedHandoff=false;continuationExhausted=false;cancelledRecoveryAnchor="";requestedNextFrom="";staleNudges=0;
+                songKey=item.mediaId;songUri=item.localConfiguration.uri.toString();
+                if(castEncoder!=null){
+                    String castError=castIncompatibility();if(castError!=null){player.pause();castEncoder.fail(castError);}
+                    else io.github.huleixin.tingyu.cast.TvCastController.onNativeDiscontinuity();
+                }
+                endedHandoff=false;continuationExhausted=false;cancelledRecoveryAnchor="";requestedNextFrom="";staleNudges=0;
                 cancelBufferingWatchdog();lastOutputCheckKey="";
                 boolean forceNewSession = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                     || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO;
@@ -545,7 +760,10 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     PlaybackDiagnostics.note("volume-restored",new JSObject().put("where","media-transition")
                         .put("song",PlaybackDiagnostics.anonKey(songKey)).put("volume",volume));
                 }
-                if (NativePlaylist.get().observeCurrent(songKey, reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)) {
+                NativePlaylist.Position committed = mediaSubmittedPosition;
+                mediaSubmittedPosition = null;
+                if (NativePlaylist.get().observeCurrent(songKey, reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                        committed != null && committed.backwards && committed.track.songKey.equals(songKey), committed)) {
                     PlaybackSessionPersistence recovery = PlaybackSessionPersistence.get(context);
                     org.json.JSONArray order = NativePlaylist.get().orderKeys();
                     boolean loop = NativePlaylist.get().loopAll();
@@ -618,12 +836,16 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 superviseQueue("transition");
             }
             @Override public void onIsPlayingChanged(boolean isPlaying){
+                stagePlayingEdgeAt=SystemClock.elapsedRealtime();
+                pendingStagePulse.set(null);
+                if(!decoderClaimed)StageProRuntime.mediaPlaying(songKey,isPlaying);
                 // Only real audible playback proves the current item is healthy; a skip that
                 // immediately fails again keeps its budget.
                 if(isPlaying)errorSkips=0;
                 // 真的播出声 = 这首歌没问题：连续跳过的计数在这里清零，
                 // 否则一份开头坏几首的歌单会在后面被误判成"全是坏歌"。
                 if(isPlaying){
+                    if (mediaAwaitingAudioKey.equals(songKey)) { mediaControlNote("playing", "audio-started", songKey); mediaAwaitingAudioKey = ""; }
                     consecutiveSkips=0;
                     BackgroundContinuation.get().notePlaybackStarted();
                 }
@@ -705,6 +927,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 // 换歌瞬间 Media3 常常还没解析出容器时长（TIME_UNSET），RearNativeTrack 只能
                 // 记到 0；READY 之后真实时长到达时必须补一次，否则背屏整首的进度条与
                 // 「位置不超过时长」的钳制都基于一个错误的 0。
+                if (p.getPlaybackState() == Player.STATE_READY && !mediaExpectedKey.isEmpty() && mediaExpectedKey.equals(songKey)) {
+                    mediaControlNote("ready", "decoder-ready", mediaExpectedKey);
+                    mediaAwaitingAudioKey = mediaExpectedKey;
+                    mediaExpectedKey = "";
+                }
                 if(p.getPlaybackState()==Player.STATE_READY){
                     syncRearTrack();
                     checkPlaybackOutput(p);
@@ -731,6 +958,10 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             }
             @Override public void onPlayerError(PlaybackException error){
                 cancelBufferingWatchdog();
+                if (mediaExpectedKey.equals(songKey) || mediaAwaitingAudioKey.equals(songKey)) {
+                    mediaControlNote("failed", "decoder-error-" + error.errorCode, songKey);
+                    mediaExpectedKey = ""; mediaAwaitingAudioKey = "";
+                }
                 PlaybackTestDiagnostics.error("player-error",error);
                 int httpStatus=httpStatusOf(error);
                 // 失败定位（不含任何凭据/完整 URL）：真实状态码、音频服务器域名、音质档、
@@ -855,6 +1086,20 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 terminalPlaybackError(error,"unrecoverable");
             }
             @Override public void onPositionDiscontinuity(Player.PositionInfo old,Player.PositionInfo next,int reason){
+                boolean explicitSeek=reason==Player.DISCONTINUITY_REASON_SEEK||reason==Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT;
+                boolean restarted=reason==Player.DISCONTINUITY_REASON_AUTO_TRANSITION&&next.positionMs<old.positionMs;
+                if(!explicitSeek&&!restarted){syncRearTrack();return;}
+                boolean ownCastAnchor=reason==Player.DISCONTINUITY_REASON_SEEK&&castAnchorPendingMs>=0&&next.positionMs==castAnchorPendingMs;
+                castAnchorPendingMs=-1;
+                if(castEncoder!=null&&!ownCastAnchor)io.github.huleixin.tingyu.cast.TvCastController.onNativeDiscontinuity();
+                // Invalidate a worker receipt even if the Media3 render thread is still processing the old seek position.
+                StageFeatureOwner stageOwner=stageFeatureOwner;
+                if(stageOwner!=null){
+                    stageFeatureOwner=null;
+                    stageOwner.processor().setStageFeaturesObserver(null,null);
+                    resetStageShowStream();
+                    StageProRuntime.mediaPlaybackPulseReset(stageOwner.key(),stageOwner.epoch(),stageOwner.lease());
+                }
                 if(reason!=Player.DISCONTINUITY_REASON_SEEK){syncRearTrack();return;}
                 // 拖动进度条/外部 seek 仅重新锚定采样时刻，绝不将跳转位置误算为有效收听时长。
                 listeningTracker.onSeekAnchor(player.isPlaying(),SystemClock.elapsedRealtime(),System.currentTimeMillis());
@@ -868,10 +1113,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             }
         };
         player.addListener(engineListener);
+        player.addAudioOffloadListener(stageOffloadListener);
         mixer=new NativeMixController(main,new NativeMixController.Host(){
             public NativeAudioDeck active(){return activeDeck;}
             public NativeAudioDeck create(){return new NativeAudioDeck(context,false,false,NativeAudioEngine.this::emitSpectrum);}
-            public boolean allowed(){return !desiredPaused&&!sourceId.isEmpty()&&!decoderClaimed&&!SleepTimerController.get(context).waiting()&&!io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).shouldSuppressAutomixOverlap();}
+            public boolean allowed(){return castEncoder==null&&!castLocalMuted&&!desiredPaused&&!sourceId.isEmpty()&&!decoderClaimed&&!SleepTimerController.get(context).waiting()&&!io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).shouldSuppressAutomixOverlap();}
             public boolean allowSimultaneous(){return allowSimultaneousPlayback;}
             public float volume(){return volume;}
             public void configure(NativeAudioDeck deck,MediaItem item){
@@ -880,17 +1126,17 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             }
             public void promote(NativeAudioDeck incoming){
                 NativeAudioDeck outgoing=activeDeck;
-                player.removeListener(engineListener);cancelFade();
+                player.removeListener(engineListener);player.removeAudioOffloadListener(stageOffloadListener);cancelFade();
                 try{outgoing.configureFocus(false,false);incoming.configureFocus(!allowSimultaneousPlayback,true);incoming.player.play();}
                 catch(RuntimeException error){
-                    incoming.configureFocus(false,false);outgoing.configureFocus(!allowSimultaneousPlayback,true);outgoing.spectrum.setEnabled(analysisRequested);
-                    outgoing.player.addListener(engineListener);throw error;
+                    incoming.configureFocus(false,false);outgoing.configureFocus(!allowSimultaneousPlayback,true);applyStageSpectrumPolicy();
+                    outgoing.player.addListener(engineListener);outgoing.player.addAudioOffloadListener(stageOffloadListener);throw error;
                 }
-                activeDeck=incoming;player=incoming.player;spectrum=incoming.spectrum;
+                activeDeck=incoming;player=incoming.player;spectrum=incoming.spectrum;stageOffloadActive=false;
                 outgoing.setUsbOwner(false);incoming.setUsbOwner(true);
                 formatItem=player.getCurrentMediaItem();sourceTracks=player.getCurrentTracks();
-                spectrum.setEnabled(analysisRequested);
-                player.addListener(engineListener);attachSleepTimer();
+                applyStageSpectrumPolicy();
+                player.addListener(engineListener);player.addAudioOffloadListener(stageOffloadListener);attachSleepTimer();
                 engineListener.onMediaItemTransition(player.getCurrentMediaItem(),Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);
                 syncRearTrack();emit("state",true);
             }
@@ -912,7 +1158,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             String key=value.optString("songKey");long ticket=value.optLong("offer",-1);
             if(offeredDecoderFailure==null||!sourceId.equals(id)||seq<sequence||!songKey.equals(key)||!currentKey().equals(key)||!decoderFallback.current(id,key,ticket,retryGeneration,desiredPaused))return new JSObject().put("accepted",false);
             sequence=seq;retryGeneration++;decoderFallback.clear();decoderClaimed=true;failure=offeredDecoderFailure;offeredDecoderFailure=null;
-            BackgroundContinuation.get().cancel();desiredPaused=true;cancelFade();io.github.huleixin.tingyu.RearNativeTrack.handoff(sourceId);player.pause();
+            BackgroundContinuation.get().cancel();desiredPaused=true;cancelFade();io.github.huleixin.tingyu.RearNativeTrack.handoff(sourceId);StageProRuntime.mediaStopped();applyStageFeaturePolicy();player.pause();
             PlaybackDiagnostics.note("decoder-offer-claimed",new JSObject().put("code",failure.errorCode).put("song",PlaybackDiagnostics.anonKey(key)));
             emit("error",true);return new JSObject().put("accepted",true);
         }
@@ -969,13 +1215,19 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     .put("remaining",Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1)));
                 return new JSObject().put("accepted",true);
             }
-            mixer.cancel();resetTrackRecovery();sourceId="";songKey=wantKey;songUri=url;endedHandoff=false;sequence=seq;desiredPaused=true;cancelFade();player.pause();
+            mixer.cancel();resetTrackRecovery();sourceId="";mediaCommandId++; navigationRevision++; mediaPendingPosition=null; mediaSubmittedPosition=null;
+            mediaPlannedKey=""; mediaExpectedKey=""; mediaPendingResolution=null;
+            songKey=wantKey;songUri=url;endedHandoff=false;sequence=seq;desiredPaused=true;cancelFade();player.pause();
         BackgroundContinuation.get().cancel();
             // A new source starts a new continuation story; the window command that follows
             // re-declares it. The generation is never invented here - JS owns that counter.
             supervision.continuation(false,supervision.generation());supervision.satisfied();errorSkips=0;
             main.removeCallbacks(superviseTick);
-            configure(value);player.setMediaItem(new MediaItem.Builder().setUri(uri).setMediaId(songKey).setTag(copy(value)).build(),Math.max(0,value.optLong("position")));sourceId=id;player.prepare();syncRearTrack();attachSleepTimer();
+            configure(value);player.setMediaItem(new MediaItem.Builder().setUri(uri).setMediaId(songKey).setTag(copy(value)).build(),Math.max(0,value.optLong("position")));sourceId=id;
+            // setMediaItem above runs with the old session detached: its transition
+            // callback can be skipped. Commit the actual newly loaded media identity.
+            if (NativePlaylist.get().contains(songKey)) NativePlaylist.get().observeCurrent(songKey,false);
+            player.prepare();syncRearTrack();attachSleepTimer();
             io.github.huleixin.tingyu.FoliaPlaybackService.publishQueuedTrack(context,value,false);
             scheduleSongInfo(player.getCurrentMediaItem());emit("load",false);
         }else{
@@ -990,7 +1242,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 case "play":case "pause":case "stop":
                     PlaybackDiagnostics.note("transport-command",new JSObject().put("reason",action).put("state","bridge").put("positionMs",Math.max(0,player.getCurrentPosition())));
                     transport(action,false);if("play".equals(action))noteLiveness("play");break;
-                case "detach":mixer.cancel();resetNetworkWait();io.github.huleixin.tingyu.RearNativeTrack.clear();BackgroundContinuation.get().cancel();desiredPaused=true;retryGeneration++;cancelFade();PlaybackDiagnostics.note("engine-detach",new JSObject().put("song",PlaybackDiagnostics.anonKey(songKey))
+                case "detach":mediaCommandId++;navigationRevision++;mediaPendingPosition=null;mediaSubmittedPosition=null;mediaPlannedKey="";mediaExpectedKey="";mediaPendingResolution=null;mixer.cancel();resetNetworkWait();io.github.huleixin.tingyu.RearNativeTrack.clear();BackgroundContinuation.get().cancel();desiredPaused=true;retryGeneration++;cancelFade();PlaybackDiagnostics.note("engine-detach",new JSObject().put("song",PlaybackDiagnostics.anonKey(songKey))
                         .put("positionMs",Math.max(0,player.getCurrentPosition())));sourceId="";player.stop();player.clearMediaItems();io.github.huleixin.tingyu.RearNativeTrack.clear();SleepTimerController.get(context).nativeDetached();main.removeCallbacks(heartbeat);supervision.continuation(false,supervision.generation());supervision.satisfied();main.removeCallbacks(superviseTick);break;
                 case "seek":mixer.cancel();player.seekTo(Math.max(0,value.optLong("position")));break;
                 case "volume":volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",1)));cancelFade();if(!mixer.overlapping())player.setVolume(targetPlayerVolume());break;
@@ -1025,6 +1277,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
      */
     boolean adoptContinuation(io.github.huleixin.tingyu.playback.NativePlaylist.Track track, String uri,
                            long requestId, long generation){
+        return adoptContinuation(track,uri,requestId,generation,null);
+    }
+
+    private boolean adoptContinuation(NativePlaylist.Track track, String uri, long requestId, long generation,
+                                      io.github.huleixin.tingyu.resolver.SourceResolution source){
         if(track==null||uri==null||uri.isEmpty())return false;
         if(!BackgroundContinuation.get().isCurrentRequest(requestId,track.songKey))return false;
         if(desiredPaused||sourceId.isEmpty()){
@@ -1055,6 +1312,26 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 .put("song",PlaybackDiagnostics.anonKey(track.songKey)).put("reason","bad-uri"));
             return false;
         }
+        MediaItem adopted = resolvedMediaItem(track, uri, source);
+        boolean wasEnded=player.getPlaybackState()==Player.STATE_ENDED;
+        player.addMediaItem(adopted);
+        int remaining=Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1);
+        PlaybackDiagnostics.note("continuation-adopt",new JSObject()
+            .put("song",PlaybackDiagnostics.anonKey(track.songKey)).put("requestId",requestId)
+            .put("index",player.getCurrentMediaItemIndex()).put("items",player.getMediaItemCount())
+            .put("remaining",remaining).put("wasEnded",wasEnded));
+        if(wasEnded||requestedNextFrom.equals(currentSongKey())){
+            requestedNextFrom="";
+            resumeFromWindow();
+        }
+        else if(remaining>QueueSupervision.LOW_WATER)supervision.satisfied();
+        // 上一首不可播放、当时队列里又没有下一首：现在补上了，把那次欠着的跳转做完。
+        if(skipPending)completePendingSkip(track.songKey);
+        return true;
+    }
+
+    private MediaItem resolvedMediaItem(NativePlaylist.Track track, String uri,
+            io.github.huleixin.tingyu.resolver.SourceResolution source) {
         JSObject tag=new JSObject();
         tag.put("songKey",track.songKey);
         tag.put("title",track.title);
@@ -1070,25 +1347,157 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         tag.put("mediaId",track.mediaId);
         try{tag.put("replayGain",new org.json.JSONObject(track.providerData).optDouble("replayGain",1));}
         catch(org.json.JSONException ignored){}
+        if(source!=null){
+            tag.put("actualSource",source.backupProviderId.isEmpty()?track.providerId:source.backupProviderId);
+            tag.put("actualMediaId",source.actualMediaId.isEmpty()?track.mediaId:source.actualMediaId);
+            if ("qq".equals(tag.optString("actualSource"))) {
+                tag.put("reportedQuality", source.quality);
+                tag.put("qualityFallbackReason", source.reason);
+            }
+            if(!source.backupProviderId.isEmpty())tag.put("replayGain",1);
+        }
         tag.put("nativeContinuation",true);
         // 地址落地时刻：后续 url-open 失败时用它算「地址从解析到被拒存活了多久」，
         // 直接回答「是不是解析完还没播就过期了」。
         tag.put("adoptedAt",SystemClock.elapsedRealtime());
-        boolean wasEnded=player.getPlaybackState()==Player.STATE_ENDED;
-        player.addMediaItem(new MediaItem.Builder().setUri(parsed).setMediaId(track.songKey).setTag(tag).build());
-        int remaining=Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1);
-        PlaybackDiagnostics.note("continuation-adopt",new JSObject()
-            .put("song",PlaybackDiagnostics.anonKey(track.songKey)).put("requestId",requestId)
-            .put("index",player.getCurrentMediaItemIndex()).put("items",player.getMediaItemCount())
-            .put("remaining",remaining).put("wasEnded",wasEnded));
-        if(wasEnded||requestedNextFrom.equals(currentSongKey())){
-            requestedNextFrom="";
-            resumeFromWindow();
+        return new MediaItem.Builder().setUri(Uri.parse(uri)).setMediaId(track.songKey).setTag(tag).build();
+    }
+
+    private long mediaCommandId, mediaStartedAt;
+    // External IDs identify diagnostics, not ownership (two controls may use the same clock tick).
+    private long navigationRevision;
+    private NativePlaylist.Position mediaPendingPosition, mediaSubmittedPosition;
+    private String mediaPlannedKey = "", mediaExpectedKey = "", mediaCommandAction = "", mediaCommandOrigin = "", mediaAwaitingAudioKey = "";
+    private Runnable mediaPendingResolution;
+    private boolean mediaResolving;
+
+    private void mediaControlNote(String phase, String reason, String target) {
+        PlaybackDiagnostics.note("media-control-execution", new JSObject()
+            .put("id", mediaCommandId).put("action", mediaCommandAction).put("source", mediaCommandOrigin).put("phase", phase)
+            .put("reason", reason).put("song", PlaybackDiagnostics.anonKey(songKey))
+            .put("target", PlaybackDiagnostics.anonKey(target)).put("elapsedMs", SystemClock.elapsedRealtime() - mediaStartedAt)
+            .put("items", player.getMediaItemCount()).put("playlistSize", NativePlaylist.get().size())
+            .put("queueMode", NativePlaylist.get().mode().name())
+            .put("historySize", NativePlaylist.get().snapshot().optInt("historySize"))
+            .put("historyCursor", NativePlaylist.get().snapshot().optInt("historyCursor")));
+    }
+
+    private void navigateMedia(String action, String origin, long requestId) {
+        if (instance != this || sourceId.isEmpty() || released) return;
+        final long priorTicket = mediaCommandId;
+        final long priorStartedAt = mediaStartedAt;
+        final String priorAction = mediaCommandAction, priorOrigin = mediaCommandOrigin;
+        mediaCommandId = requestId;
+        mediaCommandOrigin = origin;
+        mediaStartedAt = SystemClock.elapsedRealtime();
+        mediaCommandAction = action;
+        NativePlaylist ledger = NativePlaylist.get();
+        NativePlaylist.Position next = ledger.plan(songKey,
+            mediaPlannedKey.isEmpty() ? mediaSubmittedPosition : mediaPendingPosition, action.equals("previous"));
+        NativePlaylist.Track target = next == null ? null : next.track;
+        mediaControlNote("received", "native-owner", target == null ? "" : target.songKey);
+        if (target == null && NativePlaylist.get().isEmpty()) {
+            int at = player.getCurrentMediaItemIndex() + (action.equals("previous") ? -1 : 1);
+            if (at >= 0 && at < player.getMediaItemCount()) {
+                navigationRevision++; mediaPlannedKey=""; mediaPendingResolution=null; mediaPendingPosition=null; mediaSubmittedPosition=null;
+                mediaExpectedKey = player.getMediaItemAt(at).mediaId;
+                mixer.cancel();
+                BackgroundContinuation.get().cancel();
+                mediaControlNote("accepted", "prepared-window", mediaExpectedKey);
+                player.seekTo(at, 0);
+                return;
+            }
         }
-        else if(remaining>QueueSupervision.LOW_WATER)supervision.satisfied();
-        // 上一首不可播放、当时队列里又没有下一首：现在补上了，把那次欠着的跳转做完。
-        if(skipPending)completePendingSkip(track.songKey);
-        return true;
+        if (target == null) {
+            mediaControlNote("rejected", "queue-boundary-or-missing-ledger", "");
+            mediaCommandId = priorTicket;
+            mediaStartedAt = priorStartedAt;
+            mediaCommandAction = priorAction;
+            mediaCommandOrigin = priorOrigin;
+            return;
+        }
+        final long commandRevision = ++navigationRevision;
+        {
+            java.util.ArrayList<String> window = new java.util.ArrayList<>(player.getMediaItemCount());
+            for (int i=0;i<player.getMediaItemCount();i++) window.add(player.getMediaItemAt(i).mediaId);
+            int at = QueueLedger.positionOf(window, player.getCurrentMediaItemIndex(), target.songKey, action.equals("previous"));
+            if (at >= 0) {
+                mediaPendingPosition = null; mediaPlannedKey = ""; mediaPendingResolution = null;
+                mediaSubmittedPosition = next; mediaExpectedKey = target.songKey;
+                mixer.cancel();
+                BackgroundContinuation.get().cancel();
+                mediaControlNote("accepted", "prepared-window", target.songKey);
+                mediaControlNote("switch-started", "prepared-window", target.songKey);
+                boolean alreadyHere = at == player.getCurrentMediaItemIndex();
+                player.seekTo(at, 0);
+                if (alreadyHere) { // Media3 emits no transition for a seek within the same item.
+                    ledger.observeCurrent(target.songKey, false, next.backwards, next);
+                    mediaSubmittedPosition = null;
+                }
+                return;
+            }
+        }
+        final long ticket = mediaCommandId;
+
+        final String originalSong = songKey, originalUri = songUri;
+        final long credentials = io.github.huleixin.tingyu.resolver.ResolverCredentials.revision();
+        mediaPendingPosition = next; mediaSubmittedPosition = null;
+        mediaPlannedKey = target.songKey;
+        mediaExpectedKey = "";
+        mixer.cancel();
+        BackgroundContinuation.get().cancel();
+        requestedNextFrom = "";
+        mediaControlNote("accepted", "resolve-target", target.songKey);
+        mediaPendingResolution = () -> {
+            io.github.huleixin.tingyu.resolver.SourceResolution result = null;
+            String uri = null;
+            try {
+                result = io.github.huleixin.tingyu.resolver.ResolverRegistry.get().resolve(target, QualityPreference.get());
+                if (result != null && result.ok()) uri = BackgroundContinuation.get().registerForPlayback(result);
+            } catch (Exception ignored) { }
+            final io.github.huleixin.tingyu.resolver.SourceResolution resolved = result;
+            final String address = uri;
+            main.post(() -> {
+                mediaResolving = false;
+                if (commandRevision == navigationRevision && ticket == mediaCommandId && instance == this && !released && !sourceId.isEmpty()
+                        && originalSong.equals(songKey) && originalUri.equals(songUri) && credentials == io.github.huleixin.tingyu.resolver.ResolverCredentials.revision()
+                        && ledger.valid(next)) {
+                    mediaPendingPosition = null; mediaPlannedKey = "";
+                    if (address == null) mediaControlNote("failed", resolved != null && resolved.authRequired ? "authorization-required" : "resolution-unavailable", target.songKey);
+                    else {
+                        mediaSubmittedPosition = next; mediaExpectedKey = target.songKey;
+                        mediaControlNote("switch-started", "resolved", target.songKey);
+                        player.setMediaItem(resolvedMediaItem(target, address, resolved));
+                        player.prepare();
+                        player.setPlayWhenReady(!desiredPaused);
+                    }
+                } else if (commandRevision == navigationRevision && ticket == mediaCommandId) {
+                    mediaPendingPosition = null; mediaPlannedKey = "";
+                    mediaControlNote("cancelled", "state-changed", target.songKey);
+                }
+                if (commandRevision != navigationRevision || ticket != mediaCommandId) PlaybackDiagnostics.note("media-control-execution", new JSObject()
+                    .put("id", ticket).put("phase", "cancelled").put("reason", "superseded-or-timeout")
+                    .put("target", PlaybackDiagnostics.anonKey(target.songKey)));
+                startMediaResolution();
+            });
+        };
+        main.postDelayed(() -> {
+            if (commandRevision != navigationRevision || ticket != mediaCommandId || (mediaPlannedKey.isEmpty() && mediaExpectedKey.isEmpty())) return;
+            mediaControlNote("timeout", "target-not-ready", target.songKey);
+            mediaCommandId++; navigationRevision++; mediaPendingPosition = null; mediaSubmittedPosition = null;
+            mediaPlannedKey = "";
+            mediaExpectedKey = "";
+            mediaPendingResolution = null;
+        }, 25_000L);
+        startMediaResolution();
+    }
+
+    private void startMediaResolution() {
+        if (mediaResolving || mediaPendingResolution == null || released) return;
+        Runnable task = mediaPendingResolution;
+        mediaPendingResolution = null;
+        mediaResolving = true;
+        new Thread(task, "tingyu-media-navigation").start();
     }
 
     // ---------------------------------------------------------------------------------
@@ -1209,15 +1618,17 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         final String quality=QualityPreference.get();
         PlaybackRecoveryWork.start(work->main.post(work),()->{
             try{
-                for(String q:new String[]{"standard","high","lossless","hires"})cache.invalidate(AudioCacheStore.key(track,q));
+                for(String q:new String[]{"standard","high","lossless","flac24bit","hires","master","jyeffect","atmos","atmos_plus","atmos_master","sky","vivid","dolby"})cache.invalidate(AudioCacheStore.key(track,q));
                 io.github.huleixin.tingyu.resolver.SourceResolution result=io.github.huleixin.tingyu.resolver.ResolverRegistry.get().resolve(track,quality);
-                return result.ok()?new String[]{BackgroundContinuation.get().registerForPlayback(result),result.backupProviderId}:null;
+                return result.ok()?new String[]{BackgroundContinuation.get().registerForPlayback(result),result.backupProviderId,result.actualMediaId}:null;
             }catch(Exception ignored){return null;}
         },()->generation==retryGeneration&&sourceId.equals(token)&&songKey.equals(target)&&player.getCurrentMediaItem()==expected,result->{
             if(result==null){if(!handleUnplayableError(error))terminalPlaybackError(error,"cache-recovery-failed");return;}
             int index=Math.max(0,player.getCurrentMediaItemIndex());long position=player.getCurrentPosition();
             JSObject tag=expected.localConfiguration.tag instanceof JSObject?copy((JSObject)expected.localConfiguration.tag):new JSObject();
             tag.put("adoptedAt",SystemClock.elapsedRealtime());
+            tag.put("actualSource",result[1].isEmpty()?track.providerId:result[1]);
+            tag.put("actualMediaId",result[2].isEmpty()?track.mediaId:result[2]);
             if(!result[1].isEmpty()){tag.put("backupProviderId",result[1]);tag.put("replayGain",1);replayGain=1;activeDeck.processing.configure(equalizerSettings,replayGain);}
             player.replaceMediaItem(index,expected.buildUpon().setUri(Uri.parse(result[0])).setTag(tag).build());player.seekTo(index,position);
             failure=null;player.prepare();if(!desiredPaused)player.play();
@@ -1239,7 +1650,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         PlaybackRecoveryWork.start(work->main.post(work),()->{
             try {
                 io.github.huleixin.tingyu.resolver.SourceResolution result=registry.resolveBackup(track,quality);
-                if(result.ok())return new String[]{BackgroundContinuation.get().registerForPlayback(result),result.backupProviderId};
+                if(result.ok())return new String[]{BackgroundContinuation.get().registerForPlayback(result),result.backupProviderId,result.actualMediaId};
             }catch(Exception ignored){}
             return new String[]{null,""};
         },()->generation==retryGeneration&&sourceId.equals(token)&&songKey.equals(target)
@@ -1249,7 +1660,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     return;
                 }
                 JSObject tag=expected.localConfiguration.tag instanceof JSObject?copy((JSObject)expected.localConfiguration.tag):new JSObject();
-                tag.put("adoptedAt",SystemClock.elapsedRealtime()).put("backupProviderId",result[1]).put("replayGain",1);
+                tag.put("adoptedAt",SystemClock.elapsedRealtime()).put("backupProviderId",result[1]).put("replayGain",1)
+                    .put("actualSource",result[1]).put("actualMediaId",result[2]);
                 MediaItem recovered=expected.buildUpon().setUri(Uri.parse(result[0])).setTag(tag).build();
                 int index=Math.max(0,player.getCurrentMediaItemIndex());
                 long position=player.getCurrentPosition();
@@ -1289,7 +1701,18 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         boolean netease=nextPrefix.isEmpty()&&"netease".equals(providerOf(list,songKey));
         String neteaseQuality=netease
             ?io.github.huleixin.tingyu.resolver.NeteaseResolver.lowerLevelFor(songKey):"";
-        boolean canDowngrade=(!nextPrefix.isEmpty()||!neteaseQuality.isEmpty())
+        NativePlaylist.Track currentTrack=list.trackFor(songKey);
+        String lxQuality="";
+        if(nextPrefix.isEmpty()&&neteaseQuality.isEmpty()&&currentTrack!=null
+                &&SourceRouting.kindOf(currentTrack.sourceId)==SourceRouting.Kind.LX
+                &&io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.autoDowngrade()){
+            java.util.List<String> lxSupported=io.github.huleixin.tingyu.lx.LxRuntimeHost.INSTANCE.capabilitiesFor(currentTrack.providerId);
+            if(lxSupported!=null&&!lxSupported.isEmpty()){
+                lxQuality=io.github.huleixin.tingyu.lx.LxPlatform.INSTANCE.nextDowngradePreference(
+                    QualityPreference.get(),lxSupported,DecoderFallbackOffer.decoderError(error.errorCode));
+            }
+        }
+        boolean canDowngrade=(!nextPrefix.isEmpty()||!neteaseQuality.isEmpty()||!lxQuality.isEmpty())
             &&!downgradeTriedKey.equals(songKey);
         PlaybackSkipPolicy.Facts facts=new PlaybackSkipPolicy.Facts(error.errorCode,networkRetries,
             consecutiveSkips,list.mode(),desiredPaused,sourceId.isEmpty(),hasNext,materializable,hasCandidates);
@@ -1299,7 +1722,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         facts.downgradeTried=!canDowngrade&&downgradeTriedKey.equals(songKey);
         PlaybackSkipPolicy.Decision decision=PlaybackSkipPolicy.decide(facts);
         lastSkipReason=decision.reason;
-        PlaybackDiagnostics.note("skip-decision",new JSObject()
+        PlaybackDiagnostics.note("skip-decision",new JSObject().put("task",io.github.huleixin.tingyu.LocalAudioServer.lxTask(songUri))
             .put("code",error.errorCode).put("song",PlaybackDiagnostics.anonKey(songKey))
             .put("httpStatus",httpStatus>0?httpStatus:"?")
             .put("action",decision.action.name().toLowerCase(java.util.Locale.US))
@@ -1348,8 +1771,9 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 final String target=songKey,token=sourceId;
                 final long generation=++retryGeneration;
                 final MediaItem expected=player.getCurrentMediaItem();
-                final String quality=nextPrefix.isEmpty()?neteaseQuality
-                    :io.github.huleixin.tingyu.resolver.QqResolver.qualityTokenForPrefix(nextPrefix);
+                final String quality=!nextPrefix.isEmpty()
+                    ?io.github.huleixin.tingyu.resolver.QqResolver.qualityTokenForPrefix(nextPrefix)
+                    :(!neteaseQuality.isEmpty()?neteaseQuality:lxQuality);
                 if(self==null||expected==null||expected.localConfiguration==null)return false;
                 // URL resolution can perform HTTP. Keep it off the Media3 application thread.
                 PlaybackRecoveryWork.start(work->main.post(work),()->{
@@ -1486,7 +1910,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         consecutiveSkips++;skipCount++;errorSkips++;
         failure=null;networkRetries=0;retryGeneration++;
         noteSkip(lastSkipReason,PlaybackDiagnostics.anonKey(songKey));
-        PlaybackDiagnostics.note("skip-decision",new JSObject()
+        PlaybackDiagnostics.note("skip-decision",new JSObject().put("task",io.github.huleixin.tingyu.LocalAudioServer.lxTask(songUri))
             .put("action","skip-after-native-enqueue")
             .put("reason",lastSkipReason).put("adopted",PlaybackDiagnostics.anonKey(adopted))
             .put("skipCount",skipCount));
@@ -1562,6 +1986,10 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     @Override public boolean adopt(NativePlaylist.Track track,String uri,long requestId,long generation){
         return adoptContinuation(track,uri,requestId,generation);
     }
+    @Override public boolean adopt(NativePlaylist.Track track,String uri,long requestId,long generation,
+                                   io.github.huleixin.tingyu.resolver.SourceResolution source){
+        return adoptContinuation(track,uri,requestId,generation,source);
+    }
     @Override public void rearmSupervision(long delayMs){
         main.removeCallbacks(nativeRetryTick);
         main.postDelayed(nativeRetryTick,delayMs);
@@ -1621,6 +2049,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         // 主线程上，任何异常都不能传导到播放本身（之前正是这里能把进程带走）。
         try{
             if(item==null||item.localConfiguration==null||!(item.localConfiguration.tag instanceof JSObject))return;
+            if(!decoderClaimed)StageProRuntime.mediaTrack(context,item.mediaId,io.github.huleixin.tingyu.RearNativeTrack.epoch(),
+                    sourceId,(JSObject)item.localConfiguration.tag,player.isPlaying(),stageVersionFor(item.localConfiguration));
             SongInfoLoader loader=SongInfoLoader.attach(context);
             int generation=loader.generation();
             SongInfo current=SongInfo.fromTag((JSObject)item.localConfiguration.tag,generation);
@@ -1887,6 +2317,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
      * The older bounded browser protocol remains available for an explicit compatibility decision.
      */
     private void superviseQueue(String reason){
+        if (!mediaPlannedKey.isEmpty()) return;
         if(offeredDecoderFailure!=null&&decoderFallback.current(sourceId,songKey,decoderTicket,retryGeneration,desiredPaused))return;
         if(sourceId.isEmpty() || songKey.equals(cancelledRecoveryAnchor))return;
         int remaining=Math.max(0,player.getMediaItemCount()-player.getCurrentMediaItemIndex()-1);
@@ -1989,7 +2420,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         emit("queue-request",false);
     }
     private void configure(JSObject value){
-        fade=value.optBoolean("fade",fade);analysisRequested=value.optBoolean("analysis",analysisRequested);spectrum.setEnabled(analysisRequested);
+        fade=value.optBoolean("fade",fade);analysisRequested=value.optBoolean("analysis",analysisRequested);applyStageSpectrumPolicy();
         if(value.optJSONObject("equalizer")!=null)equalizerSettings=copy(value.optJSONObject("equalizer"));
         if(value.has("replayGain"))replayGain=value.optDouble("replayGain",1);
         boolean bitPerfectBypass=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired();
@@ -2000,7 +2431,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         if(value.has("volume")){volume=(float)Math.max(0,Math.min(1,value.optDouble("volume",volume)));if(mixer==null||!mixer.overlapping())player.setVolume(bitPerfectBypass?1.0f:volume);}
         player.setRepeatMode(value.optBoolean("loop",false)?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);
         interactive=value.optBoolean("interactive",interactive);
-        outputPolicy.request(interactive,spectrum.enabled||activeDeck.processing.needed()||(mixer!=null&&mixer.enabled())||bitPerfectBypass);
+        outputPolicy.request(interactive,castEncoder!=null||castLocalMuted||spectrum.enabled||activeDeck.processing.needed()||(mixer!=null&&mixer.enabled())||bitPerfectBypass);
         applyOutputPolicy(!player.getPlayWhenReady()||player.getPlaybackState()==Player.STATE_IDLE||player.getPlaybackState()==Player.STATE_ENDED);
         refreshUsbPipelineTelemetry();
     }
@@ -2026,6 +2457,63 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         try{return io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context).isBitPerfectBypassRequired();}
         catch(Exception ignored){return false;}
     }
+    private static boolean castLocalItem(MediaItem item){
+        if(item==null||!item.mediaId.startsWith("local:")||item.localConfiguration==null||item.localConfiguration.drmConfiguration!=null)return false;
+        android.net.Uri uri=item.localConfiguration.uri;String scheme=uri.getScheme();
+        return "content".equalsIgnoreCase(scheme)||"file".equalsIgnoreCase(scheme)||io.github.huleixin.tingyu.LocalAudioServer.ownsLocalPlaybackUri(uri);
+    }
+    /** Main-thread checks: only local, clear, ordinary PCM can be forwarded by this experimental path. */
+    public String castIncompatibility(){
+        if(released||sourceId.isEmpty()||player.getCurrentMediaItem()==null||decoderClaimed)return "no_native_pcm";
+        MediaItem.LocalConfiguration local=player.getCurrentMediaItem().localConfiguration;
+        if(local==null||local.drmConfiguration!=null)return "protected_source";
+        if(!castLocalItem(player.getCurrentMediaItem()))return "source_not_verified_for_cast";
+        for(int i=0;i<player.getMediaItemCount();i++)if(!castLocalItem(player.getMediaItemAt(i)))return "source_not_verified_for_cast";
+        if(Math.abs(player.getPlaybackParameters().speed-1f)>0.001f)return "unsupported_playback_speed";
+        if(mixer!=null&&(mixer.enabled()||mixer.overlapping()))return "automix_enabled";
+        io.github.huleixin.tingyu.playback.usb.AudioOutputManager usb=io.github.huleixin.tingyu.playback.usb.AudioOutputManager.get(context);
+        if(usb.wantsExclusivePcm()||isBitPerfectBypassActive())return "usb_exclusive";
+        String unavailable=stageOutputUnavailable();return unavailable.isEmpty()?null:unavailable;
+    }
+    /** Returns null only when the real decoder can use the cast tap; no volume/user-setting writes. */
+    public String beginCastPcm(io.github.huleixin.tingyu.cast.CastAvEncoder encoder){return beginCastPcm(encoder,false);}
+    public String beginCastPcm(io.github.huleixin.tingyu.cast.CastAvEncoder encoder,boolean seekAnchor){
+        return beginCastPcm(encoder,seekAnchor,-1);
+    }
+    public String beginCastPcm(io.github.huleixin.tingyu.cast.CastAvEncoder encoder,boolean seekAnchor,long requestedAnchorMs){
+        if(castEncoder!=null)return "cast_already_active";
+        String error=castIncompatibility();if(error!=null)return error;
+        if(!player.isPlaying())return "playback_not_active";
+        castEncoder=encoder;activeDeck.pcm();applyStageSpectrumPolicy();attachCastAnchor(encoder,seekAnchor,requestedAnchorMs);return null;
+    }
+    /** Replace the decoder observer without a mute gap during a seek/track session restart. */
+    public String replaceCastPcm(io.github.huleixin.tingyu.cast.CastAvEncoder encoder){return replaceCastPcm(encoder,false);}
+    public String replaceCastPcm(io.github.huleixin.tingyu.cast.CastAvEncoder encoder,boolean seekAnchor){
+        return replaceCastPcm(encoder,seekAnchor,-1);
+    }
+    public String replaceCastPcm(io.github.huleixin.tingyu.cast.CastAvEncoder encoder,boolean seekAnchor,long requestedAnchorMs){
+        if(castEncoder==null)return beginCastPcm(encoder,seekAnchor,requestedAnchorMs);
+        String error=castIncompatibility();if(error!=null)return error;
+        castEncoder=encoder;activeDeck.pcm();applyStageSpectrumPolicy();attachCastAnchor(encoder,seekAnchor,requestedAnchorMs);return null;
+    }
+    private void attachCastAnchor(io.github.huleixin.tingyu.cast.CastAvEncoder encoder,boolean seekAnchor,long requestedAnchorMs){
+        long position=Math.max(0,player.getCurrentPosition());
+        if(seekAnchor){
+            // A tiny rewind forces a distinct seek and a new decoder/AudioSink flush, avoiding
+            // the already-buffered native AudioTrack lead. Never manufacture a PCM clock.
+            long anchor=requestedAnchorMs>=0?requestedAnchorMs:Math.max(0,position-100);
+            long mediaDuration=player.getDuration();
+            if(mediaDuration>0)anchor=Math.min(anchor,Math.max(0,mediaDuration-1));
+            // A nonzero exact same-position seek may be coalesced by the decoder; a 1ms
+            // rewind establishes a new sink flush without skipping the user's target seconds.
+            if(anchor==position&&position>0)anchor=position-1;
+            encoder.setAnchorMediaPositionMs(anchor);
+            if(position==anchor){spectrum.setCastTap(encoder,castLocalMuted);return;}
+            spectrum.armCastTap(encoder,castLocalMuted);castAnchorPendingMs=anchor;player.seekTo(anchor);
+        }else{encoder.setAnchorMediaPositionMs(position);spectrum.setCastTap(encoder,castLocalMuted);}
+    }
+    public void setCastLocalMuted(boolean muted){castLocalMuted=muted;spectrum.setCastTap(castEncoder,muted);}
+    public void endCastPcm(){castAnchorPendingMs=-1;castEncoder=null;castLocalMuted=false;spectrum.setCastTap(null,false);applyStageSpectrumPolicy();}
     private float targetPlayerVolume(){return isBitPerfectBypassActive()?1.0f:volume;}
     private boolean needsClock(){return player.getPlayWhenReady()&&player.getPlaybackState()!=Player.STATE_ENDED&&player.getPlayerError()==null;}
     private void cancelFade(){
@@ -2229,7 +2717,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     private void terminalPlaybackError(PlaybackException error,String reason){
         if(failure==error)return;
         failure=error;
-        PlaybackDiagnostics.note("playback-terminal",new JSObject().put("reason",reason)
+        PlaybackDiagnostics.note("playback-terminal",new JSObject().put("task",io.github.huleixin.tingyu.LocalAudioServer.lxTask(songUri)).put("reason",reason)
             .put("code",error.errorCode).put("httpStatus",httpStatusOf(error))
             .put("song",PlaybackDiagnostics.anonKey(songKey)));
         emit("error",false);
@@ -2304,8 +2792,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         }
     }
     private void transport(String action,boolean external){
+        if ("stop".equals(action)) io.github.huleixin.tingyu.RearNativeTrack.markStandby(songKey);
+        if ("play".equals(action)) io.github.huleixin.tingyu.RearNativeTrack.markStandby(null);
         BackgroundPlaybackDiagnostics.noteTransport(sleepStopped ? "native-sleep-timer"
             : external ? "native-external" : "native-bridge", action);
+        if (action.equals("stop")) { mediaCommandId++; navigationRevision++; mediaPendingPosition=null; mediaSubmittedPosition=null; mediaPlannedKey = ""; mediaExpectedKey = ""; mediaPendingResolution = null; }
         if(!action.equals("play")){mixer.cancel();pausedByCall=false;}cancelFade();
         boolean wasPaused=desiredPaused;
         desiredPaused=!action.equals("play");
@@ -2373,6 +2864,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 && (type.equals("queue-transition") || type.equals("snapshot") || type.equals("session-reuse")
                     || type.equals("state") || type.equals("clock") && !songKey.equals(shuffleClockKey))) {
             value.put("shuffleOrder", NativePlaylist.get().orderKeys());
+            NativePlaylist.get().writeHistory(value);
             if (type.equals("clock")) shuffleClockKey = songKey;
         }
         // 只读的当前音轨规格快照：随 state 帧走（状态变化即携带），换轨/换质不残留。
@@ -2382,7 +2874,15 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             if(spec!=null)value.put("audioSpec",spec);
         }
         MediaItem item=player.getCurrentMediaItem();
-        if(!type.equals("diagnostics")&&item!=null&&item.localConfiguration!=null&&item.localConfiguration.tag instanceof JSObject)value.put("uri",item.localConfiguration.uri.toString());
+        if(!type.equals("diagnostics")&&item!=null&&item.localConfiguration!=null&&item.localConfiguration.tag instanceof JSObject){
+            value.put("uri",item.localConfiguration.uri.toString());
+            JSObject tag=(JSObject)item.localConfiguration.tag;
+            String actual=tag.optString("actualSource");
+            if(!actual.isEmpty()&&!actual.equals("cached-unknown"))value.put("playbackSource",new JSObject()
+                .put("id",actual).put("mediaId",tag.optString("actualMediaId"))
+                .put("reportedQuality",tag.optString("reportedQuality"))
+                .put("qualityFallbackReason",tag.optString("qualityFallbackReason")));
+        }
         // JS receives this asynchronously. Anchor interpolation to sampling, not delivery,
         // so delayed heartbeats cannot rewind lyric/word animations at a boundary.
         value.put("capturedAtMs",System.currentTimeMillis());
@@ -2519,7 +3019,34 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             while(keys.hasNext()){String key=keys.next();value.put("lx"+Character.toUpperCase(key.charAt(0))+key.substring(1),lx.opt(key));}
         }catch(Exception ignored){}
     }
+    private String lxObservedUri="", lxObservedTask="";
+    private long lxReadyAt=-1;
+    private boolean lxAdvanced=false;
+
+    private void observeLxPlayback(){
+        if(!lxObservedUri.equals(songUri)){
+            if(!lxObservedTask.isEmpty())PlaybackDiagnostics.note("lx-item-end",new JSObject().put("task",lxObservedTask)
+                .put("advanced",lxAdvanced).put("paused",desiredPaused));
+            lxObservedUri=songUri==null?"":songUri;
+            lxObservedTask=io.github.huleixin.tingyu.LocalAudioServer.lxTask(lxObservedUri);
+            lxReadyAt=-1;
+            lxAdvanced=false;
+        }
+        if(lxObservedTask.isEmpty()||lxAdvanced||player.getPlaybackState()!=Player.STATE_READY)return;
+        MediaItem item=player.getCurrentMediaItem();
+        if(item==null||item.localConfiguration==null||!lxObservedUri.equals(item.localConfiguration.uri.toString()))return;
+        long at=player.getCurrentPosition();
+        if(lxReadyAt<0){
+            lxReadyAt=at;
+            PlaybackDiagnostics.note("lx-media-ready",new JSObject().put("task",lxObservedTask).put("positionMs",at));
+        }else if(player.isPlaying()&&at>lxReadyAt){
+            lxAdvanced=true;
+            PlaybackDiagnostics.note("lx-media-progress",new JSObject().put("task",lxObservedTask).put("positionMs",at));
+        }
+    }
+
     private void emit(String type,boolean external){
+        if(!released&&!"spectrum".equals(type))observeLxPlayback();
         SleepTimerController.get(context).check();
         if(!sourceId.isEmpty() && !"spectrum".equals(type) && !"diagnostics".equals(type))
             PlaybackSessionPersistence.get(context).observe(songKey,Math.max(0,player.getCurrentPosition()),desiredPaused||!player.getPlayWhenReady(),type);
@@ -2546,11 +3073,23 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         if(listener!=null&&!sourceId.isEmpty())listener.accept(value);
     }
     private static JSObject copy(org.json.JSONObject value){JSObject result=new JSObject();java.util.Iterator<String> keys=value.keys();while(keys.hasNext()){String key=keys.next();result.put(key,value.opt(key));}return result;}
-    private void emitSpectrum(int[] bins){String token=sourceId;main.post(()->{
-        if(!spectrum.enabled||sourceId.isEmpty()||!sourceId.equals(token)||listener==null)return;
-        JSObject value=snapshot("spectrum",false);JSArray array=new JSArray();for(int bin:bins)array.put(bin);
-        value.put("spectrum",array);listener.accept(value);
-    });}
+    private void emitSpectrum(int[] bins){
+        String token=sourceId;
+        io.github.huleixin.tingyu.cast.CastAvEncoder cast=castEncoder;
+        String key=io.github.huleixin.tingyu.RearNativeTrack.songKey();
+        main.post(()->{
+            if(!spectrum.enabled||sourceId.isEmpty()||!sourceId.equals(token))return;
+            if(cast!=null&&cast==castEncoder&&!key.isEmpty()&&key.equals(io.github.huleixin.tingyu.RearNativeTrack.songKey()))
+                io.github.huleixin.tingyu.cast.TvStageRenderer.publishNativeSpectrum(bins,key);
+            // Keep the existing WebView spectrum subscription independent of the TV.
+            if(!analysisRequested||listener==null)return;
+            JSObject value=snapshot("spectrum",false);
+            JSArray array=new JSArray();
+            for(int bin:bins)array.put(bin);
+            value.put("spectrum",array);
+            listener.accept(value);
+        });
+    }
     private NativeListeningTracker.TrackMeta currentListeningMeta(MediaItem item){
         String key=item!=null&&item.mediaId!=null&&!item.mediaId.isEmpty()?item.mediaId:songKey;
         if(key==null||key.isEmpty())return null;
@@ -2585,7 +3124,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         listeningTracker.clearAll();
     }
 
-    private void release(){released=true;desiredPaused=true;retryGeneration++;failure=null;networkRetries=0;urlRefreshRetries=0;urlRefreshInFlight=false;cancelBufferingWatchdog();
+    private void release(){if(castEncoder!=null){castEncoder.fail("player_released");endCastPcm();}released=true;desiredPaused=true;retryGeneration++;failure=null;networkRetries=0;urlRefreshRetries=0;urlRefreshInFlight=false;cancelBufferingWatchdog();
             if(networkCallbackRegistered){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}}
             if(audioManager!=null){
                 try{audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);}catch(RuntimeException ignored){}

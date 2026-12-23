@@ -1,12 +1,14 @@
 import * as stageDefaults from '../../../types';
 import type {ComponentProps} from 'react';
 import type VisPlayground from '../../visualizer/VisPlayground';
-import type {RearVisualConfig} from '../../../services/rearStageAppearance';
+import {configuredRearMachiScene,mergeRearMachiEditorPatch,type RearVisualConfig} from '../../../services/rearStageAppearance';
 import {useRearStageAppearanceStore} from '../../../stores/useRearStageAppearanceStore';
 import type {Theme,VisualizerMode} from '../../../types';
 import {DEFAULT_NEBBIA_TUNING} from '../../visualizer/nebbia/types';
-import {DEFAULT_MACHI_TUNING} from '../../visualizer/machi/types';
+import {DEFAULT_MACHI_TUNING,type MachiTuning} from '../../visualizer/machi/types';
+import {normalizeMachiTuning} from '../../visualizer/machi/machiTuning';
 import {DEFAULT_METAPHOR_TUNING} from '../../visualizer/metaphor/types';
+import {DEFAULT_TUNE_TUNING,normalizeTuneTuning,type TuneTuning} from '../../visualizer/tune/types';
 
 // src/components/modal/settings/rearStageEditorProps.ts
 // Adapt the existing controlled editor; never call a front-store action from this scope.
@@ -36,6 +38,49 @@ export function rearStageEditorProps(visual:RearVisualConfig,onClose:()=>void):C
         result[`on${name}TuningChange`]=(value:object)=>patch({visualizerTunings:{...current().visualizerTunings,[mode]:{...defaults[`DEFAULT_${mode.toUpperCase()}_TUNING`],...current().visualizerTunings?.[mode],...value}}});
         result[`onReset${name}Tuning`]=()=>{const next={...current().visualizerTunings};delete next[mode];patch({visualizerTunings:next});};
     }
+    // Camera commits from the phone's rear editor belong only to the active independent profile.
+    // A late callback after returning to follow mode must never dereference or alter the previous profile.
+    const initialMachi=normalizeMachiTuning(visual.visualizerTunings?.machi);
+    const epoch=useRearStageAppearanceStore.getState().profileEpoch;
+    const activeMachiProfile=()=>{
+        const state=useRearStageAppearanceStore.getState();
+        return state.mode==='independent'&&state.profile&&!state.profileSwitchPending&&state.profileEpoch===epoch ? state.profile : null;
+    };
+    result.machiTuning=visual.visualizerTunings?.machi??DEFAULT_MACHI_TUNING;
+    result.machiRearScene=configuredRearMachiScene(initialMachi,useRearStageAppearanceStore.getState().frontSeed);
+    result.onMachiRearPreview=(value?:Partial<MachiTuning>)=>{
+        const profile=activeMachiProfile();if(!profile)return;
+        useRearStageAppearanceStore.setState({machiPreview:value?mergeRearMachiEditorPatch(initialMachi,profile.visual.visualizerTunings?.machi,value):undefined});
+    };
+    result.onMachiTuningChange=(value:Partial<MachiTuning>)=>{
+        const profile=activeMachiProfile();if(!profile)return;
+        const bundle=profile.visual.visualizerTunings;
+        const machi=mergeRearMachiEditorPatch(initialMachi,bundle?.machi,value);
+        if(JSON.stringify(normalizeMachiTuning(bundle?.machi))!==JSON.stringify(machi))patch({visualizerTunings:{...bundle,machi}});
+        useRearStageAppearanceStore.setState({machiPreview:undefined});
+    };
+    result.onResetMachiTuning=()=>{
+        const profile=activeMachiProfile();if(!profile)return;
+        const {machi:_old,...rest}=profile.visual.visualizerTunings??{};
+        patch({visualizerTunings:rest});
+        useRearStageAppearanceStore.setState({machiPreview:undefined});
+    };
+    result.onMachiRearRecalibrate=()=>{
+        const profile=activeMachiProfile();if(!profile)return;
+        // One bounded request via the existing phone-to-rear configuration channel; no offset is stored.
+        const state=useRearStageAppearanceStore.getState();
+        if(profile.visual.visualizerMode!=='machi'||!normalizeMachiTuning(profile.visual.visualizerTunings?.machi).parallaxEnabled)return;
+        useRearStageAppearanceStore.setState({machiCalibrationRequest:Math.max(Date.now(),(state.machiCalibrationRequest??0)+1)});
+    };
+    result.tuneTuning=visual.visualizerTunings?.tune??DEFAULT_TUNE_TUNING;
+    const updateTune=(value:Partial<TuneTuning>,reset=false)=>{
+        const {mode,profile}=useRearStageAppearanceStore.getState();
+        if(mode!=='independent'||!profile)return;
+        const bundle=profile.visual.visualizerTunings;
+        patch({visualizerTunings:{...bundle,tune:reset?DEFAULT_TUNE_TUNING:normalizeTuneTuning({...bundle?.tune,...value})}});
+    };
+    result.onTuneTuningChange=updateTune;
+    result.onResetTuneTuning=()=>updateTune({},true);
     result.backgroundActions={onModeChange:(mode:NonNullable<RearVisualConfig['background']>['mode'])=>background({mode}),
         common:Object.fromEntries(Object.entries({CoverColor:'useCoverColorBg',Opacity:'opacity',DisableGeometric:'disableGeometricBackground',DisableVignette:'disableVignette'}).map(([handler,key])=>[`on${handler}Change`,(value:unknown)=>background({common:{...current().background?.common,[key]:value}})])),
         ...Object.fromEntries(['monet','nomand','latent','sora'].map(key=>[key,{onTuningChange:(value:object)=>{const b=current().background as any;background({[key]:{tuning:{...backgroundDefaults[key],...b?.[key]?.tuning,...value}}});},onResetTuning:()=>background({[key]:undefined})}])),

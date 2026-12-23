@@ -29,17 +29,17 @@ private val ChoiceShape = RoundedCornerShape(12.dp)
 // All rows share the height of the tallest label at this width and font scale.
 // Never feed previews, lazy lists or subcomposed controls into this text grid.
 @Composable
-internal fun PreferenceChoiceGrid(columns: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun PreferenceChoiceGrid(columns: Int, modifier: Modifier = Modifier, fixedColumns: Boolean = false, minimumHeightDp: Int = 44, content: @Composable () -> Unit) {
     Layout(content, modifier.selectableGroup()) { items, constraints ->
         if (items.isEmpty()) return@Layout layout(constraints.minWidth, constraints.minHeight) {}
-        val count = columns.coerceIn(1, items.size)
+        val count = if (fixedColumns) columns.coerceAtLeast(1) else columns.coerceIn(1, items.size)
         val rows = (items.size + count - 1) / count
         val gap = 9.dp.roundToPx()
         val width = if (constraints.hasBoundedWidth) constraints.maxWidth else
             maxOf(constraints.minWidth, items.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) } * count + gap * (count - 1))
         val available = (width - gap * (count - 1)).coerceAtLeast(0)
         val cellWidth = available / count
-        val height = maxOf(44.dp.roundToPx(), items.maxOf { it.minIntrinsicHeight(cellWidth) })
+        val height = maxOf(minimumHeightDp.dp.roundToPx(), items.maxOf { it.minIntrinsicHeight(cellWidth) })
         val bounds = Constraints.fixed(cellWidth, height)
         val children = items.map { it.measure(bounds) }
         layout(width, (height * rows + gap * (rows - 1)).coerceIn(constraints.minHeight, constraints.maxHeight)) {
@@ -54,14 +54,15 @@ internal fun PreferenceChoiceGrid(columns: Int, modifier: Modifier = Modifier, c
 @Composable
 internal fun PreferenceChoiceCard(
     theme: TyPanelTheme, selected: Boolean, enabled: Boolean,
-    modifier: Modifier = Modifier, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+    modifier: Modifier = Modifier, onClick: () -> Unit, stageGrid: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) {
-    val ink = if (selected) theme.accent else theme.text
+    val palette = LocalInterfacePalette.current
+    val ink = if (selected) (if(stageGrid) palette.choiceInk else theme.accent) else theme.text
     Column(
         modifier.alpha(if (enabled) 1f else .78f)
             .clip(ChoiceShape)
-            .background(if (selected) theme.accent.copy(alpha = .12f) else theme.surface)
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) theme.accent else theme.line, ChoiceShape)
+            .background(if (selected) (if(stageGrid) palette.choiceSurface else theme.accent.copy(alpha = .12f)) else theme.surface)
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) ink else if(stageGrid) palette.controlStroke else theme.line, ChoiceShape)
             .selectable(selected, enabled, Role.RadioButton, onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -80,9 +81,9 @@ internal fun SettingsChoiceOption(
 ) {
     val selected = control.detail == "✓"
     PreferenceChoiceCard(theme, selected, !control.disabled,
-        modifier.semantics(mergeDescendants = true) { contentDescription = control.title },
+        modifier.semantics(mergeDescendants = true) { contentDescription = control.title }, stageGrid = layout.style.tone == "stage-grid-choice",
         onClick = { action(TySettingEvent.action(control.action), "", 0.0) }) {
-        val labelTheme = if (selected) theme.copy(text = theme.accent) else theme
+        val labelTheme = if (selected) theme.copy(text = if(layout.style.tone == "stage-grid-choice") LocalInterfacePalette.current.choiceInk else theme.accent) else theme
         if (layout.children.isEmpty()) Text(control.title)
         layout.children.forEach { content ->
             // Keep the declared label, icon and any existing help text. Sibling lines

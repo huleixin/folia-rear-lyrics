@@ -1,5 +1,6 @@
 package io.github.huleixin.tingyu.chrome
 
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -9,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -18,8 +19,12 @@ import io.github.huleixin.tingyu.minimal.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -29,7 +34,21 @@ import java.io.File
 @Config(sdk=[34],qualifiers="w393dp-h852dp-160dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerOverlayThemeTest {
-    @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
+    private val compose = createAndroidComposeRule<ComponentActivity>()
+
+    // The empty Compose activity is registered by ui-test-manifest only for Debug.
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
+        override fun before() {
+            val app = RuntimeEnvironment.getApplication()
+            Shadows.shadowOf(app.packageManager).addOrUpdateActivity(ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = app.packageName
+                applicationInfo = app.applicationInfo
+                exported = true
+                enabled = true
+            })
+        }
+    }).around(compose)
     private var palette by mutableStateOf(InterfacePalette(true,"classic"))
     private val backdrop=Color(0xFFB4C4D3)
     private val events=mutableListOf<String>()
@@ -40,7 +59,8 @@ class PlayerOverlayThemeTest {
     }
     private val transport=BridgeMinimalCommands(MinimalCommandSender { _,_->true }) {true}
     private val tools=MinimalTools(
-        quality=MinimalQualityState(current="lossless",currentLabel="无损"),
+        quality=MinimalQualityState(current="lossless",currentLabel="无损",
+            options = listOf(MinimalQualityOption("high", "高品质"), MinimalQualityOption("lossless", "无损"))),
         effects=MinimalEffectsState(enabled=true),
         lyrics=MinimalLyricsState(title="冬眠",artist="司南",sources=listOf("online" to "平台歌词"),selected="online"),
         lx=MinimalLxState(scripts=listOf(MinimalLxScript("sample","示例音源","v1",true,listOf("网易" to "标准 / 无损")))),
@@ -52,7 +72,7 @@ class PlayerOverlayThemeTest {
             }
         }
     }
-    private fun verifyAllPalettes(name:String,menu:Boolean=false,check:()->Unit={}) {
+    private fun verifyAllPalettes(name:String,playerMaterial:Boolean=false,check:()->Unit={}) {
         for(style in listOf("classic","glacier","classic"))for(light in listOf(true,false)) {
             compose.runOnIdle {palette=InterfacePalette(light,style)}
             compose.waitForIdle();check()
@@ -60,7 +80,10 @@ class PlayerOverlayThemeTest {
                 val view=compose.activity.window.decorView
                 Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888).also {view.draw(Canvas(it))}
             }
-            val expected=(if(menu)palette.menuSurface.copy(alpha=.97f).compositeOver(backdrop) else palette.panelSurface).toArgb()
+            // Player chrome uses a solid, theme-tinted sheet. Existing tool sheets use the
+            // untinted sheet token. Check the rendered pixels over a contrasting background.
+            val base=palette.sheet.copy(alpha=1f)
+            val expected=(if(playerMaterial) lerp(base,palette.backgrounds.first().copy(alpha=1f),.32f) else base).toArgb()
             val pixels=IntArray(bitmap.width*bitmap.height)
             bitmap.getPixels(pixels,0,bitmap.width,0,0,bitmap.width,bitmap.height)
             fun matches(pixel:Int)=listOf(0,8,16).all{shift->kotlin.math.abs(((pixel shr shift) and 255)-((expected shr shift) and 255))<=1}
@@ -73,11 +96,54 @@ class PlayerOverlayThemeTest {
     @Test fun qualityUsesGlobalThemeAndKeepsActions() {
         mount {MinimalQualitySheet(tools,palette.light,actions,{}, {})}
         verifyAllPalettes("quality") {
-            compose.onNodeWithText("音质",substring=false).assertIsDisplayed()
+            compose.onNodeWithText("音质与音源",substring=false).assertIsDisplayed()
             compose.onNodeWithText("洛雪自定义音源").assertDoesNotExist()
             compose.onNodeWithText("高品质").performClick()
             assertEquals("qualityPickId",events.last())
         }
+    }
+    @Test fun qualitySourceTabSeparatesPlatformsAndChannelsAndConfirmsSelection() {
+        val sentText = mutableListOf<Pair<String, String>>()
+        val spyActions = object : MinimalToolActions {
+            override val available = true
+            override fun send(action: String, value: Double) = true
+            override fun sendText(action: String, text: String): Boolean {
+                sentText += action to text
+                return true
+            }
+        }
+        val richTools = tools.copy(
+            quality = MinimalQualityState(
+                current = "lossless",
+                currentLabel = "无损",
+                source = "网易云",
+                sourceKindLabel = "音乐平台",
+                actualQualityLabel = "FLAC · 16bit/44.1kHz",
+                songTitle = "断点",
+                artist = "张敬轩",
+                canSwitchSources = true,
+                sourceMode = "auto",
+                activeChoiceKey = "auto",
+                activeChoiceLabel = "自动选择",
+                platforms = listOf(
+                    MinimalSourcePlatform(key = "official:netease", id = "netease", label = "网易云音乐", subtitle = "已登录", badge = "当前播放", isOriginal = true, active = true),
+                    MinimalSourcePlatform(key = "official:qq", id = "qq", label = "QQ音乐", subtitle = "已登录"),
+                ),
+                channels = listOf(
+                    MinimalSourceChannel(key = "script:s1", id = "s1", label = "自定义渠道A", subtitle = "v1.0 · 支持：网易云 / QQ", badge = "可用"),
+                ),
+            ),
+        )
+        mount { MinimalQualitySheet(richTools, palette.light, spyActions, {}, {}) }
+        compose.onNodeWithText("音源切换").performClick()
+        compose.onNodeWithText("音乐平台").assertIsDisplayed()
+        compose.onNodeWithText("解析渠道").assertIsDisplayed()
+        compose.onAllNodesWithText("自动选择").onLast().assertIsDisplayed()
+        compose.onNodeWithText("洛雪自定义音源").assertDoesNotExist()
+        compose.onNodeWithText("QQ音乐").performScrollTo().performClick()
+        assertTrue(sentText.isEmpty())
+        compose.onNodeWithText("确认切换").performClick()
+        assertEquals(listOf("sourceSwitchPick" to "official:qq"), sentText)
     }
     @Test fun effectsUsesGlobalTheme() {
         mount {MinimalEffectsSheet(tools,palette.light,actions,{})}
@@ -140,7 +206,7 @@ class PlayerOverlayThemeTest {
         compose.waitForIdle()
         // 1. 首页：无「云端豆包 AI」技术标签，其余四模块默认收起
         compose.onNodeWithText("听屿音效已开启").assertIsDisplayed()
-        compose.onNodeWithText("官方 Pro 声境").assertIsDisplayed()
+        compose.onNodeWithText("官方声境").assertIsDisplayed()
         compose.onNodeWithText("我的音效配方（1）").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("AI 调音师").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("云端豆包 AI").assertDoesNotExist()
@@ -190,19 +256,19 @@ class PlayerOverlayThemeTest {
     }
     @Test fun playerStyleEntryUsesGlobalThemeAndKeepsOneSelectionWorkflow() {
         mount { MoreMenuPanel("无损",false){events+=it.toString()} }
-        verifyAllPalettes("style-entry",menu=true) {
+        verifyAllPalettes("style-entry",playerMaterial=true) {
             compose.onNodeWithText("播放器风格").performClick(); assertEquals("-1", events.last())
         }
     }
     @Test fun queueUsesGlobalThemeAndKeepsTrack() {
         val queue=MinimalQueue(version=1,currentIndex=0,currentKey="song",mode="all",total=1,
             items=listOf(MinimalQueueItem("song#1","song","冬眠","司南")))
-        mount {MinimalQueueSheet(queue,palette.light,"all",{}, {true},{true},{_,_->true},{true})}
-        verifyAllPalettes("queue") {compose.onNodeWithText("冬眠").assertIsDisplayed()}
+        mount {MinimalQueueSheet(queue,palette.light,"all",{}, {true},{true},{true},{_,_->true},{true})}
+        verifyAllPalettes("queue",playerMaterial=true) {compose.onNodeWithText("冬眠").assertIsDisplayed()}
     }
     @Test fun moreMenuUsesGlobalThemeAndKeepsActions() {
         mount {MoreMenuPanel("无损",false){events+=it.toString()}}
-        verifyAllPalettes("menu",menu=true) {
+        verifyAllPalettes("menu",playerMaterial=true) {
             compose.onNodeWithText("音质选择").performClick();assertEquals("0",events.last())
         }
     }

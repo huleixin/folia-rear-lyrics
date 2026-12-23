@@ -1,6 +1,7 @@
 import { getFromCache, removeFromCache, saveToCache } from './db';
 import { isBlob } from '../utils/blobGuards';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { isCapacitorAndroid } from '../platform/runtime';
 
 /**
  * The ceiling the desktop cache is pruned back to after each write, in bytes.
@@ -37,6 +38,7 @@ const toBlob = (entry: ElectronAudioCacheEntry): Blob | null => {
 };
 
 export async function getCachedAudioBlob(cacheKey: string): Promise<Blob | null> {
+  if (isCapacitorAndroid()) return null;
   if (isElectronAudioCacheAvailable()) {
     const electronEntry = await window.electron!.getAudioCache(cacheKey);
     const electronBlob = toBlob(electronEntry);
@@ -67,6 +69,7 @@ export async function getCachedAudioBlob(cacheKey: string): Promise<Blob | null>
 }
 
 export async function hasCachedAudio(cacheKey: string): Promise<boolean> {
+  if (isCapacitorAndroid()) return false;
   if (isElectronAudioCacheAvailable()) {
     const existsInElectronCache = await window.electron!.hasAudioCache(cacheKey);
     if (existsInElectronCache) {
@@ -101,6 +104,8 @@ export async function saveAudioBlob(cacheKey: string, blob: Blob): Promise<void>
   if (!isBlob(blob)) {
     throw new TypeError('Audio cache only accepts Blob values');
   }
+  // Android's only durable audio cache is the native encrypted store.
+  if (isCapacitorAndroid()) return;
   if (isElectronAudioCacheAvailable()) {
     const buffer = await blob.arrayBuffer();
     await window.electron!.saveAudioCache(cacheKey, buffer, blob.type || 'audio/mpeg', cacheLimitBytes());

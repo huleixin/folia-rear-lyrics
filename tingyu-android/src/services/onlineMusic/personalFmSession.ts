@@ -408,9 +408,8 @@ async function runReplenishRound(
   binding: PersonalFmSessionBinding,
   generation: number,
   targetCount: number,
-  forceBypassBackoff: boolean
 ): Promise<SongResult[]> {
-  if (!forceBypassBackoff && Date.now() < activeSession.backoffUntil) {
+  if (activeSession.generation !== generation || Date.now() < activeSession.backoffUntil) {
     return [];
   }
 
@@ -446,12 +445,18 @@ async function runReplenishRound(
         if (!isStillValid()) return [];
       }
 
-      const rawBatch = await fetchBatch(binding.providerId, requestOptions);
+      let rawBatch: SongResult[];
+      try {
+        rawBatch = await fetchBatch(binding.providerId, requestOptions);
+      } catch (error) {
+        if (collected.length === 0) throw error;
+        break;
+      }
       if (!isStillValid()) return [];
       batches += 1;
 
       const tagged = tagFmSongsWithSession(rawBatch || [], binding.providerId, scopedOptions);
-      const liveQueueKeys = new Set(readLiveSnapshot(ctx).playQueue.map(getPlaybackSongKey));
+      const liveQueueKeys = new Set([...readLiveSnapshot(ctx).playQueue, ...collected].map(getPlaybackSongKey));
       let addedThisBatch = 0;
 
       for (const song of tagged) {
@@ -459,7 +464,7 @@ async function runReplenishRound(
         if (!key || liveQueueKeys.has(key) || activeSession.seenKeys.has(key)) {
           continue;
         }
-        activeSession.seenKeys.add(key);
+        liveQueueKeys.add(key);
         collected.push(song);
         addedThisBatch += 1;
       }
@@ -496,6 +501,7 @@ async function runReplenishRound(
       FM_KEEP_HISTORY_COUNT,
       FM_QUEUE_MAX_LENGTH
     );
+    for (const song of deduped) activeSession.seenKeys.add(getPlaybackSongKey(song));
     ctx.setPlayQueue(merged);
     return deduped;
   } catch (error) {
@@ -550,7 +556,7 @@ export function checkAndSchedulePersonalFmReplenish(ctx: PlaybackFmContext): Pro
   }
 
   const profile = getPersonalFmProviderProfile(binding.providerId);
-  const task = runReplenishRound(ctx, binding, generation, profile.replenishTargetCount, false)
+  const task = runReplenishRound(ctx, binding, generation, profile.replenishTargetCount)
     .catch(error => {
       console.warn('[PersonalFmSession] Background replenish failed:', error);
       return [] as SongResult[];
@@ -580,13 +586,10 @@ export async function ensurePersonalFmNextTracks(
   if (!binding) return [];
 
   const generation = syncSessionForPlayback(binding, live.playQueue);
-  if (activeSession.inFlight) {
-    const appended = await activeSession.inFlight;
-    if (appended.length > 0) return appended;
-  }
+  if (activeSession.inFlight) return activeSession.inFlight;
 
   const profile = getPersonalFmProviderProfile(binding.providerId);
-  const task = runReplenishRound(ctx, binding, generation, profile.replenishTargetCount, true)
+  const task = runReplenishRound(ctx, binding, generation, profile.replenishTargetCount)
     .finally(() => {
       if (activeSession.generation === generation && activeSession.inFlight === task) {
         activeSession.inFlight = null;

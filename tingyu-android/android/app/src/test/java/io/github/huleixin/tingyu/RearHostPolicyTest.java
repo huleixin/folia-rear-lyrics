@@ -69,6 +69,11 @@ public class RearHostPolicyTest {
         assertFalse(RearHostPolicy.render(true,false,true,true,-1,RearHostPolicy.STATE_ON));
     }
     @Test public void cameraAodAndPanelOffNeverRenderInTheRearCentre(){
+        assertTrue(RearDisplayPolicy.visibleDoze(true,true,true,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(false,true,true,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(true,true,false,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(true,false,true,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(true,true,true,4));
         for(int state:new int[]{0,1,3,4})assertFalse(RearHostPolicy.render(true,false,true,true,1,state));
         assertFalse(RearHostPolicy.render(true,true,true,true,1,RearHostPolicy.STATE_ON));
     }
@@ -128,6 +133,11 @@ public class RearHostPolicyTest {
         assertTrue(RearDisplayPolicy.closeCallback(2,2,true));
     }
     @Test public void aodAndOffSuspendTheIndependentWindowWithoutChangingPlaybackIntent(){
+        assertTrue(RearDisplayPolicy.visibleDoze(true,true,true,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(false,true,true,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(true,true,false,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(true,false,true,3));
+        assertFalse(RearDisplayPolicy.visibleDoze(true,true,true,4));
         for(int state:new int[]{0,1,3,4})assertFalse(RearDisplayPolicy.render(true,true,false,false,state));
         assertTrue(RearDisplayPolicy.render(true,true,false,false,2));
         assertFalse(RearDisplayPolicy.render(true,true,true,false,2));

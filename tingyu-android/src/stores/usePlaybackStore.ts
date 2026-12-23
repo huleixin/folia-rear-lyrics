@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import type React from 'react';
-import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type PlaybackContext, type ReplayGainMode, type SongResult } from '../types';
+import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type PlaybackContext, type ReplayGainInfo, type ReplayGainMode, type SongResult } from '../types';
 import type { PlaybackRoute } from '../types/hifi';
 import { createCoverUrlResolver } from '../components/app/playback/createCoverUrlResolver';
 import { describeLyricsShape, noteLyricsDiagnostic } from '../utils/lyricsDiagnostics';
 import { shufflePlayback } from '../services/shufflePlayback';
+import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
 /** The now-playing picture, frozen for as long as a transition is running. */
 export interface TransitionDisplay {
@@ -52,6 +53,7 @@ type PlaybackStoreState = {
     isFmMode: boolean;
     playbackRoute: PlaybackRoute;
     replayGainMode: ReplayGainMode;
+    resolvedReplayGain: { songKey: string; info?: ReplayGainInfo } | null;
     lyricTimelineOffsetMs: number;
     /**
      * The picture frozen on the outgoing track for the length of a blend.
@@ -77,6 +79,7 @@ type PlaybackStoreState = {
     setIsFmMode: SetState<boolean>;
     setPlaybackRoute: SetState<PlaybackRoute>;
     setReplayGainMode: SetState<ReplayGainMode>;
+    setResolvedReplayGain: (resolved: { songKey: string; info?: ReplayGainInfo } | null) => void;
     setLyricTimelineOffsetMs: SetState<number>;
     setTransitionDisplay: SetState<TransitionDisplay | null>;
 };
@@ -107,13 +110,16 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     isFmMode: false,
     playbackRoute: 'web',
     replayGainMode: readStoredReplayGainMode(),
+    resolvedReplayGain: null,
     lyricTimelineOffsetMs: 0,
     transitionDisplay: null,
 
     setCurrentSong: (next) => {
         const song = resolve(next, get().currentSong);
         shufflePlayback.observe(get().playQueue, song);
-        set({ currentSong: song });
+        const previous = get().currentSong;
+        const changed = (previous ? getPlaybackSongKey(previous) : '') !== (song ? getPlaybackSongKey(song) : '');
+        set({ currentSong: song, ...(changed ? { cachedCoverUrl: null } : {}) });
     },
     setAudioSrc: (next) => {
         const audioSrc = resolve(next, get().audioSrc);
@@ -150,6 +156,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     },
     setPlaybackRoute: (next) => set({ playbackRoute: resolve(next, get().playbackRoute) }),
     setReplayGainMode: (next) => set({ replayGainMode: resolve(next, get().replayGainMode) }),
+    setResolvedReplayGain: (resolved) => set({ resolvedReplayGain: resolved }),
     setLyricTimelineOffsetMs: (next) => set({ lyricTimelineOffsetMs: resolve(next, get().lyricTimelineOffsetMs) }),
     setTransitionDisplay: (next) => set({ transitionDisplay: resolve(next, get().transitionDisplay) }),
 }));
@@ -175,6 +182,20 @@ export const setPlaybackRoute: SetState<PlaybackRoute> = (next) => usePlaybackSt
 export const setReplayGainMode: SetState<ReplayGainMode> = (next) => usePlaybackStore.getState().setReplayGainMode(next);
 export const setLyricTimelineOffsetMs: SetState<number> = (next) => usePlaybackStore.getState().setLyricTimelineOffsetMs(next);
 export const setTransitionDisplay: SetState<TransitionDisplay | null> = (next) => usePlaybackStore.getState().setTransitionDisplay(next);
+
+// Media3 already crossed the boundary. Publish one coherent picture; an old JS blend/cached
+// image must not remain attached to the new native track until a decoder/cache request completes.
+export const adoptNativeTrackDisplay = (song: SongResult): void => {
+    shufflePlayback.observe(usePlaybackStore.getState().playQueue, song);
+    usePlaybackStore.setState({
+        currentSong: song,
+        cachedCoverUrl: null,
+        activeLocalLyricsSource: null,
+        currentLineIndex: -1,
+        lyrics: null,
+        transitionDisplay: null,
+    });
+};
 
 // ---- derived: the cover, and the display layer ----
 

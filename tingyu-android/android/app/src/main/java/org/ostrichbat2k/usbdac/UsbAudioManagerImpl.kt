@@ -287,11 +287,23 @@ class UsbAudioManagerImpl(
             },
             getControlState = { _controlState.value },
             publishControlState = { _controlState.value = it },
+            volumeWritable = { usbSettings.enabled && playbackRoute.value is PlaybackRoute.Direct },
             log = diagnosticLogger::log,
         )
+    fun adjustHardwareVolume(direction: Int, source: String) {
+        if (!usbSettings.hardwareVolumeEnabled || playbackRoute.value !is PlaybackRoute.Direct) return
+        val (min, max) = controlState.value?.volumeRange ?: return
+        val step = ((max - min) * usbSettings.volumeStepPercent / 100).coerceAtLeast(1)
+        controlWriter.adjustVolume(step * direction.coerceIn(-1, 1), source)
+    }
+
     override fun setMuted(muted: Boolean) = controlWriter.setMuted(muted)
     override fun setVolume(valueDb: Int) {
-        if (usbSettings.hardwareVolumeEnabled) controlWriter.setVolume(valueDb)
+        setHardwareVolume(valueDb, "app_settings")
+    }
+
+    fun setHardwareVolume(valueDb: Int, source: String) {
+        if (usbSettings.hardwareVolumeEnabled && playbackRoute.value is PlaybackRoute.Direct) controlWriter.setVolume(valueDb, source)
     }
     override fun setMixerGain(inputChannel: Int, outputChannel: Int, valueDb: Int) =
         controlWriter.setMixerGain(inputChannel, outputChannel, valueDb)
@@ -326,18 +338,27 @@ class UsbAudioManagerImpl(
     override fun submitAbxGuess(guessedBitPerfect: Boolean): Boolean? = abxTester.submitGuess(guessedBitPerfect)
 
     /** Called by [UsbAudioOutput] once it's actually claimed and streaming -- see [releaseClaim]. */
-    override fun notifyStreamingStarted() = claimController.notifyStreamingStarted()
+    override fun notifyStreamingStarted() {
+        failedStreamDevice = null
+        claimController.notifyStreamingStarted()
+    }
 
     /** The inverse of [notifyStreamingStarted] -- call before, not after, releasing anything. */
     override fun notifyStreamingStopped() = claimController.notifyStreamingStopped()
 
     /** See [UsbAudioManager.notifyStreamFatalError]'s own doc comment. */
     override fun notifyStreamFatalError() {
+        activeSession?.let(::notifyStreamFatalError)
+    }
+
+    @Synchronized
+    override fun notifyStreamFatalError(session: UsbAudioSession) {
+        if (activeSession !== session) return
+        failedStreamDevice = session.device.deviceName
         diagnosticLogger.log("Streaming thread reported a fatal error -- deactivating session")
         deactivateDac()
     }
 
-    @Volatile private var directPlaybackActiveState = false
     @Volatile private var transientBufferingPause = false
     @Volatile private var pauseCallerSource = "unknown"
     @Volatile private var sinkInputSampleRateHz = 0
@@ -384,23 +405,15 @@ class UsbAudioManagerImpl(
     override fun setDirectPlaybackActive(active: Boolean) {
         synchronized(directPlaybackTrackLock) {
             try {
-                if (directPlaybackActiveState == active && (!active || directPlaybackTrack != null)) {
-                    return
-                }
-                directPlaybackTrack?.let {
-                    it.pause()
-                    it.release()
-                }
+                val previous = directPlaybackTrack
+                if (active && previous?.playState == AudioTrack.PLAYSTATE_PLAYING) return
                 directPlaybackTrack = null
-                if (active) {
-                    directPlaybackTrack = buildSilentDirectPlaybackTrack().also { it.play() }
-                }
-                directPlaybackActiveState = active
+                previous?.release()
+                if (!active) return
+                directPlaybackTrack = buildSilentDirectPlaybackTrack()
+                L.i("USB framework playback registered: session=${directPlaybackTrack?.audioSessionId}")
             } catch (e: RuntimeException) {
-                // Best-effort: this track exists only so Android's media-button routing sees an
-                // actually-playing AudioTrack (see this method's own doc comment) -- a failure
-                // building or toggling it must never take down the real DAC stream over it.
-                L.w("UsbAudioManagerImpl: failed to update the silent direct-playback track: ${e.message}")
+                L.w("USB framework playback registration failed: ${e.message}")
             }
         }
     }
@@ -430,10 +443,18 @@ class UsbAudioManagerImpl(
                 .setBufferSizeInBytes(frameCount * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-        track.write(ShortArray(frameCount), 0, frameCount)
-        track.setVolume(0f)
-        track.setLoopPoints(0, frameCount, -1)
-        return track
+        try {
+            // Silence is in the samples. Setting client volume to zero makes Android
+            // exclude this player from its active playback configurations.
+            check(track.write(ShortArray(frameCount), 0, frameCount) == frameCount)
+            check(track.setLoopPoints(0, frameCount, -1) == AudioTrack.SUCCESS)
+            track.play()
+            check(track.playState == AudioTrack.PLAYSTATE_PLAYING)
+            return track
+        } catch (failure: RuntimeException) {
+            track.release()
+            throw failure
+        }
     }
 
     override fun beginClaimAttempt() = claimController.beginClaimAttempt()
@@ -688,6 +709,9 @@ class UsbAudioManagerImpl(
      * own retry/replug, exactly as [ensureActivated]'s "once per attachment" doc comment already
      * claimed it would.
      */
+    private val activationWorkerLock = Any()
+
+    @Synchronized
     private fun runActivation(device: UsbDevice) {
         val activating = SessionState.Activating(device)
         // Only from Idle: two callers (the player thread's resolveActiveSink/triggerActivation
@@ -705,7 +729,9 @@ class UsbAudioManagerImpl(
         activationThread =
             Thread {
                     try {
-                        activateDac(device, activating)
+                        synchronized(activationWorkerLock) {
+                            if (sessionStateRef.get() === activating) activateDac(device, activating)
+                        }
                     } finally {
                         settleActivation(activating)
                         deferred.complete(Unit)
@@ -754,6 +780,22 @@ class UsbAudioManagerImpl(
     // but a device that's just sitting there, already tried and failed (or already activated),
     // doesn't retry on every single track's resolveActiveSink() call.
     private var activationAttemptedFor: String? = null
+    @Volatile private var failedStreamDevice: String? = null
+    private var configuredPlaybackItem: Any? = null
+
+    @Synchronized
+    override fun onPlaybackItemConfigured(itemKey: Any) {
+        if (configuredPlaybackItem == itemKey) return
+        configuredPlaybackItem = itemKey
+        val failed = failedStreamDevice ?: return
+        if (usbSettings.enabled && sessionState == SessionState.Idle &&
+            activationAttemptedFor == failed && deviceDiscovery.devices.value.any {
+                it.device.deviceName == failed && it.hasPermission
+            }) {
+            // Let normal play/configure attempt this device once, without prompting for permission.
+            activationAttemptedFor = null
+        }
+    }
 
     // Only UsbAudioTuning.ACTION_VOLUME_CHANGED -- device attach/detach/permission broadcasts are
     // UsbDeviceDiscovery's own receiver now (see its class doc comment for why this one stayed
@@ -916,6 +958,9 @@ class UsbAudioManagerImpl(
             ensureActivated()
             runBlocking { awaitActivation(8000L) }
         }
+        // Active is published before discovery returns its temporary interface claim to Android.
+        // Do not race that hand-back with the player's first real streaming claim.
+        if (pendingActivationSettled?.isCompleted == false) return null
         // While an ABX test is running, rollAbxTrial() -- called by RoutingAudioSink right
         // before this -- already decided this track's route; substitute that for the user's own
         // bitPerfectMode toggle so the test actually controls what plays, not just what's shown.
@@ -1079,74 +1124,95 @@ class UsbAudioManagerImpl(
      * actually adopts a freshly-activated session into this class's own state machine.
      */
     private fun activateDac(device: UsbDevice, activating: SessionState.Activating) {
-        val result = dacActivator.activate(device)
-        if (result == null) {
-            val label = device.productName ?: device.deviceName
-            val msg = "USB DAC（$label）独占初始化或 UAC 描述符识别失败"
+        io.github.huleixin.tingyu.playback.usb.UsbExclusiveDiagnostics.observe(device) { attempt ->
+            attempt.event("usb-permission-state", "permission", "observed", fields = mapOf("granted" to usbManager.hasPermission(device)))
+            attempt.stage = "connection"
+            val result = try { dacActivator.activate(device) } catch (error: Exception) {
+                attempt.event("usb-exclusive-init", attempt.stage, "failed", "${error.javaClass.simpleName}: ${error.message}")
+                null
+            }
+            if (result == null) {
+                val label = device.productName ?: device.deviceName
+                val code = attempt.failureStage.ifEmpty { "activation_failed" }
+                val msg = "USB DAC（$label）${attempt.failureLabel()}"
+                attempt.event("usb-exclusive-init", code, "failed", attempt.reason.ifEmpty { msg })
+                io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
+                    category = "activation",
+                    level = "ERROR",
+                    message = "DAC activation failed for $label",
+                    fields = mapOf(
+                        "code" to "activation_failed",
+                        "vid" to device.vendorId,
+                        "pid" to device.productId,
+                        "hasPermission" to runCatching { usbManager.hasPermission(device) }.getOrDefault(false),
+                    ),
+                )
+                onActivationOutcome?.invoke(false, code, msg)
+                return@observe
+            }
+            // Marked claimed before the session is published, not after (where the tail below used
+            // to do it): a deactivateDac() landing after publication then sees the claim and hands
+            // the hardware off properly, instead of this marking a closed session claimed afterwards.
+            result.session.diagnosticAttemptId = attempt.id
+            val active = SessionState.Active(result.session, result.format, result.rateHz)
+            val published = synchronized(this) {
+                if (sessionStateRef.get() !== activating) false
+                else {
+                    claimController.markAlreadyClaimed()
+                    sessionStateRef.compareAndSet(activating, active)
+                }
+            }
+            if (!published) {
+                // Deactivated (USB output turned off, a retryActivation, the device detached) while
+                // this activation ran. Publishing the session anyway would bring a deactivated session
+                // back, or leak this one's claimed interfaces when another activation's won (#144).
+                L.w("activateDac: deactivated while activating -- closing the new session")
+                // This session never became current. Leave the current claim controller alone.
+                UsbAudioController.release(result.session)
+                attempt.event("usb-exclusive-init", "detached", "failed", "Session superseded during activation")
+                return@observe
+            }
+            controlWriter.refreshControlState(result.session, result.format, device.productName ?: device.deviceName)
+            diagnosticLogger.log("DAC session ready: ${result.format} at ${result.rateHz} Hz")
             io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
                 category = "activation",
-                level = "ERROR",
-                message = "DAC activation failed for $label",
+                level = "INFO",
+                message = "DAC session active: ${device.productName ?: device.deviceName} ${result.format.bitResolution}-bit/${result.rateHz}Hz",
                 fields = mapOf(
-                    "code" to "activation_failed",
                     "vid" to device.vendorId,
                     "pid" to device.productId,
-                    "hasPermission" to runCatching { usbManager.hasPermission(device) }.getOrDefault(false),
+                    "bitResolution" to result.format.bitResolution,
+                    "rateHz" to result.rateHz,
                 ),
             )
-            onActivationOutcome?.invoke(false, "activation_failed", msg)
-            return
-        }
-        // Marked claimed before the session is published, not after (where the tail below used
-        // to do it): a deactivateDac() landing after publication then sees the claim and hands
-        // the hardware off properly, instead of this marking a closed session claimed afterwards.
-        claimController.markAlreadyClaimed()
-        val active = SessionState.Active(result.session, result.format, result.rateHz)
-        if (!sessionStateRef.compareAndSet(activating, active)) {
-            // Deactivated (USB output turned off, a retryActivation, the device detached) while
-            // this activation ran. Publishing the session anyway would bring a deactivated session
-            // back, or leak this one's claimed interfaces when another activation's won (#144).
-            L.w("activateDac: deactivated while activating -- closing the new session")
-            closeSession(result.session)
-            return
-        }
-        controlWriter.refreshControlState(result.session, result.format, device.productName ?: device.deviceName)
-        diagnosticLogger.log("DAC session ready: ${result.format} at ${result.rateHz} Hz")
-        io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
-            category = "activation",
-            level = "INFO",
-            message = "DAC session active: ${device.productName ?: device.deviceName} ${result.format.bitResolution}-bit/${result.rateHz}Hz",
-            fields = mapOf(
-                "vid" to device.vendorId,
-                "pid" to device.productId,
-                "bitResolution" to result.format.bitResolution,
-                "rateHz" to result.rateHz,
-            ),
-        )
-        onActivationOutcome?.invoke(true, "active", "")
-        logIfImplicitFeedback(result.format)
-        val (quirks, quirkSource) = UsbDeviceQuirks.resolve(device.vendorId, device.productId)
-        if (quirks.isNotEmpty()) {
-            diagnosticLogger.log("Device quirks in effect: ${quirks.joinToString()} ($quirkSource)")
-        }
+            onActivationOutcome?.invoke(true, "active", "")
+            attempt.event("usb-exclusive-init", "ready", "success", fields = mapOf("rateHz" to result.rateHz, "bitDepth" to result.format.bitResolution))
+            logIfImplicitFeedback(result.format)
+            val (quirks, quirkSource) = UsbDeviceQuirks.resolve(device.vendorId, device.productId)
+            if (quirks.isNotEmpty()) {
+                diagnosticLogger.log("Device quirks in effect: ${quirks.joinToString()} ($quirkSource)")
+            }
 
-        // UsbAudioController.activate() (and selectFormat, inside dacActivator) claimed the
-        // interface to do this one-time discovery/setup, but nothing's actually playing yet --
-        // holding onto that claim here would mean Android's own USB-audio HAL (and every other
-        // app) stays locked out of a device the host app has merely *plugged in*, not even
-        // pressed play on. Hand it straight back; requestClaim() re-evicts and re-claims it the
-        // moment real playback actually starts.
-        //
-        // awaitAndroidTakeover=true here, not just the plain release RoutingAudioSink's other
-        // callers use: this runs on activateDac's own background thread (see runActivation),
-        // right after a fresh permission grant -- exactly when some *other* app is most likely to
-        // try to open this device next, well before anything of ours has started streaming to
-        // race it instead. Without this, a track opened by another app inside the ~100-300ms gap
-        // before Android's own UsbAlsaManager catches up to the just-released device silently
-        // succeeds routed to the speaker instead, and Android never revisits that choice for it
-        // -- confirmed, reproduced: opening another app's player right after granting permission,
-        // before ever pressing play in this app at all. (The claim was marked as ours above.)
-        releaseClaim(delayMs = 0, awaitAndroidTakeover = true, deactivateOnTimeout = false)
+            // UsbAudioController.activate() (and selectFormat, inside dacActivator) claimed the
+            // interface to do this one-time discovery/setup, but nothing's actually playing yet --
+            // holding onto that claim here would mean Android's own USB-audio HAL (and every other
+            // app) stays locked out of a device the host app has merely *plugged in*, not even
+            // pressed play on. Hand it straight back; requestClaim() re-evicts and re-claims it the
+            // moment real playback actually starts.
+            //
+            // awaitAndroidTakeover=true here, not just the plain release RoutingAudioSink's other
+            // callers use: this runs on activateDac's own background thread (see runActivation),
+            // right after a fresh permission grant -- exactly when some *other* app is most likely to
+            // try to open this device next, well before anything of ours has started streaming to
+            // race it instead. Without this, a track opened by another app inside the ~100-300ms gap
+            // before Android's own UsbAlsaManager catches up to the just-released device silently
+            // succeeds routed to the speaker instead, and Android never revisits that choice for it
+            // -- confirmed, reproduced: opening another app's player right after granting permission,
+            // before ever pressing play in this app at all. (The claim was marked as ours above.)
+            if (activeSession === result.session) {
+                releaseClaim(delayMs = 0, awaitAndroidTakeover = true, deactivateOnTimeout = false)
+            }
+        }
     }
 
     /**
@@ -1157,7 +1223,7 @@ class UsbAudioManagerImpl(
     override fun setPreferredBitResolution(bitResolution: Int) {
         preferredBitResolution = bitResolution
         diagnosticLogger.log("Preferred format set to ${bitResolution}-bit, re-activating")
-        retryActivation()
+        requestActivation(reconfigure = true)
     }
 
     /**
@@ -1169,6 +1235,7 @@ class UsbAudioManagerImpl(
      * clearing [capabilities] itself right after calling this function -- that workaround is now
      * redundant and removed, since every caller gets the correct behavior from here instead.
      */
+    @Synchronized
     private fun deactivateDac() {
         // Takes the state in one step, so two concurrent calls (a settings change and a fatal
         // stream error) can't both close the same session; the second finds Idle (#144). An
@@ -1197,8 +1264,19 @@ class UsbAudioManagerImpl(
      * scheduler can't interleave (#142) -- then releases the interfaces and the connection.
      */
     private fun closeSession(session: UsbAudioSession?) {
-        claimController.releaseForDeactivation(session)
-        session?.let { UsbAudioController.release(it) }
+        try {
+            session?.retireIsoStream()
+            claimController.releaseForDeactivation(session)
+        } finally {
+            if (session != null) {
+                UsbAudioController.release(session)
+                io.github.huleixin.tingyu.diagnostics.DiagnosticLog.event(
+                    "audio", "info", "usb-exclusive-session-close",
+                    org.json.JSONObject().put("status", "completed")
+                        .put("attemptId", session.diagnosticAttemptId)
+                        .put("vid", session.device.vendorId).put("pid", session.device.productId))
+            }
+        }
     }
 
     /**
@@ -1212,6 +1290,11 @@ class UsbAudioManagerImpl(
      * user-facing paths ([setPreferredBitResolution], [onUsbEnabledChanged]), not just testing.
      */
     override fun retryActivation() {
+        requestActivation(reconfigure = false)
+    }
+
+    @Synchronized
+    private fun requestActivation(reconfigure: Boolean) {
         if (!usbSettings.enabled) {
             L.i("retryActivation: USB DAC output is disabled in settings")
             return
@@ -1226,8 +1309,24 @@ class UsbAudioManagerImpl(
             requestPermission(device.device)
             return
         }
-        L.i("retryActivation: re-activating DAC session for ${device.displayName}")
-        deactivateDac()
+        // An explicit retry while activation is in progress is another signal for the same
+        // device, not a request to cancel and supersede the in-flight attempt.
+        if (sessionStateRef.get() is SessionState.Activating || pendingActivationSettled?.isCompleted == false) {
+            L.i("retryActivation: activation already in progress for ${device.displayName}; coalescing")
+            return
+        }
+        if (!reconfigure && activeSession?.device?.deviceName == device.device.deviceName) return
+        L.i("retryActivation: activating DAC session for ${device.displayName}")
+        // Only replace an established session. A state callback may have started activation
+        // after the check above, so atomically take Active and leave Activating untouched.
+        val current = sessionStateRef.get()
+        if (current is SessionState.Active && sessionStateRef.compareAndSet(current, SessionState.Idle)) {
+            closeSession(current.session)
+            setDirectPlaybackActive(false)
+            updateBlockPlayback()
+            _controlState.value = null
+            _capabilities.value = null
+        }
         runActivation(device.device)
     }
 
@@ -1274,7 +1373,7 @@ class UsbAudioManagerImpl(
         val state = controlState.value ?: return
         val current = state.volume ?: return
         val capped = UsbAudioController.capToMaxPercent(current, state.volumeRange, usbSettings.maxVolumePercent)
-        if (capped != current) controlWriter.setVolume(capped)
+        if (capped != current) controlWriter.setVolume(capped, "safety_cap")
     }
 
     private companion object {

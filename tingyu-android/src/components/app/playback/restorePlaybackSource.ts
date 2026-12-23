@@ -1,6 +1,6 @@
+import { assertOwnedPlaybackScope, type OwnedPlaybackSong } from '../../../services/ownedPlaylistService';
 import i18n from '../../../i18n/config';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import { getCachedCoverUrl, loadCachedOrFetchCover } from '../../../services/coverCache';
 import { getLocalSongs } from '../../../services/db';
 import { ensureLocalSongCoverAsset, getAudioFromLocalSong } from '../../../services/localMusicService';
 import { applyLocalLibraryEntityDisplay, buildUnifiedLocalSong } from '../../../services/playbackAdapters';
@@ -22,7 +22,7 @@ import {
     isSamePlaybackSong,
     replacePlaybackSongInQueue,
 } from '../../../utils/appPlaybackGuards';
-import { getLocalCoverAssetUrl } from '../../../services/localCoverAssetUrl';
+import { loadLocalPlaybackArtwork, resolveLocalPlaybackArtwork } from '../../../services/localAlbumArtworkService';
 import { isPureMusicLyricText } from '../../../utils/lyrics/pureMusic';
 import { migrateLyricDataRenderHints } from '../../../utils/lyrics/renderHints';
 import { resolveLocalSongLyrics } from '../../../utils/lyrics/localSongLyrics';
@@ -128,6 +128,11 @@ const restoreSource = async (
         hasFallbackSource = false,
     }: RestorePlaybackSourceParams,
 ): Promise<RestorePlaybackSourceOutcome> => {
+    if ((song as Partial<OwnedPlaybackSong>).ownedAccountScope) {
+        try { await assertOwnedPlaybackScope(song); }
+        catch { return 'failed'; }
+        if (!isSamePlaybackSong(usePlaybackStore.getState().currentSong, song)) return 'failed';
+    }
     // Artwork/theme decoding must not delay a user's first Play after startup.
     // 本地 / Navidrome 分支在下面会算出更权威的封面；这个通用缓存回填只作为兜底，
     // 否则它可能在音源解析完成后才到，把刚算出的真实封面盖回旧缓存图。
@@ -233,8 +238,8 @@ const restoreSource = async (
         }
 
         songToRestore = await ensureLocalSongCoverAsset(songToRestore);
-        const localCoverUrl = getLocalCoverAssetUrl(songToRestore.localCoverAssetId, 1024);
         const catalog = await getLocalLibraryCatalogSnapshot();
+        const artwork = await resolveLocalPlaybackArtwork(songToRestore, catalog);
         if (!isCurrent()) {
             URL.revokeObjectURL(blobUrl);
             return 'stale';
@@ -242,9 +247,7 @@ const restoreSource = async (
         const restoredSong = applyLocalLibraryEntityDisplay(buildUnifiedLocalSong({
             localSong: songToRestore,
             matchedSong: null,
-            coverUrl: songToRestore.useOnlineCover
-                ? songToRestore.onlineMetadata?.coverUrl || localCoverUrl
-                : localCoverUrl,
+            coverUrl: artwork,
             preferOnlineMetadata: false,
         }), catalog);
         setCurrentSong(restoredSong);
@@ -260,18 +263,11 @@ const restoreSource = async (
         setActiveLocalLyricsSource(resolvedLyrics.source);
 
         coverResolved = true;
-        const cacheKey = `cover_local_${songToRestore.id}`;
-        const cachedCoverUrl = songToRestore.useOnlineCover
-            ? await getCachedCoverUrl(cacheKey)
+        const resolvedArtwork = artwork
+            ? await loadLocalPlaybackArtwork(songToRestore.id, artwork)
             : null;
-        if (cachedCoverUrl) setCachedCoverUrl(cachedCoverUrl);
-        else if (songToRestore.useOnlineCover && songToRestore.onlineMetadata?.coverUrl) {
-            setCachedCoverUrl(await loadCachedOrFetchCover(cacheKey, songToRestore.onlineMetadata.coverUrl));
-        } else if (localCoverUrl) {
-            setCachedCoverUrl(localCoverUrl);
-        } else {
-            setCachedCoverUrl(null);
-        }
+        if (!isCurrent()) return 'stale';
+        setCachedCoverUrl(resolvedArtwork);
         const restoredQueue = replacePlaybackSongInQueue(queue || [restoredSong], restoredSong);
         void persistLastPlaybackCache?.(restoredSong, restoredQueue);
         return 'restored';
@@ -367,6 +363,7 @@ const restoreSource = async (
             : userId;
         const processed = await omni.getLyrics(song, { userId: effectiveUserId });
         if (!isCurrent()) return 'stale';
+        if (processed.failure) return 'restored';
         const resolvedLyrics = resolveOnlineLyrics(onlineLyricsState, processed.lyrics);
         setCurrentSong(prev => {
             if (!prev || !isSamePlaybackSong(prev, song)) return prev;

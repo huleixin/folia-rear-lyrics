@@ -6,6 +6,25 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
   const releases=['releases','publish','policy','nodes','audit'].includes(view);
   const module=ann?'announcements':cards?'entitlements':releases?'releases':'';
   const doc=root.ownerDocument;
+  function confirmAction(message,{title='请确认操作',confirmText='确认',danger=false}={}){
+    return new Promise(resolve=>{
+      const dlg=el(root,'dialog');
+      Object.assign(dlg.style,{maxWidth:'min(480px,92vw)',width:'100%',border:'1px solid var(--line)',borderRadius:'14px',padding:'18px',background:'var(--panel,#fff)',color:'inherit'});
+      dlg.setAttribute('aria-label',title);
+      el(dlg,'h3',title);
+      const text=el(dlg,'p',message);text.style.whiteSpace='pre-wrap';
+      const foot=flex(dlg);
+      let settled=false;
+      const done=value=>{if(settled)return;settled=true;try{dlg.close()}catch{};dlg.remove();resolve(value)};
+      btn(foot,'取消',()=>done(false));
+      const ok=btn(foot,confirmText,()=>done(true),danger?'btn-danger':'btn-primary');
+      dlg.addEventListener('cancel',e=>{e.preventDefault();done(false)});
+      dlg.addEventListener('close',()=>done(false),{once:true});
+      if(signal.aborted){done(false);return}
+      signal.addEventListener('abort',()=>done(false),{once:true});
+      dlg.showModal();ok.focus();
+    });
+  }
   function el(parent,tag,text,cls) {
     const n=doc.createElement(tag); if(cls)n.className=cls;if(text!=null)n.textContent=String(text);parent.appendChild(n);return n;
   }
@@ -62,7 +81,7 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
       const targets=chosenTargets();if(!targets.every(p=>sources.includes(p)))return;
       const snapshot={title:title.value.trim(),body:body.value.trim(),androidAudience:andAudience.value,driveAudience:driveAudience.value,presentation:drivePresentation.value};
       if(!snapshot.title||!snapshot.body){notice.textContent='请填写公告标题和正文。';return}
-      if(!winConfirm('确认分别为 '+targets.map(p=>names[p]+'（'+scopeLabel(p)+'）').join('、')+' 创建草稿？此操作不会向用户发布。'))return;
+      if(!await confirmAction('确认分别为 '+targets.map(p=>names[p]+'（'+scopeLabel(p)+'）').join('、')+' 创建草稿？此操作不会向用户发布。',{title:'创建产品草稿',confirmText:'创建草稿'}))return;
       creating=true;save.disabled=true;form.inert=true;result.replaceChildren();notice.textContent='正在分别创建产品草稿…';
       const completed=[];
       for(const p of targets){
@@ -83,7 +102,6 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
         if(byProduct.size){batchView();for(const checkbox of list.querySelectorAll('input[type=checkbox]'))checkbox.checked=byProduct.has(checkbox.dataset.source)&&checkbox.dataset.recordId===byProduct.get(checkbox.dataset.source).id;}
       }
     };
-    function winConfirm(message){return doc.defaultView.confirm(message)}
   }
   if(!module)return;
   const filters=el(area,'form',null,'filter-grid');Object.assign(filters.style,{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,145px),1fr))',gap:'8px',marginBlock:'16px'});
@@ -101,12 +119,54 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
   const search=el(filters,'button','应用筛选','btn-primary');search.type='submit';
   btn(filters,'清除',()=>{filters.reset();applied={};load(1)});
   const msg=el(area,'p',null,'muted');msg.setAttribute('role','status');
-  const active=el(area,'div');const list=el(area,'div');const pager=flex(area);
-  const chosen=new Map();const success=new Set();let cycle=0,controller=null,applied={},page=1,publishing=false;
+  const active=el(area,'div');const withdrawBar=ann?el(area,'div'):null;const list=el(area,'div');const pager=flex(area);
+  const chosen=new Map();const success=new Set();const withdrawSelection=new Map();
+  let cycle=0,controller=null,applied={},page=1,publishing=false,withdrawing=false,currentRows=[];
   signal.addEventListener('abort',()=>{controller?.abort();chosen.clear();success.clear()},{once:true});
   function key(r){return r.product+':'+r.id}
   function label(r){return String(r.title||r.versionName||r.codeHint||(r.kind&&translate(kinds,r.kind))||'未命名记录')}
   const selectable=r=>ann&&(role==='admin'||role==null)&&r.status==='draft'&&/^[a-zA-Z0-9_-]{4,80}$/.test(r.id)&&sources.includes(r.product);
+  const withdrawable=r=>ann&&(role==='admin'||role==null)&&['active','published','scheduled'].includes(r.status)&&/^[a-zA-Z0-9_-]{4,80}$/.test(r.id)&&sources.includes(r.product);
+  function paintWithdrawBar(){
+    if(!withdrawBar||skip())return;
+    withdrawBar.replaceChildren();
+    const rows=currentRows.filter(withdrawable);
+    withdrawBar.hidden=!rows.length;
+    if(!rows.length)return;
+    Object.assign(withdrawBar.style,{display:'flex',gap:'10px',alignItems:'center',flexWrap:'wrap',padding:'10px 12px',border:'1px solid var(--line)',borderRadius:'10px',marginBlock:'4px 10px'});
+    const allLabel=el(withdrawBar,'label');const all=el(allLabel,'input');all.type='checkbox';all.disabled=withdrawing;
+    const selectedRows=rows.filter(r=>withdrawSelection.has(key(r)));
+    all.checked=selectedRows.length===rows.length;all.indeterminate=selectedRows.length>0&&selectedRows.length<rows.length;
+    all.onchange=()=>{
+      if(withdrawing){all.checked=!all.checked;return}
+      for(const r of rows){if(all.checked)withdrawSelection.set(key(r),{...r});else withdrawSelection.delete(key(r))}
+      for(const cb of list.querySelectorAll('input.unified-withdraw-check'))cb.checked=withdrawSelection.has(cb.dataset.key);
+      paintWithdrawBar();
+    };
+    allLabel.append(doc.createTextNode(' 全选当前页可撤回公告'));
+    el(withdrawBar,'span','已选 '+selectedRows.length+' 条');
+    const run=btn(withdrawBar,'批量撤回'+(selectedRows.length?'（'+selectedRows.length+'）':''),batchWithdraw,'btn-danger');
+    run.disabled=!selectedRows.length||withdrawing;
+  }
+  async function batchWithdraw(){
+    if(withdrawing||skip())return;
+    const rows=[...withdrawSelection.values()];
+    if(!rows.length)return;
+    if(!await confirmAction('确认撤回以下 '+rows.length+' 条公告？撤回后立即停止展示，记录保留可追溯。\n'+rows.map(r=>'· '+names[r.product]+' · '+label(r)).join('\n'),{title:'批量撤回公告',confirmText:'确认撤回',danger:true}))return;
+    withdrawing=true;paintWithdrawBar();
+    let done=0;const failed=[];
+    for(const r of rows){
+      if(skip())break;
+      try{
+        await api(r.product==='drive'?'/api/admin/drive/announcements/'+encodeURIComponent(r.id):'/api/admin/announcements/'+encodeURIComponent(r.id)+'/withdraw',{method:r.product==='drive'?'PATCH':'POST',headers:{'X-Tingyu-Product':r.product,'Content-Type':'application/json'},body:r.product==='drive'?JSON.stringify({state:'withdrawn',expectedUpdatedAt:r.updatedAt}):'{}',signal});
+        done++;withdrawSelection.delete(key(r));
+      }catch{failed.push(names[r.product]+' · '+label(r))}
+    }
+    withdrawing=false;
+    if(skip())return;
+    await load(page);
+    if(!skip())msg.textContent=failed.length?'已撤回 '+done+' 条；'+failed.length+' 条结果未确认，请刷新核对后再操作。':'已撤回 '+done+' 条公告。';
+  }
   const batch=ann?el(area,'section'):null;
   function batchView(){
     if(!batch||skip())return;batch.replaceChildren();if(!chosen.size)return;
@@ -171,21 +231,28 @@ export async function renderUnifiedManagement({root,view,product,signal,api,open
       facts(detail,[['记录编号',r.id],['原始状态',r.status],['原始类型',r.kind],['原始文件大小',releases&&r.apkSizeBytes!=null?Number(r.apkSizeBytes).toLocaleString('zh-CN')+' 字节':null]]);
       btn(detail,names[r.product]+' · 独立编辑与详情',()=>target(r.product,scopedId(r.product)));
       if(ann&&(role==='admin'||role==null)&&['active','published','scheduled'].includes(r.status))btn(detail,'撤回 '+names[r.product]+' 公告',async()=>{
-        if(skip()||!doc.defaultView.confirm('仅撤回 '+names[r.product]+' 的「'+label(r)+'」？另一产品的公告不受影响。'))return;
-        try{await api(r.product==='drive'?'/api/admin/drive/announcements/'+encodeURIComponent(r.id):'/api/admin/announcements/'+encodeURIComponent(r.id)+'/withdraw',{method:r.product==='drive'?'PATCH':'POST',headers:{'X-Tingyu-Product':r.product,'Content-Type':'application/json'},body:r.product==='drive'?JSON.stringify({state:'withdrawn',expectedUpdatedAt:r.updatedAt}):'{}',signal});await load(page)}
+        if(skip())return;
+        if(!await confirmAction('仅撤回 '+names[r.product]+' 的「'+label(r)+'」？另一产品的公告不受影响。',{title:'撤回公告',confirmText:'撤回',danger:true}))return;
+        try{await api(r.product==='drive'?'/api/admin/drive/announcements/'+encodeURIComponent(r.id):'/api/admin/announcements/'+encodeURIComponent(r.id)+'/withdraw',{method:r.product==='drive'?'PATCH':'POST',headers:{'X-Tingyu-Product':r.product,'Content-Type':'application/json'},body:r.product==='drive'?JSON.stringify({state:'withdrawn',expectedUpdatedAt:r.updatedAt}):'{}',signal});withdrawSelection.delete(key(r));await load(page)}
         catch{if(!skip())msg.textContent=names[r.product]+' 撤回结果未确认，请刷新核对后再操作。'}
       },'btn-danger');
+      if(withdrawable(r)){const l=el(row,'label');const cb=el(l,'input');cb.type='checkbox';cb.className='unified-withdraw-check';cb.checked=withdrawSelection.has(key(r));cb.disabled=withdrawing;cb.dataset.key=key(r);
+        l.append(doc.createTextNode(' 选择撤回 '+names[r.product]+' 公告'));
+        cb.onchange=()=>{if(withdrawing){cb.checked=!cb.checked;return}if(cb.checked)withdrawSelection.set(key(r),{...r});else withdrawSelection.delete(key(r));paintWithdrawBar()};
+      }
       if(selectable(r)){const l=el(row,'label');const cb=el(l,'input');cb.type='checkbox';cb.checked=key(chosen.get(r.product)||{})===key(r);cb.disabled=publishing||success.has(key(r));l.append(doc.createTextNode(' 选择 '+names[r.product]+' 草稿'));cb.onchange=()=>{
         if(publishing)return;if(cb.checked)chosen.set(r.product,{...r});else chosen.delete(r.product);for(const other of list.querySelectorAll('input[type=checkbox]'))if(other!==cb&&other.dataset.source===r.product)other.checked=false;batchView()
       };cb.dataset.source=r.product;cb.dataset.recordId=r.id}
     }
+    currentRows=rows;paintWithdrawBar();
     const total=Number.isFinite(data.total)?data.total:null,n=Math.max(1,Math.ceil((total||0)/(data.pageSize||20)));
     const prev=btn(pager,'上一页',()=>load(page-1));prev.disabled=page<=1;
     el(pager,'span','第 '+page+' 页'+(total==null?'':' · '+(data.partial?'已获取 ':'共 ')+total+' 条'));
     const next=btn(pager,'下一页',()=>load(page+1));next.disabled=total==null?rows.length<(data.pageSize||20):page>=n;
   }
   async function load(p){
-    if(skip())return;controller?.abort();controller=new AbortController();const gen=++cycle;page=p;list.replaceChildren();pager.replaceChildren();active.replaceChildren();msg.textContent='正在加载…';
+    if(skip())return;controller?.abort();controller=new AbortController();const gen=++cycle;page=p;withdrawSelection.clear();currentRows=[];if(withdrawBar)withdrawBar.hidden=true;
+    list.replaceChildren();pager.replaceChildren();active.replaceChildren();msg.textContent='正在加载…';
     const params=new URLSearchParams({product,page:String(p),pageSize:'20',...applied});
     try{const data=await api('/api/admin/unified/'+module+'?'+params,{signal:controller.signal});if(!skip()&&gen===cycle)paint(data)}
     catch{if(!skip()&&gen===cycle){msg.textContent='暂时无法读取数据。';btn(pager,'重试',()=>load(p))}}

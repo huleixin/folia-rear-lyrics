@@ -20,4 +20,18 @@ class NativeSettingsDestinationTest{
         assertNull(NativeSettingsDestination.fromKey("settings:document:appearance"))
         assertNull(NativeSettingsDestination.fromKey("settings:native:unregistered"))
     }
+
+    @Test fun stageProUsesOneRouteForFrontRearAndExplicitEntitlementMotion() {
+        val front = NativeSettingsDestination("stagePro", "front")
+        val rear = NativeSettingsDestination("stagePro", "rear")
+        val entitlements = NativeSettingsDestination("entitlements")
+        assertEquals(front.key, rear.key)
+        assertEquals("stagePro", NativeSettingsDestination.fromKey(front.key))
+        assertFalse(NativeSettingsDestination.returning("settings:document:lyrics-stage", front.key, true))
+        assertTrue(NativeSettingsDestination.returning(front.key, "settings:document:lyrics-stage", false))
+        assertFalse(NativeSettingsDestination.returning(entitlements.key, front.key, false))
+        assertTrue(NativeSettingsDestination.returning(front.key, entitlements.key, true))
+        assertFalse(NativeSettingsDestination.returning(front.key, entitlements.key, false))
+        assertTrue(NativeSettingsDestination.returning(entitlements.key, front.key, true))
+    }
 }

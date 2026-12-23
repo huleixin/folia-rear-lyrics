@@ -31,6 +31,14 @@ data class CarLyricsDiagnosticState(
     val deviceKind: String = "",
     val protocol: String = CarLyricsProtocol.AUTO.key,
     val protocolAvailable: Boolean = true,
+    val requestedProtocol: String = protocol,
+    val outputRoute: String = "none",
+    val emittedLines: Int = 0,
+    val lrcBytes: Int = 0,
+    val truncated: Boolean = false,
+    val wholeWritten: Boolean = false,
+    val statusWritten: Boolean = false,
+    val lineWritten: Boolean = false,
     val lyricsStatus: String = "unknown",
     val lineIndex: Int = -1,
     val lineCount: Int = 0,
@@ -45,6 +53,8 @@ data class CarLyricsDiagnosticState(
     val degradation: String = "",
     val updatedAtMs: Long = System.currentTimeMillis(),
 ) {
+    val fieldSummary: String get() =
+        "WHOLE=$wholeWritten · STATUS=" + (if (statusWritten) "0L" else "—") + " · LINE=$lineWritten"
     val submittedLabel: String get() = if (metadataSubmitted) "submitted-unconfirmed" else "not-submitted"
 }
 
@@ -112,6 +122,14 @@ object CarLyricsDiagnostics {
             .put("deviceIdHash", value.deviceIdHash)
             .put("deviceKind", value.deviceKind)
             .put("protocol", value.protocol)
+            .put("requestedProtocol", value.requestedProtocol)
+            .put("outputRoute", value.outputRoute)
+            .put("emittedLines", value.emittedLines)
+            .put("lrcBytes", value.lrcBytes)
+            .put("truncated", value.truncated)
+            .put("wholeWritten", value.wholeWritten)
+            .put("statusWritten", value.statusWritten)
+            .put("lineWritten", value.lineWritten)
             .put("protocolAvailable", value.protocolAvailable)
             .put("lyricsStatus", value.lyricsStatus)
             .put("lineIndex", value.lineIndex)
@@ -128,13 +146,39 @@ object CarLyricsDiagnostics {
             .put("updatedAtMs", value.updatedAtMs)
     }
 
-    fun localSummary(): String {
-        val value = mutable.value
+    // The settings screen may be open before the playback service has ever started.
+    // Never attribute a previous session's protocol or success to another device.
+    internal fun forSettings(settings: LyricsPreferencesState, device: LyricsDevice?,
+        profile: CarDeviceProfile?, permission: Boolean): CarLyricsDiagnosticState {
+        val requested = requestedCarProtocol(settings, profile).key
+        val current = mutable.value
+        if (settings.carEnabled && permission && current.enabled &&
+            current.deviceIdHash == device?.id.orEmpty() && current.requestedProtocol == requested &&
+            current.reason != CarLyricsReason.PERMISSION_MISSING) return current
+        val reason = when {
+            !settings.carEnabled -> CarLyricsReason.DISABLED
+            !permission -> CarLyricsReason.PERMISSION_MISSING
+            device == null -> CarLyricsReason.NO_DEVICE
+            else -> CarLyricsReason.WAITING_ROUTE
+        }
+        return CarLyricsDiagnosticState(enabled = settings.carEnabled, requestedProtocol = requested,
+            deviceConnected = device != null, deviceIdHash = device?.id.orEmpty(),
+            deviceKind = device?.effectiveKind?.name?.lowercase().orEmpty(), reason = reason,
+            offsetMs = profile?.offsetMs ?: settings.carOffsetMs)
+    }
+
+    fun localSummary(value: CarLyricsDiagnosticState = mutable.value): String {
         return buildString {
             append("车载歌词诊断\n")
             append("状态: ").append(value.reason.key).append('\n')
             append("设备: ").append(if (value.deviceConnected) value.deviceKind else "未连接").append('\n')
-            append("协议: ").append(value.protocol).append('\n')
+            append("请求协议: ").append(value.requestedProtocol).append('\n')
+            append("实际输出: ").append(if (value.metadataSubmitted) value.protocol else "无").append('\n')
+            append("路由: ").append(value.outputRoute).append('\n')
+            append("LRC: ").append(value.emittedLines).append(" 行 / ").append(value.lrcBytes)
+                .append(" B · 截断=").append(value.truncated).append('\n')
+            append(value.fieldSummary).append('\n')
+            if (value.metadataSubmitted) append("已提交协议: ").append(value.protocol).append('\n')
             append("歌词: ").append(value.lyricsStatus).append(' ')
                 .append(value.lineIndex).append('/').append(value.lineCount).append('\n')
             append("偏移: ").append(value.offsetMs).append("ms\n")

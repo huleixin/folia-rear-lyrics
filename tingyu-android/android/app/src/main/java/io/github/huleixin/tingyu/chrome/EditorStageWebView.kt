@@ -37,6 +37,17 @@ private class EditorClient(val gone: () -> Unit) : WebViewClient() {
         val uri = request.url
         if (!request.isForMainFrame && request.method == "GET" && editorTypeface(uri.toString())) return null
         if (request.method != "GET" || uri.scheme != "https" || uri.authority != "localhost") return missing()
+        if (uri.path == "/workshop/active-font.woff2") {
+            if (request.isForMainFrame || uri.queryParameterNames != setOf("target","id","versionCode","sha256") ||
+                uri.queryParameterNames.any { uri.getQueryParameters(it).size != 1 }) return missing()
+            val target = uri.getQueryParameter("target") ?: return missing()
+            val id = uri.getQueryParameter("id") ?: return missing()
+            val version = uri.getQueryParameter("versionCode")?.toIntOrNull() ?: return missing()
+            val sha = uri.getQueryParameter("sha256") ?: return missing()
+            if (target !in setOf("front","rear") || id != "ext:wjk.sweet-lyrics" || version < 1 || !sha.matches(Regex("[a-f0-9]{64}"))) return missing()
+            val bytes = io.github.huleixin.tingyu.workshop.WorkshopStore.appEditorFont(view.context,target,id,version,sha) ?: return missing()
+            return WebResourceResponse("font/woff2",null,200,"OK",mapOf("Content-Length" to bytes.size.toString(),"Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),ByteArrayInputStream(bytes))
+        }
         val asset = editorAsset(uri.path) ?: return missing()
         if (asset == "public/registerSW.js")
             return WebResourceResponse("application/javascript","UTF-8",ByteArrayInputStream(byteArrayOf()))

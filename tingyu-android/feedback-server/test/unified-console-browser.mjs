@@ -155,7 +155,9 @@ try {
  await root.getByLabel('Android 接收范围').selectOption('private_beta');
  await root.getByLabel('公告标题',{exact:true}).fill('隔离双产品公告');
  await root.getByLabel('公告正文',{exact:true}).fill('仅自动化隔离测试数据');
- page.once('dialog',d=>d.accept());await root.getByRole('button',{name:'创建产品草稿'}).click();
+ await root.getByRole('button',{name:'创建产品草稿'}).click();
+ const createDlg=page.getByRole('dialog',{name:'创建产品草稿'});
+ await createDlg.getByRole('button',{name:'创建草稿'}).click();
  await root.getByText('听屿 Android · 草稿已保存（尚未发布）',{exact:true}).waitFor();
  await root.getByText('听屿 Drive · 草稿已保存（尚未发布）',{exact:true}).waitFor();
  await root.getByRole('button',{name:'核对发布目标'}).waitFor();

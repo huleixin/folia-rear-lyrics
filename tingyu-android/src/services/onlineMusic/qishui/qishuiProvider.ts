@@ -13,6 +13,11 @@ import { qishuiPlayback, clearQishuiPlayback, readQishuiSongs } from './qishuiPl
 // What belongs to one sign-in: the explore stream's memory, the scene catalogue and the playability checks.
 // Dropped together whenever the account changes: confirmed, signed out, or the sign-in ran out.
 function clearAccountState() { clearQishuiRecommendations(); clearQishuiPlayback(); }
+export async function renewQishuiAuthSession() {
+    const user = await requestQishui('login_status', { renew: true });
+    return user ? normalizeQishuiUser(user) : null;
+}
+
 export const qishuiProvider: OnlineMusicProvider = {
     id: 'qishui', displayName: '汽水音乐', shortName: '汽水',
     getAvailability: getQishuiAvailability,

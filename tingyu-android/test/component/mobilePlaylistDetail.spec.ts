@@ -41,6 +41,6 @@ for (const width of [360, 393, 430]) {
         await detail.getByRole('button', { name: 'Back', exact: true }).click();
         await expect(detail).toHaveCount(0);
         await expect(page.locator('.ml-footer nav')).toBeVisible();
-        await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-glass-engine', 'backdrop-refraction');
+        await expect(page.locator('.ml-footer nav')).toHaveAttribute('data-soft-glass', 'active');
     });
 }

@@ -53,7 +53,12 @@ data class ProEntitlementRecord(
     val rearQualitySource: String = "",
     val rearQualityExpiresAtMs: Long = 0L,
     val recoveryRevision: Long = 0L,
+    val stageProExpiresAtMs: Long = 0L, // -1 permanent; 0 no grant
 ) {
+    fun hasStagePro(nowMs: Long = System.currentTimeMillis()): Boolean =
+        accountId.isNotBlank() && deviceToken.isNotBlank() &&
+            (stageProExpiresAtMs == -1L || stageProExpiresAtMs > nowMs)
+
     fun hasRearQuality(now: Long = System.currentTimeMillis()): Boolean =
         accountId.isNotBlank() && deviceToken.isNotBlank() && rearQualitySource.isNotBlank() &&
             (rearQualityExpiresAtMs == 0L || rearQualityExpiresAtMs > now)
@@ -128,6 +133,8 @@ data class ProEntitlementRecord(
         put("maxDevices", maxDevices)
         put("isInternalTester", isInternalTester)
         put("workshopAccess", active && src != "promo_trial" && (workshopAccess || isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs))
+        put("stageProEntitled", hasStagePro(nowMs))
+        put("stageProExpiresAt", stageProExpiresAtMs)
         put("rearQualityEntitled", hasRearQuality())
         put("rearQualitySource", rearQualitySource)
         put("rearQualityExpiresAt", rearQualityExpiresAtMs)
@@ -245,6 +252,7 @@ class ProAuthStore(context: Context) {
             put("maxDevices", record.maxDevices)
             put("isInternalTester", record.isInternalTester)
             put("workshopAccess", record.workshopAccess)
+            put("stageProExpiresAt", record.stageProExpiresAtMs)
             put("rearQualitySource", record.rearQualitySource)
             put("rearQualityExpiresAt", record.rearQualityExpiresAtMs)
             put("hifiProActive", record.hifiProActive)
@@ -338,6 +346,7 @@ class ProAuthStore(context: Context) {
                 maxDevices = obj.optInt("maxDevices", 2),
                 isInternalTester = obj.optBoolean("isInternalTester", false),
                 workshopAccess = obj.optBoolean("workshopAccess", false),
+                stageProExpiresAtMs = obj.optLong("stageProExpiresAt"),
                 rearQualitySource = obj.optString("rearQualitySource"),
                 rearQualityExpiresAtMs = obj.optLong("rearQualityExpiresAt"),
                 hifiProActive = obj.optBoolean("hifiProActive", false),

@@ -8,6 +8,7 @@ import {useRearPreparing} from '../../services/rearPreparation';
 import {MotionConfig} from 'framer-motion';
 import { requestVisualizerAnimationFrame, cancelVisualizerAnimationFrame } from '../../utils/visualizerFrameChannel';
 import { useRearStageActive } from '../../hooks/useStageActivity';
+import { isRearStageActive } from '../../utils/stageActivity';
 import { configureRearQuality } from '../../utils/stageQualityRuntime';
 import { setGlobalVisualizerFrameRate } from '../../utils/frameRateLimiter';
 import { rearStageLines } from '../../utils/rearStagePresentation';
@@ -15,13 +16,26 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import VisualizerRenderer from '../visualizer/VisualizerRenderer';
+import {fixedRearReceipt,isFixedRearMode,safeBuiltinMode,type FixedRearReceipt} from '../../services/rearFixedStageProjection';
+import { StageInitialHandoff } from '../visualizer/StageSceneHandoff';
+import type { StageMusicBinding } from '../visualizer/stageMusicSignal';
+import { reportRearStageMusic, reportRearSceneOutcome, reportRearScenePresented } from '../../services/rearLyricsTransport';
+import { applyStageProTuning, stageProModulation } from '../visualizer/stageProVisual';
 import { NO_LYRIC_LINES } from '../../utils/lyrics/noLyricLines';
-import { PlayerState } from '../../types';
+import { PlayerState, type VisualizerMode } from '../../types';
 import type { ObsBrowserSourceAudio, ObsBrowserSourceClock, ObsBrowserSourceConfig } from '../../types/obsBrowserSource';
 import { findLatestActiveLineIndex } from '../../utils/appPlaybackHelpers';
 import { buildObsBrowserSourceConfigSignature, resolveObsBrowserSourceClockTime } from '../../utils/obsBrowserSource';
 import type { LyricsSurfaceTransport } from '../../types/lyricsSurfaceTransport';
-import { getVisualizerSurface } from '../../utils/visualizerSurface';
+import { getRearSafeInset, getVisualizerSurface } from '../../utils/visualizerSurface';
+import { rearMachiInteractionAllowed } from '../rear/rearMachiInteraction';
+import type { WorkshopStageProps } from '../visualizer/workshop/WorkshopStageRenderer';
+const WorkshopStageRenderer=React.lazy(()=>import('../visualizer/workshop/WorkshopStageRenderer'));
+class WorkshopRearErrorBoundary extends React.Component<{fallback:React.ReactNode;children:React.ReactNode},{failed:boolean}> {
+    state={failed:false};
+    static getDerivedStateFromError(){return {failed:true};}
+    render(){return this.state.failed?this.props.fallback:this.props.children;}
+}
 
 // src/components/obs/ObsBrowserSourceApp.tsx
 // Read-only OBS browser source renderer driven by Folia's main playback clock.
@@ -42,10 +56,13 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
     const aod=useRearAod();
     const { t } = useTranslation();
     const stageActive = useRearStageActive();
-    const preparing = useRearPreparing();
-    const surfaceActive = stageActive || preparing;
+    const rearPreparing = useRearPreparing();
+    const surfaceActive = stageActive || rearPreparing;
     const [config, setConfig] = useState<ObsBrowserSourceConfig | null>(null);
     const [connected, setConnected] = useState(false);
+    const [failedWorkshop,setFailedWorkshop]=useState('');
+    const [fixedRear,setFixedRear]=useState<FixedRearReceipt|null>(null);
+    const lastTrustedBuiltin=useRef<VisualizerMode>('classic');
     const [currentLineIndex, setCurrentLineIndex] = useState(-1);
     const [playbackState, setPlaybackState] = useState<PlayerState>(PlayerState.IDLE);
     const [obsScale, setObsScale] = useState(1);
@@ -139,7 +156,8 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         if (transport) {
             return transport.subscribe({
                 config: nextConfig => {
-                    const signature = buildObsBrowserSourceConfigSignature(nextConfig);
+                    const nextFixed=fixedRearReceipt(nextConfig);setFixedRear(nextFixed);if(safeBuiltinMode(nextConfig.visualizerMode)===nextConfig.visualizerMode)lastTrustedBuiltin.current=nextConfig.visualizerMode;
+                    const signature = buildObsBrowserSourceConfigSignature(nextConfig)+JSON.stringify(nextConfig.rearWorkshopStage??null)+(nextFixed?.key??'');
                     if (signature === configSignatureRef.current) return;
                     configSignatureRef.current = signature;
                     setConfig(nextConfig);
@@ -163,7 +181,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                     mid.set(nextAudio.bands.mid); vocal.set(nextAudio.bands.vocal); treble.set(nextAudio.bands.treble);
                     spectrum.set(new Uint8Array(nextAudio.spectrum));
                 },
-                connected: setConnected,
+                connected: value=>{if(!value){setFixedRear(null);configSignatureRef.current=null;}setConnected(value);},
             });
         }
         const eventSource = new EventSource(buildEventSourceUrl());
@@ -217,10 +235,18 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         return () => observer.disconnect();
     }, [config, onConfigured, surfaceActive]);
 
-    const displayLines = useMemo(() => {
+    // At a track boundary the previous style can remain visible while the first candidate
+    // renders. It still receives the current song using its own line layout (not the new style's).
+    const linesForMode = useMemo(() => {
         const lines = config?.lyrics?.lines ?? NO_LYRIC_LINES;
-        return transport && config ? rearStageLines(config.visualizerMode, lines, config.lyrics?.isWordByWord) : lines;
-    }, [transport, config?.visualizerMode, config?.lyrics]);
+        const byStyle = new Map<VisualizerMode, typeof lines>();
+        return (mode: VisualizerMode) => {
+            if (!transport) return lines;
+            const current = byStyle.get(mode) ?? rearStageLines(mode, lines, config?.lyrics?.isWordByWord);
+            byStyle.set(mode, current);
+            return current;
+        };
+    }, [transport, config?.lyrics]);
     const aodTimeline=useMemo(()=>buildRearAodTimeline(config?.lyrics?.lines??[],config?.lyrics?.isWordByWord===true),[config?.lyrics]);
     useEffect(() => {
         if (transport) setStagePowerMode(aod ? 'AOD' : 'NORMAL');
@@ -276,6 +302,44 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         return () => { refreshPausedClock.current = null; cancelVisualizerAnimationFrame(frameId); };
     }, [currentTime, playbackState, surfaceActive, config,aod]);
 
+    // This rear decision carries the service's actual smoothed audio modulation. Do not
+    // start a second rhythm sampler from a potentially frozen foreground audio packet.
+    const pro = transport ? config?.rearStageProSelection : undefined;
+    const directorExpected=pro?.workshopStageId;
+    const directorKey=directorExpected?JSON.stringify([pro?.trackId,pro?.epoch,pro?.outputSessionId,pro?.sceneId,directorExpected]):'';
+    const directorManual=config?.rearWorkshopStage?.scope==='manual';
+    const directorMatches=config?.rearWorkshopStage?.scope==='song'&&config?.rearWorkshopStage?.id===directorExpected;
+    const [failedDirector,setFailedDirector]=useState('');
+    const directorPending=!!directorKey&&!directorMatches&&!directorManual&&failedDirector!==directorKey;
+    const directorStarted=useRef({key:'',at:0,presented:false});
+    if(directorStarted.current.key!==directorKey)directorStarted.current={key:directorKey,at:performance.now(),presented:false};
+    useEffect(()=>{
+        if(!directorPending||!pro?.sceneId||!directorExpected||!stageActive||!connected)return;
+        const timer=window.setTimeout(()=>{
+            setFailedDirector(directorKey);
+            reportRearSceneOutcome(pro,{id:pro.sceneId!,style:directorExpected},'decision_delivery_timeout',pro.stage);
+        },400);
+        return()=>window.clearTimeout(timer);
+    },[directorPending,directorKey,stageActive,connected,pro?.sceneId,directorExpected]);
+    const tuningLimited = aod || config?.rearQuality === 'eco' || config?.rearPerformanceTier === 'low';
+    const effectiveTunings = useMemo(() => config && pro
+        ? applyStageProTuning(config.visualizerMode, config.visualizerTunings, pro.params, tuningLimited)
+        : config?.visualizerTunings, [config?.visualizerMode, config?.visualizerTunings, pro?.params, tuningLimited]);
+    const modulation = useMemo(() => pro && config ? stageProModulation(config.visualizerMode, pro.params, tuningLimited) : undefined,
+        [config?.visualizerMode, pro?.params, tuningLimited]);
+
+    const stageMusicBinding = useMemo<StageMusicBinding | undefined>(() => stageActive && connected && pro?.rhythm
+        && pro.musicSupported !== false && config?.visualizerMode !== 'still' && !config?.staticMode
+        && config?.visualizerMode === pro.stage ? {
+            screen: 'rear', receipt: pro, limited: tuningLimited, report: reportRearStageMusic,
+            mediaPositionMs: () => {
+                const clock = clockRef.current;
+                // Lyric calibration is deliberately absent from the audio-time alignment.
+                return clock ? resolveObsBrowserSourceClockTime(clock) * 1000 + (clock.lyricOffsetMs ?? 0) : Number.NaN;
+            },
+        } : undefined,
+    [stageActive, connected, pro, config?.visualizerMode, config?.staticMode, tuningLimited]);
+
     if (!config) {
         return (
             <div className="h-screen w-screen bg-transparent grid place-items-center text-white/70 text-sm">
@@ -284,30 +348,53 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         );
     }
 
-    const displayMode = config.visualizerMode;
-    return (
-        <div
-            ref={surfaceRef}
-            data-visualizer-mode={displayMode}
-            className="overflow-hidden"
-            style={{
-                position: getVisualizerSurface() ? 'absolute' : undefined,
-                left: getVisualizerSurface()?.left,
-                top: getVisualizerSurface()?.top,
-                overflow: getVisualizerSurface() ? 'visible' : 'hidden',
-                width: obsDimensions.width,
-                height: obsDimensions.height,
-                zoom: obsScale,
-                backgroundColor: config.background?.transparent ? 'transparent' : config.theme.backgroundColor,
-                color: config.theme.primaryColor,
-            }}
-        >
-            <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>{surfaceActive && <VisualizerRenderer sceneOwner="external"
-                mode={displayMode}
-                visualizerTunings={config.visualizerTunings}
+    const displayMode = isFixedRearMode(config.visualizerMode)?(transport?lastTrustedBuiltin.current:'classic'):config.visualizerMode;
+    const activeFixed=transport&&stageActive&&connected&&!rearPreparing&&config.hasTrack&&config.activePlaybackContext==='main'&&fixedRear===fixedRearReceipt(config)?fixedRear:null;
+    const workshop = transport && stageActive && connected && config.hasTrack && config.activePlaybackContext==='main'
+        && ((pro?.mode==='smart'||pro?.mode==='random') ? (directorMatches||directorManual)
+            : (!config.randomVisualizer?.enabled || config.rearWorkshopStage?.scope==='song'
+                || config.rearWorkshopStage?.scope==='manual'))
+        ? config.rearWorkshopStage : null;
+    const workshopKey=workshop?JSON.stringify([workshop.id,workshop.versionCode,workshop.generation]):'';
+    const workshopProps:WorkshopStageProps|null=workshop?{
+        descriptor:workshop,enabled:surfaceActive && connected && !rearPreparing,
+        // Artwork stays full-panel; only the actual rear reading rect avoids the camera.
+        rearSafeArea:getRearSafeInset()??undefined,
+        trackInstance:JSON.stringify([config.playbackSongKey,config.playbackSessionId,config.playbackEpoch]),
+        duration:clockRef.current?.duration,currentTime,currentLineIndex,lines:config.lyrics?.lines??NO_LYRIC_LINES,
+        theme:config.theme,subtitleTheme:config.subtitleTheme,isDaylight:config.isDaylight,audioPower,audioBands,
+        songTitle:config.song?.name,songArtist:config.songArtist,songAlbum:config.songAlbum,coverUrl:config.coverUrl,
+        showText:true,seed:config.seed,staticMode:config.staticMode,paused:playbackState!==PlayerState.PLAYING,
+        visualizerOpacity:config.visualizerOpacity,background:config.background,lyricsFontScale:config.lyricsFontScale,
+        subtitleFontScale:config.subtitleFontScale,subtitleOverlayOpacity:config.subtitleOverlayOpacity,
+        showSubtitleTranslation:config.showSubtitleTranslation??true,hideTranslationSubtitle:config.hideTranslationSubtitle,
+        subtitleContentMode:config.subtitleContentMode,
+        onSurfaceReady:()=>{if(pro?.sceneId&&directorMatches&&directorExpected&&!directorStarted.current.presented&&directorStarted.current.key===directorKey){
+            directorStarted.current.presented=true;
+            reportRearScenePresented(pro,{id:pro.sceneId,style:directorExpected},Math.round(performance.now()-directorStarted.current.at));
+        }},
+        onSurfaceError:()=>{setFailedWorkshop(workshopKey);if(pro?.sceneId&&directorMatches&&directorExpected){
+            setFailedDirector(directorKey);reportRearSceneOutcome(pro,{id:pro.sceneId,style:directorExpected},'workshop-render-error',pro.stage);
+        }},
+    }:null;
+    const renderMode = (mode: VisualizerMode, preparing = false, fixed:FixedRearReceipt|null=null) => <VisualizerRenderer sceneOwner="external"
+                fixedRear={fixed??undefined}
+                mode={mode}
+                machiInteractive={rearMachiInteractionAllowed({
+                    rearTransport: !!transport, connected, stageActive, preparing: preparing || rearPreparing,
+                    aod, mode, displayMode,
+                })}
+                // The receive-only rear host cannot author the front document's saved profile.
+                // Existing phone-side independent appearance controls remain the owner.
+                machiPersist={false}
+                machiCalibrationRequest={transport&&!preparing&&!rearPreparing&&stageActive&&connected&&!aod&&mode===displayMode&&mode==='machi'?config.rearMachiCalibrationRequest:undefined}
+                surfaceRequest={pro?.sceneId}
+                visualizerTunings={mode === displayMode ? effectiveTunings : config.visualizerTunings}
+                stageProModulation={mode === displayMode ? modulation : undefined}
+                stageMusicBinding={mode === displayMode && !preparing ? stageMusicBinding : undefined}
                 currentTime={currentTime}
                 currentLineIndex={currentLineIndex}
-                lines={displayLines}
+                lines={linesForMode(mode)}
                 theme={config.theme}
                 subtitleTheme={config.subtitleTheme}
                 isDaylight={config.isDaylight}
@@ -339,7 +426,47 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
                 cappellaCustomAvatarImages={config.cappellaCustomAvatarImages}
                 monetPortraitImage={config.monetPortraitImage}
                 temperaLayerImageAssets={config.temperaLayerImageAssets}
-            />}</MotionConfig>
+            />;
+    return (
+        <div
+            ref={surfaceRef}
+            data-visualizer-mode={displayMode}
+            data-rear-spectrum={pro?.rhythm
+                ? pro.musicSupported === false ? 'unavailable' : stageMusicBinding ? 'enabled' : 'inactive'
+                : 'off'}
+            className="overflow-hidden"
+            style={{
+                position: getVisualizerSurface() ? 'absolute' : transport ? 'relative' : undefined,
+                left: getVisualizerSurface()?.left,
+                top: getVisualizerSurface()?.top,
+                overflow: getVisualizerSurface() ? 'visible' : 'hidden',
+                width: obsDimensions.width,
+                height: obsDimensions.height,
+                zoom: obsScale,
+                backgroundColor: config.background?.transparent ? 'transparent' : config.theme.backgroundColor,
+                color: config.theme.primaryColor,
+            }}
+        >
+            <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>
+                {surfaceActive && (activeFixed ? renderMode(displayMode,false,activeFixed) : workshopProps && failedWorkshop!==workshopKey && (!directorKey||failedDirector!==directorKey) ?
+                    <WorkshopRearErrorBoundary key={workshopKey} fallback={renderMode(displayMode)}>
+                        <React.Suspense fallback={renderMode(displayMode)}>
+                            <WorkshopStageRenderer {...workshopProps}/>
+                        </React.Suspense>
+                    </WorkshopRearErrorBoundary>
+                    : transport ? <StageInitialHandoff
+                    mode={displayMode} sceneId={pro?.workshopStageId?undefined:pro?.sceneId} baseMode={pro?.baseStage ?? displayMode}
+                    identity={JSON.stringify([pro?.trackId, pro?.epoch, pro?.outputSessionId, pro?.generation])}
+                    active={stageActive && connected && (!!pro || config.rearWaitingForStageDecision === true)}
+                    waitingForDecision={config.rearWaitingForStageDecision||directorPending}
+                    onFailure={(style, id, reason, retainedStyle) => {
+                        if (pro && isRearStageActive()) reportRearSceneOutcome(pro, { id, style }, reason, retainedStyle);
+                    }}
+                    onPresented={(style, id, elapsedMs) => {
+                        if (pro && isRearStageActive()) reportRearScenePresented(pro, { id, style }, elapsedMs);
+                    }}
+                >{renderMode}</StageInitialHandoff> : renderMode(displayMode))}
+            </MotionConfig>
         </div>
     );
 };

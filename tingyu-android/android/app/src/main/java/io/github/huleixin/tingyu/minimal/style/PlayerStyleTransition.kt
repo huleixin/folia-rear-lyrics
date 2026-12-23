@@ -1,5 +1,7 @@
 package io.github.huleixin.tingyu.minimal.style
 
+import io.github.huleixin.tingyu.chrome.TingYuMotion
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -41,7 +43,7 @@ internal fun PlayerStyleTransition(target: PlayerStyle, modifier: Modifier = Mod
         finally { capturing = false }
         displayed = target
         fade.snapTo(1f)
-        try { fade.animateTo(0f, tween(240)) }
+        try { fade.animateTo(0f, tween(TingYuMotion.SceneExitMs)) }
         finally { outgoing = null }
     }
     Box(modifier) {

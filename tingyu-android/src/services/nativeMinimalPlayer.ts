@@ -13,6 +13,7 @@ import { chromeNative } from './nativeChrome';
 
 export type MinimalPlayerFrame = {
     session: string;
+    sourceLabel?: string;
     trackKey: string;
     title: string;
     artist: string;
@@ -25,7 +26,7 @@ export type MinimalPlayerFrame = {
     canNext: boolean;
     disabled: boolean;
     preparing: boolean;
-    mode: 'off' | 'all' | 'one' | 'shuffle';
+    mode: 'off' | 'all' | 'one' | 'shuffle' | 'heart';
     /** Ready-to-render quality caption ("FLAC · 无损"), already translated on this side. */
     quality: string;
     /** The chip's gold tone, decided by `resolveQualityBadges`, not by the caption text. */
@@ -95,9 +96,16 @@ export const minimalPlayerSession = (): string => session;
  * 模块级镜像让路由层不必订阅 React 状态也能读到同一个事实。
  */
 let composeOwnsSurface = false;
+const ownershipListeners = new Set<() => void>();
+export function subscribeComposeMinimalOwnership(listener: () => void) {
+    ownershipListeners.add(listener);
+    return () => { ownershipListeners.delete(listener); };
+}
 
 export const setComposeMinimalOwnership = (owns: boolean): void => {
+    if (composeOwnsSurface === owns) return;
     composeOwnsSurface = owns;
+    for (const listener of ownershipListeners) listener();
 };
 
 export const composeMinimalOwnsSurface = (): boolean => composeOwnsSurface;

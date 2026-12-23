@@ -48,6 +48,7 @@ export const makePixiContext = async (
     pixi: PixiModule,
     options: ContextOptions,
     signal?: AbortSignal,
+    onCreated?: () => void,
 ): Promise<{ canvas?: HTMLCanvasElement; context?: WebGL2RenderingContext }> => {
     if ((pixi.VERSION as string) !== '8.21.0') return {};
     await nextTask();
@@ -64,6 +65,7 @@ export const makePixiContext = async (
         powerPreference: options.powerPreference ?? 'default',
     });
     if (!context) return {};
+    onCreated?.();
     let started = performance.now();
     for (const name of PIXI_EXTENSIONS) {
         if (performance.now() - started > TASK_MS) {

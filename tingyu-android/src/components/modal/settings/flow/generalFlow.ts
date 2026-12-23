@@ -4,6 +4,8 @@ import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore'
 import { useHomeLayoutSettingsStore } from '../../../../stores/useHomeLayoutSettingsStore';
 import { usePlaybackEntryViewStore } from '../../../../stores/usePlaybackEntryViewStore';
 import { useAndroidLayoutSettingsStore } from '../../../../stores/useAndroidLayoutSettingsStore';
+import { useLibraryOrganization } from '../../../../library/core/state/useLibraryOrganization';
+import { useOwnedPlaylistSettings } from '../../../../services/ownedPlaylistService';
 import { hasLibrarySuiteChoice } from '../../../../library/registry';
 import { isBravaisLibraryActive } from '../../../../library/app/bravaisLibraryActive';
 import { createFlowBuilder, type FlowBuilder } from './flowBuilder';
@@ -66,6 +68,24 @@ export function buildGeneralFlow(t: TFunction, title: string): FlowBuilder {
         'general:homeTabLocal', t('options.showHomeTabLocal'), layout.showHomeTabLocal,
         next => useHomeLayoutSettingsStore.getState().handleToggleHomeTabLocal(next),
     );
+
+    const org = useLibraryOrganization.getState();
+    const ownedEnabled = useOwnedPlaylistSettings.getState().enabled;
+    b.group('歌单分组');
+    b.toggle(
+        'general:showOwnedGroup', '显示我的歌单', org.showOwnedGroup !== false,
+        next => useLibraryOrganization.getState().patch({ showOwnedGroup: next }),
+        {
+            hint: ownedEnabled ? '显示自己创建的跨平台歌单' : '已在「听屿自建歌单」功能开关中关闭，重新开启后恢复此偏好',
+            disabled: !ownedEnabled,
+        },
+    );
+    b.toggle(
+        'general:showSmartGroup', '显示智能歌单', org.showSmartGroup !== false,
+        next => useLibraryOrganization.getState().patch({ showSmartGroup: next }),
+        { hint: '显示系统自动生成的歌单' },
+    );
+    b.note('隐藏分组不会删除歌单或影响正在播放的音乐。');
 
     // ---- 播放进入目标 ----
     // 原 UI 是两张大插图卡片；原生用同一份选项做成单选行（任务书允许的「单选」控件），

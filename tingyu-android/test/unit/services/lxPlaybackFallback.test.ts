@@ -40,3 +40,23 @@ it('does not retire a worker while another playback or prefetch call is still re
     finish('https://audio.example/current.mp3');await current;
     await vi.advanceTimersByTimeAsync(31000);expect(mock.stop).toHaveBeenCalledOnce();
 });
+
+it('permits a slow success but discards a late musicUrl after manual next before proxy registration',async()=>{
+    vi.useFakeTimers();
+    const song={id:7,name:'test',artists:[],album:{id:1,name:''},durationMs:9000,sourceRef:{kind:'online',providerId:'qq',mediaId:'m'}} as SongResult;
+    useLxSourceStore.setState({extensionEnabled:true,revision:88,scripts:[{id:'slow',name:'test',code:'',version:'1',description:'',author:'',homepage:'',capabilities:{}}],activeId:'slow'});
+    mock.match.mockResolvedValue(song);
+    mock.request.mockImplementation(()=>new Promise(resolve=>setTimeout(()=>resolve('https://audio.example/controlled.wav'),3200)));
+    let current=true;
+    const first=resolveLxSource(song,'standard',undefined,()=>current);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(mock.prepare).not.toHaveBeenCalled();
+    current=false;
+    const stale=expect(first).rejects.toMatchObject({name:'AbortError'});
+    const next=resolveLxSource(song,'standard');
+    await vi.advanceTimersByTimeAsync(3200);
+    await stale;
+    expect((await next)?.provenance?.scriptId).toBe('slow');
+    expect(mock.prepare).toHaveBeenCalledTimes(1);
+    expect(mock.request).toHaveBeenCalledTimes(2);
+});

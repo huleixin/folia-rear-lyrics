@@ -85,6 +85,7 @@ internal fun BoxScope.NativeTrackLocateOverlay(
     var previousDataKey by rememberSaveable(list) { mutableStateOf(dataKey) }
     var consumedRevision by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(list, dataKey, revision, tracks?.activeKey) {
+        if (tracks == null) return@LaunchedEffect
         val dataChanged = previousDataKey != dataKey
         previousDataKey = dataKey
         if (row != null && revision > consumedRevision) {

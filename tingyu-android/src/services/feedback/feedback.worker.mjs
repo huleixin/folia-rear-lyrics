@@ -34,7 +34,7 @@ self.onmessage=async ({data:{id,action,input}})=>{let sending=false;try{
     });
     let nativeCrashes=[];try{nativeCrashes=JSON.parse(input.nativeCrashes??'[]');}catch{}
     const crashes=[...nativeCrashes,...(input.crashes??[])].map(c=>({...c,at:typeof c.at==='string'?Date.parse(c.at):c.at,commit:String(c.commit??'').split('@').at(-1).replace(/-dirty$/,'')}));
-    const payload=validateFeedback(sanitizeFeedback({...input,diagnostics:input.includeDiagnostics?{events:unique,crashes,performance:input.performance??{}}:null}));
+    const payload=validateFeedback(sanitizeFeedback({...input,diagnostics:input.includeDiagnostics?{events:unique,crashes,performance:input.performance??{},...(input.usbExclusive!==undefined?{usbExclusive:input.usbExclusive}:{})}:null}));
     const body=JSON.stringify(payload);if(new TextEncoder().encode(body).length>MAX_LOG_BYTES+32768)throw Error('log_too_large');
     const r={localId:random(),capability:random(),at:Date.now(),body,status:'draft',category:payload.category};
     await prune();await write(r,false,true);

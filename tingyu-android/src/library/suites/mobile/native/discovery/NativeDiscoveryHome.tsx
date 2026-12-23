@@ -21,19 +21,20 @@ import {
 } from '../../../../../services/discovery/ranking';
 import { useLibraryInsightsData } from '../../../../core/bindings/useLibraryInsightsData';
 import { getNativeIdentityFailCount } from '../../../../../hooks/useDiscoveryListening';
-import { discoveryDay, discoverySources, isDiscoveryProviderExcluded, readDiscovery, readLivePersonalFm, loadHomeRecommendationCandidates } from '../../../../../services/discovery/service';
+import { discoveryDay, discoveryOwner, isDiscoveryProviderExcluded, loadHomeRecommendationCandidates } from '../../../../../services/discovery/service';
 import {
     ensurePlayableDiscoveryLead,
     isSongFromKnownUnauthenticatedProvider,
     isSongKnownStaticallyUnplayable,
 } from '../../../../../services/discovery/accountFilter';
-import { useDiscoveryRoaming, switchRoamingMode, endDiscoveryRoaming, type RoamingFetchMore } from '../../../../../services/discovery/roaming';
+import { useDiscoveryRoaming, endDiscoveryRoaming, ensureDiscoveryRoamingNext, isRoamingSessionForScope, type RoamingFetchMore } from '../../../../../services/discovery/roaming';
 import { useMobileLibraryStore } from '../../../../../stores/useMobileLibraryStore';
 import { buildLocalQueue, LIST_ROW_COVER_SIZE } from '../../../../../services/playbackAdapters';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../../../utils/appPlaybackGuards';
 import { getSongArtistLabel, getSongCoverUrl } from '../../../../../services/onlineMusic/songMetadata';
 import { absolutePageImage } from '../../../../../services/nativePages';
 import { omni } from '../../../../../services/onlineMusic/omni';
+import { supportsDiscoveryFeature } from '../../../../../services/discovery/platformCapabilities';
 import { visibleDiscoverySection } from '../../../../../services/discovery/visibility';
 import {
     formatDiscoveryCollectionSubtitle,
@@ -44,6 +45,8 @@ import { catalogBadgePageFields } from '../../../../../utils/catalogAudioLabels'
 import type { NativePageModel, PageActions, PageSection } from '../../../../../types/nativePages';
 import type { SongResult } from '../../../../../types';
 import OperationPanel from '../../../../../components/shared/OperationPanel';
+import { songDetailOptions } from '../../../../../components/app/search/searchCollectionAdapters';
+import { songActionBlocks, songPanelHeader } from '../../../../../components/shared/songOperationMenu';
 import { useSettingsModalStore } from '../../../../../stores/useSettingsModalStore';
 import { useLibraryHomeLocal } from '../../../../core/bindings/useLibraryHomeLocal';
 import { LOCAL_MUSIC_UPDATED_EVENT } from '../../../../../services/localMusicService';
@@ -59,6 +62,8 @@ import { resolveDefaultChartPlatform } from '../../../../../services/onlineMusic
 import { useChartsSheetController } from './useChartsSheetController';
 import { buildChartsSheetPanel } from './chartsSheetPanel';
 import DiscoveryHistoryPanel from './DiscoveryHistoryPanel';
+import { useOwnedPlaylistSettings } from '../../../../../services/ownedPlaylistService';
+import { songSourceId, songSourceLabel } from '../../../../../services/onlineMusic/songSourcePresentation';
 import { useDiscoveryActions } from './useDiscoveryActions';
 import { useUnifiedLibrary } from '../../../../core/bindings/useUnifiedLibrary';
 import { useOnlineProviderAccountStore } from '../../../../../stores/useOnlineProviderAccountStore';
@@ -72,19 +77,52 @@ import { isAndroidNativeRuntime } from '../../../../../utils/platform';
 const radarNames: Record<RadarKind, string> = { heart: '心动雷达', style: '风格雷达', time: '时光雷达', explore: '探索雷达', local: '本地雷达', niche: '小众雷达' };
 export default function NativeDiscoveryHome({ root, props, sources, onReady, onSources }: NativeHomeProps) {
     const { t } = useTranslation();
-    const settings = useDiscoverySettingsStore(), preferences = useDiscoveryPreferences();
+    const storeSettings = useDiscoverySettingsStore(), preferences = useDiscoveryPreferences();
     const settingsHydrated = useDiscoverySettingsHydrated();
+    const [committedSettings, setCommittedSettings] = useState(storeSettings);
+    const wasInteractiveRef = useRef(props.isInteractive);
+    const deferSettingsUntilRef = useRef(0);
+    useEffect(() => {
+        const wasInteractive = wasInteractiveRef.current;
+        wasInteractiveRef.current = props.isInteractive;
+        if (!props.isInteractive) {
+            deferSettingsUntilRef.current = 0;
+            return;
+        }
+        if (storeSettings === committedSettings) {
+            deferSettingsUntilRef.current = 0;
+            return;
+        }
+        if (!wasInteractive) {
+            deferSettingsUntilRef.current = performance.now() + 300;
+        }
+        const remaining = deferSettingsUntilRef.current - performance.now();
+        if (remaining > 0) {
+            const timer = window.setTimeout(() => {
+                deferSettingsUntilRef.current = 0;
+                setCommittedSettings(useDiscoverySettingsStore.getState());
+            }, Math.ceil(remaining));
+            return () => window.clearTimeout(timer);
+        }
+        deferSettingsUntilRef.current = 0;
+        setCommittedSettings(storeSettings);
+    }, [props.isInteractive, storeSettings, committedSettings]);
+    const settings = committedSettings;
     const effectiveSource = resolveEffectiveDiscoverySource(settings);
     const effectiveSettings = useMemo(
         () => effectiveSource === settings.source ? settings : { ...settings, source: effectiveSource },
         [settings, effectiveSource],
     );
     useEffect(() => {
-        if (settingsHydrated && effectiveSource !== settings.source) {
-            settings.patch({ source: effectiveSource });
+        // committedSettings is a delayed presentation snapshot, never a write-back authority.
+        // Normalizing it into the live store makes source changes oscillate between snapshots.
+        const current = useDiscoverySettingsStore.getState();
+        const currentSource = resolveEffectiveDiscoverySource(current);
+        if (settingsHydrated && currentSource !== current.source) {
+            current.patch({ source: currentSource });
         }
-    }, [settingsHydrated, effectiveSource, settings.source]);
-    const feed = useDiscoveryFeed(props.isInteractive), controls = useDiscoveryActions(props);
+    }, [settingsHydrated, storeSettings]);
+    const feed = useDiscoveryFeed(props.isInteractive, settings), controls = useDiscoveryActions(props);
     const unifiedPlaylists = useUnifiedLibrary(props.isInteractive && effectiveSource !== 'local', effectiveSource === 'local' ? 'all' : effectiveSource, 'playlists');
     const onlineAccounts = useOnlineProviderAccountStore(state => state.accounts);
     const discoveryCoverScope = useMemo(
@@ -113,6 +151,9 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         return () => document.removeEventListener('tingyu-discovery-settings', open);
     }, [props.isInteractive]);
     const isLocalSource = effectiveSource === 'local';
+    const appleSource = effectiveSource === 'appleMusic' && isAndroidNativeRuntime();
+    const roamingScope = JSON.stringify([effectiveSource, feed.owner]);
+    const roamingHere = isRoamingSessionForScope(roaming, roamingScope);
     const localHome = useLibraryHomeLocal({
         localSongs: props.localSongs,
         localPlaylists: props.localPlaylists,
@@ -121,6 +162,10 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     });
     const [localPlays, setLocalPlays] = useState<ResolvedLocalPlay[]>([]);
     useEffect(() => {
+        if (!isLocalSource) {
+            setLocalPlays(prev => prev.length ? [] : prev);
+            return;
+        }
         let cancelled = false;
         const reloadLocalPlays = () => {
             void resolveLocalPlayHistory(props.localSongs).then(items => {
@@ -135,27 +180,37 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             window.removeEventListener(LOCAL_PLAY_HISTORY_UPDATED_EVENT, reloadLocalPlays);
             window.removeEventListener(LOCAL_MUSIC_UPDATED_EVENT, reloadLocalPlays);
         };
-    }, [props.localSongs]);
+    }, [props.localSongs, isLocalSource]);
 
+    const includeLocalAllTracks = isLocalSource || (settings.includeLocal && effectiveSource === 'all' && settings.enabled.local !== false);
     const localAllTracks = useMemo(
-        () => buildLocalQueue(props.localSongs.slice(0, 600), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE),
-        [props.localSongs, props.localLibraryCatalog],
+        () => includeLocalAllTracks
+            ? buildLocalQueue(props.localSongs.slice(0, 600), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE)
+            : [],
+        [includeLocalAllTracks, props.localSongs, props.localLibraryCatalog],
     );
     const localDailyTracks = useMemo(
-        () => buildLocalQueue(pickDailyLocalSongs(props.localSongs, localDailySeed(), 30), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE),
-        [props.localSongs, props.localLibraryCatalog],
+        () => isLocalSource
+            ? buildLocalQueue(pickDailyLocalSongs(props.localSongs, localDailySeed(), 30), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE)
+            : [],
+        [isLocalSource, props.localSongs, props.localLibraryCatalog],
     );
     const localMostPlayedTracks = useMemo(() => {
+        if (!isLocalSource) return [];
         const ordered = [...localPlays].sort((a, b) => b.playCount - a.playCount || b.lastPlayedAt - a.lastPlayedAt).map(p => p.song);
         return buildLocalQueue(ordered.slice(0, 30), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE);
-    }, [localPlays, props.localLibraryCatalog]);
+    }, [isLocalSource, localPlays, props.localLibraryCatalog]);
     const localRecentTracks = useMemo(
-        () => buildLocalQueue(localPlays.slice(0, 24).map(p => p.song), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE),
-        [localPlays, props.localLibraryCatalog],
+        () => isLocalSource
+            ? buildLocalQueue(localPlays.filter(p => !p.hiddenFromRecent).slice(0, 24).map(p => p.song), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE)
+            : [],
+        [isLocalSource, localPlays, props.localLibraryCatalog],
     );
     const localForgottenTracks = useMemo(
-        () => buildLocalQueue(pickLeastRecentlyPlayed(localPlays, 30).map(p => p.song), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE),
-        [localPlays, props.localLibraryCatalog],
+        () => isLocalSource
+            ? buildLocalQueue(pickLeastRecentlyPlayed(localPlays, 30).map(p => p.song), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE)
+            : [],
+        [isLocalSource, localPlays, props.localLibraryCatalog],
     );
 
     const local = useMemo(
@@ -216,6 +271,14 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     // feedback event, so ordinary playback progress does not reshuffle the page.
     const seed = discoveryDay() + ':' + batch;
     const ranked = useMemo(() => rankDiscovery(candidates, preferences.values, effectiveSettings, 'heart', seed, Date.now(), 100), [candidates, preferences.values, effectiveSettings, seed]);
+    const rankedReasonByKey = useMemo(() => {
+        const map = new Map<string, string | undefined>();
+        for (const item of ranked) {
+            const key = getPlaybackSongKey(item.song);
+            if (!map.has(key)) map.set(key, item.reason);
+        }
+        return map;
+    }, [ranked]);
     const songs = ensurePlayableDiscoveryLead(controls.withoutHidden(ranked.map(item => item.song)));
     const recommendationSources = feed.visibleSources.filter(source => !isLocalSource
         && (isMixedMode ? !isDiscoveryProviderExcluded(source.providerId, onlineAccounts) : source.providerId === effectiveSource));
@@ -293,8 +356,8 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             ...insightsData.candidates.map(item => item.song),
             ...candidates,
             ...filteredRecent,
-        ].filter(song => !isMixedMode || !isSongFromKnownUnauthenticatedProvider(song, onlineAccounts, requiresAccountOf)),
-        [insightsData.candidates, candidates, filteredRecent, isMixedMode, onlineAccounts],
+        ].filter(song => appleSource ? recommendationEligible(song) : !isMixedMode || !isSongFromKnownUnauthenticatedProvider(song, onlineAccounts, requiresAccountOf)),
+        [insightsData.candidates, candidates, filteredRecent, appleSource, recommendationEligible, isMixedMode, onlineAccounts],
     );
 
     useEffect(() => {
@@ -302,17 +365,34 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         setLatestTimeRadarDiagnostics(diag);
     }, [timeRadarPool, preferences.values, effectiveSettings, timeRadarContext]);
 
-    // Local radar reads the local library even while the selected recommendation source is online.
-    // Time radar merges complete listening sessions, platform/local likes, and recent history.
-    const radar = (kind: RadarKind) => {
-        if (kind === 'time') {
-            return rankDiscovery(timeRadarPool, preferences.values, effectiveSettings, 'time', seed, Date.now(), 30, timeRadarContext).map(item => item.song);
-        }
-        const pool = kind === 'local'
+    const localRadarPool = useMemo(
+        () => isLocalSource
             ? buildLocalQueue(props.localSongs.slice(0, 600), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE)
-            : candidates;
-        return rankDiscovery(pool, preferences.values, effectiveSettings, kind, seed).map(item => item.song);
-    };
+            : [],
+        [isLocalSource, props.localSongs, props.localLibraryCatalog],
+    );
+    const radarCardKinds: RadarKind[] = useMemo(
+        () => isLocalSource ? ['local', 'time', 'style'] : ['style', 'time', 'explore'],
+        [isLocalSource],
+    );
+    const radarAllowed = useCallback(
+        (kind: RadarKind) => !appleSource || (kind !== 'local' && kind !== 'niche' && (kind === 'heart' || supportsDiscoveryFeature(effectiveSource, kind))),
+        [appleSource, effectiveSource],
+    );
+    const radarResultsByKind = useMemo(() => {
+        const out: Partial<Record<RadarKind, SongResult[]>> = {};
+        for (const kind of ['heart', 'style', 'time', 'explore', 'local'] as const) {
+            if (!radarAllowed(kind)) continue;
+            if (kind === 'time') {
+                out[kind] = rankDiscovery(timeRadarPool, preferences.values, effectiveSettings, 'time', seed, Date.now(), 30, timeRadarContext).map(item => item.song);
+            } else {
+                const pool = kind === 'local' ? localRadarPool : candidates;
+                out[kind] = rankDiscovery(pool, preferences.values, effectiveSettings, kind, seed).map(item => item.song);
+            }
+        }
+        return out;
+    }, [radarAllowed, timeRadarPool, preferences.values, effectiveSettings, seed, timeRadarContext, localRadarPool, candidates]);
+    const radar = (kind: RadarKind) => radarResultsByKind[kind] ?? [];
     const openRadar = (kind: RadarKind) => {
         const list = radar(kind);
         const emptyHint = kind === 'time'
@@ -329,45 +409,41 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         };
         controls.openSongs(radarNames[kind], list, desc, true, radarCoverMap[kind]);
     };
-    const fetchMoreRoamingCandidates: RoamingFetchMore = async () => {
-        if (isLocalSource) {
-            return buildLocalQueue(props.localSongs.slice(0, 600), undefined, props.localLibraryCatalog, LIST_ROW_COVER_SIZE);
-        }
-        const enabledProviders = discoverySources()
-            .filter(source => effectiveSource === 'all'
-                ? settings.enabled[source.providerId] !== false && !isDiscoveryProviderExcluded(source.providerId, onlineAccounts)
-                : source.providerId === effectiveSource)
-            .map(source => source.providerId);
-        if (!enabledProviders.length) return [];
+    const fetchMoreRoamingCandidates: RoamingFetchMore = async ({ round, signal }) => {
+        if (isLocalSource) return [];
+        const providers = recommendationSources.map(source => source.providerId);
+        const owners = providers.map(discoveryOwner);
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        const readOptions = effectiveSource === 'all' ? { requireAuthenticated: true } : undefined;
+        const cancel = () => controller.abort();
+        signal.addEventListener('abort', cancel, { once: true });
+        const timer = setTimeout(cancel, 8000);
         try {
-            const tasks = enabledProviders.flatMap(providerId => [
-                readLivePersonalFm(providerId, controller.signal, readOptions).catch(() => null),
-                readDiscovery(providerId, 'daily', controller.signal, false, readOptions).catch(() => null),
-            ]);
-            const results = await Promise.all(tasks);
-            return results
-                .flatMap(result => (result?.status === 'ready' ? result.songs : []))
-                .filter(song => effectiveSource !== 'all' || !isSongFromKnownUnauthenticatedProvider(song, onlineAccounts, requiresAccountOf));
+            if (signal.aborted) return [];
+            const result = await loadHomeRecommendationCandidates(providers, isMixedMode, round, songs, controller.signal);
+            if (signal.aborted) return [];
+            if (controller.signal.aborted || providers.some((provider, index) => discoveryOwner(provider) !== owners[index])) {
+                throw new Error('Discovery source changed or timed out');
+            }
+            return result.filter(recommendationEligible);
         } finally {
             clearTimeout(timer);
+            signal.removeEventListener('abort', cancel);
         }
     };
-    const roamModeLabel = roaming.mode === 'familiar' ? '偏熟悉' : roaming.mode === 'explore' ? '多探索' : '听屿漫游';
-    const roamActiveSubtitle = roaming.status === 'replenishing'
-        ? `正在补充漫游歌曲（${roamModeLabel}）…`
+    const heartCandidates = [...songs, ...recommendationHistory, ...(isLocalSource ? localAllTracks : [])].filter(recommendationEligible);
+    const roamCanRetry = roamingHere && (roaming.status === 'error' || roaming.exhausted);
+    const roamNotice = !roamingHere ? '' : roaming.status === 'replenishing'
+        ? '正在补充漫游歌曲…'
         : roaming.status === 'error'
-            ? (roaming.notice || '网络波动，稍后自动重试补充歌曲')
+            ? (roaming.notice || '暂时无法获取推荐歌曲，请稍后重试')
             : roaming.exhausted
-                ? '当前曲库已全部漫游完毕'
-                : `正在漫游（${roamModeLabel}）· 下一首继续发现`;
+                ? (roaming.notice || '当前来源暂无新的推荐歌曲')
+                : '';
     const pullRefreshActiveRef = useRef(false);
     useEffect(() => {
         if (!pullRefreshActiveRef.current || feed.busy) return;
         pullRefreshActiveRef.current = false;
-        if (!isLocalSource && scopedResults.length > 0 && scopedResults.every(result => result.status === 'error')) {
+        if (!isLocalSource && scopedResults.length > 0 && scopedResults.every(result => result.status === 'error' || result.refreshFailed)) {
             controls.setNotice('推荐刷新失败，已保留当前内容，请稍后重试');
         }
     }, [feed.busy, isLocalSource, scopedResults, controls]);
@@ -382,10 +458,12 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             feed.retry();
         },
         next: () => { controls.setNotice(''); void recommendation.next(); },
-        roam: () => roaming.active ? endDiscoveryRoaming() : controls.roam(songs, 'balanced', fetchMoreRoamingCandidates),
-        roamBalanced: () => roaming.active ? switchRoamingMode('balanced', songs) : controls.roam(songs, 'balanced', fetchMoreRoamingCandidates),
-        roamFamiliar: () => roaming.active ? switchRoamingMode('familiar', songs) : controls.roam(songs, 'familiar', fetchMoreRoamingCandidates),
-        roamExplore: () => roaming.active ? switchRoamingMode('explore', songs) : controls.roam(songs, 'explore', fetchMoreRoamingCandidates),
+        roam: () => roamingHere ? endDiscoveryRoaming() : controls.roam(heartCandidates, 'balanced', fetchMoreRoamingCandidates, roamingScope),
+        heart: () => controls.startHeart(heartCandidates, fetchMoreRoamingCandidates, roamingScope),
+        retryRoam: () => { if (roamingHere) void ensureDiscoveryRoamingNext(true); },
+        roamBalanced: () => controls.roam(heartCandidates, 'balanced', fetchMoreRoamingCandidates, roamingScope),
+        roamFamiliar: () => controls.roam(heartCandidates, 'familiar', fetchMoreRoamingCandidates, roamingScope),
+        roamExplore: () => controls.roam(heartCandidates, 'explore', fetchMoreRoamingCandidates, roamingScope),
         [recommendationDetailAction]: () => {
             recommendation.cancel();
             controls.openSongs(isLocalSource ? '常听精选与本地推荐' : '猜你想听', recommendationResult.songs,
@@ -393,7 +471,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         },
         allRadar: () => setRadarOpen(true),
         history: () => setHistoryOpen(true), allCollections: () => setCollectionsOpen(true),
-        recentAll: () => controls.openSongs('最近播放', isLocalSource ? localRecentTracks : recent),
+        recentAll: () => controls.openSongs('最近播放', isLocalSource ? localRecentTracks : appleSource ? filteredRecent : recent, '', true, undefined, undefined, true),
         library: () => {
             useMobileLibraryStore.getState().setPage('library');
             if (isLocalSource) useMobileLibraryStore.getState().setLocalMusicOpen(true);
@@ -406,7 +484,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     const [radarOpen, setRadarOpen] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false), [collectionsOpen, setCollectionsOpen] = useState(false);
     const sourceItems = [{ providerId: 'all', displayName: '综合推荐' }, ...feed.visibleSourceTabs].map(source => {
-        const action = 'source:' + source.providerId; actions[action] = () => settings.patch({ source: source.providerId });
+        const action = 'source:' + source.providerId; actions[action] = () => storeSettings.patch({ source: source.providerId });
         const title = source.providerId === 'all' ? '综合推荐' : source.providerId === 'local' ? '本地音乐' : omni.getProviderLabel(source.providerId);
         return { id: action, title, selected: effectiveSource === source.providerId, action };
     });
@@ -418,15 +496,21 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     const homeCollectionLimit = effectiveSource === 'qishui' ? 12 : 24;
     const collectionsTitle = getDiscoveryCollectionsSectionTitle(effectiveSource, discoveryCollections);
     const collectionsMoreLabel = effectiveSource === 'qishui' || discoveryCollections.length > homeCollectionLimit ? '查看更多' : '全部';
-    const rows = (list: SongResult[], prefix: string, queue = list) => list.map(song => {
-        const key = prefix + getPlaybackSongKey(song), source = getPlaybackSourceRef(song);
-        const reason = ranked.find(item => getPlaybackSongKey(item.song) === getPlaybackSongKey(song))?.reason;
-        actions[key] = () => props.onPlaySong(song, queue); actions[key + ':menu'] = () => controls.setMenu({ song, queue, reason });
-        return { id: key, title: song.name, subtitle: getSongArtistLabel(song) + ' · ' + (source.kind === 'online' ? omni.getProviderLabel(source.providerId) : '本地'),
-            image: absolutePageImage(getSongCoverUrl(song)), action: key, secondary: key + ':menu', secondaryLabel: '⋮', ...catalogBadgePageFields(song, t) };
-    });
+    const ownedEnabled = useOwnedPlaylistSettings(state => state.enabled);
+    const rows = (list: SongResult[], prefix: string, queue = list) => {
+        const showSources = effectiveSource === 'all' || new Set(list.map(songSourceId)).size > 1;
+        return list.map(song => {
+            const songKey = getPlaybackSongKey(song);
+            const key = prefix + songKey;
+            const reason = rankedReasonByKey.get(songKey);
+            actions[key] = () => props.onPlaySong(song, queue); actions[key + ':menu'] = () => controls.setMenu({ song, queue, reason, recent: prefix === 'recent:' });
+            return { id: key, title: song.name, subtitle: getSongArtistLabel(song), ...(showSources ? { sourceLabel: songSourceLabel(song) } : {}),
+                image: absolutePageImage(getSongCoverUrl(song)), action: key, secondary: key + ':menu', secondaryLabel: '⋮', ...catalogBadgePageFields(song, t) };
+        });
+    };
     const selectedSources = effectiveSource === 'all' ? feed.visibleSources : feed.visibleSources.filter(source => source.providerId === effectiveSource);
     const capableSources = (kind:'daily'|'fm') => selectedSources.filter(source => omni.getRecommendationCapabilities(source.providerId)[kind]);
+    const appleChart = scopedResults.find(result => result.kind === 'charts');
     const shortcuts = isLocalSource
         ? [
             {
@@ -441,7 +525,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
                 title: '心动模式',
                 image: 'heart',
                 disabled: songs.length === 0,
-                run: () => actions.roamFamiliar({}),
+                run: () => actions.heart({}),
             },
             {
                 id: 'quick:local-frequent',
@@ -469,13 +553,19 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             actions[entry.id] = entry.run;
             return { id: entry.id, title: entry.title, action: entry.id, image: entry.image, disabled: entry.disabled };
         })
-        : (['daily','heart','fm','charts'] as const).filter(kind => kind === 'charts' ? true : kind === 'heart' ? songs.length > 0 : capableSources(kind).length > 0).map(kind=>{
+        : (['daily','heart','fm','charts'] as const).filter(kind => (!appleSource || (kind !== 'daily' && supportsDiscoveryFeature(effectiveSource, kind))) && (kind === 'charts' ? true : kind === 'heart' ? songs.length > 0 : capableSources(kind).length > 0)).map(kind=>{
             const targets = kind==='daily'||kind==='fm' ? capableSources(kind) : [];
             const available = kind==='charts' ? true : kind==='heart' ? songs.length>0 : targets.length>0;
             const action='quick:'+kind;
             actions[action]=()=>{
-                if(kind==='charts'){chartsSheet.openSheet(resolveDefaultChartPlatform(effectiveSource));return;}
-                if(kind==='heart'){actions.roamFamiliar({});return;}
+                if (kind === 'charts') {
+                    if (!appleSource) chartsSheet.openSheet(resolveDefaultChartPlatform(effectiveSource));
+                    else if (appleChart?.status === 'login') void props.account.startLogin(effectiveSource);
+                    else if (appleChart?.status === 'ready') controls.openSongs('Apple Music · 热门歌曲', appleChart.songs, '当前账号所在地区的 Apple Music 热门歌曲。');
+                    else if (!feed.busy) feed.retry();
+                    return;
+                }
+                if(kind==='heart'){actions.heart({});return;}
                 if(!available){controls.setNotice((activePlatformLabel||'当前启用平台')+'暂不支持'+({daily:'每日推荐',fm:'私人 FM'}[kind])+'。');return;}
                 if(effectiveSource!=='all' && targets.length===1 && kind!=='daily'){
                     void controls.load(targets[0].providerId, kind);
@@ -484,9 +574,9 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
                 setShortcut(kind);
             };
             return {id:action,title:{daily:'每日推荐',heart:'心动模式',fm:'私人 FM',charts:'排行榜'}[kind],action,
-                image:{daily:'calendar',heart:'heart',fm:'radio',charts:'chart-no-axes-column'}[kind],disabled:controls.busy||!available};
+                image:{daily:'calendar',heart:'heart',fm:'radio',charts:'chart-no-axes-column'}[kind],disabled:controls.busy||!available||(appleSource && kind==='charts' && feed.busy && !appleChart)};
         });
-    const roamIdleSubtitle = activePlatformLabel ? `在${activePlatformLabel}发现属于你的下一首` : '让熟悉与未知，在下一首相遇';
+    const roamIdleSubtitle = activePlatformLabel ? `听屿根据${activePlatformLabel}的可用曲库和听歌偏好推荐` : '根据你的听歌偏好，持续发现喜欢的音乐';
     const localAlbums = localHome.sections.find(s => s.key === 'albums')?.groups ?? [];
     const localPlaylists = localHome.sections.find(s => s.key === 'playlists')?.groups ?? [];
     const myOnlinePlaylists = useMemo(() => {
@@ -515,16 +605,22 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
         }
         return merged;
     }, [isLocalSource, effectiveSource, feed.visibleSources, sources.online.providerId, sources.online.collections, settings.enabled, unifiedPlaylists.pages, onlineAccounts]);
-    const radarCardKinds: RadarKind[] = isLocalSource ? ['local', 'time', 'style'] : ['style', 'time', 'explore'];
     const sections: Record<string, PageSection> = {
-        roam: { id: 'discovery-brand', layout: 'discoveryHero', items: [{ id: 'roam', title: '听屿漫游', subtitle: roaming.active ? roamActiveSubtitle : roamIdleSubtitle, action: 'roam', secondaryLabel:roaming.active?'退出漫游':'立即漫游',disabled:!roaming.active&&!songs.length }] },
-        roamModes: { id: 'discovery-roam-modes', layout: 'chips', items: [
-            { id: 'roam-balanced', title: '听屿漫游', action: 'roamBalanced', selected: roaming.active && roaming.mode === 'balanced' },
-            { id: 'roam-familiar', title: '偏熟悉', action: 'roamFamiliar', selected: roaming.active && roaming.mode === 'familiar' },
-            { id: 'roam-explore', title: '多探索', action: 'roamExplore', selected: roaming.active && roaming.mode === 'explore' },
-        ] },
+        roam: {
+            id: 'discovery-brand', layout: 'discoveryHero', text: roamNotice,
+            ...(roamCanRetry ? { footerLabel: '重试推荐', footerAction: 'retryRoam' } : {}),
+            items: [
+                { id: 'roam', title: '听屿漫游', subtitle: roamIdleSubtitle, action: 'roam', selected: roamingHere,
+                    secondaryLabel: roamingHere ? '退出漫游' : '立即漫游', disabled: !roamingHere && !songs.length },
+                ...(roamingHere ? [
+                    { id: 'roam-balanced', title: '均衡推荐', subtitle: '在熟悉与新鲜之间漫游。', action: 'roamBalanced', selected: roaming.mode === 'balanced' },
+                    { id: 'roam-familiar', title: '偏熟悉', subtitle: '多一些熟悉的旋律。', action: 'roamFamiliar', selected: roaming.mode === 'familiar' },
+                    { id: 'roam-explore', title: '多探索', subtitle: '遇见更多未听过的音乐。', action: 'roamExplore', selected: roaming.mode === 'explore' },
+                ] : []),
+            ],
+        },
         shortcuts: { id: 'shortcuts', layout: 'quickLinks', items: shortcuts },
-        radars: { id: 'discovery-radars', title: '你的专属雷达', layout: 'radarCards', more: 'allRadar', moreLabel: '全部', items: radarCardKinds.filter(kind => radar(kind).length > 0).map(kind => {
+        radars: { id: 'discovery-radars', title: '你的专属雷达', layout: 'radarCards', more: 'allRadar', moreLabel: '全部', items: radarCardKinds.filter(kind => radarAllowed(kind) && radar(kind).length > 0).map(kind => {
             const action = 'radar:' + kind, list = radar(kind);
             actions[action] = () => openRadar(kind);
             actions[action+':play'] = () => { if(list.length)props.onPlaySong(list[0],list); };
@@ -558,7 +654,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
                 const subtitle = formatDiscoveryCollectionSubtitle(collection, omni.getProviderLabel(collection.providerId), effectiveSource);
                 return { id: action, title: collection.name, ...(subtitle ? { subtitle } : {}), image: absolutePageImage(collection.coverUrl), action };
             }), more: 'allCollections', moreLabel: collectionsMoreLabel },
-        recent: { id: 'recent', title: t('mobileLibrary.recent'), layout: 'cards', more: 'recentAll', moreLabel: '全部', items: rows((isLocalSource ? localRecentTracks : recent).slice(0, 12), 'recent:') },
+        recent: { id: 'recent', title: t('mobileLibrary.recent'), layout: 'cards', more: 'recentAll', moreLabel: '全部', items: rows((isLocalSource ? localRecentTracks : appleSource ? filteredRecent : recent).slice(0, 12), 'recent:') },
         playlists: isLocalSource
             ? {
                 id: 'playlists',
@@ -602,12 +698,12 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             },
     };
     const collectionsSupported = isLocalSource || selectedSources.some(source => omni.getRecommendationCapabilities(source.providerId).collections);
-    const visible: PageSection[] = [{ id: 'discovery-sources', layout: 'chips', items: sourceItems }, ...settings.modules.filter(id => !settings.hidden.includes(id) && sections[id] && visibleDiscoverySection(id, sections[id], collectionsSupported)).flatMap(id => {
-        if(id==='roam'&&roaming.active)return [sections[id],sections.roamModes];
-        return [sections[id]];
-    })];
+    const visible: PageSection[] = [
+        { id: 'discovery-sources', layout: 'chips', items: sourceItems },
+        ...settings.modules.filter(id => !settings.hidden.includes(id) && sections[id] && visibleDiscoverySection(id, sections[id], collectionsSupported)).map(id => sections[id]),
+    ];
     if (feed.busy && !isLocalSource && !songs.length) visible.push({ id: 'discovery-loading', layout: 'message', text: '正在读取推荐，已有内容可继续使用…' });
-    if (!feed.busy && !songs.length) {
+    if (!feed.busy && !songs.length && !appleSource) {
         const hasExcludedUnauthenticated = isMixedMode && feed.visibleSources.some(source => isDiscoveryProviderExcluded(source.providerId, onlineAccounts));
         const emptyText = isLocalSource
             ? '暂无本地音乐，可进入「本地音乐」扫描或导入手机音频目录。'
@@ -632,14 +728,19 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
     const hideUnloggedIn = settings.hideUnloggedInPrompts !== false && effectiveSource === 'all';
     scopedResults.filter(result => {
         if (result.status === 'login') return !hideUnloggedIn;
-        return result.status === 'error';
+        return result.status === 'error' || result.refreshFailed;
     }).forEach(result => {
         if (result.status === 'login') {
             const loginAction = 'login:' + result.providerId;
-            actions[loginAction] = () => { useSettingsModalStore.getState().openSettings('options', 'accounts'); };
+            actions[loginAction] = () => {
+                if (appleSource) void props.account.startLogin(effectiveSource);
+                else useSettingsModalStore.getState().openSettings('options', 'accounts');
+            };
             visible.push({ id: 'status:' + result.providerId + result.kind, layout: 'message', text: omni.getProviderLabel(result.providerId) + '：部分个性化内容需登录后获取。', more: loginAction, moreLabel: '去登录' });
         } else {
-            visible.push({ id: 'status:' + result.providerId + result.kind, layout: 'message', text: omni.getProviderLabel(result.providerId) + '：暂时加载失败，其他来源仍可使用。' });
+            visible.push({ id: 'status:' + result.providerId + result.kind, layout: 'message',
+                text: appleSource ? 'Apple Music 暂时加载失败，请检查网络或订阅状态。' : omni.getProviderLabel(result.providerId) + '：暂时加载失败，其他来源仍可使用。',
+                ...(appleSource ? { more: 'refresh', moreLabel: '重试' } : {}) });
         }
     });
     if (controls.notice) visible.push({ id: 'notice', layout: 'message', text: controls.notice });
@@ -673,7 +774,7 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
                 }
             }
         }}/>
-        <OperationPanel id="discovery-radars" panel={radarOpen ? { title: '听屿雷达', blocks: [{ kind: 'actions', id: 'radars', items: (['heart','style','explore','time','local'] as RadarKind[]).map(kind => ({ id: kind, label: radarNames[kind], hint: kind === 'local' ? '离线曲库' : '最多30首 · 真实推荐依据' })) }] } : null} onClose={() => setRadarOpen(false)} onAction={id => { setRadarOpen(false); openRadar(id as RadarKind); }}/>
+        <OperationPanel id="discovery-radars" panel={radarOpen ? { title: '听屿雷达', blocks: [{ kind: 'actions', id: 'radars', items: (['heart','style','explore','time','local'] as RadarKind[]).filter(kind => radarAllowed(kind) && (!appleSource || radar(kind).length > 0)).map(kind => ({ id: kind, label: radarNames[kind], hint: kind === 'local' ? '离线曲库' : '最多30首 · 真实推荐依据' })) }] } : null} onClose={() => setRadarOpen(false)} onAction={id => { setRadarOpen(false); openRadar(id as RadarKind); }}/>
         <DiscoveryHistoryPanel open={historyOpen} sources={selectedSources} onClose={() => setHistoryOpen(false)} onSongs={(title, list) => { setHistoryOpen(false); controls.openSongs(title, list); }}/>
         <OperationPanel id="discovery-collections" panel={collectionsOpen ? { title: getDiscoveryCollectionsMoreTitle(effectiveSource), blocks: [{ kind: 'actions', id: 'collections', items: discoveryCollections.map(collection => {
             const hint = formatDiscoveryCollectionSubtitle(collection, omni.getProviderLabel(collection.providerId), effectiveSource);
@@ -682,6 +783,18 @@ export default function NativeDiscoveryHome({ root, props, sources, onReady, onS
             const collection = discoveryCollections.find(item => id === 'pick:' + item.providerId + ':' + item.id);
             setCollectionsOpen(false); if (collection) controls.openCollection(collection);
         }}/>
-        <OperationPanel id="discovery-track" panel={controls.menu ? { title: controls.menu.song.name, subtitle: controls.menu.reason, blocks: [{ kind: 'actions', id: 'track', items: [{ id: 'play', label: '播放', icon: 'play' }, { id: 'enqueue', label: '添加到队列', icon: 'plus' }, ...(getPlaybackSourceRef(controls.menu.song).kind === 'online' ? [{ id: 'like', label: omni.isSongLiked(controls.menu.song) ? '取消收藏' : '收藏', icon: 'heart' }] : []), { id: 'dislike', label: '不感兴趣' }] }] } : null} onClose={() => controls.setMenu(null)} onAction={id => { void controls.menuAction(id); }}/>
+        <OperationPanel id="discovery-track" panel={controls.menu && (() => {
+            const { song, recent } = controls.menu;
+            const ref = getPlaybackSourceRef(song);
+            const canAdd = ownedEnabled || ref.kind === 'local' || ref.kind === 'navidrome' || (ref.kind === 'online' && omni.canAddSongToPlaylist(song));
+            return { ...songPanelHeader(song), blocks: songActionBlocks([
+                { id: 'play', label: '播放', icon: 'play' },
+                { id: 'enqueue', label: '添加到队列', icon: 'plus' },
+                ...(canAdd ? [{ id: 'playlist', label: '添加到歌单', icon: 'list-plus' }] : []),
+                ...(ref.kind === 'online' ? [{ id: 'like', label: omni.isSongLiked(song) ? '取消收藏' : '收藏', icon: 'heart' }] : []),
+                ...songDetailOptions(song).map(option => option.row),
+                ...(recent ? [{ id: 'removeRecent', label: '移除播放记录', icon: 'trash2', tone: 'danger' as const }] : [{ id: 'dislike', label: '不感兴趣' }]),
+            ]) };
+        })()} onClose={() => controls.setMenu(null)} onAction={id => { void controls.menuAction(id); }}/>
     </>;
 }

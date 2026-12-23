@@ -92,12 +92,41 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
         return getOrBuildPartitaLayout(layoutCacheRef.current, activeLine, theme, windowHeight, resolvedPartitaTuning);
     }, [activeLine, theme, windowHeight, resolvedPartitaTuning]);
 
+    const guideHost = useRef<HTMLDivElement>(null);
+    const guideHeight = useRef(32);
+    const guideSampleAt = useRef(-Infinity);
     const nextLineRef = useRef<Line | null>(upcomingLine);
     useEffect(() => {
         nextLineRef.current = upcomingLine;
     }, [upcomingLine]);
 
+    useEffect(() => {
+        if (!showText || !resolvedPartitaTuning.showGuideLines || props.paused || props.staticMode || !props.stageMusicEnabled) {
+            guideHeight.current = 32;
+            guideSampleAt.current = -Infinity;
+            guideHost.current?.style.removeProperty('--partita-active-guide-scale');
+        }
+    }, [showText, resolvedPartitaTuning.showGuideLines, props.paused, props.staticMode, props.stageMusicEnabled]);
+
     useMotionValueEvent(currentTime, 'change', (latest: number) => {
+        const activeGuide = props.stageMusicEnabled && showText && resolvedPartitaTuning.showGuideLines;
+        const music = activeGuide ? props.stageMusicDrawing?.read(Boolean(props.paused || props.staticMode)) : undefined;
+        // Animate only guide spans; this is the existing playback-clock listener, not a new RAF.
+        if (guideHost.current && activeGuide) {
+            const height = music ? 32 + Math.round(Math.min(19, (12 * music.low + 11 * music.transient) * music.budget)) : 32;
+            if (height !== guideHeight.current) {
+                guideHeight.current = height;
+                if (height === 32) guideHost.current.style.removeProperty('--partita-active-guide-scale');
+                else guideHost.current.style.setProperty('--partita-active-guide-scale', String(height / 32));
+            }
+            if (music && height > 32) {
+                const now = performance.now();
+                if (now - guideSampleAt.current >= 1000 && guideHost.current.querySelector('[data-partita-active-guide]')) {
+                    guideSampleAt.current = now;
+                    props.stageMusicDrawing?.applied('partita', { activeGuideHeight: (height - 32) / 19 }, now);
+                }
+            }
+        }
         const nextLine = nextLineRef.current;
         if (!nextLine) {
             return;
@@ -155,6 +184,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
             <div ref={rearFrameRef} data-rear-current-fit={rear ? 'partita' : undefined}
                 style={rear ? { position: 'absolute', inset: 0, overflow: 'visible', transformOrigin: '0 0', pointerEvents: 'none' } : { display: 'contents' }}>
             <motion.div
+                ref={guideHost}
                 data-rear-content-layer="true" className="relative z-10 w-full h-full flex items-center justify-center p-2 pointer-events-none will-change-transform"
                 animate={lyricContainerFloat.animate}
                 transition={lyricContainerFloat.transition}

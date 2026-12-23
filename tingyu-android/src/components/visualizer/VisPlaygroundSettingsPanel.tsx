@@ -1,9 +1,12 @@
+import type { HanabiTuning } from './hanabi/types';
 import type { NebbiaTuning } from './nebbia/types';
-import type { MachiTuning } from './machi/types';
+import type { MachiTuning,MachiSceneId } from './machi/types';
 import type { MetaphorTuning } from './metaphor/types';
 import type { TuneTuning } from './tune/types';
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CaptionsOff, Focus, Monitor, PanelTop, RotateCcw, type LucideIcon } from 'lucide-react';
+import { selectWorkshopStage, useWorkshopSnapshot } from '../../services/stageWorkshopBridge';
+import {canUseWorkshopTarget} from '../../utils/workshopRandomPool';
+import { AlertTriangle, CaptionsOff, ChevronRight, Focus, Monitor, PanelTop, RotateCcw, type LucideIcon } from 'lucide-react';
 import SafeRangeInput from '../shared/SafeRangeInput';
 import {
     type CappellaAvatarImage,
@@ -65,6 +68,7 @@ import { usePlayerChromeSettingsStore } from '../../stores/usePlayerChromeSettin
 interface PresetOption<T> {
     label: string;
     value: T;
+    disabled?: boolean;
 }
 
 interface PresetGroupProps<T> {
@@ -75,6 +79,7 @@ interface PresetGroupProps<T> {
     isDaylight: boolean;
     theme: Theme;
     isOptionActive?: (option: PresetOption<T>) => boolean;
+    stageChoices?: boolean;
 }
 
 interface ToggleRowProps {
@@ -88,6 +93,8 @@ interface ToggleRowProps {
 
 interface VisPlaygroundSettingsPanelProps {
     readOnlyExternalTunings?:boolean;
+    machiRearScene?:MachiSceneId|null;
+    onMachiRearRecalibrate?:()=>void;
     activeSection: VisPlaygroundEditSection;
     onSectionChange: (section: VisPlaygroundEditSection) => void;
     t: (key: string) => string;
@@ -95,6 +102,15 @@ interface VisPlaygroundSettingsPanelProps {
     theme: Theme;
     visualizerMode: VisualizerMode;
     visualizerEntry: VisualizerRegistryEntry;
+    blockedStageMode?: VisualizerMode;
+    blockedStageHint?: string;
+    stageModePicker?: React.ReactNode;
+    workshopScreen?: 'front' | 'rear';
+    workshopManual?: boolean;
+    onOpenWorkshop?: () => void;
+    stageAppearanceTools?: React.ReactNode;
+    hanabiTuning?: HanabiTuning;
+    onHanabiTuningChange?: (patch: Partial<HanabiTuning>) => void;
     onVisualizerModeChange?: (mode: VisualizerMode) => void;
     onResetVisualizerTuning?: () => void;
     controlCardBg: string;
@@ -238,12 +254,15 @@ const PresetGroup = <T,>({
     isDaylight,
     theme,
     isOptionActive,
+    stageChoices,
 }: PresetGroupProps<T>) => (
     <div className="space-y-2.5" data-settings-style='{"gap":10}' data-settings-layout="column">
         <div className="text-xs font-medium uppercase tracking-[0.24em] opacity-60" style={{ color: theme.secondaryColor }} data-settings-style='{"font":12,"weight":500,"tone":"muted"}' data-settings-layout="column">
             {label}
         </div>
-        <div className="flex flex-wrap gap-2" data-settings-style='{"tone":"choice","gap":8}' data-settings-layout="wrap">
+        <div className={stageChoices ? 'grid grid-cols-3 gap-2' : 'flex flex-wrap gap-2'}
+            data-settings-style={stageChoices ? '{"columns":3,"gap":8,"tone":"stage-grid"}' : '{"tone":"choice","gap":8}'}
+            data-settings-layout={stageChoices ? 'grid' : 'wrap'}>
             {options.map(option => {
                 const isActive = isOptionActive ? isOptionActive(option) : option.value === value;
 
@@ -252,13 +271,16 @@ const PresetGroup = <T,>({
                         key={String(option.value)}
                         type="button"
                         aria-pressed={isActive}
+                        disabled={option.disabled}
                         onClick={() => onChange(option.value)}
-                        className="px-3 py-2 rounded-full text-sm transition-all border"
+                        className={(stageChoices ? 'min-h-12 px-1 py-2 rounded-xl' : 'px-3 py-2 rounded-full') + ' text-sm transition-colors border disabled:opacity-50'}
                         style={{
                             ...getAccentOptionStyle(isActive, theme, isDaylight),
-                            color: theme.primaryColor,
+                            color: stageChoices && isActive ? theme.secondaryColor : theme.primaryColor,
+                            textAlign: 'center',
                         }}
-                     data-settings-style='{"radius":64,"font":14,"border":true,"fill":true,"minHeight":44,"center":true,"padding":[12,8,12,8]}' data-settings-layout="row">
+                     data-settings-style={JSON.stringify({radius:stageChoices ? 13 : 64,tone:stageChoices ? "stage-grid-choice" : undefined,font:14,border:true,fill:true,minHeight:stageChoices ? 48 : 44,center:true,
+                         padding:stageChoices ? [4,8,4,8] : [12,8,12,8]})} data-settings-layout="row">
                         {option.label}
                     </button>
                 );
@@ -334,7 +356,7 @@ const SectionTabs: React.FC<Pick<VisPlaygroundSettingsPanelProps, 'activeSection
     theme,
     isDaylight,
 }) => (
-    <div className="inline-flex w-fit items-center gap-1 rounded-full p-1" style={{ backgroundColor: colorWithAlpha(theme.backgroundColor, isDaylight ? 0.34 : 0.52) }} data-settings-style='{"align":"center","gap":4,"radius":64,"padding":[4,4,4,4]}' data-settings-layout="row">
+    <div className="grid w-full min-w-0 grid-cols-4 items-center gap-1 rounded-full p-1" style={{ backgroundColor: colorWithAlpha(theme.backgroundColor, isDaylight ? 0.34 : 0.52) }} data-settings-style='{"columns":4,"gap":4,"radius":64,"padding":[4,4,4,4]}' data-settings-layout="segment">
         {SECTION_OPTIONS.map(section => {
             const active = activeSection === section;
             return (
@@ -343,12 +365,13 @@ const SectionTabs: React.FC<Pick<VisPlaygroundSettingsPanelProps, 'activeSection
                     type="button"
                     aria-pressed={active}
                     onClick={() => onSectionChange(section)}
-                    className="rounded-full border px-3 py-1.5 text-sm transition-all"
+                    className="min-w-0 whitespace-nowrap overflow-hidden text-ellipsis rounded-full border px-1 py-1.5 text-sm font-medium transition-colors"
                     style={{
                         ...getAccentOptionStyle(active, theme, isDaylight),
                         color: active ? theme.primaryColor : theme.secondaryColor,
+                        fontWeight: active ? 600 : 500,
                     }}
-                 data-settings-style='{"radius":64,"border":true,"font":14,"padding":[12,6,12,6]}' data-settings-layout="row">
+                 data-settings-style='{"radius":64,"border":true,"font":14,"padding":[4,6,4,6],"center":true}' data-settings-layout="row">
                     {getSectionLabel(section, t)}
                 </button>
             );
@@ -359,6 +382,8 @@ const SectionTabs: React.FC<Pick<VisPlaygroundSettingsPanelProps, 'activeSection
 const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (props) => {
     const {
         readOnlyExternalTunings=false,
+        machiRearScene,
+        onMachiRearRecalibrate,
         activeSection,
         onSectionChange,
         t,
@@ -366,7 +391,12 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         theme,
         visualizerMode,
         visualizerEntry,
+        stageModePicker,
+        workshopScreen, workshopManual, onOpenWorkshop,
+        stageAppearanceTools, hanabiTuning, onHanabiTuningChange,
         onVisualizerModeChange,
+        blockedStageMode,
+        blockedStageHint,
         onResetVisualizerTuning,
         controlCardBg,
         rangeInputClass,
@@ -489,9 +519,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         VISUALIZER_REGISTRY.map(entry => ({
             label: getVisualizerModeLabel(entry.mode, t),
             value: entry.mode,
+            disabled: entry.mode===blockedStageMode,
         }))
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ), [t, foliumVisualizerEntries]);
+    ), [t, foliumVisualizerEntries, blockedStageMode]);
+    const workshop = useWorkshopSnapshot(Boolean(workshopScreen));
+    const workshopSupported = !!workshopScreen && (workshop.supportedTargets?.includes(workshopScreen) ?? workshopScreen === 'front');
+    const fixedRearWorkshop = workshopScreen==='rear' && workshop.rearFixedDefaultOnly===true;
+    const workshopOptions = workshopSupported && workshopScreen ? workshop.installed.filter(entry =>
+        canUseWorkshopTarget(entry,workshopScreen) && (!fixedRearWorkshop || entry.availability?.rear?.canUse===true)
+    ).map(entry => ({value:entry.manifest.id,label:entry.manifest.name,disabled:!workshopManual})) : [];
+    const workshopMode = workshopManual && workshopSupported && workshopScreen &&
+        workshopOptions.some(option => option.value === workshop.selections[workshopScreen])
+        ? workshop.selections[workshopScreen] : undefined;
     const [subtitleFontFamilyDraft, setSubtitleFontFamilyDraft] = useState(subtitleFontFamily ?? '');
 
     useEffect(() => {
@@ -588,17 +628,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                         {Math.round(fontScale * 100)}%
                                     </span>
                                 </div>
-                                <input
-                                    type="range"
-                                    min="0.85"
-                                    max="1.4"
-                                    step="0.05"
+                                <SafeRangeInput
+                                    aria-label={t('options.fontSize')}
+                                    min={0.85}
+                                    max={1.4}
+                                    step={0.05}
                                     value={fontScale}
-                                    onChange={(event) => onFontScaleChange(parseFloat(event.target.value))}
+                                    valueText={`${Math.round(fontScale * 100)}%`}
+                                    onValueChange={onFontScaleChange}
                                     onPointerDown={onSliderPointerDown}
-                                    onPointerUp={onSliderCommit}
+                                    onCommit={onSliderCommit}
                                     className={rangeInputClass}
-                                 data-settings-layout="column"/>
+                                    data-settings-layout="column"
+                                />
                             </div>
                         </fieldset>
 
@@ -643,23 +685,21 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                             {fontWeightSliderValue}
                                         </span>
                                     </div>
-                                    <input
+                                    <SafeRangeInput
                                         aria-label={t('options.fontWeight')}
-                                        type="range"
-                                        min="100"
-                                        max="900"
-                                        step="10"
+                                        min={100}
+                                        max={900}
+                                        step={10}
                                         value={fontWeightSliderValue}
-                                        onChange={(event) => {
-                                            const next = parseInt(event.target.value, 10);
+                                        onValueChange={(next) => {
                                             setFontWeightSliderValue(next);
                                             onFontWeightChange(next);
                                         }}
                                         onPointerDown={onSliderPointerDown}
-                                        onPointerUp={onSliderCommit}
-                                        onPointerCancel={onSliderCommit}
+                                        onCommit={onSliderCommit}
                                         className={rangeInputClass}
-                                     data-settings-layout="column"/>
+                                        data-settings-layout="column"
+                                    />
                                 </div>
                             </div>
                         )}
@@ -671,17 +711,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                     {Math.round(visualizerOpacity * 100)}%
                                 </span>
                             </div>
-                            <input
-                                type="range"
-                                min="0.2"
-                                max="1"
-                                step="0.05"
+                            <SafeRangeInput
+                                aria-label={t('options.visualizerOpacity')}
+                                min={0.2}
+                                max={1}
+                                step={0.05}
                                 value={visualizerOpacity}
-                                onChange={(event) => onVisualizerOpacityChange?.(parseFloat(event.target.value))}
+                                valueText={`${Math.round(visualizerOpacity * 100)}%`}
+                                onValueChange={next => onVisualizerOpacityChange?.(next)}
                                 onPointerDown={onSliderPointerDown}
-                                onPointerUp={onSliderCommit}
+                                onCommit={onSliderCommit}
                                 className={rangeInputClass}
-                             data-settings-layout="column"/>
+                                data-settings-layout="column"
+                            />
                         </div>
                     </div>
                 )}
@@ -725,6 +767,7 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                         </div>
 
                         {backgroundEntry.renderSettingsPanel?.({
+                            monetImageFramingEnabled: visualizerMode === 'monet',
                             config: backgroundConfig,
                             actions: backgroundActions,
                             t,
@@ -757,22 +800,45 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                 />
                             </div>
 
+                            {stageModePicker}
                             <PresetGroup
-                                label={t('options.visualizerMode')}
+                                label={t('options.visualizerMode')} stageChoices
                                 value={visualizerMode}
+                                isOptionActive={option => !workshopMode && option.value === visualizerMode}
                                 options={modeOptions}
                                 onChange={(mode) => onVisualizerModeChange?.(mode)}
                                 isDaylight={isDaylight}
                                 theme={theme}
                             />
+                            {workshopOptions.length > 0 && <PresetGroup label="扩展舞台" stageChoices
+                                value={workshopMode ?? ''} options={workshopOptions}
+                                onChange={id => {if(workshopManual && workshopScreen && workshopSupported) void selectWorkshopStage(id,workshopScreen);}} isDaylight={isDaylight} theme={theme}/>}
+                            {fixedRearWorkshop && workshopOptions.length > 0 && <p data-settings-layout="wrap">LSP 背屏使用固定默认效果，暂不支持工坊参数调节。</p>}
+                            {workshopOptions.length > 0 && !workshopManual && <p data-settings-layout="wrap">扩展舞台支持手动与普通随机；高级随机及智能导演暂仅内置舞台。</p>}
+                            {onOpenWorkshop && <button type="button" onClick={onOpenWorkshop}
+                                className="flex w-full items-center gap-2 py-2 text-left"
+                                data-stage-setting-row data-settings-layout="row"
+                                data-settings-style='{"align":"between","gap":8,"minHeight":54,"padding":[0,4,0,4],"font":14}'
+                                aria-label="舞台工坊，发现与管理更多舞台">
+                                <span className="flex min-w-0 flex-1 flex-col gap-1" data-settings-layout="column" data-settings-style='{"grow":true,"gap":3}'>
+                                    <span data-settings-layout="wrap" data-settings-style='{"font":14,"weight":500,"tone":"text"}'>舞台工坊</span>
+                                    <span data-settings-layout="wrap" data-settings-style='{"font":12,"tone":"muted"}'>发现与管理更多舞台</span>
+                                </span>
+                                <ChevronRight size={16}/>
+                            </button>}
+                            {blockedStageHint&&<p role="status" className="text-xs" data-settings-layout="wrap">{blockedStageHint}</p>}
+                            {!workshopMode && stageAppearanceTools}
                             {renderMissingFoliumHint('visualizer')}
                         </div>
 
-                        {visualizerEntry.renderSettingsPanel?.({
+                        {!workshopMode && visualizerEntry.renderSettingsPanel?.({
                             t,
                             isDaylight,
                             theme,
                             readOnlyExternalTunings,
+                            machiRearScene,
+                            onMachiRearRecalibrate,
+                            hanabiTuning, onHanabiTuningChange,
                             controlCardBg,
                             rangeInputClass,
                             classicTuning,
@@ -827,7 +893,7 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                         })}
 
                         {/* Folium tunings other mods registered for this mode (registries.tunings). */}
-                        {!readOnlyExternalTunings&&<FoliumTuningCards
+                        {!workshopMode && !readOnlyExternalTunings&&<FoliumTuningCards
                             mode={visualizerMode}
                             theme={theme}
                             isDaylight={isDaylight}
@@ -981,18 +1047,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                     {Math.round(subtitleFontScale * 100)}%
                                 </span>
                             </div>
-                            <input
+                            <SafeRangeInput
                                 aria-label={t('options.subtitleFontScale')}
-                                type="range"
-                                min="0.85"
-                                max="1.4"
-                                step="0.05"
+                                min={0.85}
+                                max={1.4}
+                                step={0.05}
                                 value={subtitleFontScale}
-                                onChange={(event) => onSubtitleFontScaleChange(parseFloat(event.target.value))}
+                                valueText={`${Math.round(subtitleFontScale * 100)}%`}
+                                onValueChange={onSubtitleFontScaleChange}
                                 onPointerDown={onSliderPointerDown}
-                                onPointerUp={onSliderCommit}
+                                onCommit={onSliderCommit}
                                 className={rangeInputClass}
-                             data-settings-layout="column"/>
+                                data-settings-layout="column"
+                            />
                         </div>
 
                         {!subtitleFontInheritsLyrics && (
@@ -1039,23 +1106,21 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                                     {subtitleFontWeightSliderValue}
                                                 </span>
                                             </div>
-                                            <input
+                                            <SafeRangeInput
                                                 aria-label={t('options.subtitleFontWeight')}
-                                                type="range"
-                                                min="100"
-                                                max="900"
-                                                step="10"
+                                                min={100}
+                                                max={900}
+                                                step={10}
                                                 value={subtitleFontWeightSliderValue}
-                                                onChange={(event) => {
-                                                    const next = parseInt(event.target.value, 10);
+                                                onValueChange={(next) => {
                                                     setSubtitleFontWeightSliderValue(next);
                                                     onSubtitleFontWeightChange?.(next);
                                                 }}
                                                 onPointerDown={onSliderPointerDown}
-                                                onPointerUp={onSliderCommit}
-                                                onPointerCancel={onSliderCommit}
+                                                onCommit={onSliderCommit}
                                                 className={rangeInputClass}
-                                             data-settings-layout="column"/>
+                                                data-settings-layout="column"
+                                            />
                                         </div>
                                     </div>
                                 )}
@@ -1069,17 +1134,19 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                                     {Math.round(subtitleOverlayOpacity * 100)}%
                                 </span>
                             </div>
-                            <input
-                                type="range"
-                                min="0.2"
-                                max="1"
-                                step="0.05"
+                            <SafeRangeInput
+                                aria-label={t('options.subtitleOverlayOpacity')}
+                                min={0.2}
+                                max={1}
+                                step={0.05}
                                 value={subtitleOverlayOpacity}
-                                onChange={(event) => onSubtitleOverlayOpacityChange?.(parseFloat(event.target.value))}
+                                valueText={`${Math.round(subtitleOverlayOpacity * 100)}%`}
+                                onValueChange={next => onSubtitleOverlayOpacityChange?.(next)}
                                 onPointerDown={onSliderPointerDown}
-                                onPointerUp={onSliderCommit}
+                                onCommit={onSliderCommit}
                                 className={rangeInputClass}
-                             data-settings-layout="column"/>
+                                data-settings-layout="column"
+                            />
                         </div>
                     </div>
                 )}

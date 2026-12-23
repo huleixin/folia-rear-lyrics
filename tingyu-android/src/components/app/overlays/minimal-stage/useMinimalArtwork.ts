@@ -1,3 +1,4 @@
+import { useVisibleCoverArtwork } from '../../../../hooks/useVisibleCoverArtwork';
 import { useEffect, useRef, useState } from 'react';
 import type { SongResult } from '../../../../types';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
@@ -7,7 +8,8 @@ import { navigationMark } from '../../../../services/navigationTiming';
 // src/components/app/overlays/minimal-stage/useMinimalArtwork.ts
 // Image recovery owns only its new cache URLs. It never revokes a URL supplied by the player.
 type Picture = { key: string; url: string; image: HTMLImageElement };
-export function useMinimalArtwork(url: string | null, track?: SongResult | null) {
+export function useMinimalArtwork(fallback: string | null, track?: SongResult | null) {
+    const url=useVisibleCoverArtwork(fallback,track,true,'player');
     const key = track ? getPlaybackSongKey(track) : url ?? '';
     const remote = track ? getSongCoverUrl(track) || null : null;
     const trackRef = useRef(track); trackRef.current = track;

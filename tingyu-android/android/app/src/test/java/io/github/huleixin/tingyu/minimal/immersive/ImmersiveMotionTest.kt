@@ -10,6 +10,17 @@ import org.junit.Test
 
 // One timeline must produce identical geometry when revisiting a position in either direction.
 class ImmersiveMotionTest {
+    @Test fun islandOnlyShowsTheOriginalControlsAtTheMeasuredEndpoint() {
+        val entry=mutableStateOf(0f)
+        val motion=ImmersivePlayerMotion(Rect(20f,710f,374f,758f),Rect(30f,715f,68f,753f),
+            entry,NativeStageExit(),mutableStateOf(0f),false,islandHandoff=true)
+        for(p in listOf(0f,.001f,.05f,.38f,1f,.61f,.07f,.001f,0f)){
+            entry.value=p
+            assertEquals(if(p==0f) 1f else 0f,motion.miniAlpha(),0f)
+            assertEquals(1f-motion.miniAlpha(),motion.shellAlpha(),0f)
+        }
+    }
+
     @Test fun entryAndInterruptedExitShareContinuousGeometry() {
         val panel = Rect(10f,700f,390f,760f)
         val cover = Rect(20f,710f,60f,750f)

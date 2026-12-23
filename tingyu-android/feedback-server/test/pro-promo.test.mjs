@@ -206,8 +206,25 @@ test('限免活动默认关闭且安全隔离：草稿不泄露、免费零AI、
     }), f.env, mockDoubaoFetch());
     assert.equal(formalAiRes.status, 403);
 
+    // A bad palette leaves promotional calls intact. It cannot escape validation by adding layout fields.
+    const palettePath = '/api/ai/palette';
+    const paletteRequest = key => {
+        const raw = JSON.stringify({installId:freeDev.installId,prompt:'雨夜都市',idempotencyKey:key});
+        return new Request('https://test.invalid'+palettePath,{method:'POST',headers:signProHeaders(freeDev,palettePath,raw),body:raw});
+    };
+    const qa = key => f.sql.prepare('SELECT status,response_json FROM ai_tuner_requests WHERE idempotency_key=?').get('palette:'+key);
+    const left = () => f.sql.prepare('SELECT promo_ai_calls_remaining FROM pro_accounts WHERE id=?').get(claimJson.entitlement.accountId)?.promo_ai_calls_remaining;
+    const beforeBad = left();
+    assert.equal(beforeBad,2);
+    const bad = await handleAiTunerRequest(paletteRequest('bad_palette_once'), f.env, mockDoubaoFetch(), 'palette');
+    assert.equal(bad.status,422);
+    assert.equal(left(),beforeBad);
+    assert.equal(qa('bad_palette_once').status,'palette_failed');
+    const badReplay = await handleAiTunerRequest(paletteRequest('bad_palette_once'), f.env, () => assert.fail('retried finished failure'), 'palette');
+    assert.equal(badReplay.status,502);
+
     // 活动领取用户可正常调用两次真实 AI，第三次（含跨天）均被拒绝（不每日刷新），后台统计独立记录
-    for (const idx of [1, 2]) {
+    for (const idx of [1]) {
         const aiRaw = JSON.stringify({ installId: freeDev.installId, prompt: `第${idx}次清澈调音`, idempotencyKey: `promo_ok_call_${idx}` });
         const okRes = await handleAiTunerRequest(new Request('https://test.invalid/api/ai/tuner', {
             method: 'POST',
@@ -219,13 +236,32 @@ test('限免活动默认关闭且安全隔离：草稿不泄露、免费零AI、
         assert.equal(okJson.remainingQuota, 2 - idx);
     }
 
-    // 幂等重放第二次请求：命中缓存，不重复扣费
-    const replayRaw = JSON.stringify({ installId: freeDev.installId, prompt: '第2次清澈调音', idempotencyKey: 'promo_ok_call_2' });
-    const replayRes = await handleAiTunerRequest(new Request('https://test.invalid/api/ai/tuner', {
-        method: 'POST',
-        headers: signProHeaders(freeDev, '/api/ai/tuner', replayRaw),
-        body: replayRaw,
-    }), f.env, mockDoubaoFetch());
+    const palettes = [
+        {name:'暮色',description:'温和紫色',primary:'#9575BC',secondary:'#47517C',accent:'#D08782',layout:'removed'},
+        {name:'灯雨',description:'低饱和蓝绿',primary:'#5889B8',secondary:'#2D8991',accent:'#E4AA4C'},
+        {name:'灰粉',description:'柔和玫瑰色',primary:'#AB4C71',secondary:'#E3C0AE',accent:'#454444'},
+    ];
+    let allowResponse, started;
+    const upstreamStarted = new Promise(resolve=>{ started=resolve; });
+    const delayedResponse = new Promise(resolve=>{ allowResponse=resolve; });
+    const success = handleAiTunerRequest(paletteRequest('good_palette_once'), f.env, async ()=>{
+        started();
+        await delayedResponse;
+        return Response.json({choices:[{message:{content:JSON.stringify({palettes})}}],usage:{total_tokens:320}});
+    }, 'palette');
+    await upstreamStarted;
+    const [duplicate, other] = await Promise.all([
+        handleAiTunerRequest(paletteRequest('good_palette_once'),f.env,()=>assert.fail('duplicate charged'),'palette'),
+        handleAiTunerRequest(paletteRequest('another_palette_now'),f.env,()=>assert.fail('shared quota overspent'),'palette'),
+    ]);
+    allowResponse();
+    assert.equal(duplicate.status,409);
+    assert.equal(other.status,403);
+    const generated = await (await success).json();
+    assert.equal(generated.palettes.length,3);
+    assert.equal(generated.palettes[0].layout,undefined);
+    assert.equal(generated.remainingQuota,0);
+    const replayRes = await handleAiTunerRequest(paletteRequest('good_palette_once'), f.env, () => assert.fail('completed replay charged'), 'palette');
     assert.equal(replayRes.status, 200);
 
     // 第 3 次请求直接拒绝（403 user_quota_exceeded），且即使跨天重置 daily_reset_day 也不刷新赠送次数
@@ -251,8 +287,8 @@ test('限免活动默认关闭且安全隔离：草稿不泄露、免费零AI、
     // 校验后台统计分离与活动看板数据
     const ov = await (await f.call('/api/admin/pro/overview?fresh=1', { headers: admin })).json();
     assert.equal(ov.operations.promoTrialAccounts, 1);
-    assert.equal(ov.aiService.metrics.promoRequests, 2);
-    assert.equal(ov.aiService.metrics.promoTokens, 640);
+    assert.equal(ov.aiService.metrics.promoRequests, 3);
+    assert.equal(ov.aiService.metrics.promoTokens, 960);
     assert.equal(ov.aiService.metrics.internalTestRequests, 0);
 
     const promosList = await (await f.call('/api/admin/pro/promos', { headers: admin })).json();
@@ -261,7 +297,7 @@ test('限免活动默认关闭且安全隔离：草稿不泄露、免费零AI、
     assert.equal(launch.remainingClaims, 1);
     assert.equal(launch.actualAiUsersCount, 1);
     assert.equal(launch.totalCallsUsed, 2);
-    assert.equal(launch.tokensUsed, 640);
+    assert.equal(launch.tokensUsed, 960);
 });
 
 test('限量并发防超领、防重复领取、Token 硬预算耗尽、紧急停领/停AI与既有Pro/内测权益保护', async () => {

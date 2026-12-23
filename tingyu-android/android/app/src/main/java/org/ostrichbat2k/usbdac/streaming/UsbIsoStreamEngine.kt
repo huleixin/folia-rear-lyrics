@@ -18,7 +18,10 @@
 
 package org.ostrichbat2k.usbdac.streaming
 
+import io.github.huleixin.tingyu.diagnostics.DiagnosticLog
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 import org.ostrichbat2k.usbdac.UsbAudioTuning
 import org.ostrichbat2k.usbdac.protocol.SyncType
 import org.ostrichbat2k.usbdac.protocol.UacStreamFormat
@@ -86,7 +89,6 @@ internal class UsbIsoStreamEngine(
 
     private val frameBytes = channels * format.subslotSize
 
-    private var isoHandle = 0L
     private var streamThread: Thread? = null
 
     /**
@@ -94,8 +96,9 @@ internal class UsbIsoStreamEngine(
      * never be switched back on by a later [start] -- a single shared flag did exactly that to a
      * thread [stop] had to leave stuck, which then streamed alongside the new one (#147).
      */
-    private class Run {
+    private class Run(val handle: Long, val feedback: Long, val streamId: String) {
         @Volatile var active = true
+        var closed = false
     }
 
     @Volatile private var currentRun: Run? = null
@@ -130,7 +133,6 @@ internal class UsbIsoStreamEngine(
     // whenever this format isn't SyncType.ASYNC with a feedback endpoint, or when opening the
     // feedback stream itself failed; a feedback failure never affects the main fields above.
     // Reaped by the streaming thread itself, never a thread of its own (#139) -- see start().
-    private var feedbackHandle = 0L
 
     // Set in start() before the streaming thread starts; only that thread uses it (#124).
     private var feedbackCrossCheck: FeedbackRateCrossCheck? = null
@@ -193,11 +195,42 @@ internal class UsbIsoStreamEngine(
      * rotation, and the main loop resubmitted slots still in flight (#139). So the one streaming
      * thread reaps everything and hands each completion to the stream that owns it.
      */
+    @Synchronized
     fun start(holdSilence: Boolean = false): Boolean {
         if (streaming || !previousRunCleared()) return false
+        if (session?.attachIsoStream(this) == false) return false
+        val streamId = UUID.randomUUID().toString()
+        var mainHandle = 0L
+        var feedbackHandle = 0L
+        var handedToThread = false
+        try {
+            mainHandle = openAndStart(holdSilence, streamId) { main, feedback ->
+                mainHandle = main
+                feedbackHandle = feedback
+            }
+            handedToThread = mainHandle != 0L
+            return handedToThread
+        } finally {
+            if (!handedToThread) {
+                currentRun?.active = false
+                streamThread = null
+                finishStream(mainHandle, feedbackHandle)
+            }
+        }
+    }
+
+    private fun openAndStart(
+        holdSilence: Boolean,
+        streamId: String,
+        onHandlesOpened: (main: Long, feedback: Long) -> Unit,
+    ): Long {
         silenceGate = holdSilence
         fadeInPending = false
         urbsReaped = 0L
+        currentUrbsSubmitted = 0L
+        currentUnderrunCount = 0
+        currentReapErrors = 0
+        underrunCount = 0
         val fd = if (fileDescriptorOverride >= 0) fileDescriptorOverride else (session?.connection?.fileDescriptor ?: -1)
 
         // THE pacing fix: a high-speed device schedules one iso packet per 125us *microframe*,
@@ -252,8 +285,11 @@ internal class UsbIsoStreamEngine(
                     "sampleRateHz" to sampleRateHz,
                 ),
             )
-            return false
+            streamEvent("usb-iso-open", streamId, "failed", "native-open-failed")
+            return 0
         }
+        onHandlesOpened(handle, 0L)
+        streamEvent("usb-iso-open", streamId, "success")
         io.github.huleixin.tingyu.playback.usb.UsbDiagnosticsLedger.record(
             "usb_stream",
             "INFO",
@@ -273,7 +309,6 @@ internal class UsbIsoStreamEngine(
                 "maxPacketSize=${format.maxPacketSize} handle=$handle usbSpeed=$speedName " +
                 "bInterval=${format.bInterval} (pacing $packetsPerSecond packets/sec, " +
                 "${packetDurationNs / 1000}us/packet, $packetsPerUrb packets/urb)")
-        isoHandle = handle
         // The most one packet may ever carry. An Asynchronous device can ask for more than the
         // nominal rate through feedback (accepted up to FEEDBACK_RATE_TOLERANCE_FRACTION above
         // it), so the ceiling is that, limited to what the endpoint's wMaxPacketSize holds --
@@ -399,6 +434,11 @@ internal class UsbIsoStreamEngine(
                 // dry) rather than the deliberate pause-silence case above.
                 if (read < total) {
                     underrunCount++
+                    currentUnderrunCount = underrunCount
+                    if (underrunCount == 1) {
+                        streamEvent("usb-iso-underrun", streamId, "observed", data = JSONObject()
+                            .put("bytes", read).put("expectedBytes", total).put("underrunCount", underrunCount))
+                    }
                     if (underrunCount == 1 || underrunCount % 50 == 0) {
                         L.w(
                             "UsbIsoStreamEngine: ring buffer underrun #$underrunCount -- wanted $total " +
@@ -431,12 +471,39 @@ internal class UsbIsoStreamEngine(
         feedbackCrossCheck = FeedbackRateCrossCheck(sampleRateHz, packetsPerSecond)
         val feedbackDecoder = FeedbackDecoder(sampleRateHz, packetsPerSecond, maxSamplesPerPacket)
         val feedback = openFeedbackStreamIfApplicable(fd, scheduler, feedbackDecoder)
+        onHandlesOpened(handle, feedback?.handle ?: 0L)
 
-        val run = Run()
+        val run = Run(handle, feedback?.handle ?: 0L, streamId)
+        var firstPcmSubmitted = false
+        var firstPcmCompleted = false
+        var firstCompletion = false
+        val probeSignal = session?.isAtx001 == true
+        var pcmSeen = 0L
+        var nextProbeFrame = 0L
+        fun notePcmSubmit() {
+            if (lastUrbRealAudioFrames <= 0) return
+            if (!probeSignal && firstPcmSubmitted) return
+            pcmSeen += lastUrbRealAudioFrames
+            if (probeSignal && pcmSeen >= nextProbeFrame && nextProbeFrame <= sampleRateHz * 6L) {
+                // A completed, full-length URB can contain digital silence. Inspect only
+                // one payload per second at stream start; never retain sample data.
+                val size = lastUrbRealAudioFrames * frameBytes
+                val hasSignal = (0 until size).any { urbBuffer[it] != 0.toByte() }
+                streamEvent("usb-iso-pcm-signal", streamId, "observed", data = JSONObject()
+                    .put("frame", pcmSeen).put("bytes", size).put("nonzero", hasSignal)
+                    .put("alt", format.alternateSetting))
+                nextProbeFrame += sampleRateHz
+            }
+            if (firstPcmSubmitted) return
+            firstPcmSubmitted = true
+            streamEvent("usb-iso-first-pcm-submit", streamId, "success", data = JSONObject()
+                .put("bytes", lastUrbRealAudioFrames * frameBytes))
+        }
         currentRun = run
         lastUrbSubmittedAtMs = System.currentTimeMillis()
         streamThread =
             Thread {
+                try {
                     // Default thread priority competes on equal footing with the decoder/GC/UI
                     // for CPU time -- fine at 44.1/48kHz's lower data rate (~176-192 KB/s), but
                     // confirmed, reproduced at 96kHz (~384 KB/s): audible crackling through the
@@ -451,9 +518,11 @@ internal class UsbIsoStreamEngine(
                     // audio output thread would.
                     setUrgentAudioPriority()
                     L.i("UsbIsoStreamEngine: streaming thread starting ($sampleRateHz Hz)")
+                    var prefillSubmitted = 0
                     for (slot in 0 until urbQueue.numUrbs) {
+                        if (!run.active) break
                         val generation = flushGeneration.get()
-                        val total = buildUrb()
+                        buildUrb()
                         // Retry once immediately before giving up on this slot -- see #59: a
                         // slot that's never submitted here never enters the reap/resubmit
                         // rotation at all, permanently shrinking it by one for the rest of the
@@ -469,12 +538,22 @@ internal class UsbIsoStreamEngine(
                                 "UsbIsoStreamEngine: initial submitIso failed twice for slot $slot " +
                                     "-- this URB stays unsubmitted")
                         } else {
+                            prefillSubmitted++
+                            notePcmSubmit()
                             // Credit ONLY real audio frames read from ringBuffer once reapIsoAny()
                             // confirms this slot completed; never credit zero-padded underrun bytes.
                             slotFrames[slot] = lastUrbRealAudioFrames.toLong()
                             slotCreditable[slot] = lastUrbWasAudio && lastUrbRealAudioFrames > 0
                             slotGeneration[slot] = generation
                         }
+                    }
+                    currentUrbsSubmitted = prefillSubmitted.toLong()
+                    if (!run.active) return@Thread
+                    streamEvent("usb-iso-prefill", streamId, if (prefillSubmitted > 0) "success" else "failed",
+                        data = JSONObject().put("count", prefillSubmitted).put("attempt", urbQueue.numUrbs))
+                    if (prefillSubmitted == 0) {
+                        onFatalStreamError()
+                        return@Thread
                     }
                     feedback?.submitAll()
 
@@ -497,9 +576,19 @@ internal class UsbIsoStreamEngine(
                     var urbsPaced = 0L
                     var submitted = 0
                     var reapErrors = 0
+                    var noCompletionLogged = false
                     while (run.active) {
                         val reaped = nativeBridge.reapIsoAny(handle)
                         if (!run.active) break
+                        if (reaped == UsbNativeBridge.REAP_NO_COMPLETION) {
+                            if (!noCompletionLogged &&
+                                System.currentTimeMillis() - lastUrbSubmittedAtMs >= UsbAudioTuning.STALL_THRESHOLD_MS) {
+                                noCompletionLogged = true
+                                streamEvent("usb-iso-no-completion", streamId, "failed", "reap-timeout",
+                                    JSONObject().put("urbsSubmitted", currentUrbsSubmitted).put("urbsReaped", urbsReaped))
+                            }
+                            continue
+                        }
                         if (reaped < 0) {
                             reapErrors++
                             currentReapErrors = reapErrors
@@ -527,6 +616,8 @@ internal class UsbIsoStreamEngine(
                                         "underrunCount" to underrunCount,
                                     ),
                                 )
+                                streamEvent("usb-iso-transfer-failed", streamId, "failed", "fatal-reap",
+                                    JSONObject().put("returnCode", reaped))
                                 onFatalStreamError()
                                 break
                             }
@@ -558,8 +649,19 @@ internal class UsbIsoStreamEngine(
                             creditedFrames = 0L
                             appliedFlushGeneration = currentGeneration
                         }
+                        val clean = UsbNativeBridge.reapedCleanly(reaped)
+                        if (!firstCompletion) {
+                            firstCompletion = true
+                            streamEvent("usb-iso-first-completion", streamId, if (clean) "success" else "observed",
+                                if (clean) "" else "unclean-urb")
+                        }
                         if (slotCreditable[slot] && slotGeneration[slot] == currentGeneration) {
                             creditedFrames += slotFrames[slot]
+                            if (clean && !firstPcmCompleted) {
+                                firstPcmCompleted = true
+                                streamEvent("usb-iso-first-pcm-complete", streamId, "success",
+                                    data = JSONObject().put("bytes", slotFrames[slot] * frameBytes))
+                            }
                         }
                         urbsReaped++
 
@@ -569,8 +671,9 @@ internal class UsbIsoStreamEngine(
                             Thread.sleep(waitNs / 1_000_000L, (waitNs % 1_000_000L).toInt())
                         }
 
+                        if (!run.active) break
                         val generation = flushGeneration.get()
-                        val total = buildUrb()
+                        buildUrb()
                         // Retry once immediately before giving up on this slot -- see #59: unlike
                         // every other slot, which keeps cycling through reapIsoAny() even after a
                         // failed resubmit (so a future reap just finds it still full of stale
@@ -592,11 +695,13 @@ internal class UsbIsoStreamEngine(
                                 "USB submitIso failed twice on slot $slot",
                                 mapOf("slot" to slot, "submitted" to submitted, "sampleRateHz" to sampleRateHz),
                             )
+                            streamEvent("usb-iso-transfer-failed", streamId, "failed", "resubmit-failed")
                             onFatalStreamError()
                             break
                         }
+                        notePcmSubmit()
                         submitted++
-                        currentUrbsSubmitted = submitted.toLong()
+                        currentUrbsSubmitted = submitted.toLong() + prefillSubmitted
                         currentUnderrunCount = underrunCount
                         margin.record(System.nanoTime() - reapedAtNs, waitNs.coerceAtLeast(0L))
                         lastUrbSubmittedAtMs = System.currentTimeMillis()
@@ -641,15 +746,28 @@ internal class UsbIsoStreamEngine(
                                     "max pacing wait ${margin.maxPacingWaitNs / NANOS_PER_MICRO}us")
                         }
                     }
-                    run.active = false
                     L.i("UsbIsoStreamEngine: streaming thread exiting ($submitted submitted, $reapErrors reap errors)")
+                } finally {
+                    run.active = false
+                    val packetErrors = try {
+                        nativeBridge.getPacketErrorStats(handle)
+                    } finally {
+                        synchronized(run) { run.closed = true }
+                        finishStream(run.handle, run.feedback)
+                    }
+                    streamEvent("usb-iso-stop", streamId, "completed", data = JSONObject()
+                        .put("urbsSubmitted", currentUrbsSubmitted).put("urbsReaped", urbsReaped)
+                        .put("framesOutput", framesOutput).put("reapErrors", currentReapErrors)
+                        .put("underrunCount", currentUnderrunCount)
+                        .put("badPacketCount", packetErrors[0]).put("shortBytesCount", packetErrors[1]))
                 }
+            }
                 .apply {
                     isDaemon = true
                     name = "UsbAudioOutput-stream"
                     start()
                 }
-        return true
+        return handle
     }
 
     /**
@@ -681,7 +799,6 @@ internal class UsbIsoStreamEngine(
             L.w("UsbIsoStreamEngine: failed to open feedback iso stream -- continuing without rate correction")
         } else {
             L.i("UsbIsoStreamEngine: opened feedback iso stream endpoint=${feedback.address} handle=$handle")
-            feedbackHandle = handle
         }
         return if (handle == 0L) null else FeedbackStream(handle, feedback.maxPacketSize, scheduler, decoder)
     }
@@ -752,43 +869,50 @@ internal class UsbIsoStreamEngine(
         }
     }
 
+    @Synchronized
     fun stop() {
-        if (!streaming && isoHandle == 0L && feedbackHandle == 0L) return
-        currentRun?.active = false
-        // Cancelling either stream's URBs wakes the one thread reaping them both.
-        if (isoHandle != 0L) nativeBridge.cancelIso(isoHandle)
-        if (feedbackHandle != 0L) nativeBridge.cancelIso(feedbackHandle)
+        currentRun?.let { run ->
+            run.active = false
+            synchronized(run) {
+                if (!run.closed) {
+                    nativeBridge.cancelIso(run.handle)
+                    if (run.feedback != 0L) nativeBridge.cancelIso(run.feedback)
+                }
+            }
+        }
         streamThread?.join(UsbAudioTuning.STREAM_THREAD_JOIN_TIMEOUT_MS)
-
         if (isStreamThreadStuck(streamThread)) {
-            // cancelIso() failed to unblock the thread's native call within the timeout --
-            // freeing either handle now would race a still-running reapIsoAny()/submitIso() over
-            // memory closeIsoStream() frees underneath it, a genuine use-after-free (confirmed,
-            // reproduced -- see UsbAudioTuning.STREAM_THREAD_JOIN_TIMEOUT_MS's doc comment). The
-            // one thread uses both streams, so both stay open. Leaking the handles and the stuck
-            // thread is the safe failure mode here: [streaming] is already false, so nothing
-            // further gets submitted from this instance, and a later call into this same
-            // function (e.g. a retried pause()/release()) will attempt the same cancel-and-join
-            // sequence again rather than being permanently blocked.
-            L.e(
-                "UsbIsoStreamEngine: streaming thread did not stop within " +
-                    "${UsbAudioTuning.STREAM_THREAD_JOIN_TIMEOUT_MS}ms of cancelIso() -- leaving " +
-                    "the native stream(s) open rather than risk a use-after-free")
+            L.e("UsbIsoStreamEngine: timed out waiting for stream shutdown; the worker still owns its handles")
+            currentRun?.let { streamEvent("usb-iso-stop", it.streamId, "failed", "shutdown-timeout") }
             return
         }
         streamThread = null
-        if (isoHandle != 0L) {
-            nativeBridge.closeIsoStream(isoHandle)
-            isoHandle = 0L
+    }
+
+    private fun finishStream(handle: Long, feedback: Long) {
+        try {
+            if (handle != 0L) nativeBridge.cancelIso(handle)
+            if (feedback != 0L) nativeBridge.cancelIso(feedback)
+            if (handle != 0L) nativeBridge.closeIsoStream(handle)
+            if (feedback != 0L) nativeBridge.closeIsoStream(feedback)
+        } finally {
+            session?.detachIsoStream(this)
+            reportPipelineStats(null)
         }
-        if (feedbackHandle != 0L) {
-            nativeBridge.closeIsoStream(feedbackHandle)
-            feedbackHandle = 0L
-        }
-        // Stream genuinely stopped (not a transient pause-silence gap, which doesn't call this at
-        // all) -- clear rather than leave the pipeline visualizer showing numbers frozen from a
-        // track that isn't playing anymore.
-        reportPipelineStats(null)
+    }
+
+    private fun streamEvent(
+        name: String,
+        streamId: String,
+        status: String,
+        reason: String = "",
+        data: JSONObject = JSONObject(),
+    ) {
+        val device = session?.device ?: return
+        DiagnosticLog.event("audio", if (status == "failed") "warn" else "info", name,
+            data.put("status", status).put("streamId", streamId).put("attemptId", session.diagnosticAttemptId)
+                .put("vid", device.vendorId).put("pid", device.productId).put("reason", reason)
+                .put("rateHz", sampleRateHz).put("bitDepth", format.bitResolution))
     }
 
     /**

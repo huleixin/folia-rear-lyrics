@@ -595,6 +595,8 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
             <div ref={visualizerRef} data-pendolo-rear-layout={rearLayout ? JSON.stringify(rearLayout) : undefined} className="relative w-full h-full overflow-hidden select-none pointer-events-none">
                 {/* Wireframe Dynamic Clockwork Canvas (Gears, Escapement & Hairspring) */}
                 <PendoloClockworkCanvas
+                    stageMusicDrawing={props.stageMusicDrawing}
+                    musicStatic={props.staticMode}
                     centerX={centerX}
                     centerY={centerY}
                     viewportWidth={viewportSize.width}

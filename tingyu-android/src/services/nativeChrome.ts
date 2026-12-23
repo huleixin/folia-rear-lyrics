@@ -39,6 +39,11 @@ export const chromeNative = registerPlugin<{
     navigationDiagnostics(value:{enabled?:boolean; command?:'start'|'stop'|'clear'}):Promise<{
         build?:{versionName:string;versionCode:number;buildType:string;buildId:string;gitCommit:string};
         enabled:boolean; recording?:boolean; nativeNow:number; nativeMonotonicMs?:number; startedAt:number; frames?:Record<string,number|null>;
+        smartStage?: {
+            previousObservation?: boolean;
+            analysis?: { source?: string; bpm?: number | null; bpmConfidence?: number | null; reason?: string };
+            render?: Partial<Record<'front' | 'rear', { style?: string; signalPackets?: number; rendererReceipts?: number; active?: boolean; ecoLimited?: boolean }>>;
+        };
         frameWindowStartedAt?:number; recordingStoppedAt?:number|null; frameSamplingActive?:boolean; device?:Record<string,unknown>;
         javaHeapUsedBytes?:number; gcCount?:string; performance?:{
             visited:number; measured:number; current:string; attributedFrames?:number; unattributedFrames?:number;
@@ -83,7 +88,8 @@ export const chromeNative = registerPlugin<{
     openDiscoveryCovers(): Promise<void>;
     openUsbAudioSettings(): Promise<void>;
     offerRearQuality(value: {quality: 'max' | 'eco'}): Promise<{granted:boolean}>;
-    openEntitlementsSettings(): Promise<{opened:boolean}>;
+    openStagePro(options: { screen: 'front' | 'rear'; section: 'resources' | 'pools' | 'presets'; style?: string; baseParams?: Record<string,number> }): Promise<{opened:boolean}>;
+    openEntitlementsSettings(options?: { section: "stage-pro" }): Promise<{opened:boolean}>;
     setDiscoveryCoverScope(value: { scope: string }): Promise<void>;
     openSleepTimer(): Promise<{ accepted: boolean }>;
     /**

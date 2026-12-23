@@ -1,0 +1,311 @@
+{
+    "classic": {
+        "breathingFloatMultiplier": {
+            "label": "呼吸幅度",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "cadenza": {
+        "motionAmount": {
+            "label": "动效幅度",
+            "min": 0,
+            "max": 1.5,
+            "step": 0.05,
+            "default": 1
+        },
+        "glowIntensity": {
+            "label": "歌词发光",
+            "min": 0,
+            "max": 1.5,
+            "step": 0.05,
+            "default": 1
+        }
+    },
+    "fume": {
+        "cameraSpeed": {
+            "label": "镜头移动速度",
+            "min": 0.55,
+            "max": 1.85,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "glowIntensity": {
+            "label": "歌词发光",
+            "min": 0,
+            "max": 1.8,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "pendolo": {
+        "tickSnappiness": {
+            "label": "表盘回弹速度",
+            "min": 0.5,
+            "max": 2,
+            "step": 0.1,
+            "default": 2,
+            "ordinary": true
+        }
+    },
+    "machi": {
+        "motionSpeed": {
+            "label": "镜头移动速度",
+            "min": 0.25,
+            "max": 3,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "sonnet": {
+        "cameraScale": {
+            "label": "镜头摆动",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "motionScale": {
+            "label": "排字动势",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "breathScale": {
+            "label": "文字呼吸",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "parallaxScale": {
+            "label": "图层视差",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "mgSwimScale": {
+            "label": "粒子游动",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "driftScale": {
+            "label": "间奏漂移",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "caScale": {
+            "label": "色差强度",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "ghostScale": {
+            "label": "残影扩散",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "transitionMotionScale": {
+            "label": "转场位移",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "transitionBlurScale": {
+            "label": "转场模糊",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        },
+        "transitionGlitchScale": {
+            "label": "转场故障光效",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1
+        }
+    },
+    "diorama": {
+        "cameraSpeed": {
+            "label": "镜头飞行速度",
+            "min": 0.55,
+            "max": 1.85,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "motionAmount": {
+            "label": "镜头运动幅度",
+            "min": 0.4,
+            "max": 1.6,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "glowIntensity": {
+            "label": "歌词辉光",
+            "min": 0.1,
+            "max": 1.5,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "tempera": {
+        "cameraIntensity": {
+            "label": "镜头摆动",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "glyphMotion": {
+            "label": "文字运动幅度",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "lumiere": {
+        "lightIntensity": {
+            "label": "光束强度",
+            "min": 0.3,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "audioResponse": {
+            "label": "光束音频响应",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "fogDensity": {
+            "label": "薄雾浓度",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "hanabi": {
+        "bloom": {
+            "label": "全画面辉光",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 0.8,
+            "ordinary": true
+        },
+        "chorusBloom": {
+            "label": "副歌辉光",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1.3,
+            "ordinary": true
+        }
+    },
+    "nebbia": {
+        "motionStrength": {
+            "label": "环境律动幅度",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "mist": {
+            "label": "玻璃薄雾",
+            "min": 0,
+            "max": 1.25,
+            "step": 0.05,
+            "default": 0.75,
+            "ordinary": true
+        },
+        "neon": {
+            "label": "窗外灯光亮度",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "metaphor": {
+        "cameraMotion": {
+            "label": "镜头晃动",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "flow": {
+            "label": "墨水流动",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "halftone": {
+            "label": "网点大小",
+            "min": 0.5,
+            "max": 2.5,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "grain": {
+            "label": "纸面颗粒",
+            "min": 0,
+            "max": 2,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        }
+    },
+    "claddagh": {
+        "radiusScale": {
+            "label": "字环半径",
+            "min": 0.5,
+            "max": 1.5,
+            "step": 0.05,
+            "default": 1,
+            "ordinary": true
+        },
+        "ellipseTiltDeg": {
+            "label": "字环倾角",
+            "min": 0,
+            "max": 60,
+            "step": 1,
+            "default": 45,
+            "ordinary": true
+        }
+    }
+}

@@ -20,15 +20,14 @@ import com.kyant.backdrop.effects.blur
 @Composable
 internal fun Modifier.guiyuFrosted(backdrop: Backdrop, light: Boolean, shape: Shape): Modifier {
     val palette = LocalInterfacePalette.current
-    // API<31 没有 RenderEffect：直接提高主题底色不透明度，保证文字可读。
+    val top = palette.panelSurface.copy(alpha = if (light) .90f else .86f)
+    val bottom = palette.panelSurface.copy(alpha = if (light) .96f else .92f)
+    // API<31 没有 RenderEffect 时保持同款渐变底面。
     if (Build.VERSION.SDK_INT < 31) {
-        val fallback = palette.panelSurface.copy(alpha = if (light) .96f else .95f)
-        return clip(shape).background(fallback)
+        return clip(shape).background(Brush.verticalGradient(listOf(top, bottom)))
     }
     val density = LocalDensity.current
     val blurPx = with(density) { 22.dp.toPx() }
-    val top = palette.panelSurface.copy(alpha = if (light) .90f else .86f)
-    val bottom = palette.panelSurface.copy(alpha = if (light) .96f else .92f)
     return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },

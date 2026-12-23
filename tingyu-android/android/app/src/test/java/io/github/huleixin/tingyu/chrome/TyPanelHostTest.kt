@@ -45,6 +45,24 @@ class TyPanelHostTest {
         assertEquals("歌单操作", host.panel?.title)
     }
 
+    @Test fun closingRetiresActionsButKeepsTheModalOwnerUntilItsVisualExit() {
+        val host = TyPanelHost()
+        host.update(panel("first", 1))
+        host.sheetPresent = true
+        host.dismissFromUser()
+        assertNull(host.panel)
+        assertTrue(host.isPresent)
+
+        host.update(panel("second", 1))
+        host.sheetPresent = false
+        assertTrue(host.isPresent)
+        host.pagePresent = true
+        host.remove("collection-menu", "second")
+        assertTrue(host.isPresent)
+        host.pagePresent = false
+        assertFalse(host.isPresent)
+    }
+
     @Test fun dropsAnOlderRevisionOfTheSameSession() {
         val host = TyPanelHost()
         host.update(panel("s1", 5, title = "新"))
@@ -125,6 +143,21 @@ class TyPanelHostTest {
         host.update(panel("s7", 1))
         host.dispatch(TyPanelEvent.action("enqueue"), "", 0.0)
         assertEquals("s7|collection-menu|act:enqueue", seen)
+    }
+
+    @Test fun nestedUserBackDispatchesToParentWithoutClosingOverlay() {
+        val host = TyPanelHost()
+        var action = ""
+        var dismissed = 0
+        host.onAction = { _, _, key, value, _, _ -> action = "$key|$value" }
+        host.onDismiss = { _, _, _ -> dismissed++ }
+        host.update(TyPanel.parse(JSONObject().put("id", "search-track-menu").put("session", "s")
+            .put("revision", 1).put("navigationKey", "menu:4:0").put("backAction", "search-source-back")
+            .put("blocks", org.json.JSONArray())))
+        host.dismissFromUser()
+        assertEquals("menu:4:0|act:search-source-back", action)
+        assertEquals("menu:4:0", host.panel?.navigationKey)
+        assertEquals(0, dismissed)
     }
 
     /** menu 缺锚点时解析层就退化成 sheet：宁可变成另一形状，也不能"点了 ⋯ 什么都不出现"。 */

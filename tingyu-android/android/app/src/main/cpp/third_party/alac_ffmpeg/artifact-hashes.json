@@ -1,0 +1,74 @@
+[
+  {
+    "abi": "arm64-v8a",
+    "path": "install/arm64-v8a/lib/libavcodec.a",
+    "bytes": 2915642,
+    "sha256": "3e0899e89240c2c9e85c6dbf6c635d16ec00aaf0db8543dc1f2f89f667539444",
+    "machine": [
+      "AArch64"
+    ]
+  },
+  {
+    "abi": "arm64-v8a",
+    "path": "install/arm64-v8a/lib/libavutil.a",
+    "bytes": 4089562,
+    "sha256": "12da36e442fd66ec8746ebea49110a60dc7ad781c6cd838f03775259d24d00ee",
+    "machine": [
+      "AArch64"
+    ]
+  },
+  {
+    "abi": "armeabi-v7a",
+    "path": "install/armeabi-v7a/lib/libavcodec.a",
+    "bytes": 1987906,
+    "sha256": "23ab64cedbb7a7f3b5517bcebd4dde4ccf5246f8fa8d0605ccefa2761c2a0c63",
+    "machine": [
+      "ARM"
+    ]
+  },
+  {
+    "abi": "armeabi-v7a",
+    "path": "install/armeabi-v7a/lib/libavutil.a",
+    "bytes": 3214662,
+    "sha256": "459f55a921c25ba532dfd713c8e309e9b4ec3e949f6279880bc770a5debd0d4d",
+    "machine": [
+      "ARM"
+    ]
+  },
+  {
+    "abi": "x86",
+    "path": "install/x86/lib/libavcodec.a",
+    "bytes": 2007342,
+    "sha256": "56e0acb5060af8b26a72781dd822c65fea6dda609a6b97b15a300df263cf957a",
+    "machine": [
+      "Intel 80386"
+    ]
+  },
+  {
+    "abi": "x86",
+    "path": "install/x86/lib/libavutil.a",
+    "bytes": 3000758,
+    "sha256": "4a60f9069beefa533c7c6d8f27430e50511ed020cdce587970b4140aa0a70c01",
+    "machine": [
+      "Intel 80386"
+    ]
+  },
+  {
+    "abi": "x86_64",
+    "path": "install/x86_64/lib/libavcodec.a",
+    "bytes": 2888906,
+    "sha256": "b246265531462023319c8fe38c58b5258b124c769d0595c86de0c629a85d5f9b",
+    "machine": [
+      "Advanced Micro Devices X86-64"
+    ]
+  },
+  {
+    "abi": "x86_64",
+    "path": "install/x86_64/lib/libavutil.a",
+    "bytes": 3901322,
+    "sha256": "4f97ca84507a6bd3129c4daab6b84470b5b5c032cbdd63cf8c0e36191c7c962e",
+    "machine": [
+      "Advanced Micro Devices X86-64"
+    ]
+  }
+]

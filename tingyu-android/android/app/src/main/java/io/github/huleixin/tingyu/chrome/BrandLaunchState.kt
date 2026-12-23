@@ -28,7 +28,7 @@ fun brandLaunchAlpha(state: BrandLaunchState, pageReady: Boolean, reduced: Boole
                 web.evaluateJavascript("window.__tingyuFadeSplash && window.__tingyuFadeSplash()", null)
                 if (!reduced) delay(320)
             } else {
-                alpha.animateTo(0f, tween(if (reduced) 0 else 320))
+                alpha.animateTo(0f, tween(if (reduced) 0 else TingYuMotion.LongMs))
             }
             web.evaluateJavascript("window.__tingyuFinishSplash && window.__tingyuFinishSplash()") {
                 state.active = false

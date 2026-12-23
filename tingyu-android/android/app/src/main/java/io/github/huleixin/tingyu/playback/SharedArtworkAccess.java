@@ -30,13 +30,18 @@ public final class SharedArtworkAccess {
             Map<String,String> headers = new HashMap<>();
             headers.put("Access-Control-Allow-Origin", "*");
             headers.put("Cache-Control", "public,max-age=86400");
-            return new WebResourceResponse("image/jpeg", null, 200, "OK", headers, new FileInputStream(f));
+            return new WebResourceResponse(NativeArtworkRepository.mimeType(f), null, 200, "OK", headers, new FileInputStream(f));
         } catch (Exception error) {
             return new WebResourceResponse("image/jpeg", null, 503, "Unavailable",
                 java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
         }
     }
+    public static Uri contentUri(Context context,String url,int targetPx) {
+        if(LocalArtworkStore.isLocalArtworkUri(context,url))return Uri.parse(url);
+        return contentUri(context,ResourceCachePolicy.sizedArtworkUrl(url,targetPx));
+    }
     public static Uri contentUri(Context context, String url) {
+        if(LocalArtworkStore.isLocalArtworkUri(context,url))return Uri.parse(url);
         return new Uri.Builder().scheme("content").authority(context.getPackageName()+".artwork")
             .appendPath("cover").appendQueryParameter("url", url).build();
     }

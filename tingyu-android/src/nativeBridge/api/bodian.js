@@ -221,15 +221,15 @@ const pageData = (data, params, field) => {
   const offset = Number(params.offset ?? 0);
   const raw = data[field];
   const items = raw.slice(offset % limit);
-  const pageEnd = (Math.floor(offset / limit) + 1) * limit;
   const total = Number(data.total);
   const knownTotal = data.total != null && Number.isSafeInteger(total) && total >= 0;
-  const hasMore = raw.length > 0 && (knownTotal ? pageEnd < total : raw.length === limit);
+  const nextOffset = offset + items.length;
+  const hasMore = knownTotal ? nextOffset < total : raw.length === limit;
   return {
     ...data,
     [field]: items,
     bodianPagination: {
-      nextOffset: hasMore ? pageEnd : Math.max(offset + items.length, knownTotal ? Math.min(pageEnd, total) : offset + items.length),
+      nextOffset,
       hasMore,
     },
   };
@@ -473,9 +473,17 @@ const createPlaybackOperation = (client, deviceId) => async (params) => {
     params: { ...body, musicId: id },
     signed: true,
   })).data;
+  const responseBr = String(audio?.br || '').toLowerCase();
+  const responseFormat = String(audio?.format || '').toLowerCase();
+  const reportedQuality = Object.keys(QUALITIES).find(tier => QUALITIES[tier].br === responseBr)
+    ?? (responseFormat === 'flac' ? 'lossless' : undefined);
   return {
     url: validateAudioUrl(audio?.audioHttpsUrl || audio?.audioUrl),
     quality,
+    requestedQuality: quality,
+    requestedQualityCode: format.br,
+    qualityVerified: false,
+    ...(reportedQuality ? { reportedQuality } : {}),
     fetchedAt: Date.now(),
   };
 };

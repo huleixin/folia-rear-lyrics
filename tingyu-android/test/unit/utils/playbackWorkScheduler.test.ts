@@ -34,7 +34,20 @@ it('keeps the desktop visualizer cadence and rear sampling independent from the 
     expect(playbackWorkPolicy(true, false, false, true)).toEqual({ animate: false, sampleAudio: true, delay: 100 });
 });
 
-it('stops Android paused sampling/RAF while keeping sparse progress updates and desktop behaviour',()=>{
-    expect(playbackWorkPolicy(true,true,true,true,false)).toEqual({animate:false,sampleAudio:false,delay:100});
+it('publishes only on demand while Android is paused and keeps desktop behaviour',()=>{
+    vi.useFakeTimers();
+    const update = vi.fn();
+    const stop = startPlaybackWorkScheduler(update, () => playbackWorkPolicy(true,true,true,true,false), { current: 0 });
+    expect(update).toHaveBeenCalledExactlyOnceWith(false);
+    vi.advanceTimersByTime(60000);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    const audio = document.body.appendChild(document.createElement('audio'));
+    audio.dispatchEvent(new Event('seeked'));
+    expect(update).toHaveBeenCalledTimes(2);
+    stop();
+    audio.dispatchEvent(new Event('seeked'));
+    audio.remove();
+    expect(update).toHaveBeenCalledTimes(2);
     expect(playbackWorkPolicy(false,true,true,false,false).animate).toBe(true);
 });

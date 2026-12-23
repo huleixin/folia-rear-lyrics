@@ -81,6 +81,8 @@ export const GlowWord = <TConfig extends { id: string }>({
             <span
                 className="absolute inset-0 select-none pointer-events-none block"
                 aria-hidden="true"
+                data-lyric-glow
+                style={{ opacity: "var(--ty-stage-word-halo, 1)" }}
             >
                 {graphemeTimings.length > 1 ? (
                     graphemeTimings.map((timing, index) => (

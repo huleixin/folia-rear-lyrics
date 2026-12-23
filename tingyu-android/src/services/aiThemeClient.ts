@@ -319,8 +319,13 @@ export interface AiConnectionTestResult {
     error?: string;
 }
 
-const summarizeError = (error: unknown): string => (
-    error instanceof Error ? error.message : String(error ?? '')
+const redactAiSecrets = (text: string): string => text
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z_-]{12,}/g, 'AIza***')
+    .replace(/\bsk-[0-9A-Za-z_-]{8,}/g, 'sk-***');
+
+const summarizeError = (error: unknown): string => redactAiSecrets(
+    error instanceof Error ? error.message : String(error ?? ''),
 );
 
 /**

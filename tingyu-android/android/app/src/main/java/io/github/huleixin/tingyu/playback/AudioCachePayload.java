@@ -18,10 +18,10 @@ final class AudioCachePayload {
         JSONArray names=new JSONArray(),artists=data.optJSONArray("fallbackArtists");
         if(artists!=null)for(int i=0;i<Math.min(20,artists.length());i++){String name=artists.optString(i,"");if(!name.isEmpty()&&name.length()<200)names.put(name);}out.put("fallbackArtists",names);
         JSONObject keys=new JSONObject(),inputKeys=data.optJSONObject("audioCacheKeys");
-        for(String q:new String[]{"standard","high","lossless","hires"})if(inputKeys!=null){String key=inputKeys.optString(q,"");if(key.startsWith("offline_v1_")&&key.length()<2048)keys.put(q,key);}out.put("audioCacheKeys",keys);
+        for(String q:new String[]{"standard","high","lossless","flac24bit","hires","master","jyeffect","atmos","atmos_plus","atmos_master","sky","vivid","dolby"})if(inputKeys!=null){String key=inputKeys.optString(q,"");if(key.startsWith("offline_v1_")&&key.length()<2048)keys.put(q,key);}out.put("audioCacheKeys",keys);
         for(String field:new String[]{"_types","_qualitys"}){
             JSONObject map=data.optJSONObject(field),types=new JSONObject();
-            if(map!=null)for(String q:new String[]{"128k","320k","flac","flac24bit"}){
+            if(map!=null)for(String q:new String[]{"128k","320k","flac","flac24bit","hires","atmos","atmos_plus","master","dolby","atmos_master","sky","vivid","jyeffect"}){
                 JSONObject t=map.optJSONObject(q),clean=new JSONObject();if(t==null)continue;
                 for(String k:new String[]{"hash","size","type"}){Object v=t.opt(k);if(v instanceof Number||v instanceof String&&((String)v).length()<80&&!((String)v).contains("://"))clean.put(k,v);}types.put(q,clean);
             }out.put(field,types);

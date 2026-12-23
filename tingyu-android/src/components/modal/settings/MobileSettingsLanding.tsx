@@ -35,7 +35,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
     const page=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).rearPage)??'index';
     const catalogPage=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).catalogPage);
     useEffect(() => NATIVE_FIRST && page === 'index' && !catalogPage ? warmStageForm() : undefined, [page, catalogPage]);
-    const rear=useRearSettingsController(page==='control'||page==='advanced'||Boolean(catalogPage)||!isAndroidNativeRuntime());
+    const rear=useRearSettingsController(page==='control'||page==='advanced'||page.startsWith('appearance')||Boolean(catalogPage)||!isAndroidNativeRuntime());
     const rearScopes=useSettingsModalStore(s=>settingsLandingDestination(s.settingsModalState).catalogScopes);
     const openPage=(next:RearSettingsPage)=>useSettingsModalStore.getState().openRearSettings(next);
     const back=()=>{
@@ -88,7 +88,7 @@ export default function MobileSettingsLanding({ onClose }: { onClose: () => void
             className="flex flex-col overflow-hidden h-full" style={{ color: lightInterface ? '#213e34' : '#e8f4ed' }} data-settings-layout="column">
             <MobileSettingsHeader primary={page==='index'} title={t(appearance?appearanceTitle:page==='index'?'ui.options':page==='guide'?'mobileSettings.startupGuide':page==='diagnostics'?'rearControl.diagnostics':page==='advanced'?'rearControl.advanced':'rearControl.title')}
                 onBack={back} onClose={onClose} />
-            {guide ? <div data-settings-page-body={!editor ? true : undefined} className={editor?"ty-rear-editor-host":"ty-rear-page-scroll"} data-settings-layout="column"><Suspense fallback={null}>{appearance?<RearAppearance page={page as RearSettingsPage} open={openPage}/>:<RearLyricsGuide backend={rear.snapshot?.backendMode} diagnosticsOnly={page==='diagnostics'} />}</Suspense></div>
+            {guide ? <div data-settings-page-body={!editor ? true : undefined} className={editor?"ty-rear-editor-host":"ty-rear-page-scroll"} data-settings-layout="column"><Suspense fallback={null}>{appearance?<RearAppearance page={page as RearSettingsPage} open={openPage} status={rear.snapshot}/>:<RearLyricsGuide backend={rear.snapshot?.backendMode} diagnosticsOnly={page==='diagnostics'} />}</Suspense></div>
                 : page!=='index'?<div data-settings-page-body className="ty-rear-page-scroll" data-settings-layout="column">{page==='advanced'?<RearBridgeSettings rear={rear} actions={rearControlActions(rear,openPage,back)}/>:<RearControlView model={buildRearControlPage('control',rear,t)} actions={rearControlActions(rear,openPage,back)}/>}</div>
                 : <MobileSettingsNavigation groups={groups} index onSelect={select} onHelp={help}
                     onGuide={() => openPage('control')} rearEntry={<RearLyricsEntry state={rear} onOpen={()=>openPage('control')}/>} />}

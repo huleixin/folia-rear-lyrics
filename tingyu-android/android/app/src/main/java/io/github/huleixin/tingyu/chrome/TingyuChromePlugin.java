@@ -265,9 +265,24 @@ public class TingyuChromePlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void openStagePro(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                String section = call.getString("section", "resources");
+                if (!"resources".equals(section) && !"pools".equals(section) && !"presets".equals(section)) {
+                    call.resolve(new JSObject().put("opened", false));
+                    return;
+                }
+                boolean opened = host().openStageProSettings(call.getString("screen", "front"), section, call.getString("style", ""), call.getObject("baseParams"));
+                call.resolve(new JSObject().put("opened", opened));
+            } catch (Exception error) { call.reject("无法打开舞台 Pro", error); }
+        });
+    }
+
     @PluginMethod public void openEntitlementsSettings(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            try { call.resolve(new JSObject().put("opened", host().openEntitlementsSettings())); }
+            try { call.resolve(new JSObject().put("opened", "stage-pro".equals(call.getString("section"))
+                ? host().openStageProSettings("front", "resources", "", null) : host().openEntitlementsSettings())); }
             catch (Exception error) { call.reject("无法打开权益与兑换页面", error); }
         });
     }

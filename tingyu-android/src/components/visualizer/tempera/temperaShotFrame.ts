@@ -46,6 +46,7 @@ export const updateTemperaShot = (
     height: number,
     tuning: TemperaTuning,
     theme: Theme,
+    musicPulse = 0,
 ) => {
     const duration = Math.max(view.shot.endTime - view.shot.startTime, 0.001);
     const rawProgress = (time - view.shot.startTime) / duration;
@@ -87,7 +88,7 @@ export const updateTemperaShot = (
     // Two ends on purpose. The graphics' entrance stagger is paced against the lyric this
     // shot carries; the steady flow creep runs for the shot's whole visible life, which is
     // tiled up to the next shot's start and can be seconds longer.
-    view.blocks.updateTime(time, view.shot.startTime, view.shot.endTime, view.shot.lyricEndTime);
+    const blockFloat = view.blocks.updateTime(time, view.shot.startTime, view.shot.endTime, view.shot.lyricEndTime, view.blocks.container.visible ? musicPulse : 0);
     view.images.updateTime(time, view.shot.startTime, view.shot.endTime, view.shot.lyricEndTime);
 
     view.glyphs.forEach(glyph => {
@@ -121,4 +122,5 @@ export const updateTemperaShot = (
             echo.rotation = frame.rotation;
         });
     });
+    return view.blocks.container.visible ? blockFloat : 0;
 };

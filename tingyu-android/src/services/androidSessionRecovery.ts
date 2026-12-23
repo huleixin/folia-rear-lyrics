@@ -7,7 +7,7 @@ let presentationKey='';
 export const armRecoveryPresentation=(key:string)=>{presentationKey=key;};
 export const consumeRecoveryPresentation=(key:string)=>{const matches=key===presentationKey;presentationKey='';return matches;};
 let pending:{key:string;ms:number;consumed:()=>void}|null=null;
-export const armRecoveryPosition=(key:string,ms:number,consumed:()=>void)=>{pending={key,ms,consumed};armRecoveryPresentation(key);};
+export const armRecoveryPosition=(key:string,ms:number,consumed:()=>void,options?:{skipPresentation?:boolean})=>{pending={key,ms,consumed};if(!options?.skipPresentation)armRecoveryPresentation(key);};
 export const consumeRecoveryPosition=(key:string):number|null=>{
     if(!pending||pending.key!==key)return null;
     const value=pending;pending=null;value.consumed();return value.ms;

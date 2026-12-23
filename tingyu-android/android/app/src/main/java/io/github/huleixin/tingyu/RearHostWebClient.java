@@ -34,8 +34,10 @@ final class RearHostWebClient extends WebViewClient {
         diagnostic("page-finished",localPath(url));
         view.evaluateJavascript("JSON.stringify({state:document.readyState,hidden:document.hidden,children:document.getElementById('root')?.childElementCount,frames:document.querySelectorAll('iframe').length})",value->diagnostic("js-probe",value));
     }
-    private String readState(int revision)throws Exception{
-        Uri read=Uri.parse("https://rear.folia.local/__folia_rear/state").buildUpon().appendQueryParameter("revision",String.valueOf(revision)).build();
+    private String readState(int revision,boolean aod)throws Exception{
+        Uri.Builder query=Uri.parse("https://rear.folia.local/__folia_rear/state").buildUpon().appendQueryParameter("revision",String.valueOf(revision));
+        if(aod)query.appendQueryParameter("aod","1");
+        Uri read=query.build();
         try(java.io.InputStream input=resource(read);java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
             byte[] buffer=new byte[16384];int count;while((count=input.read(buffer))!=-1)bytes.write(buffer,0,count);
             return bytes.toString(StandardCharsets.UTF_8.name());
@@ -53,7 +55,7 @@ final class RearHostWebClient extends WebViewClient {
     }
     private String state(Uri url)throws Exception{
         int requested=-1;try{requested=Integer.parseInt(url.getQueryParameter("revision"));}catch(Exception ignored){}
-        return cache.get(requested,android.os.SystemClock.elapsedRealtime());
+        return cache.get(requested,android.os.SystemClock.elapsedRealtime(),"1".equals(url.getQueryParameter("aod")));
     }
     private java.io.InputStream resource(Uri url)throws Exception{
         Uri pipe=new Uri.Builder().scheme("content").authority(RearHostContract.AUTHORITY).path("resource")

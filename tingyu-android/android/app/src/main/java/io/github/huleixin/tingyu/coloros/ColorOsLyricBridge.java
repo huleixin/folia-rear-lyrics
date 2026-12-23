@@ -44,8 +44,8 @@ public final class ColorOsLyricBridge {
     public static final String ACTION_TOGGLE_TRANSLATION =
             "io.github.andrealtb.lockscreenlyrics.action.TOGGLE_TRANSLATION";
 
-    /** 门槛：ColorOS 16 起锁屏歌词页才是当前 Bridge 开发/验证的那条路径。 */
-    private static final int MIN_COLOR_OS_MAJOR = 16;
+    /** 门槛：ColorOS 15 起（含 OPPO / 一加 / realme OPlus ROM）支持锁屏与流体云 MediaSession lyricInfo。 */
+    private static final int MIN_COLOR_OS_MAJOR = 15;
 
     /**
      * 读不到版本号时的兜底：ColorOS 大版本与 Android 大版本一一对应
@@ -62,6 +62,9 @@ public final class ColorOsLyricBridge {
      */
     private static final String[] VERSION_PROPS = {
             "ro.build.version.oplusrom",
+            "ro.build.version.oplusrom.display",
+            "ro.oplus.display.version",
+            "ro.build.version.realmeui",
             "ro.build.version.opporom",
             "ro.build.version.coloros",
             "ro.oplus.os.version",
@@ -92,13 +95,14 @@ public final class ColorOsLyricBridge {
 
     private static volatile Detection detection = null;
 
-    /** 判定结果（带缓存：属性读取一次就够，别每次推歌词都去读一遍）。 */
     public static Detection detect() {
         Detection cached = detection;
         if (cached != null) {
             return cached;
         }
-        Detection result = runDetection();
+        Detection result = detectFrom(
+                Build.BRAND, Build.MANUFACTURER, Build.PRODUCT, Build.DEVICE, Build.MODEL, Build.DISPLAY, Build.FINGERPRINT,
+                Build.VERSION.SDK_INT, ColorOsLyricBridge::readProp);
         detection = result;
         Log.i(TAG, "ColorOS 原生歌词通道" + (result.supported ? "开启" : "关闭")
                 + "：major=" + result.colorOsMajor + "，依据=" + result.detail);
@@ -109,9 +113,28 @@ public final class ColorOsLyricBridge {
         return detect().supported;
     }
 
-    private static Detection runDetection() {
-        String fingerprint = (Build.BRAND + " " + Build.MANUFACTURER + " " + Build.PRODUCT + " "
-                + Build.DEVICE + " " + Build.MODEL + " " + Build.DISPLAY + " " + Build.FINGERPRINT)
+    interface PropertyReader {
+        String get(String key);
+    }
+
+    static Detection detectFrom(
+            String brand,
+            String manufacturer,
+            String product,
+            String device,
+            String model,
+            String displayBuild,
+            String buildFingerprint,
+            int sdkInt,
+            PropertyReader reader
+    ) {
+        String fingerprint = ((brand == null ? "" : brand) + " "
+                + (manufacturer == null ? "" : manufacturer) + " "
+                + (product == null ? "" : product) + " "
+                + (device == null ? "" : device) + " "
+                + (model == null ? "" : model) + " "
+                + (displayBuild == null ? "" : displayBuild) + " "
+                + (buildFingerprint == null ? "" : buildFingerprint))
                 .toLowerCase(Locale.US);
         boolean family = false;
         for (String marker : FAMILY_MARKERS) {
@@ -123,7 +146,7 @@ public final class ColorOsLyricBridge {
         // Build 字段里没写（部分 realme / 一加机器如此），但只要版本属性存在就算 OPlus 系。
         if (!family) {
             for (String prop : VERSION_PROPS) {
-                String raw = readProp(prop);
+                String raw = reader.get(prop);
                 if (raw != null && !raw.isEmpty()) {
                     family = true;
                     break;
@@ -137,7 +160,7 @@ public final class ColorOsLyricBridge {
         int major = 0;
         String from = "";
         for (String prop : VERSION_PROPS) {
-            String raw = readProp(prop);
+            String raw = reader.get(prop);
             int parsed = parseMajor(raw);
             if (parsed > major) {
                 major = parsed;
@@ -145,8 +168,8 @@ public final class ColorOsLyricBridge {
             }
         }
         if (major <= 0) {
-            // 有些 ROM 只在 display id 里写了 ColorOS 字样（例如 "ColorOS V16.0.1"）。
-            String display = readProp("ro.build.display.id");
+            // 有些 ROM 只在 display id 里写了 ColorOS 字样（例如 "ColorOS V16.0.1" / "V15.0.0"）。
+            String display = reader.get("ro.build.display.id");
             if (display != null) {
                 int index = display.toLowerCase(Locale.US).indexOf("coloros");
                 if (index >= 0) {
@@ -156,9 +179,9 @@ public final class ColorOsLyricBridge {
             }
         }
         if (major <= 0) {
-            if (Build.VERSION.SDK_INT - SDK_TO_COLOROS_OFFSET >= MIN_COLOR_OS_MAJOR) {
-                return new Detection(true, Build.VERSION.SDK_INT - SDK_TO_COLOROS_OFFSET,
-                        "fallback-by-api-" + Build.VERSION.SDK_INT);
+            if (sdkInt - SDK_TO_COLOROS_OFFSET >= MIN_COLOR_OS_MAJOR) {
+                return new Detection(true, sdkInt - SDK_TO_COLOROS_OFFSET,
+                        "fallback-by-api-" + sdkInt);
             }
             return new Detection(false, 0, "coloros-version-unknown");
         }
@@ -582,7 +605,11 @@ public final class ColorOsLyricBridge {
      * bumpRevision 后重建 metadata 即生效。旧缓存（可能已烘焙过、用量未知）原样交付。
      */
     public static synchronized void attach(MediaMetadata.Builder builder, String songKey) {
-        if (builder == null) {
+        attach(builder, songKey, true);
+    }
+
+    public static synchronized void attach(MediaMetadata.Builder builder, String songKey, boolean enabled) {
+        if (builder == null || !enabled) {
             return;
         }
         String json = metadataLyricInfoFor(songKey);

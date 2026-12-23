@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -15,14 +16,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import android.graphics.ComposeShader
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.Shader
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,12 +47,76 @@ import java.io.File
 // android/app/src/main/java/io/github/huleixin/tingyu/chrome/DiscoveryCards.kt
 // 听屿漫游与专属雷达正式艺术素材接入：本地 WebP 加载，严格保持原图配色与指定文字/按钮对比度。
 
-private object DiscoveryCardColors {
+internal object DiscoveryCardColors {
     val RoamTitle = Color(0xFF203747)
-    val RoamSubtitle = Color(0xFF49677D)
+    val RoamSubtitle = Color(0xFF263F51)
+    val RoamPaper = Color(0xFFF2F8FC)
+    val RoamTrack = RoamPaper.copy(alpha = .86f)
+    val ActionInk = Color(0xFF152E40)
+    val ActionWash = RoamPaper.copy(alpha = .68f)
+    val CaptionPaper = RoamPaper.copy(alpha = .80f)
+    val HeroShade = Color.Black.copy(alpha = .64f)
+    val CoverMenu = RoamTitle.copy(alpha = .62f)
     val RoamButtonBg = Color(0xFF203F59)
     val RoamButtonFg = Color(0xFFFFFFFF)
     val RadarPlayBg = Color(0xCC203747) // #203747 @ 80%
+}
+
+// The measured caption has a uniform backing. Only the margins feather out into
+// the artwork. Cache both gradients with the layout, without sampling the image.
+internal fun Modifier.posterBacking() = drawWithCache {
+    val color = DiscoveryCardColors.HeroShade
+    val dx = 78.dp.toPx()
+    val dy = 48.dp.toPx()
+    fun stops(length: Float, edge: Float): FloatArray {
+        val inset = edge / (length + 2 * edge)
+        return floatArrayOf(0f, inset, 1f - inset, 1f)
+    }
+    val solid = color.toArgb()
+    val clear = color.copy(alpha = 0f).toArgb()
+    val paint = Paint().apply {
+        shader = ComposeShader(
+            LinearGradient(-dx, 0f, size.width + dx, 0f, intArrayOf(clear, solid, solid, clear),
+                stops(size.width, dx), Shader.TileMode.CLAMP),
+            LinearGradient(0f, -dy, 0f, size.height + dy, intArrayOf(0x00FFFFFF, -1, -1, 0x00FFFFFF),
+                stops(size.height, dy), Shader.TileMode.CLAMP),
+            PorterDuff.Mode.DST_IN,
+        )
+    }
+    onDrawBehind {
+        drawContext.canvas.nativeCanvas.drawRect(-dx, -dy, size.width + dx, size.height + dy, paint)
+    }
+}
+
+private val roamWash = Brush.horizontalGradient(
+    0f to Color(0x66F2F8FC), .45f to Color(0x28F2F8FC), .78f to Color(0x00F2F8FC),
+)
+// The two text actions share one soft highlight in the artwork. It has no
+// button-shaped edges. Changing the retry state does not move the highlight.
+internal fun Modifier.roamPoster(custom: Boolean, preview: Boolean = false, active: Boolean = false): Modifier {
+    if (!custom && !active) return background(roamWash)
+    return drawWithCache {
+        val clear = DiscoveryCardColors.RoamPaper.copy(alpha = 0f)
+        val leading = if (!custom) roamWash else {
+            val edge = if (preview) 14.dp.toPx() + 68.sp.toPx() else 20.dp.toPx() + 156.sp.toPx()
+            Brush.horizontalGradient(
+                listOf(DiscoveryCardColors.CaptionPaper, clear),
+                startX = edge, endX = edge + (size.width - edge).coerceIn(1f, (if (active) 92.dp else 180.dp).toPx()),
+            )
+        }
+        val actions = if (active) {
+            val tint = if (custom) DiscoveryCardColors.ActionWash else DiscoveryCardColors.RoamPaper.copy(alpha = .16f)
+            Brush.radialGradient(
+                0f to tint, .55f to tint, 1f to clear,
+                center = Offset(size.width - 46.dp.toPx(), size.height * .35f),
+                radius = 54.dp.toPx() + 80.sp.toPx(),
+            )
+        } else null
+        onDrawBehind {
+            drawRect(leading)
+            if (actions != null) drawRect(actions)
+        }
+    }
 }
 
 private fun discoveryAssetFileName(kind: String): String = when (kind) {
@@ -104,80 +180,181 @@ internal fun DiscoveryAssetImage(
 }
 
 @Composable
+internal fun discoveryHeroHeight() = (188f + (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f) * 92f).dp
+
+@Composable
 internal fun DiscoveryHero(section: NativePageSection, modifier: Modifier = Modifier, action: PageAction) {
     val item = section.items.firstOrNull() ?: return
+    val strategies = if (item.selected) section.items.drop(1) else emptyList()
+    val activeStrategy = strategies.firstOrNull { it.selected }
+    val controlHeight = (44f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
     val context = LocalContext.current
     val coverVersion = DiscoveryCoverStorage.version
     val hasCustomRoam = remember(coverVersion, context) {
         DiscoveryCoverStorage.hasCustomCover(context, "roam")
     }
+    val noticeWidth = if (hasCustomRoam) with(LocalDensity.current) { 156.sp.toDp() } else androidx.compose.ui.unit.Dp.Infinity
     Box(
         modifier
             .fillMaxWidth()
-            .height(148.dp)
+            .height(discoveryHeroHeight())
             .testTag("discovery-hero")
             .clip(RoundedCornerShape(20.dp))
             .clickable(enabled = !item.disabled) { action(item.action, "", 0.0) }
     ) {
-        DiscoveryAssetImage("roam", Modifier.matchParentSize())
-        // 默认图保持原有轻渐变；自定义图片在左侧增加可读性渐变保护，确保不同明暗图片下文字清晰
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to Color(if (hasCustomRoam) 0xBAF2F8FC else 0x66F2F8FC),
-                        0.45f to Color(if (hasCustomRoam) 0x78F2F8FC else 0x28F2F8FC),
-                        0.78f to Color(if (hasCustomRoam) 0x1AF2F8FC else 0x00000000)
-                    )
-                )
-        )
+        DiscoveryAssetImage("roam", Modifier.matchParentSize().background(DiscoveryCardColors.RoamPaper))
+        Box(Modifier.matchParentSize().roamPoster(hasCustomRoam, active = item.selected))
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
         ) {
-            Column(Modifier.fillMaxWidth(0.64f)) {
-                Text(
-                    item.title,
-                    color = DiscoveryCardColors.RoamTitle,
-                    fontSize = 23.sp,
-                    lineHeight = 29.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    item.subtitle,
-                    color = DiscoveryCardColors.RoamSubtitle,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            }
-            Row(
-                Modifier
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        if (item.disabled) DiscoveryCardColors.RoamButtonBg.copy(alpha = 0.55f)
-                        else DiscoveryCardColors.RoamButtonBg
+            if (item.selected) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.title,
+                        color = DiscoveryCardColors.RoamTitle,
+                        fontSize = 23.sp,
+                        lineHeight = 29.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    .chromeClickable(enabled = !item.disabled, corner = 20.dp) { action(item.action, "", 0.0) }
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    Row(
+                        Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("discovery-roam-exit")
+                            .clip(RoundedCornerShape(12.dp))
+                            .chromeClickable(enabled = !item.disabled, role = Role.Button, corner = 12.dp) { action(item.action, "", 0.0) }
+                            .padding(start = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        PageIcon("log-out", DiscoveryCardColors.ActionInk, Modifier.size(14.dp))
+                        Text("退出漫游", color = DiscoveryCardColors.ActionInk, fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // Keep the optional 44dp retry target beside the text, out of its line height.
+                Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            Modifier.heightIn(min = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(5.dp).background(DiscoveryCardColors.RoamButtonBg, CircleShape))
+                            Text("正在漫游", color = DiscoveryCardColors.RoamSubtitle, fontSize = 11.sp,
+                                lineHeight = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            activeStrategy?.subtitle ?: item.subtitle,
+                            color = DiscoveryCardColors.RoamSubtitle,
+                            fontSize = 13.sp, lineHeight = 17.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("discovery-roam-description"),
+                        )
+                        if (section.text.isNotBlank()) {
+                            Text(section.text, modifier = Modifier.widthIn(max = noticeWidth), color = DiscoveryCardColors.RoamSubtitle, fontSize = 11.sp,
+                                lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (section.footerAction.isNotBlank()) {
+                        Box(Modifier.heightIn(min = 44.dp)
+                            .chromeClickable(role = Role.Button) { action(section.footerAction, "", 0.0) }
+                            .padding(start = 10.dp, end = 6.dp), contentAlignment = Alignment.Center) {
+                            Text(section.footerLabel, color = DiscoveryCardColors.ActionInk, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(controlHeight)) {
+                    if (strategies.isNotEmpty()) {
+                        DiscoveryRoamStrategies(strategies, action)
+                    }
+                }
+            } else {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().testTag("discovery-roam-idle-content"),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        Text(
+                            item.title,
+                            color = DiscoveryCardColors.RoamTitle,
+                            fontSize = 23.sp,
+                            lineHeight = 29.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "根据你的听歌偏好，\n持续发现喜欢的音乐。",
+                            color = DiscoveryCardColors.RoamSubtitle,
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            softWrap = true,
+                            modifier = Modifier.fillMaxWidth().testTag("discovery-roam-description"),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("discovery-roam-start")
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(DiscoveryCardColors.RoamButtonBg.copy(alpha = if (item.disabled) 0.55f else 1f))
+                                    .chromeClickable(enabled = !item.disabled, role = Role.Button, corner = 20.dp) { action(item.action, "", 0.0) }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                PageIcon("play", DiscoveryCardColors.RoamButtonFg, Modifier.size(16.dp))
+                                Text(item.secondaryLabel, color = DiscoveryCardColors.RoamButtonFg, fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryRoamStrategies(strategies: List<NativePageItem>, action: PageAction) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxSize().testTag("discovery-roam-strategies")
+            .background(DiscoveryCardColors.RoamTrack, shape).padding(horizontal = 3.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        strategies.forEach { strategy ->
+            Box(
+                Modifier.weight(1f).fillMaxHeight().padding(vertical = 3.dp).clip(shape)
+                    .background(if (strategy.selected) DiscoveryCardColors.RoamButtonBg else Color.Transparent)
+                    .semantics { selected = strategy.selected }
+                    .chromeClickable(enabled = !strategy.disabled, role = Role.RadioButton, corner = 12.dp) {
+                        if (!strategy.selected) action(strategy.action, "", 0.0)
+                    }
+                    .padding(horizontal = 3.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                PageIcon("play", DiscoveryCardColors.RoamButtonFg, Modifier.size(16.dp))
-                Text(
-                    item.secondaryLabel,
-                    color = DiscoveryCardColors.RoamButtonFg,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                val ink = if (strategy.selected) DiscoveryCardColors.RoamButtonFg else DiscoveryCardColors.RoamTitle
+                Text(strategy.title, color = if (strategy.disabled) ink.copy(alpha = .56f) else ink,
+                    fontSize = 13.sp, fontWeight = if (strategy.selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

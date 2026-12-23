@@ -24,7 +24,7 @@ function setup(t) {
 }
 test('isolated catalog versions and rollback preserve no-payment preview',t=>{
  const {l,enable}=setup(t);
- assert.deepEqual(l.listProducts().map(s=>[s.durationDays,s.priceCents,s.state]),[[30,390,'preview'],[365,1490,'preview'],[null,2490,'preview']]);
+ assert.deepEqual(l.listProducts().map(s=>[s.durationDays,s.priceCents,s.state]),[[30,390,'preview'],[365,1990,'preview'],[null,3990,'preview']]);
  enable();
  const updated=l.saveProduct({...l.listProducts()[0],mappingDraft:'fixture-afdian-test-one',priceCents:400});
  assert.equal(updated.revision,3);
@@ -130,11 +130,17 @@ test('scoped old feature union, combo lifetime, test/gift exclusions and audited
     paidOrderId:'fixture-order-'+id,paid:true,verifiedSameBuyer:true,...meta});
  }
  legacy('audio','audio_pro',1290);
- assert.equal(l.differenceQuote('fixture-listener').differenceCents,1200);
+ assert.equal(l.differenceQuote('fixture-listener').differenceCents,2700);
  legacy('gift','rear_quality_pro',null,{gift:true,paid:false,paidOrderId:null});
- assert.equal(l.differenceQuote('fixture-listener').differenceCents,1200);
+ assert.equal(l.differenceQuote('fixture-listener').differenceCents,2700);
  legacy('hifi','hifi_pro',1690);
+ assert.equal(l.differenceQuote('fixture-listener').differenceCents,1010);
+ const current=l.listProducts().find(row=>row.sku===permanent);
+ l.saveProduct({...current,priceCents:2900});
  assert.equal(l.differenceQuote('fixture-listener').status,'eligible');
+ assert.equal(l.differenceQuote('fixture-listener').differenceCents,0);
+ l.restoreProduct({sku:permanent,revision:1});
+ assert.equal(l.differenceQuote('fixture-listener').differenceCents,1010);
  assert.throws(()=>legacy('copy','audio_pro',1290,{paidOrderId:'fixture-order-audio'}),{code:'duplicate_historical_source'});
  redeem(issue(month),'using-old');
  advance(31*day);
@@ -157,13 +163,31 @@ test('history no payment inference, timed combo not lifetime, supplemental quote
  advance(4*day);
  assert.equal(l.entitlements('fixture-listener').status,'partial');
  assert.throws(()=>add('drive','hifi_pro',{product:'drive'}),{code:'historical_mobile_fixture_required'});
- const cases=[['rear_quality_pro',390,2100],['hifi_pro',1690,800]];
+ const cases=[['rear_quality_pro',390,3600],['hifi_pro',1690,2300]];
  for(const [kind,paidCents,want] of cases) {
    const subject='fixture-'+kind;
    l.addHistoricalFixture({id:'fixture-'+kind,subject,kind,paid:true,paidCents,
       verifiedSameBuyer:true,paidOrderId:'fixture-paid-'+kind});
    assert.equal(l.differenceQuote(subject).differenceCents,want);
  }
+});
+test('prior untouched disk prices upgrade but an operator edit is retained',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tingyu-pro-fixture-')); t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const path=join(dir,'tingyu-pro-sandbox.sqlite');
+ const first=openLedger({dbPath:path,now:()=>start});
+ first.saveProduct({...first.listProducts().find(row=>row.sku===permanent),priceCents:2490});
+ first.close();
+ const fixture=new DatabaseSync(path);
+ fixture.exec("UPDATE products SET price_cents=1490 WHERE sku='test-pro-year'");
+ fixture.close();
+ const migrated=openLedger({dbPath:path,now:()=>start});
+ assert.equal(migrated.listProducts().find(row=>row.sku===year).priceCents,1990);
+ assert.equal(migrated.productHistory(year)[0].revision,2);
+ assert.equal(migrated.listProducts().find(row=>row.sku===permanent).priceCents,2490);
+ migrated.close();
+ const restarted=openLedger({dbPath:path,now:()=>start});
+ assert.equal(restarted.productHistory(year).length,2);
+ restarted.close();
 });
 test('disk sandbox validates exact path marker, persists without exposing card credentials', t=>{
  const dir=mkdtempSync(join(tmpdir(),'tingyu-pro-fixture-')); t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -212,7 +236,7 @@ test('historical Stage Pro only accepts test-only bounded fixtures and never con
  assert.equal(e.permanent,false);
  assert.equal(e.capabilities.some(c=>c.id==='stage_director'),true);
  assert.equal(l.differenceQuote(subject).eligiblePaidCents,0);
- assert.equal(l.differenceQuote(subject).differenceCents,2490);
+ assert.equal(l.differenceQuote(subject).differenceCents,3990);
  assert.throws(()=>l.boundEntitlements(subject,'fixture-device'),{code:'not_bound'});
  redeem(issue(month),'bind-proof',subject);
  assert.equal(l.boundEntitlements(subject,'fixture-device').status,'active');

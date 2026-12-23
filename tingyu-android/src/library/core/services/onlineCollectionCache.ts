@@ -21,6 +21,7 @@ import type { CollectionSyncPage } from './onlineCollectionSync';
 
 export const ONLINE_TRACKS_CACHE_SCHEMA_VERSION = COLLECTION_TRACK_SNAPSHOT_SCHEMA_VERSION;
 const KUGOU_PLAYLIST_ORDER_REVISION = 1;
+const NETEASE_PLAYLIST_PAGING_REVISION = 1;
 
 type OnlineTracksCacheIdentity = Pick<OnlineGridViewCollectionDescriptor, 'providerId' | 'type' | 'id'>;
 
@@ -33,6 +34,7 @@ export type OnlineTracksCacheEntry = {
     total?: number;
     fetchedAt?: number;
     kugouOrderRevision?: number;
+    neteasePagingRevision?: number;
 };
 
 type StoredOnlineTracks = Partial<OnlineTracksCacheEntry> | SongResult[];
@@ -102,6 +104,8 @@ export const readOnlineTracksCache = async (
     // track lists, including resumable/timed snapshots, without touching offline media files.
     if (collection.providerId === 'kugou' && collection.type === 'playlist' && !isCloudDriveCollection(collection)
         && entry.kugouOrderRevision !== KUGOU_PLAYLIST_ORDER_REVISION) return parseCachedOnlineTracks(null);
+    if (collection.providerId === 'netease' && collection.type === 'playlist'
+        && entry.neteasePagingRevision !== NETEASE_PLAYLIST_PAGING_REVISION) return { ...entry, schemaVersion: 0 };
     return entry;
 };
 
@@ -115,5 +119,6 @@ export const writeOnlineTracksCache = (
 ): Promise<void> => (
     saveToCache(cacheKey, { ...createCollectionTrackSnapshot({ ...progress, items: tracks }, snapshotTime),
         ...(cacheKey.startsWith('online_provider_kugou_playlist_tracks_') ? { kugouOrderRevision: KUGOU_PLAYLIST_ORDER_REVISION } : {}),
+        ...(cacheKey.startsWith('online_provider_netease_playlist_tracks_') ? { neteasePagingRevision: NETEASE_PLAYLIST_PAGING_REVISION } : {}),
         ...(progress.fetchedAt ? { fetchedAt: progress.fetchedAt } : {}) })
 );

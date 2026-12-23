@@ -103,6 +103,8 @@ export const normalizeMachiTuning = (raw: unknown): MachiTuning => {
         views: normalizeMachiViews(stored.views, stored.view),
         motion: typeof input.motion === 'boolean' ? input.motion : d.motion,
         motionSpeed: numberWithin(input.motionSpeed, d.motionSpeed, MACHI_MOTION_SPEED_LIMITS.min, MACHI_MOTION_SPEED_LIMITS.max),
+        parallaxEnabled: input.parallaxEnabled === true,
+        parallaxStrength: numberWithin(input.parallaxStrength, d.parallaxStrength, 0, 1),
         aperture: within('aperture'),
         dof: within('dof'),
         dofRange: within('dofRange'),
@@ -119,3 +121,25 @@ export const resolveMachiSceneId = (tuning: Pick<MachiTuning, 'scene'>, seed: st
     if (tuning.scene !== 'auto') return tuning.scene;
     return MACHI_SCENE_IDS[hashVisualizerSeed(`machi-scene:${seed}`) % MACHI_SCENE_IDS.length]!;
 };
+
+
+/** A rear local preview must not mask a phone's explicit profile edit. Snapshots
+ * with the same values (lyrics/clock/heartbeat) never invalidate local framing. */
+function sameMachiValue(a:unknown,b:unknown):boolean {
+    if(Object.is(a,b))return true;
+    if(!a || !b || typeof a!=='object' || typeof b!=='object')return false;
+    const left=a as Record<string,unknown>,right=b as Record<string,unknown>;
+    const keys=Object.keys(left);
+    return keys.length===Object.keys(right).length && keys.every(k=>Object.prototype.hasOwnProperty.call(right,k)&&sameMachiValue(left[k],right[k]));
+}
+export function rebaseMachiTemporaryDraft(previous:MachiTuning,next:MachiTuning,draft:Partial<MachiTuning>|null,scene:MachiSceneId|null) {
+    const changed=(Object.keys(next) as (keyof MachiTuning)[]).filter(key=>!sameMachiValue(previous[key],next[key]));
+    let retained=draft;
+    if(draft && changed.some(key=>Object.prototype.hasOwnProperty.call(draft,key))){
+        retained={...draft};for(const key of changed)delete retained[key];
+        if(!Object.keys(retained).length)retained=null;
+    }
+    const cameraChanged=previous.camera!==next.camera || previous.scene!==next.scene ||
+        (next.camera==='custom' && scene!==null && !sameMachiValue(previous.views[scene],next.views[scene]));
+    return {draft:retained,cameraChanged};
+}

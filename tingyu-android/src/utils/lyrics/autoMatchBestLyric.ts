@@ -4,6 +4,7 @@ import type { OnlineProviderId, ProviderLyricSearchAlias, ProviderLyricsResult }
 import { applyNeteaseChorusByTime } from './chorusEffects';
 import type { NeteaseChorusRange } from './chorusEffects';
 import { searchQQLyrics, fetchQQLyrics } from './providers/qqLyricProvider';
+import { requestProviderLyrics } from '../../services/onlineMusic/lyricRequests';
 import { fetchAmllDbLyrics, getAmllDbMusicIds } from './providers/amllDbProvider';
 import { searchAmllDbLyricCandidates } from './lyricMatchSources';
 import { normalizeLyricMatchDurationMs } from './duration';
@@ -383,22 +384,28 @@ async function matchUnderArtist(
 
     const getProcessed = async (source: PlatformLyricSource, song: SongResult): Promise<ProviderLyricsResult | null> => {
         if (providerCandidate?.providerId === source && songKeyForSource(source, providerCandidate.song) === songKeyForSource(source, song)) {
+            if (providerCandidate.lyricsResult.failure) {
+                run.failed = true;
+                return null;
+            }
             return providerCandidate.lyricsResult;
         }
-        const fetchPromise = (async (): Promise<ProviderLyricsResult | null> => {
+        const fetchPromise = requestProviderLyrics(source, 'match:' + songKeyForSource(source, song), async () => {
             if (source === 'netease') {
-                return (await getOnlineMusicProvider('netease')?.lyrics?.getLyrics(song)) || null;
+                return (await getOnlineMusicProvider('netease')?.lyrics?.getLyrics(song))
+                    ?? { lyrics: null, isPureMusic: false, failure: { kind: 'unavailable' } };
             }
             if (source === 'kugou') {
-                return (await getOnlineMusicProvider('kugou')?.lyrics?.getLyrics(song)) ?? null;
+                return (await getOnlineMusicProvider('kugou')?.lyrics?.getLyrics(song))
+                    ?? { lyrics: null, isPureMusic: false, failure: { kind: 'unavailable' } };
             }
             const lyrics = await fetchQQLyrics(song, {
                 chorusRanges: activeProviderChorusRanges.length > 0
                     ? activeProviderChorusRanges
                     : discoveredNeteaseChorusRanges,
             });
-            return lyrics ? { lyrics, isPureMusic: false } : null;
-        })();
+            return { lyrics: lyrics ?? null, isPureMusic: false };
+        });
 
         let fetched: ProviderLyricsResult | null | typeof TIMED_OUT;
         try {
@@ -412,7 +419,7 @@ async function matchUnderArtist(
             run.failed = true;
             throw error;
         }
-        if (fetched === TIMED_OUT) {
+        if (fetched === TIMED_OUT || fetched?.failure) {
             run.failed = true;
             return null;
         }

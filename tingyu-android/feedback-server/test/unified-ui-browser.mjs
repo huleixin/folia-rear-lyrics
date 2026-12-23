@@ -29,12 +29,23 @@ function overview(product) {
    ['activeEntitlements','权益开通','',null],['revenue','实际收入','元',null]
  ];
  const current={...products,android:{...products.android,serviceStatus:{status:'available',checks:[{id:'source',label:'运营统计读取',status:'available',checkedAt:Date.now()}]}},drive:healthyDrive?{status:'ok',releaseStatus:'ok',channels:{stable:null,private_beta:{versionName:'0.FIXTURE'}},serviceStatus:{status:'available',checks:[{id:'stable-publication',label:'正式版发布状态',status:'not_published',checkedAt:null},{id:'private_beta-cnb',label:'私有内测 CNB 发布校验',status:'verified',checkedAt:Date.now()}]}}:products.drive};
+ const summary={total:1,normal:1,errors:0,attention:0,unknown:0};
+ current.android.serviceStatus={...current.android.serviceStatus,readMs:17,summary};
+ if(healthyDrive){
+   current.drive.serviceStatus={...current.drive.serviceStatus,readMs:28,summary};
+   const values={driveActiveBindings:23,driveTrialBindings:14,drivePermanentBindings:5,driveBetaBindings:2,driveLimitedBindings:2};
+   current.drive.metrics=Object.fromEntries(Object.entries(values).map(([id,value])=>[id,{value,status:'available'}]));
+   for(const id of Object.keys(values))vals.push([id,id,'条',null]);
+ }
  const sources=product==='all'?current:{[product]:current[product]};
  return {product,range:{since:'2026-12-04',until:'2026-12-10'},partial:product!=='android'&&!healthyDrive,products:sources,metrics:vals.map(([id,label,unit,v])=>({id,label,unit,
-  value:product!=='android'?null:v,aggregation:product==='all'?'separate':'single',
+  ...(healthyDrive&&product==='all'&&['pendingFeedback','diagnosticReports','activatedCards'].includes(id)?
+    {value:v+3,aggregation:'sum',status:'available',contributions:{android:{value:v,status:'available'},drive:{value:3,status:'available'}}}:
+  {value:product!=='android'?null:v,aggregation:product==='all'?'separate':'single',
   status:id==='totalObservedDevices'&&product==='all'?'incomparable':product==='drive'||v==null?'unavailable':product==='all'?'partial':'available',
   note:'INTERNAL ENGLISH TECHNICAL DETAIL',
-  contributions:{...(product!=='drive'?{android:{value:v,status:v==null?'unavailable':'available',reason:v==null?'not_collected':null}}:{}),...(product!=='android'?{drive:{value:healthyDrive&&id==='dauToday'?4:null,status:healthyDrive&&id==='dauToday'?'available':'unavailable',reason:healthyDrive?'no_records':'source_error'}}:{})}
+  contributions:{...(product!=='drive'?{android:{value:v,status:v==null?'unavailable':'available',reason:v==null?'not_collected':null}}:{}),...(product!=='android'?{drive:current.drive.metrics?.[id]||(healthyDrive&&id==='cumulativeDownloads'?{value:8,status:'available',startedAt:Date.UTC(2026,11,14),mirrors:{cnb:6,r2:2}}:{value:healthyDrive&&id==='dauToday'?4:null,status:healthyDrive&&id==='dauToday'?'available':'unavailable',reason:healthyDrive?'no_records':'source_error'})}:{})}
+  })
  }))};
 }
 function trends(product) {
@@ -82,6 +93,8 @@ try {
     assert.match(await page.title(),/听屿开发者管理中心/);
     assert.equal(await page.locator('[data-console-product=all]').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#view-unified .workbench-notice').count(),1);
+    assert.match(await page.locator('[data-metric=androidActiveProAccounts] strong').innerText(),/32/);
+    assert.doesNotMatch(await page.locator('[data-metric=driveTrialBindings]').innerText(),/\d/);
     assert.equal(await page.locator('#view-unified .workbench-core-grid .workbench-kpi').count(),7);
     assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('分别统计',{exact:true}).count(),0);
     assert.equal(await page.locator('#view-unified .workbench-core-grid').getByText('5,735',{exact:true}).count(),1);
@@ -163,6 +176,7 @@ try {
     else await page.locator('.nav-item[data-view=releases]').click();
     await page.locator('#view-unified').getByText('查看实际版本、安装包和发布状态。',{exact:true}).waitFor();
     assert.match(await page.locator('#view-unified').innerText(),/听屿 Drive/);
+    await page.locator('#view-unified').getByText('正式渠道尚未发布正式版本',{exact:false}).first().waitFor();
     assert.match(await page.locator('#view-unified').innerText(),/正式渠道尚未发布正式版本/);
     assert.ok(page.url().endsWith('/admin'));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -203,11 +217,25 @@ try {
   assert.doesNotMatch(await dau.innerText(),/316/);
   assert.match(await statusPage.locator('.workbench-kpi[data-metric=newToday] [data-product=android]').innerText(),/0\s*台/);
   assert.match(await statusPage.locator('.workbench-kpi[data-metric=newToday] [data-product=drive]').innerText(),/暂无有效记录/);
+  for(const [id,v] of Object.entries({activatedCards:52,androidActiveProAccounts:32,driveActiveBindings:23,driveTrialBindings:14,drivePermanentBindings:5,driveBetaBindings:2,driveLimitedBindings:2})){
+    assert.match(await statusPage.locator('[data-metric='+id+']').innerText(),new RegExp('\\b'+v+'\\b'));
+  }
+  assert.match(await statusPage.locator('[data-metric=serviceSummary]').innerText(),/2 \/ 2 项正常[\s\S]*17 ms[\s\S]*28 ms/);
+  assert.match(await statusPage.locator('.workbench-kpi[data-metric=cumulativeDownloads]').innerText(),/CNB 6 次 · R2 2 次/);
+  for(const width of [1440,390,360]){
+    await statusPage.setViewportSize({width,height:970});
+    const block=statusPage.locator('[data-metric=driveActiveBindings]').locator('..').locator('..');
+    await block.scrollIntoViewIfNeeded();
+    assert.ok(await statusPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await statusPage.screenshot({path:out+'/metrics-'+width+'.png'});
+  }
   await statusPage.locator('.workbench-action-card').filter({hasText:'数据服务关注'}).click();
   await statusPage.locator('.workbench-service-row').first().waitFor();
   assert.match(await statusPage.locator('#view-unified').innerText(),/正式版发布状态[\s\S]*尚未发布/);
   assert.match(await statusPage.locator('#view-unified').innerText(),/发布校验通过/);
+  assert.match(await statusPage.locator('#view-unified').innerText(),/管理数据读取耗时 28 ms/);
   assert.ok(await statusPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await statusPage.screenshot({path:out+'/service-mobile.png'});
   await statusContext.close();healthyDrive=false;console.log('PASS healthy unlaunched Drive: real values on seven KPIs, omission vs zero, explicit stored service observations through actual health route');
   const beforeAndroidOnly=calls.length;
   const c=await browser.newContext({serviceWorkers:'block'});
