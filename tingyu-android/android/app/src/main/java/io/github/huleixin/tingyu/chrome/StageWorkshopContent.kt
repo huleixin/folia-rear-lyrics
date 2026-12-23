@@ -286,7 +286,7 @@ internal fun StageWorkshopContent(
                             pair.forEach { item ->
                                 key(item.workshopId()) {
                                     val projected=record(item.workshopId());val displayed=projected.row?:item
-                                    WorkshopCard(displayed,theme,size(displayed.optLong("size")),projected.cardStatus(),Modifier.weight(1f).fillMaxHeight()) { onDetail(item.workshopId()) }
+                                    WorkshopCard(displayed,theme,size(displayed.optLong("size")),projected.cardStatus(),projected.cardVersionLabel(),Modifier.weight(1f).fillMaxHeight()) { onDetail(item.workshopId()) }
                                 }
                             }
                             if(pair.size == 1) Spacer(Modifier.weight(1f))
@@ -378,7 +378,7 @@ private fun WorkshopEmpty(theme:TyPanelTheme,title:String,hint:String,loading:Bo
 }
 
 @Composable
-private fun WorkshopCard(item:JSONObject,theme:TyPanelTheme,size:String,status:String,modifier:Modifier,onClick:()->Unit) {
+private fun WorkshopCard(item:JSONObject,theme:TyPanelTheme,size:String,status:String,versionLabel:String,modifier:Modifier,onClick:()->Unit) {
     val shape=RoundedCornerShape(13.dp)
     val manifest=item.workshopManifest()
     Column(modifier.clip(shape).background(theme.card).border(.75.dp,theme.line,shape)
@@ -388,7 +388,7 @@ private fun WorkshopCard(item:JSONObject,theme:TyPanelTheme,size:String,status:S
             maxLines=2,overflow=TextOverflow.Ellipsis)
         val description=manifest.optString("description")
         if(description.isNotBlank()) Text(description,color=theme.muted,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-        Text(manifest.optString("versionName")+" · "+size,color=theme.muted,fontSize=11.sp)
+        Text(versionLabel+" · "+size,color=theme.muted,fontSize=11.sp)
         Text(status,color=theme.text,fontSize=12.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
 }

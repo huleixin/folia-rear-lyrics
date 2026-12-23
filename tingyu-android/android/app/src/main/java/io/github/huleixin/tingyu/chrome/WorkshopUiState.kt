@@ -35,11 +35,17 @@ internal data class WorkshopUiRecord(
     val processing:Boolean get()=phase in setOf("downloading","verifying")
     val progress:Int? get() {val total=task?.optLong("total")?:0L;val transferred=task?.optLong("transferred")?:0L;return if(total>0) (transferred.toDouble()*100/total).toInt().coerceIn(0,100) else null}
     fun compatibility(target:String):String {val v=WorkshopUiVerdict.read(row,target);return if(v.compatible) {if(target=="rear"&&fixedRearRenderer) "支持（固定效果）" else "支持"} else reasonLabel(v.reason,target,rearCapability)}
+    /** A newer listing is not installed. Display both actual versions only when the update is available. */
+    fun cardVersionLabel():String {
+        fun label(manifest:JSONObject?,code:Int)=manifest?.optString("versionName")?.takeIf{it.isNotBlank()}?:code.takeIf{it>0}?.toString().orEmpty()
+        val current=if(installed)label(localManifest,localVersion) else label(entryManifest,listingVersion)
+        return if(updateAvailable&&download.canDownload) "$current → ${label(entryManifest,listingVersion)}" else current
+    }
     fun cardStatus():String {
         if(processing)return when(phase){"downloading"->"下载中${progress?.let{" $it%"}.orEmpty()}";else->"校验中"}
         if(installed){
+            if(updateAvailable&&download.canDownload)return "已安装 · 可更新"
             if(!use.canUse)return "已安装 · "+reasonLabel(use.reason,screen,rearCapability)
-            if(updateAvailable)return "已安装 · 可更新"
             return if(selected) "当前使用" else "已安装"
         }
         if(phase=="failed")return "下载失败"

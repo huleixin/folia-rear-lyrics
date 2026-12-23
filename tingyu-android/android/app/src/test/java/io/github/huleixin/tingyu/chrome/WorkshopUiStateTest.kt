@@ -34,6 +34,20 @@ class WorkshopUiStateTest {
         assertEquals("已安装 · 可更新",r.cardStatus());assertEquals("更新舞台",r.primary().label)
         assertEquals("install",r.primary().operation);assertTrue(r.primary().enabled)
     }
+    @Test fun oldLspPackageOffersVerifiedNewVersionInsteadOfUnsupportedStatus(){
+        val old=row(verdict(),rear,1,true).also{it.getJSONObject("manifest").put("versionName","1.0.0")}
+        val newer=row(verdict(),verdict(installed=false,use=false,download=true,reason="not_installed"),2)
+            .also{it.getJSONObject("manifest").put("versionName","1.0.1")}
+        val r=record(old,newer,"rear")
+        assertFalse(r.use.canUse);assertTrue(r.updateAvailable)
+        assertEquals("已安装 · 可更新",r.cardStatus())
+        assertEquals("1.0.0 → 1.0.1",r.cardVersionLabel())
+        assertEquals("install",r.primary().operation)
+        val denied=r.copy(listing=row(verdict(),verdict(installed=false,use=false,download=false,reason="not_entitled",downloadReason="not_entitled"),2))
+        assertEquals("1.0.0",denied.cardVersionLabel())
+        assertEquals("已安装 · LSP 模式未接入",denied.cardStatus())
+        assertFalse(denied.primary().enabled)
+    }
     @Test fun uninstalledDownloadAndExpiredRightsAreDistinct(){
         val available=row(verdict(installed=false,use=false,download=true,reason="not_installed"),rear)
         assertEquals("下载",record(null,available).cardStatus())

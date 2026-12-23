@@ -36,7 +36,8 @@ internal class WorkshopRepository(
     private val entryTargetAllowed:(String,String)->Boolean={_,_->true},
     private val entryVersionAllowed:(String,String,Int,String)->Boolean={_,_,_,_->true},
     private val parameterAllowed:(String)->Boolean={true},
-    private val entitlementPending:()->Boolean={false}
+    private val entitlementPending:()->Boolean={false},
+    private val legacyParameters:((String)->Map<String,JSONObject>)?=null
 ) {
     companion object {private const val LIMIT=16*1024*1024}
     private val lock=Any()
@@ -114,6 +115,18 @@ internal class WorkshopRepository(
             // Never replace unreadable state automatically; retain file for user recovery, refuse subsequent writes.
             current=null;packs.clear();floors.clear();revocations.clear();selections.clear();parameters.clear();error="storage_integrity"
         }finally{inspecting=false;inspected=true}
+    }
+    /** Only resource settings from previously verified, non-revoked local packs; no catalog or authorization transfer. */
+    fun legacyParameterOverrides(id:String):Map<String,JSONObject> = synchronized(lock){
+        ensureInitialized()
+        if(error=="storage_integrity"||id !in FixedBuiltinReviewed.pins)return@synchronized emptyMap()
+        val pack=packs.values.filter{it.entry.id==id&&(id to it.entry.version) !in revocations}.maxByOrNull{it.entry.version}?:return@synchronized emptyMap()
+        supportedTargets.mapNotNull{target->
+            val input=parameters["$target:$id"]?:return@mapNotNull null
+            if(target !in pack.pack.manifest.targets)return@mapNotNull null
+            val validated=WorkshopPolicy.parameters(pack.pack.manifest,input)
+            target to JSONObject().also{out->input.keys().forEach{key->if(validated.has(key)&&sameJson(input.get(key),validated.get(key)))out.put(key,validated.get(key))}}
+        }.toMap()
     }
     fun initialize(){synchronized(lock){ensureInitialized();publish()}}
     private fun checkConfigured(){demand(policy!=null&&transport!=null,"catalog_not_configured");demand(error!="storage_integrity","storage_integrity")}
@@ -323,6 +336,21 @@ internal class WorkshopRepository(
                     val selectedVersions=(selections.values+autoSelections.values.mapNotNull{it.selection}).filter{it.id==id}.map{it.version}.toSet()
                     packs.keys.removeAll{it.first==id&&it.second!=e.version&&(!retained||it.second !in selectedVersions)}
                     demand(packs.size<48,"storage_limit")
+                    // Never migrate a private ZIP or selection, nor override previous stable preferences.
+                    // Only first successful explicit install of the reviewed exact stable Pro resource can copy compatible values.
+                    val reviewed=FixedBuiltinReviewed.pins[id]
+                    if(floors[id]==null&&reviewed!=null&&reviewed.version==e.version&&reviewed.sha==e.hash&&e.manifest.access=="pro"){
+                        val old=runCatching{legacyParameters?.invoke(id).orEmpty()}.getOrDefault(emptyMap())
+                        old.forEach{(target,input)->
+                            val key="$target:$id"
+                            if(target in supportedTargets&&target in e.manifest.targets&&!parameters.containsKey(key)){
+                                val validated=WorkshopPolicy.parameters(pack.manifest,input)
+                                val compatible=JSONObject()
+                                input.keys().forEach{k->if(validated.has(k)&&sameJson(input.get(k),validated.get(k)))compatible.put(k,validated.get(k))}
+                                if(compatible.length()>0)parameters[key]=compatible
+                            }
+                        }
+                    }
                     packs[id to e.version]=Installed(e,proof,bytes.clone(),pack)
                     floors[id]=Floor(e.version,e.hash)
                 }

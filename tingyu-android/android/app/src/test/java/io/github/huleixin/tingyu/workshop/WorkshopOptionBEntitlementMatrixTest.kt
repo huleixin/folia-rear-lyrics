@@ -11,10 +11,18 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
+import java.io.File
+import java.util.zip.ZipFile
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.security.Signature
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
+import io.github.huleixin.tingyu.update.UpdateStateStore
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -40,6 +48,97 @@ class WorkshopOptionBEntitlementMatrixTest {
                     """[{"id":"transparentBackground","type":"bool","default":false},{"id":"sceneSet","type":"enum","values":["auto","note","strands","clip","cycle"],"default":"auto"},{"id":"transitions","type":"enum","values":["auto","wipe","pull","blinds","glitch","off"],"default":"auto"},{"id":"intensity","type":"enum","values":["calm","normal","chaotic"],"default":"normal"},{"id":"scrollSpeed","type":"number","min":0,"max":200,"step":5,"default":100},{"id":"countdown","type":"bool","default":true},{"id":"lyricScale","type":"number","min":75,"max":130,"step":5,"default":100},{"id":"showImpression","type":"bool","default":true},{"id":"showMarks","type":"bool","default":true},{"id":"showFolio","type":"bool","default":true},{"id":"showDecor","type":"bool","default":true},{"id":"showGrain","type":"bool","default":true},{"id":"showLight","type":"bool","default":true},{"id":"accentColor","type":"color","default":"#c7362f"}]""",
                 ),
             )
+
+    /** Distinct trust roots and immutable resource identities; old preference data never transfers authority. */
+    @Test
+    fun verifiedLegacySettingsMigrateOnlyAfterExplicitStableInstallAndNeverSelect() {
+        val betaKey=KeyPairGenerator.getInstance("EC").apply{initialize(ECGenParameterSpec("secp256r1"))}.generateKeyPair()
+        val stableKey=KeyPairGenerator.getInstance("EC").apply{initialize(ECGenParameterSpec("secp256r1"))}.generateKeyPair()
+        val betaManifest=sceneManifest("free")
+        // The product ZIP is not a checked-in test asset or part of the corresponding source archive.
+        val exactStable=System.getenv("TINGYU_WORKSHOP_QA_SCENE_ZIP")?.let(::File)
+        assumeTrue("Set TINGYU_WORKSHOP_QA_SCENE_ZIP to the authorized local v3 resource",exactStable!=null&&exactStable.isFile)
+        val stableZip=exactStable!!.readBytes()
+        assertEquals(FixedBuiltinReviewed.pins.getValue(sceneId).sha,stableZip.sha256())
+        val stableManifest=ZipFile(exactStable).use{z->JSONObject(z.getInputStream(z.getEntry("manifest.json")).reader().readText())}
+        assertEquals("pro",stableManifest.getString("access"))
+        val betaZip=f.zip("manifest.json" to betaManifest.toString().toByteArray(),"stage.json" to stageJson)
+        val betaUrl="https://fixture.invalid/beta/"
+        val stableUrl="https://fixture.invalid/stable/"
+        fun signed(channel:String,key:java.security.KeyPair,manifest:JSONObject,zip:ByteArray,url:String,seq:Int,revoked:Boolean=false):ByteArray {
+            val entry=JSONObject().put("manifest",manifest).put("downloadUrl",url+"resource").put("size",zip.size).put("sha256",zip.sha256())
+            val body=JSONObject().put("schemaVersion",1).put("sequence",seq).put("issuedAt",now).put("expiresAt",now+10000)
+                .put("channel",channel).put("entries",JSONArray().put(entry)).put("revoked",JSONArray().also{if(revoked)it.put(JSONObject().put("id",sceneId).put("versionCode",manifest.getInt("versionCode")))})
+                .toString().toByteArray()
+            val signature=Signature.getInstance("SHA256withECDSA").run{initSign(key.private);update(body);sign()}
+            return JSONObject().put("payload",f.b64.encode(body)).put("signature",f.b64.encode(signature)).toString().toByteArray()
+        }
+        val betaEnvelope=signed("private_beta",betaKey,betaManifest,betaZip,betaUrl,88)
+        var stableEnvelope=signed("stable",stableKey,stableManifest,stableZip,stableUrl,2)
+        val betaPolicy=WorkshopPolicy(600,"private_beta",f.b64.encode(betaKey.public.encoded),f.b64,{it.startsWith(betaUrl)},setOf("front","rear"))
+        val stablePolicy=WorkshopPolicy(600,"stable",f.b64.encode(stableKey.public.encoded),f.b64,{it.startsWith(stableUrl)},setOf("front","rear"))
+        f.reject { stablePolicy.catalog(betaEnvelope,now) }
+        f.reject { betaPolicy.catalog(stableEnvelope,now) }
+        val betaDisk=WorkshopAbi2Fixtures.Mem()
+        val stableDisk=WorkshopAbi2Fixtures.Mem()
+        val betaTransport=object:WorkshopTransport{
+            override fun getCatalog(canceled:()->Boolean)=betaEnvelope
+            override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=betaZip
+        }
+        val writer=WorkshopRepository(betaPolicy,betaTransport,betaDisk,f.b64,{true},{now},setOf("front","rear"))
+        writer.refresh();writer.install(sceneId)
+        assertTrue(writer.select("front",sceneId));assertTrue(writer.select("rear",sceneId))
+        assertTrue(writer.parameter("front",sceneId,"scrollSpeed",165))
+        assertTrue(writer.parameter("rear",sceneId,"scrollSpeed",85))
+        val oldBytes=betaDisk.read()!!
+        val readOnly=object:WorkshopPersistence{
+            override fun read()=betaDisk.read()
+            override fun replace(bytes:ByteArray){throw AssertionError("private ledger must not be written")}
+        }
+        val reader=WorkshopRepository(betaPolicy,betaTransport,readOnly,f.b64,{false},{now},setOf("front","rear"))
+        var entitled=false;var online=true;var corrupt=false;var calls=0;var migrations=0
+        val stableTransport=object:WorkshopTransport{
+            override fun getCatalog(canceled:()->Boolean)=stableEnvelope
+            override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit):ByteArray{
+                calls++;if(!online)throw WorkshopException("network_dns")
+                return if(corrupt)stableZip.clone().also{it[0]=(it[0].toInt() xor 1).toByte()} else stableZip
+            }
+        }
+        fun stableRepo()=WorkshopRepository(stablePolicy,stableTransport,stableDisk,f.b64,{entitled},{now},setOf("front","rear"),
+            legacyParameters={id->migrations++;reader.legacyParameterOverrides(id)})
+        var repo=stableRepo()
+        repo.refresh();repo.install(sceneId);assertEquals(0,calls);assertEquals(0,migrations)
+        entitled=true;online=false;repo.install(sceneId);assertEquals(0,migrations);assertEquals(0,repo.snapshot().getJSONArray("installed").length())
+        online=true;corrupt=true;repo.install(sceneId);assertEquals(0,migrations);assertEquals(0,repo.snapshot().getJSONArray("installed").length())
+        corrupt=false;repo.install(sceneId);assertEquals(1,migrations)
+        assertEquals(1,repo.snapshot().getJSONArray("installed").length())
+        assertTrue(repo.snapshot().getJSONObject("selections").isNull("front"));assertTrue(repo.snapshot().getJSONObject("selections").isNull("rear"))
+        assertTrue(repo.select("front",sceneId));assertTrue(repo.select("rear",sceneId))
+        assertEquals(165,repo.activeStage("front")!!.getJSONObject("parameters").getInt("scrollSpeed"))
+        assertEquals(85,repo.activeStage("rear")!!.getJSONObject("parameters").getInt("scrollSpeed"))
+        assertTrue(repo.parameter("front",sceneId,"scrollSpeed",120))
+        assertTrue(repo.remove(sceneId));repo.install(sceneId);assertEquals(1,migrations)
+        repo=stableRepo();repo.initialize();assertTrue(repo.select("front",sceneId))
+        assertEquals(120,repo.activeStage("front")!!.getJSONObject("parameters").getInt("scrollSpeed"))
+        entitled=false;repo.entitlementChanged();assertNull(repo.activeStage("front"));assertFalse(repo.select("front",sceneId))
+        entitled=true;repo.entitlementChanged();assertTrue(repo.select("front",sceneId))
+        stableEnvelope=signed("stable",stableKey,stableManifest,stableZip,stableUrl,3,true);repo.refresh()
+        assertNull(repo.activeStage("front"));assertFalse(repo.select("front",sceneId))
+        assertTrue(oldBytes.contentEquals(betaDisk.read()!!))
+    }
+
+    @Test
+    fun ordinaryWorkshopResourceChannelDoesNotTrackApkPreference() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val store=UpdateStateStore(context)
+        val old=store.getPreferredChannel("stable")
+        try {
+            for(channel in listOf("stable","private_beta","testing","stable")){
+                store.setPreferredChannel(channel)
+                assertEquals("stable",WorkshopOnlineBootstrap.activeChannel(context))
+            }
+        } finally {store.setPreferredChannel(old)}
+    }
 
     @Test
     fun entitlementPolicyMatrixEnforcesUnifiedPaidProOnly() {

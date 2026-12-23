@@ -60,7 +60,8 @@ internal fun workshopProEntitled(a:ProEntitlementRecord,now:Long=System.currentT
 internal class WorkshopStore internal constructor(
     context:Context,policy:WorkshopPolicy?,transport:WorkshopTransport?,
     persistence:WorkshopPersistence=WorkshopDisk(context),entitled:()->Boolean={workshopProEntitled(ProAuthManager.entitlementState.value)},
-    private val subscribeEntitlement:Boolean=true
+    private val subscribeEntitlement:Boolean=true,
+    legacyParameters:((String)->Map<String,JSONObject>)?=null
 ) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(3))
     private val app=context.applicationContext
@@ -87,7 +88,7 @@ internal class WorkshopStore internal constructor(
         .put("songSelections",JSONObject()).put("selections",JSONObject().put("front",JSONObject.NULL).put("rear",JSONObject.NULL)).put("jobs",org.json.JSONArray())
         .put("generation",0).put("localBytes",0).put("errorCode",JSONObject.NULL)))
     val state:StateFlow<JSONObject> = mutable.asStateFlow()
-    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending()})
+    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending()},legacyParameters=legacyParameters)
     private val rearCapabilityListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
         if(key=="backend"||key=="auto_enabled"){ThemeWorkshopProjection.modeChanged(app);RearFixedBuiltinMode.modeChanged(app);scope.launch{repository.capabilityChanged()}}
     }

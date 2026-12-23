@@ -22,33 +22,40 @@ internal object WorkshopOnlineBootstrap {
     internal val STABLE_HOSTS=listOf("feedback.20262000.xyz","tingyu-feedback-api.2473297053.workers.dev")
     internal const val STABLE_SIGNING_PUBLIC_KEY_SPKI="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsikkNvM5qUK8Ef0Ynvme0PE12rd7LKj8FECXkZCa7GFimFb4VDa/C9PtLZIQHkZBzse6Az1mp/LsXA+1Q4JYCQ=="
     private class SourceAccess(val transport:WorkshopHttpsTransport,val proof:()->WorkshopBetaProof,val verify:(String)->WorkshopBetaProof)
-    @Volatile private var sourceAccess:SourceAccess?=null
-    internal fun activeChannel(context:Context):String {
-        val app=context.applicationContext
-        val updates=UpdateStateStore(app)
-        val useBeta=updates.getPreferredChannel("stable") in setOf("private_beta","testing")&&
-            io.github.huleixin.tingyu.update.BetaAuthStore(app).loadAuthorization()?.isCurrentlyValid()==true
-        return if(useBeta)"private_beta" else "stable"
-    }
+    /** Public, paid workshop content is independent of the APK update channel. */
+    internal fun activeChannel(context:Context):String = "stable"
     fun create(context:Context):WorkshopStore {
         if(BuildConfig.DEBUG||context.packageName!=UpdateTrustAnchors.APP_ID)return WorkshopStore(context,null,null)
         val app=context.applicationContext
+        return try {
+            val transport=WorkshopStableTransport(app,STABLE_HOSTS)
+            val policy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
+            // The old private ledger is only inspected after an explicit successful stable install.
+            // It is never a selector, a network source, or input to the stable ledger's trust floors.
+            val legacy by lazy {
+                val offline=WorkshopHttpsTransport(VERIFIED_HOST,{null},{throw WorkshopException("offline")},{0L})
+                val betaPolicy=WorkshopPolicy(BuildConfig.VERSION_CODE,"private_beta",VERIFIED_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,offline::approvedUrl,setOf("front","rear"))
+                val disk=WorkshopDisk(app,"stage-workshop-v1")
+                val readOnly=object:WorkshopPersistence {
+                    override fun read()=disk.read()
+                    override fun replace(bytes:ByteArray){throw WorkshopException("read_only")}
+                }
+                WorkshopRepository(betaPolicy,offline,readOnly,AndroidWorkshopBase64,{false},supportedTargets=setOf("front","rear"))
+            }
+            WorkshopStore(app,policy,transport,WorkshopDisk(app,"stage-workshop-stable-v1"),legacyParameters={id -> legacy.legacyParameterOverrides(id)})
+        }catch(_:Exception){WorkshopStore(app,null,null)}
+    }
+    /** Protected private theme/source keep their original independently checked update proof. */
+    private fun access(context:Context):SourceAccess {
+        demand(!BuildConfig.DEBUG&&context.packageName==UpdateTrustAnchors.APP_ID,"source_unavailable")
+        demand(VERIFIED_HOST.isNotBlank()&&VERIFIED_SIGNING_PUBLIC_KEY_SPKI.isNotBlank(),"source_unavailable")
+        val app=context.applicationContext
         val updates=UpdateStateStore(app)
         val beta=BetaAuthManager(app)
-        val useBetaChannel=activeChannel(app)=="private_beta"
-        val hostVersion=if(BuildConfig.DEBUG&&context.packageName=="io.github.huleixin.tingyu.motiontest")BuildConfig.VERSION_CODE/100 else BuildConfig.VERSION_CODE
-        if(!useBetaChannel) {
-            return try {
-                val transport=WorkshopStableTransport(app,STABLE_HOSTS)
-                val policy=WorkshopPolicy(hostVersion,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
-                WorkshopStore(app,policy,transport,WorkshopDisk(app,"stage-workshop-stable-v1"))
-            }catch(_:Exception){WorkshopStore(app,null,null)}
-        }
-        if(VERIFIED_HOST.isBlank()||VERIFIED_SIGNING_PUBLIC_KEY_SPKI.isBlank())return WorkshopStore(context,null,null)
         fun highestRevision()=updates.getHighestPolicyRevision("private_beta")
         fun identity():WorkshopBetaIdentity? {
             if(BuildConfig.DEBUG||context.packageName!=UpdateTrustAnchors.APP_ID||updates.getPreferredChannel("stable") !in setOf("private_beta","testing"))return null
-            val a=beta.getAuthorizationSnapshot()?:return null
+            val a=beta.getAuthorizationSnapshot()?.takeIf{it.isCurrentlyValid()}?:return null
             // Memory-only fingerprint; original beta device token never leaves existing auth service.
             val fingerprint=(a.deviceId+":"+a.activatedAtMs+":"+a.deviceToken).toByteArray(Charsets.UTF_8).sha256()
             return WorkshopBetaIdentity(fingerprint,a.expiresAtMs)
@@ -73,16 +80,9 @@ internal object WorkshopOnlineBootstrap {
                 is BetaAuthManager.PrivatePolicyResult.ServiceError->throw WorkshopException("beta_policy_service")
             }
         }
-        return try{
-            val transport=WorkshopHttpsTransport(VERIFIED_HOST,::identity,::proof,::highestRevision,receiptB64=AndroidWorkshopBase64)
-            val policy=WorkshopPolicy(hostVersion,"private_beta",VERIFIED_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
-            WorkshopStore(context,policy,transport).also{sourceAccess=SourceAccess(transport,::proof,::verify)}
-        }catch(_:Exception){sourceAccess=null;WorkshopStore(context,null,null)}
-    }
-    private fun access(context:Context):SourceAccess {
-        demand(!BuildConfig.DEBUG&&context.packageName==UpdateTrustAnchors.APP_ID,"source_unavailable")
-        WorkshopStore.get(context.applicationContext)
-        return sourceAccess?:throw WorkshopException("source_unavailable")
+        demand(identity()!=null,"beta_authorization_required")
+        val transport=WorkshopHttpsTransport(VERIFIED_HOST,::identity,::proof,::highestRevision,receiptB64=AndroidWorkshopBase64)
+        return SourceAccess(transport,::proof,::verify)
     }
     @JvmStatic fun protectedThemeCatalog(context:Context):org.json.JSONObject {
         demand(UpdateStateStore(context).getPreferredChannel("stable")=="private_beta","beta_authorization_required")

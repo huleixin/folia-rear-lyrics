@@ -8,8 +8,8 @@
     "email": "chthollyphile@users.noreply.github.com"
   },
   "private": true,
-  "version": "2.0.40",
-  "androidVersionCode": 599,
+  "version": "2.0.41",
+  "androidVersionCode": 600,
   "playbackTestRevision": 3,
   "motionTestRevision": 1,
   "license": "AGPL-3.0",
