@@ -1,0 +1,14 @@
+// @vitest-environment jsdom
+import {expect,it,vi} from 'vitest';
+import {createSceneShiftAdapter} from '@/components/visualizer/workshop/SceneShiftRenderer.mjs';
+it('never emits a Scene Shift render receipt when the Canvas2D graphics context is lost',()=>{
+    const context={isContextLost:()=>true};
+    const stub=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    try{
+        const canvas=document.createElement('canvas');
+        const adapter=createSceneShiftAdapter(canvas);
+        expect(()=>adapter.render({lyrics:[],duration:263,width:376,height:818,density:2,accent:'#c7362f',fontStack:'sans-serif',fontWeight:800,
+            lyricsScale:1,showText:true,transparent:false,locale:'en',wordColorOf:null,wordColorsKey:'',settings:{},time:185,still:false,staticLineIndex:-1}))
+            .toThrow('scene-shift-context-lost');
+    }finally{stub.mockRestore();}
+});

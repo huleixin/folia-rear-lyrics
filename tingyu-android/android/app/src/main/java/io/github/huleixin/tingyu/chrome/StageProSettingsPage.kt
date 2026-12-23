@@ -117,7 +117,7 @@ internal fun StageProSettingsPage(
                 if (refreshing) Box(Modifier.size(44.dp).semantics { contentDescription = "正在刷新舞台目录" },
                     contentAlignment = androidx.compose.ui.Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(20.dp),color=theme.accent,strokeWidth=2.dp)
-                } else ChromeButton("刷新舞台目录",enabled=configured,onClick={workshop.refresh()}) {
+                } else ChromeButton("刷新舞台目录",enabled=configured,onClick={workshop.refresh(force = true)}) {
                     PageIcon("refresh-cw", theme.text, Modifier.size(21.dp))
                 }
             }
@@ -125,7 +125,7 @@ internal fun StageProSettingsPage(
         StageWorkshopContent(theme, screen, maySelect, workshopState, tab, {tab=it}, detailId, {detailId=it},
             command = { op, id, key, value ->
                 when(op) {
-                    "refresh" -> workshop.refresh()
+                    "refresh" -> workshop.refresh(force = true)
                     "install" -> workshop.install(id)
                     "cancel" -> workshop.cancel(id)
                     "remove" -> workshop.remove(id)

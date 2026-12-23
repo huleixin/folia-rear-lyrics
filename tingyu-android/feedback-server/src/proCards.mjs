@@ -199,6 +199,51 @@ async function inheritRearQuality(env, account, now) {
 
 const hasPermanentRearQuality = account => Boolean(account?.rear_quality_source) && !Number(account.rear_quality_expires_at || 0);
 
+// The authenticated account's paid bundle ledger is authoritative. Independent
+// sound/Hi-Fi cards, promotional grants and internal/test cards cannot manufacture
+// a paid membership or extend its paid term, even if all feature flags are active.
+export async function readUnifiedProGrant(env, account, now = Date.now()) {
+    const none = { active: false, lifetime: false, expiresAtMs: null, source: 'none' };
+    if (!account?.id || account.status !== 'active' || account.tier !== 'pro'
+        || Number(account.hifi_pro_active) !== 1) return none;
+    const soundExpiry = Number(account.pro_expires_at);
+    const hifiExpiry = Number(account.hifi_expires_at);
+    if (![soundExpiry, hifiExpiry].every(v => Number.isSafeInteger(v) && (v === 0 || v > now))) return none;
+    const { results } = await env.DB.prepare(`SELECT card_type, duration_days, redeemed_at
+        FROM pro_cards WHERE redeemed_account_id=? AND status='redeemed'
+        AND redeemed_at>0 AND redeemed_at<=? AND entitlement_scope='full_pro'
+        AND card_type IN ('full_monthly','full_yearly','full_lifetime')
+        ORDER BY redeemed_at,id`).bind(account.id, now).all();
+    let paidExpiry = 0;
+    for (const receipt of results) {
+        const days = Number(receipt.duration_days);
+        const redeemed = Number(receipt.redeemed_at);
+        if (!Number.isSafeInteger(redeemed) || !Number.isSafeInteger(days) || days < 0) continue;
+        if (receipt.card_type === 'full_lifetime' && days === 0) { paidExpiry = Infinity; break; }
+        if (receipt.card_type === 'full_lifetime' || days === 0) continue;
+        paidExpiry = Math.max(paidExpiry, redeemed) + days * 86_400_000;
+    }
+    // Effective dates can shorten or revoke a paid grant but independent/test
+    // feature entitlements may never extend the paid bundle receipts.
+    const end = Math.min(paidExpiry, soundExpiry || Infinity, hifiExpiry || Infinity);
+    if (end <= now || (end !== Infinity && !Number.isSafeInteger(end))) return none;
+    return { active: true, lifetime: end === Infinity,
+        expiresAtMs: end === Infinity ? null : end, source: 'paid_full_pro' };
+}
+
+export async function authenticatedProEntitlementSnapshot(env, account, now = Date.now()) {
+    const snapshot = formatProEntitlementSnapshot(account, now);
+    try {
+        const unifiedProGrant = await readUnifiedProGrant(env, account, now);
+        return { ...snapshot, workshopAccess: unifiedProGrant.active, unifiedProGrant };
+    } catch {
+        // Redemption/recovery may already have committed. An additional read must
+        // never turn a successful operation into a false failure, or an unknown
+        // authoritative grant into a negative result. Existing fields stay intact.
+        console.warn('[pro] unified grant unavailable');
+        return snapshot;
+    }
+}
 export function formatProEntitlementSnapshot(account, now = Date.now()) {
     const paidIsLifetime = account.pro_expires_at === 0 && account.tier === 'pro';
     const paidProActive = account.status === 'active'
@@ -475,7 +520,7 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
             }
             const candidate = await initialRedemptionSecrets(env, card, installHash, requestId);
             const sameActivation = await equal(candidate.tokenHash, device.token_hash);
-            return redeemedCardResponse(card, account, now, {
+            return redeemedCardResponse(env, card, account, now, {
                 replayed: true,
                 recoveryRevision: await currentProRecoveryRevision(env,account.id),
                 deviceToken: sameActivation ? candidate.deviceToken : undefined,
@@ -495,7 +540,7 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
         const secrets = account ? null : await initialRedemptionSecrets(env, card, installHash, requestId);
         if (await applyCardRedemption(env, { card, accountId, device, installHash, publicKeySpki, body, now, secrets })) {
             const updated = await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(accountId).first();
-            return redeemedCardResponse(card, updated, now, {
+            return redeemedCardResponse(env, card, updated, now, {
                 deviceToken: secrets?.deviceToken, recoveryCode: secrets?.recoveryCode,
                 recoveryRevision: await currentProRecoveryRevision(env,accountId),
             }, now);
@@ -504,9 +549,9 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
     return json({ ok: false, code: 'redeem_conflict', message: '权益状态正在更新，请重试' }, 409);
 }
 
-function redeemedCardResponse(card, account, now, extra, redeemedAt = card.redeemed_at) {
+async function redeemedCardResponse(env, card, account, now, extra, redeemedAt = card.redeemed_at) {
     return json({
-        ok: true, entitlement: formatProEntitlementSnapshot(account, now), ...extra,
+        ok: true, entitlement: await authenticatedProEntitlementSnapshot(env, account, now), ...extra,
         cardType: card.card_type, entitlementScope: cardPerks(card).scope, receipt: cardReceipt(card, redeemedAt),
     });
 }
@@ -569,7 +614,7 @@ async function completedRecovery(env, opId, installHash, publicKeySpki, secrets,
         .bind(opId,now,installHash,publicKeySpki,secrets.tokenHash,secrets.recoveryHash).first();
     if(!row)return null;
     return json({ok:true,replayed:true,deviceToken:secrets.token,recoveryCode:secrets.recoveryCode,
-        recoveryRevision:row.receipt_revision,entitlement:formatProEntitlementSnapshot(await inheritRearQuality(env,row,now),now)});
+        recoveryRevision:row.receipt_revision,entitlement:await authenticatedProEntitlementSnapshot(env,await inheritRearQuality(env,row,now),now)});
 }
 const recoveryMessages={rate_limit:'恢复尝试过多，请稍后重试',invalid_recovery_input:'请输入有效的恢复码和设备凭证',device_proof_invalid:'设备凭证校验失败',recovery_not_found:'恢复码无效或已失效，请检查输入后重试',account_suspended:'权益账户当前不可用，请联系管理员',device_key_mismatch:'设备凭证或当前权益绑定不一致，请先解绑或联系管理员',device_limit_reached:'设备数量已达上限，请先在旧设备解绑',recovery_conflict:'恢复状态正在更新，请重试',invalid_json:'请求格式错误',body_too_large:'请求内容过大'};
 const recoveryError=(code,status)=>json({ok:false,code,message:recoveryMessages[code]||'暂时无法恢复，请稍后重试'},status);
@@ -645,7 +690,7 @@ export async function recoverProAccount(req, env) {
         await recordRecoveryDenial(env,account.id,reason,now);return recoveryError(reason,409);
     }
     const updated=await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=?').bind(account.id).first();
-    return json({ok:true,deviceToken:secrets.token,...(modern?{recoveryCode:secrets.recoveryCode,recoveryRevision:revision}:{recoveryRevision:currentRev}),entitlement:formatProEntitlementSnapshot(await inheritRearQuality(env,updated,now),now)});
+    return json({ok:true,deviceToken:secrets.token,...(modern?{recoveryCode:secrets.recoveryCode,recoveryRevision:revision}:{recoveryRevision:currentRev}),entitlement:await authenticatedProEntitlementSnapshot(env,await inheritRearQuality(env,updated,now),now)});
 }
 
 /** POST /api/pro/status — 走 PoP 鉴权实时刷新 Pro 权益与剩余 AI 额度 */
@@ -657,7 +702,7 @@ export async function getProStatus(req, env) {
     }
     return json({
         ok: true,
-        entitlement: formatProEntitlementSnapshot(await inheritRearQuality(env, auth.account, auth.now), auth.now),
+        entitlement: await authenticatedProEntitlementSnapshot(env, await inheritRearQuality(env, auth.account, auth.now), auth.now),
         recoveryRevision: await currentProRecoveryRevision(env, auth.account.id),
     });
 }

@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.workshop
 
 import io.github.huleixin.tingyu.pro.ProEntitlementRecord
+import io.github.huleixin.tingyu.pro.UnifiedProGrant
 import io.github.huleixin.tingyu.stagepro.WorkshopDirector
 import org.json.JSONArray
 import org.json.JSONObject
@@ -180,6 +181,7 @@ class WorkshopOptionBEntitlementMatrixTest {
             hifiExpiresAtMs = future,
             hifiSource = "full_pro",
             stageProExpiresAtMs = future,
+            unifiedProGrant = UnifiedProGrant(true,false,future,"paid_full_pro",now-100),
         )
         assertTrue(workshopProEntitled(annual, now))
 
@@ -190,8 +192,14 @@ class WorkshopOptionBEntitlementMatrixTest {
             hifiIsLifetime = true,
             hifiExpiresAtMs = 0L,
             stageProExpiresAtMs = -1L,
+            unifiedProGrant = UnifiedProGrant(true,true,null,"paid_full_pro",now-100),
         )
         assertTrue(workshopProEntitled(lifetime, now))
+        assertTrue(workshopProEntitled(lifetime.copy(isInternalTester=true, entitlementSource="internal_test",hifiSource="internal_test"),now))
+        assertFalse(workshopProEntitled(lifetime.copy(unifiedProGrant=null),now))
+        assertFalse(workshopProEntitled(lifetime.copy(deviceToken=""),now))
+        assertFalse(workshopProEntitled(annual,future))
+        assertFalse(workshopProEntitled(lifetime,now+UnifiedProGrant.MAX_OFFLINE_MS))
     }
 
     @Test

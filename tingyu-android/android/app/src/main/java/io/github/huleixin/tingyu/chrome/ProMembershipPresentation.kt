@@ -4,7 +4,7 @@ import io.github.huleixin.tingyu.pro.ProEntitlementRecord
 import org.json.JSONObject
 
 /** A display-only projection. It never writes, grants or extends a capability. */
-internal enum class ProMembershipStatus { PERMANENT, ACTIVE_TERM, NOT_OPEN, EXPIRED, PARTIAL }
+internal enum class ProMembershipStatus { PERMANENT, ACTIVE_TERM, NOT_OPEN, EXPIRED, PARTIAL, UNKNOWN }
 
 internal data class ProMembershipFeature(val title: String, val active: Boolean, val source: String)
 
@@ -37,9 +37,6 @@ internal data class ProMembershipReceipt(
     }
 }
 
-private val fullTermTypes = setOf("full_monthly", "full_yearly")
-private const val dayMs = 86_400_000L
-
 /** [receipts] must be from the currently bound account; its device credential gates all combo interpretations. */
 internal fun resolveProMembership(
     account: ProEntitlementRecord,
@@ -50,41 +47,22 @@ internal fun resolveProMembership(
     val history = if (bound) receipts.asSequence()
         .filter { it.id.isNotBlank() && it.redeemedAt in 1..now }
         .distinctBy { it.id }.sortedBy { it.redeemedAt }.toList() else emptyList()
-    val sound = account.isCurrentlyPro(now)
-    val hifi = account.isCurrentlyHifiPro(now)
-    val rear = account.hasRearQuality(now)
-    val stage = account.hasStagePro(now)
-    val genuineLifetime = history.any { it.scope == "full_pro" && it.type == "full_lifetime" }
-    val genuineTerm = history.filter { row ->
-        row.scope == "full_pro" && row.durationDays in 1..3650 &&
-            (row.type in fullTermTypes || (row.type == "full_trial" && row.rearQualityIncluded))
-    }.fold(0L) { last, row ->
-        val base = maxOf(last, row.redeemedAt)
-        val added = dayMs * row.durationDays
-        if (base <= Long.MAX_VALUE - added) base + added else last
-    }
-    // The signed account snapshot remains authoritative: history proves what was bought,
-    // but must not override an expired/revoked status or extend a finite active grant.
-    val permanent = genuineLifetime && bound && sound && hifi && account.isLifetime &&
-        account.hifiProActive && account.hifiIsLifetime
-    val termLimit = listOf(
-        genuineTerm,
-        account.proExpiresAtMs.takeIf { !account.isLifetime && it > 0L } ?: Long.MAX_VALUE,
-        account.hifiExpiresAtMs.takeIf { !account.hifiIsLifetime && it > 0L } ?: Long.MAX_VALUE,
-    ).minOrNull() ?: 0L
-    val limited = bound && sound && hifi && account.hifiProActive && genuineTerm > now && termLimit > now
-    val knownExpired = genuineTerm in 1..now ||
+    val full = account.hasUnifiedPro(now)
+    val sound = account.isCurrentlyPro(now) || full
+    val hifi = account.isCurrentlyHifiPro(now) || full
+    val rear = account.hasRearQuality(now) || full
+    val stage = account.hasStagePro(now) || full
+    val grant = account.unifiedProGrant
+    val permanent = account.hasUnifiedPro(now) && grant?.lifetime == true
+    val limited = account.hasUnifiedPro(now) && grant?.lifetime == false
+    val knownExpired = grant?.expiresAtMs?.let { it in 1..now } == true ||
         (bound && (account.proExpiresAtMs in 1..now || account.hifiExpiresAtMs in 1..now ||
-            account.rearQualityExpiresAtMs in 1..now || account.stageProExpiresAtMs in 1..now ||
-            account.promoExpiresAtMs in 1..now)) ||
-        history.any {
-            it.scope in setOf("sound_pro", "hifi_pro", "stage_pro") &&
-                it.type !in setOf("ai_topup", "internal_test", "lifetime", "hifi_lifetime", "stage_lifetime") &&
-                it.durationDays in 1..3650 && now - it.redeemedAt >= dayMs * it.durationDays
-        }
+            account.rearQualityExpiresAtMs in 1..now || account.stageProExpiresAtMs in 1..now))
     val status = when {
         permanent -> ProMembershipStatus.PERMANENT
         limited -> ProMembershipStatus.ACTIVE_TERM
+        !bound -> ProMembershipStatus.NOT_OPEN
+        grant == null || !grant.fresh(now) -> ProMembershipStatus.UNKNOWN
         sound || hifi || rear || stage -> ProMembershipStatus.PARTIAL
         knownExpired -> ProMembershipStatus.EXPIRED
         else -> ProMembershipStatus.NOT_OPEN
@@ -93,15 +71,15 @@ internal fun resolveProMembership(
     val featureSources = listOf(
         ProMembershipFeature("高级音效", sound, when {
             !sound -> "未开通"
+            combo -> "听屿 Pro"
             account.entitlementSource == "promo_trial" -> "活动试用"
             account.entitlementSource == "internal_test" -> "测试授权"
-            combo -> "听屿 Pro"
             else -> "原有音效权益"
         }),
         ProMembershipFeature("Hi-Fi 输出", hifi, when {
             !hifi -> "未开通"
+            combo -> "听屿 Pro"
             account.isInternalTester || account.hifiSource == "internal_test" -> "测试授权"
-            account.hifiSource == "full_pro" || combo -> "听屿 Pro"
             else -> "原有 Hi-Fi 权益"
         }),
         ProMembershipFeature("背屏画质", rear, when {
@@ -117,5 +95,5 @@ internal fun resolveProMembership(
             else -> "原有舞台权益"
         }),
     )
-    return ProMembershipView(status, if (limited && !permanent) termLimit else 0L, featureSources)
+    return ProMembershipView(status, if (limited && !permanent) grant?.expiresAtMs ?: 0L else 0L, featureSources)
 }

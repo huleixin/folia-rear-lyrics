@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.huleixin.tingyu.pro.ProAuthManager
 import io.github.huleixin.tingyu.pro.ProAuthStore
 import io.github.huleixin.tingyu.pro.ProEntitlementRecord
+import io.github.huleixin.tingyu.pro.UnifiedProGrant
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -61,7 +62,7 @@ class ProMembershipPageRenderTest {
     private val day = 86_400_000L
     private val account = ProEntitlementRecord(accountId = "local-fixture", deviceToken = "local-fixture-token",
         tier = "pro", isPro = true, isLifetime = true, hifiSource = "full_pro", hifiProActive = true,
-        hifiIsLifetime = true, rearQualitySource = "bundle")
+        hifiIsLifetime = true, rearQualitySource = "bundle", unifiedProGrant = UnifiedProGrant(true,true,null,"paid_full_pro",now))
 
     private fun receipt(type: String, days: Int) = JSONObject()
         .put("id", type).put("cardType", type).put("entitlementScope", "full_pro")
@@ -129,13 +130,13 @@ class ProMembershipPageRenderTest {
 
     @Test fun activeTerm() {
         show(account.copy(isLifetime = false, hifiIsLifetime = false, proExpiresAtMs = now + 20 * day,
-            hifiExpiresAtMs = now + 20 * day), "有效至", "02-term.png", receipt("full_monthly", 30))
+            hifiExpiresAtMs = now + 20 * day, unifiedProGrant = UnifiedProGrant(true,false,now+20*day,"paid_full_pro",now)), "有效至", "02-term.png", receipt("full_monthly", 30))
     }
 
     @Test fun unopened() = show(ProEntitlementRecord(), "未开通", "03-unopened.png")
 
     @Test fun expired() = show(
-        account.copy(isLifetime = false, hifiIsLifetime = false, proExpiresAtMs = now - day, hifiExpiresAtMs = now - day, rearQualitySource = ""),
+        account.copy(isLifetime = false, hifiIsLifetime = false, proExpiresAtMs = now - day, hifiExpiresAtMs = now - day, rearQualitySource = "", unifiedProGrant = UnifiedProGrant(false,false,null,"none",now)),
         "已到期", "06-expired.png",
     )
 
@@ -159,7 +160,7 @@ class ProMembershipPageRenderTest {
             ) {
                 Box(Modifier.width(278.dp)) {
                     val view = resolveProMembership(
-                        account.copy(isLifetime = false, hifiIsLifetime = false, proExpiresAtMs = now + 20 * day, hifiExpiresAtMs = now + 20 * day),
+                        account.copy(isLifetime = false, hifiIsLifetime = false, proExpiresAtMs = now + 20 * day, hifiExpiresAtMs = now + 20 * day, unifiedProGrant = UnifiedProGrant(true,false,now+20*day,"paid_full_pro",now)),
                         listOfNotNull(ProMembershipReceipt.read(receipt("full_monthly", 30))), now
                     )
                     TingyuProMembershipCard(view, settingsFlowTheme(), onDetails = {}, onPurchase = {})
@@ -187,7 +188,7 @@ class ProMembershipPageRenderTest {
     }
 
     @Test fun historicalOnly() {
-        show(account.copy(hifiIsLifetime = false, hifiProActive = false, hifiSource = "", rearQualitySource = ""),
+        show(account.copy(unifiedProGrant = UnifiedProGrant(false,false,null,"none",now), hifiIsLifetime = false, hifiProActive = false, hifiSource = "", rearQualitySource = ""),
             "持有部分历史权益", "04-historical.png")
     }
 }

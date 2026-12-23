@@ -77,4 +77,68 @@ class ProRecoveryClientTest {
         assertEquals("恢复码无效或已失效，请使用最新保存的恢复码", recoveryErrorMessage("recovery_consumed"))
         assertEquals("操作未完成，请稍后重试或联系开发者", recoveryErrorMessage("unknown upstream detail"))
     }
+
+    @Test fun unifiedGrantRefreshCoalescesAndNeverSurvivesExplicitRevocationOrOwnerChange() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = ProAuthStore(context)
+        store.clearDeviceBinding()
+        store.clearSharedAiQuota()
+        store.saveEntitlement(ProEntitlementRecord(accountId="grant-owner", deviceToken="fixture-device", recoveryRevision=11))
+        var mode = "paid"
+        var requests = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = JSONObject()
+            val code = if (req.url.encodedPath == "/api/pro/status") {
+                ++requests
+                when (mode) {
+                    "offline" -> { body.put("ok",false).put("code","network_error"); 503 }
+                    "revoked" -> { body.put("ok",false).put("code","pro_device_revoked"); 403 }
+                    else -> {
+                        val ent = JSONObject().put("accountId",if (mode=="owner_change") "other" else "grant-owner")
+                            .put("tier","pro").put("isPro",true).put("isLifetime",true)
+                            .put("hifiProActive",true).put("hifiIsLifetime",true)
+                            .put("isInternalTester",true).put("entitlementSource","internal_test")
+                            .put("hifiSource","internal_test").put("recoveryRevision",11)
+                        if (mode=="paid") ent.put("unifiedProGrant", JSONObject().put("active",true)
+                            .put("lifetime",true).put("expiresAtMs",JSONObject.NULL).put("source","paid_full_pro"))
+                        if (mode=="none") ent.put("unifiedProGrant", JSONObject().put("active",false)
+                            .put("lifetime",false).put("expiresAtMs",JSONObject.NULL).put("source","none"))
+                        body.put("ok", true).put("entitlement",ent); 200
+                    }
+                }
+            } else { body.put("ok",false); 200 }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
+                .body(body.toString().toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val mgr = ProAuthManager(context,httpClient=client,entitlementOrigins=listOf("https://grant.invalid"))
+        assertTrue(mgr.refreshStatus().optBoolean("ok"))
+        val original = ProAuthStore(context).loadEntitlement().unifiedProGrant!!
+        assertTrue(store.loadEntitlement().hasUnifiedPro())
+        mgr.refreshStatus(force=false)
+        assertEquals(1,requests)
+        mode="offline"
+        assertFalse(mgr.refreshStatus().optBoolean("ok"))
+        assertEquals(original,store.loadEntitlement().unifiedProGrant)
+        mode="legacy"
+        assertTrue(mgr.refreshStatus().optBoolean("ok"))
+        assertEquals(original,store.loadEntitlement().unifiedProGrant)
+        mode="none"
+        assertTrue(mgr.refreshStatus().optBoolean("ok"))
+        assertFalse(store.loadEntitlement().hasUnifiedPro())
+        mode="legacy"
+        assertTrue(mgr.refreshStatus().optBoolean("ok"))
+        assertFalse(store.loadEntitlement().hasUnifiedPro())
+        mode="paid"
+        mgr.refreshStatus()
+        mode="revoked"
+        assertFalse(mgr.refreshStatus().optBoolean("ok"))
+        assertTrue(store.loadEntitlement().deviceToken.isBlank())
+        store.saveEntitlement(ProEntitlementRecord(accountId="grant-owner",deviceToken="fixture-device",unifiedProGrant=original))
+        mode="owner_change"
+        mgr.refreshStatus()
+        assertNull(store.loadEntitlement().unifiedProGrant)
+        assertTrue(store.loadEntitlement().deviceToken.isBlank())
+        store.clearDeviceBinding()
+    }
 }

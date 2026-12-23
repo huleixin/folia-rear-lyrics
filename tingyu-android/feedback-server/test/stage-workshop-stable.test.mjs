@@ -297,7 +297,7 @@ test('Workshop enforces unified Pro entitlement matrix across single items, expi
         { cardType: 'lifetime' },
         { cardType: 'hifi_lifetime' },
         { cardType: 'rear_quality_lifetime' },
-        { cardType: 'internal_test' },
+        { cardType: 'internal_test' }, { cardType: 'full_trial' },
     ];
     for (let i = 0; i < deniedCardPayloads.length; i++) {
         const res = await createAdminProCardsBatch(new Request('https://test.invalid', {
@@ -311,6 +311,7 @@ test('Workshop enforces unified Pro entitlement matrix across single items, expi
         const denied = await f.call('/api/stage-workshop/stable/pro-ticket', {
             method: 'POST', headers: ticketReq.headers, body: await ticketReq.text(),
         });
+        assert.equal(auth.entitlement.unifiedProGrant.active, false);
         assert.equal(denied.status, 403, `Expected 403 for ${JSON.stringify(deniedCardPayloads[i])}`);
         assert.equal((await denied.json()).error, 'pro_grant_required');
     }
@@ -378,6 +379,99 @@ test('Workshop enforces unified Pro entitlement matrix across single items, expi
     });
     assert.equal(legacyRes.status, 200);
 
+    assert.deepEqual(legacyAuth.entitlement.unifiedProGrant, {
+        active: true, lifetime: true, expiresAtMs: null, source: 'paid_full_pro',
+    });
+    // Isolated in-memory QA route: same actual authenticated account, same
+    // PoP verifier, separate package record and ticket scope.
+    Object.assign(f.env, {
+        STAGE_WORKSHOP_MODE:'isolated-test', STAGE_WORKSHOP_SCOPE:'qa-only',
+        STAGE_WORKSHOP_QA_SIGNING_PKCS8:f.env.WORKSHOP_STABLE_SIGNING_PKCS8,
+        STAGE_WORKSHOP_QA_TICKET_SECRET:'workshop-qa-test-ticket-secret-1234567890',
+        STAGE_WORKSHOP_QA_URL:'https://test.invalid/',
+    });
+    f.sql.exec("CREATE TABLE swqa_versions(id TEXT,version_code INTEGER,manifest TEXT,preview TEXT,review TEXT,state TEXT,sha256 TEXT)");
+    f.sql.prepare("INSERT INTO swqa_versions VALUES(?,?,?,?,?,'test_live',?)")
+        .run('ext:test.prostage',3,JSON.stringify(proPkg.manifest),'{}',null,proPkg.sha256);
+    const ticketAndStatus = async (dev, token) => {
+        const statusReq = await dev.signReq('/api/pro/status', {}, token);
+        const status = await f.call('/api/pro/status', { method:'POST', headers:statusReq.headers, body:await statusReq.text() });
+        const ticketReq = await dev.signReq('/api/stage-workshop/stable/pro-ticket', {id:'ext:test.prostage', versionCode:3}, token);
+        const ticket = await f.call('/api/stage-workshop/stable/pro-ticket', {method:'POST', headers:ticketReq.headers, body:await ticketReq.text()});
+        const qaReq = await dev.signReq('/api/stage-workshop/test/pro-ticket', {id:'ext:test.prostage', versionCode:3}, token);
+        const qaTicket = await f.call('/api/stage-workshop/test/pro-ticket', {method:'POST', headers:qaReq.headers, body:await qaReq.text()});
+        assert.equal(qaTicket.status, ticket.status, 'QA and stable must use identical authenticated grants: '+await qaTicket.text());
+        return { status: status.status, body: await status.json(), ticket: ticket.status };
+    };
+    // Same account can be a tester and a genuine paying bundle owner. Tester
+    // identity or even a later test-card redemption must not hide that purchase.
+    const paidId = legacyAuth.entitlement.accountId;
+    f.sql.prepare("UPDATE pro_accounts SET is_internal_tester=1 WHERE id=?").run(paidId);
+    let state = await ticketAndStatus(devLegacyFull, legacyAuth.deviceToken);
+    assert.equal(state.body.entitlement.isInternalTester, true);
+    assert.equal(state.body.entitlement.unifiedProGrant.active, true);
+    assert.equal(state.ticket, 200);
+    const testCard = await (await createAdminProCardsBatch(new Request('https://test.invalid', {
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType:'internal_test'}),
+    }),f.env,'admin')).json();
+    const combined = await (await redeemProCard(await devLegacyFull.redemption(testCard.codes[0]),f.env)).json();
+    assert.equal(combined.entitlement.hifiSource, 'internal_test');
+    assert.equal(combined.entitlement.unifiedProGrant.lifetime, true);
+    // Explicit revocation always wins over receipt and tester flags.
+    f.sql.prepare("UPDATE pro_accounts SET hifi_pro_active=0 WHERE id=?").run(paidId);
+    state = await ticketAndStatus(devLegacyFull, legacyAuth.deviceToken);
+    assert.equal(state.body.entitlement.unifiedProGrant.active, false);
+    assert.equal(state.ticket, 403);
+    f.sql.prepare("UPDATE pro_accounts SET hifi_pro_active=1 WHERE id=?").run(paidId);
+    f.sql.prepare("UPDATE pro_cards SET status='revoked' WHERE redeemed_account_id=? AND card_type='full_lifetime'").run(paidId);
+    state = await ticketAndStatus(devLegacyFull, legacyAuth.deviceToken);
+    assert.equal(state.body.entitlement.unifiedProGrant.active, false);
+    assert.equal(state.ticket, 403);
+    // Real paid term cannot be made permanent by a later tester identity,
+    // separately acquired permanent sound/Hi-Fi or an independent stage grant.
+    const termId = yearAuth.entitlement.accountId;
+    f.sql.prepare("UPDATE pro_accounts SET pro_expires_at=0,hifi_expires_at=0,stage_pro_expires_at=-1,is_internal_tester=1 WHERE id=?").run(termId);
+    state = await ticketAndStatus(devYear, yearAuth.deviceToken);
+    assert.equal(state.body.entitlement.unifiedProGrant.active, true);
+    assert.equal(state.body.entitlement.unifiedProGrant.lifetime, false);
+    assert.equal(state.body.entitlement.unifiedProGrant.expiresAtMs, yearAuth.entitlement.unifiedProGrant.expiresAtMs);
+    f.sql.prepare("UPDATE pro_cards SET redeemed_at=? WHERE redeemed_account_id=? AND card_type='full_yearly'").run(Date.now()-400*86400_000,termId);
+    state = await ticketAndStatus(devYear, yearAuth.deviceToken);
+    assert.equal(state.body.entitlement.unifiedProGrant.active, false);
+    assert.equal(state.ticket, 403);
+    // Malformed annual receipt with zero duration cannot become a lifetime grant.
+    f.sql.prepare("UPDATE pro_cards SET duration_days=0,redeemed_at=? WHERE redeemed_account_id=? AND card_type='full_yearly'").run(Date.now()-60000,termId);
+    state = await ticketAndStatus(devYear, yearAuth.deviceToken);
+    assert.equal(state.body.entitlement.unifiedProGrant.active, false);
+    assert.equal(state.ticket, 403);
+    // Additional grant query failure must not invalidate committed redemptions.
+    const originalPrepare = f.env.DB.prepare;
+    f.env.DB.prepare = function(query) {
+        if (query.includes('SELECT card_type, duration_days, redeemed_at')) throw Error('injected_grant_query');
+        return originalPrepare.call(this,query);
+    };
+    try {
+        const statusReq = await devLegacyFull.signReq('/api/pro/status',{},legacyAuth.deviceToken);
+        const failure = await f.call('/api/pro/status',{method:'POST',headers:statusReq.headers,body:await statusReq.text()});
+        assert.equal(failure.status,200);
+        const payload = await failure.json();
+        assert.equal(payload.ok,true);
+        assert.equal('unifiedProGrant' in payload.entitlement,false);
+        const another = await (await createAdminProCardsBatch(new Request('https://test.invalid',{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType:'full_lifetime'}),
+        }),f.env,'admin')).json();
+        const redeemed = await (await redeemProCard(await devLegacyFull.redemption(another.codes[0]),f.env)).json();
+        assert.equal(redeemed.ok,true);
+        assert.equal('unifiedProGrant' in redeemed.entitlement,false);
+    } finally { f.env.DB.prepare=originalPrepare; }
+    state = await ticketAndStatus(devLegacyFull,legacyAuth.deviceToken);
+    assert.equal(state.body.entitlement.unifiedProGrant.active,true);
+    assert.equal(state.ticket,200);
+    // Unbound device is rejected at existing PoP gate regardless of paid receipts.
+    f.sql.prepare("UPDATE pro_devices SET status='unbound' WHERE account_id=?").run(termId);
+    state = await ticketAndStatus(devYear, yearAuth.deviceToken);
+    assert.equal(state.status,403);
+    assert.equal(state.ticket,403);
     // Withdraw published non-active release excludes it from public history while blocking withdrawal of active policy target
     const now = Date.now();
     f.sql.prepare(`INSERT INTO releases (id, channel, version_name, version_code, sha256, apk_size_bytes, git_commit, release_notes, status, created_at, updated_at, published_at)

@@ -55,12 +55,17 @@ class ProAuthManager(
         runCatching { JSONObject(it) }.getOrNull()
     }
 
+    fun hasFreshCachedProducts(now: Long = System.currentTimeMillis()): Boolean =
+        now - catalogCache.getLong("catalogVerifiedAt", 0L) in 0L until 5L * 60 * 1000 &&
+            cachedProducts() != null
+
     suspend fun readProducts(): JSONObject? = withContext(Dispatchers.IO) {
         for (origin in entitlementOrigins) {
             try {
                 val (_, json) = executeJsonRequest(Request.Builder().url(origin.trimEnd('/') + "/api/pro/products").get().build())
                 if ((json?.optJSONArray("products")?.length() ?: 0) > 0) {
-                    catalogCache.edit().putString("catalog", json.toString()).apply()
+                    catalogCache.edit().putString("catalog", json.toString())
+                        .putLong("catalogVerifiedAt", System.currentTimeMillis()).apply()
                     return@withContext json
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -200,13 +205,34 @@ class ProAuthManager(
 
     suspend fun refreshStatus(
         baseUrls: List<String> = entitlementOrigins,
+        force: Boolean = true,
     ): JSONObject = withContext(Dispatchers.IO) {
         sharedAiLock.withLock {
+            val current = store.loadEntitlement()
+            val now = System.currentTimeMillis()
+            val grant = current.unifiedProGrant
+            if (!force && current.deviceToken.isNotBlank() && grant != null &&
+                grant.fresh(now) && now - grant.verifiedAtMs < 5L * 60 * 1000) {
+                publishEntitlement(current)
+                return@withLock JSONObject().put("ok", true).put("entitlement", current.toJson())
+            }
+            val owner = Triple(current.accountId, current.deviceToken, baseUrls.joinToString("|"))
+            if (!force && lastStatusAttemptOwner == owner && now - lastStatusAttemptAtMs in 0L until 30_000L) {
+                return@withLock JSONObject().put("ok", false).put("code", "status_refresh_recent")
+            }
+            lastStatusAttemptOwner = owner
+            lastStatusAttemptAtMs = now
             val res = postSigned("/api/pro/status", JSONObject(), baseUrls)
             if (res.optBoolean("ok", false)) {
                 persistServerEntitlement(res)
                 inheritBetaRearQuality(res, baseUrls)
                 reconcileQuotaWithEntitlementLocked(store.loadEntitlement())
+            } else if (res.optString("code") in setOf("device_revoked", "pro_device_revoked", "pro_device_unbound", "pro_device_not_bound", "pro_token_invalid", "pro_account_inactive") &&
+                current.deviceToken.isNotBlank()) {
+                authEpoch.incrementAndGet()
+                store.clearDeviceBinding()
+                store.clearSharedAiQuota()
+                publishEntitlement(ProEntitlementRecord())
             }
             res
         }
@@ -856,6 +882,13 @@ class ProAuthManager(
         if (record.hasRearQuality() && record.rearQualityExpiresAtMs > 0L) {
             rearQualityHandler.postDelayed(expireRearQuality, (record.rearQualityExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(1L))
         }
+        rearQualityHandler.removeCallbacks(expireUnifiedPro)
+        val grant = record.unifiedProGrant
+        if (grant != null && grant.fresh(System.currentTimeMillis())) {
+            val now = System.currentTimeMillis()
+            val next = if (record.hasUnifiedPro(now)) grant.nextDeadline() else grant.verifiedAtMs + UnifiedProGrant.MAX_OFFLINE_MS
+            rearQualityHandler.postDelayed(expireUnifiedPro, (next-now).coerceAtLeast(1L))
+        }
         rearQualityHandler.removeCallbacks(expireStagePro)
         if (record.hasStagePro() && record.stageProExpiresAtMs > 0L) {
             rearQualityHandler.postDelayed(expireStagePro, (record.stageProExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(1L))
@@ -866,7 +899,10 @@ class ProAuthManager(
     private fun persistServerEntitlement(res: JSONObject) {
         val ent = res.optJSONObject("entitlement") ?: return
         val existing = store.loadEntitlement()
-        val nextToken = res.optString("deviceToken", "").ifBlank { existing.deviceToken }
+        val accountId = ent.optString("accountId", existing.accountId)
+        val nextToken = res.optString("deviceToken", "").ifBlank {
+            existing.deviceToken.takeIf { accountId == existing.accountId }.orEmpty()
+        }
         val totalCalls = ent.optInt("aiCallsRemaining", 0)
         val promoCalls = ent.optInt("promoAiCallsRemaining", 0)
         val paidCalls = if (ent.has("paidAiCallsRemaining")) {
@@ -895,13 +931,23 @@ class ProAuthManager(
         } else {
             hifiObj?.optString("source", if (hifiActive) "hifi_card" else "free") ?: existing.hifiSource
         }
-        val accountId = ent.optString("accountId", existing.accountId)
         val rearSource = if (ent.has("rearQualitySource")) {
             res.put("rearQualityAuthoritative", true)
             ent.optString("rearQualitySource")
         } else if (accountId == existing.accountId) existing.rearQualitySource else ""
+        val nextRecoveryRevision = if (ent.has("recoveryRevision") || res.has("recoveryRevision"))
+            ent.optLong("recoveryRevision", res.optLong("recoveryRevision", 0L))
+            else if (accountId == existing.accountId) existing.recoveryRevision else 0L
+        val grant = if (accountId.isBlank() || nextToken.isBlank()) null
+            else if (ent.has("unifiedProGrant"))
+                UnifiedProGrant.read(ent.optJSONObject("unifiedProGrant"), System.currentTimeMillis())
+            else if (accountId == existing.accountId && nextToken == existing.deviceToken &&
+                nextRecoveryRevision == existing.recoveryRevision && ent.optBoolean("isPro") && hifiActive)
+                existing.unifiedProGrant
+            else null
         val record = ProEntitlementRecord(
             accountId = accountId,
+            unifiedProGrant = grant,
             stageProExpiresAtMs = if (ent.has("stageProExpiresAt")) ent.optLong("stageProExpiresAt")
                 else if (accountId == existing.accountId) existing.stageProExpiresAtMs else 0L,
             rearQualitySource = rearSource,
@@ -927,9 +973,7 @@ class ProAuthManager(
             hifiExpiresAtMs = hifiExpires,
             hifiSource = hifiSource,
             lastVerifiedAtMs = System.currentTimeMillis(),
-            recoveryRevision = if (ent.has("recoveryRevision") || res.has("recoveryRevision"))
-                ent.optLong("recoveryRevision", res.optLong("recoveryRevision", 0L))
-                else if (accountId == existing.accountId) existing.recoveryRevision else 0L,
+            recoveryRevision = nextRecoveryRevision,
         )
         val issuedRecovery = res.optString("recoveryCode").takeIf { it.isNotBlank() }
         val saved = store.saveEntitlement(record, issuedRecovery)
@@ -1073,6 +1117,9 @@ class ProAuthManager(
         @JvmStatic fun stageProEntitled() = entitlementStateFlow.value.hasStagePro()
         @JvmStatic fun rearQualityEntitled() = entitlementStateFlow.value.hasRearQuality()
         private val sharedAiLock = Mutex()
+        // Accessed under sharedAiLock. A failed automatic refresh cannot enqueue repeated requests on every navigation.
+        private var lastStatusAttemptOwner: Triple<String,String,String>? = null
+        private var lastStatusAttemptAtMs = 0L
         private val paletteRequestLock = Mutex()
         private val quotaStateGuard = Any()
         private val inFlightGuard = Any()
@@ -1090,6 +1137,17 @@ class ProAuthManager(
             if (record.rearQualityExpiresAtMs > 0L && !record.hasRearQuality()) {
                 entitlementStateFlow.value = record.copy(rearQualitySource = "")
                 io.github.huleixin.tingyu.RearLyricsState.qualityAccessChanged()
+            }
+        }
+        private val expireUnifiedPro = object : Runnable {
+            override fun run() {
+                val record = entitlementStateFlow.value
+                val grant = record.unifiedProGrant ?: return
+                val now = System.currentTimeMillis()
+                if (!record.hasUnifiedPro(now)) {
+                    entitlementStateFlow.compareAndSet(record, record.copy(unifiedProGrantGeneration = record.unifiedProGrantGeneration + 1))
+                    if (grant.fresh(now)) rearQualityHandler.postDelayed(this, (grant.verifiedAtMs + UnifiedProGrant.MAX_OFFLINE_MS - now).coerceAtLeast(1L))
+                } else rearQualityHandler.postDelayed(this, (grant.nextDeadline() - now).coerceAtLeast(1L))
             }
         }
         private val expireStagePro = Runnable {

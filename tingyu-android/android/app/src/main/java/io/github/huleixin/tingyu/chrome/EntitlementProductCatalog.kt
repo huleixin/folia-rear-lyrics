@@ -20,7 +20,7 @@ internal data class ProProduct(val id: String, val group: String, val title: Str
             "rear" -> account.hasPermanentRearQuality()
             "sound" -> sound
             "hifi" -> hifi
-            "full" -> sound && hifi && account.hasPermanentRearQuality() && account.hasStagePro() && account.stageProExpiresAtMs == -1L
+            "full" -> account.hasUnifiedPro() && account.unifiedProGrant?.lifetime == true
             else -> false
         }
     }
@@ -41,16 +41,12 @@ internal data class ProCatalog(
         val groups = products.filter { it.group == requestedGroup && it.id != "stage-pro" }
             .groupBy(ProProduct::group).map { (kind, options) ->
             val active = when (kind) {
-                "full" -> account.isCurrentlyPro() && account.isCurrentlyHifiPro() && account.hasRearQuality() && account.hasStagePro()
+                "full" -> account.hasUnifiedPro()
                 else -> false
             }
             val permanent = options.first().owned(account)
             val ends = when (kind) {
-                "full" -> listOf(
-                    if (account.isLifetime) 0L else account.proExpiresAtMs,
-                    if (account.hifiIsLifetime) 0L else account.hifiExpiresAtMs,
-                    account.rearQualityExpiresAtMs, account.stageProExpiresAtMs,
-                ).filter { it > 0L }.minOrNull() ?: 0L
+                "full" -> account.unifiedProGrant?.expiresAtMs ?: 0L
                 else -> 0L
             }
             val gifted = false

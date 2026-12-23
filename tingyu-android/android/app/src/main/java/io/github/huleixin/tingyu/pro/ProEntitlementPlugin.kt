@@ -35,13 +35,20 @@ class ProEntitlementPlugin : Plugin() {
         }
         scope.launch {
             val (ent, snap) = manager.loadInitialAuthoritativeState()
-            if (ent.deviceToken.isNotBlank()) manager.refreshStatus()
+            if (ent.deviceToken.isNotBlank()) manager.refreshStatus(force = false)
             if (snap.hasConfirmedQuota || snap.status == SharedAiQuotaStatus.UNAVAILABLE) {
                 notifyListeners("sharedAiQuotaChanged", JSObject.fromJSONObject(snap.toJson()))
             }
         }
         entitlementListener = store.observeEntitlement {
             manager.getEntitlementSnapshot()
+        }
+    }
+
+    override fun handleOnResume() {
+        super.handleOnResume()
+        scope.launch {
+            if (manager.getEntitlementSnapshot().deviceToken.isNotBlank()) manager.refreshStatus(force = false)
         }
     }
 

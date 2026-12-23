@@ -51,12 +51,14 @@ internal data class WorkshopUiRecord(
         processing&&phase=="downloading" -> WorkshopUiAction("取消下载","cancel",true)
         processing -> WorkshopUiAction("安装校验中","",false)
         !installed&&download.canDownload -> WorkshopUiAction(if(phase=="failed")"重试下载" else "下载","install",true)
+        !installed&&download.downloadReason=="entitlement_pending" -> WorkshopUiAction("刷新权益","refresh",true)
         !installed&&download.downloadReason=="not_entitled" -> WorkshopUiAction("查看听屿 Pro","entitlements",true)
         !installed&&download.downloadReason in setOf("catalog_required","catalog_expired","catalog_not_configured","not_listed") -> WorkshopUiAction("刷新舞台目录","refresh",download.downloadReason!="catalog_not_configured")
         !installed -> WorkshopUiAction(reasonLabel(download.downloadReason.ifBlank{use.reason},screen,rearCapability),"",false)
         updateAvailable&&download.canDownload -> WorkshopUiAction("更新舞台","install",true)
         selected -> WorkshopUiAction("正在使用","",false)
         use.canUse -> WorkshopUiAction("使用此舞台","select",selectAllowed)
+        use.reason=="entitlement_pending" -> WorkshopUiAction("刷新权益","refresh",true)
         use.reason=="not_entitled" -> WorkshopUiAction("查看听屿 Pro","entitlements",true)
         else -> WorkshopUiAction(reasonLabel(use.reason,screen,rearCapability),"",false)
     }
@@ -77,6 +79,7 @@ internal data class WorkshopUiRecord(
                 else->when(rear?.optString("mode")){"lsp"->"LSP 模式未接入";"theme"->"主题包未连接或不支持";else->"背屏模式未接入"}
             }
             "revoked"->"已撤回"
+            "entitlement_pending"->"权益待确认"
             "not_entitled"->"需要听屿 Pro"
             "not_installed"->"未安装"
             "catalog_required","catalog_expired"->"目录待刷新"

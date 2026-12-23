@@ -89,8 +89,13 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val quotaState by ProAuthManager.sharedAiState.collectAsState()
-    var account by remember { mutableStateOf(ProAuthManager.entitlementState.value) }
+    val observedQuota by ProAuthManager.sharedAiState.collectAsState()
+    var account by remember(manager) { mutableStateOf(store.loadEntitlement()) }
+    // Resolve the same current actor from persistent storage before showing quota. A previous
+    // account's in-memory result is never visible during activity recreation or owner changes.
+    val quotaState = remember(manager, account.accountId, account.deviceToken, observedQuota) {
+        manager.getCurrentSharedAiSnapshotSync()
+    }
     val bundledCatalog = remember(context) { ProCatalog.bundled(context) }
     var catalog by remember(manager, bundledCatalog) { mutableStateOf(ProCatalog.parse(manager.cachedProducts(), bundledCatalog) ?: bundledCatalog) }
     var purchaseId by rememberSaveable(initialPurchaseId) {
@@ -101,7 +106,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     val redeemRequester = remember { FocusRequester() }
     val redeemPosition = remember { BringIntoViewRequester() }
     val currentEntitlement by ProAuthManager.entitlementState.collectAsState()
-    LaunchedEffect(currentEntitlement) { account = currentEntitlement }
+    LaunchedEffect(currentEntitlement) { account = store.loadEntitlement() }
     LaunchedEffect(redeemFocus) {
         if (redeemFocus) {
             withFrameNanos { }
@@ -112,7 +117,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
         }
     }
     var busy by remember { mutableStateOf(false) }
-    var quotaRefreshing by remember { mutableStateOf(true) }
+    var quotaRefreshing by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
@@ -138,7 +143,19 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     var historyOwner by remember { mutableStateOf<Pair<String, String>?>(null) }
     val accountOwner = account.accountId to account.deviceToken
     val matchingReceipts = receipts.takeIf { historyOwner == accountOwner }.orEmpty()
-    val membership = resolveProMembership(account, matchingReceipts.mapNotNull(CardReceipt::membership))
+    var membershipNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(account.unifiedProGrant) {
+        membershipNow = System.currentTimeMillis()
+        val grant = account.unifiedProGrant ?: return@LaunchedEffect
+        if (grant.fresh(membershipNow)) {
+            listOfNotNull(grant.expiresAtMs, grant.verifiedAtMs + io.github.huleixin.tingyu.pro.UnifiedProGrant.MAX_OFFLINE_MS)
+                .distinct().sorted().filter { it > membershipNow }.forEach { deadline ->
+                    kotlinx.coroutines.delay((deadline - System.currentTimeMillis()).coerceAtLeast(1L))
+                    membershipNow = System.currentTimeMillis()
+                }
+        }
+    }
+    val membership = resolveProMembership(account, matchingReceipts.mapNotNull(CardReceipt::membership), membershipNow)
     var showMembershipDetails by rememberSaveable { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var historyExpanded by rememberSaveable { mutableStateOf(false) }
@@ -149,6 +166,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     }
 
     suspend fun loadHistory(append: Boolean = false) {
+        if (historyBusy) return
         val owner = account.accountId to account.deviceToken
         if (owner.second.isBlank()) {
             receipts = emptyList()
@@ -161,7 +179,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
         try {
             val read = historyReader ?: manager::listRedemptions
             var continuePage = append && historyOwner == owner
-            repeat(if (append) 1 else 6) {
+            repeat(1) {
                 val last = receipts.lastOrNull().takeIf { continuePage }
                 val reply = read(last?.time ?: 0L, last?.id.orEmpty())
                 // A network result from the previous account must never shape the new member card.
@@ -174,10 +192,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                 historyOwner = owner
                 more = reply.optBoolean("hasMore")
                 val cursor = receipts.lastOrNull()
-                if (!more || cursor == null || cursor.id == last?.id || !account.isCurrentlyPro() || !account.isCurrentlyHifiPro()) return
-                val status = resolveProMembership(account, receipts.mapNotNull(CardReceipt::membership)).status
-                if (status == ProMembershipStatus.PERMANENT || status == ProMembershipStatus.ACTIVE_TERM) return
-                continuePage = true
+                if (cursor == null || cursor.id == last?.id) more = false
             }
         } finally {
             historyBusy = false
@@ -193,26 +208,31 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
         }
     }
 
-    suspend fun syncAll() {
-        val (loaded, _) = manager.loadInitialAuthoritativeState()
+    suspend fun syncAll(force: Boolean = false) {
+        val (loaded, quota) = manager.loadInitialAuthoritativeState()
         account = loaded
         coroutineScope {
             if (loaded.deviceToken.isNotBlank()) {
                 async {
-                    val reply = manager.refreshStatus()
+                    val reply = manager.refreshStatus(force = force)
                     if (reply.optBoolean("ok")) {
                         account = manager.getEntitlementSnapshot()
                     }
                 }
             }
-            async { ProCatalog.parse(manager.readProducts(), bundledCatalog)?.let { catalog = it } }
-            async { refreshQuota() }
-            async { loadHistory() }
+            if (force || !manager.hasFreshCachedProducts()) async { ProCatalog.parse(manager.readProducts(), bundledCatalog)?.let { catalog = it } }
+            val quotaFresh = (quota.hasConfirmedQuota || quota.status == SharedAiQuotaStatus.UNAVAILABLE) &&
+                System.currentTimeMillis() - quota.verifiedAtMs in 0L until 5L * 60 * 1000
+            if (force || !quotaFresh) async { refreshQuota() }
+            if (historyExpanded) async { loadHistory() }
         }
     }
 
     LaunchedEffect(manager) {
         syncAll()
+    }
+    LaunchedEffect(historyExpanded || showMembershipDetails, accountOwner) {
+        if ((historyExpanded || showMembershipDetails) && historyOwner != accountOwner) loadHistory()
     }
 
     fun perform(action: suspend () -> JSONObject, accountOperation: Boolean = false, onSuccess: suspend (JSONObject) -> Unit) {
@@ -277,7 +297,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                 }
                 notice = redemptionNotice(reply, receipt, account)
                 // redeemCard publishes the canonical quota refresh; do not dispatch a second fetch.
-                loadHistory()
+                if (historyExpanded) loadHistory()
             }
         }
     }
@@ -285,7 +305,7 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
     MaterialTheme(colorScheme = interfaceMaterialScheme(palette, MaterialTheme.colorScheme)) {
         SettingsFullScreenFrame(theme, "权益与兑换", "", onClose, contentTopPadding = 4.dp, resizeScrollForIme = true, actions = {
             TextButton(enabled = !busy && !historyBusy && !quotaRefreshing, onClick = {
-                scope.launch { syncAll() }
+                scope.launch { syncAll(force = true) }
             }) { Text(if (quotaRefreshing) "同步中…" else "刷新") }
         }) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {

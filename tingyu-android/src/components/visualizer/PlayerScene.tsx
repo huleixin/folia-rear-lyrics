@@ -76,18 +76,26 @@ export function PlayerScene({inputs, startup, covered}: {
     const extTrackIdentity=playbackIdentity?[playbackIdentity.sessionId,playbackIdentity.songKey,playbackIdentity.epoch].join(':'):String(model.seed??'');
     const paintKey=JSON.stringify([extension?.id,extension?.versionCode,extension?.scope,directorKey,extTrackIdentity,manualAttempt]);
     const attemptKey=JSON.stringify([manualAttempt,extTrackIdentity,startup.surfaceRequest]);
-    const [paintedExtension,setPaintedExtension]=useState('');
-    const liveExtension=useRef({paintKey,covered});liveExtension.current={paintKey,covered};
-    const failedManual=selectedSceneShift&&(startupFailure===attemptKey||!!extension&&failedExtension===extIdentity);
+    // A failure is scoped to the selected track and explicit native visit, not all future visits.
+    const extensionFailureKey=JSON.stringify([extIdentity,attemptKey]);
+    const [paintedExtension,setPaintedExtension]=useState<{paintKey:string}|null>(null);
+    const failedManual=selectedSceneShift&&(startupFailure===attemptKey||!!extension&&failedExtension===extensionFailureKey);
     const checkingSelection=workshopEnabled&&isAndroidNativeRuntime()&&!snapshot.initialized&&startupFailure!==attemptKey;
-    const showExtension=!!extension&&!failedManual&&extIdentity!==failedExtension&&(!directorKey||failedDirector!==directorKey);
-    const extensionVisible=showExtension&&paintedExtension===paintKey;
+    const showExtension=!!extension&&!failedManual&&extensionFailureKey!==failedExtension&&(!directorKey||failedDirector!==directorKey);
+    // A descriptor may disappear during a registry/entitlement refresh. The same song and
+    // renderer IDs do not prove that the newly mounted Canvas contains the former pixels.
+    // Also fence a native revisit or changed clock, without restarting the renderer itself.
+    const paintFence=useMemo(()=>showExtension?{paintKey}:null,
+        [showExtension,paintKey,extIdentity,covered,startup.surfaceRequest,model.currentTime]);
+    const liveExtension=useRef({paintFence,covered});liveExtension.current={paintFence,covered};
+    const extensionVisible=showExtension&&paintFence!==null&&
+        (paintedExtension===paintFence||covered&&paintedExtension?.paintKey===paintKey);
     const directorPending=stageHandoffEnabled&&!covered&&!!directorKey&&!extension&&failedDirector!==directorKey&&!override;
     const extDuration=usePlaybackStore(extension?selectDisplayDuration:()=>0);
     const sceneShiftRequested=selectedSceneShift||extension?.id===sceneShiftId||expected===sceneShiftId||
         (requestedScope==='manual'?snapshot.selections.front===sceneShiftId:snapshot.songSelections.front?.id===sceneShiftId);
     const sceneShiftVersion=extension?.id===sceneShiftId?extension.versionCode:undefined;
-    const sceneShiftFailed=!!extension&&extension.id===sceneShiftId&&(extIdentity===failedExtension||!!directorKey&&failedDirector===directorKey);
+    const sceneShiftFailed=!!extension&&extension.id===sceneShiftId&&(extensionFailureKey===failedExtension||!!directorKey&&failedDirector===directorKey);
     const sceneShiftStatus=sceneShiftRequested?(!workshopEnabled?'disabled':covered?'covered':failedManual?'first-frame-failed':sceneShiftFailed?'fallback':sceneShiftVersion?'mounted':'descriptor-unavailable'):'disabled';
     const lastSceneShiftReceipt=useRef(false);
     useEffect(()=>{
@@ -98,14 +106,14 @@ export function PlayerScene({inputs, startup, covered}: {
     const startedDirector=useRef({key:'',at:0,presented:false});
     if(startedDirector.current.key!==directorKey)startedDirector.current={key:directorKey,at:performance.now(),presented:false};
     const extensionFailure=useCallback(()=>{
-        if(!extension||liveExtension.current.paintKey!==paintKey)return;
+        if(!extension||!paintFence||liveExtension.current.paintFence!==paintFence)return;
         diagnosticEvent('ui','warn','workshop-front-render-failed',{id:extension.id,version:extension.versionCode,scope:extension.scope,sceneId:director?.sceneId??null});
-        setFailedExtension(extIdentity);
+        setFailedExtension(extensionFailureKey);
         if(director?.workshopStageId&&director.sceneId&&directorKey&&!override){
             setFailedDirector(directorKey);
             reportFrontSceneAction('show-render-failed',director,{id:director.sceneId,style:director.workshopStageId,positionMs:0},'workshop-render-error',undefined,director.stage);
         }else if(!selectedSceneShift)void clearFailedWorkshopStage(extension);
-    },[extension,extIdentity,director,directorKey,override,paintKey,selectedSceneShift]);
+    },[extension,extensionFailureKey,director,directorKey,override,paintFence,selectedSceneShift]);
     useEffect(()=>{
         if(covered||extensionVisible||failedManual||(!selectedSceneShift&&!checkingSelection))return;
         // End a failed attempt before the native stage entry watchdog. Keep the
@@ -117,8 +125,8 @@ export function PlayerScene({inputs, startup, covered}: {
         return()=>window.clearTimeout(timer);
     },[covered,extensionVisible,failedManual,selectedSceneShift,checkingSelection,attemptKey,extension?.id]);
     useLayoutEffect(()=>{
-        if(failedManual&&!covered&&startup.onSurfaceReady)return afterStageDomCommit(startup.onSurfaceReady);
-    },[failedManual,covered,startup.onSurfaceReady]);
+        if(failedManual&&!covered)startup.onSurfaceError?.();
+    },[failedManual,covered,startup.onSurfaceError]);
     useEffect(()=>{
         if(!directorPending||!director?.sceneId||!expected)return;
         const timer=window.setTimeout(()=>{
@@ -128,12 +136,12 @@ export function PlayerScene({inputs, startup, covered}: {
         return()=>window.clearTimeout(timer);
     },[directorPending,directorKey,expected,director?.sceneId]);
     const extensionReady=useCallback(()=>{
-        if(liveExtension.current.paintKey===paintKey&&!liveExtension.current.covered)setPaintedExtension(paintKey);
-    },[paintKey]);
+        if(paintFence&&liveExtension.current.paintFence===paintFence&&!liveExtension.current.covered)setPaintedExtension(paintFence);
+    },[paintFence]);
     useLayoutEffect(()=>{
         if(!extension||!extensionVisible||covered)return;
         return afterStageDomCommit(()=>{
-            if(liveExtension.current.paintKey!==paintKey||liveExtension.current.covered)return;
+            if(liveExtension.current.paintFence!==paintFence||liveExtension.current.covered)return;
             if(extension.id===sceneShiftId)diagnosticEvent('ui','info','workshop-front-host',{
                 ...sceneShiftHostFields(false,workshopEnabled,extension.scope),version:extension.versionCode,status:'ready'});
             startup.onSurfaceReady?.();
@@ -141,7 +149,7 @@ export function PlayerScene({inputs, startup, covered}: {
             startedDirector.current.presented=true;
             reportFrontSceneAction('show-render-presented',director,{id:director.sceneId,style:expected,positionMs:0},undefined,Math.round(performance.now()-startedDirector.current.at));
         });
-    },[extension,extensionVisible,covered,paintKey,workshopEnabled,startup.onSurfaceReady,director,expected,directorKey,override]);
+    },[extension,extensionVisible,covered,paintFence,workshopEnabled,startup.onSurfaceReady,director,expected,directorKey,override]);
     const committed = useRef<ReactElement<ComponentProps<typeof StageInitialHandoff>> | null>(null);
     const liveShow = useRef(frontShow);
     useLayoutEffect(() => { liveShow.current = frontShow; }, [frontShow]);

@@ -53,7 +53,7 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
         try{painter=createSceneShiftAdapter(surface,invalidate);painterRef.current=painter;}
         catch(error){diagnosticEvent('ui','error','workshop-scene-shift-failed',{id:props.descriptor.id,version:props.descriptor.versionCode,target:props.descriptor.target,phase:'init',...frameHost(props,host),errorType:failureCode(error)});latest.current.onSurfaceError?.();return;}
         const reduced=typeof window.matchMedia==='function'?window.matchMedia('(prefers-reduced-motion: reduce)'):null;
-        let firstPaint=false;
+        let firstPaint=false,contextLost=false;
         let initialFrame:number|null=null;
         const driver=new StageRuntime(currentContext.current,{
             enabled,continuous:()=>false,
@@ -71,6 +71,7 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
             }),
             sample(){const p=latest.current;return {time:p.currentTime.get(),paused:p.paused===true,audio:NO_AUDIO};},
             onFrame(c,f,s){
+                if(contextLost){const error=new Error('scene-shift-context-lost');error.name='CanvasContextLost';throw error;}
                 const p=latest.current,area=s.safeArea;
                 if(area.width<=0||area.height<=0)return;
                 // Rear paper/scene uses the full physical panel; only lyrics use the camera-safe rect.
@@ -129,11 +130,15 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
             const s:StageSize={width:w,height:h,safeArea,orientation:w>=h?'landscape':'portrait'};driver.resize(s);};
         const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(host);
         const visibility=()=>driver.reconcile();
+        // Even a paused song needs to invalidate if WebView loses its backing store.
+        const contextLostEvent=()=>{contextLost=true;invalidate();};
+        const contextRestoredEvent=()=>{contextLost=false;painter.clearFonts();invalidate();};
+        surface.addEventListener('contextlost',contextLostEvent);surface.addEventListener('contextrestored',contextRestoredEvent);
         const fonts=()=>{if(!disposed)painter.clearFonts();};
         window.addEventListener('resize',resize);document.addEventListener('visibilitychange',visibility);document.fonts?.addEventListener('loadingdone',fonts);reduced?.addEventListener?.('change',invalidate);
         void document.fonts?.ready.then(fonts);
         const quality=subscribeStageQuality(resize);resizeCurrent.current=resize;resize();
-        return()=>{disposed=true;runtime.current=null;resizeCurrent.current=null;observer?.disconnect();window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);document.fonts?.removeEventListener('loadingdone',fonts);reduced?.removeEventListener?.('change',invalidate);quality();release();driver.dispose();};
+        return()=>{disposed=true;runtime.current=null;resizeCurrent.current=null;observer?.disconnect();surface.removeEventListener('contextlost',contextLostEvent);surface.removeEventListener('contextrestored',contextRestoredEvent);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);document.fonts?.removeEventListener('loadingdone',fonts);reduced?.removeEventListener?.('change',invalidate);quality();release();driver.dispose();};
     },[props.descriptor.id,props.descriptor.versionCode,props.currentTime]);
     // Clear the previous song artwork before the next layout/frame. The passive image load below
     // still owns decoding and guards late completion against its exact renderer/track.

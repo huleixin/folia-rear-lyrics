@@ -1,6 +1,6 @@
 import { p1363ToDer } from '../../shared/updateProtocol.mjs';
 import { json, hash, equal, signed, verified, identity, limitedJson } from './security.mjs';
-import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
+import { authenticateProDevice, readUnifiedProGrant } from './proCards.mjs';
 import { validateStage, sha, MAX_ZIP, ID } from './stage-workshop-format.mjs';
 import { appendAuditLog } from './releases.mjs';
 
@@ -105,15 +105,6 @@ async function readBoundedBytes(req, maxBytes) {
 
 function stableObjectKey(id, versionCode, digest) {
     return `stage-workshop/stable/v1/${id}/${versionCode}/${digest}.zip`;
-}
-
-function hasUnifiedProWorkshopEntitlement(entitlement, now) {
-    if (!entitlement || entitlement.isInternalTester !== false) return false;
-    if (entitlement.entitlementSource !== 'paid_pro' || entitlement.hifiSource !== 'full_pro') return false;
-    if (entitlement.isPro !== true || entitlement.hifiProActive !== true) return false;
-    const soundActive = entitlement.isLifetime === true || entitlement.proExpiresAt > now;
-    const hifiActive = entitlement.hifiIsLifetime === true || entitlement.hifiExpiresAt > now;
-    return soundActive && hifiActive && entitlement.stageProEntitled === true;
 }
 
 async function readR2PackageBytes(env, row) {
@@ -312,8 +303,8 @@ export async function routeStageWorkshopStable(req, env) {
         const raw = await req.text();
         const auth = await authenticateProDevice(req, env, p, raw);
         if (!auth.ok) return fail(auth.error, auth.status);
-        const entitlement = formatProEntitlementSnapshot(auth.account, auth.now);
-        if (entitlement.accountId !== auth.account.id || !hasUnifiedProWorkshopEntitlement(entitlement, auth.now)) {
+        const grant = await readUnifiedProGrant(env, auth.account, auth.now);
+        if (!grant.active) {
             return fail('pro_grant_required', 403);
         }
         const id = String(auth.body?.id || '').trim();
@@ -327,8 +318,9 @@ export async function routeStageWorkshopStable(req, env) {
         let manifest;
         try { manifest = JSON.parse(row.manifest_json); } catch { return fail('not_available', 404); }
         if (manifest.access !== 'pro') return fail('not_available', 404);
+        const exp = Math.min(Date.now() + 120_000, grant.expiresAtMs ?? Infinity);
         const token = await signed(
-            { kind: 'workshop-stable-stage-download', id, v, sha256: row.sha256, exp: Date.now() + 120_000 },
+            { kind: 'workshop-stable-stage-download', id, v, sha256: row.sha256, exp },
             env.WORKSHOP_STABLE_TICKET_SECRET,
         );
         return json({ token, expiresIn: 120 }, 200, NO_STORE);

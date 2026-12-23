@@ -53,17 +53,14 @@ internal class WorkshopDisk(context:Context, dirName:String = "stage-workshop-v1
 }
 /** Explicit unified paid Pro entitlement only; standalone sound/Hi-Fi/rear/stage-test/promo grants never unlock Stage Workshop. */
 internal fun workshopProEntitled(a:ProEntitlementRecord,now:Long=System.currentTimeMillis()):Boolean =
-    a.accountId.isNotBlank()&&a.deviceToken.isNotBlank()&&!a.isInternalTester&&
-        a.isPro&&a.tier=="pro"&&a.effectiveEntitlementSource(now)=="paid_pro"&&
-        (a.isLifetime||a.proExpiresAtMs>now)&&
-        a.hifiProActive&&a.hifiSource=="full_pro"&&(a.hifiIsLifetime||a.hifiExpiresAtMs>now)
+    a.hasUnifiedPro(now)
 
 /** Production trust is dedicated to this independent resource catalogue and only enabled after explicit
  * enrollment. Isolated Android tests use dependency injection in androidTest, never this bootstrap. */
 internal class WorkshopStore internal constructor(
     context:Context,policy:WorkshopPolicy?,transport:WorkshopTransport?,
     persistence:WorkshopPersistence=WorkshopDisk(context),entitled:()->Boolean={workshopProEntitled(ProAuthManager.entitlementState.value)},
-    subscribeEntitlement:Boolean=true
+    private val subscribeEntitlement:Boolean=true
 ) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(3))
     private val app=context.applicationContext
@@ -90,7 +87,7 @@ internal class WorkshopStore internal constructor(
         .put("songSelections",JSONObject()).put("selections",JSONObject().put("front",JSONObject.NULL).put("rear",JSONObject.NULL)).put("jobs",org.json.JSONArray())
         .put("generation",0).put("localBytes",0).put("errorCode",JSONObject.NULL)))
     val state:StateFlow<JSONObject> = mutable.asStateFlow()
-    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"})
+    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending()})
     private val rearCapabilityListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
         if(key=="backend"||key=="auto_enabled"){ThemeWorkshopProjection.modeChanged(app);RearFixedBuiltinMode.modeChanged(app);scope.launch{repository.capabilityChanged()}}
     }
@@ -100,6 +97,18 @@ internal class WorkshopStore internal constructor(
         if(rearMode()=="lsp")RearFixedBuiltinMode.hostChanged(app)
     }
     private var expiry:Job?=null
+    private data class WorkshopGate(val accountId:String,val deviceToken:String,val entitled:Boolean,val pending:Boolean)
+    private val entitlementGateLock=Any()
+    private var lastGate:WorkshopGate?=null
+    private fun reconcileEntitlementGate() = synchronized(entitlementGateLock){
+        val account=ProAuthManager.entitlementState.value
+        val now=System.currentTimeMillis()
+        val gate=WorkshopGate(account.accountId,account.deviceToken,workshopProEntitled(account,now),account.unifiedProPending(now))
+        if(gate!=lastGate){
+            lastGate=gate
+            repository.entitlementChanged()
+        }
+    }
     init{
         rearPrefs.registerOnSharedPreferenceChangeListener(rearCapabilityListener)
         RearHostUpdates.observe(hostListener)
@@ -107,21 +116,37 @@ internal class WorkshopStore internal constructor(
             // Hydrate Keystore-backed offline Pro snapshot before reading saved selections so cold background start stays accurate.
             if(ProAuthManager.entitlementState.value.accountId.isBlank()) runCatching{ProAuthManager(app).getEntitlementSnapshot()}
             repository.initialize()
+            if (subscribeEntitlement && policy != null && transport != null &&
+                ProAuthManager.entitlementState.value.deviceToken.isNotBlank())
+                runCatching { ProAuthManager(app).refreshStatus(force = false) }
         }
         if(subscribeEntitlement&&policy!=null&&transport!=null)scope.launch{
             ProAuthManager.entitlementState.collect{a->
-                expiry?.cancel();repository.entitlementChanged()
-                if(workshopProEntitled(a)){
-                    val now=System.currentTimeMillis()
-                    val end=listOfNotNull(
-                        a.proExpiresAtMs.takeIf{!a.isLifetime&&it>now},a.hifiExpiresAtMs.takeIf{!a.hifiIsLifetime&&it>now}).minOrNull()
-                    if(end!=null)expiry=scope.launch{delay((end-now).coerceAtLeast(1));repository.entitlementChanged()}
+                expiry?.cancel()
+                reconcileEntitlementGate()
+                // Changes to quota, verification time and other rights may renew a deadline,
+                // but must not invalidate the selected renderer's generation unless access changed.
+                val now=System.currentTimeMillis()
+                val grant=a.unifiedProGrant
+                if(grant!=null&&grant.fresh(now)){
+                    val deadlines=listOfNotNull(grant.expiresAtMs,grant.verifiedAtMs+io.github.huleixin.tingyu.pro.UnifiedProGrant.MAX_OFFLINE_MS)
+                        .distinct().sorted().filter{it>now}
+                    expiry=scope.launch{
+                        for(end in deadlines){
+                            delay((end-System.currentTimeMillis()).coerceAtLeast(1))
+                            reconcileEntitlementGate()
+                        }
+                    }
                 }
             }
         }
     }
     suspend fun snapshot():JSONObject=withContext(Dispatchers.IO){withRearCapability(repository.snapshot())}
-    fun refresh(){scope.launch{repository.refresh()}}
+    fun refresh(force: Boolean = false){
+        if (subscribeEntitlement && ProAuthManager.entitlementState.value.deviceToken.isNotBlank())
+            scope.launch { runCatching { ProAuthManager(app).refreshStatus(force = force) } }
+        scope.launch { repository.refresh() }
+    }
     fun install(id:String){scope.launch{repository.install(id)}}
     fun cancel(id:String){repository.cancel(id)}
     fun remove(id:String){scope.launch{runCatching{repository.remove(id)}}}

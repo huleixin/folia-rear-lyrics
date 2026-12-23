@@ -7,11 +7,14 @@ import {translate,normalizeLocale} from './upstream-scene-shift/i18n.mjs';
 export function createSceneShiftAdapter(canvas, onInvalidate=()=>{}) {
     const engine=createSceneEngine(canvas,{onNeedPaint:onInvalidate});
     if(!engine.ctx)throw new Error("scene-shift-canvas-context");
+    // A lost Canvas2D context silently ignores draws. Do not certify a blank buffer as rendered.
+    const requireLiveContext=()=>{if(engine.ctx.isContextLost?.()){const error=new Error('scene-shift-context-lost');error.name='CanvasContextLost';throw error;}};
     let disposed=false;
     let lyricsRef, lines=[],planRef,firstAt=null;
     return {
         render(input) {
             if(disposed||!Number.isFinite(input.width)||!Number.isFinite(input.height)||input.width<2||input.height<2)return null;
+            requireLiveContext();
             if(input.lyrics!==lyricsRef){
                 lyricsRef=input.lyrics;
                 lines=input.lyrics.map(line=>({fullText:line.text,startTime:line.startTime,endTime:line.endTime,
@@ -31,6 +34,7 @@ export function createSceneShiftAdapter(canvas, onInvalidate=()=>{}) {
             const time=input.staticLineIndex>=0?staticTimeFor(lines,input.staticLineIndex):input.time;
             if(!engine.plan?.secs?.length||!engine.options||engine.W<2||engine.H<2||!engine.ctx)return null;
             engine.render(time,{still:input.still||input.staticLineIndex>=0});
+            requireLiveContext();
             // Report only a real completed render. A bridge shot before the first actual
             // lyric is distinct from lyrics; no synthetic line or pre-advanced clock.
             if(planRef!==engine.plan){

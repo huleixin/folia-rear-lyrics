@@ -28,6 +28,44 @@ import javax.crypto.spec.GCMParameterSpec
 // 1. 生成独立随机 pro_install_id 与 Android Keystore ECDSA-P256 密钥对（用于服务端 PoP 验签）。
 // 2. 使用 AES-256-GCM 加密保存 Pro 设备令牌，绝不保存明文卡密。
 
+/** A device-authenticated server grant, independent of tester identity and legacy individual rights. */
+data class UnifiedProGrant(
+    val active: Boolean,
+    val lifetime: Boolean,
+    val expiresAtMs: Long?,
+    val source: String,
+    val verifiedAtMs: Long,
+) {
+    fun fresh(now: Long): Boolean = verifiedAtMs > 0 && now >= verifiedAtMs &&
+        now - verifiedAtMs < MAX_OFFLINE_MS
+
+    fun grantsAccess(now: Long): Boolean = fresh(now) && active && source == "paid_full_pro" &&
+        ((lifetime && expiresAtMs == null) || (!lifetime && expiresAtMs != null && expiresAtMs > now))
+
+    fun nextDeadline(): Long = minOf(verifiedAtMs + MAX_OFFLINE_MS, expiresAtMs ?: Long.MAX_VALUE)
+
+    fun toJson(): JSONObject = JSONObject().put("active", active).put("lifetime", lifetime)
+        .put("expiresAtMs", expiresAtMs ?: JSONObject.NULL).put("source", source)
+        .put("verifiedAtMs", verifiedAtMs)
+
+    companion object {
+        const val MAX_OFFLINE_MS = 72L * 60 * 60 * 1000
+        fun read(obj: JSONObject?, verifiedAtMs: Long): UnifiedProGrant? {
+            obj ?: return null
+            val active = obj.opt("active") as? Boolean ?: return null
+            val lifetime = obj.opt("lifetime") as? Boolean ?: return null
+            if (!obj.has("expiresAtMs")) return null
+            val expiry = if (obj.isNull("expiresAtMs")) null else (obj.opt("expiresAtMs") as? Number)?.toLong() ?: return null
+            val source = obj.optString("source")
+            if (active) {
+                if (source != "paid_full_pro" || lifetime != (expiry == null) || (expiry != null && expiry <= 0L)) return null
+            } else if (source != "none" || lifetime || expiry != null) return null
+            if (verifiedAtMs <= 0L) return null
+            return UnifiedProGrant(active, lifetime, expiry, source, verifiedAtMs)
+        }
+    }
+}
+
 data class ProEntitlementRecord(
     val accountId: String = "",
     val deviceToken: String = "",
@@ -54,10 +92,19 @@ data class ProEntitlementRecord(
     val rearQualityExpiresAtMs: Long = 0L,
     val recoveryRevision: Long = 0L,
     val stageProExpiresAtMs: Long = 0L, // -1 permanent; 0 no grant
+    val unifiedProGrant: UnifiedProGrant? = null,
+    val unifiedProGrantGeneration: Long = 0L,
 ) {
+    fun hasUnifiedPro(nowMs: Long = System.currentTimeMillis()): Boolean =
+        accountId.isNotBlank() && deviceToken.isNotBlank() && unifiedProGrant?.grantsAccess(nowMs) == true
+
+    fun unifiedProPending(now: Long = System.currentTimeMillis()): Boolean =
+        accountId.isNotBlank() && deviceToken.isNotBlank() &&
+            (unifiedProGrant == null || !unifiedProGrant.fresh(now))
+
     fun hasStagePro(nowMs: Long = System.currentTimeMillis()): Boolean =
         accountId.isNotBlank() && deviceToken.isNotBlank() &&
-            (stageProExpiresAtMs == -1L || stageProExpiresAtMs > nowMs)
+            (hasUnifiedPro(nowMs) || stageProExpiresAtMs == -1L || stageProExpiresAtMs > nowMs)
 
     fun hasRearQuality(now: Long = System.currentTimeMillis()): Boolean =
         accountId.isNotBlank() && deviceToken.isNotBlank() && rearQualitySource.isNotBlank() &&
@@ -119,6 +166,10 @@ data class ProEntitlementRecord(
         val hifiSrc = effectiveHifiSource(nowMs)
         val scope = effectiveEntitlementScope(nowMs)
         put("accountId", accountId)
+        unifiedProGrant?.takeIf { it.fresh(nowMs) }?.let {
+            val currentGrant = if (hasUnifiedPro(nowMs)) it else UnifiedProGrant(false,false,null,"none",it.verifiedAtMs)
+            put("unifiedProGrant", currentGrant.toJson())
+        }
         put("tier", if (active) "pro" else "free")
         put("isPro", active)
         put("isLifetime", isLifetime)
@@ -132,7 +183,7 @@ data class ProEntitlementRecord(
         put("aiTokensRemaining", aiTokensRemaining)
         put("maxDevices", maxDevices)
         put("isInternalTester", isInternalTester)
-        put("workshopAccess", active && src != "promo_trial" && (workshopAccess || isLifetime || proExpiresAtMs == 0L || proExpiresAtMs > nowMs))
+        put("workshopAccess", hasUnifiedPro(nowMs))
         put("stageProEntitled", hasStagePro(nowMs))
         put("stageProExpiresAt", stageProExpiresAtMs)
         put("rearQualityEntitled", hasRearQuality())
@@ -261,6 +312,13 @@ class ProAuthStore(context: Context) {
             put("hifiSource", record.hifiSource)
             put("lastVerifiedAtMs", record.lastVerifiedAtMs)
             put("recoveryRevision", record.recoveryRevision)
+            if (record.accountId.isNotBlank() && record.deviceToken.isNotBlank()) {
+                record.unifiedProGrant?.let { grant ->
+                    val secured = JSONObject().put("accountId", record.accountId).put("deviceToken", record.deviceToken)
+                        .put("recoveryRevision", record.recoveryRevision).put("grant", grant.toJson())
+                    put("encUnifiedProGrant", encryptSecret(secured.toString()))
+                }
+            }
         }
         val rawObj = obj.toString()
         val encToken = if (record.deviceToken.isNotBlank()) encryptSecret(record.deviceToken) else ""
@@ -355,6 +413,15 @@ class ProAuthStore(context: Context) {
                 hifiSource = obj.optString("hifiSource", "free"),
                 lastVerifiedAtMs = obj.optLong("lastVerifiedAtMs", 0L),
                 recoveryRevision = obj.optLong("recoveryRevision", 0L),
+                unifiedProGrant = runCatching {
+                    if (token.isBlank()) return@runCatching null
+                    val secured = JSONObject(decryptSecret(obj.optString("encUnifiedProGrant")) ?: return@runCatching null)
+                    if (secured.optString("accountId") != obj.optString("accountId") ||
+                        secured.optString("deviceToken") != token ||
+                        secured.optLong("recoveryRevision") != obj.optLong("recoveryRevision")) return@runCatching null
+                    val grant = secured.optJSONObject("grant") ?: return@runCatching null
+                    UnifiedProGrant.read(grant, grant.optLong("verifiedAtMs"))
+                }.getOrNull(),
             ).also {
                 cachedRawJson = rawJson
                 cachedEncToken = encTok

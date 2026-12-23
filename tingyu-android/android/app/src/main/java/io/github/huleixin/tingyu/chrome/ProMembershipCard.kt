@@ -45,6 +45,7 @@ internal fun ProMembershipView.displayStatus(): String = when (status) {
     ProMembershipStatus.EXPIRED -> "已到期"
     ProMembershipStatus.PARTIAL -> "持有部分历史权益"
     ProMembershipStatus.NOT_OPEN -> "未开通"
+    ProMembershipStatus.UNKNOWN -> "待确认"
 }
 
 @Composable
@@ -137,7 +138,7 @@ internal fun TingyuProMembershipCard(
             Text("查看权益详情", Modifier.weight(1f), color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             PageIcon("chevron-right", hue, Modifier.size(16.dp))
         }
-        if (!permanent) {
+        if (!permanent && view.status != ProMembershipStatus.UNKNOWN) {
             Button(onClick = onPurchase, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 .testTag("pro-membership-purchase").heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),

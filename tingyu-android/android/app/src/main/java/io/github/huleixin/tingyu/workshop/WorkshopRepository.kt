@@ -35,7 +35,8 @@ internal class WorkshopRepository(
     private val targetAllowed:(String)->Boolean={true},
     private val entryTargetAllowed:(String,String)->Boolean={_,_->true},
     private val entryVersionAllowed:(String,String,Int,String)->Boolean={_,_,_,_->true},
-    private val parameterAllowed:(String)->Boolean={true}
+    private val parameterAllowed:(String)->Boolean={true},
+    private val entitlementPending:()->Boolean={false}
 ) {
     companion object {private const val LIMIT=16*1024*1024}
     private val lock=Any()
@@ -146,7 +147,7 @@ internal class WorkshopRepository(
     private fun availability(e:WorkshopEntry,target:String?=null,requireFresh:Boolean=false):String?=
         compatibilityReason(e,target)?:when{
             e.id to e.version in revocations->"revoked"
-            !entitled()->"not_entitled"
+            !entitled()->if(entitlementPending()) "entitlement_pending" else "not_entitled"
             requireFresh&&current?.fresh(clock())!=true->"catalog_expired"
             else->null
         }

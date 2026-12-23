@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.huleixin.tingyu.pro.ProAuthManager
 import io.github.huleixin.tingyu.pro.ProAuthStore
 import io.github.huleixin.tingyu.pro.ProEntitlementRecord
+import io.github.huleixin.tingyu.pro.UnifiedProGrant
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -48,9 +49,13 @@ class EntitlementsOfflineUiDeviceTest {
         val succeeding = AtomicBoolean(false)
         val allowFailure = CountDownLatch(1)
         val firstHistoryPage = AtomicBoolean(false)
+        val allowStatus = CountDownLatch(1)
+        val statusAttempts = AtomicInteger()
         val fixtureAccount = ProEntitlementRecord(
             accountId = "offline-entitlements-fixture", deviceToken = "offline-fixture-only",
             tier = "pro", isPro = true, isLifetime = true, hifiProActive = true, hifiIsLifetime = true,
+            unifiedProGrant = UnifiedProGrant(true, true, null, "paid_full_pro", now - 10 * 60_000L),
+            isInternalTester = true,
             hifiSource = "full_pro", rearQualitySource = "bundle", aiCallsRemaining = 200, paidAiCallsRemaining = 200,
         )
         val firstReceipt = JSONObject().put("id", "fixture-lifetime").put("cardType", "full_lifetime")
@@ -74,7 +79,12 @@ class EntitlementsOfflineUiDeviceTest {
                     JSONObject().put("ok", true).put("remoteEnabled", true).put("entitled", true)
                         .put("availableQuota", 200).put("accountAiCallsRemaining", 200)
                 }
-                "/api/pro/status", "/api/pro/products" -> JSONObject().put("ok", false).put("code", "fixture_offline")
+                "/api/pro/status" -> {
+                    statusAttempts.incrementAndGet()
+                    check(allowStatus.await(30, TimeUnit.SECONDS))
+                    JSONObject().put("ok", false).put("code", "fixture_offline")
+                }
+                "/api/pro/products" -> JSONObject().put("ok", false).put("code", "fixture_offline")
                 else -> error("Unexpected endpoint in offline fixture: $path")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Local fixture")
@@ -97,9 +107,14 @@ class EntitlementsOfflineUiDeviceTest {
                     }
                 }
             }
-            ui.waitUntil(10_000) { firstHistoryPage.get() && quotaCalls.get() > 0 &&
+            ui.waitUntil(10_000) {
                 ui.onAllNodesWithText("永久有效").fetchSemanticsNodes().isNotEmpty() &&
                 ui.onAllNodesWithTag("entitlements-quota-value").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(8_000) { statusAttempts.get() > 0 }
+            ui.onNodeWithText("持有部分历史权益").assertDoesNotExist()
+            assertTrue("History must be loaded only after user opens it", !firstHistoryPage.get())
+            allowStatus.countDown()
+            ui.waitUntil(10_000) { quotaCalls.get() > 0 }
             ui.onNodeWithTag("entitlements-quota-value").assertTextEquals("200")
             screenshot("09-device-permanent.png")
 
@@ -110,6 +125,7 @@ class EntitlementsOfflineUiDeviceTest {
             ui.onNodeWithText("取消").performClick()
 
             ui.onNodeWithTag("entitlements-history").performScrollTo().performClick()
+            ui.waitUntil(8_000) { firstHistoryPage.get() }
             ui.onNodeWithText("加载更多").performScrollTo().performClick()
             ui.onNodeWithText("AI 通用次数补充").performScrollTo().assertIsDisplayed()
             screenshot("10-device-bottom.png")
@@ -152,6 +168,7 @@ class EntitlementsOfflineUiDeviceTest {
             screenshot("12-device-redeemed.png")
         } finally {
             allowFailure.countDown()
+            allowStatus.countDown()
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             if (clipboard.primaryClipDescription?.label == "fixture") clipboard.clearPrimaryClip()
             store.saveEntitlement(oldAccount)

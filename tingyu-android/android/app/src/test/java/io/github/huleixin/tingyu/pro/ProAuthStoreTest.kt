@@ -47,4 +47,23 @@ class ProAuthStoreTest {
         store.clearDeviceBinding()
         assertFalse(store.loadEntitlement().isCurrentlyPro())
     }
+
+    @Test fun encryptedUnifiedGrantPersistsAcrossStoreInstancesAndClearsOnUnbind() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val now = System.currentTimeMillis()
+        val grant = UnifiedProGrant(true,true,null,"paid_full_pro",now)
+        val record = ProEntitlementRecord(accountId="owner",deviceToken="token",recoveryRevision=7,unifiedProGrant=grant)
+        val store = ProAuthStore(app)
+        store.saveEntitlement(record)
+        val read = ProAuthStore(app).loadEntitlement()
+        assertEquals(grant,read.unifiedProGrant)
+        assertTrue(read.hasUnifiedPro(now))
+        assertFalse(read.hasUnifiedPro(now+UnifiedProGrant.MAX_OFFLINE_MS))
+        val prefs = app.getSharedPreferences("tingyu_pro_entitlement_v1" + BetaShop.storageSuffix, Context.MODE_PRIVATE)
+        val raw = org.json.JSONObject(prefs.getString("entitlement_json", null)!!)
+        prefs.edit().putString("entitlement_json",raw.put("recoveryRevision",8L).toString()).commit()
+        assertFalse(ProAuthStore(app).loadEntitlement().hasUnifiedPro(now))
+        store.clearDeviceBinding()
+        assertFalse(ProAuthStore(app).loadEntitlement().hasUnifiedPro(now))
+    }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.huleixin.tingyu.pro.ProAuthStore
 import io.github.huleixin.tingyu.pro.ProEntitlementRecord
+import io.github.huleixin.tingyu.pro.UnifiedProGrant
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -52,6 +53,7 @@ class WorkshopStableTransportTest {
     }
 
     private fun unifiedPro(now: Long): ProEntitlementRecord = ProEntitlementRecord(
+        unifiedProGrant = UnifiedProGrant(true,true,null,"paid_full_pro",now - 100),
         accountId = "acc_unified_1",
         deviceToken = "tok_unified_123456789012345678901234567890",
         tier = "pro",

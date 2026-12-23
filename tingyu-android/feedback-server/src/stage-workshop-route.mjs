@@ -1,4 +1,5 @@
 // Candidate: test-only, additive route, no production deployment. Standard Worker Web APIs only.
+import {readUnifiedProGrant} from './proCards.mjs';
 import {validateStage,sha,MAX_ZIP,ID} from './stage-workshop-format.mjs';
 const P='/api/stage-workshop/test',A='/api/admin/stage-workshop/test';
 const E=new TextEncoder();
@@ -48,16 +49,10 @@ export async function routeStageWorkshopQa(req,env,deps){
    const auth=await deps.authenticateProDevice(req,env,p,raw);if(!auth.ok)fail(auth.error,auth.status);
    // Workshop grants require the paid unified Pro bundle, not an independent historical
    // stage grant, trial, or internal tester. The authenticated account owns this snapshot.
-   const entitlement=deps.formatProEntitlementSnapshot(auth.account,auth.now);
-   const now=auth.now;
-   if(!entitlement.accountId||entitlement.accountId!==auth.account.id||
-      entitlement.isInternalTester!==false||entitlement.entitlementSource!=='paid_pro'||
-      entitlement.hifiSource!=='full_pro'||entitlement.isPro!==true||
-      entitlement.hifiProActive!==true||
-      !(entitlement.isLifetime===true||entitlement.proExpiresAt>now)||
-      !(entitlement.hifiIsLifetime===true||entitlement.hifiExpiresAt>now))fail('pro_grant_required',403);
+   const grant=await readUnifiedProGrant(env,auth.account,auth.now);
+   if(!grant.active)fail('pro_grant_required',403);
    const row=await get(env,x);if(!row||row.state!=='test_live'||record(row).manifest.access!=='pro')fail('not_available',404);
-   const token=await deps.signed({kind:'workshop-qa-stage-download',id:x.id,v:x.v,sha256:row.sha256,exp:Date.now()+120000},env.STAGE_WORKSHOP_QA_TICKET_SECRET);return reply({token,expiresIn:120})
+   const token=await deps.signed({kind:'workshop-qa-stage-download',id:x.id,v:x.v,sha256:row.sha256,exp:Math.min(Date.now()+120000,grant.expiresAtMs??Infinity)},env.STAGE_WORKSHOP_QA_TICKET_SECRET);return reply({token,expiresIn:120})
   }
   if(!p.startsWith(A+'/'))fail('not_found',404);if(req.headers.get('X-Tingyu-Product')!=='android')fail('product_mismatch',403);const role=await deps.identity(req,env);if(role!=='admin')fail('admin_required',401);
   if(!['GET','HEAD'].includes(req.method)&&!req.headers.has('Authorization')&&req.headers.get('Origin')!==u.origin)fail('origin_required',403);

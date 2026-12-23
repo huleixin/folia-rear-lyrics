@@ -98,7 +98,10 @@ class ProPromoUiAndStoreTest {
         val paidAfterPromoExpiry = paidLifetimeWithPromo.toJson(now)
         assertTrue(paidAfterPromoExpiry.getBoolean("isPro"))
         assertTrue(paidAfterPromoExpiry.getBoolean("isLifetime"))
-        assertTrue(paidAfterPromoExpiry.getBoolean("workshopAccess"))
+        // A historical sound-only paid right must not become a workshop grant.
+        assertFalse(paidAfterPromoExpiry.getBoolean("workshopAccess"))
+        assertTrue(paidLifetimeWithPromo.copy(unifiedProGrant = UnifiedProGrant(true,true,null,"paid_full_pro",now))
+            .toJson(now).getBoolean("workshopAccess"))
         assertEquals("paid_pro", paidAfterPromoExpiry.getString("entitlementSource"))
         assertEquals(50, paidAfterPromoExpiry.getInt("aiCallsRemaining"))
     }
