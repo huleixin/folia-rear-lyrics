@@ -72,7 +72,7 @@ internal object WorkshopAbi2UpdateFixture {
             }
         }
         val p=WorkshopAbi2Fixtures.Mem()
-        fun newRepo()=WorkshopRepository(f.policy(),transport,p,f.b64,{false},{f.now},setOf("front","rear"))
+        fun newRepo()=WorkshopRepository(f.policy(),transport,p,f.b64,{true},{f.now},setOf("front","rear"))
         repo=newRepo();repo.refresh();repo.install(id);assertTrue(repo.select("front",id));assertTrue(repo.select("rear",id))
         fun active(target:String)=repo.activeStage(target)?.getJSONObject("manifest")?.getInt("versionCode")
         fun installed()=repo.snapshot().getJSONArray("installed").getJSONObject(0).getJSONObject("manifest").getInt("versionCode")

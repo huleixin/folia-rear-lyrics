@@ -78,14 +78,14 @@ class WorkshopSecurityTest {
             override fun getCatalog(canceled:()->Boolean)=catalog
             override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=if(entry.version==1)v1.bytes else v2.bytes
         }
-        val r=WorkshopRepository(policy,transport,persistence,B64,{false},{now})
+        val r=WorkshopRepository(policy,transport,persistence,B64,{true},{now})
         r.refresh();r.install(id);assertNull(r.activeStage("front"));assertTrue(r.select("front",id));assertTrue(r.parameter("front",id,"scale",1.6))
         catalog=envelope(2,listOf(v2.descriptor));r.refresh()
         persistence.fail=true;r.install(id);persistence.fail=false
         assertEquals(1,r.activeStage("front")!!.getJSONObject("manifest").getInt("versionCode"))
         r.install(id);assertEquals(1,r.activeStage("front")!!.getJSONObject("manifest").getInt("versionCode"))
         assertTrue(r.advance("front"));assertEquals("diamond",r.activeStage("front")!!.getJSONObject("stage").getString("shape"))
-        val re=WorkshopRepository(policy,transport,persistence,B64,{false},{now})
+        val re=WorkshopRepository(policy,transport,persistence,B64,{true},{now})
         assertEquals(1.6,re.activeStage("front")!!.getJSONObject("parameters").getDouble("scale"),0.001)
         catalog=envelope(3,listOf(v1.descriptor));re.refresh();assertTrue(re.remove(id));re.install(id)
         assertEquals(0,re.snapshot().getJSONArray("installed").length())

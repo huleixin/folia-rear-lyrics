@@ -15,6 +15,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.huleixin.tingyu.update.BetaSourcePanel
+import io.github.huleixin.tingyu.update.BetaSourceStore
+import io.github.huleixin.tingyu.update.UpdateManager
+import io.github.huleixin.tingyu.update.rememberUpdateDialogColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -24,6 +28,12 @@ internal fun ThirdPartyLicensesPage(onClose: () -> Unit) {
     val context = LocalContext.current
     val theme = TyPanelTheme.from(LocalInterfacePalette.current)
     val uri = LocalUriHandler.current
+    val updateManager = remember(context) { UpdateManager.getInstance(context) }
+    val updateState by updateManager.state.collectAsState()
+    val dialogColors = rememberUpdateDialogColors()
+    val hasBetaReceipts by produceState(false) {
+        value = withContext(Dispatchers.IO) { BetaSourceStore(context.applicationContext).list().isNotEmpty() }
+    }
     var selected by remember { mutableStateOf("NOTICE.txt") }
     val files = remember { context.assets.list("licenses")?.filter { it.endsWith(".txt") }?.sorted().orEmpty() }
     val body by produceState("正在读取…", selected) {
@@ -33,7 +43,7 @@ internal fun ThirdPartyLicensesPage(onClose: () -> Unit) {
         }
     }
 
-    SettingsFullScreenFrame(theme, "开源声明与第三方许可证", "版权归属、开源衍生说明与完整许可证正文", onClose) {
+    SettingsFullScreenFrame(theme, "开源许可与源码", "开源衍生说明、对应源码获取与第三方许可证正文", onClose) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -75,6 +85,27 @@ internal fun ThirdPartyLicensesPage(onClose: () -> Unit) {
                     modifier = Modifier.clickable {
                         uri.openUri("https://github.com/chthollyphile/folia-major")
                     }.padding(vertical = 4.dp),
+                )
+            }
+        }
+
+        val showBetaSourceCard =
+            updateState.betaAuthorized ||
+                updateState.channel == "private_beta" ||
+                updateState.decision.manifest?.channel == "private_beta" ||
+                hasBetaReceipts
+        if (showBetaSourceCard) {
+            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(theme.card),
+            ) {
+                BetaSourcePanel(
+                    manifest = updateState.decision.manifest,
+                    colors = dialogColors,
+                    explicitEntry = updateState.betaAuthorized || updateState.channel == "private_beta",
                 )
             }
         }

@@ -638,6 +638,11 @@ internal fun UpdateHistoryDialogSurface(
                     )
                 }
                 Column(Modifier.weight(1f)) {
+                    val channelLabel = when (state.channel) {
+                        "private_beta" -> "私有内测通道 (private_beta)"
+                        "testing" -> "公开测试通道 (testing)"
+                        else -> "正式稳定通道 (stable)"
+                    }
                     Text(
                         text = "版本更新日志",
                         color = colors.ink,
@@ -645,7 +650,7 @@ internal fun UpdateHistoryDialogSurface(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "当前安装：听屿 v${state.currentVersionName} (${state.currentVersionCode})",
+                        text = "当前查看：$channelLabel · 本机 v${state.currentVersionName} (${state.currentVersionCode})",
                         color = colors.muted,
                         fontSize = 12.sp,
                     )
@@ -672,7 +677,6 @@ internal fun UpdateHistoryDialogSurface(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                BetaSourcePanel(state.decision.manifest, colors)
                 if (state.historyLoading) {
                     Box(
                         modifier = Modifier

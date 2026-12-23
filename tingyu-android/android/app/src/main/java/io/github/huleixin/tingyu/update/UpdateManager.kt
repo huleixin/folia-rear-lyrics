@@ -891,7 +891,14 @@ class UpdateManager internal constructor(
 
     fun openReleaseHistoryDialog() {
         val ch = activeChannel
-        _state.update { it.copy(historyVisible = true, historyLoading = true) }
+        _state.update {
+            it.copy(
+                channel = ch,
+                historyVisible = true,
+                historyLoading = true,
+                historyEntries = emptyList(),
+            )
+        }
         scope.launch {
             val remote = if (ch == "private_beta") {
                 betaAuth.fetchPrivateBetaHistory(currentVersionCode)
@@ -901,8 +908,8 @@ class UpdateManager internal constructor(
             val merged = if (remote.isNotEmpty()) {
                 remote
             } else {
-                // 若远端暂无已发布历史列表，仅尝试读取本地已验签缓存策略中的真实听屿公告；无记录则保持空列表展示“暂无更新记录”
-                val cached = store.loadVerifiedPolicy(ch)?.manifest
+                // 若远端暂无已发布历史列表，仅尝试读取所选渠道本地已验签缓存策略；不根据当前安装版本推断渠道
+                val cached = store.loadVerifiedPolicy(ch)?.manifest?.takeIf { it.channel == ch }
                 if (cached != null && cached.updateEnabled && cached.releaseNotes.isNotBlank()) {
                     listOf(
                         ReleaseHistoryEntry(
@@ -920,7 +927,9 @@ class UpdateManager internal constructor(
                     emptyList()
                 }
             }
-            _state.update { it.copy(historyLoading = false, historyEntries = merged) }
+            if (activeChannel == ch) {
+                _state.update { it.copy(historyLoading = false, historyEntries = merged) }
+            }
         }
     }
 

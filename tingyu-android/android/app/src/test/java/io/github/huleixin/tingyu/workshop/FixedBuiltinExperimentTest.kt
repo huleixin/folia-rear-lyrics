@@ -102,7 +102,7 @@ class FixedBuiltinExperimentTest {
     @Test fun wrongTargetVersionAndRepackedHashCannotSelectFixedRear(){
         val wrong=pack(WORKSHOP_PIXEL_ID,change={it.put("targets",JSONArray().put("front"))});val h=Harness(listOf(wrong));h.repo.install(wrong.id)
         assertTrue(h.repo.select("front",wrong.id));assertFalse(h.repo.select("rear",wrong.id))
-        val altered=pack(WORKSHOP_MOON_ID,change={it.put("access","pro")});val h2=Harness(listOf(altered));h2.repo.install(altered.id)
+        val altered=pack(WORKSHOP_MOON_ID,change={it.put("versionCode",999)});val h2=Harness(listOf(altered));h2.repo.install(altered.id)
         assertNull(h2.item(altered));assertFalse(h2.repo.select("rear",altered.id));assertTrue(h2.repo.select("front",altered.id));h2.rights=false;h2.repo.entitlementChanged();assertNull(h2.repo.cachedStage("front"))
     }
     @Test fun sweetActualPinnedFontAndCorruptRemovalReject(){

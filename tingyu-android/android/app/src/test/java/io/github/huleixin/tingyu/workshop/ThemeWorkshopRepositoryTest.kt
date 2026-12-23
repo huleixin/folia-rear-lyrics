@@ -12,7 +12,7 @@ class ThemeWorkshopRepositoryTest {
   val f=WorkshopAbi2Fixtures; val stage="""{"renderer":"lyrics-geometry-v1","color":"#AABBCC","accentColor":"#112233","backgroundColor":"#000000","shape":"circle"}""".toByteArray()
   val m=f.geometryManifest(stage); val zip=f.zip("manifest.json" to m.toString().toByteArray(),"stage.json" to stage); val entry=f.entry(m,zip)
   var theme=false
-  val r=WorkshopRepository(f.policy(),object:WorkshopTransport{override fun getCatalog(canceled:()->Boolean)=f.envelope(1,entry);override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=zip},WorkshopAbi2Fixtures.Mem(),f.b64,{false},{f.now},setOf("front","rear"),entryTargetAllowed={target,id->target!="rear"||!theme||id==WORKSHOP_SWEET_ID})
+  val r=WorkshopRepository(f.policy(),object:WorkshopTransport{override fun getCatalog(canceled:()->Boolean)=f.envelope(1,entry);override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=zip},WorkshopAbi2Fixtures.Mem(),f.b64,{true},{f.now},setOf("front","rear"),entryTargetAllowed={target,id->target!="rear"||!theme||id==WORKSHOP_SWEET_ID})
   r.refresh();r.install("ext:qa.geometry")
   assertTrue(r.select("rear","ext:qa.geometry"));assertTrue(r.select("front","ext:qa.geometry"))
   theme=true
@@ -28,7 +28,7 @@ class ThemeWorkshopRepositoryTest {
   val stage="""{"renderer":"sweet-lyrics-v1","font":"font.woff2"}""".toByteArray();val m=f.sweetManifest().put("files",f.files(stage))
   val zip=f.zip("manifest.json" to m.toString().toByteArray(),"stage.json" to stage,"font.woff2" to font,"font-LICENSE.txt" to license);val entry=f.entry(m,zip)
   var catalog=f.envelope(1,entry);var rear=true
-  val r=WorkshopRepository(f.policy(),object:WorkshopTransport{override fun getCatalog(canceled:()->Boolean)=catalog;override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=zip},WorkshopAbi2Fixtures.Mem(),f.b64,{false},{f.now},setOf("front","rear"),targetAllowed={it!="rear"||rear})
+  val r=WorkshopRepository(f.policy(),object:WorkshopTransport{override fun getCatalog(canceled:()->Boolean)=catalog;override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=zip},WorkshopAbi2Fixtures.Mem(),f.b64,{true},{f.now},setOf("front","rear"),targetAllowed={it!="rear"||rear})
   r.refresh();r.install(WORKSHOP_SWEET_ID);assertTrue(r.select("rear",WORKSHOP_SWEET_ID))
   val hash=WORKSHOP_SWEET_FONT_SHA256; val output=ByteArrayOutputStream();val crc=CRC32().also{it.update(font)}.value
   for(i in 0..136){val p=r.cachedFontPacket("rear",WORKSHOP_SWEET_ID,1,hash,i)!!;assertEquals("font/woff2",p.getString("mime"));assertEquals(137,p.getInt("chunks"));assertEquals(i,p.getInt("chunk"));assertEquals(hash,p.getString("sha256"));assertEquals(crc,p.getLong("crc32"));val bytes=f.b64.decode(p.getString("data"));assertTrue(bytes.size<=8192);output.write(bytes)}

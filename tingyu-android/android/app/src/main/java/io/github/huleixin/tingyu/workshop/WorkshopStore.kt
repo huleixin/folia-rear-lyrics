@@ -51,10 +51,12 @@ internal class WorkshopDisk(context:Context, dirName:String = "stage-workshop-v1
         }catch(_:Exception){throw WorkshopException("storage")}finally{pending.delete()}
     }
 }
-/** Explicit real entitlement facts only; standalone historical stage test and paid sound grants are not Workshop Pro. */
+/** Explicit unified paid Pro entitlement only; standalone sound/Hi-Fi/rear/stage-test/promo grants never unlock Stage Workshop. */
 internal fun workshopProEntitled(a:ProEntitlementRecord,now:Long=System.currentTimeMillis()):Boolean =
-    a.accountId.isNotBlank()&&a.deviceToken.isNotBlank()&&!a.isInternalTester&&a.entitlementSource=="paid_pro"&&
-        a.hifiSource=="full_pro"&&a.hifiProActive&&a.isCurrentlyPro(now)&&a.isCurrentlyHifiPro(now)
+    a.accountId.isNotBlank()&&a.deviceToken.isNotBlank()&&!a.isInternalTester&&
+        a.isPro&&a.tier=="pro"&&a.effectiveEntitlementSource(now)=="paid_pro"&&
+        (a.isLifetime||a.proExpiresAtMs>now)&&
+        a.hifiProActive&&a.hifiSource=="full_pro"&&(a.hifiIsLifetime||a.hifiExpiresAtMs>now)
 
 /** Production trust is dedicated to this independent resource catalogue and only enabled after explicit
  * enrollment. Isolated Android tests use dependency injection in androidTest, never this bootstrap. */
@@ -101,7 +103,11 @@ internal class WorkshopStore internal constructor(
     init{
         rearPrefs.registerOnSharedPreferenceChangeListener(rearCapabilityListener)
         RearHostUpdates.observe(hostListener)
-        scope.launch{repository.initialize()}
+        scope.launch{
+            // Hydrate Keystore-backed offline Pro snapshot before reading saved selections so cold background start stays accurate.
+            if(ProAuthManager.entitlementState.value.accountId.isBlank()) runCatching{ProAuthManager(app).getEntitlementSnapshot()}
+            repository.initialize()
+        }
         if(subscribeEntitlement&&policy!=null&&transport!=null)scope.launch{
             ProAuthManager.entitlementState.collect{a->
                 expiry?.cancel();repository.entitlementChanged()

@@ -338,6 +338,12 @@ internal class WorkshopStableTransport(
         }
     }
 
+    override fun packageAccessBlockReason(entry:WorkshopEntry):String?=
+        if(ticketProvider==null){
+            val ent=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext).loadEntitlement()
+            if(ent.deviceToken.isBlank()||!workshopProEntitled(ent,clock()))"not_entitled" else null
+        }else null
+
     override fun getCatalog(canceled:()->Boolean):ByteArray {
         var lastError:WorkshopException?=null
         for(host in hosts) {
@@ -384,42 +390,21 @@ internal class WorkshopStableTransport(
         demand(isWorker||isCnb,"url")
         if(isWorker)demand(isApprovedWorkerPackageUrl(u)==(entry.id to entry.version),"url")
 
-        if(entry.manifest.access=="pro") {
-            val proStore=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext)
-            if(ticketProvider==null) {
-                val ent=proStore.loadEntitlement()
-                demand(ent.deviceToken.isNotBlank()&&workshopProEntitled(ent,clock()),"not_entitled")
-            }
-            var lastError:WorkshopException?=null
-            for(host in hosts) {
-                if(canceled())throw WorkshopException("canceled")
-                try {
-                    val token=issueProTicket(host,entry,canceled)
-                    val pkgUrl="https://$host${prefix}packages/${java.net.URLEncoder.encode(entry.id,"UTF-8").replace("+","%20")}/${entry.version}"
-                    val req=Request.Builder().url(pkgUrl).header("Authorization","Bearer $token").header("Accept-Encoding","identity").build()
-                    return readBytes(req,"package",entry.size,entry.size,canceled,progress)
-                }catch(e:WorkshopException) {
-                    if(e.code in setOf("canceled","not_entitled","pro_required"))throw e
-                    lastError=e
-                }
-            }
-            throw lastError?:WorkshopException("network_io")
+        val proStore=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext)
+        if(ticketProvider==null) {
+            val ent=proStore.loadEntitlement()
+            demand(ent.deviceToken.isNotBlank()&&workshopProEntitled(ent,clock()),"not_entitled")
         }
-
-        // Free workshop packages try the signed primary URL (e.g. domestic CNB mirror) then fail over to official R2 origins.
         var lastError:WorkshopException?=null
-        val urls=LinkedHashSet<String>().apply {
-            add(entry.url)
-            val encodedId=java.net.URLEncoder.encode(entry.id,"UTF-8").replace("+","%20")
-            for(host in hosts) add("https://$host${prefix}packages/$encodedId/${entry.version}")
-        }
-        for(candidate in urls) {
+        for(host in hosts) {
             if(canceled())throw WorkshopException("canceled")
-            progress(0)
-            val req=Request.Builder().url(candidate).header("Accept-Encoding","identity").build()
-            try { return readBytes(req,"package",entry.size,entry.size,canceled,progress) }
-            catch(e:WorkshopException) {
-                if(e.code=="canceled")throw e
+            try {
+                val token=issueProTicket(host,entry,canceled)
+                val pkgUrl="https://$host${prefix}packages/${java.net.URLEncoder.encode(entry.id,"UTF-8").replace("+","%20")}/${entry.version}"
+                val req=Request.Builder().url(pkgUrl).header("Authorization","Bearer $token").header("Accept-Encoding","identity").build()
+                return readBytes(req,"package",entry.size,entry.size,canceled,progress)
+            }catch(e:WorkshopException) {
+                if(e.code in setOf("canceled","not_entitled","pro_required"))throw e
                 lastError=e
             }
         }

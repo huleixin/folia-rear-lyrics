@@ -53,20 +53,84 @@ async function createSignedDevice(installId) {
     };
 }
 
-const STABLE_ZIPS = [
-    ['cloudy.huanjing', 2, 'C:/Users/DELL/tingyu-workshop-phase2/isolated-live-beta/packages-v2/cloudy.huanjing.zip', 'https://cnb.cool/tingyu-2026/releases/-/releases/download/stage-workshop-stable-v1/cloudy.huanjing-v2.zip', 'D:/tingyu/source/tingyu-repo/tingyu-android/third_party/workshop/previews/huanjing.webp'],
-    ['zilux.pixel-journey', 2, 'C:/Users/DELL/tingyu-workshop-phase2/isolated-live-beta/packages-v2/zilux.pixel-journey.zip', 'https://cnb.cool/tingyu-2026/releases/-/releases/download/stage-workshop-stable-v1/zilux.pixel-journey-v2.zip', 'D:/tingyu/source/tingyu-repo/tingyu-android/third_party/workshop/previews/pixel-journey.webp'],
-];
+function crc32(buf) {
+    let c = 0xffffffff;
+    for (const b of buf) { c ^= b; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); }
+    return (c ^ 0xffffffff) >>> 0;
+}
+
+function makeZip(entries) {
+    const chunks = [], centrals = [];
+    let offset = 0;
+    for (const [name, data] of entries) {
+        const nb = Buffer.from(name, 'utf8'), c32 = crc32(data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt32LE(c32, 14);
+        lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
+        chunks.push(lh, nb, data);
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
+        ch.writeUInt32LE(c32, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24);
+        ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(offset, 42);
+        centrals.push(ch, nb);
+        offset += 30 + nb.length + data.length;
+    }
+    const cdSize = centrals.reduce((s, b) => s + b.length, 0);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cdSize, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...chunks, ...centrals, eocd]);
+}
+
+function makeStagePackage({ id = 'ext:test.prostage', versionCode = 1, access = 'pro' } = {}) {
+    const stageJson = Buffer.from('{"renderer":"lyrics-geometry-v1","color":"#FFFFFF","accentColor":"#3366FF","backgroundColor":"#000000","shape":"circle"}');
+    const stageHash = createHash('sha256').update(stageJson).digest('hex');
+    const manifest = {
+        schemaVersion: 1,
+        id,
+        versionCode,
+        versionName: `1.0.${versionCode}`,
+        hostApi: 1,
+        minAppVersionCode: 595,
+        entryType: 'declarative-v1',
+        entryPath: 'stage.json',
+        targets: ['front'],
+        backends: ['web'],
+        access,
+        name: `Stage ${id}`,
+        description: 'Workshop test fixture',
+        author: 'QA',
+        sourceUrl: 'https://github.com/huleixin/folia-rear-lyrics',
+        license: 'AGPL-3.0',
+        sourceCommit: '1234567',
+        reviewed: true,
+        files: [{ path: 'stage.json', size: stageJson.length, sha256: stageHash }],
+        settings: [{ id: 'scale', type: 'number', min: 0.5, max: 2, step: 0.1, default: 1 }],
+        visual: { styles: ['minimal'], audioReactive: true },
+        quality: ['normal'],
+        changelog: 'Option B Pro release',
+    };
+    const zipBytes = makeZip([['manifest.json', Buffer.from(JSON.stringify(manifest))], ['stage.json', stageJson]]);
+    return { manifest, zipBytes, sha256: createHash('sha256').update(zipBytes).digest('hex') };
+}
 
 function setupWorkshopEnv(f) {
     const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
     f.env.WORKSHOP_STABLE_SIGNING_PKCS8 = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
     f.env.WORKSHOP_STABLE_TICKET_SECRET = 'workshop-stable-test-ticket-secret-32-chars';
     f.env.WORKSHOP_STABLE_ALLOW_TEST_ORIGIN = 'true';
+    const updKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    f.env.UPDATE_SIGNING_PRIVATE_KEY_JWK = JSON.stringify({
+        ...updKeys.privateKey.export({ format: 'jwk' }),
+        kid: 'upd-test-1',
+    });
+    f.env.RELEASE_PUBLISH_SECRET = 'test-publish-secret-not-for-prod-12345';
     return publicKey;
 }
 
-test('Stage Workshop stable fails closed before activation and serves signed catalog & R2 fallback after activation', async () => {
+const PREVIEW_WEBP = readFileSync(new URL('../../third_party/workshop/previews/huanjing.webp', import.meta.url));
+
+test('Option B server rejects free or mirrored uploads, omits mirrors in catalog, and blocks anonymous downloads', async () => {
     const f = fixture();
     const pub = setupWorkshopEnv(f);
 
@@ -74,32 +138,56 @@ test('Stage Workshop stable fails closed before activation and serves signed cat
     assert.equal(disabled.status, 503);
     assert.equal((await disabled.json()).error, 'stage_workshop_disabled');
 
-    const [id, v, zipPath, mirrorUrl, webpPath] = STABLE_ZIPS[0];
-    const zipBytes = readFileSync(zipPath);
-    const webpBytes = readFileSync(webpPath);
+    const freePkg = makeStagePackage({ id: 'ext:test.freepkg', versionCode: 1, access: 'free' });
+    const proPkg = makeStagePackage({ id: 'ext:test.prostage', versionCode: 2, access: 'pro' });
 
-    // Non-admin or wrong product header rejected
-    const denyPkg = await f.call('/api/admin/stage-workshop/stable/package', {
+    const denyFree = await f.call('/api/admin/stage-workshop/stable/package', {
+        method: 'PUT',
+        headers: { ...admin, 'X-Tingyu-Product': 'android' },
+        body: freePkg.zipBytes,
+    });
+    assert.equal(denyFree.status, 400);
+    assert.equal((await denyFree.json()).error, 'pro_access_required');
+
+    const denyMirror = await f.call('/api/admin/stage-workshop/stable/package', {
+        method: 'PUT',
+        headers: {
+            ...admin,
+            'X-Tingyu-Product': 'android',
+            'X-Mirror-Url': 'https://cnb.cool/tingyu-2026/releases/-/releases/download/stage-workshop-stable-v1/test.zip',
+        },
+        body: proPkg.zipBytes,
+    });
+    assert.equal(denyMirror.status, 400);
+    assert.equal((await denyMirror.json()).error, 'invalid_mirror_url');
+
+    const denyWrongProduct = await f.call('/api/admin/stage-workshop/stable/package', {
         method: 'PUT',
         headers: { ...admin, 'X-Tingyu-Product': 'drive' },
-        body: zipBytes,
+        body: proPkg.zipBytes,
     });
-    assert.equal(denyPkg.status, 403);
+    assert.equal(denyWrongProduct.status, 403);
 
     const up = await f.call('/api/admin/stage-workshop/stable/package', {
         method: 'PUT',
-        headers: { ...admin, 'X-Tingyu-Product': 'android', 'X-Mirror-Url': mirrorUrl },
-        body: zipBytes,
+        headers: { ...admin, 'X-Tingyu-Product': 'android' },
+        body: proPkg.zipBytes,
     });
     assert.equal(up.status, 201);
     const upJson = await up.json();
-    assert.equal(upJson.id, 'ext:' + id);
-    assert.equal(upJson.mirrorUrl, mirrorUrl);
+    assert.equal(upJson.id, 'ext:test.prostage');
+    assert.equal(upJson.sha256, proPkg.sha256);
 
     const upPrev = await f.call('/api/admin/stage-workshop/stable/preview', {
         method: 'PUT',
-        headers: { ...admin, 'X-Tingyu-Product': 'android', 'X-Stage-ID': 'ext:' + id, 'X-Stage-Version': String(v), 'Content-Type': 'image/webp' },
-        body: webpBytes,
+        headers: {
+            ...admin,
+            'X-Tingyu-Product': 'android',
+            'X-Stage-ID': 'ext:test.prostage',
+            'X-Stage-Version': '2',
+            'Content-Type': 'image/webp',
+        },
+        body: PREVIEW_WEBP,
     });
     assert.equal(upPrev.status, 200);
 
@@ -121,137 +209,212 @@ test('Stage Workshop stable fails closed before activation and serves signed cat
     const catalog = JSON.parse(payloadBytes.toString('utf8'));
     assert.equal(catalog.channel, 'stable');
     assert.equal(catalog.entries.length, 1);
-    assert.equal(catalog.entries[0].downloadUrl, mirrorUrl);
-    assert.equal(catalog.entries[0].manifest.id, 'ext:' + id);
+    assert.equal(catalog.entries[0].manifest.access, 'pro');
+    assert.equal(catalog.entries[0].downloadUrl, 'https://test.invalid/api/stage-workshop/stable/packages/ext%3Atest.prostage/2');
     assert.equal(catalog.entries[0].preview.mime, 'image/webp');
 
     const notModified = await f.call('/api/stage-workshop/stable/catalog', { headers: { 'If-None-Match': etag } });
     assert.equal(notModified.status, 304);
 
-    // Worker package endpoint also verifies SHA256 & serves bytes as backup/R2 source
-    const pkgRes = await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:' + id) + '/' + v);
-    assert.equal(pkgRes.status, 200);
-    const downloaded = Buffer.from(await pkgRes.arrayBuffer());
-    assert.equal(createHash('sha256').update(downloaded).digest('hex'), upJson.sha256);
-    assert.equal(pkgRes.headers.get('x-artifact-sha256'), upJson.sha256);
-
-    // Drive routes and existing Pro routes remain untouched
-    const catalogPro = await (await f.call('/api/pro/products')).json();
-    assert.deepEqual(Object.keys(catalogPro.groups), ['full', 'ai']);
-});
-
-test('Stage Workshop stable rejects foreign origin, non-unified Pro for pro-ticket, and grants pro-ticket to unified Pro', async () => {
-    const f = fixture();
-    setupWorkshopEnv(f);
-
-    // Re-pack sweet-lyrics as pro fixture for access gating check or test denial
-    const zipBytes = readFileSync(STABLE_ZIPS[1][2]);
-    // Put a synthetic pro package directly? No, validateStage validates real structure; test pro-ticket gating via device auth
-    const devFree = await createSignedDevice('00000000-0000-4000-8000-000000000001');
-    // Redeem sound-only card -> must NOT qualify for full unified Pro workshop ticket
-    const soundRes = await createAdminProCardsBatch(new Request('https://test.invalid', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cardType: 'lifetime' }),
-    }), f.env, 'admin');
-    const soundCard = await soundRes.json();
-    const soundAuth = await (await redeemProCard(await devFree.redemption(soundCard.codes[0]), f.env)).json();
-
-    const deniedReq = await devFree.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.pro', versionCode: 1 }, soundAuth.deviceToken);
-    const denied = await f.call('/api/stage-workshop/stable/pro-ticket', {
-        method: 'POST',
-        headers: deniedReq.headers,
-        body: await deniedReq.text(),
-    });
-    assert.equal(denied.status, 403);
-    assert.equal((await denied.json()).error, 'pro_grant_required');
+    // Anonymous download on live package MUST fail 403
+    const anonPkg = await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:test.prostage') + '/2');
+    assert.equal(anonPkg.status, 403);
+    assert.equal((await anonPkg.json()).error, 'pro_grant_required');
 
     // Foreign host rejected
     const badHost = await worker.fetch(new Request('https://evil.invalid/api/stage-workshop/stable/catalog'), f.env);
     assert.equal(badHost.status, 403);
     assert.equal((await badHost.json()).error, 'workshop_origin');
-    const fullRes = await createAdminProCardsBatch(new Request('https://test.invalid', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productId: 'full-life' }),
-    }), f.env, 'admin');
-    const fullCard = await fullRes.json();
-    const devFull = await createSignedDevice('00000000-0000-4000-8000-000000000002');
-    const fullAuth = await (await redeemProCard(await devFull.redemption(fullCard.codes[0]), f.env)).json();
-    const signedReq = await devFull.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:' + STABLE_ZIPS[1][0], versionCode: 2 }, fullAuth.deviceToken);
-    // Since package is not 'pro' (not yet uploaded/not pro), expect 404 not_available AFTER entitlement passed!
-    const afterEntitled = await f.call('/api/stage-workshop/stable/pro-ticket', {
-        method: 'POST', headers: signedReq.headers, body: await signedReq.text(),
-    });
-    assert.equal(afterEntitled.status, 404);
-    assert.equal((await afterEntitled.json()).error, 'not_available');
 
-    // Verify full Pro package upload + PoP pro-ticket issuance + authenticated binary download + invalid ticket 403
-    const proStageJson = Buffer.from('{"renderer":"lyrics-geometry-v1","color":"#FFFFFF","accentColor":"#3366FF","backgroundColor":"#000000","shape":"circle"}');
-    const proStageHash = createHash('sha256').update(proStageJson).digest('hex');
-    const proManifestObj = {
-        schemaVersion: 1, id: 'ext:test.prostage', versionCode: 1, versionName: '1.0.0', hostApi: 1, minAppVersionCode: 585,
-        entryType: 'declarative-v1', entryPath: 'stage.json', targets: ['front'], backends: ['web'], access: 'pro',
-        name: 'Pro Stage', description: 'Pro fixture', author: 'QA', sourceUrl: 'https://github.com/example/pro', license: 'MIT',
-        sourceCommit: '1234567', reviewed: true,
-        files: [{ path: 'stage.json', size: proStageJson.length, sha256: proStageHash }],
-        settings: [{ id: 'scale', type: 'number', min: 0.5, max: 2, step: 0.1, default: 1 }],
-        visual: { styles: ['minimal'], audioReactive: true },
-        quality: ['normal'],
-        changelog: 'pro test',
-    };
-    const proManifest = JSON.stringify(proManifestObj);
-    const crc = (buf) => {
-        let c = 0xffffffff;
-        for (const b of buf) { c ^= b; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); }
-        return (c ^ 0xffffffff) >>> 0;
-    };
-    const makeZip = (entries) => {
-        const chunks = [], centrals = [];
-        let offset = 0;
-        for (const [name, data] of entries) {
-            const nb = Buffer.from(name, 'utf8'), c32 = crc(data);
-            const lh = Buffer.alloc(30);
-            lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt32LE(c32, 14);
-            lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
-            chunks.push(lh, nb, data);
-            const ch = Buffer.alloc(46);
-            ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
-            ch.writeUInt32LE(c32, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24);
-            ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(offset, 42);
-            centrals.push(ch, nb);
-            offset += 30 + nb.length + data.length;
-        }
-        const cdSize = centrals.reduce((s, b) => s + b.length, 0);
-        const eocd = Buffer.alloc(22);
-        eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
-        eocd.writeUInt32LE(cdSize, 12); eocd.writeUInt32LE(offset, 16);
-        return Buffer.concat([...chunks, ...centrals, eocd]);
-    };
-    const proZip = makeZip([['manifest.json', Buffer.from(proManifest)], ['stage.json', proStageJson]]);
-    const upPro = await f.call('/api/admin/stage-workshop/stable/package', {
-        method: 'PUT', headers: { ...admin, 'X-Tingyu-Product': 'android' }, body: proZip,
+    // Seed update_policies so GET /api/public/update/stable returns 200 and verify announcements + update stay up while workshop is deactivated
+    f.sql.prepare(`INSERT INTO update_policies (channel, policy_revision, policy_action, update_enabled, latest_version_name, latest_version_code, min_supported_version_code, release_id, signed_manifest_json, updated_at)
+        VALUES ('stable', 1, 'normal', 1, '2.0.35', 594, 1, 'rel-stable-2.0.35-594', ?, ?)`)
+        .run(JSON.stringify({ schemaVersion: 1, channel: 'stable', policyRevision: 1, updateEnabled: true }), Date.now());
+
+    // Deactivate stops downloads immediately while keeping announcements, updates & Pro status healthy, and activate restores
+    const deact = await f.call('/api/admin/stage-workshop/stable/deactivate', {
+        method: 'POST',
+        headers: { ...admin, 'X-Tingyu-Product': 'android', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true, reason: 'option_b_drill' }),
     });
-    const upProBody = await upPro.json();
-    assert.equal(upPro.status, 201, JSON.stringify(upProBody));
+    assert.equal(deact.status, 200);
+    assert.equal((await deact.json()).enabled, false);
+    assert.equal((await f.call('/api/stage-workshop/stable/catalog')).status, 503);
+    assert.equal((await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:test.prostage') + '/2')).status, 503);
+    assert.equal((await f.call('/api/public/update/stable')).status, 200);
+    assert.equal((await f.call('/api/public/announcements')).status, 200);
+    assert.equal((await f.call('/api/pro/products')).status, 200);
+
+    const reactivate = await f.call('/api/admin/stage-workshop/stable/activate', {
+        method: 'POST',
+        headers: { ...admin, 'X-Tingyu-Product': 'android', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+    });
+    assert.equal(reactivate.status, 200);
+    assert.equal((await f.call('/api/stage-workshop/stable/catalog')).status, 200);
+});
+
+test('Workshop enforces unified Pro entitlement matrix across single items, expired Pro, legacy full_pro, free retire, and release withdraw', async () => {
+    const f = fixture();
+    setupWorkshopEnv(f);
+
+    const proPkg = makeStagePackage({ id: 'ext:test.prostage', versionCode: 3, access: 'pro' });
+    await f.call('/api/admin/stage-workshop/stable/package', {
+        method: 'PUT', headers: { ...admin, 'X-Tingyu-Product': 'android' }, body: proPkg.zipBytes,
+    });
     assert.equal((await f.call('/api/admin/stage-workshop/stable/activate', {
         method: 'POST', headers: { ...admin, 'X-Tingyu-Product': 'android', 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirm: true }),
     })).status, 200);
 
-    const noTicket = await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:test.prostage') + '/1');
-    assert.equal(noTicket.status, 403);
-    assert.equal((await noTicket.json()).error, 'pro_grant_required');
+    // Seed a legacy 'free' v1 row (simulating upgrade from pre-Option-B D1) and verify anonymous GET is still 403 and /retire clears it
+    const legacyFree = makeStagePackage({ id: 'ext:test.prostage', versionCode: 1, access: 'free' });
+    f.sql.prepare(`INSERT INTO workshop_stable_packages (id, version_code, manifest_json, sha256, size_bytes, object_key, mirror_url, status, created_at) VALUES (?, ?, ?, ?, ?, ?, '', 'live', ?)`)
+        .run('ext:test.prostage', 1, JSON.stringify(legacyFree.manifest), legacyFree.sha256, legacyFree.zipBytes.length,
+            `stage-workshop/stable/v1/ext:test.prostage/1/${legacyFree.sha256}.zip`, Date.now());
 
-    const proTicketReq = await devFull.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.prostage', versionCode: 1 }, fullAuth.deviceToken);
-    const ticketRes = await f.call('/api/stage-workshop/stable/pro-ticket', {
-        method: 'POST', headers: proTicketReq.headers, body: await proTicketReq.text(),
-    });
-    assert.equal(ticketRes.status, 200);
-    const { token } = await ticketRes.json();
-    assert.ok(token);
+    const legacyAnon = await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:test.prostage') + '/1');
+    assert.equal(legacyAnon.status, 403);
+    assert.equal((await legacyAnon.json()).error, 'pro_grant_required');
 
-    const withTicket = await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:test.prostage') + '/1', {
-        headers: { Authorization: 'Bearer ' + token },
+    const retireFree = await f.call('/api/admin/stage-workshop/stable/retire', {
+        method: 'POST', headers: { ...admin, 'X-Tingyu-Product': 'android', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true, access: 'free' }),
     });
-    assert.equal(withTicket.status, 200);
-    assert.equal(createHash('sha256').update(Buffer.from(await withTicket.arrayBuffer())).digest('hex'), createHash('sha256').update(proZip).digest('hex'));
+    assert.equal(retireFree.status, 200);
+    const retireBody = await retireFree.json();
+    assert.equal(retireBody.retiredCount, 1);
+    assert.equal(retireBody.remainingLiveCount, 1);
+
+    // Denied cards: sound_only, hifi_only, rear_only, internal_test (and standalone stage_lifetime issuance disabled)
+    const deniedStageRes = await createAdminProCardsBatch(new Request('https://test.invalid', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'stage_lifetime' }),
+    }), f.env, 'admin');
+    assert.equal(deniedStageRes.status, 409);
+
+    const deniedCardPayloads = [
+        { cardType: 'lifetime' },
+        { cardType: 'hifi_lifetime' },
+        { cardType: 'rear_quality_lifetime' },
+        { cardType: 'internal_test' },
+    ];
+    for (let i = 0; i < deniedCardPayloads.length; i++) {
+        const res = await createAdminProCardsBatch(new Request('https://test.invalid', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(deniedCardPayloads[i]),
+        }), f.env, 'admin');
+        const card = await res.json();
+        const dev = await createSignedDevice(`00000000-0000-4000-8000-00000000010${i}`);
+        const auth = await (await redeemProCard(await dev.redemption(card.codes[0]), f.env)).json();
+        const ticketReq = await dev.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.prostage', versionCode: 3 }, auth.deviceToken);
+        const denied = await f.call('/api/stage-workshop/stable/pro-ticket', {
+            method: 'POST', headers: ticketReq.headers, body: await ticketReq.text(),
+        });
+        assert.equal(denied.status, 403, `Expected 403 for ${JSON.stringify(deniedCardPayloads[i])}`);
+        assert.equal((await denied.json()).error, 'pro_grant_required');
+    }
+
+    // Sound Pro + Hi-Fi Pro bought separately (not unified Pro) must also stay denied
+    const sCard = await (await createAdminProCardsBatch(new Request('https://test.invalid', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'lifetime' }),
+    }), f.env, 'admin')).json();
+    const hCard = await (await createAdminProCardsBatch(new Request('https://test.invalid', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'hifi_lifetime' }),
+    }), f.env, 'admin')).json();
+    const devSplit = await createSignedDevice('00000000-0000-4000-8000-000000000199');
+    const splitAuth1 = await (await redeemProCard(await devSplit.redemption(sCard.codes[0]), f.env)).json();
+    const splitAuth2 = await (await redeemProCard(await devSplit.redemption(hCard.codes[0]), f.env)).json();
+    assert.equal(splitAuth2.entitlement.stageProEntitled, false);
+    const splitReq = await devSplit.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.prostage', versionCode: 3 }, splitAuth1.deviceToken);
+    assert.equal((await f.call('/api/stage-workshop/stable/pro-ticket', {
+        method: 'POST', headers: splitReq.headers, body: await splitReq.text(),
+    })).status, 403);
+
+    // Unified Pro full-year -> allowed until expired -> then denied
+    const yearCard = await (await createAdminProCardsBatch(new Request('https://test.invalid', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: 'full-year' }),
+    }), f.env, 'admin')).json();
+    const devYear = await createSignedDevice('00000000-0000-4000-8000-000000000201');
+    const yearAuth = await (await redeemProCard(await devYear.redemption(yearCard.codes[0]), f.env)).json();
+    const yrTicketReq = await devYear.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.prostage', versionCode: 3 }, yearAuth.deviceToken);
+    const yrTicketRes = await f.call('/api/stage-workshop/stable/pro-ticket', {
+        method: 'POST', headers: yrTicketReq.headers, body: await yrTicketReq.text(),
+    });
+    assert.equal(yrTicketRes.status, 200);
+    const { token: yrToken } = await yrTicketRes.json();
+    const dlYear = await f.call('/api/stage-workshop/stable/packages/' + encodeURIComponent('ext:test.prostage') + '/3', {
+        headers: { Authorization: 'Bearer ' + yrToken },
+    });
+    assert.equal(dlYear.status, 200);
+    assert.equal(dlYear.headers.get('cache-control'), 'private, no-store');
+    assert.equal(createHash('sha256').update(Buffer.from(await dlYear.arrayBuffer())).digest('hex'), proPkg.sha256);
+
+    // Expire unified Pro -> ticket denied
+    const past = Date.now() - 60_000;
+    f.sql.prepare('UPDATE pro_accounts SET pro_expires_at=?, hifi_expires_at=?, stage_pro_expires_at=? WHERE id=?')
+        .run(past, past, past, yearAuth.entitlement.accountId);
+    const expiredReq = await devYear.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.prostage', versionCode: 3 }, yearAuth.deviceToken);
+    const expiredRes = await f.call('/api/stage-workshop/stable/pro-ticket', {
+        method: 'POST', headers: expiredReq.headers, body: await expiredReq.text(),
+    });
+    assert.equal(expiredRes.status, 403);
+    assert.equal((await expiredRes.json()).error, 'pro_grant_required');
+
+    // Legacy full_pro combo -> allowed
+    const fullCard = await (await createAdminProCardsBatch(new Request('https://test.invalid', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardType: 'full_lifetime' }),
+    }), f.env, 'admin')).json();
+    const devLegacyFull = await createSignedDevice('00000000-0000-4000-8000-000000000202');
+    const legacyAuth = await (await redeemProCard(await devLegacyFull.redemption(fullCard.codes[0]), f.env)).json();
+    assert.equal(legacyAuth.entitlement.hifiSource, 'full_pro');
+    const legacyReq = await devLegacyFull.signReq('/api/stage-workshop/stable/pro-ticket', { id: 'ext:test.prostage', versionCode: 3 }, legacyAuth.deviceToken);
+    const legacyRes = await f.call('/api/stage-workshop/stable/pro-ticket', {
+        method: 'POST', headers: legacyReq.headers, body: await legacyReq.text(),
+    });
+    assert.equal(legacyRes.status, 200);
+
+    // Withdraw published non-active release excludes it from public history while blocking withdrawal of active policy target
+    const now = Date.now();
+    f.sql.prepare(`INSERT INTO releases (id, channel, version_name, version_code, sha256, apk_size_bytes, git_commit, release_notes, status, created_at, updated_at, published_at)
+        VALUES ('rel-stable-2.0.36-595', 'stable', '2.0.36', 595, ?, 1024, 'cba178d', 'Withdrawn notes', 'published', ?, ?, ?)`)
+        .run('a'.repeat(64), now, now, now);
+    // Block withdrawing while still active in update_policies
+    f.sql.prepare(`INSERT INTO update_policies (channel, policy_revision, policy_action, update_enabled, latest_version_name, latest_version_code, min_supported_version_code, release_id, signed_manifest_json, updated_at)
+        VALUES ('stable', 34, 'normal', 1, '2.0.36', 595, 1, 'rel-stable-2.0.36-595', '{}', ?)`)
+        .run(now);
+    const activeDeny = await f.call('/api/admin/releases/rel-stable-2.0.36-595/withdraw', {
+        method: 'POST',
+        headers: {
+            ...admin,
+            'Content-Type': 'application/json',
+            'X-Publish-Secret': f.env.RELEASE_PUBLISH_SECRET,
+        },
+        body: JSON.stringify({ confirm: true, confirmNonce: 'nonce_withdraw_test_0000', reason: 'must_pause_first' }),
+    });
+    assert.equal(activeDeny.status, 409);
+
+    // After pausing stable, withdrawing succeeds and removes 2.0.36 from public release history
+    f.sql.prepare("UPDATE update_policies SET policy_action='pause', update_enabled=0, release_id='' WHERE channel='stable'").run();
+    const histBefore = await (await f.call('/api/public/releases/history?channel=stable')).json();
+    assert.equal(histBefore.items.some(i => i.id === 'rel-stable-2.0.36-595'), true);
+
+    const wd = await f.call('/api/admin/releases/rel-stable-2.0.36-595/withdraw', {
+        method: 'POST',
+        headers: {
+            ...admin,
+            'Content-Type': 'application/json',
+            'X-Publish-Secret': f.env.RELEASE_PUBLISH_SECRET,
+        },
+        body: JSON.stringify({ confirm: true, confirmNonce: 'nonce_withdraw_test_0001', reason: 'option_b_cutover' }),
+    });
+    assert.equal(wd.status, 200);
+    assert.equal((await wd.json()).withdrawn, 'rel-stable-2.0.36-595');
+
+    const histAfter = await (await f.call('/api/public/releases/history?channel=stable')).json();
+    assert.equal(histAfter.items.some(i => i.id === 'rel-stable-2.0.36-595'), false);
 });

@@ -398,7 +398,7 @@ private fun StageProResources(theme: TyPanelTheme, entitled: Boolean, manager: S
         }
         Text(summary, color = theme.text, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
         if (!entitled) SettingsAction(theme, "查看听屿 Pro",
-            "听屿 Pro 包含舞台导演。免费舞台、手动选择和随机切换不受影响。", onClick = onEntitlements)
+            "听屿 Pro 包含舞台导演与舞台工坊。原有内置舞台、手动选择和随机切换不受影响。", onClick = onEntitlements)
         else {
             if (busy && bytes != null && bytes > 0L && state.phase == "downloading")
                 LinearProgressIndicator(progress = { (state.transferredBytes.toFloat() / bytes).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())

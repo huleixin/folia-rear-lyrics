@@ -40,7 +40,7 @@ class WorkshopUiStateTest {
         assertEquals("install",record(null,available).primary().operation)
         val blocked=row(verdict(use=false,reason="not_entitled",downloadReason="not_entitled"),rear)
         val r=record(blocked,null)
-        assertEquals("已安装 · 需要有效权益",r.cardStatus());assertEquals("entitlements",r.primary().operation)
+        assertEquals("已安装 · 需要听屿 Pro",r.cardStatus());assertEquals("entitlements",r.primary().operation)
         val revoked=row(verdict(use=false,reason="revoked",downloadReason="revoked"),rear)
         assertEquals("已安装 · 已撤回",record(revoked,null).cardStatus());assertFalse(record(revoked,null).primary().enabled)
     }

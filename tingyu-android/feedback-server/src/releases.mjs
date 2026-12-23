@@ -1417,3 +1417,47 @@ export async function updateIssueReleaseNote(req, env, issueId, role) {
 
     return json({ ok: true, issueId, workflowStage: stage, targetVersion, fixedVersion });
 }
+
+export async function withdrawPublishedRelease(req, env, id, role) {
+    if (role !== 'admin') return json({ error: 'admin_required' }, 403);
+    const body = await limitedJson(req, 4096);
+    const auth = await verifyHighPrivilegeAuth(req, env, body);
+    if (!auth.ok) return json({ error: auth.error }, auth.status);
+    if (body?.confirm !== true) return json({ error: 'confirmation_required' }, 400);
+
+    const release = await env.DB.prepare('SELECT * FROM releases WHERE id=?').bind(id).first();
+    if (!release) return json({ error: 'release_not_found' }, 404);
+    if (release.status === 'withdrawn') {
+        return json({ ok: true, alreadyWithdrawn: true, id, channel: release.channel }, 200);
+    }
+    if (release.status !== 'published') return json({ error: 'release_not_published' }, 409);
+
+    const policy = await env.DB.prepare('SELECT release_id, policy_action, update_enabled FROM update_policies WHERE channel=?')
+        .bind(release.channel)
+        .first();
+    if (policy && Number(policy.update_enabled) === 1 && policy.policy_action !== 'pause' && policy.release_id === id) {
+        return json({ error: 'release_active_in_policy' }, 409);
+    }
+
+    const now = Date.now();
+    const reason = String(body.reason || '').trim().slice(0, 300);
+    await env.DB.prepare("UPDATE releases SET status='withdrawn', updated_at=? WHERE id=?").bind(now, id).run();
+    await appendAuditLog(env, {
+        actorRole: role,
+        action: 'release_withdraw',
+        channel: release.channel,
+        releaseId: id,
+        versionName: release.version_name,
+        versionCode: release.version_code,
+        apkSha256: release.sha256,
+        detail: { reason },
+    });
+
+    return json({
+        ok: true,
+        withdrawn: id,
+        channel: release.channel,
+        versionName: release.version_name,
+        versionCode: release.version_code,
+    });
+}

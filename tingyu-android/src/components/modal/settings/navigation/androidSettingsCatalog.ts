@@ -299,7 +299,7 @@ export const ANDROID_SETTINGS_CATALOG: readonly Category[] = [
         entries: [
             entry('version', ['版本与更新', 'Version & updates'], section('help', 'helpUpdates', 'helpCurrentVersion', 'helpReleaseNotes', 'helpVersion'), '升级 检查更新 更新日志 内测通道 版本号 update beta'),
             entry('announcements', ['公告中心', 'Announcements'], action('announcements'), '系统公告 通知 维护说明 历史公告 announcement'),
-            entry('about', ['关于与开源', 'About & open source'], section('help', 'helpAttribution'), 'Folia 开源声明 许可证 第三方许可 署名 AGPL license'),
+            entry('about', ['开源许可与源码', 'Licenses & source'], section('help', 'helpAttribution'), 'Folia 开源许可与源码 开源声明 对应源码 内测源码 许可证 第三方许可 署名 AGPL license source'),
             entry('diagnostics', ['问题反馈与诊断', 'Diagnostics & feedback'], section('help', 'helpDiagnostics'), '诊断与反馈 问题反馈 故障上报 日志 导出 feedback diagnostics'),
             entry('performance-diagnostics',['性能诊断','Performance diagnostics'],
                 {subview:'general',scopes:['performanceDiagnostics'],standalone:true},'卡顿 掉帧 性能 页面响应 performance jank'),

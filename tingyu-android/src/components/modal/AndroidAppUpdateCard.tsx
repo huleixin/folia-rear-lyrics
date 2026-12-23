@@ -446,7 +446,7 @@ export default function AndroidAppUpdateCard() {
                 <ChevronRight size={17} className="shrink-0 opacity-45" aria-hidden="true" />
             </button>
 
-            {/* 4. 开源声明（独立展示 AGPL-3.0、Folia 上游来源及第三方开源许可证） */}
+            {/* 4. 开源许可与源码（独立展示 AGPL-3.0、Folia 上游来源、对应源码及第三方开源许可证） */}
             <button
                 type="button"
                 data-testid="help-open-source-licenses"
@@ -463,10 +463,10 @@ export default function AndroidAppUpdateCard() {
                 <ShieldCheck size={19} className="shrink-0 opacity-80" aria-hidden="true" />
                 <span className="min-w-0 flex-1" data-settings-style='{"grow":true}' data-settings-layout="column">
                     <span className="block text-sm font-semibold" data-settings-style='{"font":14,"weight":600}' data-settings-layout="column">
-                        开源声明
+                        开源许可与源码
                     </span>
                     <span className="mt-0.5 block text-xs opacity-60" data-settings-style='{"font":12,"tone":"muted","margin":[0,2,0,0]}' data-settings-layout="column">
-                        AGPL-3.0 协议、Folia 衍生来源与第三方开源许可
+                        AGPL-3.0 协议、Folia 衍生来源、对应源码与第三方开源许可
                     </span>
                 </span>
                 <ChevronRight size={17} className="shrink-0 opacity-45" aria-hidden="true" />

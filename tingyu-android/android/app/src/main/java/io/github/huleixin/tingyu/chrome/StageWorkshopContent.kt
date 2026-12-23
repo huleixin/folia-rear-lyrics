@@ -10,8 +10,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import io.github.huleixin.tingyu.update.BetaSourcePanel
-import io.github.huleixin.tingyu.update.rememberUpdateDialogColors
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
@@ -110,11 +108,9 @@ internal fun StageWorkshopContent(
         val local=state.exactLocal
         val listing=state.listing
         val pending=state.task
-        val premium=manifest.optString("access")=="pro"
         val quality=manifest.optJSONArray("quality")?.let{a->List(a.length()){a.optString(it)}}.orEmpty()
         val primary=state.primary()
         val clipboard=LocalClipboardManager.current
-        var openSource by remember(id){mutableStateOf(false)}
         var openTech by remember(id){mutableStateOf(false)}
         var showLicense by remember(id){mutableStateOf(false)}
         var sourceError by remember(id){mutableStateOf("")}
@@ -134,8 +130,9 @@ internal fun StageWorkshopContent(
             Text(row.workshopName(),color=theme.text,fontSize=24.sp,fontWeight=FontWeight.SemiBold)
             if(manifest.optString("description").isNotBlank())Text(manifest.optString("description"),color=theme.muted,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
             Text("作者 · "+manifest.optString("author"),color=theme.accent,fontSize=13.sp,modifier=Modifier.heightIn(min=44.dp).chromeClickable(role=Role.Button,corner=8.dp,onClick={openOriginal()}).wrapContentHeight(Alignment.CenterVertically),maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text("版本 "+manifest.optString("versionName")+" · "+size(row.optLong("size"))+(if(premium)" · 听屿 Pro" else " · 免费"),color=theme.muted,fontSize=12.sp)
+            Text("版本 "+manifest.optString("versionName")+" · "+size(row.optLong("size"))+" · 听屿 Pro",color=theme.muted,fontSize=12.sp)
             Text(state.cardStatus(),color=theme.text,fontSize=13.sp,fontWeight=FontWeight.Medium)
+            Text("使用条件：舞台工坊舞台统一归属听屿 Pro 会员权益（年卡、永久卡与原全功能组合卡有效期内可用；单项权益与活动试用暂不包含）。资源原作者与开源许可协议见下方「来源与开源许可」，二者相互独立。",color=theme.muted,fontSize=12.sp,lineHeight=18.sp)
             if(state.updateAvailable)Text("已安装 "+manifest.optString("versionName")+" · 新版 "+(state.entryManifest?.optString("versionName")?:"")+" · "+size(listing?.optLong("size")?:0),color=theme.muted,fontSize=12.sp)
             if(state.processing){
                 val progress=state.progress
@@ -232,25 +229,14 @@ internal fun StageWorkshopContent(
         }
         SettingsGroup(theme,"来源与开源许可") {
             WorkshopInfoRow(theme,"作者",manifest.optString("author"))
-            WorkshopInfoRow(theme,"许可证",manifest.optString("license"))
+            WorkshopInfoRow(theme,"上游开源许可",manifest.optString("license"))
             if(sourceUrl.isNotBlank())SettingsAction(theme,"原始项目",icon="external-link",onClick={openOriginal()})
-            val betaSourceAvailable by produceState(false,context){
-                value=withContext(Dispatchers.IO){
-                    io.github.huleixin.tingyu.update.UpdateStateStore(context).getPreferredChannel("stable") in setOf("private_beta","testing")||
-                        io.github.huleixin.tingyu.update.BetaSourceStore(context).list().isNotEmpty()
-                }
-            }
-            if(betaSourceAvailable){
-                SettingsAction(theme,"获取对应源码",hint="免费获取所收内测版本的对应源码",detail=if(openSource)"收起" else "",onClick={openSource=!openSource})
-                if(openSource)BetaSourcePanel(null,rememberUpdateDialogColors(),explicitEntry=true)
-            }else{
-                SettingsAction(theme,"获取对应源码",hint="打开听屿对应源码发布页",icon="external-link",onClick={
-                    val stableSourceUrl="https://github.com/huleixin/folia-rear-lyrics/releases"
-                    if(runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(stableSourceUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}.isFailure){
-                        clipboard.setText(AnnotatedString(stableSourceUrl));sourceError="无法打开浏览器，已复制对应源码发布页地址。"
-                    }else sourceError=""
-                })
-            }
+            SettingsAction(theme,"获取对应源码",hint="打开听屿对应源码发布页（内测对应源码请在设置「开源许可与源码」下载）",icon="external-link",onClick={
+                val stableSourceUrl="https://github.com/huleixin/folia-rear-lyrics/releases"
+                if(runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(stableSourceUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}.isFailure){
+                    clipboard.setText(AnnotatedString(stableSourceUrl));sourceError="无法打开浏览器，已复制对应源码发布页地址。"
+                }else sourceError=""
+            })
             SettingsAction(theme,"许可证与构建信息",detail=if(openTech)"收起" else sourceCommit.take(8),onClick={openTech=!openTech})
             if(openTech){
                 val tech=buildString{
@@ -328,7 +314,7 @@ internal fun StageWorkshopContent(
                 }
             }
             builtInResources()
-            Text("舞台导演、节奏联动、舞台池与个人预设可在原舞台样式设置中直接使用。",color=theme.muted,fontSize=12.sp,modifier=Modifier.padding(top=8.dp))
+            Text(if(entitled) "舞台导演、节奏联动、舞台池与个人预设可在原舞台样式设置中使用。" else "开通听屿 Pro 后，可下载启用舞台工坊扩展舞台并使用舞台导演、舞台池与预设；原有内置舞台不受影响。",color=theme.muted,fontSize=12.sp,modifier=Modifier.padding(top=8.dp))
         }
     }
     confirmDelete?.let { id ->

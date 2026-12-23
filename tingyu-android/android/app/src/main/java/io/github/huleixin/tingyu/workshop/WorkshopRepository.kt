@@ -146,7 +146,7 @@ internal class WorkshopRepository(
     private fun availability(e:WorkshopEntry,target:String?=null,requireFresh:Boolean=false):String?=
         compatibilityReason(e,target)?:when{
             e.id to e.version in revocations->"revoked"
-            e.manifest.access=="pro"&&!entitled()->"not_entitled"
+            !entitled()->"not_entitled"
             requireFresh&&current?.fresh(clock())!=true->"catalog_expired"
             else->null
         }
@@ -227,7 +227,7 @@ internal class WorkshopRepository(
             .put("catalogAccessBlockedReason",catalogGate?:JSONObject.NULL).put("lastNetworkTrace",transport?.networkTrace()?:JSONObject.NULL).put("supportedTargets",JSONArray(supportedTargets.filter{allowed(it)})).put("entitled",entitled())
             .put("catalogEntries",catalog).put("installed",installed).put("selections",select).put("selectionVersions",selectionVersions).put("jobs",j)
             // The foreground selection and its verified descriptor must describe the same generation.
-            .put("frontRequested",effectiveSelection("front")?.id?:JSONObject.NULL)
+            .put("frontRequested",if(select.isNull("front"))JSONObject.NULL else effectiveSelection("front")?.id?:JSONObject.NULL)
             .put("frontActive",if(select.isNull("front"))JSONObject.NULL else
                 (currentCached("front")?:buildActive("front"))?.descriptor?.let(::copyJson)?:JSONObject.NULL)
             .put("songSelections",JSONObject().also{root->autoSelections.forEach{(target,s)->if(currentIdentity()==s.identity)root.put(target,JSONObject().put("id",s.selection?.id?:JSONObject.NULL).put("songKey",s.identity.songKey).put("sessionId",s.identity.sessionId).put("epoch",s.identity.epoch))}})
@@ -253,12 +253,12 @@ internal class WorkshopRepository(
     fun fixedBuiltinGeneration():Long=fixedCache.generation
     fun fixedBuiltinCandidates():FixedBuiltinCandidates {
         val state=fixedCache
-        return FixedBuiltinCandidates(state.generation,state.rows.filter{it.access!="pro"||entitled()})
+        return FixedBuiltinCandidates(state.generation,state.rows.filter{entitled()})
     }
     fun fixedBuiltinCandidate(id:String,version:Int,sha:String,expectedGeneration:Long):FixedBuiltinCandidate? {
         val state=fixedCache
         if(state.generation!=expectedGeneration)return null
-        return state.rows.singleOrNull{it.id==id&&it.version==version&&it.sha==sha&&(it.access!="pro"||entitled())}
+        return state.rows.singleOrNull{it.id==id&&it.version==version&&it.sha==sha&&entitled()}
     }
     /** Canonical rear selection only, exact current verified fixed mode. Never turns config strings into authority. */
     fun fixedSelectedRear():FixedBuiltinSelection? {
@@ -304,7 +304,7 @@ internal class WorkshopRepository(
         val(e,proof)=pair
         try{
             var last=0;var lastProgressAt=System.nanoTime()/1_000_000L
-            val bytes=transport!!.getPackage(e,{token.get()|| (e.manifest.access=="pro"&&!entitled())}){n->
+            val bytes=transport!!.getPackage(e,{token.get()||!entitled()}){n->
                 val tick=System.nanoTime()/1_000_000L
                 if(n==e.size||(n-last>=8192&&tick-lastProgressAt>=250)){
                     last=n;lastProgressAt=tick;synchronized(lock){jobs[id]=WorkshopJob(id,"downloading",n,e.size);publish(false)}
@@ -436,7 +436,7 @@ internal class WorkshopRepository(
         if(!allowed(target))return null
         val v=activeCache[target]?:return null
         if(!entryTargetAllowed(target,v.id)||!entryVersionAllowed(target,v.id,v.version,v.packageHash))return null
-        if(v.access=="pro"&&!entitled())return null
+        if(!entitled())return null
         if(v.identity!=null&&currentIdentity()!=v.identity)return null
         return v
     }
@@ -468,5 +468,5 @@ internal class WorkshopRepository(
         val data=bytes.copyOfRange(chunk*8192,minOf(bytes.size,(chunk+1)*8192))
         return JSONObject().put("encoding","identity").put("mime","font/woff2").put("data",b64.encode(data)).put("chunk",chunk).put("chunks",count).put("rawBytes",bytes.size).put("wireBytes",bytes.size).put("crc32",crc).put("wireCrc32",crc).put("sha256",sha256)
     }
-    fun entitlementChanged(){synchronized(lock){ensureInitialized();if(!entitled())tokens.filterKeys{id->current?.entries?.any{it.id==id&&it.manifest.access=="pro"}==true}.values.forEach{it.set(true)};publish()}}
+    fun entitlementChanged(){synchronized(lock){ensureInitialized();if(!entitled())tokens.filterKeys{it!="@catalog"}.values.forEach{it.set(true)};publish()}}
 }

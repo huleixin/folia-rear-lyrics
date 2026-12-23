@@ -78,7 +78,7 @@ class WorkshopAbi2SecurityTest {
             override fun getCatalog(canceled:()->Boolean)=catalog
             override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=zip
         }
-        val r=WorkshopRepository(f.policy(),transport,p,f.b64,{false},{time},setOf("front","rear"),targetAllowed={it!="rear"||rear})
+        val r=WorkshopRepository(f.policy(),transport,p,f.b64,{true},{time},setOf("front","rear"),targetAllowed={it!="rear"||rear})
         assertNull(r.cachedStage("rear"))
         r.refresh();r.install("ext:qa.geometry");assertTrue(r.select("front","ext:qa.geometry"));assertTrue(r.select("rear","ext:qa.geometry"))
         assertTrue(r.parameter("rear","ext:qa.geometry","scale",1.6))

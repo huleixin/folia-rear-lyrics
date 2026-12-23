@@ -37,7 +37,7 @@ class WorkshopFixedRendererSecurityTest {
             override fun getCatalog(canceled:()->Boolean)=f.envelope(1,e)
             override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=bytes
         }
-        fun repo()=WorkshopRepository(f.policy(),transport,persistence,f.b64,{false},{f.now},setOf("front","rear"))
+        fun repo()=WorkshopRepository(f.policy(),transport,persistence,f.b64,{true},{f.now},setOf("front","rear"))
         val r=repo();r.refresh();r.install(id);assertTrue(r.select("front",id));assertTrue(r.select("rear",id))
         assertTrue(r.parameter("front",id,"descent",100));assertTrue(r.parameter("rear",id,"descent",40))
         assertEquals(69,r.activeStage("front")!!.getJSONObject("parameters").length())

@@ -20,7 +20,7 @@ class WorkshopAvailabilityRegressionTest {
             override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit):ByteArray{calls++;if(!online)throw WorkshopException("network_dns");return bytes}
             override fun catalogAccessBlockReason()=gate
         }
-        fun repo()=WorkshopRepository(f.policy(),t,p,f.b64,{false},{now},setOf("front","rear"),targetAllowed={it!="rear"||rear})
+        fun repo()=WorkshopRepository(f.policy(),t,p,f.b64,{true},{now},setOf("front","rear"),targetAllowed={it!="rear"||rear})
         var r=repo();r.refresh();r.install(id);assertTrue(r.select("front",id))
         fun row(which:String)=r.snapshot().getJSONArray(which).getJSONObject(0)
         fun target(which:String,target:String)=row(which).getJSONObject("availability").getJSONObject(target)
@@ -57,7 +57,7 @@ class WorkshopAvailabilityRegressionTest {
         val m=manifest();val bytes=f.zip("manifest.json" to m.toString().toByteArray(),"stage.json" to stage);val e=f.entry(m,bytes)
         val t=object:WorkshopTransport{override fun getCatalog(canceled:()->Boolean)=f.envelope(1,e);override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=bytes}
         var identity=WorkshopTrackIdentity("song-a","session","epoch-a")
-        val r=WorkshopRepository(f.policy(),t,WorkshopAbi2Fixtures.Mem(),f.b64,{false},{f.now},setOf("front","rear"),currentIdentity={identity})
+        val r=WorkshopRepository(f.policy(),t,WorkshopAbi2Fixtures.Mem(),f.b64,{true},{f.now},setOf("front","rear"),currentIdentity={identity})
         fun generation()=r.snapshot().getLong("generation")
         r.refresh();r.install(id);assertTrue(r.select("front",id));val old=generation()
         assertTrue(r.parameter("front",id,"scrollSpeed",125));assertFalse(r.clearFailedStage("front",id,1,old,"manual",null));assertNotNull(r.cachedStage("front"))

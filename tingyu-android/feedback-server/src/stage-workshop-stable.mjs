@@ -2,17 +2,16 @@ import { p1363ToDer } from '../../shared/updateProtocol.mjs';
 import { json, hash, equal, signed, verified, identity, limitedJson } from './security.mjs';
 import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
 import { validateStage, sha, MAX_ZIP, ID } from './stage-workshop-format.mjs';
+import { appendAuditLog } from './releases.mjs';
 
-// Production Stage Workshop routes for stable Android clients (Option A).
-// Reuses tingyu-feedback-api, tingyu-feedback-db (DB), tingyu-feedback (LOGS_BUCKET), and optional CNB release mirrors.
+// Production Stage Workshop routes for stable Android clients (Option B: Unified Pro only).
+// Reuses tingyu-feedback-api, tingyu-feedback-db (DB), and tingyu-feedback (LOGS_BUCKET).
 const P = '/api/stage-workshop/stable';
 const A = '/api/admin/stage-workshop/stable';
 const ALLOWED_HOSTS = new Set(['feedback.20262000.xyz', 'tingyu-feedback-api.2473297053.workers.dev']);
-const CNB_MIRROR_URL = /^https:\/\/cnb\.cool\/tingyu-2026\/releases\/-\/releases\/download\/stage-workshop-stable-v\d+\/[A-Za-z0-9._-]{1,96}$/;
 const SHA_HEX = /^[a-f0-9]{64}$/;
 const CATALOG_REFRESH_MS = 6 * 3600_000;
 const CATALOG_TTL_MS = 24 * 3600_000;
-const PUBLIC_CACHE = { 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const NO_STORE = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
 const fail = (error, status = 400) => json({ error }, status, NO_STORE);
@@ -143,8 +142,9 @@ export async function routeStageWorkshopStable(req, env) {
                 const parsed = await validateStage(raw);
                 const m = parsed.manifest;
                 if (![1, 2].includes(m.schemaVersion) || m.hostApi < 1 || m.hostApi > 2) return fail('not_approved_stage');
+                if (m.access !== 'pro') return fail('pro_access_required');
                 const mirror = String(req.headers.get('X-Mirror-Url') || '').trim();
-                if (mirror && (m.access !== 'free' || !CNB_MIRROR_URL.test(mirror))) return fail('invalid_mirror_url');
+                if (mirror) return fail('invalid_mirror_url');
                 const old = await env.DB.prepare('SELECT * FROM workshop_stable_packages WHERE id=? AND version_code=?')
                     .bind(m.id, m.versionCode).first();
                 if (old && old.sha256 !== parsed.sha256) return fail('immutable', 409);
@@ -154,12 +154,22 @@ export async function routeStageWorkshopStable(req, env) {
                 await env.DB.batch([
                     env.DB.prepare(`INSERT INTO workshop_stable_packages
                         (id, version_code, manifest_json, sha256, size_bytes, object_key, mirror_url, status, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 'live', ?)
-                        ON CONFLICT(id, version_code) DO UPDATE SET mirror_url=excluded.mirror_url, status='live'`)
-                        .bind(m.id, m.versionCode, JSON.stringify(m), parsed.sha256, parsed.size, key, mirror, now),
+                        VALUES (?, ?, ?, ?, ?, ?, '', 'live', ?)
+                        ON CONFLICT(id, version_code) DO UPDATE SET mirror_url='', status='live'`)
+                        .bind(m.id, m.versionCode, JSON.stringify(m), parsed.sha256, parsed.size, key, now),
                     env.DB.prepare('UPDATE workshop_stable_state SET sequence=sequence+1, issued_at=? WHERE id=1').bind(now),
                 ]);
-                return json({ ok: true, id: m.id, versionCode: m.versionCode, sha256: parsed.sha256, size: parsed.size, mirrorUrl: mirror }, 201, NO_STORE);
+                await appendAuditLog(env, {
+                    actorRole: role,
+                    action: 'stage_workshop_stable_package_put',
+                    channel: 'stable',
+                    releaseId: m.id,
+                    versionName: m.versionName || '',
+                    versionCode: m.versionCode,
+                    apkSha256: parsed.sha256,
+                    detail: { size: parsed.size, access: m.access },
+                });
+                return json({ ok: true, id: m.id, versionCode: m.versionCode, sha256: parsed.sha256, size: parsed.size }, 201, NO_STORE);
             } catch (e) {
                 return fail(e?.message || 'invalid_artifact');
             }
@@ -204,6 +214,9 @@ export async function routeStageWorkshopStable(req, env) {
                 .all()).results || [];
             if (!rows.length) return fail('stage_set_empty', 409);
             for (const row of rows) {
+                let manifest;
+                try { manifest = JSON.parse(row.manifest_json); } catch { return fail('package_integrity:' + row.id, 409); }
+                if (manifest.access !== 'pro') return fail('pro_access_required:' + row.id, 409);
                 const bytes = await readR2PackageBytes(env, row);
                 if (!bytes) return fail('package_integrity:' + row.id, 409);
                 if (row.base64) {
@@ -214,7 +227,80 @@ export async function routeStageWorkshopStable(req, env) {
             }
             const now = Date.now();
             await env.DB.prepare('UPDATE workshop_stable_state SET enabled=1, sequence=sequence+1, issued_at=? WHERE id=1').bind(now).run();
-            return json({ ok: true, stageCount: rows.length, sequenceUpdatedAt: now }, 200, NO_STORE);
+            await appendAuditLog(env, {
+                actorRole: role,
+                action: 'stage_workshop_stable_activate',
+                channel: 'stable',
+                releaseId: 'stage-workshop-stable',
+                detail: { stageCount: rows.length, issuedAt: now },
+            });
+            return json({ ok: true, enabled: true, stageCount: rows.length, sequenceUpdatedAt: now }, 200, NO_STORE);
+        }
+
+        if (p === A + '/deactivate' && req.method === 'POST') {
+            let body;
+            try { body = await limitedJson(req, 2048); } catch { return fail('invalid_json'); }
+            if (body?.confirm !== true) return fail('confirmation_required');
+            const reason = String(body.reason || '').trim().slice(0, 200);
+            const prev = await env.DB.prepare('SELECT enabled, sequence FROM workshop_stable_state WHERE id=1').first();
+            const now = Date.now();
+            await env.DB.prepare('UPDATE workshop_stable_state SET enabled=0, sequence=sequence+1, issued_at=? WHERE id=1').bind(now).run();
+            await appendAuditLog(env, {
+                actorRole: role,
+                action: 'stage_workshop_stable_deactivate',
+                channel: 'stable',
+                releaseId: 'stage-workshop-stable',
+                detail: { previousEnabled: prev?.enabled === 1, reason, issuedAt: now },
+            });
+            return json({ ok: true, enabled: false, sequenceUpdatedAt: now }, 200, NO_STORE);
+        }
+
+        if (p === A + '/retire' && req.method === 'POST') {
+            let body;
+            try { body = await limitedJson(req, 2048); } catch { return fail('invalid_json'); }
+            if (body?.confirm !== true) return fail('confirmation_required');
+            const targetAccess = body.access === 'free' ? 'free' : '';
+            const targetId = String(body.id || '').trim();
+            const targetVersion = body.versionCode == null ? null : Number(body.versionCode);
+            if (!targetAccess && (!ID.test(targetId) || !Number.isSafeInteger(targetVersion) || targetVersion < 1)) {
+                return fail('invalid_retire_target');
+            }
+            const state = await env.DB.prepare('SELECT enabled FROM workshop_stable_state WHERE id=1').first();
+            const liveRows = (await env.DB.prepare("SELECT id, version_code, manifest_json FROM workshop_stable_packages WHERE status='live'").all()).results || [];
+            const matched = liveRows.filter(row => {
+                if (targetAccess === 'free') {
+                    try { return JSON.parse(row.manifest_json).access !== 'pro'; } catch { return true; }
+                }
+                return row.id === targetId && row.version_code === targetVersion;
+            });
+            if (!matched.length) {
+                return json({ ok: true, retiredCount: 0, retired: [], sequenceUpdatedAt: Date.now() }, 200, NO_STORE);
+            }
+            const remainingLiveCount = liveRows.length - matched.length;
+            if (state?.enabled === 1 && remainingLiveCount === 0 && body.forceDeactivate !== true) {
+                return fail('empty_catalog_while_active', 409);
+            }
+            const now = Date.now();
+            const stmts = matched.map(row =>
+                env.DB.prepare("UPDATE workshop_stable_packages SET status='retired', mirror_url='' WHERE id=? AND version_code=?")
+                    .bind(row.id, row.version_code),
+            );
+            if (remainingLiveCount === 0 && body.forceDeactivate === true) {
+                stmts.push(env.DB.prepare('UPDATE workshop_stable_state SET enabled=0, sequence=sequence+1, issued_at=? WHERE id=1').bind(now));
+            } else {
+                stmts.push(env.DB.prepare('UPDATE workshop_stable_state SET sequence=sequence+1, issued_at=? WHERE id=1').bind(now));
+            }
+            await env.DB.batch(stmts);
+            const retired = matched.map(r => ({ id: r.id, versionCode: r.version_code }));
+            await appendAuditLog(env, {
+                actorRole: role,
+                action: 'stage_workshop_stable_retire',
+                channel: 'stable',
+                releaseId: targetId || 'free-legacy',
+                versionCode: targetVersion || 0,
+                detail: { retired, remainingLiveCount, forceDeactivate: body.forceDeactivate === true },
+            });
+            return json({ ok: true, retiredCount: retired.length, retired, remainingLiveCount, sequenceUpdatedAt: now }, 200, NO_STORE);
         }
 
         return fail('not_found', 404);
@@ -268,7 +354,7 @@ export async function routeStageWorkshopStable(req, env) {
                 return fail('catalogue_integrity', 503);
             }
             const manifest = JSON.parse(r.manifest_json);
-            if (!['free', 'pro'].includes(manifest.access) || manifest.id !== r.id || manifest.versionCode !== r.version_code) {
+            if (manifest.access !== 'pro' || manifest.id !== r.id || manifest.versionCode !== r.version_code) {
                 return fail('catalogue_integrity', 503);
             }
             let preview;
@@ -278,9 +364,7 @@ export async function routeStageWorkshopStable(req, env) {
                 if (toB64(pb) !== r.base64 || await sha(pb) !== r.preview_sha) return fail('preview_integrity', 503);
                 preview = { mime: 'image/webp', width: 320, height: 200, sha256: r.preview_sha, base64: r.base64 };
             }
-            const downloadUrl = (manifest.access === 'free' && r.mirror_url && CNB_MIRROR_URL.test(r.mirror_url))
-                ? r.mirror_url
-                : `${url.origin}${P}/packages/${encodeURIComponent(r.id)}/${r.version_code}`;
+            const downloadUrl = `${url.origin}${P}/packages/${encodeURIComponent(r.id)}/${r.version_code}`;
             entries.push({ manifest, downloadUrl, size: r.size_bytes, sha256: r.sha256, ...(preview ? { preview } : {}) });
         }
 
@@ -316,18 +400,17 @@ export async function routeStageWorkshopStable(req, env) {
         if (!row || row.object_key !== stableObjectKey(id, v, row.sha256)) return fail('not_found', 404);
         let manifest;
         try { manifest = JSON.parse(row.manifest_json); } catch { return fail('artifact_integrity', 503); }
-        if (manifest.access === 'pro') {
-            const rawToken = req.headers.get('Authorization')?.replace(/^Bearer /i, '').trim() || '';
-            const ticket = await verified(rawToken, env.WORKSHOP_STABLE_TICKET_SECRET);
-            if (ticket?.kind !== 'workshop-stable-stage-download' || ticket.id !== id || ticket.v !== v || ticket.sha256 !== row.sha256) {
-                return fail('pro_grant_required', 403);
-            }
+        if (manifest.access !== 'pro') return fail('pro_grant_required', 403);
+        const rawToken = req.headers.get('Authorization')?.replace(/^Bearer /i, '').trim() || '';
+        const ticket = await verified(rawToken, env.WORKSHOP_STABLE_TICKET_SECRET);
+        if (ticket?.kind !== 'workshop-stable-stage-download' || ticket.id !== id || ticket.v !== v || ticket.sha256 !== row.sha256) {
+            return fail('pro_grant_required', 403);
         }
         const bytes = await readR2PackageBytes(env, row);
         if (!bytes) return fail('artifact_integrity', 503);
         return new Response(bytes, {
             headers: {
-                ...(manifest.access === 'free' ? PUBLIC_CACHE : NO_STORE),
+                ...NO_STORE,
                 'Content-Type': 'application/zip',
                 'Content-Length': String(row.size_bytes),
                 'X-Artifact-SHA256': row.sha256,

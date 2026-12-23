@@ -77,7 +77,7 @@ internal data class WorkshopUiRecord(
                 else->when(rear?.optString("mode")){"lsp"->"LSP 模式未接入";"theme"->"主题包未连接或不支持";else->"背屏模式未接入"}
             }
             "revoked"->"已撤回"
-            "not_entitled"->"需要有效权益"
+            "not_entitled"->"需要听屿 Pro"
             "not_installed"->"未安装"
             "catalog_required","catalog_expired"->"目录待刷新"
             "catalog_not_configured"->"目录尚未开放"

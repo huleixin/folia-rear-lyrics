@@ -17,6 +17,7 @@ import {
   probeReleaseNodes,
   probeAllActiveNodes,
   publishApprovedRelease,
+  withdrawPublishedRelease,
   mutateChannelPolicy,
   recordExternalNodeSync,
   listAuditLogs,
@@ -374,6 +375,11 @@ async function route(req, env, trace, ctx) {
       // Browser claims about package/signature are not trusted APK verification.
       if (!req.headers.has('Authorization')) return json({error:'local_apk_verification_required'},409);
       return publishApprovedRelease(req, env, relPublishMatch[1], role);
+    }
+    const relWithdrawMatch = /^\/api\/admin\/releases\/([a-zA-Z0-9._-]{1,96})\/withdraw$/.exec(p);
+    if (relWithdrawMatch && req.method === 'POST') {
+      if (!req.headers.has('Authorization')) return json({error:'local_apk_verification_required'},409);
+      return withdrawPublishedRelease(req, env, relWithdrawMatch[1], role);
     }
     if (p === '/api/admin/nodes/probe' && req.method === 'POST') return probeReleaseNodes(req, env, role);
     const policyMutMatch = /^\/api\/admin\/policy\/([a-z0-9_-]{1,32})\/(pause|unlock|adjust|renew)$/.exec(p);
