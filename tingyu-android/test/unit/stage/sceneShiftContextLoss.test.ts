@@ -3,7 +3,7 @@ import {expect,it,vi} from 'vitest';
 import {createSceneShiftAdapter} from '@/components/visualizer/workshop/SceneShiftRenderer.mjs';
 it('never emits a Scene Shift render receipt when the Canvas2D graphics context is lost',()=>{
     const context={isContextLost:()=>true};
-    const stub=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    const stub=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation((()=>context) as unknown as typeof HTMLCanvasElement.prototype.getContext);
     try{
         const canvas=document.createElement('canvas');
         const adapter=createSceneShiftAdapter(canvas);
