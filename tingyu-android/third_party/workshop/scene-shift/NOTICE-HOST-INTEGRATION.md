@@ -21,3 +21,5 @@ Not yet verified: integrated APK, Compose color controls, actual app StageRuntim
 ## Front composition compatibility (post-597 candidate)
 
 The app-owned front Scene Shift renderer uses standard synchronized Canvas2D compositing while retaining alpha and original drawing, timing, settings and transitions. The transparent surface is layered under native/DOM controls and hidden during route handoff; the optional desynchronized hint is incompatible with this composition pattern. Rear and fixed rear rendering retain their existing request. No change to downloaded data-only resource bytes or archived original source. The source-level change is included in the corresponding-source bundle. Physical device acceptance remains pending.
+
+The front host presentation lifecycle also draws one actual first/new readiness frame through a cancellable Web task, independently of an occasional lost animation-frame callback. The ordinary graphics cadence, native/DOM presentation acknowledgment, renderer timeline and rear host are unchanged.

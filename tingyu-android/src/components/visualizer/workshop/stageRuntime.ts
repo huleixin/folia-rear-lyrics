@@ -29,8 +29,9 @@ export class StageRuntime {
     isPaused=()=>this.previous?.paused??true;
     getPower=()=>this.previous?.audio.power??null;
     getBands=()=>this.previous?.audio.bands??null;
-    update(context:StageContext){
+    update(context:StageContext,rearmPending=false){
         if(this.disposed||this.failed)return;
+        if(rearmPending)this.cancelPending();
         if(this.context.track.instance!==context.track.instance)this.previous=undefined;
         this.context=context;
         this.driver.onChange?.(context);
@@ -42,7 +43,7 @@ export class StageRuntime {
         this.driver.onResize?.(size);
         this.invalidate();
     }
-    reconcile(){if(this.driver.enabled())this.invalidate();else this.cancelPending();}
+    reconcile(rearmPending=false){if(this.driver.enabled()){if(rearmPending)this.cancelPending();this.invalidate();}else this.cancelPending();}
     invalidate(){
         if(this.disposed||this.failed||this.pending!==null||!this.driver.enabled()||this.size.width<=0||this.size.height<=0)return;
         this.pending=this.driver.schedule(this.tick);

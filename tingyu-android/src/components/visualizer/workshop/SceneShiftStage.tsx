@@ -9,6 +9,7 @@ import {resolveRearWorkshopContentForViewport} from './rearWorkshopLayout';
 import {makeStageContext,projectLyrics,NO_AUDIO,type SceneShiftRuntimeDescriptor} from './stageContext';
 import {StageRuntime,type StageSize} from './stageRuntime';
 import {createSceneShiftAdapter} from './SceneShiftRenderer.mjs';
+import {createSceneShiftPresentationTask} from './sceneShiftPresentationTask';
 import {diagnosticEvent} from '../../../services/diagnostics/diagnosticLog';
 
 export interface SceneShiftProps extends Omit<WorkshopGeometryProps,'descriptor'> {descriptor:SceneShiftRuntimeDescriptor}
@@ -30,6 +31,7 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
     const container=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),placeholder=useRef<HTMLDivElement>(null);
     const runtime=useRef<StageRuntime|null>(null),latest=useRef(props),resizeCurrent=useRef<(()=>void)|null>(null),painterRef=useRef<ReturnType<typeof createSceneShiftAdapter>|null>(null),ready=useRef<unknown>(null);
     latest.current=props;
+    const presentationFence=useRef({notify:props.onSurfaceReady,request:props.surfaceRequest});
     const lyrics=useMemo(()=>projectLyrics(props.lines),[props.lines]);
     const theme=props.theme;
     const context=useMemo(()=>makeStageContext({
@@ -54,20 +56,21 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
         catch(error){diagnosticEvent('ui','error','workshop-scene-shift-failed',{id:props.descriptor.id,version:props.descriptor.versionCode,target:props.descriptor.target,phase:'init',...frameHost(props,host),errorType:failureCode(error)});latest.current.onSurfaceError?.();return;}
         const reduced=typeof window.matchMedia==='function'?window.matchMedia('(prefers-reduced-motion: reduce)'):null;
         let firstPaint=false,contextLost=false;
-        let initialFrame:number|null=null;
+        const presentationTask=props.descriptor.target==='front'&&!latest.current.frameDriver?createSceneShiftPresentationTask():null;
+        presentationFence.current={notify:props.onSurfaceReady,request:props.surfaceRequest};
         const driver=new StageRuntime(currentContext.current,{
             enabled,continuous:()=>false,
             schedule:latest.current.frameDriver?.schedule??(callback=>{
-                // The entrance waits on this frame. The graphics queue can still
-                // be suspended while handing off from the native minimal player.
-                if(props.descriptor.target==='rear'||firstPaint)return requestVisualizerAnimationFrame(callback);
-                initialFrame=window.requestAnimationFrame(time=>{initialFrame=null;callback(time);});
-                return initialFrame;
+                // First/new readiness paint must not depend on a possibly
+                // discarded RAF. Draw one actual task; ongoing animation still
+                // uses the graphics queue and its regular frame-rate budget.
+                const notify=latest.current.onSurfaceReady;
+                if(presentationTask&&(!firstPaint||notify&&ready.current!==notify))
+                    return presentationTask.schedule(callback);
+                return requestVisualizerAnimationFrame(callback);
             }),
             cancel:latest.current.frameDriver?.cancel??(handle=>{
-                if(initialFrame!==handle){cancelVisualizerAnimationFrame(handle);return;}
-                window.cancelAnimationFrame(handle);
-                initialFrame=null;
+                if(!presentationTask?.cancel(handle))cancelVisualizerAnimationFrame(handle);
             }),
             sample(){const p=latest.current;return {time:p.currentTime.get(),paused:p.paused===true,audio:NO_AUDIO};},
             onFrame(c,f,s){
@@ -117,7 +120,7 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
                 }
             },
             onFailure(error){const p=latest.current;diagnosticEvent('ui','error','workshop-scene-shift-failed',{id:p.descriptor.id,version:p.descriptor.versionCode,target:p.descriptor.target,phase:'render',width:surface.width,height:surface.height,...frameHost(p,host),errorType:failureCode(error)});p.onSurfaceError?.();},
-            onDispose(){cancelReady?.();painter.dispose();painterRef.current=null;},
+            onDispose(){cancelReady?.();presentationTask?.dispose();painter.dispose();painterRef.current=null;},
         });
         runtime.current=driver;ready.current=null;
         const release=props.currentTime.on('change',invalidate);
@@ -158,7 +161,13 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
         img.onerror=()=>{/* procedural original fallback remains */};img.src=uri.href;
         return()=>{disposed=true;img.onload=null;img.onerror=null;painter.setHostCover(null);};
     },[props.coverUrl,props.trackInstance,props.descriptor.id,props.descriptor.versionCode,props.enabled]);
-    useLayoutEffect(()=>{runtime.current?.update(context);runtime.current?.reconcile();},[context,props.enabled,props.paused,props.descriptor,props.surfaceRequest,props.onSurfaceReady,wordColors]);
+    useLayoutEffect(()=>{
+        const previous=presentationFence.current;
+        const rearm=props.descriptor.target==='front'&&!props.frameDriver&&
+            (previous.notify!==props.onSurfaceReady||previous.request!==props.surfaceRequest);
+        presentationFence.current={notify:props.onSurfaceReady,request:props.surfaceRequest};
+        runtime.current?.update(context,rearm);runtime.current?.reconcile();
+    },[context,props.enabled,props.paused,props.descriptor,props.surfaceRequest,props.onSurfaceReady,wordColors]);
     useEffect(()=>{resizeCurrent.current?.();runtime.current?.reconcile();},[props.rearSafeArea]);
     return <div ref={container} style={{position:'absolute',inset:0,overflow:'hidden',pointerEvents:'none',opacity:props.visualizerOpacity??1}}><canvas ref={canvas} data-workshop-stage={props.descriptor.id} data-workshop-version={props.descriptor.versionCode} role="img" aria-label="换景歌词舞台" style={{position:'absolute',width:'100%',height:'100%',pointerEvents:'none'}}/><div ref={placeholder} data-workshop-placeholder style={{display:'none',position:'absolute',inset:0,pointerEvents:'none',placeContent:'center',textAlign:'center',padding:'12%',gap:8,color:theme.primaryColor,textShadow:'0 1px 5px rgba(0,0,0,.65)',fontFamily:resolveThemeFontStack(theme)}}><div style={{fontSize:'clamp(18px,5vw,36px)',fontWeight:600,overflowWrap:'anywhere'}}/><div style={{fontSize:'clamp(13px,3vw,20px)',opacity:.8,overflowWrap:'anywhere'}}/><div style={{fontSize:'clamp(11px,2.5vw,16px)',opacity:.65}}/></div></div>;
 });
