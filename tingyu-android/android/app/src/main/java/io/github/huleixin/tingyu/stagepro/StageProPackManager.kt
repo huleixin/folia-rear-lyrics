@@ -35,12 +35,14 @@ class StageProPackManager internal constructor(
         rawMirrorEnabled = true, // Existing reviewed CNB raw mirror; identical signed resource bytes, no public workshop packages.
     ),
     private val policy: StageProPackPolicy = StageProPackPolicy.forChannel(BuildConfig.VERSION_CODE, "stable"),
+    storageChannel: String = "private_beta",
     private val entitled: () -> Boolean = { ProAuthManager.stageProEntitled() },
 ) {
     private val app = context.applicationContext
-    private val dataDir = File(app.noBackupFilesDir, "stage-pro")
+    private val isStableStorage = storageChannel == "stable"
+    private val dataDir = File(app.noBackupFilesDir, if (isStableStorage) "stage-pro-stable" else "stage-pro")
     private val installed = File(dataDir, "installed.json")
-    private val floor = app.getSharedPreferences("stage-pro-pack-version", Context.MODE_PRIVATE)
+    private val floor = app.getSharedPreferences(if (isStableStorage) "stage-pro-pack-version-stable" else "stage-pro-pack-version", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val mutableState = MutableStateFlow(PackState())
@@ -287,6 +289,7 @@ class StageProPackManager internal constructor(
                         rawMirrorEnabled = true,
                     ),
                     policy = StageProPackPolicy.forChannel(BuildConfig.VERSION_CODE, channel),
+                    storageChannel = channel,
                 ).also {
                     instance = it
                     instanceChannel = channel

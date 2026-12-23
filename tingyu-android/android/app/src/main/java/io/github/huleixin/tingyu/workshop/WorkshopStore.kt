@@ -33,8 +33,8 @@ internal object AndroidWorkshopBase64:WorkshopBase64{
         return try{Base64.decode(value,Base64.NO_WRAP).also{demand(encode(it)==value,"base64")}}catch(e:WorkshopException){throw e}catch(_:Exception){throw WorkshopException("base64")}
     }
 }
-internal class WorkshopDisk(context:Context):WorkshopPersistence {
-    private val dir=File(context.applicationContext.noBackupFilesDir,"stage-workshop-v1")
+internal class WorkshopDisk(context:Context, dirName:String = "stage-workshop-v1"):WorkshopPersistence {
+    private val dir=File(context.applicationContext.noBackupFilesDir,dirName)
     private val file=File(dir,"ledger.json")
     private val pending=File(dir,"ledger.tmp")
     override fun read():ByteArray?=if(file.isFile)file.inputStream().use{it.bounded(16*1024*1024)}else null
@@ -140,7 +140,20 @@ internal class WorkshopStore internal constructor(
     }
     companion object{
         @Volatile private var instance:WorkshopStore?=null
-        fun get(context:Context):WorkshopStore=instance?:synchronized(this){instance?:WorkshopOnlineBootstrap.create(context.applicationContext).also{instance=it}}
+        @Volatile private var instanceChannel:String?=null
+        fun get(context:Context):WorkshopStore {
+            val channel=WorkshopOnlineBootstrap.activeChannel(context)
+            val existing=instance
+            if(existing!=null&&instanceChannel==channel)return existing
+            return synchronized(this){
+                val again=instance
+                if(again!=null&&instanceChannel==channel)again
+                else {
+                    again?.close()
+                    WorkshopOnlineBootstrap.create(context.applicationContext).also{instance=it;instanceChannel=channel}
+                }
+            }
+        }
         /** App-owned RearLyricsWebClient only. Not a public/shared provider or transferable capability.
          * Access is dynamically restricted to Shizuku mode and current verified selection. Async init
          * fails closed (null) until registry has published a validated cache; no per-request disk work. */

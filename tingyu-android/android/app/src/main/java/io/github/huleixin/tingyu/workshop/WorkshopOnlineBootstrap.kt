@@ -23,19 +23,25 @@ internal object WorkshopOnlineBootstrap {
     internal const val STABLE_SIGNING_PUBLIC_KEY_SPKI="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsikkNvM5qUK8Ef0Ynvme0PE12rd7LKj8FECXkZCa7GFimFb4VDa/C9PtLZIQHkZBzse6Az1mp/LsXA+1Q4JYCQ=="
     private class SourceAccess(val transport:WorkshopHttpsTransport,val proof:()->WorkshopBetaProof,val verify:(String)->WorkshopBetaProof)
     @Volatile private var sourceAccess:SourceAccess?=null
+    internal fun activeChannel(context:Context):String {
+        val app=context.applicationContext
+        val updates=UpdateStateStore(app)
+        val useBeta=updates.getPreferredChannel("stable") in setOf("private_beta","testing")&&
+            io.github.huleixin.tingyu.update.BetaAuthStore(app).loadAuthorization()?.isCurrentlyValid()==true
+        return if(useBeta)"private_beta" else "stable"
+    }
     fun create(context:Context):WorkshopStore {
         if(BuildConfig.DEBUG||context.packageName!=UpdateTrustAnchors.APP_ID)return WorkshopStore(context,null,null)
         val app=context.applicationContext
         val updates=UpdateStateStore(app)
         val beta=BetaAuthManager(app)
-        val useBetaChannel=updates.getPreferredChannel("stable") in setOf("private_beta","testing")&&
-            io.github.huleixin.tingyu.update.BetaAuthStore(app).loadAuthorization()?.isCurrentlyValid()==true
+        val useBetaChannel=activeChannel(app)=="private_beta"
         val hostVersion=if(BuildConfig.DEBUG&&context.packageName=="io.github.huleixin.tingyu.motiontest")BuildConfig.VERSION_CODE/100 else BuildConfig.VERSION_CODE
         if(!useBetaChannel) {
             return try {
                 val transport=WorkshopStableTransport(app,STABLE_HOSTS)
                 val policy=WorkshopPolicy(hostVersion,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
-                WorkshopStore(app,policy,transport)
+                WorkshopStore(app,policy,transport,WorkshopDisk(app,"stage-workshop-stable-v1"))
             }catch(_:Exception){WorkshopStore(app,null,null)}
         }
         if(VERIFIED_HOST.isBlank()||VERIFIED_SIGNING_PUBLIC_KEY_SPKI.isBlank())return WorkshopStore(context,null,null)

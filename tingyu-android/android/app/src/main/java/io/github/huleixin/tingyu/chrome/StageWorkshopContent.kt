@@ -456,15 +456,16 @@ private fun WorkshopPreviewImage(preview:JSONObject?,theme:TyPanelTheme,name:Str
     }
 }
 
-private fun workshopError(code: String): String = when(code) {
-    "catalog_io", "download_io", "download_authorization_unavailable" -> "网络或服务暂时不可用，请重试"
-    "busy" -> "已有下载任务正在进行，请稍后重试"
-    "not_configured" -> "舞台下载服务尚未开放"
-    "expired", "catalog_expired" -> "目录已过期，请刷新"
-    "permission", "entitlement", "pro_required", "not_entitled" -> "当前授权暂不支持使用此舞台"
-    "storage", "storage_limit" -> "无法保存舞台，请检查本机空间"
-    "canceled" -> "已取消"
-    "incompatible" -> "此舞台与当前版本或屏幕不兼容"
-    "revoked" -> "此舞台已撤回，无法继续使用"
+private fun workshopError(code: String): String = when {
+    code == "catalog_io" || code == "download_io" || code == "download_authorization_unavailable" || code.startsWith("network_") || code.startsWith("http_") -> "网络或服务暂时不可用，请重试"
+    code == "busy" -> "已有下载任务正在进行，请稍后重试"
+    code == "not_configured" -> "舞台下载服务尚未开放"
+    code == "expired" || code == "catalog_expired" -> "目录已过期，请刷新"
+    code == "permission" || code == "entitlement" || code == "pro_required" || code == "not_entitled" -> "当前授权暂不支持使用此舞台"
+    code == "storage" || code == "storage_limit" -> "无法保存舞台，请检查本机空间"
+    code == "storage_integrity" -> "本地舞台缓存校验异常，请刷新重试"
+    code == "canceled" -> "已取消"
+    code == "incompatible" -> "此舞台与当前版本或屏幕不兼容"
+    code == "revoked" -> "此舞台已撤回，无法继续使用"
     else -> "舞台校验或操作未通过，请刷新后重试"
 }

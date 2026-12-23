@@ -124,4 +124,30 @@ class WorkshopStableTransportTest {
             assertEquals("channel", e.code)
         }
     }
+
+    @Test
+    fun channelIsolatedStoragePreventsPrivateBetaCacheFromPoisoningStable() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val betaDir = java.io.File(context.noBackupFilesDir, "stage-workshop-v1").apply { mkdirs() }
+        val betaLedger = java.io.File(betaDir, "ledger.json")
+        betaLedger.writeText("""{"schema":1,"catalogs":{"deadbeef":"invalid_beta_payload"},"current":"deadbeef","revoked":[],"floors":[],"packs":[],"selections":{}}""")
+        val stableDisk = WorkshopDisk(context, "stage-workshop-stable-v1")
+        assertEquals(null, stableDisk.read())
+
+        val betaPackDir = java.io.File(context.noBackupFilesDir, "stage-pro").apply { mkdirs() }
+        java.io.File(betaPackDir, "installed.json").writeText("""{"manifest":"invalid_beta","rules":""}""")
+        context.getSharedPreferences("stage-pro-pack-version", Context.MODE_PRIVATE).edit().putInt("revision", 99).commit()
+        val stablePackMgr = io.github.huleixin.tingyu.stagepro.StageProPackManager(
+            context,
+            io.github.huleixin.tingyu.stagepro.StageProPackTransport("https://cnb.cool/tingyu-2026/releases/-/git/raw/main/stage-pro/stable/v1"),
+            io.github.huleixin.tingyu.stagepro.StageProPackPolicy.forChannel(595, "stable"),
+            storageChannel = "stable",
+            entitled = { true },
+        )
+        stablePackMgr.loadLocal()
+        val deadline = System.currentTimeMillis() + 3000L
+        while (stablePackMgr.state.value.phase == "idle" && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(null, stablePackMgr.state.value.errorCode)
+        assertEquals(true, betaLedger.isFile)
+    }
 }
