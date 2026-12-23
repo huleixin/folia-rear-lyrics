@@ -6,6 +6,6 @@ export interface SceneShiftInput {
     locale:string;wordColorOf:((text:string)=>string)|null;wordColorsKey:string;
     settings:Readonly<object>;time:number;still:boolean;staticLineIndex:number;
 }
-export function createSceneShiftAdapter(canvas:HTMLCanvasElement,onInvalidate?:()=>void):{
+export function createSceneShiftAdapter(canvas:HTMLCanvasElement,onInvalidate?:()=>void,host?:{composited?:boolean}):{
     render(input:SceneShiftInput):{phase:'no-lyrics'|'prelude'|'interlude'|'lyrics';transparent:boolean;firstLyricTime:number|null;sections:number}|null; setHostCover(image:HTMLImageElement|null):void;clearFonts():void;dispose():void;
 };

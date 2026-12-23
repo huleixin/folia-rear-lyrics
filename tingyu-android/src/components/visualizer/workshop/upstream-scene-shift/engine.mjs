@@ -249,7 +249,9 @@ class SceneEngine {
     constructor(canvas, hooks = {}) {
         this.canvas = canvas;
         this.hooks = hooks;
-        this.ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
+        // The app's composited front surface has native/DOM overlays and may be hidden during handoff.
+        // A low-latency desynchronized canvas can bypass that composition and expose a cleared buffer.
+        this.ctx = canvas.getContext('2d', { alpha: true, desynchronized: hooks.composited !== true });
         if (!this.ctx) throw new Error('2d-context-unavailable');
         this.W = 0; this.H = 0; this.dpr = 1;
         this.lines = []; this.duration = 0; this.plan = null;

@@ -4,8 +4,8 @@ import {createSceneEngine, staticTimeFor} from './upstream-scene-shift/engine.mj
 import {optionsOf} from './upstream-scene-shift/settings.mjs';
 import {translate,normalizeLocale} from './upstream-scene-shift/i18n.mjs';
 
-export function createSceneShiftAdapter(canvas, onInvalidate=()=>{}) {
-    const engine=createSceneEngine(canvas,{onNeedPaint:onInvalidate});
+export function createSceneShiftAdapter(canvas, onInvalidate=()=>{}, host={}) {
+    const engine=createSceneEngine(canvas,{onNeedPaint:onInvalidate,composited:host.composited===true});
     if(!engine.ctx)throw new Error("scene-shift-canvas-context");
     // A lost Canvas2D context silently ignores draws. Do not certify a blank buffer as rendered.
     const requireLiveContext=()=>{if(engine.ctx.isContextLost?.()){const error=new Error('scene-shift-context-lost');error.name='CanvasContextLost';throw error;}};

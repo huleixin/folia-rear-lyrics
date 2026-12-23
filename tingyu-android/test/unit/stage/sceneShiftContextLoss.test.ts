@@ -12,3 +12,14 @@ it('never emits a Scene Shift render receipt when the Canvas2D graphics context 
             .toThrow('scene-shift-context-lost');
     }finally{stub.mockRestore();}
 });
+it('uses standard alpha composition only when requested by the trusted host',()=>{
+    const context={isContextLost:()=>false};
+    const stub=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation((()=>context) as unknown as typeof HTMLCanvasElement.prototype.getContext);
+    try{
+        createSceneShiftAdapter(document.createElement('canvas'),()=>{},{composited:true});
+        expect(stub.mock.calls[0]).toEqual(['2d',{alpha:true,desynchronized:false}]);
+        stub.mockClear();
+        createSceneShiftAdapter(document.createElement('canvas'));
+        expect(stub.mock.calls[0]).toEqual(['2d',{alpha:true,desynchronized:true}]);
+    }finally{stub.mockRestore();}
+});

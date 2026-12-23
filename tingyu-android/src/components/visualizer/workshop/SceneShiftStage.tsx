@@ -50,7 +50,7 @@ export default React.memo(function SceneShiftStage(props:SceneShiftProps){
         let painter:ReturnType<typeof createSceneShiftAdapter>;
         const enabled=()=>latest.current.enabled&&(latest.current.frameDriver?.visible()??!document.hidden);
         const invalidate=()=>runtime.current?.invalidate();
-        try{painter=createSceneShiftAdapter(surface,invalidate);painterRef.current=painter;}
+        try{painter=createSceneShiftAdapter(surface,invalidate,{composited:props.descriptor.target==='front'});painterRef.current=painter;}
         catch(error){diagnosticEvent('ui','error','workshop-scene-shift-failed',{id:props.descriptor.id,version:props.descriptor.versionCode,target:props.descriptor.target,phase:'init',...frameHost(props,host),errorType:failureCode(error)});latest.current.onSurfaceError?.();return;}
         const reduced=typeof window.matchMedia==='function'?window.matchMedia('(prefers-reduced-motion: reduce)'):null;
         let firstPaint=false,contextLost=false;
