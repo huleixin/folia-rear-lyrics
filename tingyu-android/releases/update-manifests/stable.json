@@ -2,202 +2,22 @@
   "schemaVersion": 1,
   "appId": "io.github.huleixin.tingyu",
   "channel": "stable",
-  "policyRevision": 26,
-  "policyAction": "normal",
-  "updateEnabled": true,
-  "latestVersionName": "1.5.294",
-  "latestVersionCode": 510,
+  "policyRevision": 35,
+  "policyAction": "pause",
+  "updateEnabled": false,
+  "latestVersionName": "2.0.36",
+  "latestVersionCode": 595,
   "minSupportedVersionCode": 1,
-  "releaseId": "rel-stable-1.5.294-510",
-  "gitCommit": "d996f195",
-  "releaseNotes": "听屿手机版 1.5.294｜大歌单、歌词兼容与界面体验更新\n\n从上一正式版 1.5.291 升级。本次为可选更新，可通过首页更新提示安装，也可以稍后在「设置 → 关于与使用说明 → 检查更新」手动更新。\n\n歌单与收藏\n\n• 大歌单可以继续加载。 修复网易云音乐等部分平台的「我喜欢」和普通歌单只显示前 1000 首或首批曲目的问题。先显示眼前能浏览的歌曲，再继续补齐后面的曲目。\n\n• 加载中断可以继续。 网络中断时保留已经加载的歌曲。补齐后，歌单搜索、全部播放、随机播放和批量转存都可以覆盖完整曲目。部分歌曲的可见和可播范围取决于平台及账号权限。\n\n页面与转场\n\n• 常用页面切换更顺手。 优化推荐、搜索、资料库和设置之间的切换，减少过渡期间的重复刷新。迷你播放器的封面和文字也减少随进度条一起刷新的情况。\n\n• 资料库管理面板打开更稳。 修复打开或关闭资料库管理等面板时底栏闪现、内容跳动的问题，保留你选择的归屿或浮岛样式及原有动画。\n\n歌词与系统兼容\n\n• 旧版安卓也能正常看到歌词。 改善 Android 12 等较旧系统上的歌词舞台兼容性，修复部分舞台被背景遮挡或看不到歌词的问题。\n\n• 进入舞台就能对上当前句。 改善暂停时进入舞台、或歌词比舞台更晚加载时的同步。逐字信息缺失时按行显示完整歌词，正常的逐字歌词保留原有动效。\n\n播放与后台\n\n• 暂停时减少重复刷新。 暂停或队列空闲时，进度随拖动、歌曲加载等操作更新，减少空转。歌词舞台的预加载会避开正在进行的操作，保留原有画质和演出效果。\n\n购买入口\n\n• 兼容爱发电备用链接。 价格与购买页可以打开爱发电的新版链接和备用域名。",
-  "richNotes": {
-    "schemaVersion": 1,
-    "blocks": [
-      {
-        "type": "heading",
-        "level": 1,
-        "runs": [
-          {
-            "text": "听屿手机版 1.5.294｜大歌单、歌词兼容与界面体验更新",
-            "bold": true
-          }
-        ]
-      },
-      {
-        "type": "paragraph",
-        "runs": [
-          {
-            "text": "从上一正式版 1.5.291 升级。本次为可选更新，可通过首页更新提示安装，也可以稍后在「设置 → 关于与使用说明 → 检查更新」手动更新。"
-          }
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "歌单与收藏",
-            "bold": true,
-            "color": "accent"
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "大歌单可以继续加载。",
-              "bold": true
-            },
-            {
-              "text": " 修复网易云音乐等部分平台的「我喜欢」和普通歌单只显示前 1000 首或首批曲目的问题。先显示眼前能浏览的歌曲，再继续补齐后面的曲目。"
-            }
-          ],
-          [
-            {
-              "text": "加载中断可以继续。",
-              "bold": true
-            },
-            {
-              "text": " 网络中断时保留已经加载的歌曲。补齐后，歌单搜索、全部播放、随机播放和批量转存都可以覆盖完整曲目。部分歌曲的可见和可播范围取决于平台及账号权限。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "页面与转场",
-            "bold": true,
-            "color": "accent"
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "常用页面切换更顺手。",
-              "bold": true
-            },
-            {
-              "text": " 优化推荐、搜索、资料库和设置之间的切换，减少过渡期间的重复刷新。迷你播放器的封面和文字也减少随进度条一起刷新的情况。"
-            }
-          ],
-          [
-            {
-              "text": "资料库管理面板打开更稳。",
-              "bold": true
-            },
-            {
-              "text": " 修复打开或关闭资料库管理等面板时底栏闪现、内容跳动的问题，保留你选择的归屿或浮岛样式及原有动画。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "歌词与系统兼容",
-            "bold": true,
-            "color": "accent"
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "旧版安卓也能正常看到歌词。",
-              "bold": true
-            },
-            {
-              "text": " 改善 Android 12 等较旧系统上的歌词舞台兼容性，修复部分舞台被背景遮挡或看不到歌词的问题。"
-            }
-          ],
-          [
-            {
-              "text": "进入舞台就能对上当前句。",
-              "bold": true
-            },
-            {
-              "text": " 改善暂停时进入舞台、或歌词比舞台更晚加载时的同步。逐字信息缺失时按行显示完整歌词，正常的逐字歌词保留原有动效。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "播放与后台",
-            "bold": true,
-            "color": "accent"
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "暂停时减少重复刷新。",
-              "bold": true
-            },
-            {
-              "text": " 暂停或队列空闲时，进度随拖动、歌曲加载等操作更新，减少空转。歌词舞台的预加载会避开正在进行的操作，保留原有画质和演出效果。"
-            }
-          ]
-        ]
-      },
-      {
-        "type": "heading",
-        "level": 2,
-        "runs": [
-          {
-            "text": "购买入口",
-            "bold": true,
-            "color": "accent"
-          }
-        ]
-      },
-      {
-        "type": "list",
-        "ordered": false,
-        "items": [
-          [
-            {
-              "text": "兼容爱发电备用链接。",
-              "bold": true
-            },
-            {
-              "text": " 价格与购买页可以打开爱发电的新版链接和备用域名。"
-            }
-          ]
-        ]
-      }
-    ]
-  },
-  "publishedAt": "2026-12-08T03:32:50.172Z",
-  "publishedAtEpochMs": 1796700770172,
-  "policyExpiresAt": "2027-01-07T03:32:50.172Z",
-  "policyExpiresAtEpochMs": 1799292770172,
+  "releaseId": "rel-stable-2.0.36-595",
+  "gitCommit": "cba178deeff8da4d5ee27128119a3691ac887411",
+  "releaseNotes": "听屿 2.0.36 正式版更新\n\n本次相对 2.0.8 为可选更新，直接覆盖安装即可，保留原有歌单、设置、离线资源与已购权益。\n\n重点更新\n\n• 听屿 Pro 统一会员体系：高级音效、Hi-Fi 输出、背屏画质、舞台导演与舞台工坊统一归入听屿 Pro，提供年卡（¥19.90，赠 10 次 AI）与永久卡（¥24.90，赠 30 次 AI）；AI 通用次数保留独立补充入口。原有全功能组合永久卡自动承接听屿 Pro 永久权益，历史单项权益、订单、卡密及有效期继续有效。\n\n• 正式开放「舞台工坊」：可在「设置 → 歌词与舞台 → 舞台工坊」及舞台面板预览并按需下载「换景」「像素旅途」「月落星阶」「甜甜歌词」等舞台样式与配套字体。下载后支持离线加载，目录刷新或网络异常时安全保留已有舞台。\n\n• 正式开放「舞台导演（Stage Pro）」：按需下载规则包后即可开启智能舞台（均衡 / 氛围优先 / 节奏优先），正屏与背屏可分别管理随机池、进阶参数与预设，部分舞台支持随音乐强弱与节拍律动联动，匹配过程在本地完成，不消耗 AI 次数。\n\n• 配套背屏主题包升级至 1.2.28：适配新版全部舞台与背屏展示，内含离线字体与静态资源（仅对 2.0.36 及以上客户端生效，旧版客户端继续保留原有 1.2.25 主题包）。\n\n体验与修复\n\n• 修复工坊舞台在背屏下的画面铺满与镜头区字幕避让问题；改善切换歌词舞台时的首帧加载与偶发空白，支持快速重新加载并保留原有舞台参数。\n• 修复从歌词舞台缓慢上滑进入系统多任务时的画面稳定性，以及后台自动切歌后封面与背屏未同步刷新的问题。\n• 优化多源歌词请求容错与快速切歌防串台，支持为缺少独立封面的本地歌曲补全同专辑封面（不改动原音频文件），并隔离切换登录方式时的旧扫码结果。",
+  "publishedAt": "2026-12-23T04:41:51.940Z",
+  "publishedAtEpochMs": 1798000911940,
+  "policyExpiresAt": "2027-01-22T04:41:51.940Z",
+  "policyExpiresAtEpochMs": 1800592911940,
   "offlineGraceHours": 168,
-  "apkSizeBytes": 62733533,
-  "sha256": "b17516692868c4ba3879566bfa2a4798fa30d50330e0cdb779771c98f929a183",
+  "apkSizeBytes": 59219895,
+  "sha256": "ee49b9e7a88b1d44be0bb847498a2bbee96aacd18bfe522470b8cf0c94d6bc87",
   "apkCertSha256": "a36ef2a5324b55d1b8469bd83b081f43ec9c9ce563f0e6cf67567f8ece02249d",
   "minSdk": 24,
   "supportedAbis": [
@@ -210,17 +30,17 @@
     {
       "id": "cnb-primary",
       "label": "CNB 国内高速主节点",
-      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.294/tingyu-1.5.294-release.apk",
+      "url": "https://cnb.cool/tingyu-2026/releases/-/releases/download/v2.0.36/tingyu-2.0.36-release.apk",
       "priority": 1
     },
     {
       "id": "github-backup",
       "label": "GitHub 备用节点",
-      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.294/tingyu-1.5.294-release.apk",
+      "url": "https://github.com/huleixin/folia-rear-lyrics/releases/download/v2.0.36/tingyu-2.0.36-release.apk",
       "priority": 2
     }
   ],
   "signatureAlgorithm": "ECDSA-P256-SHA256",
   "keyId": "tingyu-policy-2026-k1",
-  "signature": "MEUCIQC/As+9T6oYq3wTNMzu8N8s8nP1T/XksGJDS+AD4KjzuwIgfN2qB8rak4F3I+HvHMv8TjBcYnGEImS+yOjVo5CUvbY="
+  "signature": "MEUCICy9fED7mgrjRGancgFaZEjanalJzR8m491C3G9gRUHZAiEAo930sILDaxhJtvD3U5LG1ZNMrjg1gwciFIjwQK6YVks="
 }
