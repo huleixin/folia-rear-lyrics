@@ -74,5 +74,12 @@ public class ThemeWorkshopProjectionTest {
   assertFalse(ThemeWorkshopProjection.allowedId("ext:qa.geometry"));
   assertFalse(ThemeWorkshopProjection.allowedId("ext:folium.moonfall.v2"));
  }
+ @Test public void fidelityThemeRequiresExact130Triplet(){
+  String m=ThemeWorkshopProjection.MAML_130,h=ThemeWorkshopProjection.HTML_130,j=ThemeWorkshopProjection.JS_130;
+  assertTrue(ThemeWorkshopProjection.exactReceipt(m,h,j,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(m,h,ThemeWorkshopProjection.JS_129,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_129,h,j,2,1));
+  assertEquals(m,ThemeWorkshopProjection.nativeProfile(m,2));
+ }
 }
 

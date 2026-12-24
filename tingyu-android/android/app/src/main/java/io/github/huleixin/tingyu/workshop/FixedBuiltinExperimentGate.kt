@@ -8,7 +8,11 @@ internal object FixedBuiltinReviewed {
         return doc.optBoolean("installed")&&rear.optBoolean("configured")&&rear.optString("mode") in setOf("smart","random")
     }
     internal fun pinFor(id:String,version:Int):Pin? = pins[id]?.takeIf{it.version==version} ?: fidelityPins[id]?.takeIf{it.version==version}
-    internal val fidelityPins:Map<String,Pin> = emptyMap() // populated from the final v2 pack receipt
+    internal val fidelityPins:Map<String,Pin> = mapOf(
+        "ext:tingyu.hz52" to Pin("workshop-hz52-v2-fixed",2,"7d521685459f2034a5c834d94854dba68b02f9fde96d913afc7df288f8a43de3"),
+        "ext:tingyu.iron-time" to Pin("workshop-iron-time-v2-fixed",2,"899c68c566e4de11ca7041035b50382ccc86e3050a43c41f2f73a83e71299d19"),
+        "ext:tingyu.word-tide" to Pin("workshop-word-tide-v2-fixed",2,"7d50c220402cbfa53ff48589c3a8ea65dc08c16165397a26aa3f7b09e5b8966f"),
+        "ext:tingyu.vinyl" to Pin("workshop-vinyl-v2-fixed",2,"a24a142db83f135065fc5761e0bfed6bf79499d9b7d85c3f717283e600831ca9"))
     val pins=mapOf(
         WORKSHOP_SCENE_ID to Pin("workshop-scene-shift-fixed",3,"acae0057a4cd868e45d5370ea66c9f54f2709a790b72e522d30bcea1af61ef02"),
         WORKSHOP_PIXEL_ID to Pin("workshop-pixel-journey-fixed",3,"62853c46d1a3685f70867eb56c7c8781173992acb6934bfa097c2f5068fc465a"),

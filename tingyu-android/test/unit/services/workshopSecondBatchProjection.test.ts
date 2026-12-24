@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SECOND_BATCH_SCHEMAS } from '../../../shared/workshopSecondBatch.mjs';
+import { SECOND_BATCH_SCHEMAS, SECOND_BATCH_FIDELITY_SCHEMAS } from '../../../shared/workshopSecondBatch.mjs';
 import { isSecondBatchDescriptor, projectWorkshopActive, projectWorkshopPreview } from '@/components/visualizer/workshop/stageContext';
 import {
     FIXED_REAR_MODES, bindFixedRearReceipt, fixedRearReceipt, isFixedRearMode, isFixedRearReceipt,
@@ -155,7 +155,7 @@ describe('native-card-only fixed rear receipt',()=>{
         expect(fixedRearReceipt(config)).toBeNull();
     });
     it('retains the four original fixed native-card modes and rejects unknown ones',()=>{
-        expect(FIXED_REAR_MODES).toEqual(['workshop-scene-shift-fixed','workshop-pixel-journey-fixed','workshop-moonfall-fixed','workshop-sweet-lyrics-fixed',...fixedModes]);
+        expect(FIXED_REAR_MODES).toEqual(['workshop-scene-shift-fixed','workshop-pixel-journey-fixed','workshop-moonfall-fixed','workshop-sweet-lyrics-fixed',...fixedModes,...fixedModes.map(mode=>mode.replace('-fixed','-v2-fixed'))]);
         expect(isFixedRearMode('workshop-unknown-fixed')).toBe(false);
     });
 });
@@ -173,5 +173,18 @@ describe('random-pool front and rear availability boundary',()=>{
         data.set('builtin','configured');
         writeFrontWorkshopPool(storage,['classic'],[ids[1],ids[2]]);
         expect(readFrontWorkshopPool(storage,'builtin',['classic'],eligible)).toEqual([ids[2]]);
+    });
+});
+
+describe('versioned fidelity descriptor',()=>{
+    it.each(ids)('%s uses only exact v2 settings while preserving v1',id=>{
+        const schema=SECOND_BATCH_FIDELITY_SCHEMAS[id];
+        const a=active(id);
+        const v2={...a,manifest:{...a.manifest,versionCode:2},parameters:Object.fromEntries(schema.settings.map(s=>[s.id,s.default]))};
+        expect(projectWorkshopActive(a,'front')).not.toBeNull();
+        const result=projectWorkshopActive(v2,'front');
+        expect(result?.versionCode).toBe(2);
+        expect(projectWorkshopActive({...v2,parameters:a.parameters},'front')).toBeNull();
+        expect(projectWorkshopActive({...v2,manifest:{...v2.manifest,versionCode:3}},'front')).toBeNull();
     });
 });

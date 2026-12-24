@@ -25,9 +25,11 @@ public final class ThemeWorkshopProjection {
   if(MAML_127.equals(build)&&HTML_127.equals(html)&&JS_127.equals(renderer))return MAML_127;
   if(MAML_128.equals(build)&&HTML_128.equals(html)&&JS_128.equals(renderer))return MAML_128;
   if(MAML_129.equals(build)&&HTML_129.equals(html)&&JS_129.equals(renderer))return MAML_129;
+  if(MAML_130.equals(build)&&HTML_130.equals(html)&&JS_130.equals(renderer))return MAML_130;
   return null;
  }
- static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build))?build:null;}
+ static final String MAML_130="tingyu-theme-1.2.30-c0ef0117234e-maml", HTML_130="tingyu-theme-1.2.30-c0ef0117234e-html", JS_130="tingyu-theme-1.2.30-bc45533e1e3f-js";
+ static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
  private static JSONObject binding;
  private static long fontWindowAt; private static int fontRequests;
@@ -65,8 +67,8 @@ public final class ThemeWorkshopProjection {
   if(renew)scheduleLocked();return true;
  }
  private static boolean secondId(String id){return "ext:tingyu.hz52".equals(id)||"ext:tingyu.iron-time".equals(id)||"ext:tingyu.word-tide".equals(id)||"ext:tingyu.vinyl".equals(id);}
- public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime()));}
- public static synchronized boolean supportedVersion(Context c,String id,int version){return supportedId(c,id)&&(!secondId(id)||version==1);}
+ public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||(lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime())||lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())));}
+ public static synchronized boolean supportedVersion(Context c,String id,int version){return supportedId(c,id)&&(!secondId(id)||version==1||(version==2&&lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())));}
  static boolean allowedId(String id){
   return "ext:cloudy.huanjing".equals(id)||"ext:zilux.pixel-journey".equals(id)||"ext:folium.moonfall".equals(id)||"ext:wjk.sweet-lyrics".equals(id)||secondId(id);
  }
