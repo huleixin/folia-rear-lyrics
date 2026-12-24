@@ -21,6 +21,7 @@ internal object WorkshopInstrumentationFixture {
     private const val FOUR_PORT=48766
     private const val PREVIEW_PORT=48767
     private const val EXACT_RELEASE_BYTES_PORT=48768
+    private const val SECOND_BATCH_PORT=48769
     private const val PREFIX="/api/stage-workshop/test/"
     private fun allowed(u:String,port:Int):Boolean=try{
         val a=URI(u)
@@ -53,8 +54,8 @@ internal object WorkshopInstrumentationFixture {
             error("Too many headers")
         }
     }
-    class Session(val store:WorkshopStore,private val old:WorkshopStore?,private val field:java.lang.reflect.Field):AutoCloseable{
-        override fun close(){field.set(null,old);store.close()}
+    class Session(val store:WorkshopStore,private val old:WorkshopStore?,private val field:java.lang.reflect.Field,private val channelField:java.lang.reflect.Field?=null,private val oldChannel:Any?=null):AutoCloseable{
+        override fun close(){field.set(null,old);channelField?.set(null,oldChannel);store.close()}
     }
     /** Isolated Android instrumentation process injects dependencies via reflection solely in androidTest.
      * The production singleton factory exposes no test switch or public injection path.
@@ -65,18 +66,22 @@ internal object WorkshopInstrumentationFixture {
         val url=args.getString("workshopCatalogUrl")?:error("Pass isolated emulator endpoint")
         val bearer=args.getString("workshopTestGrant")
         val fixtureScope=args.getString("workshopFixtureScope")?:"geometry-v1"
-        check(fixtureScope in setOf("geometry-v1","sweet-v2","four-v2","four-preview-v2","four-exact-release-bytes"))
-        val port=when(fixtureScope){"four-exact-release-bytes"->EXACT_RELEASE_BYTES_PORT;"four-preview-v2"->PREVIEW_PORT;"four-v2"->FOUR_PORT;else->PORT}
+        check(fixtureScope in setOf("geometry-v1","sweet-v2","four-v2","four-preview-v2","four-exact-release-bytes","second-batch-v1"))
+        val second=fixtureScope=="second-batch-v1"
+        if(second)check(BuildConfig.DEBUG&&instrumentation.targetContext.packageName=="io.github.huleixin.tingyu.motiontest")
+        val port=when(fixtureScope){"second-batch-v1"->SECOND_BATCH_PORT;"four-exact-release-bytes"->EXACT_RELEASE_BYTES_PORT;"four-preview-v2"->PREVIEW_PORT;"four-v2"->FOUR_PORT;else->PORT}
         check(allowed(url,port)&&url== "http://$HOST:$port${PREFIX}catalog")
-        val policy=WorkshopPolicy(BuildConfig.VERSION_CODE / 100,"test",key,AndroidWorkshopBase64,{allowed(it,port)},if(fixtureScope!="geometry-v1")setOf("front","rear")else setOf("front"))
+        val policy=WorkshopPolicy(if(second)601 else BuildConfig.VERSION_CODE / 100,"test",key,AndroidWorkshopBase64,{allowed(it,port)},if(fixtureScope!="geometry-v1")setOf("front","rear")else setOf("front"))
         val transport=object:WorkshopTransport{
             override fun getCatalog(canceled:()->Boolean)=get(url,WORKSHOP_CATALOG_LIMIT,null,canceled,{},port)
             override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=
                 get(entry.url,entry.size,if(entry.manifest.access=="pro")bearer else null,canceled,progress,port)
         }
-        val root=File(instrumentation.targetContext.noBackupFilesDir,when(fixtureScope){"four-exact-release-bytes"->"isolated-workshop-four-exact-release-bytes-ledger";"four-preview-v2"->"isolated-workshop-four-preview-v2-ledger";"four-v2"->"isolated-workshop-four-v2-ledger";"sweet-v2"->"isolated-workshop-sweet-v2-ledger";else->"isolated-workshop-instrumentation-ledger"})
+        val run=if(second)(args.getString("workshopFixtureRun")?:error("Provide unique second batch QA run")).also{check(it.matches(Regex("[A-Za-z0-9_-]{1,32}")))}else ""
+        val root=File(instrumentation.targetContext.noBackupFilesDir,when(fixtureScope){"second-batch-v1"->"isolated-workshop-second-batch-v1-ledger-$run";"four-exact-release-bytes"->"isolated-workshop-four-exact-release-bytes-ledger";"four-preview-v2"->"isolated-workshop-four-preview-v2-ledger";"four-v2"->"isolated-workshop-four-v2-ledger";"sweet-v2"->"isolated-workshop-sweet-v2-ledger";else->"isolated-workshop-instrumentation-ledger"})
         check(root.isDirectory||root.mkdirs())
         val ledger=File(root,"test-ledger.json")
+        if(second)check(!ledger.exists()){"Use a fresh isolated second batch test run"}
         val persistence=object:WorkshopPersistence{
             override fun read()=if(ledger.isFile)ledger.inputStream().use{it.bounded(16*1024*1024)}else null
             override fun replace(bytes:ByteArray){
@@ -88,6 +93,12 @@ internal object WorkshopInstrumentationFixture {
         val f=WorkshopStore::class.java.getDeclaredField("instance").apply{isAccessible=true}
         val old=f.get(null) as? WorkshopStore
         f.set(null,store)
+        if(second){
+            val channelField=WorkshopStore::class.java.getDeclaredField("instanceChannel").apply{isAccessible=true}
+            val oldChannel=channelField.get(null)
+            channelField.set(null,WorkshopOnlineBootstrap.activeChannel(instrumentation.targetContext))
+            return Session(store,old,f,channelField,oldChannel)
+        }
         return Session(store,old,f)
     }
 }

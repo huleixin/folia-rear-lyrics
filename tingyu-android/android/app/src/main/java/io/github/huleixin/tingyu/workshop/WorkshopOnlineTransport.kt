@@ -17,7 +17,7 @@ internal class WorkshopBetaProof(val manifestRawJson:String,val revision:Long,va
 internal class WorkshopSourceReceipt(val releaseId:String,val apkSha256:String,val sourceSha256:String,val size:Long,val versionCode:Long,val token:String,val expiresAt:Long)
 /** Finite protected theme ABI; immutable manifest and route must agree exactly. */
 internal object ProtectedThemeVersionPolicy {
-    fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;else->null}
+    fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;else->null}
     fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))
 }
 internal class WorkshopGrantToken(val value:String,val expiresAtMs:Long)
@@ -246,8 +246,11 @@ internal class WorkshopStableTransport(
     private val client:OkHttpClient=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(30,TimeUnit.SECONDS).build(),
     private val ticketProvider:((String,WorkshopEntry,()->Boolean)->String)?=null,
+    private val previewCatalog:Boolean=false,
 ):WorkshopTransport {
-    private val prefix="/api/stage-workshop/stable/"
+    private val stablePrefix="/api/stage-workshop/stable/"
+    private val previewPrefix="/api/stage-workshop/mobile-preview-v1/"
+    private val prefix=if(previewCatalog)previewPrefix else stablePrefix
     private val cnbReleasePrefix="/tingyu-2026/releases/-/releases/download/"
     private data class Trace(val host:String,val phase:String,val http:Int?,val elapsedMs:Long,val code:String?)
     @Volatile private var lastTrace:Trace?=null
@@ -279,12 +282,13 @@ internal class WorkshopStableTransport(
     }catch(_:Exception){null}
 
     private fun isApprovedWorkerPackageUrl(u:URI):Pair<String,Int>? {
-        if(u.host !in hosts||!u.rawPath.startsWith(prefix))return null
-        val segments=u.rawPath.removePrefix(prefix).split('/')
+        if(u.host !in hosts)return null
+        val pathPrefix=if(u.rawPath.startsWith(stablePrefix))stablePrefix else if(previewCatalog&&u.rawPath.startsWith(previewPrefix))previewPrefix else return null
+        val segments=u.rawPath.removePrefix(pathPrefix).split('/')
         if(segments.size!=3||segments[0]!="packages")return null
         val id=segments[1].replace("ext%3A","ext:").replace("ext%3a","ext:")
         val version=segments[2].takeIf{it.matches(Regex("[1-9][0-9]{0,9}"))}?.toIntOrNull()?:return null
-        return if(WORKSHOP_ID.matches(id))id to version else null
+        return if(WORKSHOP_ID.matches(id)&&((pathPrefix==previewPrefix)==(id in WORKSHOP_SECOND_BATCH_RENDERERS)))id to version else null
     }
 
     private fun isApprovedCnbPackageUrl(u:URI):Boolean {
@@ -323,7 +327,11 @@ internal class WorkshopStableTransport(
                         out.toByteArray().also{trace(null)}
                     }
                 }
-                demand(r.code==200,if(r.code==401||r.code==403)"pro_required" else "http_${r.code}")
+                val rejected=if(r.code in setOf(401,403)&&req.url.encodedPath.startsWith(previewPrefix)){
+                    val message=runCatching{JSONObject(r.peekBody(1024).string()).optString("error")}.getOrDefault("")
+                    if(message.startsWith("beta_")||message=="preview_grant_required")"beta_authorization_required" else "pro_required"
+                }else if(r.code==401||r.code==403)"pro_required" else "http_${r.code}"
+                demand(r.code==200,rejected)
                 demand(r.header("Content-Encoding")?.lowercase().let{it==null||it=="identity"},"encoding")
                 val body=r.body?:throw WorkshopException("download_empty")
                 val len=body.contentLength();demand(len<=limit,"oversize");if(exact!=null)demand(len<0||len==exact.toLong(),"download_size")
@@ -341,7 +349,10 @@ internal class WorkshopStableTransport(
     override fun packageAccessBlockReason(entry:WorkshopEntry):String?=
         if(ticketProvider==null){
             val ent=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext).loadEntitlement()
-            if(ent.deviceToken.isBlank()||!workshopProEntitled(ent,clock()))"not_entitled" else null
+            if(ent.deviceToken.isBlank()||!workshopProEntitled(ent,clock()))"not_entitled"
+            else if(entry.id in WORKSHOP_SECOND_BATCH_RENDERERS&&
+                (!previewCatalog||io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext).loadAuthorization()?.isCurrentlyValid()!=true))"beta_authorization_required"
+            else null
         }else null
 
     override fun getCatalog(canceled:()->Boolean):ByteArray {
@@ -355,28 +366,39 @@ internal class WorkshopStableTransport(
         throw lastError?:WorkshopException("network_io")
     }
 
-    private fun issueProTicket(host:String,entry:WorkshopEntry,canceled:()->Boolean):String {
+    private fun issueProTicket(host:String,entry:WorkshopEntry,pathPrefix:String,canceled:()->Boolean):String {
         ticketProvider?.let{return it(host,entry,canceled)}
         val store=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext)
         val record=store.loadEntitlement()
         demand(record.deviceToken.isNotBlank()&&workshopProEntitled(record,clock()),"not_entitled")
         val installId=store.getOrCreateProInstallId()
-        val path="${prefix}pro-ticket"
-        val bodyText=JSONObject().put("installId",installId).put("id",entry.id).put("versionCode",entry.version).toString()
+        val path="${pathPrefix}pro-ticket"
+        val betaStore=if(pathPrefix==previewPrefix)io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext)else null
+        val beta=betaStore?.loadAuthorization()
+        if(pathPrefix==previewPrefix)demand(beta?.isCurrentlyValid()==true,"beta_authorization_required")
+        val betaInstallId=betaStore?.getOrCreateBetaInstallId()
+        val body=JSONObject().put("installId",installId).put("id",entry.id).put("versionCode",entry.version)
+        if(betaInstallId!=null)body.put("betaInstallId",betaInstallId)
+        val bodyText=body.toString()
         val ts=clock()
         val nonce=java.util.UUID.randomUUID().toString().replace("-","").take(24)
         val bodySha=bodyText.toByteArray(Charsets.UTF_8).let{bytes->java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}}
         val canonical="POST|$path|$installId|$ts|$nonce|$bodySha"
         val sig=store.signPopPayload(canonical)
-        val req=Request.Builder().url("https://$host$path")
+        val builder=Request.Builder().url("https://$host$path")
             .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .header("X-Pro-Token",record.deviceToken)
             .header("X-Pro-Timestamp",ts.toString())
             .header("X-Pro-Nonce",nonce)
             .header("X-Pro-Signature",sig)
             .header("Accept-Encoding","identity")
-            .build()
-        val raw=readBytes(req,"pro-ticket",8192,null,canceled){}
+        if(betaStore!=null&&beta!=null&&betaInstallId!=null){
+            val betaTs=clock();val betaNonce=java.util.UUID.randomUUID().toString()
+            val betaCanonical="POST|$path|$betaInstallId|$betaTs|$betaNonce|$bodySha"
+            builder.header("X-Beta-Token",beta.deviceToken).header("X-Beta-Timestamp",betaTs.toString())
+                .header("X-Beta-Nonce",betaNonce).header("X-Beta-Signature",betaStore.signPopPayload(betaCanonical))
+        }
+        val raw=readBytes(builder.build(),"pro-ticket",8192,null,canceled){}
         val json=JSONObject(raw.decodeToString(throwOnInvalidSequence=true))
         val token=json.optString("token","")
         demand(token.isNotBlank(),"pro_required")
@@ -388,6 +410,7 @@ internal class WorkshopStableTransport(
         val isWorker=isApprovedWorkerPackageUrl(u)!=null
         val isCnb=isApprovedCnbPackageUrl(u)
         demand(isWorker||isCnb,"url")
+        if(entry.id in WORKSHOP_SECOND_BATCH_RENDERERS)demand(previewCatalog&&isWorker&&u.rawPath.startsWith(previewPrefix),"url")
         if(isWorker)demand(isApprovedWorkerPackageUrl(u)==(entry.id to entry.version),"url")
 
         val proStore=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext)
@@ -399,12 +422,13 @@ internal class WorkshopStableTransport(
         for(host in hosts) {
             if(canceled())throw WorkshopException("canceled")
             try {
-                val token=issueProTicket(host,entry,canceled)
-                val pkgUrl="https://$host${prefix}packages/${java.net.URLEncoder.encode(entry.id,"UTF-8").replace("+","%20")}/${entry.version}"
+                val pathPrefix=if(isWorker&&u.rawPath.startsWith(previewPrefix))previewPrefix else stablePrefix
+                val token=issueProTicket(host,entry,pathPrefix,canceled)
+                val pkgUrl="https://$host${pathPrefix}packages/${java.net.URLEncoder.encode(entry.id,"UTF-8").replace("+","%20")}/${entry.version}"
                 val req=Request.Builder().url(pkgUrl).header("Authorization","Bearer $token").header("Accept-Encoding","identity").build()
                 return readBytes(req,"package",entry.size,entry.size,canceled,progress)
             }catch(e:WorkshopException) {
-                if(e.code in setOf("canceled","not_entitled","pro_required"))throw e
+                if(e.code in setOf("canceled","not_entitled","pro_required","beta_authorization_required"))throw e
                 lastError=e
             }
         }

@@ -93,7 +93,12 @@ internal const val WORKSHOP_MOON_ID="ext:folium.moonfall"
 internal const val WORKSHOP_MOON_RENDERER="moonfall-canvas-v1"
 internal const val WORKSHOP_ABI2_SETTINGS_LIMIT=72
 internal val WORKSHOP_COLOR=Regex("#[a-fA-F0-9]{6}")
-private val WORKSHOP_DATA_RENDERERS=mapOf(WORKSHOP_SCENE_ID to WORKSHOP_SCENE_RENDERER,WORKSHOP_PIXEL_ID to WORKSHOP_PIXEL_RENDERER,WORKSHOP_MOON_ID to WORKSHOP_MOON_RENDERER)
+internal val WORKSHOP_SECOND_BATCH_RENDERERS=mapOf(
+    "ext:tingyu.hz52" to "hz52-canvas-v1",
+    "ext:tingyu.iron-time" to "iron-time-canvas-v1",
+    "ext:tingyu.word-tide" to "word-tide-canvas-v1",
+    "ext:tingyu.vinyl" to "vinyl-canvas-v1")
+private val WORKSHOP_DATA_RENDERERS=WORKSHOP_SECOND_BATCH_RENDERERS+mapOf(WORKSHOP_SCENE_ID to WORKSHOP_SCENE_RENDERER,WORKSHOP_PIXEL_ID to WORKSHOP_PIXEL_RENDERER,WORKSHOP_MOON_ID to WORKSHOP_MOON_RENDERER)
 private fun workshopFileLimits(abi:Int,id:String):Map<String,Int>{
     val basic=mapOf("stage.json" to WORKSHOP_STAGE_LIMIT)
     return if(abi==1||id in WORKSHOP_DATA_RENDERERS)basic else {
@@ -178,13 +183,14 @@ internal class WorkshopPolicy(
         demand(abi in setOf(1,2)&&root.text("entryType")=="declarative-v$abi"&&root.text("entryPath")=="stage.json"&&root.get("reviewed")==true)
         val id=root.text("id",96);demand(WORKSHOP_ID.matches(id))
         if(abi==1)demand(id!=WORKSHOP_SWEET_ID&&id !in WORKSHOP_DATA_RENDERERS,"renderer_id")
-        if(abi==2)demand((id==WORKSHOP_SWEET_ID&&root.text("license")=="MIT")||(id in setOf(WORKSHOP_SCENE_ID,WORKSHOP_PIXEL_ID)&&root.text("license")=="AGPL-3.0")||(id==WORKSHOP_MOON_ID&&root.text("license")=="AGPL-3.0-only"),"renderer_id")
+        if(abi==2)demand((id==WORKSHOP_SWEET_ID&&root.text("license")=="MIT")||(id in setOf(WORKSHOP_SCENE_ID,WORKSHOP_PIXEL_ID)&&root.text("license")=="AGPL-3.0")||(id==WORKSHOP_MOON_ID&&root.text("license")=="AGPL-3.0-only")||(id in WORKSHOP_SECOND_BATCH_RENDERERS&&root.text("license")=="AGPL-3.0"),"renderer_id")
         val ver=root.integer("versionCode");root.text("versionName",48)
         val host=root.integer("hostApi");val min=root.integer("minAppVersionCode");val max=if(root.has("maxAppVersionCode"))root.integer("maxAppVersionCode")else Int.MAX_VALUE
         demand(max>=min)
         val targets=root.strings("targets",setOf("front","rear"))
         root.strings("backends",setOf("web"))
         val access=root.text("access",8);demand(access in setOf("free","pro"))
+        if(id in WORKSHOP_SECOND_BATCH_RENDERERS)demand(abi==2&&host==2&&access=="pro"&&min>=601&&targets==setOf("front","rear"),"preview_policy")
         root.text("name",64);root.text("description",300);root.text("author",100);root.text("license",100);root.text("sourceCommit",128);root.text("changelog",1500)
         val source=try{URI(root.text("sourceUrl",512))}catch(_:Exception){throw WorkshopException("schema")}
         demand(source.scheme=="https"&&source.host!=null&&source.userInfo==null&&source.fragment==null)
@@ -208,6 +214,7 @@ internal class WorkshopPolicy(
             WORKSHOP_PIXEL_ID->validatePixelSettings(settings)
             WORKSHOP_SCENE_ID->validateSceneSettings(settings)
             WORKSHOP_MOON_ID->validateMoonSettings(settings)
+            in WORKSHOP_SECOND_BATCH_RENDERERS->validateSecondBatchSettings(id,settings)
             else->throw WorkshopException("renderer_id")
         }
         val ids=HashSet<String>()
@@ -335,6 +342,18 @@ internal class WorkshopPolicy(
                     else->throw WorkshopException("schema")
                 }
             }
+        }
+        private fun validateSecondBatchSettings(id:String,settings:JSONArray){
+            val numbers=mutableMapOf("lyricScale" to listOf(70.0,140.0,5.0,100.0))
+            val enums=mutableMapOf<String,Pair<Set<String>,String>>()
+            val accent=when(id){
+                "ext:tingyu.hz52"->{numbers["intensity"]=listOf(0.0,150.0,5.0,100.0);numbers["rings"]=listOf(1.0,8.0,1.0,4.0);numbers["reach"]=listOf(0.4,2.0,0.05,1.0);numbers["beatSensitivity"]=listOf(0.4,2.5,0.05,1.0);numbers["sensitivity"]=listOf(0.2,3.0,0.05,1.0);numbers["opacity"]=listOf(0.1,1.0,0.05,0.8);numbers["fontScale"]=listOf(0.6,1.6,0.05,1.0);"#7894AE"}
+                "ext:tingyu.iron-time"->{numbers["intensity"]=listOf(0.0,150.0,5.0,100.0);numbers["sparkDensity"]=listOf(0.0,100.0,5.0,70.0);"#E67B47"}
+                "ext:tingyu.word-tide"->{numbers["intensity"]=listOf(0.0,150.0,5.0,100.0);enums["layout"]=setOf("auto","editorial","kinetic") to "auto";"#CBBEF3"}
+                "ext:tingyu.vinyl"->{numbers["discScale"]=listOf(65.0,120.0,5.0,100.0);numbers["speed"]=listOf(20.0,60.0,5.0,35.0);"#C69B69"}
+                else->throw WorkshopException("renderer_id")
+            }
+            verifyFixedSettings(settings,numbers,mapOf("transparentBackground" to false),enums,mapOf("accentColor" to accent))
         }
         private fun validatePixelSettings(settings:JSONArray){
             val numbers=mapOf(

@@ -71,7 +71,7 @@ public final class DiagnosticFields {
         if (!isWorkshopDiagnosticEvent(module, name) || f == null) return out;
         try {
             Object id=f.opt("id");
-            if (oneOf(id, "ext:cloudy.huanjing", "ext:zilux.pixel-journey", "ext:folium.moonfall", "ext:wjk.sweet-lyrics") &&
+            if (oneOf(id, "ext:cloudy.huanjing", "ext:zilux.pixel-journey", "ext:folium.moonfall", "ext:wjk.sweet-lyrics", "ext:tingyu.hz52", "ext:tingyu.iron-time", "ext:tingyu.word-tide", "ext:tingyu.vinyl") &&
                 (WORKSHOP_HOST.equals(name)||"ext:cloudy.huanjing".equals(id))) out.put("id",id);
             copyInteger(out,f,"version",1,1000000);
             copyEnum(out,f,"target","front","rear"); copyEnum(out,f,"host","player","settings-preview","rear");

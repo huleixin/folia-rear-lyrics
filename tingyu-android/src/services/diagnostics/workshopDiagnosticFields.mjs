@@ -1,5 +1,5 @@
 // Workshop-only allowlist. No free-form strings, track identity, hashes of songs, or raw lyric data.
-const IDS = ['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics'];
+const IDS = ['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'];
 const FRAME = 'workshop-scene-shift-frame';
 const FAILED = 'workshop-scene-shift-failed';
 const HOST = 'workshop-front-host';

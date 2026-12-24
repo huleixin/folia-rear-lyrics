@@ -124,9 +124,9 @@ const extraction={name:'tingyu-read-only-extraction',enforce:'pre',
     captured.set(relative,{path:relative,sha256:hash(raw),bytes:raw.length});
     this.emitFile({type:'asset',fileName:'licenses/tune/'+name,source:raw});
    }
-   const workshopIds=['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics'];
-   const workshopModules=widget?{}:Object.fromEntries(['SceneShiftStage','PixelJourneyStage','MoonfallStage','SweetLyricsStage'].map((name,i)=>{const chunk=files.find(f=>f.startsWith('assets/'+name+'-')&&f.endsWith('.js'));if(!chunk)throw Error('Workshop compiled renderer absent: '+name);return [workshopIds[i],chunk];}));
-   const workshopLicenses=widget?[]:['scene-shift-AGPL.txt','scene-shift-NOTICE.txt','pixel-journey-AGPL.txt','pixel-journey-NOTICE.txt','moonfall-AGPL.txt','moonfall-NOTICE.txt','sweet-lyrics-MIT.txt','sweet-font-OFL.txt','crypto-js-MIT.txt'];
+   const workshopIds=['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'];
+   const workshopModules=widget?{}:Object.fromEntries(['SceneShiftStage','PixelJourneyStage','MoonfallStage','SweetLyricsStage','SecondBatchStage','SecondBatchStage','SecondBatchStage','SecondBatchStage'].map((name,i)=>{const chunk=files.find(f=>f.startsWith('assets/'+name+'-')&&f.endsWith('.js'));if(!chunk)throw Error('Workshop compiled renderer absent: '+name);return [workshopIds[i],chunk];}));
+   const workshopLicenses=widget?[]:['scene-shift-AGPL.txt','scene-shift-NOTICE.txt','pixel-journey-AGPL.txt','pixel-journey-NOTICE.txt','moonfall-AGPL.txt','moonfall-NOTICE.txt','sweet-lyrics-MIT.txt','sweet-font-OFL.txt','crypto-js-MIT.txt','hz52-AGPL.txt','hz52-NOTICE.txt','iron-time-MIT.txt','iron-time-NOTICE.txt','word-tide-NOTICE.txt','vinyl-disc-MIT.txt','vinyl-disc-NOTICE.txt'];
    for(const name of workshopLicenses){const relative='public/licenses/workshop/'+name,raw=await fs.readFile(path.join(root,relative));captured.set(relative,{path:relative,sha256:hash(raw),bytes:raw.length});this.emitFile({type:'asset',fileName:'licenses/workshop/'+name,source:raw});}
    this.emitFile({type:'asset',fileName:'stage-capabilities.json',source:JSON.stringify({
     protocolVersion:2,rendererBuildId:buildId+'-js',supportedStages:stageIds,

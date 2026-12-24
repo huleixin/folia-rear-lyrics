@@ -37,7 +37,7 @@ internal val stageProBuiltinLabels = linkedMapOf(
     "lumiere" to "绘光", "machi" to "町景", "metaphor" to "隐喻", "partita" to "云阶", "pendolo" to "时计",
     "sonnet" to "商籁", "tempera" to "凝彩", "tilt" to "倾诉", "tune" to "调谐",
 )
-private val stageProWorkshopLabels=linkedMapOf("ext:cloudy.huanjing" to "换景 · 工坊","ext:zilux.pixel-journey" to "像素旅途 · 工坊","ext:folium.moonfall" to "月落星阶 · 工坊","ext:wjk.sweet-lyrics" to "甜甜歌词 · 工坊")
+private val stageProWorkshopLabels=linkedMapOf("ext:cloudy.huanjing" to "换景 · 工坊","ext:zilux.pixel-journey" to "像素旅途 · 工坊","ext:folium.moonfall" to "月落星阶 · 工坊","ext:wjk.sweet-lyrics" to "甜甜歌词 · 工坊","ext:tingyu.hz52" to "52Hz · 工坊","ext:tingyu.iron-time" to "IronTime · 工坊","ext:tingyu.word-tide" to "字潮 · 工坊","ext:tingyu.vinyl" to "黑胶唱片 · 工坊")
 private fun stageProOptions(labels: Map<String, String>) = labels.map { TySettingOption(it.key, it.value) }
 private fun JSONArray?.stageProObjects(): List<JSONObject> =
     if (this == null) emptyList() else List(length(), ::optJSONObject).filterNotNull()

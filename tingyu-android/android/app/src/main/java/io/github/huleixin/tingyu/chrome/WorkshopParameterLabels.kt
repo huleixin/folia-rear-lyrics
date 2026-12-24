@@ -4,7 +4,17 @@ package io.github.huleixin.tingyu.chrome
 // Field IDs, ranges and settings writes remain native-verified; these maps only localize.
 internal data class WorkshopParameterDisplay(val title:String,val group:String,val unit:String="",val choices:Map<String,String> = emptyMap())
 internal object WorkshopParameterLabels {
-    private val all = mapOf(
+    private val secondCommon=mapOf(
+        "transparentBackground" to WorkshopParameterDisplay("透明背景","显示"),
+        "lyricScale" to WorkshopParameterDisplay("歌词大小","显示","%"),
+        "accentColor" to WorkshopParameterDisplay("强调色","显示"))
+    private val strength="intensity" to WorkshopParameterDisplay("演出强度","演出","%")
+    private val second=mapOf(
+        "ext:tingyu.hz52" to (secondCommon+strength+("rings" to WorkshopParameterDisplay("轮廓层数","演出"))+mapOf("reach" to WorkshopParameterDisplay("波纹扩散范围","演出"),"beatSensitivity" to WorkshopParameterDisplay("节拍灵敏度","演出"),"sensitivity" to WorkshopParameterDisplay("响度灵敏度","演出"),"opacity" to WorkshopParameterDisplay("波纹透明度","显示"),"fontScale" to WorkshopParameterDisplay("原版字体比例","显示"))),
+        "ext:tingyu.iron-time" to (secondCommon+strength+("sparkDensity" to WorkshopParameterDisplay("火花密度","演出","%"))),
+        "ext:tingyu.word-tide" to (secondCommon+strength+("layout" to WorkshopParameterDisplay("文字构图","演出","",mapOf("auto" to "自动","editorial" to "编辑排版","kinetic" to "动感")))),
+        "ext:tingyu.vinyl" to (secondCommon+("discScale" to WorkshopParameterDisplay("黑胶大小","演出","%"))+("speed" to WorkshopParameterDisplay("唱片转速","演出","rpm"))))
+    private val all = second+mapOf(
         "ext:cloudy.huanjing" to mapOf(
             "transparentBackground" to WorkshopParameterDisplay("透明背景","场景",""),
             "sceneSet" to WorkshopParameterDisplay("布景选择","场景","",mapOf("auto" to "随段换景","note" to "横线纸","strands" to "线场","clip" to "剪报拼贴","cycle" to "轮番换景")),

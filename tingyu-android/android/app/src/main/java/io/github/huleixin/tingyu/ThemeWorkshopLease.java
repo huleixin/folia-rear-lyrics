@@ -25,6 +25,7 @@ final class ThemeWorkshopLease {
   else if(uid==nativeUid)invalidate();
   return before!=live(now);
  }
+ boolean matchesProfile(String profile,long now){return live(now)&&profile.equals(nativeProfile);}
  boolean authorized(int uid,long now,boolean extend){if(!live(now)||uid!=leaseUid)return false;if(extend)renew(now);return true;}
  void expire(long now){if(now>=until)invalidate();}
  void reset(){nativeUid=-1;nativeProfile=null;active=false;invalidate();}

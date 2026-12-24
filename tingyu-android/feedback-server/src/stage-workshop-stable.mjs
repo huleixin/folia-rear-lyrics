@@ -1,3 +1,4 @@
+import { SECOND_BATCH_SCHEMAS } from '../../shared/workshopSecondBatch.mjs';
 import { p1363ToDer } from '../../shared/updateProtocol.mjs';
 import { json, hash, equal, signed, verified, identity, limitedJson } from './security.mjs';
 import { authenticateProDevice, readUnifiedProGrant } from './proCards.mjs';
@@ -26,13 +27,13 @@ export function stageWorkshopStableConfigured(env) {
     return Boolean(env.WORKSHOP_STABLE_SIGNING_PKCS8 && env.WORKSHOP_STABLE_TICKET_SECRET && env.DB && env.LOGS_BUCKET);
 }
 
-function allowedPublicOrigin(url, env) {
+export function allowedPublicOrigin(url, env) {
     if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return false;
     if (ALLOWED_HOSTS.has(url.hostname)) return true;
     return env.WORKSHOP_STABLE_ALLOW_TEST_ORIGIN === 'true' && url.hostname === 'test.invalid';
 }
 
-function validateStaticWebp(bytes) {
+export function validateStaticWebp(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 20 || bytes.length > 24 * 1024) throw Error('preview_size');
     const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const u32 = i => d.getUint32(i, true);
@@ -70,7 +71,7 @@ function validateStaticWebp(bytes) {
     return true;
 }
 
-async function signCatalogEnvelope(payload, pkcs8Base64) {
+export async function signCatalogEnvelope(payload, pkcs8Base64) {
     const derBytes = Uint8Array.from(atob(pkcs8Base64), c => c.charCodeAt(0));
     const key = await crypto.subtle.importKey('pkcs8', derBytes, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -78,7 +79,7 @@ async function signCatalogEnvelope(payload, pkcs8Base64) {
     return { payload: toB64(payloadBytes), signature: toB64(p1363ToDer(p1363Sig)) };
 }
 
-async function readBoundedBytes(req, maxBytes) {
+export async function readBoundedBytes(req, maxBytes) {
     const reader = req.body?.getReader();
     if (!reader) throw Error('empty');
     let total = 0;
@@ -103,7 +104,7 @@ async function readBoundedBytes(req, maxBytes) {
     }
 }
 
-function stableObjectKey(id, versionCode, digest) {
+export function stableObjectKey(id, versionCode, digest) {
     return `stage-workshop/stable/v1/${id}/${versionCode}/${digest}.zip`;
 }
 
@@ -132,6 +133,8 @@ export async function routeStageWorkshopStable(req, env) {
                 const raw = await readBoundedBytes(req, MAX_ZIP);
                 const parsed = await validateStage(raw);
                 const m = parsed.manifest;
+                // Reserved second-batch IDs must never enter the legacy shared catalog.
+                if (Object.hasOwn(SECOND_BATCH_SCHEMAS,m.id)) return fail('preview_only');
                 if (![1, 2].includes(m.schemaVersion) || m.hostApi < 1 || m.hostApi > 2) return fail('not_approved_stage');
                 if (m.access !== 'pro') return fail('pro_access_required');
                 const mirror = String(req.headers.get('X-Mirror-Url') || '').trim();

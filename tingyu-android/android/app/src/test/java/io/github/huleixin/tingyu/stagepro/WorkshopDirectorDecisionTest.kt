@@ -47,7 +47,7 @@ class WorkshopDirectorDecisionTest {
     }
     @Test fun existingSmartScorerUsesAuditedExtensionDimensionsWithoutBuiltinEnumMutation(){
         val profile=WorkshopDirector.projectCandidates(snapshot(),"front",null,identity)!!
-        assertEquals(4,profile.ids.size)
+        assertEquals(8,profile.ids.size)
         val choice=StageProDecision.choose("original-song#front","atmosphere",profile.ids,profile.tags,
             StageProDecision.Features(null,null,"ambient",source="metadata"),"classic",emptyList(),
             extensionProfiles=WorkshopDirector.profiles)
@@ -57,6 +57,33 @@ class WorkshopDirectorDecisionTest {
         val none=StageProDecision.choose("song","balanced",profile.ids,profile.tags,
             StageProDecision.Features(null,null,""),"classic",emptyList())
         assertEquals("classic",none.style) // builtin scorer behavior unchanged without explicit extension profiles
+    }
+    @Test fun secondBatchCandidatesRespectActualSignedStyleTagsAndIndependentTargets(){
+        val names=listOf("ext:tingyu.hz52","ext:tingyu.iron-time","ext:tingyu.word-tide","ext:tingyu.vinyl")
+        val tags=mapOf(
+            names[0] to listOf("lyrical","atmospheric","rhythmic"),
+            names[1] to listOf("dynamic","rhythmic"),
+            names[2] to listOf("lyrical","dynamic"),
+            names[3] to listOf("calm","minimal","atmospheric"))
+        val state=snapshot()
+        val installed=state.getJSONArray("installed")
+        for(i in 0 until installed.length()){
+            val row=installed.getJSONObject(i); val manifest=row.getJSONObject("manifest")
+            val id=manifest.getString("id")
+            if(id in names){
+                manifest.put("visual",JSONObject().put("styles",JSONArray(tags.getValue(id)+listOf("unreviewed-tag"))))
+                row.put("availability",JSONObject().put("front",JSONObject().put("canUse",id!=names[1]))
+                    .put("rear",JSONObject().put("canUse",id!=names[3])))
+            }
+        }
+        val front=WorkshopDirector.projectCandidates(state,"front",names.toSet(),identity)!!
+        val rear=WorkshopDirector.projectCandidates(state,"rear",names.toSet(),identity)!!
+        assertEquals(names.filterNot{it==names[1]},front.ids)
+        assertEquals(names.filterNot{it==names[3]},rear.ids)
+        assertEquals(tags.getValue(names[0]).toSet(),front.tags[names[0]])
+        assertEquals(tags.getValue(names[2]).toSet(),rear.tags[names[2]])
+        assertFalse(front.ids.contains(names[1]));assertFalse(rear.ids.contains(names[3]))
+        assertEquals(names.toSet(),WorkshopDirector.profiles.keys.intersect(names.toSet()))
     }
     @Test fun initialWorkshopChoiceMayRebindOnceBeforePresentationOnly(){
         val first=StageProDecision.Receipt("song","song#7","old",7L)

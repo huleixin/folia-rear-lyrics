@@ -69,6 +69,89 @@ class WorkshopStableTransportTest {
     )
 
     @Test
+    fun previewUsesIndependentRealBetaAndProSignaturesOnlyOnNewPackagePath() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val now=1_800_000_000_000L
+        val pro=ProAuthStore(context);pro.clearDeviceBinding();pro.saveEntitlement(unifiedPro(now))
+        val beta=io.github.huleixin.tingyu.update.BetaAuthStore(context);beta.clearAuthorization()
+        val host="feedback.20262000.xyz";val base="https://$host/api/stage-workshop/"
+        val bytes=byteArrayOf(7,8,9)
+        var proTicketCount=0;var betaTicketCount=0
+        val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor{chain->
+            val req=chain.request()
+            val path=req.url.encodedPath
+            val builder=Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("fixture")
+            if(path.endsWith("/pro-ticket")){
+                proTicketCount++
+                val raw=okio.Buffer().also{req.body!!.writeTo(it)}.readUtf8()
+                val body=JSONObject(raw)
+                val digest=raw.toByteArray(Charsets.UTF_8).sha256()
+                fun checkSig(prefix:String,id:String,spki:String){
+                    val ts=req.header("X-$prefix-Timestamp");val nonce=req.header("X-$prefix-Nonce")
+                    val sig=req.header("X-$prefix-Signature")!!
+                    val input="POST|$path|$id|$ts|$nonce|$digest"
+                    val key=java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(B64.decode(spki)))
+                    assertTrue(Signature.getInstance("SHA256withECDSA").run{initVerify(key);update(input.toByteArray(Charsets.UTF_8));verify(B64.decode(sig))})
+                }
+                checkSig("Pro",body.getString("installId"),pro.getOrCreateDevicePublicKeySpki())
+                if(path.contains("mobile-preview-v1")){
+                    betaTicketCount++
+                    assertEquals("beta-test-token-123456789012345678901234567890",req.header("X-Beta-Token"))
+                    checkSig("Beta",body.getString("betaInstallId"),beta.getOrCreateDevicePublicKeySpki())
+                }else{
+                    assertFalse(body.has("betaInstallId"));assertNull(req.header("X-Beta-Token"))
+                }
+                builder.code(200).body("""{"token":"fixture-ticket"}""".toResponseBody()).build()
+            }else{
+                assertEquals("Bearer fixture-ticket",req.header("Authorization"));builder.code(200).body(bytes.toResponseBody()).build()
+            }
+        }.build()
+        val transport=WorkshopStableTransport(context,listOf(host),{now},client,previewCatalog=true)
+        fun row(id:String,url:String)=WorkshopEntry(WorkshopManifest(JSONObject(),id,1,"pro",setOf("front","rear"),true,2),url,bytes.size,bytes.sha256())
+        val old=row("ext:cloudy.huanjing",base+"stable/packages/ext%3Acloudy.huanjing/1")
+        val fresh=row("ext:tingyu.hz52",base+"mobile-preview-v1/packages/ext%3Atingyu.hz52/1")
+        assertEquals("beta_authorization_required",transport.packageAccessBlockReason(fresh))
+        assertNull(transport.packageAccessBlockReason(old));assertArrayEquals(bytes,transport.getPackage(old,{false},{}))
+        beta.saveAuthorization(io.github.huleixin.tingyu.update.BetaAuthorizationRecord("fixture-beta","beta-test-token-123456789012345678901234567890","tester","",now-100,0,now))
+        assertNull(transport.packageAccessBlockReason(fresh));assertArrayEquals(bytes,transport.getPackage(fresh,{false},{}))
+        beta.clearAuthorization();assertEquals("beta_authorization_required",transport.packageAccessBlockReason(fresh));assertEquals(2,proTicketCount);assertEquals(1,betaTicketCount)
+        pro.clearDeviceBinding()
+    }
+
+    @Test
+    fun isolatedPreviewPathRequiresKnownSecondBatchAndCannotLeakToStableOrCnb() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val host="feedback.20262000.xyz"
+        val oldPrefix="https://$host/api/stage-workshop/stable/"
+        val newPrefix="https://$host/api/stage-workshop/mobile-preview-v1/"
+        val oldId="ext:cloudy.huanjing";val newId="ext:tingyu.hz52"
+        val bytes=byteArrayOf(1,2,3)
+        val paths=mutableListOf<String>()
+        val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor{chain->
+            val req=chain.request();paths+=req.url.encodedPath
+            val route=req.url.encodedPath
+            if(route.endsWith("/catalog"))Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("fixture").code(200).body("catalog".toResponseBody()).build()
+            else {assertEquals("Bearer fixture-ticket",req.header("Authorization"));Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("fixture").code(200).body(bytes.toResponseBody()).build()}
+        }.build()
+        val stable=WorkshopStableTransport(context,listOf(host),client=client,ticketProvider={_,_,_->"fixture-ticket"})
+        val preview=WorkshopStableTransport(context,listOf(host),client=client,ticketProvider={_,_,_->"fixture-ticket"},previewCatalog=true)
+        val oldUrl=oldPrefix+"packages/ext%3Acloudy.huanjing/1"
+        val newUrl=newPrefix+"packages/ext%3Atingyu.hz52/1"
+        assertTrue(stable.approvedUrl(oldUrl));assertFalse(stable.approvedUrl(newUrl))
+        assertTrue(preview.approvedUrl(oldUrl));assertTrue(preview.approvedUrl(newUrl))
+        assertFalse(preview.approvedUrl(oldPrefix+"packages/ext%3Atingyu.hz52/1"))
+        assertFalse(preview.approvedUrl(newPrefix+"packages/ext%3Acloudy.huanjing/1"))
+        assertFalse(preview.approvedUrl("https://evil.invalid/api/stage-workshop/mobile-preview-v1/packages/ext%3Atingyu.hz52/1"))
+        assertEquals("catalog",preview.getCatalog{false}.decodeToString())
+        fun row(id:String,url:String)=WorkshopEntry(WorkshopManifest(JSONObject(),id,1,"pro",setOf("front","rear"),true,2),url,bytes.size,bytes.sha256())
+        assertArrayEquals(bytes,preview.getPackage(row(newId,newUrl),{false},{}))
+        assertArrayEquals(bytes,preview.getPackage(row(oldId,oldUrl),{false},{}))
+        val noMirror="https://cnb.cool/tingyu-2026/releases/-/releases/download/stage-workshop-stable-v1/hz52.zip"
+        assertEquals("url",runCatching{preview.getPackage(row(newId,noMirror),{false},{})}.exceptionOrNull().let{(it as WorkshopException).code})
+        assertEquals(listOf("/api/stage-workshop/mobile-preview-v1/catalog","/api/stage-workshop/mobile-preview-v1/packages/ext%3Atingyu.hz52/1","/api/stage-workshop/stable/packages/ext%3Acloudy.huanjing/1"),paths)
+    }
+
+    @Test
     fun stableCatalogVerificationProTicketFailoverAndAnonymousFreeRefusal() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val proStore = ProAuthStore(context)

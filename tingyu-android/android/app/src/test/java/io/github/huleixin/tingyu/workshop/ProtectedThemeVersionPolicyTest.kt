@@ -25,6 +25,8 @@ class ProtectedThemeVersionPolicyTest {
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.28","tingyu-theme-1.2.28-123456789abc-maml",595,595))
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.28","tingyu-theme-1.2.28-123456789abc-maml",595,594))
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.29","tingyu-theme-1.2.29-123456789abc-maml",595,595))
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.29","tingyu-theme-1.2.29-5fdec92b5375-maml",601,601))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.29","tingyu-theme-1.2.29-5fdec92b5375-maml",601,600))
     }
     @Test fun actualSignedOldAndNewCatalogRoutesAndWrongBindingRejected(){
         val pair=KeyPairGenerator.getInstance("EC").apply{initialize(ECGenParameterSpec("secp256r1"))}.generateKeyPair();val pin=codec.encode(pair.public.encoded)

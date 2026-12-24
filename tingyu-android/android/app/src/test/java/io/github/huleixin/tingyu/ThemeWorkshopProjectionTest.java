@@ -41,6 +41,16 @@ public class ThemeWorkshopProjectionTest {
   l.nativeEvent(10,"old",false,false,12);l.receipt(10,"old",13);assertFalse(l.live(13));
   l.nativeEvent(10,"new",false,false,14);l.receipt(10,"new",15);assertTrue(l.live(15));
  }
+ @Test public void secondBatchRequiresExactNewThemeBuildLease(){
+  String n=ThemeWorkshopProjection.MAML_129,h=ThemeWorkshopProjection.HTML_129,j=ThemeWorkshopProjection.JS_129;
+  assertTrue(ThemeWorkshopProjection.exactReceipt(n,h,j,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(n,h,ThemeWorkshopProjection.JS_128,2,1));
+  ThemeWorkshopLease l=new ThemeWorkshopLease(30_000);
+  l.nativeEvent(10,ThemeWorkshopProjection.MAML_128,true,false,1);
+  l.receipt(10,ThemeWorkshopProjection.MAML_128,2);assertFalse(l.matchesProfile(n,3));
+  l.nativeEvent(10,n,true,false,4);assertFalse(l.matchesProfile(n,5));
+  l.receipt(10,n,6);assertTrue(l.matchesProfile(n,7));assertFalse(l.matchesProfile(n,30_006));
+ }
  @Test public void snapshotRequiresActualCurrentNativeSong() throws Exception{
   JSONObject s=new JSONObject().put("enabled",true).put("songId","qa");
   JSONObject track=new JSONObject().put("engine","media3").put("songKey","qa").put("epoch","e").put("outputSessionId","o");
@@ -52,11 +62,15 @@ public class ThemeWorkshopProjectionTest {
   assertFalse(ThemeWorkshopProjection.identityShapeMatches(new JSONObject(s.toString()).put("pending",true),track));
   assertFalse(ThemeWorkshopProjection.identityShapeMatches(null,track));
  }
- @Test public void onlyFourFixedRenderers(){
+ @Test public void onlyReviewedFixedRenderers(){
   assertTrue(ThemeWorkshopProjection.allowedId("ext:cloudy.huanjing"));
   assertTrue(ThemeWorkshopProjection.allowedId("ext:zilux.pixel-journey"));
   assertTrue(ThemeWorkshopProjection.allowedId("ext:folium.moonfall"));
   assertTrue(ThemeWorkshopProjection.allowedId("ext:wjk.sweet-lyrics"));
+  assertTrue(ThemeWorkshopProjection.allowedId("ext:tingyu.hz52"));
+  assertTrue(ThemeWorkshopProjection.allowedId("ext:tingyu.iron-time"));
+  assertTrue(ThemeWorkshopProjection.allowedId("ext:tingyu.word-tide"));
+  assertTrue(ThemeWorkshopProjection.allowedId("ext:tingyu.vinyl"));
   assertFalse(ThemeWorkshopProjection.allowedId("ext:qa.geometry"));
   assertFalse(ThemeWorkshopProjection.allowedId("ext:folium.moonfall.v2"));
  }

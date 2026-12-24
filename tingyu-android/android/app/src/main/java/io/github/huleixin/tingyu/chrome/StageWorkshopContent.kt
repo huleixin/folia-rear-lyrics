@@ -339,6 +339,10 @@ private fun WorkshopLicenseDialog(id:String,theme:TyPanelTheme,onClose:()->Unit)
         "ext:zilux.pixel-journey"->listOf("pixel-journey-AGPL.txt","pixel-journey-NOTICE.txt")
         "ext:folium.moonfall"->listOf("moonfall-AGPL.txt","moonfall-NOTICE.txt")
         "ext:wjk.sweet-lyrics"->listOf("sweet-lyrics-MIT.txt","sweet-font-OFL.txt")
+        "ext:tingyu.hz52"->listOf("hz52-AGPL.txt","hz52-NOTICE.txt")
+        "ext:tingyu.iron-time"->listOf("iron-time-MIT.txt","iron-time-NOTICE.txt","hz52-AGPL.txt")
+        "ext:tingyu.word-tide"->listOf("hz52-AGPL.txt","word-tide-NOTICE.txt")
+        "ext:tingyu.vinyl"->listOf("vinyl-disc-MIT.txt","vinyl-disc-NOTICE.txt","hz52-AGPL.txt")
         else->emptyList()
     }}
     val text by produceState<String?>(null,id){value=withContext(Dispatchers.IO){assets.mapNotNull{file->runCatching{context.assets.open("public/licenses/workshop/$file").bufferedReader().use{it.readText().take(80_000)}}.getOrNull()}.joinToString("\n\n").ifBlank{"本地许可文本暂不可用；请通过对应源码入口获取完整许可证及署名。"}}}
@@ -447,6 +451,7 @@ private fun workshopError(code: String): String = when {
     code == "busy" -> "已有下载任务正在进行，请稍后重试"
     code == "not_configured" -> "舞台下载服务尚未开放"
     code == "expired" || code == "catalog_expired" -> "目录已过期，请刷新"
+    code == "beta_authorization_required" -> "此舞台目前仅对同时拥有听屿 Pro 的有效内测成员开放"
     code == "permission" || code == "entitlement" || code == "pro_required" || code == "not_entitled" -> "当前授权暂不支持使用此舞台"
     code == "storage" || code == "storage_limit" -> "无法保存舞台，请检查本机空间"
     code == "storage_integrity" -> "本地舞台缓存校验异常，请刷新重试"

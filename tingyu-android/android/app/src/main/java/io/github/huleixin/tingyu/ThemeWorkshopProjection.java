@@ -18,14 +18,16 @@ public final class ThemeWorkshopProjection {
  // New triplet is filled only from the final exact 1.2.27 build receipt. Do not merge placeholders.
  static final String MAML_127="tingyu-theme-1.2.27-7543e2ccf539-maml", HTML_127="tingyu-theme-1.2.27-7543e2ccf539-html", JS_127="tingyu-theme-1.2.27-2364208bd9cf-js";
  static final String MAML_128="tingyu-theme-1.2.28-5adfccaca8bd-maml", HTML_128="tingyu-theme-1.2.28-5adfccaca8bd-html", JS_128="tingyu-theme-1.2.28-ca1a3f62bf2e-js";
+ static final String MAML_129="tingyu-theme-1.2.29-5fdec92b5375-maml", HTML_129="tingyu-theme-1.2.29-5fdec92b5375-html", JS_129="tingyu-theme-1.2.29-605d897250f6-js";
  static String exactProfile(String build,String html,String renderer,int protocol,int abi){
   if(protocol!=ThemeRearBuild.PROTOCOL||abi!=ABI)return null;
   if(MAML.equals(build)&&HTML.equals(html)&&JS.equals(renderer))return MAML;
   if(MAML_127.equals(build)&&HTML_127.equals(html)&&JS_127.equals(renderer))return MAML_127;
   if(MAML_128.equals(build)&&HTML_128.equals(html)&&JS_128.equals(renderer))return MAML_128;
+  if(MAML_129.equals(build)&&HTML_129.equals(html)&&JS_129.equals(renderer))return MAML_129;
   return null;
  }
- static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build))?build:null;}
+ static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
  private static JSONObject binding;
  private static long fontWindowAt; private static int fontRequests;
@@ -62,8 +64,10 @@ public final class ThemeWorkshopProjection {
   if(!ThemeRearRuntime.enabled(c)||!lease.authorized(uid,SystemClock.elapsedRealtime(),renew))return false;
   if(renew)scheduleLocked();return true;
  }
+ private static boolean secondId(String id){return "ext:tingyu.hz52".equals(id)||"ext:tingyu.iron-time".equals(id)||"ext:tingyu.word-tide".equals(id)||"ext:tingyu.vinyl".equals(id);}
+ public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime()));}
  static boolean allowedId(String id){
-  return "ext:cloudy.huanjing".equals(id)||"ext:zilux.pixel-journey".equals(id)||"ext:folium.moonfall".equals(id)||"ext:wjk.sweet-lyrics".equals(id);
+  return "ext:cloudy.huanjing".equals(id)||"ext:zilux.pixel-journey".equals(id)||"ext:folium.moonfall".equals(id)||"ext:wjk.sweet-lyrics".equals(id)||secondId(id);
  }
  /** Existing theme snapshot is owner/generation/nonce authority, not a new credential. */
  static boolean identityShapeMatches(JSONObject snapshot,JSONObject track){
@@ -80,13 +84,13 @@ public final class ThemeWorkshopProjection {
   JSONObject track=RearNativeTrack.snapshot();
   if(!identityMatches(snapshot,track)){synchronized(ThemeWorkshopProjection.class){binding=null;}return snapshot;}
   JSONObject d=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput()).getDescriptor();
-  if(d==null||d.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>24*1024||d.optJSONObject("manifest")==null||!allowedId(d.optJSONObject("manifest").optString("id"))){synchronized(ThemeWorkshopProjection.class){binding=null;}return snapshot;}
+  if(d==null||d.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>24*1024||d.optJSONObject("manifest")==null||!supportedId(c,d.optJSONObject("manifest").optString("id"))){synchronized(ThemeWorkshopProjection.class){binding=null;}return snapshot;}
   if("song".equals(d.optString("scope"))&&(!track.optString("songKey").equals(d.optString("songKey"))||!track.optString("epoch").equals(d.optString("epoch"))||!track.optString("outputSessionId").equals(d.optString("sessionId"))))return snapshot;
   if(!identityMatches(snapshot,RearNativeTrack.snapshot()))return snapshot;
   d.put("themeBinding",new JSONObject().put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("leaseMs",LEASE_MS));
   JSONObject currentBinding=new JSONObject().put("enabled",true).put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("nonce",snapshot.getString("nonce")).put("workshopId",d.getJSONObject("manifest").getString("id")).put("workshopVersion",d.getJSONObject("manifest").getInt("versionCode")).put("selectionGeneration",d.getLong("generation"));
   if(!sameSelection(c,currentBinding)||!identityMatches(snapshot,RearNativeTrack.snapshot()))return snapshot;
-  synchronized(ThemeWorkshopProjection.class){if(authorizedLease(c,uid,false)){binding=currentBinding;snapshot.put("workshopRearStage",d);}}
+  synchronized(ThemeWorkshopProjection.class){if(authorizedLease(c,uid,false)&&supportedId(c,currentBinding.optString("workshopId"))){binding=currentBinding;snapshot.put("workshopRearStage",d);}}
   return snapshot;
  }
  private static boolean sameSelection(Context c,JSONObject binding){JSONObject d=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput()).getDescriptor();JSONObject manifest=d==null?null:d.optJSONObject("manifest");return manifest!=null&&binding.optLong("selectionGeneration",-1)==d.optLong("generation",-2)&&binding.optString("workshopId").equals(manifest.optString("id"))&&binding.optInt("workshopVersion")==manifest.optInt("versionCode");}

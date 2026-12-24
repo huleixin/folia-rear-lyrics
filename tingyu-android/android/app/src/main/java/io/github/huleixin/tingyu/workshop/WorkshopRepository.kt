@@ -108,7 +108,7 @@ internal class WorkshopRepository(
             val params=doc.optJSONObject("parameters")?:JSONObject();demand(params.length()<=96,"storage_limit")
             for(k in params.keys())params.optJSONObject(k)?.let{value->
                 val target=k.substringBefore(":");val id=k.substringAfter(":");val schemas=packs.values.filter{it.entry.id==id}.map{it.pack.manifest}
-                val limit=schemas.maxOfOrNull{it.json.getJSONArray("settings").length()}?:when(id){WORKSHOP_MOON_ID->69;WORKSHOP_PIXEL_ID->16;WORKSHOP_SCENE_ID->14;else->8}
+                val limit=schemas.maxOfOrNull{it.json.getJSONArray("settings").length()}?:when(id){WORKSHOP_MOON_ID->69;"ext:tingyu.hz52"->10;WORKSHOP_PIXEL_ID->16;WORKSHOP_SCENE_ID->14;else->8}
                 if(target in supportedTargets&&WORKSHOP_ID.matches(id)&&value.length()<=limit)parameters[k]=copyJson(value)
             }
         }catch(_:Exception){

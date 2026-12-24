@@ -22,3 +22,12 @@ test('retains actual paper/transparent frame phase and ready host receipt with n
  assert.deepEqual(clean('ui',host,{id:'ext:cloudy.huanjing',host:'player',status:'ready',preview:false,covered:false,nativeRoute:'stage'}),{id:'ext:cloudy.huanjing',host:'player',status:'ready',preview:false,covered:false,nativeRoute:'stage'});
  assert.deepEqual(clean('ui',frame,{phase:'paper-private-song',covered:'true'}),{});assert.deepEqual(clean('ui',host,{status:'ready-private-song'}),{});
 });
+
+test('second-batch fixed IDs survive only admitted host diagnostic fields',()=>{
+  const ids=['ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'];
+  for(const id of ids){
+    assert.deepEqual(clean('ui',host,{id,status:'ready',target:'front',songKey:'private',lyrics:'private'}),{id,target:'front',status:'ready'});
+    assert.equal(clean('ui',frame,{id}).id,undefined);
+  }
+  assert.deepEqual(clean('ui',host,{id:'ext:tingyu.unknown',status:'ready',lyrics:'private'}),{status:'ready'});
+});

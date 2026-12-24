@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify, createHash, randomUUID, webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { SECOND_BATCH_SCHEMAS } from '../../shared/workshopSecondBatch.mjs';
 import worker from '../src/index.mjs';
 import { hash } from '../src/security.mjs';
 import { fixture, admin } from './harness.mjs';
@@ -31,6 +32,10 @@ async function createSignedDevice(installId) {
             return new Request('https://feedback.20262000.xyz/api/pro/redeem', {
                 method: 'POST', body: JSON.stringify({ code, installId, publicKeySpki: spki, redeemRequestId, redeemProof }),
             });
+        },
+        async betaHeaders(path,raw,token) {
+            const ts=Date.now(),nonce=randomUUID(),bodySha=await hash(raw);
+            return {'X-Beta-Token':token,'X-Beta-Timestamp':String(ts),'X-Beta-Nonce':nonce,'X-Beta-Signature':await signDer(`POST|${path}|${installId}|${ts}|${nonce}|${bodySha}`)};
         },
         async signReq(path, bodyObj, deviceToken) {
             const raw = JSON.stringify({ ...bodyObj, installId });
@@ -511,4 +516,292 @@ test('Workshop enforces unified Pro entitlement matrix across single items, expi
 
     const histAfter = await (await f.call('/api/public/releases/history?channel=stable')).json();
     assert.equal(histAfter.items.some(i => i.id === 'rel-stable-2.0.36-595'), false);
+});
+
+
+// Four application-bundled mobile v2 renderers. Fixtures contain only finite,
+// non-executable manifest + stage JSON; no production credentials or R2.
+function makeSecondBatchPackage(id, options = {}) {
+    const schema = SECOND_BATCH_SCHEMAS[id];
+    const versionCode = options.versionCode ?? 1;
+    const stageJson = Buffer.from(JSON.stringify({ renderer: schema.renderer, ...(options.stagePatch || {}) }));
+    const manifest = {
+        schemaVersion: 2, hostApi: 2, entryType: 'declarative-v2', entryPath: 'stage.json',
+        id, versionCode, versionName: '1.0.' + versionCode,
+        minAppVersionCode: 601, targets: ['front','rear'], backends: ['web'], access: 'pro',
+        name: 'QA ' + id, description: 'Isolated preview test', author: 'QA',
+        sourceUrl: 'https://github.com/huleixin/folia-rear-lyrics',
+        license: schema.license, sourceCommit: '1234567', reviewed: true,
+        files: [{ path: 'stage.json', size: stageJson.length, sha256: createHash('sha256').update(stageJson).digest('hex') }],
+        settings: schema.settings,
+        visual: { styles:['rhythmic'], audioReactive:true }, quality:['normal','low'],
+        changelog:'Preview test',
+        ...(options.manifestPatch || {}),
+    };
+    const entries = [['manifest.json',Buffer.from(JSON.stringify(manifest))],['stage.json',stageJson],...(options.extraFiles||[])];
+    const zipBytes=makeZip(entries);
+    return {id,versionCode,manifest,zipBytes,sha256:createHash('sha256').update(zipBytes).digest('hex')};
+}
+
+test('Mobile preview: exact isolated four-stage activation, signed catalogue, real Pro and scope-bound download, revoke, rollback', async () => {
+    const f = fixture(), pub = setupWorkshopEnv(f);
+    const legacyPath='/api/stage-workshop/stable', previewPath='/api/stage-workshop/mobile-preview-v1';
+    const adminPreview='/api/admin/stage-workshop/mobile-preview-v1', adminStable='/api/admin/stage-workshop/stable';
+    const adminHeaders={...admin,'X-Tingyu-Product':'android'};
+    const post=(path,body)=>f.call(path,{method:'POST',headers:{...adminHeaders,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const upload=(path,p,headers=adminHeaders)=>f.call(path+'/package',{method:'PUT',headers,body:p.zipBytes});
+    const packagePath=(prefix,p)=>prefix+'/packages/'+encodeURIComponent(p.id??p.manifest.id)+'/'+(p.versionCode??p.manifest.versionCode);
+    const download=(prefix,p,token)=>f.call(packagePath(prefix,p),{headers:token?{Authorization:'Bearer '+token}:{}});
+    const readCatalogue=async prefix=>{
+        const response=await f.call(prefix+'/catalog');
+        const raw=await response.text();
+        assert.equal(response.status,200,raw);
+        const envelope=JSON.parse(raw), bytes=Buffer.from(envelope.payload,'base64');
+        assert.equal(verify('sha256',bytes,pub,Buffer.from(envelope.signature,'base64')),true);
+        return {payload:JSON.parse(bytes.toString('utf8')),bytes,etag:response.headers.get('etag')};
+    };
+    const redeem=async(cardType,index)=>{
+        const res=await createAdminProCardsBatch(new Request('https://test.invalid',{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType}),
+        }),f.env,'admin');
+        assert.equal(res.status,201);
+        const {codes}=await res.json();
+        const dev=await createSignedDevice('00000000-0000-4000-8000-000000000'+index);
+        const auth=await (await redeemProCard(await dev.redemption(codes[0]),f.env)).json();
+        assert.ok(auth.deviceToken);
+        return {dev,auth};
+    };
+    const qualify=async owner=>{
+        const inviteRes=await f.call('/api/admin/beta/invites',{method:'POST',headers:{...admin,'Content-Type':'application/json'},body:JSON.stringify({role:'tester',note:'isolated preview',inviteTtlMinutes:5,authDurationDays:7})});
+        assert.equal(inviteRes.status,201);
+        const {invite}=await inviteRes.json(),dev=await createSignedDevice(randomUUID());
+        const redeemRes=await f.call('/api/beta/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:invite.code,installId:dev.installId,publicKeySpki:dev.spki,deviceModel:'QA'})});
+        assert.equal(redeemRes.status,200);const auth=await redeemRes.json();assert.ok(auth.deviceToken);owner.beta={dev,auth};
+    };
+    const ticket=async(prefix,owner,p,withBeta=true)=>{
+        const path=prefix+'/pro-ticket',beta=prefix===previewPath&&withBeta?owner.beta:null;
+        const body={id:p.id??p.manifest.id,versionCode:p.versionCode??p.manifest.versionCode,...(beta?{betaInstallId:beta.dev.installId}:{})};
+        const request=await owner.dev.signReq(path,body,owner.auth.deviceToken),raw=await request.text(),headers=new Headers(request.headers);
+        if(beta)for(const [k,v] of Object.entries(await beta.dev.betaHeaders(path,raw,beta.auth.deviceToken)))headers.set(k,v);
+        return f.call(path,{method:'POST',headers,body:raw});
+    };
+
+    // Stable gate remains authoritative. Baseline legacy resources are live
+    // and the stable state/manifest payload, ETag, R2 map must not change.
+    assert.equal((await f.call(previewPath+'/catalog')).status,503);
+    const legacy=makeStagePackage({id:'ext:test.legacy',versionCode:2});
+    assert.equal((await upload(adminStable,legacy)).status,201);
+    assert.equal((await post(adminStable+'/activate',{confirm:true})).status,200);
+    const baseline=await readCatalogue(legacyPath);
+    assert.equal(baseline.payload.entries.length,1);
+    const beforeState=f.sql.prepare('SELECT * FROM workshop_stable_state WHERE id=1').get();
+    const beforeRows=f.sql.prepare('SELECT * FROM workshop_stable_packages ORDER BY id,version_code').all();
+    const beforeObjects=[...f.objects].map(([key,object])=>[key,Buffer.from(object.body)]);
+    const checkLegacy=async()=>{
+        const latest=await readCatalogue(legacyPath);
+        assert.deepEqual(latest.bytes,baseline.bytes);
+        assert.equal(latest.etag,baseline.etag);
+        assert.deepEqual(f.sql.prepare('SELECT * FROM workshop_stable_state WHERE id=1').get(),beforeState);
+        assert.deepEqual(f.sql.prepare('SELECT * FROM workshop_stable_packages ORDER BY id,version_code').all(),beforeRows);
+        for(const [key,bytes] of beforeObjects)assert.deepEqual(f.objects.get(key).body,bytes);
+        assert.equal((await f.call(legacyPath+'/catalog',{headers:{'If-None-Match':baseline.etag}})).status,304);
+    };
+    assert.deepEqual((await readCatalogue(previewPath)).payload.entries,baseline.payload.entries);
+
+    // Build all four precise ABI2 fixtures. No reserved stage can enter the
+    // stable route, and the preview route rejects old/free/out-of-scope inputs.
+    const packages=Object.keys(SECOND_BATCH_SCHEMAS).sort().map(id=>makeSecondBatchPackage(id));
+    assert.equal(packages.length,4);
+    const [first,other]=packages;
+    for(const p of packages){
+        assert.equal((await upload(adminStable,p)).status,400);
+        assert.equal((await upload(adminPreview,p,{...adminHeaders,'X-Tingyu-Product':'drive'})).status,403);
+    }
+    assert.equal((await upload(adminPreview,first,{'X-Tingyu-Product':'android'})).status,401);
+    assert.equal((await upload(adminPreview,legacy)).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{manifestPatch:{access:'free'}}))).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{manifestPatch:{minAppVersionCode:600}}))).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{manifestPatch:{targets:['front']}}))).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{manifestPatch:{reviewed:false}}))).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{manifestPatch:{settings:[...first.manifest.settings].map((x,i)=>i===0?{...x,default:true}:x)}}))).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{stagePatch:{externalUrl:'https://evil.invalid/code.js'}}))).status,400);
+    assert.equal((await upload(adminPreview,makeSecondBatchPackage(first.id,{extraFiles:[['client.js',Buffer.from('/* blocked */')]]}))).status,400);
+    assert.equal((await upload(adminPreview,first,{...adminHeaders,'X-Mirror-Url':'https://evil.invalid/file.zip'})).status,400);
+    for(const p of packages){
+        const up=await upload(adminPreview,p);
+        assert.equal(up.status,201,await up.text());
+        assert.equal((await upload(adminPreview,p)).status,200);
+        const preview=await f.call(adminPreview+'/preview',{
+            method:'PUT',headers:{...adminHeaders,'X-Stage-ID':p.id,'X-Stage-Version':String(p.versionCode),'Content-Type':'image/webp'},
+            body:PREVIEW_WEBP,
+        });
+        assert.equal(preview.status,200,await preview.text());
+        assert.equal((await download(previewPath,p)).status,404);
+    }
+    const initial=await readCatalogue(previewPath);
+    assert.deepEqual(initial.payload.entries,baseline.payload.entries);
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE status='staged'").get().n,4);
+    assert.equal(f.sql.prepare('SELECT enabled FROM workshop_mobile_preview_state WHERE id=1').get().enabled,0);
+    // Duplicate version with different ZIP contents is immutable.
+    const changed=makeSecondBatchPackage(first.id,{manifestPatch:{description:'Different bytes'}});
+    assert.equal((await upload(adminPreview,changed)).status,409);
+    const exactEntries=packages.map(({id,versionCode,sha256})=>({id,versionCode,sha256}));
+    assert.equal((await post(adminPreview+'/activate',{confirm:false,entries:exactEntries})).status,400);
+    assert.equal((await post(adminPreview+'/activate',{confirm:true,entries:exactEntries.slice(0,3)})).status,400);
+    assert.equal((await post(adminPreview+'/activate',{confirm:true,entries:[exactEntries[0],...exactEntries.slice(0,3)]})).status,400);
+    assert.equal((await post(adminPreview+'/activate',{confirm:true,entries:[{...exactEntries[0],sha256:'f'.repeat(64)},...exactEntries.slice(1)]})).status,409);
+    const firstRow=f.sql.prepare('SELECT * FROM workshop_mobile_preview_packages WHERE id=?').get(first.id);
+    assert.equal(firstRow.object_key,'stage-workshop/mobile-preview-v1/'+first.id+'/'+first.versionCode+'/'+first.sha256+'.zip');
+    await f.bucket.put(firstRow.object_key,Buffer.from('corrupt'));
+    assert.equal((await post(adminPreview+'/activate',{confirm:true,entries:exactEntries})).status,409);
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE status='live'").get().n,0);
+    await f.bucket.put(firstRow.object_key,first.zipBytes);
+    const previewDigest=createHash('sha256').update(PREVIEW_WEBP).digest('hex');
+    f.sql.prepare('UPDATE workshop_mobile_preview_previews SET sha256=? WHERE id=? AND version_code=?').run('0'.repeat(64),first.id,first.versionCode);
+    const invalidPreview=await post(adminPreview+'/activate',{confirm:true,entries:exactEntries});
+    assert.equal(invalidPreview.status,400);
+    assert.equal((await invalidPreview.json()).error,'preview_integrity');
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE status='live'").get().n,0);
+    f.sql.prepare('UPDATE workshop_mobile_preview_previews SET sha256=? WHERE id=? AND version_code=?').run(previewDigest,first.id,first.versionCode);
+
+    // A valid exact four-stage activation is the sole visibility transition.
+    const activated=await post(adminPreview+'/activate',{confirm:true,entries:exactEntries});
+    assert.equal(activated.status,200,await activated.text());
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE status='live'").get().n,4);
+    const live=await readCatalogue(previewPath);
+    assert.ok(live.payload.sequence > initial.payload.sequence);
+    assert.equal(live.payload.channel,'stable');
+    assert.equal(live.payload.entries.length,5);
+    assert.deepEqual(live.payload.entries[0],baseline.payload.entries[0]);
+    for(const p of packages){
+        const entry=live.payload.entries.find(e=>e.manifest.id===p.id);
+        assert.deepEqual(entry.manifest,p.manifest);
+        assert.equal(entry.downloadUrl,'https://test.invalid'+packagePath(previewPath,p));
+        assert.equal(entry.sha256,p.sha256);
+        assert.equal(entry.size,p.zipBytes.length);
+        assert.equal(entry.preview.sha256,createHash('sha256').update(PREVIEW_WEBP).digest('hex'));
+        assert.equal((await download(previewPath,p)).status,403);
+        assert.equal((await download(legacyPath,p)).status,404);
+    }
+    const evil=await worker.fetch(new Request('https://evil.invalid'+previewPath+'/catalog'),f.env);
+    assert.equal(evil.status,403);
+    assert.equal((await evil.json()).error,'workshop_origin');
+    await checkLegacy();
+
+    // These are actual generated in-memory cards and genuine signed PoP
+    // redemptions, not fabricated flags or production entitlements.
+    const full=await redeem('full_lifetime',301);
+    const partial=await redeem('hifi_lifetime',302);
+    assert.equal(full.auth.entitlement.unifiedProGrant.active,true);
+    assert.equal(partial.auth.entitlement.unifiedProGrant.active,false);
+    const noBeta=await ticket(previewPath,full,first,false);assert.equal(noBeta.status,401);
+    assert.equal((await noBeta.json()).error,'beta_credentials_missing');
+    assert.equal((await ticket(legacyPath,full,legacy,false)).status,200);
+    await qualify(full);await qualify(partial);
+    for(const p of packages){
+        const denied=await ticket(previewPath,partial,p);
+        assert.equal(denied.status,403);
+        assert.equal((await denied.json()).error,'pro_grant_required');
+    }
+    const anon=await f.call(previewPath+'/pro-ticket',{method:'POST',body:JSON.stringify({id:first.id,versionCode:first.versionCode})});
+    assert.equal(anon.status,401);
+    const firstTicket=await ticket(previewPath,full,first);
+    assert.equal(firstTicket.status,200);
+    const {token}=await firstTicket.json();
+    const verifiedDownload=await download(previewPath,first,token);
+    assert.equal(verifiedDownload.status,200);
+    assert.equal(verifiedDownload.headers.get('cache-control'),'private, no-store');
+    assert.equal(verifiedDownload.headers.get('content-length'),String(first.zipBytes.length));
+    assert.equal(verifiedDownload.headers.get('x-artifact-sha256'),first.sha256);
+    assert.deepEqual(Buffer.from(await verifiedDownload.arrayBuffer()),first.zipBytes);
+    // The real issued token expires after 120 seconds; only fixture time is shifted.
+    const realNow=Date.now;
+    try{
+        Date.now=()=>realNow()+121000;
+        assert.equal((await download(previewPath,first,token)).status,403);
+    }finally{Date.now=realNow;}
+    assert.equal((await download(previewPath,other,token)).status,403);
+    assert.equal((await download(legacyPath,legacy,token)).status,403);
+    const oldTicket=await ticket(legacyPath,full,legacy);
+    assert.equal(oldTicket.status,200);
+    const {token:legacyToken}=await oldTicket.json();
+    assert.equal((await download(previewPath,first,legacyToken)).status,403);
+    const foreignToken=await worker.fetch(new Request('https://evil.invalid'+packagePath(previewPath,first),{headers:{Authorization:'Bearer '+token}}),f.env);
+    assert.equal(foreignToken.status,403);
+    const backup=await worker.fetch(new Request('https://tingyu-feedback-api.2473297053.workers.dev'+packagePath(previewPath,first),{headers:{Authorization:'Bearer '+token}}),f.env);
+    assert.equal(backup.status,200);
+    assert.deepEqual(Buffer.from(await backup.arrayBuffer()),first.zipBytes);
+    // Artifact integrity is still checked at every real R2 read.
+    await f.bucket.put(firstRow.object_key,Buffer.from('corrupt'));
+    assert.equal((await download(previewPath,first,token)).status,503);
+    await f.bucket.put(firstRow.object_key,first.zipBytes);
+    // Stable's kill switch cannot become stale during an awaited R2 read.
+    const rawGet=f.bucket.get;
+    try{
+        f.bucket.get=async function(key,...args){
+            if(key===firstRow.object_key)f.sql.prepare('UPDATE workshop_stable_state SET enabled=0 WHERE id=1').run();
+            return rawGet.call(this,key,...args);
+        };
+        assert.equal((await download(previewPath,first,token)).status,503);
+    }finally{
+        f.bucket.get=rawGet;
+        f.sql.prepare('UPDATE workshop_stable_state SET enabled=? WHERE id=1').run(beforeState.enabled);
+    }
+
+    // Revoking either real qualification rejects even an already issued preview ticket.
+    f.sql.prepare("UPDATE beta_devices SET status='revoked' WHERE id=?").run(full.beta.auth.deviceId);
+    assert.equal((await ticket(previewPath,full,first)).status,403);
+    assert.equal((await download(previewPath,first,token)).status,403);
+    assert.equal((await ticket(legacyPath,full,legacy,false)).status,200);
+    f.sql.prepare("UPDATE beta_devices SET status='active' WHERE id=?").run(full.beta.auth.deviceId);
+    assert.equal((await download(previewPath,first,token)).status,200);
+    // Revoke the actual full bundle purchase in isolated fixture. New ticket and preissued preview ticket denied.
+    f.sql.prepare("UPDATE pro_cards SET status='revoked' WHERE redeemed_account_id=? AND card_type='full_lifetime'").run(full.auth.entitlement.accountId);
+    assert.equal((await ticket(previewPath,full,first)).status,403);
+    assert.equal((await download(previewPath,first,token)).status,403);
+    // Race an activation that validates all four v2 bytes with an admin rollback
+    // during the first R2 read. It may not revive retired v1 or half-activate v2.
+    const next=packages.map(p=>makeSecondBatchPackage(p.id,{versionCode:2}));
+    for(const p of next)assert.equal((await upload(adminPreview,p)).status,201);
+    const nextEntries=next.map(({id,versionCode,sha256})=>({id,versionCode,sha256}));
+    const nextKey='stage-workshop/mobile-preview-v1/'+next[0].id+'/2/'+next[0].sha256+'.zip';
+    let rollbackRan=false;
+    try{
+        f.bucket.get=async function(key,...args){
+            if(key===nextKey&&!rollbackRan){
+                rollbackRan=true;
+                const deactivated=await post(adminPreview+'/deactivate',{confirm:true});
+                assert.equal(deactivated.status,200,await deactivated.text());
+            }
+            return rawGet.call(this,key,...args);
+        };
+        const lateActivate=await post(adminPreview+'/activate',{confirm:true,entries:nextEntries});
+        assert.equal(lateActivate.status,409,await lateActivate.text());
+    }finally{f.bucket.get=rawGet;}
+    assert.equal(rollbackRan,true);
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE status='live'").get().n,0);
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE version_code=2 AND status='staged'").get().n,4);
+    assert.equal((await download(previewPath,first,token)).status,404);
+    const rolledBack=await readCatalogue(previewPath);
+    assert.ok(rolledBack.payload.sequence > live.payload.sequence);
+    assert.deepEqual(rolledBack.payload.entries,baseline.payload.entries);
+    assert.deepEqual(rolledBack.payload.revoked,packages.map(({id,versionCode})=>({id,versionCode})));
+    assert.equal((await upload(adminPreview,first)).status,409,'retired bytes cannot be reactivated');
+    assert.equal((await post(adminPreview+'/activate',{confirm:true,entries:exactEntries})).status,409);
+    // A staged but never-published older version cannot downgrade a newer live
+    // set, even if it is individually valid and immutable.
+    const latest=packages.map(p=>makeSecondBatchPackage(p.id,{versionCode:3}));
+    for(const p of latest)assert.equal((await upload(adminPreview,p)).status,201);
+    const latestEntries=latest.map(({id,versionCode,sha256})=>({id,versionCode,sha256}));
+    const higher=await post(adminPreview+'/activate',{confirm:true,entries:latestEntries});
+    assert.equal(higher.status,200,await higher.text());
+    assert.equal((await readCatalogue(previewPath)).payload.entries.filter(e=>e.manifest.versionCode===3).length,4);
+    const downgrade=await post(adminPreview+'/activate',{confirm:true,entries:nextEntries});
+    assert.equal(downgrade.status,409);
+    assert.equal((await downgrade.json()).error,'package_downgrade');
+    assert.equal(f.sql.prepare("SELECT count(*) AS n FROM workshop_mobile_preview_packages WHERE status='live' AND version_code=3").get().n,4);
+    assert.equal((await post(adminPreview+'/deactivate',{confirm:true})).status,200);
+    assert.equal((await post(adminPreview+'/activate',{confirm:true,entries:nextEntries})).status,409,'retired version floor remains monotonic');
+    await checkLegacy();
+    f.sql.close();
 });

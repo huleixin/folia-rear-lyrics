@@ -24,7 +24,15 @@ internal object WorkshopDirector {
         // Moonfall: original moving camera, starlight, arc lyrics and optional bass ripple.
         "ext:folium.moonfall" to StageProStyleProfile.Visual(.72,.76,.65,.97,.84,.70,.94),
         // Sweet lyrics: actual bounce, hearts, split lines and soft stage decor.
-        "ext:wjk.sweet-lyrics" to StageProStyleProfile.Visual(.56,.66,.66,.77,.68,.90,.50)
+        "ext:wjk.sweet-lyrics" to StageProStyleProfile.Visual(.56,.66,.66,.77,.68,.90,.50),
+        // 52Hz: actual detected beat rings, full-line legibility, bounded cached glyph-distance field.
+        "ext:tingyu.hz52" to StageProStyleProfile.Visual(.48,.56,.82,.86,.67,.92,.62),
+        // IronTime: timed glyph strikes, spark arcs, compression; audio scales existing motion only.
+        "ext:tingyu.iron-time" to StageProStyleProfile.Visual(.88,.86,.63,.52,.91,.68,.64),
+        // Word Tide: per-line poster compositions and timed word reveal; not an audio-beat engine.
+        "ext:tingyu.word-tide" to StageProStyleProfile.Visual(.58,.64,.30,.68,.70,.91,.43),
+        // Vinyl: song-clock turntable, cover, tonearm and side lyrics; no fake beat input.
+        "ext:tingyu.vinyl" to StageProStyleProfile.Visual(.30,.43,.16,.84,.33,.85,.38)
     )
     data class Candidates(val generation:Long,val ids:List<String>,val tags:Map<String,Set<String>>)
     fun prepare(context:Context,changed:()->Unit) {
