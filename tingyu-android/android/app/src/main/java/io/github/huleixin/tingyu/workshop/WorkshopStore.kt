@@ -11,6 +11,7 @@ import io.github.huleixin.tingyu.RearFixedBuiltinMode
 import io.github.huleixin.tingyu.RearHostUpdates
 import io.github.huleixin.tingyu.pro.ProAuthManager
 import io.github.huleixin.tingyu.pro.ProEntitlementRecord
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +98,8 @@ internal class WorkshopStore internal constructor(
         val now=lspRear();if(lastLspAvailable.getAndSet(now)!=now)scope.launch{repository.capabilityChanged()}
         if(rearMode()=="lsp")RearFixedBuiltinMode.hostChanged(app)
     }
+    private val initialized=CompletableDeferred<Unit>()
+    internal fun rearRegistryReady():Boolean=initialized.isCompleted&&(!subscribeEntitlement||!ProAuthManager.entitlementState.value.unifiedProPending())
     private var expiry:Job?=null
     private data class WorkshopGate(val accountId:String,val deviceToken:String,val entitled:Boolean,val pending:Boolean)
     private val entitlementGateLock=Any()
@@ -115,13 +118,19 @@ internal class WorkshopStore internal constructor(
         RearHostUpdates.observe(hostListener)
         scope.launch{
             // Hydrate Keystore-backed offline Pro snapshot before reading saved selections so cold background start stays accurate.
-            if(ProAuthManager.entitlementState.value.accountId.isBlank()) runCatching{ProAuthManager(app).getEntitlementSnapshot()}
+            if(subscribeEntitlement&&ProAuthManager.entitlementState.value.accountId.isBlank()) runCatching{ProAuthManager(app).getEntitlementSnapshot()}
             repository.initialize()
+            initialized.complete(Unit)
+            // The first publication may precede native host/selection readiness; notify after the
+            // initialization fence so an already connected rear can resolve without opening the UI.
+            if(themeRear())ThemeWorkshopProjection.registryChanged(app)
+            RearFixedBuiltinMode.registryChanged(app)
             if (subscribeEntitlement && policy != null && transport != null &&
                 ProAuthManager.entitlementState.value.deviceToken.isNotBlank())
                 runCatching { ProAuthManager(app).refreshStatus(force = false) }
         }
         if(subscribeEntitlement&&policy!=null&&transport!=null)scope.launch{
+            initialized.await()
             ProAuthManager.entitlementState.collect{a->
                 expiry?.cancel()
                 reconcileEntitlementGate()
@@ -185,6 +194,15 @@ internal class WorkshopStore internal constructor(
                     WorkshopOnlineBootstrap.create(context.applicationContext).also{instance=it;instanceChannel=channel}
                 }
             }
+        }
+        private val rearStartupScope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+        private val rearStartupPending=java.util.concurrent.atomic.AtomicBoolean(false)
+        /** Native demand is sufficient to start verification; the foreground Activity is not required. */
+        @JvmStatic fun prepareRear(context:Context){
+            val app=context.applicationContext
+            if(instance!=null||!app.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE).getBoolean("auto_enabled",false))return
+            if(!rearStartupPending.compareAndSet(false,true))return
+            rearStartupScope.launch{try{get(app)}finally{rearStartupPending.set(false)}}
         }
         /** App-owned RearLyricsWebClient only. Not a public/shared provider or transferable capability.
          * Access is dynamically restricted to Shizuku mode and current verified selection. Async init

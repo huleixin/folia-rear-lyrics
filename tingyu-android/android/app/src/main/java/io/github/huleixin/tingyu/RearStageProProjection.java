@@ -46,7 +46,10 @@ final class RearStageProProjection {
 
     /** A read from a currently authorized renderer renews its lease; no polling or wake lock. */
     static void onRendererRead(Context context, boolean theme, boolean eco) {
-        if (context == null || !available()) return;
+        if (context == null) return;
+        // Offline Pro and the signed local registry are hydrated independently of the foreground UI.
+        io.github.huleixin.tingyu.workshop.WorkshopStore.prepareRear(context);
+        if (!available()) return;
         final long now = SystemClock.elapsedRealtime();
         // Fast path for an existing renderer at 100 ms / 1 s. Only extend the deadline.
         if (demandUntil > now && demandEco == eco && themeDemand == theme) {
