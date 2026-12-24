@@ -700,7 +700,10 @@ export function mountForge(folium, container, ctx) {
     buildCurrent(!!withEntry);
     applyLift();
 
-    syncLateLine(pausedAt || performance.now());
+    // A paused resize recreates hidden word holders. Paint the restored frame immediately,
+    // even if the native lyric clock is unchanged.
+    if (!ctx.staticMode && ctx.isPaused && ctx.isPaused()) paintPausedAt(readT() ?? lyricTime, performance.now());
+    else syncLateLine(pausedAt || performance.now());
     staticPainted = -999;
   }
 
@@ -2197,10 +2200,13 @@ export function mountForge(folium, container, ctx) {
     updateVignette();
     layoutCache.clear();
     applyLift();
-    renderedLineIndex = -2; buildCurrent(false);
     const now = performance.now();
-    syncLateLine(pausedAt || now);
-    paintLyric(lyricTime, now, 0.016);
+    if (!ctx.staticMode && ctx.isPaused && ctx.isPaused()) paintPausedAt(readT() ?? lyricTime, now);
+    else {
+      renderedLineIndex = -2; buildCurrent(false);
+      syncLateLine(pausedAt || now);
+      paintLyric(lyricTime, now, 0.016);
+    }
     staticPainted = -999;
   };
   const onChangeFn = () => {
@@ -2229,6 +2235,36 @@ export function mountForge(folium, container, ctx) {
   }
 
   let lastHostPaintTime = NaN;
+  function paintPausedAt(t, now) {
+    // A native paused seek (or paused resize/font completion) is a new visual receipt.
+    // Derive strike ages from the actual admitted word clock, not an invented play/beat.
+    clearDecay();
+    lyricTime = t; lastHostPaintTime = t; lastSeekProbe = t; pausedAt = now;
+    finishing = false; pendingLineIndex = lastIndexSeen = resolveLineIndex(); renderedLineIndex = -2;
+    buildCurrent(false);
+    const sens = clamp(S.rhythm, 0, 1), t3 = 78 - sens * 16, t2 = 42 - sens * 8;
+    wordNodes.forEach(n => {
+      const w = n.w;
+      if (w.start > t) return;
+      n.struck = true; n._queued = false;
+      n.strikeAt = (now - Math.max(1, (t - w.start) * 1000)) || -0.001;
+      const wt = w.weight || 0;
+      // Same level thresholds as the original actual strike, but no emitted sparks.
+      if (w.isFirst || wt >= t3 + 10) n.level = 3;
+      else if (w.strong || wt >= t2 || w.isLast || fracRand(w.start * 1000, 7) > 0.92 - sens * 0.25) n.level = 2;
+      else n.level = 1;
+    });
+    paintLyric(t, now, 0.016);
+    // The static lyric may show its authentic rust/fall phase, but stale moving
+    // particles must not reappear after a paused seek or resume.
+    clearDecay(); fxctx.clearRect(0, 0, W, H);
+    // Host settings (not media) may provide its bounded opaque backdrop color.
+    // A paused font/resize callback can run outside the host frame callback.
+    const surface = surfaceInfo();
+    if (!surface.transparent && typeof surface.backdropColor === 'string' && /^#[0-9a-f]{6}$/i.test(surface.backdropColor)) {
+      fxctx.save(); fxctx.fillStyle = surface.backdropColor; fxctx.fillRect(0, 0, W, H); fxctx.restore();
+    }
+  }
   const frameFn = () => {
     if (disposed) return;
     const now = performance.now();
@@ -2243,12 +2279,7 @@ export function mountForge(folium, container, ctx) {
     if (ctx.isPaused && ctx.isPaused()) {
       const pausedTime=readT();
       if(pausedTime != null && (!Number.isFinite(lastHostPaintTime) || Math.abs(pausedTime-lastHostPaintTime)>.002)){
-        lyricTime=pausedTime;lastHostPaintTime=pausedTime;
-        // Clear stale moving effects and paint the actual current paused lyric, without inventing playback or audio.
-        clearDecay();particles.length=0;shocks.length=0;groundShockAt=0;
-        finishing=false;pendingLineIndex=lastIndexSeen=resolveLineIndex();renderedLineIndex=-2;
-        buildCurrent(false);syncLateLine(now);paintLyric(lyricTime,now,0.016);
-        fxctx.clearRect(0,0,W,H);
+        paintPausedAt(pausedTime, now);
       }
       if (!lastPaused) {
         lastPaused = true; pausedAt = now;
@@ -2322,12 +2353,14 @@ export function mountForge(folium, container, ctx) {
     document.fonts.ready.then(() => {
       if (disposed) return;
       // 字体真正加载完成后字宽会变，重建一遍并按新几何复核字号
-      renderedLineIndex = -2;
       const now = performance.now();
-      buildCurrent(false);
-
-      syncLateLine(pausedAt || now);
-      paintLyric(paintTimeFor(now), now, 0.016);
+      if (!ctx.staticMode && ctx.isPaused && ctx.isPaused()) paintPausedAt(readT() ?? lyricTime, now);
+      else {
+        renderedLineIndex = -2;
+        buildCurrent(false);
+        syncLateLine(pausedAt || now);
+        paintLyric(paintTimeFor(now), now, 0.016);
+      }
       staticPainted = -999;
     }).catch(() => {});
   }

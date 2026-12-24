@@ -99,7 +99,7 @@ export default React.memo(function IronTimeRenderer(props:Props){
                 getSurface:()=>{
                     const w=size?.width??surface.clientWidth,h=size?.height??surface.clientHeight;
                     const limit=Math.min(2,(window.devicePixelRatio||1)*getStageRenderScale(latest.current.descriptor.id)*(getDevicePerformanceTier()==='low'?.7:1),Math.sqrt(4_000_000/Math.max(1,w*h)),2048/Math.max(1,w),2048/Math.max(1,h));
-                    return {transparent:transparent(latest.current),safeArea:size?.safeArea,dprLimit:Math.max(.5,limit)};
+                    return {transparent:transparent(latest.current),backdropColor:color(latest.current.theme.backgroundColor),safeArea:size?.safeArea,dprLimit:Math.max(.5,limit)};
                 },
                 onFrame:(fn:()=>void)=>{originalFrame=fn;return()=>{if(originalFrame===fn)originalFrame=undefined;};},
                 onChange:(fn:()=>void)=>{originalChange=fn;return()=>{if(originalChange===fn)originalChange=undefined;};},
