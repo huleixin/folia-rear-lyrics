@@ -23,7 +23,7 @@
 | stage.mjs | fb2a0b1d76fbc055dc2a29567e2b57eb34451433 |
 | vendor tree | 07a4cfacf3ecfd32381151749199c65be7d7109d |
 
-## Implementation and scope
+## Implementation history (resource v1, legacy)
 
 The bundled source is `src/components/visualizer/workshop/secondBatch/Hz52.ts` under AGPL-3.0. It uses an independently written Canvas2D renderer informed by the verified upstream's behavior. No original module source, vendor Pixi bundle, preview artwork, tutorial, downloaded executable asset, arbitrary network URL, or copyrighted music was copied into the renderer or runtime pack.
 
@@ -33,3 +33,13 @@ The bundled source is `src/components/visualizer/workshop/secondBatch/Hz52.ts` u
 - Actual upstream uses Pixi GPU field textures, history shader, glyph scatter, pulse fallback in silence, and a separate Folium Ponder tutorial. This bounded Canvas2D adaptation intentionally does not execute the upstream module/import host APIs, and is **not** represented as a pixel-identical port. Real unavailable spectrum never creates a fictitious beat.
 - Full panel background, separately clipped text safe area, track-specific reset, bounded live ring history, static/paused behavior, and low-quality grid cap fit mobile and back-display constraints.
 - Source license text is identical to the verified root AGPL Git blob and included here; full corresponding source must accompany the released application and resource package as applicable. No separate third-party asset redistribution needed for this renderer.
+
+## Source-faithful resource v2 (visual fidelity correction)
+
+The previous v1 Canvas2D implementation was too visually different from the upstream. Resource v2 instead uses the actual pinned AGPL 52Hz v1.0.1 rendering source: `src/components/visualizer/workshop/secondBatch/hz52Original/` contains the original eight rendering helpers plus a modified `stage.mjs`. Each helper has only its source-attribution header added; the stage is explicitly modified for Tingyu's local host, physical rear safe-area text masking, resolution cap, lifecycle and event-driven invalidation. `Hz52FidelityStage.tsx` is the first-party React adapter. The original shader, four distance-field/source windows, 1024-cell audio history, original random/glyph scatter, timing, glow/scale fades, speed/opacity settings and theme colors are intact. Original instrumental pith and quiet-line cadence remain visual effects only, never fabricated audio. Static preview uses the original documented synthetic *visual history* while actual playback uses real projected analyzer values or upstream's faint missing-audio fallback. The original tutorial/mod runtime are not included.
+
+The reference vendor is PixiJS **8.20.1** (MIT). Tingyu uses its existing compiled PixiJS **8.21.0** MIT dependency, not an additional remote import or bundled vendor file. No original market preview artwork, fonts, music or other third-party media is redistributed. Original source object hashes in the table above were independently reverified against downloaded pinned historical files before copying. The licensed local helper sources are delivered as part of the full corresponding application/renderer source archive; do not ship the resource v2 or theme v2 without corresponding sources and the AGPL/MIT notices.
+
+The original five parameters are reach (0.4..2, .05, 1), beatSensitivity (0.4..2.5, .05, 1), sensitivity (0.2..3, .05, 1), opacity (0.1..1, .05, .8), fontScale (0.6..1.6, .05, 1). Host transparency is additional and does not change the original shader. Original glyph font uses resolved theme font weight fallback 500; near rings use accent and far rings use primary theme color, not a fixed blue. On the rear display the full panel receives the original shader, glyph layout is transformed to the camera-safe/controls-safe rectangle; no raster letterboxing, left patch, or secondary ring effect.
+
+Comparison fixture: deterministic non-musical test text and numeric analyzer samples, no loaded audio, matched viewport/clock/theme/parameters. The upstream pinned module is executed with its actual vendored Pixi 8.20.1; the modified local source is executed using project Pixi 8.21.0. This distinguishes genuine visual parity from screenshots of the local implementation alone; real Xiaomi/Pixi GPU performance remains device validation, not desktop performance proof.
