@@ -66,11 +66,15 @@ class AudioEffectsConsolidatedProTest {
     private var compact by mutableStateOf(false)
     private var fontSize by mutableStateOf(1f)
     private var soundMode by mutableStateOf("natural")
+    private var savedRecipes by mutableStateOf(listOf(MinimalUserRecipeItem("offline-example", "我的试听配方")))
+    private var activeRecipe by mutableStateOf("builtin-flat")
+    private val recipeSelections = mutableListOf<Double>()
     private val modeChanges = mutableListOf<Double>()
     private val entitlementEntries = mutableListOf<Boolean>()
     private val bridge = object : MinimalToolActions {
         override val available = true
         override fun send(action: String, value: Double): Boolean {
+            if (action == "effectsSelectUserRecipe") recipeSelections += value
             if (action == "effectsStyleMode") {
                 modeChanges += value
                 soundMode = if (value == 1.0) "vivid" else "natural"
@@ -94,7 +98,8 @@ class AudioEffectsConsolidatedProTest {
                                 enabled = true,
                                 styleMode = soundMode,
                                 pro = entitlement,
-                                userRecipes = listOf(MinimalUserRecipeItem("offline-example", "我的试听配方")),
+                                userRecipes = savedRecipes,
+                                activeRecipeId = activeRecipe,
                                 officialSoundscapes = listOf(
                                     MinimalSoundscapeCard("official-galaxy", "银河漫游", "Galaxy", "开阔声场 · 空气感", "空间舒展"),
                                     MinimalSoundscapeCard("official-pulse", "深海律动", "Pulse", "紧致低频 · 律动", "节奏分明"),
@@ -254,6 +259,64 @@ class AudioEffectsConsolidatedProTest {
         compose.onNodeWithText("专业调音").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("6 种预设、十段均衡器与效果链").assertIsDisplayed()
         screenshot("effects-small-large-font-dark-lower")
+    }
+
+    @Test fun recipeDisclosureRestoresCompactVisualRowsAndIndependentTouchTargets() {
+        savedRecipes = listOf(
+            MinimalUserRecipeItem("r1", "氛围感模式"),
+            MinimalUserRecipeItem("r2", "演唱会现场"),
+            MinimalUserRecipeItem("r3", "清亮人声增强版"),
+        )
+        activeRecipe = "r3"
+        mount()
+        compose.onNodeWithText("我的音效配方（3）").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("导入配方").assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        val title = compose.onNodeWithText("我的音效配方（3）").getUnclippedBoundsInRoot()
+        val importBounds = compose.onNodeWithContentDescription("导入配方").getUnclippedBoundsInRoot()
+        assertTrue("Import must share the title row", kotlin.math.abs((title.top.value + title.bottom.value) - (importBounds.top.value + importBounds.bottom.value)) < 2f)
+        for (id in listOf("r1", "r2", "r3")) {
+            compose.onNodeWithTag("recipe-row-$id", useUnmergedTree = true).assertHeightIsEqualTo(40.dp)
+            compose.onNodeWithTag("recipe-select-$id").assertHeightIsAtLeast(48.dp)
+            compose.onNodeWithTag("recipe-more-$id").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        }
+        compose.onNodeWithTag("recipe-select-r3").assertIsSelected()
+        val r1 = compose.onNodeWithTag("recipe-row-r1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val r3 = compose.onNodeWithTag("recipe-row-r3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Three compact rows must not expand to double height", (r3.bottom - r1.top) <= 136.dp)
+        compose.onNodeWithTag("recipe-more-r1").performScrollTo().performClick()
+        compose.onNodeWithText("分享配方").assertIsDisplayed()
+        compose.onNodeWithText("导出到文件").assertIsDisplayed()
+        compose.onNodeWithText("重命名").performClick()
+        assertTrue("Opening an action menu must not select a recipe", recipeSelections.isEmpty())
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithTag("recipe-select-r1").performClick()
+        assertEquals(listOf(0.0), recipeSelections)
+        compose.onNodeWithText("我的音效配方（3）").performScrollTo().performClick()
+        compose.onNodeWithText("氛围感模式").assertDoesNotExist()
+        compose.runOnIdle {
+            fontSize = 1.45f
+            compact = true
+            light = false
+            savedRecipes = listOf(MinimalUserRecipeItem("long", "这是一条非常长的自定义听屿音效配方名称用于检验窄屏大字体换行显示不会截断"))
+            activeRecipe = "long"
+        }
+        compose.onNodeWithText("我的音效配方（1）").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("导入配方").assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("recipe-more-long").performScrollTo().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        val longCopy = "这是一条非常长的自定义听屿音效配方名称用于检验窄屏大字体换行显示不会截断"
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(longCopy, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+        assertTrue(layouts.isNotEmpty())
+        for (layout in layouts) {
+            assertTrue((0 until layout.lineCount).none(layout::isLineEllipsized))
+            assertEquals(longCopy.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        }
+        screenshot("recipes-narrow-large-font-long")
+        compose.runOnIdle { savedRecipes = emptyList() }
+        compose.onNodeWithText("我的音效配方（0）").assertExists()
+        compose.onNodeWithContentDescription("导入配方").assertHasClickAction()
+        compose.onNodeWithText("暂无已保存配方", substring = true).assertExists()
+        screenshot("recipes-empty-narrow")
     }
 
     private fun screenshot(name: String) {

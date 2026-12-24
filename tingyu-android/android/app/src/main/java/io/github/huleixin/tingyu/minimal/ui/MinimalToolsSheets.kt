@@ -909,6 +909,7 @@ fun MinimalEffectsSheet(
     }
     val recipePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !recipeBusy) recipeScope.launch {
+            showUserRecipes = true // reveal status only after a document was actually picked
             recipeBusy = true
             recipeStatus = ""
             try { recipePreview = SoundRecipeFile.read(recipeContext, uri) }
@@ -1344,113 +1345,129 @@ fun MinimalEffectsSheet(
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                EffectsDisclosureHeader(theme, "我的音效配方（${effects.userRecipes.size}）", showUserRecipes) {
-                    showUserRecipes = !showUserRecipes
-                }
+                RecipeDisclosureHeader(
+                    theme = theme,
+                    title = "我的音效配方（${effects.userRecipes.size}）",
+                    expanded = showUserRecipes,
+                    importEnabled = !recipeBusy && actions.available,
+                    onToggle = { showUserRecipes = !showUserRecipes },
+                    onImport = {
+                        recipeStatus = ""
+                        try { recipePicker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
+                        catch (_: Exception) {
+                            showUserRecipes = true
+                            recipeStatus = "无法打开系统文件选择器。"
+                        }
+                    },
+                )
                 AnimatedVisibility(
                     visible = showUserRecipes,
                     enter = expandVertically(tween(TingYuMotion.SizeMediumMs)) + fadeIn(tween(TingYuMotion.ControlFadeMs)),
                     exit = shrinkVertically(tween(TingYuMotion.SizeShortMs)) + fadeOut(tween(TingYuMotion.PageFadeMs)),
                 ) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            enabled = !recipeBusy && actions.available,
-                            onClick = {
-                                recipeStatus = ""
-                                try { recipePicker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
-                                catch (_: Exception) { recipeStatus = "无法打开系统文件选择器。" }
-                            },
-                            modifier = Modifier.align(Alignment.End),
-                        ) { Text("导入配方", color = theme.accent) }
-                        if (recipeStatus.isNotEmpty()) Text(recipeStatus, color = theme.muted, fontSize = 11.5.sp)
+                    Column(Modifier.fillMaxWidth()) {
+                        if (recipeStatus.isNotEmpty()) Text(recipeStatus, color = theme.muted, fontSize = 11.5.sp, modifier = Modifier.padding(vertical = 4.dp))
                         if (effects.userRecipes.isEmpty()) {
                             Text("暂无已保存配方，可在 AI 调音师或声境微调中保存。", color = theme.muted, fontSize = 11.5.sp)
                         } else {
                             effects.userRecipes.forEachIndexed { userIdx, recipe ->
                                 val selected = effects.enabled && effects.activeRecipeId == recipe.id
                                 Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) theme.accent.copy(alpha = 0.12f) else theme.card.copy(alpha = 0.45f))
-                                        .border(1.dp, if (selected) theme.accent.copy(alpha = 0.55f) else theme.line, RoundedCornerShape(12.dp))
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) {
-                                            renamingIdx = -1
-                                            deletingIdx = -1
-                                            actions.send("effectsSelectUserRecipe", userIdx.toDouble())
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            recipe.name,
-                                            color = if (selected) theme.accent else theme.text,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
+                                    // 48dp independent hit targets; the painted row is only 40dp at normal text size.
+                                    Box(Modifier.fillMaxWidth()) {
+                                        val rowShape = RoundedCornerShape(12.dp)
+                                        Box(
+                                            Modifier.matchParentSize().padding(vertical = 4.dp)
+                                                .clip(rowShape)
+                                                .background(if (selected) theme.accent.copy(alpha = 0.12f) else theme.card.copy(alpha = 0.45f))
+                                                .border(1.dp, if (selected) theme.accent.copy(alpha = 0.55f) else theme.line, rowShape)
+                                                .testTag("recipe-row-${recipe.id}"),
                                         )
-                                        if (selected) {
-                                            Text("使用中", color = theme.accent, fontSize = 10.5.sp, modifier = Modifier.padding(end = 8.dp))
-                                        }
-                                        var menuOpen by remember(recipe.id) { mutableStateOf(false) }
-                                        Box {
-                                            TextButton(
-                                                onClick = { menuOpen = true },
-                                                modifier = Modifier.semantics { contentDescription = "配方更多操作" },
-                                            ) { Text("⋯", fontSize = 21.sp, color = theme.text) }
-                                            DropdownMenu(
-                                                expanded = menuOpen,
-                                                onDismissRequest = { menuOpen = false },
-                                                containerColor = theme.card,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, theme.line),
-                                                tonalElevation = 0.dp,
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                Modifier.weight(1f).heightIn(min = 48.dp)
+                                                    .testTag("recipe-select-${recipe.id}")
+                                                    .semantics { this.selected = selected }
+                                                    .clickable(role = Role.Button, indication = null, interactionSource = remember { MutableInteractionSource() }) {
+                                                        renamingIdx = -1
+                                                        deletingIdx = -1
+                                                        actions.send("effectsSelectUserRecipe", userIdx.toDouble())
+                                                    }
+                                                    .padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                DropdownMenuItem(
-                                                    text = { Text("分享配方", color = if (recipe.sharePayload.isNotEmpty() && !recipeBusy) theme.text else theme.muted, fontSize = 13.sp) },
-                                                    enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        recipeScope.launch {
-                                                            recipeBusy = true
-                                                            recipeStatus = ""
-                                                            try { SoundRecipeFile.share(recipeContext, recipe.sharePayload) }
-                                                            catch (cancel: CancellationException) { throw cancel }
-                                                            catch (_: Exception) { recipeStatus = "无法分享此配方，请重试。" }
-                                                            finally { recipeBusy = false }
-                                                        }
-                                                    },
+                                                Text(
+                                                    recipe.name,
+                                                    color = if (selected) theme.accent else theme.text,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    modifier = Modifier.weight(1f),
                                                 )
-                                                DropdownMenuItem(
-                                                    text = { Text("导出到文件", color = if (recipe.sharePayload.isNotEmpty() && !recipeBusy) theme.text else theme.muted, fontSize = 13.sp) },
-                                                    enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
-                                                    onClick = {
+                                                if (selected) {
+                                                    Text("使用中", color = theme.accent, fontSize = 10.5.sp, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+                                                }
+                                            }
+                                            var menuOpen by remember(recipe.id) { mutableStateOf(false) }
+                                            Box {
+                                                Box(
+                                                    Modifier.size(48.dp)
+                                                        .testTag("recipe-more-${recipe.id}")
+                                                        .clickable(role = Role.Button) { menuOpen = true }
+                                                        .semantics { contentDescription = "配方更多操作" }
+                                                        .padding(end = 10.dp),
+                                                    contentAlignment = Alignment.CenterEnd,
+                                                ) { PageIcon("ellipsis", theme.muted, Modifier.size(18.dp)) }
+                                                DropdownMenu(
+                                                    expanded = menuOpen,
+                                                    onDismissRequest = { menuOpen = false },
+                                                    containerColor = theme.card,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, theme.line),
+                                                    tonalElevation = 0.dp,
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("分享配方", color = if (recipe.sharePayload.isNotEmpty() && !recipeBusy) theme.text else theme.muted, fontSize = 13.sp) },
+                                                        enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
+                                                        onClick = {
+                                                            menuOpen = false
+                                                            recipeScope.launch {
+                                                                recipeBusy = true
+                                                                recipeStatus = ""
+                                                                try { SoundRecipeFile.share(recipeContext, recipe.sharePayload) }
+                                                                catch (cancel: CancellationException) { throw cancel }
+                                                                catch (_: Exception) { recipeStatus = "无法分享此配方，请重试。" }
+                                                                finally { recipeBusy = false }
+                                                            }
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("导出到文件", color = if (recipe.sharePayload.isNotEmpty() && !recipeBusy) theme.text else theme.muted, fontSize = 13.sp) },
+                                                        enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
+                                                        onClick = {
+                                                            menuOpen = false
+                                                            pendingRecipeExport = recipe.sharePayload
+                                                            try { recipeExport.launch("听屿音效配方.json") }
+                                                            catch (_: Exception) {
+                                                                pendingRecipeExport = null
+                                                                recipeStatus = "无法打开系统文件保存器。"
+                                                            }
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(text = { Text("重命名", color = theme.text, fontSize = 13.sp) }, onClick = {
                                                         menuOpen = false
-                                                        pendingRecipeExport = recipe.sharePayload
-                                                        try { recipeExport.launch("听屿音效配方.json") }
-                                                        catch (_: Exception) {
-                                                            pendingRecipeExport = null
-                                                            recipeStatus = "无法打开系统文件保存器。"
-                                                        }
-                                                    },
-                                                )
-                                                DropdownMenuItem(text = { Text("重命名", color = theme.text, fontSize = 13.sp) }, onClick = {
-                                                    menuOpen = false
-                                                    deletingIdx = -1
-                                                    renamingIdx = userIdx
-                                                    renameDraft = recipe.name
-                                                })
-                                                DropdownMenuItem(text = { Text("删除", color = theme.danger, fontSize = 13.sp) }, onClick = {
-                                                    menuOpen = false
-                                                    renamingIdx = -1
-                                                    deletingIdx = userIdx
-                                                })
+                                                        deletingIdx = -1
+                                                        renamingIdx = userIdx
+                                                        renameDraft = recipe.name
+                                                    })
+                                                    DropdownMenuItem(text = { Text("删除", color = theme.danger, fontSize = 13.sp) }, onClick = {
+                                                        menuOpen = false
+                                                        renamingIdx = -1
+                                                        deletingIdx = userIdx
+                                                    })
+                                                }
                                             }
                                         }
                                     }
@@ -2765,6 +2782,49 @@ private fun AiTunerStudioBlock(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Keep independent accessible import and disclosure actions on the existing single header row. */
+@Composable
+private fun RecipeDisclosureHeader(
+    theme: ToolsTheme,
+    title: String,
+    expanded: Boolean,
+    importEnabled: Boolean,
+    onToggle: () -> Unit,
+    onImport: () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val showImportText = maxWidth >= 280.dp && LocalDensity.current.fontScale <= 1.2f
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .semantics { stateDescription = if (expanded) "已展开" else "已折叠" },
+                contentAlignment = Alignment.CenterStart,
+            ) { Text(title, color = theme.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold) }
+            Row(
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+                    .clickable(enabled = importEnabled, role = Role.Button, onClick = onImport)
+                    .semantics { contentDescription = "导入配方" }
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val color = if (importEnabled) theme.accent else theme.muted
+                PageIcon("download", color, Modifier.size(16.dp))
+                if (showImportText) Text("导入", color = color, fontSize = 12.sp, modifier = Modifier.padding(start = 3.dp))
+            }
+            Box(
+                Modifier.size(48.dp).clickable(role = Role.Button, onClick = onToggle)
+                    .semantics { contentDescription = if (expanded) "折叠音效配方" else "展开音效配方" },
+                contentAlignment = Alignment.CenterEnd,
+            ) { PageIcon(if (expanded) "chevron-up" else "chevron-down", theme.accent, Modifier.size(16.dp)) }
         }
     }
 }
