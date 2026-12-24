@@ -5,7 +5,7 @@ import type {ObsBrowserSourceConfig} from '@/types/obsBrowserSource';
 import {PlayerState} from '@/types';
 const raw={manifest:{schemaVersion:1,id:'ext:qa.geometry',versionCode:1,hostApi:1,entryType:'declarative-v1',entryPath:'stage.json',targets:['front','rear'],backends:['web'],visual:{audioReactive:true}},stage:{renderer:'lyrics-geometry-v1',color:'#EEF2FF',accentColor:'#6E74C9',backgroundColor:'#101631',shape:'circle'},parameters:{scale:1.5,audioReactive:true},generation:7,scope:'manual'};
 const owner={engine:'media3',songKey:'song-a',epoch:'epoch-a',outputSessionId:'output-a',sessionId:'native-process',eventRevision:1,playing:false,positionMs:3000,durationMs:50_000,title:'Fixture A'};
-const base={activePlaybackContext:'main',stageSource:null,hasTrack:true,song:{id:'song-a',name:'Fixture A'},lyrics:{lines:[]},songArtist:'Fixture',visualizerMode:'classic',playbackSongKey:owner.songKey,playbackSessionId:owner.outputSessionId,playbackEpoch:owner.epoch} as ObsBrowserSourceConfig;
+const base={activePlaybackContext:'main',stageSource:null,hasTrack:true,song:{id:'song-a',name:'Fixture A'},lyrics:{lines:[]},songArtist:'Fixture',visualizerMode:'classic',playbackSongKey:owner.songKey,playbackSessionId:owner.outputSessionId,playbackEpoch:owner.epoch} as unknown as ObsBrowserSourceConfig;
 const first=()=>({revision:1,config:base,owner,track:owner,clock:{currentTime:3,duration:50,playerState:PlayerState.PAUSED,playbackRate:1,sentAtMs:Date.now(),playbackSongKey:owner.songKey,playbackSessionId:owner.outputSessionId,playbackEpoch:owner.epoch}} as RearStateSnapshot);
 function install(origin='https://rear.folia.local'){
     vi.stubGlobal('window',Object.assign(new EventTarget(),{setTimeout,clearTimeout,location:{origin}}));
