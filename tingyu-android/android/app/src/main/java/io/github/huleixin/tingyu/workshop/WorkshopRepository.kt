@@ -241,6 +241,11 @@ internal class WorkshopRepository(
             .put("catalogAccessBlockedReason",catalogGate?:JSONObject.NULL).put("lastNetworkTrace",transport?.networkTrace()?:JSONObject.NULL).put("supportedTargets",JSONArray(supportedTargets.filter{allowed(it)})).put("entitled",entitled())
             .put("catalogEntries",catalog).put("installed",installed).put("selections",select).put("selectionVersions",selectionVersions).put("jobs",j)
             // The foreground selection and its verified descriptor must describe the same generation.
+            // Durable manual intent is separate from the currently usable descriptor. During cold
+            // restore a compatible rear host/entitlement may not be ready yet; do not mistake
+            // a null usable selection for no saved user choice. Never grants access by itself.
+            .put("rearManualRequested",selections["rear"]?.id?:JSONObject.NULL)
+            .put("rearManualReason",selections["rear"]?.let{val p=packs[it.id to it.version];if(p==null)"not_installed" else availability(p.entry,"rear")}?:JSONObject.NULL)
             .put("frontRequested",if(select.isNull("front"))JSONObject.NULL else effectiveSelection("front")?.id?:JSONObject.NULL)
             .put("frontActive",if(select.isNull("front"))JSONObject.NULL else
                 (currentCached("front")?:buildActive("front"))?.descriptor?.let(::copyJson)?:JSONObject.NULL)

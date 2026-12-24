@@ -56,15 +56,26 @@ internal class WorkshopDisk(context:Context, dirName:String = "stage-workshop-v1
 internal fun workshopProEntitled(a:ProEntitlementRecord,now:Long=System.currentTimeMillis()):Boolean =
     a.hasUnifiedPro(now)
 
+/** First-frame decision, not a new capability or entitlement. The unknown local inspect must
+ * finish before we can tell whether the user has a saved workshop stage. Definite local
+ * invalidity/absent intent settles even if an unrelated request is still running. */
+internal fun rearManualRestorePending(inspected:Boolean,storedIntent:Boolean,reason:String,
+    capabilityPending:Boolean,accessPending:Boolean):Boolean =
+    !inspected||(storedIntent&&reason !in setOf("revoked","host_incompatible","target_not_declared","not_installed","storage_integrity")&&
+        (capabilityPending||accessPending))
+
 /** Production trust is dedicated to this independent resource catalogue and only enabled after explicit
  * enrollment. Isolated Android tests use dependency injection in androidTest, never this bootstrap. */
 internal class WorkshopStore internal constructor(
     context:Context,policy:WorkshopPolicy?,transport:WorkshopTransport?,
     persistence:WorkshopPersistence=WorkshopDisk(context),entitled:()->Boolean={workshopProEntitled(ProAuthManager.entitlementState.value)},
     private val subscribeEntitlement:Boolean=true,
-    legacyParameters:((String)->Map<String,JSONObject>)?=null
+    legacyParameters:((String)->Map<String,JSONObject>)?=null,
+    private val testEntitlementReadPending:(()->Boolean)?=null
 ) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(3))
+    private val startupAccessCheck=java.util.concurrent.atomic.AtomicBoolean(subscribeEntitlement&&policy!=null&&transport!=null)
+    private val capabilityUpdates=java.util.concurrent.atomic.AtomicInteger(0)
     private val app=context.applicationContext
     private val rearPrefs=context.applicationContext.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE)
     private fun rearMode()=rearPrefs.getString("backend","shizuku") ?: "unknown"
@@ -90,17 +101,38 @@ internal class WorkshopStore internal constructor(
         .put("songSelections",JSONObject()).put("selections",JSONObject().put("front",JSONObject.NULL).put("rear",JSONObject.NULL)).put("jobs",org.json.JSONArray())
         .put("generation",0).put("localBytes",0).put("errorCode",JSONObject.NULL)))
     val state:StateFlow<JSONObject> = mutable.asStateFlow()
-    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending()},legacyParameters=legacyParameters)
+    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={testEntitlementReadPending?.invoke() ?: (subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending())},legacyParameters=legacyParameters)
     private val rearCapabilityListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
-        if(key=="backend"||key=="auto_enabled"){ThemeWorkshopProjection.modeChanged(app);RearFixedBuiltinMode.modeChanged(app);scope.launch{repository.capabilityChanged()}}
+        if(key=="backend"||key=="auto_enabled"){ThemeWorkshopProjection.modeChanged(app);RearFixedBuiltinMode.modeChanged(app);requestCapabilityRefresh()}
     }
     private val lastLspAvailable=java.util.concurrent.atomic.AtomicBoolean(lspRear())
     private val hostListener=RearHostUpdates.Listener {
-        val now=lspRear();if(lastLspAvailable.getAndSet(now)!=now)scope.launch{repository.capabilityChanged()}
+        val now=lspRear();if(lastLspAvailable.getAndSet(now)!=now)requestCapabilityRefresh()
         if(rearMode()=="lsp")RearFixedBuiltinMode.hostChanged(app)
     }
     private val initialized=CompletableDeferred<Unit>()
-    internal fun rearRegistryReady():Boolean=initialized.isCompleted&&(!subscribeEntitlement||!ProAuthManager.entitlementState.value.unifiedProPending())
+    // Local verification and the one genuine initial status request are separate. A stale or
+    // missing grant is not an entitlement; after that request completes/fails we can settle on
+    // the safe built-in fallback. A fresh offline grant never waits for the network.
+    private fun entitlementRestorePending():Boolean=testEntitlementReadPending?.invoke() ?:
+        (startupAccessCheck.get()&&subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending())
+    internal fun rearRegistryReady():Boolean=initialized.isCompleted&&capabilityUpdates.get()==0&&!entitlementRestorePending()
+    internal fun rearStoredIntentOrUnknown():Boolean=!initialized.isCompleted||
+        !mutable.value.isNull("rearManualRequested")
+    internal fun rearRestorePending():Boolean = rearManualRestorePending(
+        initialized.isCompleted,rearStoredIntentOrUnknown(),mutable.value.optString("rearManualReason",""),
+        capabilityUpdates.get()>0,entitlementRestorePending())
+    private fun signalRearRestoration(){
+        if(themeRear())ThemeWorkshopProjection.registryChanged(app)
+        RearFixedBuiltinMode.registryChanged(app)
+    }
+    private fun requestCapabilityRefresh(){
+        capabilityUpdates.incrementAndGet()
+        scope.launch{
+            try{repository.capabilityChanged()}
+            finally{capabilityUpdates.decrementAndGet();signalRearRestoration()}
+        }
+    }
     private var expiry:Job?=null
     private data class WorkshopGate(val accountId:String,val deviceToken:String,val entitled:Boolean,val pending:Boolean)
     private val entitlementGateLock=Any()
@@ -124,11 +156,18 @@ internal class WorkshopStore internal constructor(
             initialized.complete(Unit)
             // The first publication may precede native host/selection readiness; notify after the
             // initialization fence so an already connected rear can resolve without opening the UI.
-            if(themeRear())ThemeWorkshopProjection.registryChanged(app)
-            RearFixedBuiltinMode.registryChanged(app)
-            if (subscribeEntitlement && policy != null && transport != null &&
-                ProAuthManager.entitlementState.value.deviceToken.isNotBlank())
-                runCatching { ProAuthManager(app).refreshStatus(force = false) }
+            signalRearRestoration()
+            try{
+                if(subscribeEntitlement&&policy!=null&&transport!=null&&
+                    ProAuthManager.entitlementState.value.deviceToken.isNotBlank())
+                    runCatching { ProAuthManager(app).refreshStatus(force=false) }
+            }finally{
+                // A status failure is not a valid paid grant. End only this startup request;
+                // subsequent real entitlement updates still re-evaluate the persisted choice.
+                startupAccessCheck.set(false)
+                if(subscribeEntitlement)reconcileEntitlementGate()
+                signalRearRestoration()
+            }
         }
         if(subscribeEntitlement&&policy!=null&&transport!=null)scope.launch{
             initialized.await()
@@ -201,7 +240,7 @@ internal class WorkshopStore internal constructor(
         /** Native demand is sufficient to start verification; the foreground Activity is not required. */
         @JvmStatic fun prepareRear(context:Context){
             val app=context.applicationContext
-            if(instance!=null||!app.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE).getBoolean("auto_enabled",false))return
+            if((instance!=null&&instanceChannel==WorkshopOnlineBootstrap.activeChannel(app))||!app.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE).getBoolean("auto_enabled",false))return
             if(!rearStartupPending.compareAndSet(false,true))return
             rearStartupScope.launch{try{get(app)}finally{rearStartupPending.set(false)}}
         }
@@ -212,7 +251,12 @@ internal class WorkshopStore internal constructor(
         @JvmStatic fun appRearFont(context:Context,id:String,versionCode:Int,sha256:String):ByteArray?=get(context).let{
             if(it.appOwnedRear())it.repository.cachedFont("rear",id,versionCode,sha256)else null
         }
-        @JvmStatic fun themeCapabilityChanged(context:Context){get(context).let{it.scope.launch{it.repository.capabilityChanged()}}}
+        @JvmStatic fun themeCapabilityChanged(context:Context){get(context).requestCapabilityRefresh()}
+        /** Pending is display readiness only. Never grants resource access or exposes saved IDs. */
+        private fun rearBootInstance(context:Context):WorkshopStore? =
+            instance?.takeIf{instanceChannel==WorkshopOnlineBootstrap.activeChannel(context)}
+        @JvmStatic fun rearRestorePending(context:Context):Boolean = rearBootInstance(context)?.rearRestorePending() ?: run{prepareRear(context);true}
+        @JvmStatic fun rearStoredIntentOrUnknown(context:Context):Boolean = rearBootInstance(context)?.rearStoredIntentOrUnknown() ?: run{prepareRear(context);true}
         @JvmStatic fun themeRearDescriptor(context:Context):JSONObject?=get(context).let{if(it.themeRear())it.repository.cachedStage("rear") else null}
         @JvmStatic fun themeRearFontPacket(context:Context,id:String,versionCode:Int,sha256:String,chunk:Int):JSONObject?=get(context).let{if(it.themeRear())it.repository.cachedFontPacket("rear",id,versionCode,sha256,chunk)else null}
         @JvmStatic fun appEditorFont(context:Context,target:String,id:String,versionCode:Int,sha256:String):ByteArray?=

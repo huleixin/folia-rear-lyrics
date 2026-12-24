@@ -13,7 +13,9 @@ import org.json.JSONObject
 /** App-owned rear ordinary selection. Uses existing native random ledger + verified Workshop store
  * only. The LSP fixed renderer uses an asynchronous native decision; never forwards the descriptor to shared host. */
 internal object WorkshopRearAutomation {
-    data class Receipt(val descriptor:JSONObject?,val builtin:String?)
+    // Null descriptor is not always a completed ordinary choice. A cold renderer must not
+    // treat an unresolved local registry/authorization/host handshake as an ordinary fallback.
+    data class Receipt(val descriptor:JSONObject?,val builtin:String?,val pending:Boolean=false)
     private data class Settled(val identity:WorkshopTrackIdentity,val extension:String?,val builtin:String?,val manual:Boolean=false)
     private val gate=Any()
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -61,20 +63,31 @@ internal object WorkshopRearAutomation {
         val policy=input?.optJSONObject("policy")
         val track=RearNativeTrack.snapshot()
         val id=identity(track)
-        if(id==null)return if(policy==null||!policy.optBoolean("enabled"))Receipt(cached(app,backend)?.takeIf{it.optString("scope","manual")=="manual"},null) else Receipt(null,null)
+        val store=WorkshopStore.get(app)
+        if(id==null){
+            val d=if(policy==null||!policy.optBoolean("enabled"))
+                cached(app,backend)?.takeIf{it.optString("scope","manual")=="manual"} else null
+            return Receipt(d,null,d==null&&store.rearRestorePending())
+        }
         return synchronized(gate){
             if(lastMode!=mode){lastMode=mode;last=null;directorOwnership=null}
-            val store=WorkshopStore.get(app)
             val manual=store.state.value.optJSONObject("manualOverrides")?.optJSONObject("rear")
             if(manual!=null&&manual.optString("songKey")==id.songKey&&manual.optString("sessionId")==id.sessionId&&manual.optString("epoch")==id.epoch){
                 last=Settled(id,null,null,true)
-                return@synchronized Receipt(selectedDescriptor(app,last!!,backend),null)
+                val d=selectedDescriptor(app,last!!,backend)
+                return@synchronized Receipt(d,null,d==null&&store.rearRestorePending())
             }
             val manualFallback= { cached(app,backend)?.takeIf{it.optString("scope","manual")=="manual"} }
             val fixedOrInitial=policy==null||!policy.optBoolean("enabled")||policy.optString("initialSongKey")==id.songKey
             // Signed persistence/entitlements hydrate asynchronously in the rear-only process. Do
             // not permanently settle the current track or consume a shuffle while still loading.
-            if(!store.rearRegistryReady())return@synchronized Receipt(if(fixedOrInitial)manualFallback()else null,null)
+            if(!store.rearRegistryReady()){
+                val d=if(fixedOrInitial)manualFallback()else null
+                // For an ordinary fixed route with no saved manual intent, there is no reason
+                // to hold playback for an unrelated entitlement status request after inspection.
+                return@synchronized Receipt(d,null,d==null&&(store.rearRestorePending()||
+                    (!fixedOrInitial&&policy?.optBoolean("enabled")==true)))
+            }
             val paid=StageProRuntime.rearSelection(id.songKey,id.epoch,id.sessionId)
             if(paid?.optString("mode") in setOf("smart","random")&&(backend!="lsp"||FixedBuiltinReviewed.explicitDirectorEnabled(StageProRuntime.snapshot(app)))){
                 val extension=paid?.optString("workshopStageId")?.takeIf(idPattern::matches)
@@ -85,10 +98,15 @@ internal object WorkshopRearAutomation {
                 val owns=directorOwnsRear(entitled,if(entitled)StageProRuntime.snapshot(app)else JSONObject())
                 // snapshot() bootstraps asynchronously. An empty screens map is not proof that
                 // director owns this track. Retry next native renderer read without any new shuffle.
-                if(owns==null)return@synchronized Receipt(if(fixedOrInitial)manualFallback()else null,null)
+                if(owns==null){
+                    val d=if(fixedOrInitial)manualFallback()else null
+                    return@synchronized Receipt(d,null,d==null&&(store.rearStoredIntentOrUnknown()||
+                        policy?.optBoolean("enabled")==true))
+                }
                 directorOwnership=id to owns
             }
-            if(directorOwnership?.second==true)return@synchronized Receipt(null,null)
+            if(directorOwnership?.second==true)
+                return@synchronized Receipt(null,null,paid==null)
             if(policy==null||!policy.optBoolean("enabled"))return@synchronized Receipt(manualFallback(),null)
             val settled=last
             if(settled?.identity==id) {
@@ -102,7 +120,8 @@ internal object WorkshopRearAutomation {
                 val selected=Settled(id,null,null,true);last=selected
                 return@synchronized Receipt(selectedDescriptor(app,selected,backend),null)
             }
-            if(!canSettleRearChoice(store.rearRegistryReady(),directorOwnership?.takeIf{it.first==id}?.second))return@synchronized Receipt(null,null)
+            if(!canSettleRearChoice(store.rearRegistryReady(),directorOwnership?.takeIf{it.first==id}?.second))
+                return@synchronized Receipt(null,null,true)
             val snapshot=store.state.value
             val extensionIds=candidates(policy,snapshot)
             if(extensionIds.isEmpty()){
