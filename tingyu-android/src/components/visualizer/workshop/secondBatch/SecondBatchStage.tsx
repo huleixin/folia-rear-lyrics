@@ -41,10 +41,13 @@ const SecondBatchStage=React.memo(function SecondBatchStage(props:Props) {
     const context=useMemo(()=>makeStageContext({
         target:props.descriptor.target,instance:props.trackInstance,title:props.songTitle,artist:props.songArtist,duration:props.duration,lyrics:lyricLines,
         fontFamily:resolveThemeFontStack(theme),fontWeight:resolveThemeFontWeight(theme,700),lyricsScale:props.lyricsFontScale,subtitleScale:props.subtitleFontScale,
-        transparent:props.background?.transparent===true,showText:props.showText!==false,showTranslation:props.showSubtitleTranslation!==false&&!props.hideTranslationSubtitle,
+        // The rear host can supply a transparent composition layer even when a
+        // downloaded stage owns its backdrop. Preserve explicit per-stage transparency,
+        // never inherit a host blend flag as a default empty camera-side background.
+        transparent:props.descriptor.target==='rear'?props.descriptor.settings.transparentBackground===true:props.background?.transparent===true,showText:props.showText!==false,showTranslation:props.showSubtitleTranslation!==false&&!props.hideTranslationSubtitle,
         subtitleContentMode:props.subtitleContentMode,staticMode:props.staticMode===true,quality:getDevicePerformanceTier()==='low'?'low':'normal',
         theme:{primary:theme.primaryColor,accent:theme.accentColor,background:theme.backgroundColor}
-    }),[props.descriptor.target,props.trackInstance,props.songTitle,props.songArtist,props.duration,lyricLines,theme,props.lyricsFontScale,props.subtitleFontScale,props.background?.transparent,props.showText,props.showSubtitleTranslation,props.hideTranslationSubtitle,props.subtitleContentMode,props.staticMode]);
+    }),[props.descriptor.target,props.trackInstance,props.songTitle,props.songArtist,props.duration,lyricLines,theme,props.lyricsFontScale,props.subtitleFontScale,props.background?.transparent,props.descriptor.settings.transparentBackground,props.showText,props.showSubtitleTranslation,props.hideTranslationSubtitle,props.subtitleContentMode,props.staticMode]);
     const current=useRef(context);current.current=context;
     useLayoutEffect(()=>{
         const surface=canvas.current;if(!surface)return;
