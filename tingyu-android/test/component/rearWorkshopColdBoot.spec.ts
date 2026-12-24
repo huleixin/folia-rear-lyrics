@@ -6,7 +6,7 @@ import {rearStageConfig} from './rearStageFixture';
 // This is silent synthetic data; never loads external artwork or music.
 test('Shizuku cold Workshop never mounts builtin during registry or lazy chunk wait',async({page,baseURL})=>{
     const origin='https://rear.folia.local',dev=baseURL??'http://127.0.0.1:4173';
-    let pending=true,ready=0,requestedLazy=false,releaseLazy=()=>undefined;
+    let pending=true,ready=0,requestedLazy=false;let releaseLazy:()=>void=()=>undefined;
     const waitLazy=new Promise<void>(resolve=>{releaseLazy=resolve;});
     const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
     const cfg={...rearStageConfig('classic'),playbackSongKey:'fixture',playbackEpoch:'fixture#1',playbackSessionId:'speaker'};
