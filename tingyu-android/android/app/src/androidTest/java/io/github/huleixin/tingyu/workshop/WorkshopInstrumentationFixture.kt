@@ -60,7 +60,7 @@ internal object WorkshopInstrumentationFixture {
     /** Isolated Android instrumentation process injects dependencies via reflection solely in androidTest.
      * The production singleton factory exposes no test switch or public injection path.
      * Persist test ledger in distinct instrumentation-only private directory; never production ledger. */
-    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),reopenSecondBatch:Boolean=false,entitled:()->Boolean={false}):Session {
+    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),reopenSecondBatch:Boolean=false,beforeLedgerRead:(()->Unit)?=null,testEntitlementReadPending:(()->Boolean)?=null,entitled:()->Boolean={false}):Session {
         val args=InstrumentationRegistry.getArguments()
         val key=args.getString("workshopPublicKey")?:error("Pass public key as instrumentation argument")
         val url=args.getString("workshopCatalogUrl")?:error("Pass isolated emulator endpoint")
@@ -90,14 +90,21 @@ internal object WorkshopInstrumentationFixture {
         check(root.isDirectory||root.mkdirs())
         val ledger=File(root,"test-ledger.json")
         if(second)check(ledger.exists()==reopenSecondBatch){"Use a fresh isolated second batch test run, or explicitly reopen its existing fixture ledger"} else check(!reopenSecondBatch)
+        check((beforeLedgerRead==null&&testEntitlementReadPending==null)||second&&reopenSecondBatch) // Instrumentation-only cold-start timing fence.
         val persistence=object:WorkshopPersistence{
-            override fun read()=if(ledger.isFile)ledger.inputStream().use{it.bounded(16*1024*1024)}else null
+            override fun read():ByteArray?{beforeLedgerRead?.invoke();return if(ledger.isFile)ledger.inputStream().use{it.bounded(16*1024*1024)}else null}
             override fun replace(bytes:ByteArray){
                 val tmp=File(root,"test-ledger.tmp")
                 try{FileOutputStream(tmp).use{it.write(bytes);it.fd.sync()};Os.rename(tmp.absolutePath,ledger.absolutePath)}finally{tmp.delete()}
             }
         }
-        val store=WorkshopStore(instrumentation.targetContext,policy,transport,persistence,entitled,false)
+        // Instrumentation can exercise the untouched 602 baseline APK and this candidate with
+        // identical test bytecode. Select only a known internal constructor arity; the candidate
+        // adds a closed pending-read seam, while the baseline must have none (ledger case only).
+        val constructors=WorkshopStore::class.java.declaredConstructors.filter{!it.isSynthetic}
+        val current=constructors.singleOrNull{it.parameterCount==8}
+        val store=if(current!=null){current.isAccessible=true;current.newInstance(instrumentation.targetContext,policy,transport,persistence,entitled,false,null,testEntitlementReadPending) as WorkshopStore}
+            else {check(testEntitlementReadPending==null){"Delayed entitlement needs candidate internal readiness seam"};val baseline=constructors.single{it.parameterCount==7};baseline.isAccessible=true;baseline.newInstance(instrumentation.targetContext,policy,transport,persistence,entitled,false,null) as WorkshopStore}
         val f=WorkshopStore::class.java.getDeclaredField("instance").apply{isAccessible=true}
         val old=f.get(null) as? WorkshopStore
         f.set(null,store)
