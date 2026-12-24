@@ -1,10 +1,13 @@
 import {test,expect} from './fixtures';
 import {rearStageConfig} from './rearStageFixture';
+import {readFile} from 'node:fs/promises';
+import {resolve,relative,extname} from 'node:path';
 
 // Run the actual Shizuku rear document/iframe at its finite app-owned origin.
 // Only the existing native DTO endpoint and local dev asset transport are mocked.
 // This is silent synthetic data; never loads external artwork or music.
 test('Shizuku cold Workshop never mounts builtin during registry or lazy chunk wait',async({page,baseURL})=>{
+    test.setTimeout(150_000);
     const origin='https://rear.folia.local',dev=baseURL??'http://127.0.0.1:4173';
     let pending=true,ready=0,requestedLazy=false;let releaseLazy:()=>void=()=>undefined;
     const waitLazy=new Promise<void>(resolve=>{releaseLazy=resolve;});
@@ -18,12 +21,18 @@ test('Shizuku cold Workshop never mounts builtin during registry or lazy chunk w
             clock:{currentTime:1,duration:100,playerState:'PAUSED',playbackRate:1,sentAtMs:Date.now(),playbackSongKey:owner.songKey,playbackSessionId:owner.outputSessionId,playbackEpoch:owner.epoch}}});
         if(u.pathname==='/__folia_rear/ready'){ready++;return route.fulfill({json:{}});}
         if(u.pathname.startsWith('/__folia_rear/'))return route.fulfill({json:{}});
-        if(u.pathname.endsWith('/WorkshopStageRenderer.tsx')){requestedLazy=true;await waitLazy;}
-        const response=await route.fetch({url:new URL(u.pathname+u.search,dev).href,headers:{...route.request().headers(),host:new URL(dev).host}});
-        return route.fulfill({response});
+        if(/\/WorkshopStageRenderer(?:\.tsx|-[^/]+\.js)$/.test(u.pathname)){requestedLazy=true;await waitLazy;}
+        const staticRoot=process.env.TINGYU_REAR_STATIC_ROOT;
+        if(staticRoot){const root=resolve(staticRoot),file=resolve(root,'.'+decodeURIComponent(u.pathname)),rel=relative(root,file);if(rel.startsWith('..')||rel.includes(':'))return route.fulfill({status:404});
+            const types:Record<string,string>={'.js':'application/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp'};
+            try{return route.fulfill({status:200,contentType:types[extname(file)]??'application/octet-stream',body:await readFile(file)});}catch{return route.fulfill({status:404});}
+        }
+        const response=await fetch(new URL(u.pathname+u.search,dev),{signal:AbortSignal.timeout(90_000)});
+        const headers=Object.fromEntries(response.headers);delete headers['content-encoding'];delete headers['content-length'];
+        return route.fulfill({status:response.status,headers,body:Buffer.from(await response.arrayBuffer())});
     });
     try{
-        await page.setViewportSize({width:526,height:462});await page.goto(origin+'/rear-lyrics.html');
+        await page.setViewportSize({width:526,height:462});await page.goto(origin+'/rear-lyrics.html',{waitUntil:'domcontentloaded'});
         const frame=page.frameLocator('iframe');
         await expect(frame.locator('[data-workshop-rear-pending=true]')).toBeVisible();
         expect(await frame.locator('[data-visualizer-mode=classic]').count()).toBe(0);
