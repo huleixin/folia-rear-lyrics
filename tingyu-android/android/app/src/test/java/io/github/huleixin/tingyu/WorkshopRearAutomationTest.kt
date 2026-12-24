@@ -43,4 +43,31 @@ class WorkshopRearAutomationTest {
         s.put("supportedTargets",JSONArray(listOf("front")))
         assertTrue(WorkshopRearAutomation.candidates(policy(true),s).isEmpty())
     }
+    private fun director(mode:String, configured:Boolean=true, installed:Boolean=true)=JSONObject()
+        .put("installed",installed).put("screens",JSONObject().put("rear",JSONObject().put("mode",mode).put("configured",configured)))
+    @Test fun coldDirectorSnapshotDoesNotOwnOrSettleARealPaidUsersManualStage(){
+        // StageProRuntime starts with an empty published snapshot, even after paid rights hydrate.
+        val loading=WorkshopRearAutomation.directorOwnsRear(true,JSONObject())
+        assertNull(loading)
+        assertFalse(WorkshopRearAutomation.canSettleRearChoice(true,loading))
+        val fixed=WorkshopRearAutomation.directorOwnsRear(true,director("fixed"))
+        assertEquals(false,fixed)
+        assertTrue(WorkshopRearAutomation.canSettleRearChoice(true,fixed))
+    }
+    @Test fun onlyExplicitInstalledConfiguredSmartOrRandomDirectorOwnsRear(){
+        for(mode in listOf("smart","random")) {
+            assertEquals(true,WorkshopRearAutomation.directorOwnsRear(true,director(mode)))
+            assertFalse(WorkshopRearAutomation.canSettleRearChoice(true,WorkshopRearAutomation.directorOwnsRear(true,director(mode))))
+            assertEquals(false,WorkshopRearAutomation.directorOwnsRear(true,director(mode,configured=false)))
+            assertEquals(false,WorkshopRearAutomation.directorOwnsRear(true,director(mode,installed=false)))
+            assertEquals(false,WorkshopRearAutomation.directorOwnsRear(false,director(mode)))
+        }
+        assertNull(WorkshopRearAutomation.directorOwnsRear(true,JSONObject().put("screens",JSONObject())))
+    }
+    @Test fun registryHydratingCannotSettleRandomEvenWithKnownFixedDirector(){
+        assertFalse(WorkshopRearAutomation.canSettleRearChoice(false,false))
+        assertFalse(WorkshopRearAutomation.canSettleRearChoice(false,null))
+        assertFalse(WorkshopRearAutomation.canSettleRearChoice(false,true))
+        assertTrue(WorkshopRearAutomation.canSettleRearChoice(true,false))
+    }
 }

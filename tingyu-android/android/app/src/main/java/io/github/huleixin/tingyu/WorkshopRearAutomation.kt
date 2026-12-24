@@ -33,6 +33,15 @@ internal object WorkshopRearAutomation {
             .filter{m->m.optJSONArray("targets")?.let{t->(0 until t.length()).any{t.optString(it)=="rear"}}==true}
             .map{it.optString("id")}.filter{idPattern.matches(it)&&it.length<=96}.distinct().take(40)
     }
+    /** Unknown (null) is deliberately distinct from a known disabled director. No I/O here. */
+    internal fun directorOwnsRear(stageEntitled:Boolean, snapshot:JSONObject):Boolean? {
+        if(!stageEntitled)return false
+        if(snapshot.optJSONObject("screens")?.optJSONObject("rear")==null)return null
+        return FixedBuiltinReviewed.explicitDirectorEnabled(snapshot)
+    }
+    /** A registry or director still hydrating must not consume a random decision for this track. */
+    internal fun canSettleRearChoice(registryReady:Boolean, directorOwns:Boolean?):Boolean =
+        registryReady&&directorOwns==false
     private fun cached(context:Context,backend:String)=when(backend){"theme"->WorkshopStore.themeRearDescriptor(context);"lsp"->WorkshopStore.get(context).lspFixedDescriptor();else->WorkshopStore.appRearDescriptor(context)}
     private fun selectedDescriptor(context:Context,decision:Settled,backend:String):JSONObject? {
         val descriptor=cached(context,backend)?:return null
@@ -61,21 +70,26 @@ internal object WorkshopRearAutomation {
                 last=Settled(id,null,null,true)
                 return@synchronized Receipt(selectedDescriptor(app,last!!,backend),null)
             }
+            val manualFallback= { cached(app,backend)?.takeIf{it.optString("scope","manual")=="manual"} }
+            val fixedOrInitial=policy==null||!policy.optBoolean("enabled")||policy.optString("initialSongKey")==id.songKey
+            // Signed persistence/entitlements hydrate asynchronously in the rear-only process. Do
+            // not permanently settle the current track or consume a shuffle while still loading.
+            if(!store.rearRegistryReady())return@synchronized Receipt(if(fixedOrInitial)manualFallback()else null,null)
             val paid=StageProRuntime.rearSelection(id.songKey,id.epoch,id.sessionId)
             if(paid?.optString("mode") in setOf("smart","random")&&(backend!="lsp"||FixedBuiltinReviewed.explicitDirectorEnabled(StageProRuntime.snapshot(app)))){
                 val extension=paid?.optString("workshopStageId")?.takeIf(idPattern::matches)
                 return@synchronized Receipt(selectedDescriptor(app,Settled(id,extension,null),backend),null)
             }
             if(directorOwnership?.first!=id){
-                val owns=if(ProAuthManager.stageProEntitled()){
-                    val doc=StageProRuntime.snapshot(app)
-                    val rear=doc.optJSONObject("screens")?.optJSONObject("rear")
-                    if(backend=="lsp")FixedBuiltinReviewed.explicitDirectorEnabled(doc) else rear==null||FixedBuiltinReviewed.explicitDirectorEnabled(doc)
-                }else false
+                val entitled=ProAuthManager.stageProEntitled()
+                val owns=directorOwnsRear(entitled,if(entitled)StageProRuntime.snapshot(app)else JSONObject())
+                // snapshot() bootstraps asynchronously. An empty screens map is not proof that
+                // director owns this track. Retry next native renderer read without any new shuffle.
+                if(owns==null)return@synchronized Receipt(if(fixedOrInitial)manualFallback()else null,null)
                 directorOwnership=id to owns
             }
             if(directorOwnership?.second==true)return@synchronized Receipt(null,null)
-            if(policy==null||!policy.optBoolean("enabled"))return@synchronized Receipt(cached(app,backend)?.takeIf{it.optString("scope","manual")=="manual"},null)
+            if(policy==null||!policy.optBoolean("enabled"))return@synchronized Receipt(manualFallback(),null)
             val settled=last
             if(settled?.identity==id) {
                 // A real manual workshop selection is authoritative for this track.
@@ -88,6 +102,7 @@ internal object WorkshopRearAutomation {
                 val selected=Settled(id,null,null,true);last=selected
                 return@synchronized Receipt(selectedDescriptor(app,selected,backend),null)
             }
+            if(!canSettleRearChoice(store.rearRegistryReady(),directorOwnership?.takeIf{it.first==id}?.second))return@synchronized Receipt(null,null)
             val snapshot=store.state.value
             val extensionIds=candidates(policy,snapshot)
             if(extensionIds.isEmpty()){
