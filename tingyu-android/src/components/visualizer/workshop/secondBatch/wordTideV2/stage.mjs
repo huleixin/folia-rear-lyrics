@@ -11,7 +11,7 @@ import { LyricsPost } from './post.mjs';
 import { drawSlot, drawBacking, weightCss } from './slots.mjs';
 import { drawDecor, drawComets, drawAccents } from './stageArt.mjs';
 import { drawTitleCard, drawPause } from './cards.mjs';
-import {layoutHost} from './host.mjs';
+import {layoutHost,withHostMetrics} from './host.mjs';
 
 const DEFAULT_PARAMS = Object.fromEntries((SKIN.parameters || []).map((item) => [item.id, item.defaultValue]));
 
@@ -453,7 +453,10 @@ export const mountZichao = (container, ctx, folium) => {
         if (frozen) return;
         frameCount += 1;
         if (DEBUG.includes('freeze') && frameCount > 120) frozen = true;
-        bindDirector();
+        return withHostMetrics(directorHost,bindDirector,()=>paintFrame(timestamp));
+    };
+
+    const paintFrame = (timestamp) => {
         const now = timestamp;
         const dt = lastFrameAt ? clamp((now - lastFrameAt) / 1000, 0, 0.1) : 1 / 60;
         lastFrameAt = now;
