@@ -60,7 +60,7 @@ internal object WorkshopInstrumentationFixture {
     /** Isolated Android instrumentation process injects dependencies via reflection solely in androidTest.
      * The production singleton factory exposes no test switch or public injection path.
      * Persist test ledger in distinct instrumentation-only private directory; never production ledger. */
-    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),entitled:()->Boolean={false}):Session {
+    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),entitled:()->Boolean={false},reopenSecondBatch:Boolean=false):Session {
         val args=InstrumentationRegistry.getArguments()
         val key=args.getString("workshopPublicKey")?:error("Pass public key as instrumentation argument")
         val url=args.getString("workshopCatalogUrl")?:error("Pass isolated emulator endpoint")
@@ -81,7 +81,7 @@ internal object WorkshopInstrumentationFixture {
         val root=File(instrumentation.targetContext.noBackupFilesDir,when(fixtureScope){"second-batch-v1"->"isolated-workshop-second-batch-v1-ledger-$run";"four-exact-release-bytes"->"isolated-workshop-four-exact-release-bytes-ledger";"four-preview-v2"->"isolated-workshop-four-preview-v2-ledger";"four-v2"->"isolated-workshop-four-v2-ledger";"sweet-v2"->"isolated-workshop-sweet-v2-ledger";else->"isolated-workshop-instrumentation-ledger"})
         check(root.isDirectory||root.mkdirs())
         val ledger=File(root,"test-ledger.json")
-        if(second)check(!ledger.exists()){"Use a fresh isolated second batch test run"}
+        if(second)check(ledger.exists()==reopenSecondBatch){"Use a fresh isolated second batch test run, or explicitly reopen its existing fixture ledger"} else check(!reopenSecondBatch)
         val persistence=object:WorkshopPersistence{
             override fun read()=if(ledger.isFile)ledger.inputStream().use{it.bounded(16*1024*1024)}else null
             override fun replace(bytes:ByteArray){
