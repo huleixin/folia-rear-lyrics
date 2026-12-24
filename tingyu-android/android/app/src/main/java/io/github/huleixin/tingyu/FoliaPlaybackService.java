@@ -322,6 +322,10 @@ public class FoliaPlaybackService extends Service {
         mediaSession.setActive(true);
         // Satisfy the foreground-service deadline before disk IO, hooks or playback metadata.
         ensureForegroundStarted();
+        if(getSharedPreferences("rear_lyrics",MODE_PRIVATE).getBoolean("auto_enabled",false)){
+            RearColdVisualConfig.prepare(this);
+            io.github.huleixin.tingyu.workshop.WorkshopStore.prepareRear(this);
+        }
         // 后台播放服务单独特拉起进程时不算「主界面启动」：它不加载 React，不该计入启动失败。
         io.github.huleixin.tingyu.diagnostics.StartupGuard.noteEntry("service");
         running = true;

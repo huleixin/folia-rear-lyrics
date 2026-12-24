@@ -4,7 +4,8 @@ import org.json.JSONObject;
 
 /** In-memory relay: full visual configuration changes rarely, clock/audio are cheap incremental updates. */
 public final class RearLyricsState {
-    private static JSONObject config, clock, audio;
+    private static volatile JSONObject config;
+    private static JSONObject clock, audio;
     private static JSONObject uploadedFont;
     private static int revision;
     private static String styleStamp = "";
@@ -12,13 +13,19 @@ public final class RearLyricsState {
     private static boolean manualQuality;
     private static String fixedModeStamp;
     private static volatile boolean fixedMainPlayback;
+    private static String coldOwnerStamp;
     static synchronized boolean ecoRequested() {
         return config != null && "eco".equals(config.optString("rearQuality"))
             && io.github.huleixin.tingyu.pro.ProAuthManager.rearQualityEntitled();
     }
     public static void qualityAccessChanged() { RearHostUpdates.changed(); }
-    static synchronized boolean hasConfig() { return config != null; }
-    static boolean fixedMainPlaybackAvailable(){return fixedMainPlayback;}
+    static boolean hasConfig() { return config != null || fixedMainPlaybackAvailable(); }
+    static boolean fixedMainPlaybackAvailable(){
+        JSONObject live=config;
+        if(live!=null)return RearFixedConfigProjection.mainTrackActive(live);
+        JSONObject track=RearNativeTrack.snapshot();
+        return RearColdVisualConfig.enabled()&&RearColdVisualConfig.realOwner(track,RearNativeTrack.standbyFor(track.optString("songKey")));
+    }
 
     static synchronized void update(JSONObject value) {
         JSONObject nextConfig = value.optJSONObject("config");
@@ -65,12 +72,18 @@ public final class RearLyricsState {
                 value.put("owner", track);
                 value.put("track", "media3".equals(track.optString("engine"))?track:JSONObject.NULL);
             }
-            boolean mainTrack=RearFixedConfigProjection.mainTrackActive(config);
+            JSONObject cold=config==null?RearColdVisualConfig.candidate(track,null):null;
+            boolean mainTrack=RearFixedConfigProjection.mainTrackActive(config!=null?config:cold);
             String fixedMode=allowFixed&&mainTrack?RearFixedBuiltinMode.projectedMode(track,appOwned):null;
             String lspBuiltin=allowFixed&&mainTrack&&fixedMode==null?RearFixedBuiltinMode.projectedBuiltin(track,appOwned):null;
             String fixedStampValue=fixedMode!=null?fixedMode:lspBuiltin==null?null:"builtin:"+lspBuiltin;
             if(!appOwned&&RearFixedConfigProjection.changed(fixedModeStamp,fixedStampValue)){fixedModeStamp=fixedStampValue;revision++;}
-            JSONObject effective = config;
+            // Cold state carries only real native owner and safe visual preferences.
+            // Until the registry approves an exact fixed stage, the ordinary visual fallback remains available.
+            // On revocation the ordinary config is sent again, rather than leaving a stale fixed stage mounted.
+            JSONObject effective = config!=null?config:cold;
+            String nextColdStamp=effective==cold&&cold!=null?track.optString("outputSessionId")+":"+track.optString("epoch")+":"+track.optString("title")+":"+track.optString("artist"):null;
+            if(!java.util.Objects.equals(coldOwnerStamp,nextColdStamp)){coldOwnerStamp=nextColdStamp;revision++;}
             if(fixedMode==null&&lspBuiltin==null&&config!=null&&config.optJSONObject("randomVisualizer")!=null){
                 JSONObject policy = config.optJSONObject("randomVisualizer");
                 String song = !"stage".equals(config.optString("activePlaybackContext")) && !track.optString("songKey").isEmpty()
@@ -89,7 +102,7 @@ public final class RearLyricsState {
             if (manual != manualQuality) { manualQuality = manual; revision++; }
             // Keep the base config intact, so a stale or revoked Pro result restores free behavior.
             boolean theme = RearStageProProjection.themeDemand();
-            JSONObject pro = fixedMode==null?RearStageProProjection.selection(config, track, theme):null;
+            JSONObject pro = fixedMode==null?RearStageProProjection.selection(effective, track, theme):null;
             if (!appOwned && pro!=null) pro.remove("workshopStageId");
             // A rhythm tick is only a small receipt delta. Keep full lyrics/fonts/art on
             // the existing base configuration revision and do not deep-copy them for it.

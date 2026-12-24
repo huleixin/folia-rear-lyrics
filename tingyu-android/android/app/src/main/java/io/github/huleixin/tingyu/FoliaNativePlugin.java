@@ -2386,6 +2386,7 @@ public class FoliaNativePlugin extends Plugin {
     @PluginMethod
     public void publishRearLyricsSnapshot(PluginCall call) {
         RearLyricsState.update(call.getData());
+        if(call.getData().has("config")) RearColdVisualConfig.remember(getContext(),call.getData().optJSONObject("config"));
         if(ThemeRearRuntime.selected(getContext())){if(call.getData().has("config"))ThemeRearRuntime.changed();call.resolve();return;}
         JSONObject clock = call.getData().optJSONObject("clock");
         if (clock != null) RearLyricsCoordinator.get(getContext()).playback("PLAYING".equals(clock.optString("playerState")));
